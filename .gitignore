@@ -1,0 +1,27 @@
+# Segredos
+.env
+.env.*
+!.env.example
+
+# Banco local, cópias e relatórios por rodada: têm nome de pessoa e nunca entram no git
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.lock
+relatorios/
+*.relatorio.md
+resumo-rodada-*.md
+*.csv
+*.xlsx
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
