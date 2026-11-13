@@ -1,6 +1,6 @@
 import pytest
 
-from motim_crawler.normalizacao import normalizar_chave, normalizar_nome, normalizar_regra
+from motim_crawler.normalizacao import normalizar_chave, normalizar_empresa, normalizar_nome, normalizar_regra
 
 
 def test_regra_tira_acento_e_caixa_e_preserva_separadores():
@@ -39,3 +39,21 @@ def test_nome_mantem_sufixos_de_familia():
     for sufixo in ("Filho", "Júnior", "Neto", "Sobrinho"):
         assert normalizar_nome(f"Pessoa Teste {sufixo}").split()[-1] in {"filho", "junior", "neto", "sobrinho"}
     assert normalizar_nome("Pessoa Teste Filho") != normalizar_nome("Pessoa Teste Neto")
+
+
+@pytest.mark.parametrize("grafia", [
+    "Empresa Alfa", "EMPRESA ALFA S.A.", "Empresa Álfa S/A", "empresa alfa ltda.", "Empresa-Alfa SA",
+    "  Empresa   Alfa, Ltda  ",
+])
+def test_empresa_com_grafias_diferentes_normaliza_igual(grafia):
+    assert normalizar_empresa(grafia) == "empresa alfa"
+
+
+@pytest.mark.parametrize("vazia", [None, "", "   ", "S.A.", "Ltda"])
+def test_empresa_desconhecida_vira_none(vazia):
+    assert normalizar_empresa(vazia) is None
+
+
+def test_empresa_nao_cola_palavras_nem_tira_sa_do_meio():
+    assert normalizar_empresa("Souza-Lima Participações") == "souza lima participacoes"
+    assert normalizar_empresa("Sa Beta") == "sa beta"
