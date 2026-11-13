@@ -1,0 +1,96 @@
+"""Fixtures comuns. Sem rede, sem credencial e sem nome real."""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import socket
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from motim_crawler import banco
+from motim_crawler.adaptadores import Consulta, ItemBusca, ResultadoBusca
+from motim_crawler.config import CHAVES_AMBIENTE
+from motim_crawler.relogio import relogio_fixo
+
+SEGREDO_TESTE = b"segredo-sintetico-so-para-teste"
+MOMENTO = datetime(2026, 11, 13, 12, 0, 0, tzinfo=timezone.utc)
+AGORA = "2026-11-13T12:00:00Z"
+
+_CHAVE_SUSPEITA = re.compile(r"(_API_KEY|_TOKEN|_SECRET|_SEGREDO)$")
+
+
+@pytest.fixture(autouse=True)
+def sem_credencial_nem_rede(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apaga as chaves do ambiente e bloqueia qualquer conexão de rede."""
+    for nome in list(os.environ):
+        if nome in CHAVES_AMBIENTE or _CHAVE_SUSPEITA.search(nome) or nome == "MOTIM_DB":
+            monkeypatch.delenv(nome, raising=False)
+
+    def _sem_rede(*args, **kwargs):
+        raise AssertionError("teste tentou abrir conexão de rede")
+
+    monkeypatch.setattr(socket, "create_connection", _sem_rede)
+    monkeypatch.setattr(socket.socket, "connect", _sem_rede)
+
+
+@pytest.fixture
+def relogio():
+    return relogio_fixo(MOMENTO)
+
+
+@pytest.fixture
+def caminho_banco(tmp_path: Path) -> Path:
+    caminho = tmp_path / "dados" / "motim.db"
+    banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    return caminho
+
+
+@pytest.fixture
+def conn(caminho_banco: Path):
+    conexao = banco.abrir(caminho_banco, segredo=SEGREDO_TESTE)
+    yield conexao
+    conexao.close()
+
+
+def inserir_pessoa(conn, **campos) -> int:
+    base = {"nome": "Pessoa Sintética", "status": "candidato", "criado_em": AGORA, "atualizado_em": AGORA}
+    base.update(campos)
+    colunas = ", ".join(base)
+    marcadores = ", ".join("?" for _ in base)
+    cursor = conn.execute(f"INSERT INTO pessoas ({colunas}) VALUES ({marcadores})", tuple(base.values()))
+    return int(cursor.lastrowid)
+
+
+def inserir_consulta(conn, fonte: str = "brave_search", texto: str = "consulta sintética", tier: int = 1) -> int:
+    cursor = conn.execute(
+        "INSERT INTO consultas (fonte, texto, tier, criada_em) VALUES (?, ?, ?, ?)", (fonte, texto, tier, AGORA))
+    return int(cursor.lastrowid)
+
+
+class AdaptadorFalso:
+    """Adaptador de teste: conta as chamadas e devolve itens sintéticos."""
+
+    def __init__(self, codigo: str = "brave_search", itens=None, erro: BaseException | None = None) -> None:
+        self.codigo = codigo
+        self.itens = list(itens or [])
+        self.erro = erro
+        self.chamadas: list[Consulta] = []
+
+    def buscar(self, consulta: Consulta) -> ResultadoBusca:
+        self.chamadas.append(consulta)
+        if self.erro is not None:
+            raise self.erro
+        return ResultadoBusca(itens=list(self.itens), chamadas=1, http_status=200)
+
+
+def item(slug: str, titulo: str, trecho: str) -> ItemBusca:
+    return ItemBusca(titulo=titulo, trecho=trecho, url=f"https://br.linkedin.com/in/{slug}?trk=x")
+
+
+@pytest.fixture
+def saida():
+    return io.StringIO()

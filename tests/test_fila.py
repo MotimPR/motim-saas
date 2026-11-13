@@ -1,0 +1,131 @@
+import json
+from datetime import timedelta
+
+import pytest
+
+from conftest import AGORA, MOMENTO, inserir_pessoa
+from motim_crawler.evidencia import Forca
+from motim_crawler.fila import (
+    LISTA_DIREITO_USP,
+    Lista,
+    PessoaParaFila,
+    elegivel_para_abordar,
+    fila_de_abordagem,
+)
+from motim_crawler.motivos import Motivo, Status
+from motim_crawler.papel import Papel
+
+BOA = PessoaParaFila(
+    status_lista=Status.CONFIRMADO,
+    papel=Papel.DECISOR,
+    forca_escola=Forca.FORTE,
+    unidade="largo",
+    cargo_conferido_em=MOMENTO - timedelta(days=10),
+)
+
+
+def _com(**mudancas) -> PessoaParaFila:
+    campos = {**BOA.__dict__, **mudancas}
+    return PessoaParaFila(**campos)
+
+
+def test_pessoa_boa_e_elegivel(relogio):
+    r = elegivel_para_abordar(BOA, LISTA_DIREITO_USP, relogio=relogio)
+    assert r.elegivel and r.motivo is None and r.status_sugerido == Status.QUALIFICADO
+
+
+def test_sem_confirmacao_nao_entra_mas_sem_motivo(relogio):
+    r = elegivel_para_abordar(_com(status_lista=Status.CANDIDATO), LISTA_DIREITO_USP, relogio=relogio)
+    assert not r.elegivel and r.motivo is None
+
+
+@pytest.mark.parametrize("mudancas, motivo, status", [
+    ({"exclusoes": frozenset({Motivo.PEDIU_NAO_ABORDAR})}, Motivo.PEDIU_NAO_ABORDAR, Status.DESCARTADO),
+    ({"exclusoes": frozenset({Motivo.NEGOCIACAO_ABERTA})}, Motivo.NEGOCIACAO_ABERTA, Status.ESTACIONADO),
+    ({"unidade": "ribeirao_preto"}, Motivo.RIBEIRAO_PRETO_CONFIRMADA, Status.DESCARTADO),
+    ({"evidencia_contraria": True}, Motivo.EVIDENCIA_CONTRARIA, Status.DESCARTADO),
+    ({"obituario": True}, Motivo.OBITUARIO, Status.DESCARTADO),
+    ({"marcas_atuais": frozenset({"magistratura_mp"})}, Motivo.SETOR_PUBLICO, Status.DESCARTADO),
+    ({"marcas_atuais": frozenset({"advocacia"})}, Motivo.ESCRITORIO_ADVOCACIA, Status.DESCARTADO),
+    ({"funcoes": frozenset({"academia"}), "papel": Papel.INDEFINIDO}, Motivo.ACADEMIA, Status.DESCARTADO),
+    ({"papel": Papel.NAO_DECISOR}, Motivo.ABAIXO_NIVEL_DECISAO, Status.DESCARTADO),
+    ({"forca_escola": None}, Motivo.FALTA_CURSO, Status.A_CONFIRMAR),
+    ({"forca_escola": Forca.FRACA, "unidade": None}, Motivo.FALTA_UNIDADE, Status.A_CONFIRMAR),
+    ({"papel": Papel.A_CLASSIFICAR}, Motivo.PAPEL_A_CLASSIFICAR, Status.A_CONFIRMAR),
+    ({"cargo_conferido_em": MOMENTO - timedelta(days=61)}, Motivo.CARGO_DESATUALIZADO, Status.A_CONFIRMAR),
+    ({"cargo_conferido_em": None}, Motivo.CARGO_DESATUALIZADO, Status.A_CONFIRMAR),
+    ({"papel": Papel.NAO_DECISOR, "ja_confirmada": True}, Motivo.POSICAO_NOVA_FORA_DO_PERFIL, Status.PAUSADO),
+])
+def test_cada_motivo(relogio, mudancas, motivo, status):
+    r = elegivel_para_abordar(_com(**mudancas), LISTA_DIREITO_USP, relogio=relogio)
+    assert not r.elegivel
+    assert r.motivo == motivo
+    assert r.status_sugerido == status
+    assert motivo in r.disparados
+
+
+def test_ordem_fixa_grava_decisivo_e_todos(relogio):
+    pessoa = _com(exclusoes=frozenset({Motivo.CLIENTE}), papel=Papel.NAO_DECISOR, forca_escola=None)
+    r = elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio)
+    assert r.motivo == Motivo.CLIENTE
+    assert r.disparados == (Motivo.CLIENTE, Motivo.ABAIXO_NIVEL_DECISAO, Motivo.FALTA_CURSO)
+
+
+def test_academia_nao_veta_decisor(relogio):
+    r = elegivel_para_abordar(_com(funcoes=frozenset({"academia"})), LISTA_DIREITO_USP, relogio=relogio)
+    assert r.elegivel
+
+
+def test_relogio_injetavel_decide_validade_do_cargo():
+    from motim_crawler.relogio import relogio_fixo
+
+    pessoa = _com(cargo_conferido_em=MOMENTO)
+    assert elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio_fixo(MOMENTO + timedelta(days=60))).elegivel
+    assert not elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio_fixo(MOMENTO + timedelta(days=61))).elegivel
+
+
+def test_lista_define_papeis_aceitos(relogio):
+    so_decisor = Lista("so_decisor", frozenset({Papel.DECISOR}))
+    ponte = _com(papel=Papel.PONTE, funcoes=frozenset({"academia"}))
+    assert elegivel_para_abordar(ponte, LISTA_DIREITO_USP, relogio=relogio).elegivel
+    assert not elegivel_para_abordar(ponte, so_decisor, relogio=relogio).elegivel
+
+
+def _no_banco(conn, *, status_lista="confirmado", papel="decisor", marcas=(), forca="forte", unidade="largo",
+              **campos) -> int:
+    pid = inserir_pessoa(conn, papel=papel, marcas=json.dumps(list(marcas)), unidade=unidade,
+                         cargo_conferido_em=AGORA, **campos)
+    conn.execute("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) "
+                 "VALUES (?, 'manual', 'Direito pela USP', 'escola_curso', ?, ?, 1)", (pid, forca, AGORA))
+    conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, 1, ?, ?)",
+                 (pid, status_lista, AGORA))
+    return pid
+
+
+def test_alargar_o_banco_nao_alarga_a_fila(conn, relogio):
+    boa = _no_banco(conn)
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == [boa]
+    # O gate do banco é largo: entram advogados, juízes, professores, não
+    # confirmados e sem papel de decisão. Nenhum deles chega à fila.
+    _no_banco(conn, marcas=[{"categoria": "advocacia", "termo": "advogado", "campo": "cargo", "atual": True}])
+    _no_banco(conn, marcas=[{"categoria": "magistratura_mp", "termo": "juiz", "campo": "cargo", "atual": True}])
+    _no_banco(conn, papel="indefinido", funcoes='["academia"]')
+    _no_banco(conn, status_lista="candidato")
+    _no_banco(conn, papel="nao_decisor")
+    _no_banco(conn, forca="fraca", unidade=None)
+    pid = _no_banco(conn)
+    conn.execute("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) "
+                 "VALUES ('pessoa', ?, 'cliente', 'hubspot', ?, ?)", (pid, AGORA, AGORA))
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == [boa]
+
+
+def test_exclusao_por_empresa(conn, relogio):
+    pid = _no_banco(conn, empresa="Empresa Alfa")
+    conn.execute("INSERT INTO exclusoes (tipo, empresa, motivo, fonte, sincronizada_em, criada_em) "
+                 "VALUES ('empresa', 'Empresa Alfa', 'negociacao_aberta', 'hubspot', ?, ?)", (AGORA, AGORA))
+    assert pid not in fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio)
+
+
+def test_marca_com_ex_nao_veta(conn, relogio):
+    pid = _no_banco(conn, marcas=[{"categoria": "magistratura_mp", "termo": "juiz", "campo": "cargo", "atual": False}])
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == [pid]

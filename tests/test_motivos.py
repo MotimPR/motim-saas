@@ -1,0 +1,115 @@
+"""Contrato dos motivos: código, enum e banco nos dois sentidos."""
+
+import ast
+import re
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from conftest import AGORA
+from motim_crawler.motivos import (
+    CATEGORIA,
+    CATEGORIAS_POR_STATUS,
+    STATUS_FORA_DA_FILA,
+    STATUS_POR_CATEGORIA,
+    Categoria,
+    Motivo,
+    Status,
+    motivo_aceito,
+)
+from motim_crawler.papel import FUNCOES
+from motim_crawler.prefiltro import TERMOS_MARCA
+from motim_crawler.rodada import Contadores
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "motim_crawler"
+
+
+def _referencias_no_codigo() -> dict[str, set[str]]:
+    """Nome de membro -> arquivos que o usam como Motivo.X, fora de motivos.py."""
+    usos: dict[str, set[str]] = {}
+    for arquivo in SRC.rglob("*.py"):
+        if arquivo.name == "motivos.py":
+            continue
+        for no in ast.walk(ast.parse(arquivo.read_text(encoding="utf-8"))):
+            if isinstance(no, ast.Attribute) and isinstance(no.value, ast.Name) and no.value.id == "Motivo":
+                usos.setdefault(no.attr, set()).add(arquivo.name)
+    return usos
+
+
+def test_todo_motivo_que_o_codigo_produz_esta_no_enum():
+    usados = set(_referencias_no_codigo())
+    assert usados, "nenhum produtor encontrado: o teste não alcançou o alvo"
+    assert usados <= {m.name for m in Motivo}
+
+
+def test_todo_valor_do_enum_tem_quem_o_produza():
+    usados = set(_referencias_no_codigo())
+    sem_produtor = {m.name for m in Motivo} - usados
+    assert not sem_produtor, f"motivo sem produtor: {sorted(sem_produtor)}"
+
+
+def test_codigo_nao_escreve_motivo_como_texto_solto():
+    # Motivo só entra como Motivo.X; texto solto escaparia do enum.
+    # Rótulos de pré-filtro e de função podem ter o mesmo nome de um motivo
+    # ("academia", "obituario"); eles são marcas, não motivos.
+    rotulos = {nome for nome, _ in TERMOS_MARCA} | {nome for nome, _ in FUNCOES}
+    valores = {m.value for m in Motivo} - rotulos
+    for arquivo in SRC.rglob("*.py"):
+        if arquivo.name == "motivos.py":
+            continue
+        arvore = ast.parse(arquivo.read_text(encoding="utf-8"))
+        # Nome de coluna lido da linha (linha["evidencia_contraria"]) não é motivo.
+        chaves = {id(n.slice) for n in ast.walk(arvore) if isinstance(n, ast.Subscript)}
+        for no in ast.walk(arvore):
+            if isinstance(no, ast.Constant) and isinstance(no.value, str) and id(no) not in chaves:
+                assert no.value not in valores, f"{arquivo.name}: motivo como texto solto {no.value!r}"
+
+
+def test_toda_categoria_e_status_estao_mapeados():
+    assert set(CATEGORIA) == set(Motivo)
+    assert set(CATEGORIAS_POR_STATUS) == STATUS_FORA_DA_FILA
+    assert set(STATUS_POR_CATEGORIA) == set(Categoria) - {Categoria.ADMISSAO}
+
+
+def test_descarte_sem_motivo_do_enum_e_recusado():
+    c = Contadores()
+    with pytest.raises(TypeError):
+        c.descartar("sem_escola_curso")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        c.descartar(None)  # type: ignore[arg-type]
+    c.descartar(Motivo.SEM_ESCOLA_CURSO)
+    assert c.descartes_por_motivo[Motivo.SEM_ESCOLA_CURSO] == 1
+
+
+@pytest.mark.parametrize("tabela", ["pessoas", "pessoa_lista"])
+def test_banco_e_codigo_concordam_status_por_motivo(conn, tabela):
+    """Para cada status e cada motivo (e nulo), o banco aceita sse o código aceita."""
+    conn.execute("INSERT INTO pessoas (criado_em, atualizado_em) VALUES (?, ?)", (AGORA, AGORA))
+    for status in Status:
+        for motivo in [None, *Motivo]:
+            conn.execute("SAVEPOINT s")
+            try:
+                if tabela == "pessoas":
+                    extra = AGORA if status == Status.CONFIRMADO else None
+                    conn.execute("INSERT INTO pessoas (status, motivo, confirmado_em, criado_em, atualizado_em) "
+                                 "VALUES (?, ?, ?, ?, ?)", (status.value, motivo and motivo.value, extra, AGORA, AGORA))
+                else:
+                    conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, motivo, atualizado_em) "
+                                 "VALUES (1, 1, ?, ?, ?)", (status.value, motivo and motivo.value, AGORA))
+                aceitou = True
+            except sqlite3.IntegrityError:
+                aceitou = False
+            conn.execute("ROLLBACK TO s")
+            conn.execute("RELEASE s")
+            assert aceitou == motivo_aceito(status, motivo), (tabela, status, motivo)
+
+
+def test_vocabulario_do_banco_igual_ao_enum(conn):
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'pessoas'").fetchone()[0]
+    bloco = re.search(r"CHECK \(motivo IS NULL OR motivo IN \((.*?)\)\)", sql, re.S).group(1)
+    no_banco = set(re.findall(r"'([a-z_]+)'", bloco))
+    fora_de_admissao = {m.value for m in Motivo if CATEGORIA[m] != Categoria.ADMISSAO}
+    assert no_banco == fora_de_admissao
+    status_banco = set(re.findall(r"'([a-z_]+)'", re.search(r"status TEXT NOT NULL DEFAULT 'candidato' CHECK \(status IN \((.*?)\)\)", sql, re.S).group(1)))
+    assert status_banco == {s.value for s in Status}

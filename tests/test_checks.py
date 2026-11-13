@@ -1,0 +1,125 @@
+"""Teste negativo para cada CHECK do esquema.
+
+Cada caso parte de um banco válido (uma pessoa, uma consulta, uma rodada) e
+tenta gravar um valor proibido. Todos têm que falhar com IntegrityError.
+"""
+
+import sqlite3
+
+import pytest
+
+from conftest import AGORA, inserir_consulta, inserir_pessoa
+
+PESSOA = "INSERT INTO pessoas (nome, status, motivo, criado_em, atualizado_em) VALUES ('X', ?, ?, '{a}', '{a}')".format(a=AGORA)
+
+CASOS = {
+    # pessoas
+    "pessoa_status_fora_do_vocabulario": ("INSERT INTO pessoas (status, criado_em, atualizado_em) VALUES ('ativo', ?, ?)", (AGORA, AGORA)),
+    "pessoa_motivo_fora_do_vocabulario": (PESSOA, ("descartado", "nao_gostei")),
+    "pessoa_descartado_sem_motivo": (PESSOA, ("descartado", None)),
+    "pessoa_estacionado_sem_motivo": (PESSOA, ("estacionado", None)),
+    "pessoa_pausado_sem_motivo": (PESSOA, ("pausado", None)),
+    "pessoa_a_confirmar_sem_motivo": (PESSOA, ("a_confirmar", None)),
+    "pessoa_descartado_com_motivo_transitorio": (PESSOA, ("descartado", "falta_curso")),
+    "pessoa_descartado_com_motivo_de_admissao": (PESSOA, ("descartado", "sem_escola_curso")),
+    "pessoa_estacionado_com_motivo_permanente": (PESSOA, ("estacionado", "cliente")),
+    "pessoa_pausado_com_motivo_de_cargo": (PESSOA, ("pausado", "academia")),
+    "pessoa_a_confirmar_com_motivo_permanente": (PESSOA, ("a_confirmar", "obituario")),
+    "pessoa_qualificado_com_motivo": (PESSOA, ("qualificado", "falta_curso")),
+    "pessoa_candidato_com_motivo": (PESSOA, ("candidato", "setor_publico")),
+    "pessoa_confirmado_sem_data": (PESSOA, ("confirmado", None)),
+    "pessoa_papel": ("INSERT INTO pessoas (papel, criado_em, atualizado_em) VALUES ('chefe', ?, ?)", (AGORA, AGORA)),
+    "pessoa_unidade": ("INSERT INTO pessoas (unidade, criado_em, atualizado_em) VALUES ('fea', ?, ?)", (AGORA, AGORA)),
+    "pessoa_nota_acima": ("INSERT INTO pessoas (nota, criado_em, atualizado_em) VALUES (101, ?, ?)", (AGORA, AGORA)),
+    "pessoa_nota_abaixo": ("INSERT INTO pessoas (nota, criado_em, atualizado_em) VALUES (-1, ?, ?)", (AGORA, AGORA)),
+    "pessoa_data_fora_de_iso": ("INSERT INTO pessoas (criado_em, atualizado_em) VALUES ('13/11/2026', ?)", (AGORA,)),
+    "pessoa_marcas_nao_json": ("INSERT INTO pessoas (marcas, criado_em, atualizado_em) VALUES ('nao json', ?, ?)", (AGORA, AGORA)),
+    "pessoa_funcoes_objeto": ("INSERT INTO pessoas (funcoes, criado_em, atualizado_em) VALUES ('{}', ?, ?)", (AGORA, AGORA)),
+    "pessoa_evidencia_contraria_bool": ("INSERT INTO pessoas (evidencia_contraria, criado_em, atualizado_em) VALUES (2, ?, ?)", (AGORA, AGORA)),
+    "pessoa_tipo_errado_strict": ("INSERT INTO pessoas (nota, criado_em, atualizado_em) VALUES ('alta', ?, ?)", (AGORA, AGORA)),
+    # identificadores
+    "identificador_tipo": ("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) VALUES (1, 'email', 'x', 1, 'manual', ?)", (AGORA,)),
+    "identificador_valor_vazio": ("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) VALUES (1, 'apollo', '', 1, 'manual', ?)", (AGORA,)),
+    "identificador_ate_antes_de_desde": ("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde, ate) VALUES (1, 'apollo', 'x', 1, 'manual', ?, '2020-01-01T00:00:00Z')", (AGORA,)),
+    # fontes
+    "fonte_tipo": ("INSERT INTO fontes VALUES ('f', 'F', 'robo', '[]', 'fraca', NULL, 0, 0, 1, NULL)", ()),
+    "fonte_forca": ("INSERT INTO fontes VALUES ('f', 'F', 'termo', '[]', 'total', NULL, 0, 0, 1, NULL)", ()),
+    "fonte_prova_nao_lista": ("INSERT INTO fontes VALUES ('f', 'F', 'termo', '\"x\"', 'fraca', NULL, 0, 0, 1, NULL)", ()),
+    "fonte_ia_bool": ("INSERT INTO fontes VALUES ('f', 'F', 'termo', '[]', 'fraca', NULL, 2, 0, 1, NULL)", ()),
+    "fonte_robo_bool": ("INSERT INTO fontes VALUES ('f', 'F', 'termo', '[]', 'fraca', NULL, 0, 2, 1, NULL)", ()),
+    "fonte_enabled_bool": ("INSERT INTO fontes VALUES ('f', 'F', 'termo', '[]', 'fraca', NULL, 0, 0, 3, NULL)", ()),
+    "fonte_desligada_sem_motivo": ("INSERT INTO fontes VALUES ('f', 'F', 'termo', '[]', 'fraca', NULL, 0, 0, 0, NULL)", ()),
+    "fonte_validade_zero": ("INSERT INTO fontes VALUES ('f', 'F', 'termo', '[]', 'fraca', 0, 0, 0, 1, NULL)", ()),
+    # consultas
+    "consulta_texto_vazio": ("INSERT INTO consultas (fonte, texto, criada_em) VALUES ('manual', '  ', ?)", (AGORA,)),
+    "consulta_tier": ("INSERT INTO consultas (fonte, texto, tier, criada_em) VALUES ('manual', 't', 0, ?)", (AGORA,)),
+    "consulta_desligada_sem_motivo": ("INSERT INTO consultas (fonte, texto, enabled, criada_em) VALUES ('manual', 't', 0, ?)", (AGORA,)),
+    "consulta_fixa_bool": ("INSERT INTO consultas (fonte, texto, fixa_por_estrategia, criada_em) VALUES ('manual', 't', 5, ?)", (AGORA,)),
+    # listas
+    "lista_codigo": ("INSERT INTO listas (codigo, nome, criada_em) VALUES ('Lista Nova', 'n', ?)", (AGORA,)),
+    # rodadas
+    "rodada_status": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) VALUES ('descoberta', 'quase', 'x', '{}', 'v', 1, ?)", (AGORA,)),
+    "rodada_etapa": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) VALUES ('raspagem', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,)),
+    "rodada_aberta_com_fim": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, terminada_em) VALUES ('descoberta', 'em_andamento', 'x', '{}', 'v', 1, ?, ?)", (AGORA, AGORA)),
+    "rodada_fechada_sem_fim": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) VALUES ('descoberta', 'ok', 'x', '{}', 'v', 1, ?)", (AGORA,)),
+    "rodada_fim_antes_do_inicio": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, terminada_em) VALUES ('descoberta', 'ok', 'x', '{}', 'v', 1, ?, '2020-01-01T00:00:00Z')", (AGORA,)),
+    "rodada_contador_negativo": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, chamadas) VALUES ('descoberta', 'em_andamento', 'x', '{}', 'v', 1, ?, -1)", (AGORA,)),
+    "rodada_parametros_lista": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) VALUES ('descoberta', 'em_andamento', 'x', '[]', 'v', 1, ?)", (AGORA,)),
+    "rodada_escopo_vazio": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) VALUES ('descoberta', 'em_andamento', '', '{}', 'v', 1, ?)", (AGORA,)),
+    # rodada_consulta
+    "serie_status": ("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (1, 1, 'talvez')", ()),
+    "serie_motivo": ("INSERT INTO rodada_consulta (rodada_id, consulta_id, status, motivo) VALUES (1, 1, 'erro', 'setor_publico')", ()),
+    "serie_erro_sem_motivo": ("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (1, 1, 'erro')", ()),
+    "serie_pendente_sem_motivo": ("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (1, 1, 'pendente')", ()),
+    "serie_http_status": ("INSERT INTO rodada_consulta (rodada_id, consulta_id, status, http_status) VALUES (1, 1, 'ok', 99)", ()),
+    # evidencias
+    "evidencia_prova": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) VALUES (1, 'manual', 't', 'consulta', 'forte', ?, 1)", (AGORA,)),
+    "evidencia_forca": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) VALUES (1, 'manual', 't', 'curso', 'total', ?, 1)", (AGORA,)),
+    "evidencia_trecho_vazio": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) VALUES (1, 'manual', '', 'curso', 'forte', ?, 1)", (AGORA,)),
+    "evidencia_versao_regras": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) VALUES (1, 'manual', 't', 'curso', 'forte', ?, 0)", (AGORA,)),
+    # transicoes
+    "transicao_para": ("INSERT INTO transicoes (pessoa_id, de, para, em) VALUES (1, NULL, 'sumido', ?)", (AGORA,)),
+    # lapides
+    "lapide_motivo": ("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, 1, 'cliente', ?)", ("a" * 64, AGORA)),
+    "lapide_hash_curto": ("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES ('abc', 1, 'pediu_nao_abordar', ?)", (AGORA,)),
+    "lapide_hash_nao_hex": ("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, 1, 'pediu_nao_abordar', ?)", ("z" * 64, AGORA)),
+    "lapide_versao": ("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, 0, 'pediu_nao_abordar', ?)", ("a" * 64, AGORA)),
+    # exclusoes
+    "exclusao_motivo": ("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) VALUES ('pessoa', 1, 'falta_curso', 'hubspot', ?, ?)", (AGORA, AGORA)),
+    "exclusao_tipo": ("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) VALUES ('grupo', 1, 'cliente', 'hubspot', ?, ?)", (AGORA, AGORA)),
+    "exclusao_pessoa_sem_id": ("INSERT INTO exclusoes (tipo, empresa, motivo, fonte, sincronizada_em, criada_em) VALUES ('pessoa', 'Alfa', 'cliente', 'hubspot', ?, ?)", (AGORA, AGORA)),
+    "exclusao_empresa_sem_nome": ("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) VALUES ('empresa', 1, 'cliente', 'hubspot', ?, ?)", (AGORA, AGORA)),
+    "exclusao_sem_data_de_sync": ("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) VALUES ('pessoa', 1, 'cliente', 'hubspot', 'ontem', ?)", (AGORA,)),
+    # pessoa_lista
+    "lista_status": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'ativo', ?)", (AGORA,)),
+    "lista_descartado_sem_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'descartado', ?)", (AGORA,)),
+    "lista_estacionado_sem_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'estacionado', ?)", (AGORA,)),
+    "lista_pausado_sem_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'pausado', ?)", (AGORA,)),
+    "lista_a_confirmar_sem_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'a_confirmar', ?)", (AGORA,)),
+    "lista_candidato_com_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, motivo, atualizado_em) VALUES (1, 1, 'candidato', 'cliente', ?)", (AGORA,)),
+}
+
+
+@pytest.fixture
+def base(conn):
+    inserir_pessoa(conn)
+    inserir_consulta(conn)
+    conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
+                 "VALUES ('descoberta', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,))
+    return conn
+
+
+@pytest.mark.parametrize("nome", sorted(CASOS))
+def test_check_recusa(base, nome):
+    sql, parametros = CASOS[nome]
+    with pytest.raises(sqlite3.IntegrityError):
+        base.execute(sql, parametros)
+
+
+def test_todo_check_tem_caso_negativo(conn):
+    # Cada tabela do esquema com CHECK aparece em pelo menos um caso.
+    tabelas = [r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%CHECK%'")]
+    sqls = " ".join(sql for sql, _ in CASOS.values())
+    for tabela in tabelas:
+        assert f"INTO {tabela} " in sqls or f"INTO {tabela}(" in sqls, tabela
