@@ -69,6 +69,7 @@ def test_status(caminho_banco, relogio, saida):
     texto = saida.getvalue()
     assert "pessoas: 0" in texto and "total bate com a soma por status: sim" in texto
     assert "nenhuma descoberta ok ainda" in texto
+    assert "próxima leva: 0 (ficam para depois: 0 pelo teto por empresa, 0 sem empresa)" in texto
 
 
 def test_argumento_invalido_sai_com_2(caminho_banco, relogio, saida):

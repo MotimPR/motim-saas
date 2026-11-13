@@ -29,7 +29,14 @@ from motim_crawler.arquivos import escrever_atomico
 from motim_crawler.banco import ErroBanco, abrir, contar_por_status, criar_ou_migrar, listar_migracoes, pendentes
 from motim_crawler.config import caminho_banco
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
-from motim_crawler.fila import LISTA_DIREITO_USP, Lista, carregar_para_fila, fila_de_abordagem
+from motim_crawler.fila import (
+    LISTA_DIREITO_USP,
+    ForaDaLeva,
+    Lista,
+    carregar_para_fila,
+    fila_de_abordagem,
+    montar_leva_do_banco,
+)
 from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
 from motim_crawler.motivos import Status
 from motim_crawler.relogio import Relogio, ler_iso, relogio_sistema
@@ -155,6 +162,10 @@ def _status(banco: Path, relogio: Relogio, dizer) -> int:
         dizer(f"total bate com a soma por status: {'sim' if soma == total else 'NÃO'} ({soma} de {total})")
         fila = fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio)
         dizer(f"fila de abordagem ({LISTA_DIREITO_USP.codigo}): {len(fila)}")
+        leva = montar_leva_do_banco(conn, LISTA_DIREITO_USP, relogio=relogio)
+        fora = {razao: sum(1 for _, r in leva.ficam if r == razao) for razao in ForaDaLeva}
+        dizer(f"próxima leva: {len(leva.entram)} (ficam para depois: {fora[ForaDaLeva.TETO_EMPRESA]} pelo teto "
+              f"por empresa, {fora[ForaDaLeva.SEM_EMPRESA]} sem empresa)")
         abertas = conn.execute("SELECT count(*) FROM rodadas WHERE status = 'em_andamento'").fetchone()[0]
         dizer(f"rodadas em andamento: {abertas}")
         ultima_ok = conn.execute(
