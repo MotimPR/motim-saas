@@ -10,6 +10,7 @@ import pytest
 from conftest import AGORA
 from motim_crawler.motivos import (
     CATEGORIA,
+    CATEGORIAS_FORA_DO_BANCO,
     CATEGORIAS_POR_STATUS,
     STATUS_FORA_DA_FILA,
     STATUS_POR_CATEGORIA,
@@ -69,7 +70,7 @@ def test_codigo_nao_escreve_motivo_como_texto_solto():
 def test_toda_categoria_e_status_estao_mapeados():
     assert set(CATEGORIA) == set(Motivo)
     assert set(CATEGORIAS_POR_STATUS) == STATUS_FORA_DA_FILA
-    assert set(STATUS_POR_CATEGORIA) == set(Categoria) - {Categoria.ADMISSAO}
+    assert set(STATUS_POR_CATEGORIA) == set(Categoria) - CATEGORIAS_FORA_DO_BANCO
 
 
 def test_descarte_sem_motivo_do_enum_e_recusado():
@@ -109,7 +110,7 @@ def test_vocabulario_do_banco_igual_ao_enum(conn):
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'pessoas'").fetchone()[0]
     bloco = re.search(r"CHECK \(motivo IS NULL OR motivo IN \((.*?)\)\)", sql, re.S).group(1)
     no_banco = set(re.findall(r"'([a-z_]+)'", bloco))
-    fora_de_admissao = {m.value for m in Motivo if CATEGORIA[m] != Categoria.ADMISSAO}
-    assert no_banco == fora_de_admissao
+    gravaveis = {m.value for m in Motivo if CATEGORIA[m] not in CATEGORIAS_FORA_DO_BANCO}
+    assert no_banco == gravaveis
     status_banco = set(re.findall(r"'([a-z_]+)'", re.search(r"status TEXT NOT NULL DEFAULT 'candidato' CHECK \(status IN \((.*?)\)\)", sql, re.S).group(1)))
     assert status_banco == {s.value for s in Status}

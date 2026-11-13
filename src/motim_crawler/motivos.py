@@ -35,6 +35,9 @@ class Categoria(StrEnum):
     INCONCLUSIVO = "inconclusivo"
     # Mudou de emprego e a posição nova não serve.
     PAUSA = "pausa"
+    # Abordado há pouco: espera a janela de reabordagem sem mudar de status.
+    # Só recusa a fila; nunca vira motivo gravado na pessoa.
+    REABORDAGEM = "reabordagem"
 
 
 class Motivo(StrEnum):
@@ -79,6 +82,8 @@ class Motivo(StrEnum):
     ADIADO_POR_TETO = "adiado_por_teto"
     # Pausa
     POSICAO_NOVA_FORA_DO_PERFIL = "posicao_nova_fora_do_perfil"
+    # Reabordagem
+    JA_ABORDADO = "ja_abordado"
 
 
 CATEGORIA: dict[Motivo, Categoria] = {
@@ -110,7 +115,13 @@ CATEGORIA: dict[Motivo, Categoria] = {
     Motivo.COTA: Categoria.INCONCLUSIVO,
     Motivo.ADIADO_POR_TETO: Categoria.INCONCLUSIVO,
     Motivo.POSICAO_NOVA_FORA_DO_PERFIL: Categoria.PAUSA,
+    Motivo.JA_ABORDADO: Categoria.REABORDAGEM,
 }
+
+# Categorias cujo motivo nunca é gravado como motivo de status, e por isso não
+# entram no CHECK do banco: a admissão nem vira pessoa, e a reabordagem só
+# recusa a fila, deixando o status como está.
+CATEGORIAS_FORA_DO_BANCO: frozenset[Categoria] = frozenset({Categoria.ADMISSAO, Categoria.REABORDAGEM})
 
 # Status que o pré-filtro, o gate ou a confirmação dão a quem SAI da fila.
 STATUS_FORA_DA_FILA: frozenset[Status] = frozenset({

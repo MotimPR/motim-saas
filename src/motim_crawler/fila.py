@@ -9,7 +9,13 @@ Há dois gates separados:
   o banco não alarga a fila, porque a fila só aceita quem passa aqui.
 
 Ordem fixa de avaliação, gravando o motivo decisivo e todos os que dispararam:
-exclusões e pedido de saída, vetos permanentes, cargo e setor, transitórios.
+exclusões e pedido de saída, vetos permanentes, cargo e setor, transitórios e,
+por último, a janela de reabordagem.
+
+Confirmado é o fim da linha no banco local (decisão de 13/11/2026): daí em
+diante o relacionamento mora no HubSpot. ``status_a_gravar`` é a regra que
+toda etapa do crawler usa para decidir o que gravar a partir da elegibilidade;
+de confirmado, só a reconfirmação de cargo tira (para pausado ou a_confirmar).
 """
 
 from __future__ import annotations
@@ -20,12 +26,17 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from motim_crawler.evidencia import Forca
-from motim_crawler.motivos import CATEGORIA, STATUS_POR_CATEGORIA, Motivo, Status
+from motim_crawler.motivos import CATEGORIA, CATEGORIAS_FORA_DO_BANCO, STATUS_POR_CATEGORIA, Motivo, Status
 from motim_crawler.papel import Papel
 from motim_crawler.relogio import Relogio, ler_iso
 
 # Provisório até a F0, como todo número do GTM.
 DIAS_VALIDADE_CARGO = 60
+
+# Janela de reabordagem, decisão 13/11/2026. Quem foi abordado, em qualquer
+# lista, há 180 dias ou menos não volta à fila. Como na validade do cargo, o
+# último dia ainda conta: no dia 180 a pessoa está dentro; no 181, fora.
+JANELA_REABORDAGEM_DIAS = 180
 
 # Ordem das exclusões: pedido de saída antes de tudo.
 ORDEM_EXCLUSOES: tuple[Motivo, ...] = (
@@ -62,6 +73,9 @@ class PessoaParaFila:
     obituario: bool = False
     ja_confirmada: bool = False
     cargo_conferido_em: datetime | None = None
+    # Datas de abordagem em qualquer lista. None é abordado sem data conhecida
+    # (está no HubSpot, mas a data não veio), que conta como dentro da janela.
+    abordagens: tuple[datetime | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -86,6 +100,13 @@ def _vetos_de_cargo(pessoa: PessoaParaFila, lista: Lista) -> list[Motivo]:
     if pessoa.papel == Papel.NAO_DECISOR:
         vetos.append(Motivo.ABAIXO_NIVEL_DECISAO)
     return vetos
+
+
+def abordado_na_janela(abordado_em: datetime | None, agora: datetime) -> bool:
+    """Abordagem dentro da janela de reabordagem. Sem data conhecida, conta como dentro."""
+    if abordado_em is None:
+        return True
+    return agora - abordado_em <= timedelta(days=JANELA_REABORDAGEM_DIAS)
 
 
 def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relogio) -> Elegibilidade:
@@ -115,11 +136,37 @@ def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relo
     if pessoa.cargo_conferido_em is None or agora - pessoa.cargo_conferido_em > timedelta(days=DIAS_VALIDADE_CARGO):
         disparados.append(Motivo.CARGO_DESATUALIZADO)
 
+    # Por último: só decide quando nada mais disparou, e não muda o status.
+    if any(abordado_na_janela(quando, agora) for quando in pessoa.abordagens):
+        disparados.append(Motivo.JA_ABORDADO)
+
     if disparados:
         decisivo = disparados[0]
-        return Elegibilidade(False, decisivo, tuple(disparados), STATUS_POR_CATEGORIA[CATEGORIA[decisivo]])
+        # Categoria sem status próprio (reabordagem) deixa o status como está.
+        status = STATUS_POR_CATEGORIA.get(CATEGORIA[decisivo], pessoa.status_lista)
+        return Elegibilidade(False, decisivo, tuple(disparados), status)
     # Passou em tudo: só entra na fila quem já foi confirmado nesta lista.
     return Elegibilidade(pessoa.status_lista == Status.CONFIRMADO, None, (), Status.QUALIFICADO)
+
+
+def status_a_gravar(atual: Status, elegibilidade: Elegibilidade) -> tuple[Status, Motivo | None] | None:
+    """Status e motivo que uma etapa do crawler pode gravar; None quando nada muda.
+
+    Confirmado é o fim da linha: exclusão, veto ou janela de reabordagem
+    recusam a fila (a elegibilidade já diz isso), mas não mudam o status. A
+    única saída é a reconfirmação de cargo: posição nova fora do perfil vai a
+    pausado, cargo desatualizado vai a a_confirmar.
+    """
+    if atual == Status.CONFIRMADO:
+        if Motivo.POSICAO_NOVA_FORA_DO_PERFIL in elegibilidade.disparados:
+            return Status.PAUSADO, Motivo.POSICAO_NOVA_FORA_DO_PERFIL
+        if Motivo.CARGO_DESATUALIZADO in elegibilidade.disparados:
+            return Status.A_CONFIRMAR, Motivo.CARGO_DESATUALIZADO
+        return None
+    if elegibilidade.motivo is not None and CATEGORIA[elegibilidade.motivo] in CATEGORIAS_FORA_DO_BANCO:
+        return None
+    novo = (elegibilidade.status_sugerido, elegibilidade.motivo)
+    return None if novo == (atual, None) else novo
 
 
 def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -> PessoaParaFila:
@@ -148,6 +195,7 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
         (pessoa_id, linha["empresa"], linha["empresa"]),
     ))
     return PessoaParaFila(
+        abordagens=_abordagens(conn, pessoa_id),
         status_lista=Status(linha["status_lista"]),
         papel=Papel(linha["papel"]) if linha["papel"] else None,
         marcas_atuais=frozenset(m["categoria"] for m in marcas if m.get("atual")),
@@ -160,6 +208,27 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
         ja_confirmada=linha["confirmado_em"] is not None,
         cargo_conferido_em=ler_iso(linha["cargo_conferido_em"]) if linha["cargo_conferido_em"] else None,
     )
+
+
+def _abordagens(conn: sqlite3.Connection, pessoa_id: int) -> tuple[datetime | None, ...]:
+    """Datas de abordagem da pessoa em todas as listas.
+
+    Id do HubSpot que não está em nenhuma linha de abordagem (veio por outra
+    via) é abordagem sem data conhecida: a pessoa só entra no HubSpot quando é
+    abordada.
+    """
+    datas: list[datetime | None] = [ler_iso(r[0]) for r in conn.execute(
+        "SELECT abordado_em FROM pessoa_lista WHERE pessoa_id = ? AND abordado_em IS NOT NULL", (pessoa_id,))]
+    sem_data = conn.execute(
+        """
+        SELECT count(*) FROM identificadores i
+         WHERE i.pessoa_id = ? AND i.tipo = 'hubspot'
+           AND NOT EXISTS (SELECT 1 FROM pessoa_lista pl WHERE pl.pessoa_id = i.pessoa_id AND pl.hubspot_id = i.valor)
+        """,
+        (pessoa_id,),
+    ).fetchone()[0]
+    datas.extend([None] * sem_data)
+    return tuple(datas)
 
 
 def fila_de_abordagem(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[int]:
