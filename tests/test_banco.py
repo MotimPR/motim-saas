@@ -146,3 +146,70 @@ def test_consulta_desligada_exige_motivo(conn):
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE consultas SET enabled = 0 WHERE id = ?", (cid,))
     conn.execute("UPDATE consultas SET enabled = 0, motivo_desligada = 'zero novo único em 3 rodadas' WHERE id = ?", (cid,))
+
+
+# Migração 0002: HubSpot como CRM
+
+def _banco_na_versao_1(caminho):
+    conn = sqlite3.connect(caminho, isolation_level=None)
+    conn.create_function("motim_lapide_hash", 3, lambda v, t, x: "0" * 64, deterministic=True)
+    banco.aplicar_migracao(conn, banco.listar_migracoes()[0])
+    return conn
+
+
+def test_migracao_0002_preserva_os_dados(tmp_path):
+    caminho = tmp_path / "v1.db"
+    antigo = _banco_na_versao_1(caminho)
+    assert banco.versao_atual(antigo) == 1
+    antigo.execute("INSERT INTO pessoas (nome, status, empresa, criado_em, atualizado_em) "
+                   "VALUES ('Pessoa Sintética', 'candidato', 'Empresa Alfa', ?, ?)", (AGORA, AGORA))
+    antigo.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'candidato', ?)",
+                   (AGORA,))
+    antigo.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
+                   "VALUES (1, 'linkedin_slug', 'slug-sintetico', 1, 'manual', ?)", (AGORA,))
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (1, 2)
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    linha = conn.execute("SELECT pessoa_id, status, abordado_em, hubspot_id FROM pessoa_lista").fetchone()
+    assert tuple(linha) == (1, "candidato", None, None)
+    assert conn.execute("SELECT tipo, valor FROM identificadores").fetchone()[:] == ("linkedin_slug", "slug-sintetico")
+    assert conn.execute("SELECT empresa FROM pessoas WHERE id = 1").fetchone()[0] == "Empresa Alfa"
+    conn.close()
+
+
+def test_identificador_hubspot_aceito(conn):
+    pid = inserir_pessoa(conn)
+    conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
+                 "VALUES (?, 'hubspot', 'hs-123', 1, 'hubspot', ?)", (pid, AGORA))
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
+                     "VALUES (?, 'hubspot', 'hs-123', 1, 'hubspot', ?)", (inserir_pessoa(conn), AGORA))
+
+
+def test_abordagem_vira_transicao_e_so_anda_para_a_frente(conn):
+    pid = inserir_pessoa(conn, status="confirmado", confirmado_em=AGORA)
+    conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, 1, 'confirmado', ?)",
+                 (pid, AGORA))
+    conn.execute("UPDATE pessoa_lista SET abordado_em = ?, hubspot_id = 'hs-1' WHERE pessoa_id = ?", (AGORA, pid))
+    linhas = conn.execute("SELECT evento, de, para, hubspot_id, em FROM transicoes_lista WHERE pessoa_id = ?",
+                          (pid,)).fetchall()
+    assert [tuple(l) for l in linhas] == [("abordagem", "confirmado", "confirmado", "hs-1", AGORA)]
+    with pytest.raises(sqlite3.IntegrityError, match="só anda para a frente"):
+        conn.execute("UPDATE pessoa_lista SET abordado_em = NULL, hubspot_id = NULL WHERE pessoa_id = ?", (pid,))
+    with pytest.raises(sqlite3.IntegrityError, match="só anda para a frente"):
+        conn.execute("UPDATE pessoa_lista SET abordado_em = '2026-01-01T00:00:00Z' WHERE pessoa_id = ?", (pid,))
+    # Reabordagem: data mais nova, nova transição.
+    conn.execute("UPDATE pessoa_lista SET abordado_em = '2027-06-01T00:00:00Z' WHERE pessoa_id = ?", (pid,))
+    assert conn.execute("SELECT count(*) FROM transicoes_lista WHERE evento = 'abordagem'").fetchone()[0] == 2
+
+
+def test_status_por_lista_vira_transicao(conn):
+    pid = inserir_pessoa(conn)
+    conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, 1, 'candidato', ?)",
+                 (pid, AGORA))
+    conn.execute("UPDATE pessoa_lista SET status = 'a_confirmar', motivo = 'falta_curso', "
+                 "atualizado_em = '2026-11-14T08:00:00Z' WHERE pessoa_id = ?", (pid,))
+    linha = conn.execute("SELECT evento, de, para, motivo, em FROM transicoes_lista WHERE pessoa_id = ?", (pid,)).fetchone()
+    assert tuple(linha) == ("status", "candidato", "a_confirmar", "falta_curso", "2026-11-14T08:00:00Z")

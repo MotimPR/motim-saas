@@ -97,6 +97,15 @@ CASOS = {
     "lista_pausado_sem_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'pausado', ?)", (AGORA,)),
     "lista_a_confirmar_sem_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'a_confirmar', ?)", (AGORA,)),
     "lista_candidato_com_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, motivo, atualizado_em) VALUES (1, 1, 'candidato', 'cliente', ?)", (AGORA,)),
+    # pessoa_lista: abordagem (0002). Data e id do HubSpot só andam juntos.
+    "lista_abordado_sem_hubspot_id": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, abordado_em, atualizado_em) VALUES (1, 1, 'confirmado', ?, ?)", (AGORA, AGORA)),
+    "lista_hubspot_id_sem_abordado": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, hubspot_id, atualizado_em) VALUES (1, 1, 'confirmado', 'hs-1', ?)", (AGORA,)),
+    "lista_hubspot_id_vazio": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, abordado_em, hubspot_id, atualizado_em) VALUES (1, 1, 'confirmado', ?, '  ', ?)", (AGORA, AGORA)),
+    "lista_abordado_fora_de_iso": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, abordado_em, hubspot_id, atualizado_em) VALUES (1, 1, 'confirmado', '13/11/2026', 'hs-1', ?)", (AGORA,)),
+    # transicoes_lista (0002)
+    "transicao_lista_evento": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'mudou', 'confirmado', ?)", (AGORA,)),
+    "transicao_lista_para": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'status', 'sumido', ?)", (AGORA,)),
+    "transicao_lista_abordagem_sem_hubspot_id": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'abordagem', 'confirmado', ?)", (AGORA,)),
 }
 
 
