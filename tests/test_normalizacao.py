@@ -1,0 +1,41 @@
+import pytest
+
+from motim_crawler.normalizacao import normalizar_chave, normalizar_nome, normalizar_regra
+
+
+def test_regra_tira_acento_e_caixa_e_preserva_separadores():
+    assert normalizar_regra("Ex-Diretora JURÍDICA | Sócia, Conselheira / Ação") == \
+        "ex-diretora juridica | socia, conselheira / acao"
+
+
+def test_regra_unifica_tracos_e_espacos():
+    assert normalizar_regra("Sócio\u2013Fundador\u00a0\u00a0 CEO") == "socio-fundador ceo"
+
+
+def test_chave_troca_separador_por_espaco_sem_colar():
+    assert normalizar_chave("Souza-Lima/Ção") == "souza lima cao"
+    assert "souzalima" not in normalizar_chave("Souza-Lima")
+
+
+def test_as_duas_formas_diferem():
+    texto = "Ex-CEO | Sócia"
+    assert normalizar_regra(texto) != normalizar_chave(texto)
+
+
+@pytest.mark.parametrize("nome, esperado", [
+    ("Dr. José da Silva Filho", "jose da silva filho"),
+    ("Dra. Maria Exemplo Neto, LL.M.", "maria exemplo neto"),
+    ("Fulano Teste Júnior", "fulano teste junior"),
+    ("Fulano Teste Jr.", "fulano teste junior"),
+    ("Beltrano Exemplo Sobrinho MBA", "beltrano exemplo sobrinho"),
+    ("Ciclana Sintética - OAB/SP 123.456", "ciclana sintetica"),
+    ("Prof. Ana-Maria Souza-Lima PhD", "ana maria souza lima"),
+])
+def test_nome(nome, esperado):
+    assert normalizar_nome(nome) == esperado
+
+
+def test_nome_mantem_sufixos_de_familia():
+    for sufixo in ("Filho", "Júnior", "Neto", "Sobrinho"):
+        assert normalizar_nome(f"Pessoa Teste {sufixo}").split()[-1] in {"filho", "junior", "neto", "sobrinho"}
+    assert normalizar_nome("Pessoa Teste Filho") != normalizar_nome("Pessoa Teste Neto")
