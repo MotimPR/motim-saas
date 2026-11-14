@@ -63,7 +63,7 @@ def test_cria_contato_e_negocio_e_grava_o_id(conn, relogio):
     criar_negocio = hs.chamadas("POST", NEGOCIOS)
     assert len(criar_negocio) == 1
     assert _corpo(criar_negocio[0]) == {
-        "properties": {"dealname": "Direito USP - Empresa Zeta", "pipeline": "930425192", "dealstage": "1427905127"},
+        "properties": {"dealname": "Direito USP - Empresa Zeta", "pipeline": "930425192", "dealstage": "1427905126"},
         "associations": [{"to": {"id": r.contato_id},
                           "types": [{"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}]}]}
 
@@ -299,5 +299,5 @@ def test_planejar_nao_chama_nada_e_so_mostra_nomes(conn, relogio):
     assert plano.retomada is None
     assert plano.propriedades_contato == ("firstname", "lastname", "company", "jobtitle", "hs_linkedin_url")
     assert plano.busca_linkedin == CONFIG.abordagem.propriedades_linkedin
-    assert (plano.pipeline, plano.estagio, plano.nome_negocio) == ("930425192", "1427905127",
+    assert (plano.pipeline, plano.estagio, plano.nome_negocio) == ("930425192", "1427905126",
                                                                     "Direito USP - Empresa Zeta")

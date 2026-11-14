@@ -102,7 +102,7 @@ def test_dry_run_da_abordagem_nao_faz_nenhuma_chamada(caminho_banco, conn, relog
     assert hs.requisicoes == []
     assert "nenhuma chamada feita" in texto
     assert "firstname, lastname, company, jobtitle, hs_linkedin_url" in texto
-    assert "pipeline 930425192, estágio 1427905127" in texto
+    assert "pipeline 930425192, estágio 1427905126" in texto
     # Só nomes de propriedade: nenhum dado da pessoa na saída.
     assert "Fulana" not in texto and "fulana-sintetica" not in texto
     assert conn.execute("SELECT count(*) FROM hubspot_abordagens").fetchone()[0] == 0

@@ -44,13 +44,14 @@ propriedades_linkedin = ["hs_linkedin_url", "linkedin_profile_link", "heyreachli
 # Onde gravar a URL do perfil ao criar o contato. Conferido em 14/11/2026.
 propriedade_linkedin_gravar = "hs_linkedin_url"
 
-# Propriedade de origem no contato. Vazia por padrão: conferido em
-# 14/11/2026 que não existe propriedade de origem no contato. Enquanto o
-# Felipe não decide, a origem vai no nome do negócio ("Direito USP - <empresa>").
-# O crawler não cria propriedade nova: a chave só escreve contato e negócio.
+# Propriedade de origem no contato. Decisão do Felipe em 14/11/2026: o admin
+# do HubSpot cria a propriedade de contato "Origem da prospecção" (nome interno
+# origem_da_prospeccao, tipo texto ou lista com a opção "Direito USP"). O
+# crawler só preenche. Enquanto ela não existir, deixe vazio: o contato nasce
+# sem origem e a origem continua no nome do negócio ("Direito USP - <empresa>").
 propriedade_origem = ""
 valor_origem = "Direito USP"
 
 # Negócio criado na abordagem. Conferido em 14/11/2026.
 pipeline = "930425192"  # Pipeline de pré vendas
-estagio = "1427905127"  # Em Cadência
+estagio = "1427905126"  # Leads (decisão do Felipe em 14/11/2026)

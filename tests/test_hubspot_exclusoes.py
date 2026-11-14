@@ -65,7 +65,7 @@ def test_config_versionada_carrega_com_os_valores_conferidos():
                                        "lemlistlinkedinurl")
     assert a.propriedade_linkedin_gravar == "hs_linkedin_url"
     assert a.propriedade_origem == "" and a.valor_origem == "Direito USP"
-    assert (a.pipeline, a.estagio) == ("930425192", "1427905127")
+    assert (a.pipeline, a.estagio) == ("930425192", "1427905126")
 
 
 def test_config_por_variavel_de_ambiente(tmp_path, monkeypatch):
@@ -81,7 +81,7 @@ def test_config_por_variavel_de_ambiente(tmp_path, monkeypatch):
     (("piso_empresas = 20", "piso_empresa = 20"), "chaves"),
     (('estagios_cliente = ["customer"]', "estagios_cliente = []"), "lista não vazia"),
     (('pipeline = "930425192"', 'pipeline = ""'), "não vazio"),
-    (('estagio = "1427905127"', 'estagio = "closedwon"'), "fechado"),
+    (('estagio = "1427905126"', 'estagio = "closedwon"'), "fechado"),
     (('propriedade_linkedin_gravar = "hs_linkedin_url"', 'propriedade_linkedin_gravar = "outra"'), "propriedades_linkedin"),
     (('propriedade_origem = ""', 'propriedade_origem = "Origem Bonita"'), "formato"),
     (("[abordagem]", "[abordagens]"), "seç"),

@@ -123,7 +123,7 @@ Os padrões ficam no `config/hubspot.toml`. Foram conferidos na conta em 14/11/2
 | Ex-cliente | `hs_v2_date_exited_customer` preenchida (não existe propriedade própria) | conferido em 14/11/2026 |
 | Estágios fechados | `1427905134` (Negócio Perdido, pré-vendas), `1428877474` (Ganho), `1428877475` (Perdido), `closedwon`, `closedlost`; qualquer outro é negociação aberta | conferido em 14/11/2026 |
 | Pipelines | pré-vendas `930425192`, vendas 2026 `930504363`, Base Legada 2025 `default` | conferido em 14/11/2026 |
-| Negócio criado | pipeline `930425192`, estágio `1427905127` (Em Cadência), nome "Direito USP - <empresa>" | conferido em 14/11/2026 |
+| Negócio criado | pipeline `930425192`, estágio `1427905126` (Leads, decisão de 14/11/2026), nome "Direito USP - <empresa>" | conferido em 14/11/2026 |
 | URL do LinkedIn no contato | busca em `hs_linkedin_url`, `linkedin_profile_link`, `heyreachliurl`, `lemlistlinkedinurl`; grava em `hs_linkedin_url` | conferido em 14/11/2026 |
 | Origem no contato | vazia: não existe propriedade de origem; a origem vai no nome do negócio até o Felipe decidir | a decidir |
 | Piso de empresas | 20 | a conferir: perto do total real, com folga |
