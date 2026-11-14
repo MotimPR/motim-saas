@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 CHAVES_AMBIENTE: tuple[str, ...] = (
-    "BRAVE_SEARCH_API_KEY",
+    "MOTIM_BRAVE_TOKEN",
     "APOLLO_API_KEY",
     "MOTIM_HUBSPOT_TOKEN",
     "IA_API_KEY",

@@ -1,0 +1,39 @@
+# Brave Search API (decisão 21, 13/11/2026): só na cota gratuita. Nenhuma
+# chamada paga sem aprovação do Felipe.
+#
+# Lido por motim_crawler/brave/config.py com tomllib. Toda chave é
+# obrigatória e chave desconhecida é erro. Nenhuma chave de API mora aqui: o
+# token fica em MOTIM_BRAVE_TOKEN, no .env.
+#
+# Os valores abaixo são PROVISÓRIOS. Cada um diz onde conferir.
+
+[api]
+# Resultados por página (parâmetro count). A conferir na documentação da
+# Brave: o máximo aceito para a busca web. Pedir acima do aceito pode voltar
+# zero com sucesso.
+count_max = 20
+
+# Maior offset aceito (parâmetro offset, contado em páginas, a partir de 0).
+# A conferir na documentação da Brave. Com 9, a consulta lê até 10 páginas;
+# bater aqui com resultado sobrando marca a consulta como saturada.
+offset_max = 9
+
+# Intervalo mínimo entre duas requisições, em segundos. A conferir no plano
+# gratuito (limite de requisições por segundo).
+intervalo_minimo_segundos = 1.0
+
+# Timeout de cada requisição, em segundos.
+timeout_segundos = 15.0
+
+[plano]
+# Chamadas por mês (cada página é uma chamada, e cada nova tentativa também).
+# Provisória, a conferir no plano gratuito da Brave. Fica abaixo do plano de
+# propósito: o crawler para limpo antes de a Brave recusar.
+cota_mensal = 1000
+
+[sondagem]
+# Consultas por sondagem quando nenhuma é nomeada (as pendentes vêm primeiro).
+amostra = 8
+
+# Teto de chamadas por sondagem, além da cota do mês.
+teto_chamadas = 40
