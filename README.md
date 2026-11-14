@@ -125,7 +125,7 @@ Os padrões ficam no `config/hubspot.toml`. Foram conferidos na conta em 14/11/2
 | Pipelines | pré-vendas `930425192`, vendas 2026 `930504363`, Base Legada 2025 `default` | conferido em 14/11/2026 |
 | Negócio criado | pipeline `930425192`, estágio `1427905126` (Leads, decisão de 14/11/2026), nome "Direito USP - <empresa>" | conferido em 14/11/2026 |
 | URL do LinkedIn no contato | busca em `hs_linkedin_url`, `linkedin_profile_link`, `heyreachliurl`, `lemlistlinkedinurl`; grava em `hs_linkedin_url` | conferido em 14/11/2026 |
-| Origem no contato | vazia: não existe propriedade de origem; a origem vai no nome do negócio até o Felipe decidir | a decidir |
+| Origem no contato | propriedade `origem_da_prospeccao` (valor "Direito USP"), a criar pelo admin do HubSpot; vazia na configuração até existir | decisão de 14/11/2026 |
 | Piso de empresas | 20 | a conferir: perto do total real, com folga |
 | Escopos do app | lista acima | a conferir ao criar o app |
 | Busca pelo perfil | operador `CONTAINS_TOKEN` com o slug; a decisão é da chave forte, aqui | a conferir com um contato real: se a busca não achar slug com hífen, a busca por nome com empresa ainda evita a duplicata |
@@ -193,7 +193,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - Cliente da Brave Search API atrás de `AdaptadorFonte`, com teto por rodada e erros com tipo.
 - Registro de consultas versionado (definição sem nomes) e carga validada.
 - Importadores: export do LinkedIn do Gaba, CVM.
-- HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); decidir a propriedade de origem no contato.
+- HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
 - Etapas de enriquecimento, gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir) e confirmação.
 - Exclusão por empresa pela chave canônica também nas exclusões manuais (as do HubSpot já casam pela chave).
 - Fusão de pessoas, conflitos de valor e histórico de cargos.
