@@ -34,12 +34,21 @@ import json
 import logging
 import os
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+
+from motim_crawler.http import (  # noqa: F401 (reexportados)
+    FalhaRede,
+    Requisicao,
+    RespostaHttp,
+    Transporte,
+    cabecalho as _cabecalho,
+    chave_bem_formada,
+    ler_retry_after as _ler_retry_after,
+    transporte_urllib,
+)
 
 BASE_URL = "https://api.hubapi.com"
 VARIAVEL_TOKEN = "MOTIM_HUBSPOT_TOKEN"
@@ -65,56 +74,8 @@ ITENS_POR_PAGINA = 100
 log = logging.getLogger("motim_crawler.hubspot")
 
 
-# Transporte
-
-@dataclass(frozen=True)
-class Requisicao:
-    metodo: str
-    url: str
-    cabecalhos: Mapping[str, str]
-    corpo: bytes | None
-    timeout: float
-
-
-@dataclass(frozen=True)
-class RespostaHttp:
-    status: int
-    cabecalhos: Mapping[str, str]
-    corpo: bytes
-
-
-class FalhaRede(Exception):
-    """Timeout ou falha de rede no transporte. Vira ErroTransitorio no cliente."""
-
-
-Transporte = Callable[[Requisicao], RespostaHttp]
-
-
-class _SemRedirecionamento(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
-        # Devolver None faz o urllib levantar HTTPError com o 3xx, que o
-        # cliente trata como resposta inválida. O token não sai do host.
-        return None
-
-
-def transporte_urllib(req: Requisicao) -> RespostaHttp:
-    """Transporte real, com urllib. Os testes nunca o usam (há fixture que o barra)."""
-    pedido = urllib.request.Request(req.url, data=req.corpo, method=req.metodo, headers=dict(req.cabecalhos))
-    abridor = urllib.request.build_opener(_SemRedirecionamento)
-    try:
-        with abridor.open(pedido, timeout=req.timeout) as resposta:
-            return RespostaHttp(resposta.status, dict(resposta.headers.items()), resposta.read())
-    except urllib.error.HTTPError as exc:
-        try:
-            corpo = exc.read() or b""
-        except Exception:
-            corpo = b""
-        cabecalhos = dict(exc.headers.items()) if exc.headers is not None else {}
-        return RespostaHttp(exc.code, cabecalhos, corpo)
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        # Só o tipo do erro: a mensagem do sistema pode trazer o endereço.
-        raise FalhaRede(type(exc).__name__) from None
-
+# Transporte: o comum a todo cliente mora em motim_crawler/http.py e é
+# reexportado aqui com os nomes de antes.
 
 # Desfechos
 
@@ -177,14 +138,6 @@ def token_do_ambiente() -> str:
     return token
 
 
-def _cabecalho(cabecalhos: Mapping[str, str], nome: str) -> str | None:
-    alvo = nome.lower()
-    for chave, valor in cabecalhos.items():
-        if chave.lower() == alvo:
-            return valor
-    return None
-
-
 def _categoria(corpo: bytes) -> str:
     """Categoria de erro do HubSpot (ex.: VALIDATION_ERROR). Nunca a mensagem, que pode ecoar dados."""
     try:
@@ -217,7 +170,7 @@ class ClienteHubSpot:
         token = (self.token or "").strip()
         if not token:
             raise ErroConfiguracao(f"{VARIAVEL_TOKEN} vazio")
-        if any(c.isspace() or ord(c) < 33 for c in token):
+        if not chave_bem_formada(token):
             # Quebra de linha no token injetaria cabeçalho. Sem eco do valor.
             raise ErroConfiguracao(f"{VARIAVEL_TOKEN} malformado (tem espaço ou caractere de controle)")
         self.token = token
@@ -422,16 +375,6 @@ class ClienteHubSpot:
         if not isinstance(dados, dict) or dados.get("name") != nome:
             raise ErroRespostaInvalida(f"GET {caminho}: esquema da propriedade fora do formato")
         return True
-
-
-def _ler_retry_after(valor: str | None) -> float | None:
-    if valor is None:
-        return None
-    try:
-        segundos = float(valor.strip())
-    except ValueError:
-        return None
-    return segundos if segundos >= 0 else None
 
 
 def _id_seguro(objeto_id: str) -> str:

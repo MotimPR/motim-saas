@@ -12,7 +12,7 @@ import json
 import sqlite3
 from urllib.parse import urlsplit
 
-from motim_crawler import VERSAO_REGRAS
+from motim_crawler import VERSAO_REGRAS, regua
 from motim_crawler.adaptadores import (
     Consulta,
     ErroConta,
@@ -22,16 +22,14 @@ from motim_crawler.adaptadores import (
     conferir_estrutura,
 )
 from motim_crawler.banco import tem_lapide
-from motim_crawler.chave import TIPO_CHAVE_FORTE, VERSAO_CHAVE, chave_forte
-from motim_crawler.evidencia import Forca, avaliar_escola_curso
+from motim_crawler.chave import TIPO_CHAVE_FORTE, VERSAO_CHAVE
+from motim_crawler.evidencia import Forca
 from motim_crawler.motivos import Motivo
 from motim_crawler.nota import VERSAO_NOTA, calcular_nota
 from motim_crawler.normalizacao import normalizar_nome
-from motim_crawler.papel import Papel, classificar_papel
-from motim_crawler.prefiltro import marcar
+from motim_crawler.papel import Papel
 from motim_crawler.relogio import agora_iso
 from motim_crawler.rodada import Contadores, Contexto, Plano, StatusRodada
-from motim_crawler.titulo import parse_titulo
 
 TETO_CHAMADAS_PADRAO = 100
 
@@ -167,27 +165,18 @@ def _processar_item(ctx: Contexto, rodada_id: int, lista_id: int, consulta: Cons
                     c: Contadores) -> None:
     conn = ctx.conn
     c.buscados += 1
-    slug = chave_forte(item.url)
-    if slug is None:
-        c.descartar(Motivo.URL_NAO_PERFIL)
+    # As regras puras moram em regua.avaliar_item, a mesma que a sondagem usa.
+    av = regua.avaliar_item(item)
+    if av.descarte_identidade is not None:
+        c.descartar(av.descarte_identidade)
         return
-    titulo = parse_titulo(item.titulo)
-    if titulo is None:
-        c.descartar(Motivo.TITULO_ILEGIVEL)
-        return
-    if titulo.membro_linkedin:
-        c.descartar(Motivo.MEMBRO_LINKEDIN)
-        return
+    slug, titulo = av.slug, av.titulo
+    assert slug is not None and titulo is not None
     if tem_lapide(conn, TIPO_CHAVE_FORTE, slug, ctx.segredo):
         c.descartar(Motivo.LAPIDE)
         return
 
-    # Só o trecho (e o título) provam; a consulta nunca vira evidência.
-    melhor_texto, melhor = item.titulo, avaliar_escola_curso(item.titulo)
-    pelo_trecho = avaliar_escola_curso(item.trecho)
-    ordem = {Forca.FORTE: 3, Forca.MEDIA: 2, Forca.FRACA: 1, None: 0}
-    if ordem[pelo_trecho.forca] > ordem[melhor.forca]:
-        melhor_texto, melhor = item.trecho, pelo_trecho
+    melhor_texto, melhor = av.texto_evidencia, av.escola
     agora = agora_iso(ctx.relogio)
 
     # A dedup vem antes do pré-filtro: evidência velha não veta quem já está no banco.
@@ -202,18 +191,13 @@ def _processar_item(ctx: Contexto, rodada_id: int, lista_id: int, consulta: Cons
             conn.execute("COMMIT")
         return
 
-    marcas = marcar(titulo, item.trecho)
-    if "obituario" in {m.categoria for m in marcas.marcas}:
-        c.descartar(Motivo.OBITUARIO)
+    if av.descarte_admissao is not None:
+        c.descartar(av.descarte_admissao)
         return
-    if melhor.forca is None:
-        c.descartar(Motivo.SEM_ESCOLA_CURSO)
-        return
-    if any(m.categoria == "estudante" and m.atual and m.campo == "cargo" for m in marcas.marcas):
-        c.descartar(Motivo.ESTUDANTE)
-        return
+    assert av.marcas is not None and av.papel is not None and melhor.forca is not None
 
-    papel = classificar_papel(titulo.cargo)
+    papel = av.papel
+    marcas = av.marcas
     nota = calcular_nota(forca_escola=melhor.forca, papel=papel.papel if papel.papel != Papel.INDEFINIDO else None)
     marcas_json = json.dumps(
         [{"categoria": m.categoria, "termo": m.termo, "campo": m.campo, "atual": m.atual} for m in marcas.marcas],
