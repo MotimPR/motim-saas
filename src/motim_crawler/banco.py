@@ -109,6 +109,22 @@ def abrir(caminho: Path, *, somente_leitura: bool = False, segredo: bytes | None
     return conn
 
 
+def copiar_para_memoria(conn: sqlite3.Connection, *, segredo: bytes | None) -> sqlite3.Connection:
+    """Cópia do banco em memória, para a simulação rodar o caminho real sem tocar o arquivo.
+
+    A origem pode estar aberta só para leitura. A cópia nasce com a mesma
+    configuração (chaves estrangeiras, função da lápide) e some ao fechar.
+    """
+    memoria = sqlite3.connect(":memory:", isolation_level=None)
+    try:
+        conn.backup(memoria)
+        _configurar(memoria, segredo)
+    except Exception:
+        memoria.close()
+        raise
+    return memoria
+
+
 def pendentes(conn: sqlite3.Connection | None) -> list[Migracao]:
     atual = versao_atual(conn) if conn is not None else 0
     return [m for m in listar_migracoes() if m.numero > atual]

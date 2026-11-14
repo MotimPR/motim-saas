@@ -185,17 +185,38 @@ def resumo_markdown(conn: sqlite3.Connection, rodada_id: int) -> str:
         "",
         "Medido nesta rodada:",
         "",
-        f"- Chamadas: {r['chamadas']}",
-        f"- Resultados buscados: {r['buscados']}",
-        f"- Novos: {r['novos']}",
-        f"- Duplicados: {r['duplicados']}",
-        f"- Descartados: {r['descartados']}",
-        f"- Alterados: {r['alterados']}",
-        f"- Erros: {r['erros']}",
-        f"- Pendentes: {r['pendentes']}",
     ]
+    if r["etapa"] == "importacao":
+        # Importação de conjunto inteiro: cada linha lida chega a um destino só.
+        parametros = json.loads(r["parametros"])
+        linhas += [
+            f"- Linhas lidas: {r['buscados']}",
+            f"- Pessoas novas: {r['novos']}",
+            f"- Atualizadas: {r['alterados']}",
+            f"- Reencontradas sem mudança: {r['duplicados']}",
+            f"- Ignoradas: {r['descartados']}",
+        ]
+        for arquivo in parametros.get("arquivos", []):
+            linhas.append(f"- Arquivo: {arquivo['nome']}, {arquivo['linhas']} linha(s), sha256 {arquivo['sha256'][:16]}")
+        resultado = parametros.get("resultado", {})
+        if resultado:
+            linhas += ["", "Resultado da carga:", ""]
+            linhas += [f"- {chave}: {valor}" for chave, valor in sorted(resultado.items())]
+        titulo_motivos = "Ignoradas por motivo:"
+    else:
+        linhas += [
+            f"- Chamadas: {r['chamadas']}",
+            f"- Resultados buscados: {r['buscados']}",
+            f"- Novos: {r['novos']}",
+            f"- Duplicados: {r['duplicados']}",
+            f"- Descartados: {r['descartados']}",
+            f"- Alterados: {r['alterados']}",
+            f"- Erros: {r['erros']}",
+            f"- Pendentes: {r['pendentes']}",
+        ]
+        titulo_motivos = "Descartes por motivo:"
     if motivos:
-        linhas += ["", "Descartes por motivo:", ""]
+        linhas += ["", titulo_motivos, ""]
         linhas += [f"- {motivo}: {n}" for motivo, n in motivos.items()]
     if r["erro"]:
         linhas += ["", f"Erro: {r['erro']}"]
