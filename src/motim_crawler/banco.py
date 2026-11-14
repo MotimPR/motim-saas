@@ -133,15 +133,47 @@ def criar_ou_migrar(caminho: Path, *, segredo: bytes | None = None) -> tuple[int
         conn.close()
 
 
+# Primeira linha da migração que recria uma tabela-pai (ver aplicar_migracao).
+MARCA_SEM_CHAVES_ESTRANGEIRAS = "-- motim: foreign_keys=off"
+
+
 def aplicar_migracao(conn: sqlite3.Connection, migracao: Migracao) -> None:
-    """Aplica uma migração e o novo user_version na mesma transação."""
-    script = f"BEGIN;\n{migracao.sql}\nPRAGMA user_version = {migracao.numero};\nCOMMIT;"
+    """Aplica uma migração e o novo user_version na mesma transação.
+
+    Migração que começa com ``MARCA_SEM_CHAVES_ESTRANGEIRAS`` roda com as
+    chaves estrangeiras desligadas, como manda a documentação do SQLite para
+    recriar uma tabela que outras referenciam: o PRAGMA só muda fora de
+    transação, e com as chaves ligadas o DROP da tabela-pai falha. Antes do
+    COMMIT, ``PRAGMA foreign_key_check`` confere que nada ficou órfão; se
+    ficou, tudo é desfeito. As chaves voltam ligadas em qualquer desfecho.
+    """
+    sem_chaves = migracao.sql.lstrip().startswith(MARCA_SEM_CHAVES_ESTRANGEIRAS)
+    if not sem_chaves:
+        script = f"BEGIN;\n{migracao.sql}\nPRAGMA user_version = {migracao.numero};\nCOMMIT;"
+        try:
+            conn.executescript(script)
+        except sqlite3.Error:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        return
+    ligadas = conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    conn.execute("PRAGMA foreign_keys = OFF")
     try:
-        conn.executescript(script)
-    except sqlite3.Error:
+        conn.executescript(f"BEGIN;\n{migracao.sql}\nPRAGMA user_version = {migracao.numero};")
+        orfas = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if orfas:
+            raise ErroBanco(f"migração {migracao.nome} deixaria {len(orfas)} referência(s) órfã(s); nada aplicado")
+        conn.execute("COMMIT")
+    except BaseException:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
         raise
+    finally:
+        if ligadas:
+            conn.execute("PRAGMA foreign_keys = ON")
+            if conn.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+                raise ErroBanco("não consegui religar foreign_keys depois da migração")
 
 
 def contar_por_status(conn: sqlite3.Connection) -> dict[str, int]:
