@@ -406,6 +406,11 @@ class AdaptadorBrave:
     def __init__(self, cliente: ClienteBrave) -> None:
         self.cliente = cliente
 
+    @property
+    def limite_restante(self) -> str | None:
+        """Último X-RateLimit-Remaining que a Brave mandou (para o relatório)."""
+        return self.cliente.limite_restante
+
     def buscar(self, consulta: Consulta) -> ResultadoBrave:
         rotulo = f"GET {CAMINHO_BUSCA} (consulta {consulta.id})"
         antes = self.cliente.chamadas
