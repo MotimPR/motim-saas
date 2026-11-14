@@ -1,0 +1,79 @@
+# Importadores de conjunto inteiro: Connections.csv do Gaba e formulário de
+# referência da CVM.
+#
+# Lido por motim_crawler/importadores/config.py com tomllib. Toda chave é
+# obrigatória e chave desconhecida é erro, para um erro de digitação não virar
+# padrão calado. Nenhum dado de pessoa mora aqui; os arquivos baixados ficam
+# em data/, fora do git e do vault.
+
+[connections]
+# Piso de sanidade: export com menos linhas de dado que isto é indisponível
+# (nunca "ninguém é 1º grau"). A conferir: ajuste para perto do total real de
+# conexões do Gaba, com folga para baixo.
+piso_linhas = 100
+
+# Export com menos linhas que esta fração da última carga ok da mesma fonte é
+# indisponível (export cortado ou de outra conta).
+fracao_minima_anterior = 0.5
+
+# Fração máxima de linhas com caractere de substituição ou sinal de dupla
+# codificação. Acima disso a carga inteira é erro; abaixo, só as linhas sujas
+# são ignoradas, com motivo.
+limite_linhas_sujas = 0.005
+
+[cvm]
+# A CONFERIR NO LAYOUT ATUAL DA CVM. Nada nesta seção foi conferido num
+# arquivo real: a fonte não estava acessível quando o importador foi escrito.
+# Antes do primeiro --apply, abra o arquivo baixado e confira o nome do
+# arquivo, o separador, o encoding e cada nome de coluna abaixo; o importador
+# recusa o arquivo se faltar coluna mapeada, e mojibake acima do limite é erro.
+#
+# Dados abertos da CVM, formulário de referência (FRE) das companhias abertas:
+# o zip do ano traz um CSV por quadro do formulário; o dos administradores e
+# conselheiros é o que este importador lê, já extraído na pasta indicada.
+encoding = "latin-1"
+separador = ";"
+arquivo = "fre_cia_aberta_administrador_membro_conselho_fiscal_{ano}.csv"
+url_conjunto = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FRE/DADOS/fre_cia_aberta_{ano}.zip"
+
+# Mesmo papel dos campos de [connections]. A conferir com o volume real.
+piso_linhas = 100
+fracao_minima_anterior = 0.5
+limite_linhas_sujas = 0.005
+
+# Nome lógico -> nome da coluna no CSV. A conferir no layout atual da CVM.
+# Só estas colunas são lidas (minimização): CPF, nascimento e endereço nunca
+# entram, nem em memória. Vazio ("") quer dizer que a coluna não existe no
+# layout; cnpj, empresa, nome, cargo e formacao são obrigatórias.
+[cvm.colunas]
+cnpj = "CNPJ_Companhia"
+empresa = "Nome_Companhia"
+codigo_cvm = ""
+data_referencia = "Data_Referencia"
+versao = "Versao"
+id_documento = "ID_Documento"
+nome = "Nome"
+orgao = "Orgao_Administracao"
+cargo = "Cargo_Eletivo_Ocupado"
+complemento_cargo = "Complemento_Cargo_Eletivo_Ocupado"
+data_eleicao = "Data_Eleicao"
+# Colunas de texto livre onde se procura a formação (a âncora de ex-aluno).
+formacao = ["Experiencia_Profissional"]
+
+# Tabela de correspondência do cargo estruturado da CVM para o papel. O cargo
+# entra sem o código numérico do começo ("22 - ") e comparado sem acento,
+# caixa e pontuação. Cargo fora da tabela é contado, e o parser de cargo
+# (papel.py) decide. A conferir no vocabulário atual da CVM.
+[cvm.papel_por_cargo]
+"Diretor Presidente / Superintendente" = "decisor"
+"Diretor Vice-Presidente / Superintendente" = "decisor"
+"Diretor de Relações com Investidores" = "decisor"
+"Outros Diretores" = "decisor"
+"Presidente do Conselho de Administração" = "decisor"
+"Vice Presidente Cons. de Administração" = "decisor"
+"Conselho de Administração (Efetivo)" = "decisor"
+"Conselho de Adm. Independente (Efetivo)" = "decisor"
+"Conselho de Administração (Suplente)" = "a_classificar"
+"Conselho de Adm. Independente (Suplente)" = "a_classificar"
+"Presidente do C.A. e Diretor Presidente" = "decisor"
+"Conselheiro(Efetivo) e Diretor Presidente" = "decisor"

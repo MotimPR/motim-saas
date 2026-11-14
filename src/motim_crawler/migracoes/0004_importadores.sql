@@ -132,6 +132,10 @@ CREATE TABLE relacoes_conhecidas (
 
 CREATE INDEX relacoes_conhecidas_presentes ON relacoes_conhecidas (chave) WHERE ausente_desde IS NULL;
 
+-- A chave canônica procura pessoas pelo nome normalizado a cada linha de
+-- importação; sem índice, cada linha varreria a tabela inteira.
+CREATE INDEX pessoas_nome_canonico ON pessoas (nome_canonico) WHERE nome_canonico IS NOT NULL;
+
 -- Fontes de conjunto inteiro: o que cada uma prova e com que força. A força
 -- da fonte é a da prova principal; a de cada evidência fica no código do
 -- importador e nunca passa da força da fonte. Continuam desligadas para a

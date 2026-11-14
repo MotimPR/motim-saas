@@ -89,3 +89,51 @@ def avaliar_escola_curso(texto: str | None) -> AvaliacaoEscola:
     if melhor is None:
         return AvaliacaoEscola(None, None, negativos, empregadora)
     return AvaliacaoEscola(melhor[0], melhor[1], negativos, empregadora)
+
+
+# Fonte de conjunto inteiro (CVM, formulário de referência): a formação vem em
+# prosa livre, com várias formações e cargos no mesmo parágrafo. A âncora de
+# ex-aluno exige, dentro de UMA frase, a evidência forte (o par ligado de
+# PARES_FORTES) ou "Arcadas" junto de "Direito", sem sinal negativo (Ribeirão
+# Preto, Universidade São Francisco) e sem a USP como empregadora. "USP" e
+# "Direito" em frases ou itens diferentes não ancoram: "Direito pela PUC-SP ·
+# MBA pela USP" não é ex-aluno da Faculdade de Direito.
+APELIDOS_ESCOLA_CONJUNTO: tuple[str, ...] = ("arcadas",)
+
+# Fim de frase: ponto, exclamação ou interrogação, espaço e maiúscula ou
+# dígito. Abreviação no meio ("Univ. de São Paulo") parte a frase e perde a
+# âncora, o que é o lado seguro do erro.
+_FIM_DE_FRASE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-Ý0-9])")
+
+TAMANHO_MAXIMO_TRECHO = 400
+
+
+@dataclass(frozen=True)
+class AncoraConjunto:
+    termo: str
+    # A frase que prova, como veio (cortada em TAMANHO_MAXIMO_TRECHO).
+    frase: str
+
+
+def frases(texto: str) -> list[str]:
+    partes: list[str] = []
+    for bloco in _SEGMENTO.split(texto):
+        partes.extend(p.strip() for p in _FIM_DE_FRASE.split(bloco))
+    return [p for p in partes if p]
+
+
+def avaliar_ancora_conjunto(texto: str | None) -> AncoraConjunto | None:
+    """Âncora de ex-aluno num texto de formação de fonte de conjunto, ou None."""
+    if not texto:
+        return None
+    for frase in frases(texto):
+        avaliacao = avaliar_escola_curso(frase)
+        if avaliacao.negativos or avaliacao.usp_empregadora:
+            continue
+        if avaliacao.forca == Forca.FORTE and avaliacao.termo:
+            return AncoraConjunto(avaliacao.termo, frase[:TAMANHO_MAXIMO_TRECHO])
+        normalizado = normalizar_regra(frase)
+        apelido = primeiro_que_casa(APELIDOS_ESCOLA_CONJUNTO, normalizado)
+        if apelido and casa("direito", normalizado) and primeiro_que_casa(_EMPREGO, normalizado) is None:
+            return AncoraConjunto(f"{apelido} + direito", frase[:TAMANHO_MAXIMO_TRECHO])
+    return None
