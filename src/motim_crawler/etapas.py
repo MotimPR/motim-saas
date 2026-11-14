@@ -28,6 +28,7 @@ from motim_crawler.motivos import Motivo
 from motim_crawler.nota import VERSAO_NOTA, calcular_nota
 from motim_crawler.normalizacao import normalizar_nome
 from motim_crawler.papel import Papel
+from motim_crawler.relacoes import gravar_evidencia_relacao, relacao_presente
 from motim_crawler.relogio import agora_iso
 from motim_crawler.rodada import Contadores, Contexto, Plano, StatusRodada
 
@@ -221,6 +222,12 @@ def _processar_item(ctx: Contexto, rodada_id: int, lista_id: int, consulta: Cons
             (pessoa_id, TIPO_CHAVE_FORTE, slug, VERSAO_CHAVE, consulta.fonte, agora),
         )
         _gravar_evidencia(conn, pessoa_id, consulta, rodada_id, item, melhor_texto, melhor.forca, melhor.termo, agora)
+        # O 1º grau do Gaba guardado pelo export vira evidência da pessoa nova.
+        relacao = relacao_presente(conn, slug)
+        if relacao is not None:
+            gravar_evidencia_relacao(conn, pessoa_id, conectado_em=relacao["conectado_em"],
+                                     localizador=f"relação conhecida do export de {relacao['visto_em']}",
+                                     rodada_id=rodada_id, agora=agora)
         conn.execute(
             "INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, ?, 'candidato', ?)",
             (pessoa_id, lista_id, agora),

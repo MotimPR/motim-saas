@@ -10,11 +10,11 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A Brave segue desligada na descoberta até a F0 medir. Apollo e IA entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A Brave segue desligada na descoberta até a F0 medir. Apollo e IA entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
 
 Princípios que o código já segue:
 
-- **Simulação por padrão.** Todo comando só simula; gravar ou chamar fonte exige `--apply`. A simulação abre o banco só para leitura e não chama adaptador nenhum (provado por teste). A única exceção é a simulação de `hubspot sincronizar-exclusoes`, que lê o HubSpot (só GET) para mostrar os totais, sem gravar nada.
+- **Simulação por padrão.** Todo comando só simula; gravar ou chamar fonte exige `--apply`. A simulação abre o banco só para leitura e não chama adaptador nenhum (provado por teste). Duas exceções: a simulação de `hubspot sincronizar-exclusoes`, que lê o HubSpot (só GET) para mostrar os totais, sem gravar nada; e a de `importar`, que lê o arquivo local da fonte (sem rede) e roda a carga inteira numa cópia do banco em memória, pelo mesmo caminho do `--apply`, sem tocar o arquivo do banco.
 - **Nenhuma pessoa some sem registro.** Status em vocabulário fechado; todo status fora da fila (descartado, estacionado, pausado, a confirmar) exige motivo da categoria certa, com CHECK no banco.
 - **Dois gates separados.** Entrar no banco: só a âncora de ex-aluno descarta (escola e curso no trecho, perfil de verdade, sem lápide); cargo, setor e escritório viram rótulo. Entrar na fila de abordagem: uma única função, `fila.elegivel_para_abordar(pessoa, lista)`. Alargar o banco não alarga a fila.
 - **O HubSpot é o CRM; o banco local só descobre e qualifica** (decisão de 13/11/2026). A pessoa entra no HubSpot só quando é abordada; daí em diante o relacionamento mora lá, e o banco guarda a ligação por id e a data da abordagem. `confirmado` é o fim da linha: nenhuma etapa muda esse status por conta própria, exceto a reconfirmação de cargo (para `pausado` ou `a_confirmar`), regra que mora em `fila.status_a_gravar`.
@@ -56,17 +56,21 @@ python -m motim_crawler hubspot sincronizar-exclusoes            # lê o HubSpot
 python -m motim_crawler hubspot sincronizar-exclusoes --apply    # troca as exclusões, tudo ou nada
 python -m motim_crawler abordado --pessoa 12 --lista direito_usp --criar-no-hubspot           # mostra o que criaria, sem chamada
 python -m motim_crawler abordado --pessoa 12 --lista direito_usp --criar-no-hubspot --apply   # cria contato e negócio
+python -m motim_crawler importar connections --arquivo data/importacoes/Connections.csv --data-export 2026-11-14            # simula
+python -m motim_crawler importar connections --arquivo data/importacoes/Connections.csv --data-export 2026-11-14 --apply    # grava, tudo ou nada
+python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026            # simula
+python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026 --apply    # grava, tudo ou nada
 python -m motim_crawler sondar                                   # F0 simulada: consultas, chamadas e cota, sem chamar
 python -m motim_crawler sondar --apply                           # F0: chama a Brave dentro do teto e da cota
 ```
 
 O `abordado` só aceita quem está `confirmado` e elegível na lista. O id do contato vem de fora (`--hubspot-id`, para quem já foi criado à mão) ou da API (`--criar-no-hubspot`). Com `--apply`, grava a data e o id na linha da lista, o id em `identificadores` e a transição em `transicoes_lista`, numa transação só.
 
-Opções úteis: `--db <caminho>` (ou `MOTIM_DB`), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente).
+Opções úteis: `--db <caminho>` (ou `MOTIM_DB`), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--config-importadores <caminho>` (ou `MOTIM_IMPORTADORES_CONFIG`; padrão `config/importadores.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente).
 
 Só o `init --apply` cria o arquivo do banco. Os outros comandos abrem com `mode=rw` (ou `mode=ro` em simulação) e falham com aviso se o caminho estiver errado, em vez de criar um banco vazio.
 
-O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escrito de forma atômica, só com números agregados.
+O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escrito de forma atômica, só com números agregados (a importação grava como etapa `importacao`).
 
 ### Códigos de saída
 
@@ -86,7 +90,7 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 python -m pytest -q
 ```
 
-Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` real for chamado. O HubSpot e a Brave dos testes são transportes falsos em memória (`tests/hubspot_falso.py`, `tests/brave_falso.py`) com respostas no formato das APIs (CRM v3; busca web da Brave). As fixtures são sintéticas, sem nome real.
+Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` real for chamado. O HubSpot e a Brave dos testes são transportes falsos em memória (`tests/hubspot_falso.py`, `tests/brave_falso.py`) com respostas no formato das APIs (CRM v3; busca web da Brave). Os arquivos do Connections.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`). As fixtures são sintéticas, sem nome real.
 
 ## Integração com o HubSpot
 
@@ -135,6 +139,45 @@ Os padrões ficam no `config/hubspot.toml`. Foram conferidos na conta em 14/11/2
 | Busca pelo perfil | operador `CONTAINS_TOKEN` com o slug; a decisão é da chave forte, aqui | a conferir com um contato real: se a busca não achar slug com hífen, a busca por nome com empresa ainda evita a duplicata |
 
 O crawler não cria propriedade, pipeline nem estágio: a chave só escreve contato e negócio.
+
+## Importadores (Connections.csv e CVM)
+
+As duas fontes de "conjunto inteiro com filtro local". Cada uma tem um adaptador (`AdaptadorConjunto`, a única peça que lê o arquivo) e uma etapa de importação, que decide quem vira pessoa, quem só soma evidência e quem fica de fora. Regras comuns:
+
+- **Tudo ou nada.** A carga roda numa transação só; qualquer erro desfaz tudo e a rodada fica `abortada`, com o erro. Erro de leitura (arquivo truncado, coluna faltando, encoding errado) recusa a carga antes de gravar.
+- **Conjunto inteiro só vale inteiro.** Arquivo ausente, vazio, abaixo do piso (`piso_linhas`) ou com menos linhas que metade da última carga ok da mesma fonte (`fracao_minima_anterior`) é indisponível, nunca "ninguém". Linha com número errado de colunas, ou aspas sem fim, invalida a carga.
+- **Leitura estrita no encoding declarado**, sem `errors="replace"`. A sujeira (caractere de substituição e sinais de dupla codificação, como "Ã£") é medida por linha: acima de `limite_linhas_sujas` a carga é erro; abaixo, só as linhas sujas são ignoradas, com motivo. Nada é consertado no chute.
+- **Dedup pelas duas chaves antes de criar pessoa:** a chave forte da fonte (o perfil do LinkedIn; na CVM, CNPJ com o nome) e a chave canônica (nome normalizado com uma das empresas já vistas da pessoa). Canônica que casa com mais de uma pessoa é ignorada (`canonica_ambigua`); canônica igual com chave forte diferente vai para revisão (`conflito_de_chave`).
+- **Atualizar não é trocar.** Reencontrar quem já existe grava evidência nova e liga a chave que faltava; nome, cargo e empresa só se preenchem quando vazios. O valor diferente fica como evidência datada (contado em `cargos_divergentes`) para a reconfirmação de cargo decidir. Nenhuma importação muda status: evidência velha não rebaixa ninguém.
+- **Idempotente.** A evidência tem uma referência estável na origem (o export de uma data, o formulário de um ano de uma companhia) na chave de dedup; rodar o mesmo arquivo de novo não grava nada novo.
+- **A fonte está na tabela `fontes`**, com o que prova e a força. O importador só grava evidência de prova que a fonte declara, e a força da evidência nunca passa da força da fonte.
+- **A rodada grava os totais** (linhas lidas, novas, atualizadas, reencontradas sem mudança e ignoradas por motivo), os arquivos lidos (nome, sha256, linhas) e o resultado da carga; toda linha lida chega a um destino só, e a soma é conferida.
+
+### Connections.csv (export do LinkedIn do Gaba)
+
+**Como baixar:** na conta do Gaba, LinkedIn, Configurações e privacidade, Privacidade de dados, Obter uma cópia dos seus dados, marcar só "Conexões" e pedir o arquivo. O LinkedIn manda o link por e-mail em alguns minutos; o zip traz o `Connections.csv`. Guarde em `data/importacoes/` (fora do git e do vault; `data/` e `*.csv` estão no `.gitignore`) e anote a data do export, que vai em `--data-export`.
+
+**Formato lido:** linhas de aviso antes do cabeçalho (a primeira começa por "Notes:"), colunas `First Name`, `Last Name`, `URL`, `Email Address`, `Company`, `Position`, `Connected On`, data como `14 Nov 2026`, UTF-8 com ou sem BOM. A coluna `Email Address` é descartada na borda: o parser nem guarda o índice dela, e um teste prova que nenhum e-mail chega ao banco.
+
+**O que prova:** a relação de 1º grau com o Gaba (evidência `relacao`, força forte, com a data da conexão), a chave forte pela URL e o nome, a empresa e o cargo declarados (evidências `cargo` e `empresa`, força média, com a data do export como data de referência e origem "export do Gaba"). **Não prova escola nem curso.**
+
+**Decisão sobre quem só vem do export** (14/11/2026): pela regra dos dois gates, só a âncora de ex-aluno põe alguém no banco, então o export nunca cria pessoa.
+- Quem já existe pela chave forte (ou pela canônica, sem outra chave forte) ganha a relação e as evidências.
+- Quem não existe entra como **relação conhecida**, na tabela `relacoes_conhecidas`: só a chave do perfil, a data da conexão e a data do export, sem nome, empresa ou cargo. Não é pessoa, não está em lista nenhuma e por isso não chega a nenhum dos dois gates. Quando a descoberta cria a pessoa pela âncora, a relação guardada vira evidência dela na mesma transação.
+- A relação vale por presença: quem estava num export e não está num export completo mais novo ganha `ausente_desde` (fim da relação com data). Export mais velho que o último não encerra ninguém nem recua datas. Perfil com lápide não fica guardado nem como relação.
+
+### CVM (formulário de referência)
+
+**Como baixar:** no portal de dados abertos da CVM (`dados.cvm.gov.br`), conjunto "Companhias Abertas: Documentos: Formulário de Referência (FRE)", baixe o zip do ano (`fre_cia_aberta_<ano>.zip`) e extraia o CSV dos administradores e conselheiros (`fre_cia_aberta_administrador_membro_conselho_fiscal_<ano>.csv`) em `data/importacoes/cvm/`. O `--ano` escolhe o arquivo.
+
+**A conferir no layout atual da CVM:** o nome do arquivo, o separador (`;`), o encoding (`latin-1`), os nomes das colunas e o vocabulário de cargos ficam em `config/importadores.toml`, todos marcados "a conferir". Nada disso foi conferido num arquivo real: o portal não estava acessível quando o importador foi escrito. Antes do primeiro `--apply`, abra o CSV baixado, confira cada coluna mapeada e rode a simulação; coluna mapeada que falta no arquivo recusa a carga com o nome dela.
+
+**Minimização:** só as colunas mapeadas são lidas. CPF, nascimento e endereço nunca entram, nem em memória; do texto de formação, só a frase que prova a âncora é gravada.
+
+**O que prova:** a âncora de ex-aluno (evidência `escola_curso`, força forte) só quando o texto de formação tem, numa mesma frase, "Direito" ligado à USP ("Direito pela Universidade de São Paulo", "Faculdade de Direito da USP", "Largo de São Francisco") ou "Direito" com "Arcadas", sem Ribeirão Preto e sem a USP como empregadora (`evidencia.avaliar_ancora_conjunto`, sobre as regras de termos e evidência que já existiam). "Direito pela PUC-SP · MBA pela USP" não é âncora. Prova também o cargo estruturado e a empresa (força forte). A evidência aponta o arquivo, a linha, o CNPJ, o documento e a versão (`localizador`), com a data de referência do formulário em `fato_em`, separada da data da coleta.
+- Com âncora e sem pessoa no banco: vira `candidato` na lista `direito_usp`, com a chave da CVM, nota e papel (pela tabela de correspondência de cargos do config; cargo fora dela é contado em `cargos_fora_da_tabela`, e o parser de cargo decide).
+- Sem âncora: ignorado com motivo (`sem_ancora`), sem gravar nada; se a pessoa já existe pela chave da CVM ou pela canônica, só ganha evidência de cargo e empresa.
+- Vale a última versão do formulário de cada companhia (`versao_superada` para as anteriores). O mesmo nome em companhias diferentes é contado (`nomes_em_mais_de_uma_companhia`), nunca fundido.
 
 ## Brave Search API e a F0
 
@@ -199,20 +242,22 @@ python -m motim_crawler sondar --consulta largo-de-diretor --forcar --apply     
 ```
 src/motim_crawler/
   __main__.py      python -m motim_crawler
-  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, sondar
+  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar, sondar
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
-  migracoes/       0001 a 0004 (migração aplicada não se edita)
+  migracoes/       0001_inicial.sql a 0004_importadores.sql e 0006_brave_f0.sql (a 0005 é do Cowork; migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
   etapas.py        descoberta (gate de entrada no banco) e repontuar
   regua.py         as regras puras de um resultado de busca (avaliar_item), usadas pela descoberta e pela F0
   fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar e a leva com teto por empresa
   abordagem.py     marcar_abordado (pura) e a gravação da abordagem com o id do HubSpot
   hubspot/         cliente HTTP (cliente.py), config (config.py), exclusões (exclusoes.py), criação na abordagem (abordagem.py)
+  adaptadores.py   protocolos de adaptador (termo e conjunto inteiro) e erros com tipo
+  importadores/    Connections.csv (connections.py), CVM (cvm.py), leitura estrita (leitura.py), peças comuns (comum.py), config (config.py)
+  relacoes.py      relações conhecidas: o 1º grau do Gaba por presença no export
   brave/           cliente e adaptador (cliente.py), config (config.py), cota do mês (cota.py), F0 (sondagem.py)
   registro.py      registro versionado de consultas: carga validada e sincronização com o banco
   http.py          transporte urllib comum aos clientes (timeout, sem redirecionamento)
   localidade.py    Brasil, exterior ou sem localidade, pelo campo de localidade do trecho
-  adaptadores.py   protocolo de adaptador de fonte e erros com tipo
   trava.py         trava do sistema operacional (msvcrt no Windows, fcntl no Linux)
   arquivos.py      escrita atômica de relatório
   titulo.py        parser de "Nome - Cargo - Empresa | LinkedIn"
@@ -227,6 +272,7 @@ src/motim_crawler/
   motivos.py       status e motivos em enum fechado
   relogio.py       relógio injetável
 config/hubspot.toml  critérios de exclusão, propriedades, pipeline e estágio do HubSpot (versionado, sem chave)
+config/importadores.toml  pisos, limites e o layout da CVM, a conferir (versionado, sem dado de pessoa)
 config/brave.toml    limites da API, cota do mês e padrões da sondagem (provisórios, sem chave)
 config/consultas.toml  registro de consultas (sem nomes)
 tests/             suíte pytest
@@ -234,21 +280,22 @@ tests/             suíte pytest
 
 ## Banco
 
-SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 4 (`PRAGMA user_version`, conferido na largada de todo comando):
+SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 6, com a 0005 do Cowork (`PRAGMA user_version`, conferido na largada de todo comando):
 
 - `0001_inicial.sql`: o esquema inicial.
 - `0002_hubspot_crm.sql`: `abordado_em` e `hubspot_id` em `pessoa_lista` (só se preenchem juntos, e a data só anda para a frente) e a tabela `transicoes_lista`. O tipo `hubspot` já estava no CHECK de `identificadores` desde a 0001.
 - `0003_hubspot_integracao.sql`: `empresa_chave` e `hubspot_id` em `exclusoes`, a tabela `sincronizacoes_exclusoes` (uma linha por sincronização que deu certo) e a tabela `hubspot_abordagens` (intenção de abordagem, gravada antes de chamar a API).
-- `0004_brave_f0.sql`: `rodadas` refeita com a etapa `sondagem` (o SQLite não altera CHECK; a migração roda com as chaves estrangeiras desligadas e confere `foreign_key_check` antes do COMMIT), `registro_id`, `lista`, `critica` e `caso_esperado` em `consultas`, e as tabelas `cota_uso` e `sondagem_consulta`.
+- `0004_importadores.sql`: a etapa `importacao` em `rodadas`; a prova `relacao`, o `localizador` e a `ref_origem` (que entra na chave de dedup) em `evidencias`; a tabela `relacoes_conhecidas`; o índice da chave canônica; e o que a CVM e o export provam na tabela `fontes`. Ela recria `rodadas` e `evidencias`, então começa com `-- motim: foreign_keys=off`: o aplicador desliga as chaves estrangeiras só durante ela, confere com `PRAGMA foreign_key_check` antes do COMMIT (desfaz tudo se houver órfã) e religa, como manda a documentação do SQLite. A sequência do AUTOINCREMENT é preservada.
+- `0006_brave_f0.sql` (depois da 0004): `rodadas` refeita de novo, com as etapas `importacao` e `sondagem` (mesmo roteiro, com as chaves estrangeiras desligadas e a sequência preservada), `registro_id`, `lista`, `critica` e `caso_esperado` em `consultas`, e as tabelas `cota_uso` e `sondagem_consulta`.
 
 | Tabela | Uma linha por |
 |---|---|
 | `pessoas` | pessoa (id nunca reaproveitado; `criado_em` e `confirmado_em` protegidos por gatilho) |
 | `identificadores` | chave de uma pessoa numa fonte (`UNIQUE` em tipo e valor), inclusive o id do HubSpot |
-| `evidencias` | trecho literal que prova algo (dedup por chave gerada sem coluna nula) |
+| `evidencias` | trecho literal que prova algo, com o localizador na origem (dedup por chave gerada sem coluna nula) |
 | `fontes` | fonte, com o que prova, a força e se a IA e o robô são permitidos |
 | `consultas` | consulta do registro |
-| `rodadas` | execução de etapa com `--apply` |
+| `rodadas` | execução de etapa ou importação com `--apply` |
 | `rodada_consulta` | a série por rodada e consulta |
 | `transicoes` | mudança de status, gravada por gatilho |
 | `lapides` | HMAC da chave de quem pediu para sair ou foi eliminado |
@@ -257,6 +304,8 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `transicoes_lista` | mudança de status ou abordagem numa lista, gravada por gatilho |
 | `sincronizacoes_exclusoes` | sincronização de exclusões do HubSpot que deu certo, com os totais |
 | `hubspot_abordagens` | intenção de abordagem no HubSpot, com o id do contato e do negócio a cada passo |
+| `relacoes_conhecidas` | perfil do export do Gaba (1º grau), com ou sem pessoa no banco: só a chave e as datas |
+
 | `cota_uso` | fonte e mês, com as chamadas gastas (somadas entre rodadas e etapas) |
 | `sondagem_consulta` | os números da F0 por rodada e consulta, sem nome |
 
@@ -264,7 +313,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 
 - Conferir os limites da Brave (tabela acima), criar a chave e rodar a F0; com a ficha de sondagem datada e o caso conhecido, ligar a Brave na descoberta (o `rodada --etapa descoberta` ainda não monta o adaptador da Brave nem sincroniza o registro).
 - Parcial retomado da página onde parou (hoje a consulta pendente recomeça da página 0) e disjuntor gravado no banco.
-- Importadores: export do LinkedIn do Gaba, CVM.
+- Importadores: conferir o layout da CVM num arquivo real (colunas, encoding, separador, vocabulário de cargos, data de referência) e o formato do Connections.csv num export real do Gaba; ajustar os pisos ao volume real; ler o zip da CVM direto, conferindo a integridade; casamento aproximado de nome (o nome civil da CVM difere do nome curto do LinkedIn) e fusão; lápide também pela chave da CVM; a relação com o Gaba na nota (o componente `relacao` ainda está sem insumo); importador do Sales Navigator.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
 - Etapas de enriquecimento, gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir) e confirmação.
 - Exclusão por empresa pela chave canônica também nas exclusões manuais (as do HubSpot já casam pela chave).

@@ -15,11 +15,12 @@ Códigos de saída:
 from __future__ import annotations
 
 import argparse
+import re
 import sqlite3
 import sys
 import time
 from collections.abc import Callable, Mapping
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import TextIO
 
@@ -32,7 +33,15 @@ from motim_crawler.brave.config import ConfigBrave, ErroConfigBrave
 from motim_crawler.brave.config import carregar_config as carregar_config_brave
 from motim_crawler.brave.cota import ControleCota
 from motim_crawler.brave.sondagem import ErroSelecao, Sondagem, relatorio_markdown, selecionar
-from motim_crawler.banco import ErroBanco, abrir, contar_por_status, criar_ou_migrar, listar_migracoes, pendentes
+from motim_crawler.banco import (
+    ErroBanco,
+    abrir,
+    contar_por_status,
+    copiar_para_memoria,
+    criar_ou_migrar,
+    listar_migracoes,
+    pendentes,
+)
 from motim_crawler.config import caminho_banco
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
 from motim_crawler.fila import (
@@ -50,7 +59,11 @@ from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroHubSpot
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.hubspot.config import ConfigHubSpot, ErroConfigHubSpot, carregar_config
 from motim_crawler.hubspot.exclusoes import ErroSincronizacao, sincronizar_exclusoes
+from motim_crawler.importadores.config import ErroConfigImportadores, carregar_config as carregar_config_importadores
+from motim_crawler.importadores.connections import AdaptadorConnections, ImportarConnections
+from motim_crawler.importadores.cvm import AdaptadorCvm, ImportarCvm
 from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
+from motim_crawler import relacoes
 from motim_crawler.motivos import Status
 from motim_crawler.registro import ErroRegistro, carregar_registro, pendentes_no_banco
 from motim_crawler.relogio import Relogio, iso, ler_iso, relogio_sistema
@@ -70,6 +83,8 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="motim_crawler", description="Crawler do banco de relacionamento da Motim.")
     p.add_argument("--db", help="caminho do banco SQLite (padrão: MOTIM_DB ou data/motim.db)")
     p.add_argument("--config-hubspot", help="config do HubSpot (padrão: MOTIM_HUBSPOT_CONFIG ou config/hubspot.toml)")
+    p.add_argument("--config-importadores",
+                   help="config dos importadores (padrão: MOTIM_IMPORTADORES_CONFIG ou config/importadores.toml)")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="comando", required=True)
 
@@ -115,7 +130,27 @@ def _parser() -> argparse.ArgumentParser:
                               help="lê do HubSpot clientes, ex-clientes e negociação aberta")
     sinc.add_argument("--apply", action="store_true",
                       help="grava as exclusões (sem isto, só lê o HubSpot e mostra os totais)")
+
+    imp = sub.add_parser("importar", help="importa uma fonte de conjunto inteiro, de um arquivo local")
+    imp_sub = imp.add_subparsers(dest="fonte_importacao", required=True)
+    con = imp_sub.add_parser("connections", help="Connections.csv do export do LinkedIn do Gaba")
+    con.add_argument("--arquivo", required=True, help="caminho do Connections.csv (guarde em data/, fora do git)")
+    con.add_argument("--data-export", required=True, type=_data_iso, help="data do export, AAAA-MM-DD")
+    con.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
+    cvm = imp_sub.add_parser("cvm", help="administradores e conselheiros do formulário de referência da CVM")
+    cvm.add_argument("--pasta", required=True, help="pasta com o CSV extraído do zip da CVM (em data/)")
+    cvm.add_argument("--ano", required=True, type=int, help="ano do formulário, AAAA")
+    cvm.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
     return p
+
+
+def _data_iso(texto: str) -> date:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", texto):
+        raise argparse.ArgumentTypeError(f"data fora do formato AAAA-MM-DD: {texto!r}")
+    try:
+        return date.fromisoformat(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"data inválida: {texto!r}") from None
 
 
 def main(
@@ -156,6 +191,8 @@ def main(
             return _sincronizar_exclusoes(banco, args.apply, relogio, dizer, config(), cliente)
         if args.comando == "sondar":
             return _sondar(banco, args, relogio, dizer, transporte_brave or transporte_urllib, dormir, monotonico)
+        if args.comando == "importar":
+            return _importar(banco, args, relogio, dizer)
         if args.comando == "repontuar":
             return _rodada(banco, "repontuar", args.apply, {}, relogio, adaptadores or {}, dizer)
         parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas}
@@ -185,6 +222,9 @@ def main(
     except ErroSelecao as exc:
         dizer(f"RECUSADO: {exc}")
         return SAIDA_ARGUMENTO
+    except ErroConfigImportadores as exc:
+        dizer(f"ERRO de configuração dos importadores: {exc}")
+        return SAIDA_FALHA
 
 
 def _init(banco: Path, aplicar: bool, relogio: Relogio, dizer) -> int:
@@ -243,6 +283,8 @@ def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
         fora = {razao: sum(1 for _, r in leva.ficam if r == razao) for razao in ForaDaLeva}
         dizer(f"próxima leva: {len(leva.entram)} (ficam para depois: {fora[ForaDaLeva.TETO_EMPRESA]} pelo teto "
               f"por empresa, {fora[ForaDaLeva.SEM_EMPRESA]} sem empresa)")
+        presentes, encerradas = relacoes.contar(conn)
+        dizer(f"relações conhecidas (1º grau do Gaba, pelo export): {presentes} valendo, {encerradas} encerradas")
         abertas = conn.execute("SELECT count(*) FROM rodadas WHERE status = 'em_andamento'").fetchone()[0]
         dizer(f"rodadas em andamento: {abertas}")
         ultima_ok = conn.execute(
@@ -383,6 +425,87 @@ def _sincronizar_exclusoes(banco: Path, aplicar: bool, relogio: Relogio, dizer, 
     dizer("exclusões do HubSpot gravadas; a fila vale pelas próximas "
           f"{config.exclusoes.horas_validade} h.")
     return SAIDA_OK
+
+
+def _importar(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) -> int:
+    """Importação de conjunto inteiro. Simula numa cópia em memória; grava só com --apply, tudo ou nada."""
+    config = carregar_config_importadores(args.config_importadores)
+    hoje = relogio().date()
+    if args.fonte_importacao == "connections":
+        if args.data_export > hoje:
+            dizer(f"ERRO: a data do export ({args.data_export.isoformat()}) está no futuro.")
+            return SAIDA_ARGUMENTO
+        etapa = ImportarConnections(AdaptadorConnections(Path(args.arquivo), config.connections), args.data_export)
+        parametros = {"fonte": "linkedin_export", "arquivo": Path(args.arquivo).name,
+                      "data_referencia": args.data_export.isoformat()}
+    else:
+        if not 2000 <= args.ano <= hoje.year:
+            dizer(f"ERRO: ano fora do intervalo aceito (2000 a {hoje.year}): {args.ano}.")
+            return SAIDA_ARGUMENTO
+        etapa = ImportarCvm(AdaptadorCvm(Path(args.pasta), args.ano, config.cvm))
+        parametros = {"fonte": "cvm", "arquivo": config.cvm.nome_arquivo(args.ano), "ano": args.ano,
+                      "lista": etapa.lista}
+    segredo = segredo_do_ambiente()
+    rotulo = f"importação {args.fonte_importacao}"
+
+    if not args.apply:
+        # Simulação: o banco abre só para leitura e a carga roda inteira numa
+        # cópia em memória, pelo mesmo caminho do --apply. O arquivo da fonte é
+        # lido (é local, sem rede); o banco não é tocado.
+        conn = abrir(banco, somente_leitura=True, segredo=segredo)
+        try:
+            memoria = copiar_para_memoria(conn, segredo=segredo)
+        finally:
+            conn.close()
+        try:
+            ctx = motor.Contexto(memoria, relogio, parametros, {}, segredo)
+            try:
+                resultado = motor.executar(ctx, etapa)
+            except motor.RodadaAbortada as exc:
+                dizer(f"[simulação] {rotulo}: ERRO, a carga seria recusada inteira: {exc.erro}")
+                return SAIDA_FALHA
+        finally:
+            memoria.close()
+        for linha in _linhas_importacao(rotulo, resultado.contadores, etapa.resultado):
+            dizer(f"[simulação] {linha}")
+        dizer("[simulação] nada gravado. Use --apply para gravar.")
+        return SAIDA_OK
+
+    with TravaBanco(banco):
+        conn = abrir(banco, segredo=segredo)
+        try:
+            orfas = motor.reconciliar_orfas(conn, relogio)
+            if orfas:
+                dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
+            ctx = motor.Contexto(conn, relogio, parametros, {}, segredo)
+            try:
+                resultado = motor.executar(ctx, etapa)
+            except motor.RodadaInterrompida as exc:
+                _relatorio(conn, banco, exc.rodada_id, etapa.nome, dizer)
+                dizer(f"rodada {exc.rodada_id} interrompida (Ctrl+C); nada da carga foi gravado.")
+                return SAIDA_INTERROMPIDA
+            except motor.RodadaAbortada as exc:
+                _relatorio(conn, banco, exc.rodada_id, etapa.nome, dizer)
+                dizer(f"rodada {exc.rodada_id} abortada, nada da carga foi gravado: {exc.erro}")
+                return SAIDA_FALHA
+            _relatorio(conn, banco, resultado.rodada_id, etapa.nome, dizer)
+        finally:
+            conn.close()
+    for linha in _linhas_importacao(f"rodada {resultado.rodada_id} ({rotulo})", resultado.contadores,
+                                    etapa.resultado):
+        dizer(linha)
+    return SAIDA_OK
+
+
+def _linhas_importacao(rotulo: str, c: motor.Contadores, resultado: Mapping[str, int]) -> list[str]:
+    linhas = [f"{rotulo}: linhas lidas={c.buscados} novas={c.novos} atualizadas={c.alterados} "
+              f"sem_mudanca={c.duplicados} ignoradas={c.descartados}"]
+    if c.descartes_por_motivo:
+        linhas.append("ignoradas por motivo: " + ", ".join(
+            f"{m.value}={n}" for m, n in sorted(c.descartes_por_motivo.items())))
+    if resultado:
+        linhas.append("resultado: " + ", ".join(f"{k}={v}" for k, v in sorted(resultado.items())))
+    return linhas
 
 
 def _sondar(banco: Path, args, relogio: Relogio, dizer, transporte: Transporte,

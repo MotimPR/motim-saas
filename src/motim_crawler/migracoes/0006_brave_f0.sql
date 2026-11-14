@@ -1,15 +1,23 @@
 -- motim: foreign_keys=off
--- Migração 0004: cliente da Brave e sondagem da F0.
+-- Migração 0006: cliente da Brave e sondagem da F0.
+--
+-- Roda depois da 0004 (importadores), que já refez rodadas com a etapa
+-- 'importacao'; o CHECK abaixo leva as etapas das duas. A 0005 é de outro
+-- branch (Cowork) e não toca o CHECK de etapas.
 --
 -- A primeira linha pede ao banco.py que aplique esta migração com as chaves
 -- estrangeiras desligadas, porque ela refaz a tabela rodadas (o SQLite não
 -- altera CHECK). O banco.py confere PRAGMA foreign_key_check antes do COMMIT
 -- e religa as chaves depois, como manda o roteiro de 12 passos do SQLite.
 
--- 1. rodadas ganha a etapa 'sondagem' (F0). O resto da tabela é igual à 0001.
+-- Guarda a sequência do AUTOINCREMENT: apagar a tabela apaga a linha dela em
+-- sqlite_sequence, e o id de uma rodada apagada voltaria.
+CREATE TEMP TABLE _seq_0006 AS SELECT name, seq FROM sqlite_sequence WHERE name = 'rodadas';
+
+-- 1. rodadas ganha a etapa 'sondagem' (F0). O resto da tabela é igual à 0004.
 CREATE TABLE rodadas_nova (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    etapa TEXT NOT NULL CHECK (etapa IN ('descoberta', 'enriquecimento', 'gate', 'confirmacao', 'repontuar', 'sondagem')),
+    etapa TEXT NOT NULL CHECK (etapa IN ('descoberta', 'enriquecimento', 'gate', 'confirmacao', 'repontuar', 'importacao', 'sondagem')),
     status TEXT NOT NULL CHECK (status IN ('em_andamento', 'ok', 'parcial', 'abortada', 'interrompida')),
     escopo TEXT NOT NULL CHECK (length(escopo) > 0),
     parametros TEXT NOT NULL CHECK (json_valid(parametros) AND json_type(parametros) = 'object'),
@@ -42,6 +50,15 @@ SELECT id, etapa, status, escopo, parametros, versao, versao_regras, iniciada_em
 DROP TABLE rodadas;
 ALTER TABLE rodadas_nova RENAME TO rodadas;
 CREATE INDEX rodadas_etapa ON rodadas (etapa, status);
+
+-- Devolve a sequência guardada (nunca para trás).
+INSERT INTO sqlite_sequence (name, seq)
+    SELECT name, seq FROM _seq_0006 WHERE name NOT IN (SELECT name FROM sqlite_sequence);
+UPDATE sqlite_sequence
+   SET seq = (SELECT s.seq FROM _seq_0006 s WHERE s.name = sqlite_sequence.name)
+ WHERE name IN (SELECT name FROM _seq_0006)
+   AND seq < (SELECT s.seq FROM _seq_0006 s WHERE s.name = sqlite_sequence.name);
+DROP TABLE _seq_0006;
 
 -- 2. Consultas ligadas ao registro versionado (config/consultas.toml).
 -- O id estável do registro fica em registro_id; texto mudado exige id novo.
