@@ -1,7 +1,7 @@
 """Configuração lida do ambiente.
 
-As chaves de API ficam num .env fora do git e do vault. Este PR não usa
-nenhuma, mas a lista mora aqui para que os testes apaguem todas.
+As chaves de API ficam num .env fora do git e do vault. A lista mora aqui
+para que os testes apaguem todas.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pathlib import Path
 CHAVES_AMBIENTE: tuple[str, ...] = (
     "BRAVE_SEARCH_API_KEY",
     "APOLLO_API_KEY",
-    "HUBSPOT_ACCESS_TOKEN",
+    "MOTIM_HUBSPOT_TOKEN",
     "IA_API_KEY",
     "MOTIM_LAPIDE_SEGREDO",
 )

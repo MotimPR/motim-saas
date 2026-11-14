@@ -170,7 +170,7 @@ def test_migracao_0002_preserva_os_dados(tmp_path):
     antigo.close()
 
     antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
-    assert (antes, depois) == (1, 2)
+    assert (antes, depois) == (1, banco.versao_esperada())
     conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
     linha = conn.execute("SELECT pessoa_id, status, abordado_em, hubspot_id FROM pessoa_lista").fetchone()
     assert tuple(linha) == (1, "candidato", None, None)
@@ -213,3 +213,40 @@ def test_status_por_lista_vira_transicao(conn):
                  "atualizado_em = '2026-11-14T08:00:00Z' WHERE pessoa_id = ?", (pid,))
     linha = conn.execute("SELECT evento, de, para, motivo, em FROM transicoes_lista WHERE pessoa_id = ?", (pid,)).fetchone()
     assert tuple(linha) == ("status", "candidato", "a_confirmar", "falta_curso", "2026-11-14T08:00:00Z")
+
+
+# Migração 0003: integração com o HubSpot
+
+def test_migracao_0003_preserva_exclusoes_e_acrescenta_colunas(tmp_path):
+    caminho = tmp_path / "v2.db"
+    antigo = sqlite3.connect(caminho, isolation_level=None)
+    antigo.create_function("motim_lapide_hash", 3, lambda v, t, x: "0" * 64, deterministic=True)
+    for migracao in banco.listar_migracoes()[:2]:
+        banco.aplicar_migracao(antigo, migracao)
+    antigo.execute("INSERT INTO exclusoes (tipo, empresa, motivo, fonte, sincronizada_em, criada_em) "
+                   "VALUES ('empresa', 'Empresa Alfa', 'cliente', 'manual', ?, ?)", (AGORA, AGORA))
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (2, 3)
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    linha = conn.execute("SELECT empresa, motivo, fonte, empresa_chave, hubspot_id FROM exclusoes").fetchone()
+    assert tuple(linha) == ("Empresa Alfa", "cliente", "manual", None, None)
+    assert conn.execute("SELECT count(*) FROM sincronizacoes_exclusoes").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM hubspot_abordagens").fetchone()[0] == 0
+    # A fonte hubspot segue desligada para a descoberta, com o motivo novo.
+    fonte = conn.execute("SELECT enabled, motivo_desligada FROM fontes WHERE codigo = 'hubspot'").fetchone()
+    assert fonte[0] == 0 and "não é fonte de descoberta" in fonte[1]
+    conn.close()
+
+
+def test_uma_abordagem_aberta_por_pessoa_e_lista(conn):
+    pid = inserir_pessoa(conn)
+    sql = ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, iniciada_em, atualizada_em) "
+           "VALUES (?, 1, ?, ?, ?)")
+    conn.execute(sql, (pid, "iniciada", AGORA, AGORA))
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        conn.execute(sql, (pid, "iniciada", AGORA, AGORA))
+    # Fechada a primeira, uma nova pode abrir (reabordagem depois da janela).
+    conn.execute("UPDATE hubspot_abordagens SET estado = 'cancelada' WHERE pessoa_id = ?", (pid,))
+    conn.execute(sql, (pid, "iniciada", AGORA, AGORA))

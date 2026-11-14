@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import AGORA, MOMENTO, inserir_pessoa
+from conftest import AGORA, MOMENTO, inserir_pessoa, registrar_sincronizacao
 from motim_crawler.evidencia import Forca
 from motim_crawler.fila import (
     LISTA_DIREITO_USP,
@@ -23,6 +23,7 @@ BOA = PessoaParaFila(
     forca_escola=Forca.FORTE,
     unidade="largo",
     cargo_conferido_em=MOMENTO - timedelta(days=10),
+    exclusoes_sincronizadas_em=MOMENTO - timedelta(hours=1),
 )
 
 
@@ -81,7 +82,7 @@ def test_academia_nao_veta_decisor(relogio):
 def test_relogio_injetavel_decide_validade_do_cargo():
     from motim_crawler.relogio import relogio_fixo
 
-    pessoa = _com(cargo_conferido_em=MOMENTO)
+    pessoa = _com(cargo_conferido_em=MOMENTO, exclusoes_sincronizadas_em=MOMENTO + timedelta(days=60))
     assert elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio_fixo(MOMENTO + timedelta(days=60))).elegivel
     assert not elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio_fixo(MOMENTO + timedelta(days=61))).elegivel
 
@@ -94,13 +95,15 @@ def test_lista_define_papeis_aceitos(relogio):
 
 
 def _no_banco(conn, *, status_lista="confirmado", papel="decisor", marcas=(), forca="forte", unidade="largo",
-              **campos) -> int:
+              sincronizar=True, **campos) -> int:
     pid = inserir_pessoa(conn, papel=papel, marcas=json.dumps(list(marcas)), unidade=unidade,
                          cargo_conferido_em=AGORA, **campos)
     conn.execute("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) "
                  "VALUES (?, 'manual', 'Direito pela USP', 'escola_curso', ?, ?, 1)", (pid, forca, AGORA))
     conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, 1, ?, ?)",
                  (pid, status_lista, AGORA))
+    if sincronizar:
+        registrar_sincronizacao(conn)
     return pid
 
 
@@ -139,7 +142,8 @@ def test_marca_com_ex_nao_veta(conn, relogio):
 def test_janela_de_reabordagem_nas_bordas(dias, recusa):
     from motim_crawler.relogio import relogio_fixo
 
-    pessoa = _com(abordagens=(MOMENTO,), cargo_conferido_em=MOMENTO + timedelta(days=dias))
+    pessoa = _com(abordagens=(MOMENTO,), cargo_conferido_em=MOMENTO + timedelta(days=dias),
+                  exclusoes_sincronizadas_em=MOMENTO + timedelta(days=dias))
     r = elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio_fixo(MOMENTO + timedelta(days=dias)))
     assert r.elegivel is not recusa
     assert (r.motivo == Motivo.JA_ABORDADO) is recusa
@@ -221,3 +225,57 @@ def test_status_a_gravar_fora_de_confirmado(relogio):
     pronto = elegivel_para_abordar(_com(status_lista=Status.CANDIDATO), LISTA_DIREITO_USP, relogio=relogio)
     assert status_a_gravar(Status.CANDIDATO, pronto) == (Status.QUALIFICADO, None)
     assert status_a_gravar(Status.QUALIFICADO, pronto) is None
+
+
+# Exclusões do CRM: ausente ou velha bloqueia a fila (decisão 13/11/2026)
+
+@pytest.mark.parametrize("sincronizadas_em, motivo", [
+    (None, Motivo.EXCLUSOES_AUSENTES),
+    (MOMENTO - timedelta(hours=24, seconds=1), Motivo.EXCLUSOES_DESATUALIZADAS),
+    (MOMENTO - timedelta(hours=24), None),
+    (MOMENTO, None),
+])
+def test_exclusoes_ausentes_ou_velhas_bloqueiam(relogio, sincronizadas_em, motivo):
+    r = elegivel_para_abordar(_com(exclusoes_sincronizadas_em=sincronizadas_em), LISTA_DIREITO_USP, relogio=relogio)
+    assert r.elegivel is (motivo is None)
+    assert r.motivo == motivo
+
+
+def test_validade_das_exclusoes_e_configuravel(relogio):
+    pessoa = _com(exclusoes_sincronizadas_em=MOMENTO - timedelta(hours=10))
+    assert elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio).elegivel
+    r = elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio, horas_validade_exclusoes=6)
+    assert r.motivo == Motivo.EXCLUSOES_DESATUALIZADAS
+
+
+def test_bloqueio_por_exclusoes_nao_muda_o_status(relogio):
+    candidato = _com(status_lista=Status.CANDIDATO, exclusoes_sincronizadas_em=None)
+    r = elegivel_para_abordar(candidato, LISTA_DIREITO_USP, relogio=relogio)
+    assert r.motivo == Motivo.EXCLUSOES_AUSENTES and r.status_sugerido == Status.CANDIDATO
+    assert status_a_gravar(Status.CANDIDATO, r) is None
+    assert status_a_gravar(Status.CONFIRMADO, elegivel_para_abordar(
+        _com(exclusoes_sincronizadas_em=None), LISTA_DIREITO_USP, relogio=relogio)) is None
+
+
+def test_bloqueio_por_exclusoes_vem_por_ultimo(relogio):
+    r = elegivel_para_abordar(_com(forca_escola=None, exclusoes_sincronizadas_em=None), LISTA_DIREITO_USP,
+                              relogio=relogio)
+    assert r.disparados == (Motivo.FALTA_CURSO, Motivo.EXCLUSOES_AUSENTES)
+
+
+def test_fila_do_banco_sem_sincronizacao_fica_vazia(conn, relogio):
+    pid = _no_banco(conn, sincronizar=False)
+    assert carregar_para_fila(conn, pid, LISTA_DIREITO_USP).exclusoes_sincronizadas_em is None
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == []
+    registrar_sincronizacao(conn, "2026-11-12T11:59:59Z")
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == []
+    registrar_sincronizacao(conn, "2026-11-13T06:00:00Z")
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == [pid]
+
+
+def test_exclusao_por_empresa_pela_chave_canonica(conn, relogio):
+    pid = _no_banco(conn, empresa="Empresa Alfa S.A.")
+    conn.execute("INSERT INTO exclusoes (tipo, empresa, empresa_chave, motivo, fonte, sincronizada_em, criada_em) "
+                 "VALUES ('empresa', 'EMPRESA ÁLFA LTDA', 'empresa alfa', 'cliente', 'hubspot', ?, ?)", (AGORA, AGORA))
+    assert carregar_para_fila(conn, pid, LISTA_DIREITO_USP).exclusoes == frozenset({Motivo.CLIENTE})
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == []

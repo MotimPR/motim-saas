@@ -90,6 +90,20 @@ CASOS = {
     "exclusao_pessoa_sem_id": ("INSERT INTO exclusoes (tipo, empresa, motivo, fonte, sincronizada_em, criada_em) VALUES ('pessoa', 'Alfa', 'cliente', 'hubspot', ?, ?)", (AGORA, AGORA)),
     "exclusao_empresa_sem_nome": ("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) VALUES ('empresa', 1, 'cliente', 'hubspot', ?, ?)", (AGORA, AGORA)),
     "exclusao_sem_data_de_sync": ("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) VALUES ('pessoa', 1, 'cliente', 'hubspot', 'ontem', ?)", (AGORA,)),
+    # exclusoes (0003)
+    "exclusao_chave_em_pessoa": ("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em, empresa_chave) VALUES ('pessoa', 1, 'cliente', 'hubspot', ?, ?, 'alfa')", (AGORA, AGORA)),
+    "exclusao_chave_vazia": ("INSERT INTO exclusoes (tipo, empresa, motivo, fonte, sincronizada_em, criada_em, empresa_chave) VALUES ('empresa', 'Alfa', 'cliente', 'hubspot', ?, ?, ' ')", (AGORA, AGORA)),
+    "exclusao_hubspot_id_vazio": ("INSERT INTO exclusoes (tipo, empresa, motivo, fonte, sincronizada_em, criada_em, hubspot_id) VALUES ('empresa', 'Alfa', 'cliente', 'hubspot', ?, ?, '')", (AGORA, AGORA)),
+    # sincronizacoes_exclusoes (0003)
+    "sincronizacao_sem_empresas": ("INSERT INTO sincronizacoes_exclusoes (fonte, sincronizada_em, empresas_lidas, negocios_lidos, exclusoes_gravadas, chamadas) VALUES ('hubspot', ?, 0, 0, 0, 1)", (AGORA,)),
+    "sincronizacao_data_fora_de_iso": ("INSERT INTO sincronizacoes_exclusoes (fonte, sincronizada_em, empresas_lidas, negocios_lidos, exclusoes_gravadas, chamadas) VALUES ('hubspot', 'hoje', 5, 0, 0, 1)", ()),
+    "sincronizacao_negativa": ("INSERT INTO sincronizacoes_exclusoes (fonte, sincronizada_em, empresas_lidas, negocios_lidos, exclusoes_gravadas, chamadas) VALUES ('hubspot', ?, 5, -1, 0, 1)", (AGORA,)),
+    # hubspot_abordagens (0003)
+    "hubspot_abordagem_estado": ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, iniciada_em, atualizada_em) VALUES (1, 1, 'quase', ?, ?)", (AGORA, AGORA)),
+    "hubspot_abordagem_contato_ok_sem_id": ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, iniciada_em, atualizada_em) VALUES (1, 1, 'contato_ok', ?, ?)", (AGORA, AGORA)),
+    "hubspot_abordagem_negocio_ok_sem_id": ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, contato_id, contato_criado, iniciada_em, atualizada_em) VALUES (1, 1, 'negocio_ok', '11', 1, ?, ?)", (AGORA, AGORA)),
+    "hubspot_abordagem_criado_bool": ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, contato_id, contato_criado, iniciada_em, atualizada_em) VALUES (1, 1, 'contato_ok', '11', 2, ?, ?)", (AGORA, AGORA)),
+    "hubspot_abordagem_atualizada_antes": ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, iniciada_em, atualizada_em) VALUES (1, 1, 'iniciada', ?, '2020-01-01T00:00:00Z')", (AGORA,)),
     # pessoa_lista
     "lista_status": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'ativo', ?)", (AGORA,)),
     "lista_descartado_sem_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'descartado', ?)", (AGORA,)),

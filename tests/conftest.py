@@ -6,6 +6,7 @@ import io
 import os
 import re
 import socket
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,6 +37,14 @@ def sem_credencial_nem_rede(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "create_connection", _sem_rede)
     monkeypatch.setattr(socket.socket, "connect", _sem_rede)
 
+    # O urllib real (o transporte de produção do cliente do HubSpot) nunca
+    # roda em teste: os testes usam transporte falso.
+    def _sem_urllib(*args, **kwargs):
+        raise AssertionError("teste tentou usar o urllib real")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _sem_urllib)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _sem_urllib)
+
 
 @pytest.fixture
 def relogio():
@@ -63,6 +72,13 @@ def inserir_pessoa(conn, **campos) -> int:
     marcadores = ", ".join("?" for _ in base)
     cursor = conn.execute(f"INSERT INTO pessoas ({colunas}) VALUES ({marcadores})", tuple(base.values()))
     return int(cursor.lastrowid)
+
+
+def registrar_sincronizacao(conn, quando: str = AGORA, empresas: int = 50) -> None:
+    """Marca uma sincronização de exclusões do HubSpot que deu certo (destrava a fila)."""
+    conn.execute(
+        "INSERT INTO sincronizacoes_exclusoes (fonte, sincronizada_em, empresas_lidas, negocios_lidos, "
+        "exclusoes_gravadas, chamadas) VALUES ('hubspot', ?, ?, 0, 0, 1)", (quando, empresas))
 
 
 def inserir_consulta(conn, fonte: str = "brave_search", texto: str = "consulta sintética", tier: int = 1) -> int:
