@@ -57,3 +57,25 @@ def test_empresa_desconhecida_vira_none(vazia):
 def test_empresa_nao_cola_palavras_nem_tira_sa_do_meio():
     assert normalizar_empresa("Souza-Lima Participações") == "souza lima participacoes"
     assert normalizar_empresa("Sa Beta") == "sa beta"
+
+
+# Chave canônica (nome com empresa)
+
+from motim_crawler.normalizacao import chave_canonica, empresa_para_chave  # noqa: E402
+
+
+def test_chave_canonica_junta_nome_e_empresa_canonicos():
+    assert chave_canonica("Dra. Fulana Exemplo", "Alfa S.A.") == "fulana exemplo|alfa"
+    assert chave_canonica("FULANA EXEMPLO", "ALFA LTDA") == chave_canonica("Fulana Exemplo", "Alfa")
+
+
+def test_sem_empresa_ou_nome_curto_nao_ha_canonica():
+    assert chave_canonica("Fulana Exemplo", None) is None
+    assert chave_canonica("Fulana Exemplo", "Autônomo") is None
+    assert chave_canonica("Fulana Exemplo", "Confidencial") is None
+    assert chave_canonica("Fulana", "Alfa") is None
+    assert empresa_para_chave("Self-employed") is None
+
+
+def test_canonica_preserva_sufixo_de_familia():
+    assert chave_canonica("Fulano Exemplo Filho", "Alfa") != chave_canonica("Fulano Exemplo", "Alfa")

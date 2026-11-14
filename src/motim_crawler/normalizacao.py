@@ -95,3 +95,36 @@ def normalizar_empresa(empresa: str | None) -> str | None:
         else:
             break
     return " ".join(tokens) or None
+
+
+# Empresa que não distingue ninguém ("balde"): conta como sem empresa para a
+# chave canônica, senão homônimos "autônomos" virariam a mesma pessoa.
+EMPRESAS_BALDE = frozenset({
+    "autonomo", "autonoma", "confidencial", "self employed", "freelancer", "freelance",
+    "linkedin", "nenhuma", "n a", "na", "desempregado", "desempregada",
+})
+
+
+def empresa_para_chave(empresa: str | None) -> str | None:
+    """Chave canônica da empresa para casar pessoas, ou None (desconhecida ou balde)."""
+    chave = normalizar_empresa(empresa)
+    if chave is None or chave in EMPRESAS_BALDE:
+        return None
+    return chave
+
+
+def chave_canonica(nome: str | None, empresa: str | None) -> str | None:
+    """Nome normalizado com a empresa canônica: sinal de casamento, nunca identidade.
+
+    Sem empresa, sem canônica: nenhum par mais fraco (só o nome) entra no
+    lugar. Nome com menos de dois termos úteis também não gera chave.
+    """
+    if not nome:
+        return None
+    nome_normalizado = normalizar_nome(nome)
+    if len(nome_normalizado.split()) < 2:
+        return None
+    empresa_chave = empresa_para_chave(empresa)
+    if empresa_chave is None:
+        return None
+    return f"{nome_normalizado}|{empresa_chave}"

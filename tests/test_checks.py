@@ -77,6 +77,19 @@ CASOS = {
     "evidencia_forca": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) VALUES (1, 'manual', 't', 'curso', 'total', ?, 1)", (AGORA,)),
     "evidencia_trecho_vazio": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) VALUES (1, 'manual', '', 'curso', 'forte', ?, 1)", (AGORA,)),
     "evidencia_versao_regras": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) VALUES (1, 'manual', 't', 'curso', 'forte', ?, 0)", (AGORA,)),
+    # evidencias (0004): localizador e referência na origem não podem ser vazios
+    "evidencia_localizador_vazio": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras, localizador) VALUES (1, 'manual', 't', 'curso', 'forte', ?, 1, ' ')", (AGORA,)),
+    "evidencia_ref_origem_vazia": ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras, ref_origem) VALUES (1, 'manual', 't', 'curso', 'forte', ?, 1, '')", (AGORA,)),
+    "rodada_etapa_importacao_fora_do_vocabulario": ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) VALUES ('importacao_cvm', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,)),
+    # relacoes_conhecidas (0004)
+    "relacao_tipo_chave": ("INSERT INTO relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, visto_em) VALUES ('apollo', 'x', 'primeiro_grau', 'gaba', 'linkedin_export', '2026-11-14')", ()),
+    "relacao_chave_vazia": ("INSERT INTO relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, visto_em) VALUES ('linkedin_slug', '', 'primeiro_grau', 'gaba', 'linkedin_export', '2026-11-14')", ()),
+    "relacao_tipo": ("INSERT INTO relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, visto_em) VALUES ('linkedin_slug', 'x', 'segundo_grau', 'gaba', 'linkedin_export', '2026-11-14')", ()),
+    "relacao_com": ("INSERT INTO relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, visto_em) VALUES ('linkedin_slug', 'x', 'primeiro_grau', 'motim', 'linkedin_export', '2026-11-14')", ()),
+    "relacao_visto_em_fora_de_iso": ("INSERT INTO relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, visto_em) VALUES ('linkedin_slug', 'x', 'primeiro_grau', 'gaba', 'linkedin_export', '14 Nov 2026')", ()),
+    "relacao_conectado_em_com_hora": ("INSERT INTO relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, conectado_em, visto_em) VALUES ('linkedin_slug', 'x', 'primeiro_grau', 'gaba', 'linkedin_export', '2026-11-14T00:00:00Z', '2026-11-14')", ()),
+    "relacao_ausente_antes_de_visto": ("INSERT INTO relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, visto_em, ausente_desde) VALUES ('linkedin_slug', 'x', 'primeiro_grau', 'gaba', 'linkedin_export', '2026-11-14', '2026-11-14')", ()),
+    "relacao_fonte_inexistente": ("INSERT INTO relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, visto_em) VALUES ('linkedin_slug', 'x', 'primeiro_grau', 'gaba', 'planilha', '2026-11-14')", ()),
     # transicoes
     "transicao_para": ("INSERT INTO transicoes (pessoa_id, de, para, em) VALUES (1, NULL, 'sumido', ?)", (AGORA,)),
     # lapides

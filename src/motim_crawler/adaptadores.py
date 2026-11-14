@@ -1,7 +1,12 @@
 """Protocolo de adaptador de fonte.
 
-Este PR não tem cliente de API. Um adaptador é a única peça que faz chamada
-de rede, e a etapa só o chama com ``--apply``. Os desfechos de erro têm tipo:
+Há dois tipos de fonte, como na tabela ``fontes``:
+- termo (``AdaptadorFonte``): uma busca por consulta, com chamada de rede;
+- conjunto inteiro com filtro local (``AdaptadorConjunto``): um arquivo que a
+  pessoa baixa (CVM, export do LinkedIn), lido inteiro e filtrado aqui.
+
+Um adaptador de termo é a única peça que faz chamada de rede, e a etapa só o
+chama com ``--apply``. Os desfechos de erro têm tipo:
 - ``ErroTransitorio``: a consulta fica com erro e a rodada segue;
 - ``ErroCota`` (429, cota do dia): a consulta e as restantes ficam pendentes e
   a rodada para; a seguinte começa por elas;
@@ -12,6 +17,7 @@ Sem fallback nem escalonamento para outra fonte.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -79,3 +85,64 @@ def conferir_estrutura(resultado: object) -> ResultadoBusca:
     if not isinstance(resultado.itens, list) or not all(isinstance(i, ItemBusca) for i in resultado.itens):
         raise ErroEstrutura("itens fora do formato esperado", http_status=resultado.http_status)
     return resultado
+
+
+# Conjunto inteiro com filtro local.
+#
+# O adaptador lê o arquivo local inteiro e devolve os registros já validados,
+# junto com o relatório da leitura. Só ele toca o arquivo; quem decide quem
+# vira pessoa é a etapa de importação. Os desfechos de erro têm tipo, e todos
+# invalidam a carga inteira: conjunto inteiro só vale inteiro.
+
+
+class ErroCarga(ErroFonte):
+    """Base dos erros de carga de conjunto inteiro. Nada da carga é gravado."""
+
+    def __init__(self, mensagem: str) -> None:
+        super().__init__(mensagem, http_status=None, chamadas=0)
+
+
+class CargaIndisponivel(ErroCarga):
+    """Arquivo ausente, vazio ou abaixo do piso: indisponível, nunca "ninguém"."""
+
+
+class CargaTruncada(ErroCarga):
+    """Linha com número errado de colunas ou aspas sem fim: arquivo cortado."""
+
+
+class CargaLayout(ErroCarga):
+    """Cabeçalho não achado ou sem as colunas esperadas."""
+
+
+class CargaEncoding(ErroCarga):
+    """Erro de decodificação ou sujeira de encoding acima do limite."""
+
+
+@dataclass(frozen=True)
+class ArquivoLido:
+    nome: str
+    sha256: str
+    bytes: int
+    linhas: int
+
+
+@dataclass(frozen=True)
+class CargaConjunto[R]:
+    """O que um adaptador de conjunto devolve: registros e o relatório da leitura."""
+
+    registros: Sequence[R]
+    arquivos: tuple[ArquivoLido, ...]
+    # Linhas de dado lidas (sem cabeçalho, aviso e linha em branco).
+    linhas_lidas: int
+    # Linhas com caractere de substituição ou sinal de dupla codificação. Elas
+    # estão nos registros, marcadas, e a etapa as ignora com motivo.
+    linhas_sujas: int = 0
+
+
+@runtime_checkable
+class AdaptadorConjunto(Protocol):
+    codigo: str
+
+    def carregar(self) -> CargaConjunto:
+        """Lê o conjunto inteiro. Única operação que toca o arquivo da fonte."""
+        ...

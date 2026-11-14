@@ -75,6 +75,25 @@ class Motivo(StrEnum):
     SEM_ESCOLA_CURSO = "sem_escola_curso"
     ESTUDANTE = "estudante"
     LAPIDE = "lapide"
+    # Admissão pelas importações de conjunto inteiro (linha que não cria pessoa
+    # nem atualiza ninguém; só conta na rodada).
+    # Linha do export de quem não está no banco: a relação fica guardada em
+    # relacoes_conhecidas, mas sem âncora de ex-aluno não vira pessoa.
+    RELACAO_CONHECIDA = "relacao_conhecida"
+    # Linha da CVM sem a âncora de ex-aluno e sem pessoa no banco: nada é gravado.
+    SEM_ANCORA = "sem_ancora"
+    # A chave canônica casou com mais de uma pessoa: não se escolhe no chute.
+    CANONICA_AMBIGUA = "canonica_ambigua"
+    # Canônica igual com chave forte diferente: vai para revisão humana.
+    CONFLITO_DE_CHAVE = "conflito_de_chave"
+    # Caractere de substituição ou sinal de dupla codificação na linha.
+    ENCODING_SUSPEITO = "encoding_suspeito"
+    # A mesma chave forte apareceu de novo no mesmo arquivo.
+    REPETIDA_NO_ARQUIVO = "repetida_no_arquivo"
+    # Falta campo obrigatório na linha (nome, companhia).
+    LINHA_INCOMPLETA = "linha_incompleta"
+    # Linha de uma versão do formulário que a companhia já reapresentou.
+    VERSAO_SUPERADA = "versao_superada"
     # Transitórios
     FALTA_CURSO = "falta_curso"
     FALTA_UNIDADE = "falta_unidade"
@@ -114,6 +133,14 @@ CATEGORIA: dict[Motivo, Categoria] = {
     Motivo.SEM_ESCOLA_CURSO: Categoria.ADMISSAO,
     Motivo.ESTUDANTE: Categoria.ADMISSAO,
     Motivo.LAPIDE: Categoria.ADMISSAO,
+    Motivo.RELACAO_CONHECIDA: Categoria.ADMISSAO,
+    Motivo.SEM_ANCORA: Categoria.ADMISSAO,
+    Motivo.CANONICA_AMBIGUA: Categoria.ADMISSAO,
+    Motivo.CONFLITO_DE_CHAVE: Categoria.ADMISSAO,
+    Motivo.ENCODING_SUSPEITO: Categoria.ADMISSAO,
+    Motivo.REPETIDA_NO_ARQUIVO: Categoria.ADMISSAO,
+    Motivo.LINHA_INCOMPLETA: Categoria.ADMISSAO,
+    Motivo.VERSAO_SUPERADA: Categoria.ADMISSAO,
     Motivo.FALTA_CURSO: Categoria.TRANSITORIO,
     Motivo.FALTA_UNIDADE: Categoria.TRANSITORIO,
     Motivo.CARGO_DESATUALIZADO: Categoria.TRANSITORIO,

@@ -228,7 +228,7 @@ def test_migracao_0003_preserva_exclusoes_e_acrescenta_colunas(tmp_path):
     antigo.close()
 
     antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
-    assert (antes, depois) == (2, 3)
+    assert (antes, depois) == (2, banco.versao_esperada())
     conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
     linha = conn.execute("SELECT empresa, motivo, fonte, empresa_chave, hubspot_id FROM exclusoes").fetchone()
     assert tuple(linha) == ("Empresa Alfa", "cliente", "manual", None, None)
@@ -250,3 +250,83 @@ def test_uma_abordagem_aberta_por_pessoa_e_lista(conn):
     # Fechada a primeira, uma nova pode abrir (reabordagem depois da janela).
     conn.execute("UPDATE hubspot_abordagens SET estado = 'cancelada' WHERE pessoa_id = ?", (pid,))
     conn.execute(sql, (pid, "iniciada", AGORA, AGORA))
+
+
+# Migração 0004: importadores (recria rodadas e evidencias com as chaves desligadas)
+
+def _banco_na_versao(caminho, versao):
+    antigo = sqlite3.connect(caminho, isolation_level=None)
+    antigo.execute("PRAGMA foreign_keys = ON")
+    antigo.create_function("motim_lapide_hash", 3, lambda v, t, x: "0" * 64, deterministic=True)
+    for migracao in banco.listar_migracoes()[:versao]:
+        banco.aplicar_migracao(antigo, migracao)
+    return antigo
+
+
+def test_migracao_0004_preserva_rodadas_evidencias_e_sequencia(tmp_path):
+    caminho = tmp_path / "v3.db"
+    antigo = _banco_na_versao(caminho, 3)
+    antigo.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Pessoa Sintética', ?, ?)", (AGORA, AGORA))
+    antigo.execute("INSERT INTO consultas (fonte, texto, criada_em) VALUES ('manual', 'consulta sintética', ?)", (AGORA,))
+    for _ in range(3):
+        antigo.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
+                       "VALUES ('descoberta', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,))
+    # A rodada de id mais alto some (sem filhos): o id dela não pode voltar.
+    antigo.execute("DELETE FROM rodadas WHERE id = 3")
+    antigo.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (2, 1, 'ok')")
+    antigo.execute("INSERT INTO evidencias (pessoa_id, fonte, consulta_id, rodada_id, url, trecho, prova, forca, "
+                   "coletada_em, versao_regras) VALUES (1, 'manual', 1, 2, 'https://x.example/a', 'Direito pela USP', "
+                   "'escola_curso', 'forte', ?, 1)", (AGORA,))
+    chave_antes = antigo.execute("SELECT chave_dedup FROM evidencias").fetchone()[0]
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (3, banco.versao_esperada())
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert [r[0] for r in conn.execute("SELECT id FROM rodadas ORDER BY id")] == [1, 2]
+    assert conn.execute("SELECT rodada_id FROM rodada_consulta").fetchone()[0] == 2
+    assert conn.execute("SELECT chave_dedup FROM evidencias").fetchone()[0] == chave_antes
+    # A chave estrangeira segue valendo nas tabelas recriadas.
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM rodadas WHERE id = 2")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) "
+                     "VALUES (999, 'manual', 't', 'cargo', 'forte', ?, 1)", (AGORA,))
+    # A sequência não andou para trás.
+    nova = conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
+                        "VALUES ('importacao', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,)).lastrowid
+    assert nova == 4
+    fontes = {r["codigo"]: r for r in conn.execute("SELECT * FROM fontes WHERE codigo IN ('cvm', 'linkedin_export')")}
+    assert fontes["cvm"]["prova"] == '["escola_curso","cargo","empresa"]' and fontes["cvm"]["forca"] == "forte"
+    assert fontes["linkedin_export"]["prova"] == '["relacao","cargo","empresa"]'
+    conn.close()
+
+
+def test_evidencia_com_ref_origem_dedup_pela_referencia(conn):
+    pid = inserir_pessoa(conn)
+    sql = ("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras, ref_origem, "
+           "localizador) VALUES (?, 'cvm', 'Conselheiro', 'cargo', 'forte', ?, 1, ?, ?)")
+    conn.execute(sql, (pid, AGORA, "2026|1", "linha 2"))
+    # A mesma referência em outra linha (arquivo reordenado) é a mesma evidência.
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        conn.execute(sql, (pid, AGORA, "2026|1", "linha 9"))
+    conn.execute(sql, (pid, AGORA, "2027|1", "linha 2"))
+    assert conn.execute("SELECT count(*) FROM evidencias").fetchone()[0] == 2
+
+
+def test_migracao_sem_chaves_que_deixa_orfa_desfaz_tudo(tmp_path):
+    caminho = tmp_path / "orfa.db"
+    conn = _banco_na_versao(caminho, banco.versao_esperada())
+    conn.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Pessoa Sintética', ?, ?)", (AGORA, AGORA))
+    conn.execute("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) "
+                 "VALUES (1, 'manual', 't', 'cargo', 'forte', ?, 1)", (AGORA,))
+    ruim = banco.Migracao(banco.versao_esperada() + 1, "9999_ruim.sql",
+                          f"{banco.MARCA_SEM_CHAVES_ESTRANGEIRAS}\nDELETE FROM pessoas;\n")
+    with pytest.raises(banco.ErroBanco, match="órfã"):
+        banco.aplicar_migracao(conn, ruim)
+    assert conn.execute("SELECT count(*) FROM pessoas").fetchone()[0] == 1
+    assert banco.versao_atual(conn) == banco.versao_esperada()
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    conn.close()
