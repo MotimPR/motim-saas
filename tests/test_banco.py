@@ -228,7 +228,7 @@ def test_migracao_0003_preserva_exclusoes_e_acrescenta_colunas(tmp_path):
     antigo.close()
 
     antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
-    assert (antes, depois) == (2, 3)
+    assert (antes, depois) == (2, banco.versao_esperada())
     conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
     linha = conn.execute("SELECT empresa, motivo, fonte, empresa_chave, hubspot_id FROM exclusoes").fetchone()
     assert tuple(linha) == ("Empresa Alfa", "cliente", "manual", None, None)
@@ -250,3 +250,59 @@ def test_uma_abordagem_aberta_por_pessoa_e_lista(conn):
     # Fechada a primeira, uma nova pode abrir (reabordagem depois da janela).
     conn.execute("UPDATE hubspot_abordagens SET estado = 'cancelada' WHERE pessoa_id = ?", (pid,))
     conn.execute(sql, (pid, "iniciada", AGORA, AGORA))
+
+
+def test_migracao_0004_refaz_rodadas_sem_perder_dados_nem_chaves(tmp_path):
+    caminho = tmp_path / "v3.db"
+    antigo = sqlite3.connect(caminho, isolation_level=None)
+    antigo.create_function("motim_lapide_hash", 3, lambda v, t, x: "0" * 64, deterministic=True)
+    antigo.execute("PRAGMA foreign_keys = ON")
+    for migracao in banco.listar_migracoes()[:3]:
+        banco.aplicar_migracao(antigo, migracao)
+    antigo.execute("INSERT INTO consultas (fonte, texto, criada_em) VALUES ('brave_search', 'consulta sintética', ?)",
+                   (AGORA,))
+    antigo.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, "
+                   "terminada_em, chamadas) VALUES ('descoberta', 'ok', 'x', '{}', 'v', 1, ?, ?, 7)", (AGORA, AGORA))
+    antigo.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status, chamadas) VALUES (1, 1, 'ok', 7)")
+    antigo.execute("INSERT INTO pessoas (nome, status, criado_em, atualizado_em) VALUES ('Pessoa Sintética', "
+                   "'candidato', ?, ?)", (AGORA, AGORA))
+    antigo.execute("INSERT INTO evidencias (pessoa_id, fonte, consulta_id, rodada_id, trecho, prova, forca, "
+                   "coletada_em, versao_regras) VALUES (1, 'brave_search', 1, 1, 't', 'escola_curso', 'forte', ?, 1)",
+                   (AGORA,))
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (3, banco.versao_esperada())
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    assert conn.execute("SELECT id, etapa, chamadas FROM rodadas").fetchone()[:] == (1, "descoberta", 7)
+    assert conn.execute("SELECT count(*) FROM rodada_consulta").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    # As chaves estrangeiras seguem apontando para a tabela refeita.
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (99, 1, 'ok')")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM rodadas WHERE id = 1")
+    # A etapa nova é aceita; o AUTOINCREMENT continua de onde parou.
+    cursor = conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, "
+                          "iniciada_em) VALUES ('sondagem', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,))
+    assert cursor.lastrowid == 2
+    fonte = conn.execute("SELECT enabled, motivo_desligada FROM fontes WHERE codigo = 'brave_search'").fetchone()
+    assert fonte[0] == 0 and "F0" in fonte[1]
+    conn.close()
+
+
+def test_migracao_sem_chaves_com_violacao_nao_aplica_e_religa_as_chaves(tmp_path):
+    caminho = tmp_path / "v.db"
+    conn = sqlite3.connect(caminho, isolation_level=None)
+    conn.execute("PRAGMA foreign_keys = ON")
+    ruim = banco.Migracao(1, "0001_ruim.sql", banco.MARCA_SEM_CHAVES + "\n"
+                          "CREATE TABLE pai (id INTEGER PRIMARY KEY);\n"
+                          "CREATE TABLE filho (pai_id INTEGER REFERENCES pai (id));\n"
+                          "INSERT INTO filho VALUES (42);\n")
+    with pytest.raises(banco.ErroBanco, match="violação"):
+        banco.aplicar_migracao(conn, ruim)
+    assert banco.versao_atual(conn) == 0
+    assert conn.execute("SELECT count(*) FROM sqlite_master WHERE name = 'filho'").fetchone()[0] == 0
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    conn.close()

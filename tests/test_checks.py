@@ -12,6 +12,12 @@ from conftest import AGORA, inserir_consulta, inserir_pessoa
 
 PESSOA = "INSERT INTO pessoas (nome, status, motivo, criado_em, atualizado_em) VALUES ('X', ?, ?, '{a}', '{a}')".format(a=AGORA)
 
+# Linha de sondagem_consulta com 2 resultados; a série (1, 2) existe na base.
+SONDAGEM = ("INSERT INTO sondagem_consulta (rodada_id, consulta_id, paginas, resultados, perfis, escola_curso_ligados, "
+            "escola_curso_soltos, admissiveis, decisor_ou_ponte, ja_no_banco, novos_unicos, exterior, brasil, "
+            "sem_localidade, lapide, saturada, parada, consulta_enviada) "
+            "VALUES (1, 2, 1, 2, {perfis}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {saturada}, {parada}, 'q')")
+
 CASOS = {
     # pessoas
     "pessoa_status_fora_do_vocabulario": ("INSERT INTO pessoas (status, criado_em, atualizado_em) VALUES ('ativo', ?, ?)", (AGORA, AGORA)),
@@ -104,6 +110,19 @@ CASOS = {
     "hubspot_abordagem_negocio_ok_sem_id": ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, contato_id, contato_criado, iniciada_em, atualizada_em) VALUES (1, 1, 'negocio_ok', '11', 1, ?, ?)", (AGORA, AGORA)),
     "hubspot_abordagem_criado_bool": ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, contato_id, contato_criado, iniciada_em, atualizada_em) VALUES (1, 1, 'contato_ok', '11', 2, ?, ?)", (AGORA, AGORA)),
     "hubspot_abordagem_atualizada_antes": ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, iniciada_em, atualizada_em) VALUES (1, 1, 'iniciada', ?, '2020-01-01T00:00:00Z')", (AGORA,)),
+    # consultas (0004): id estável do registro
+    "consulta_registro_id_maiusculo": ("INSERT INTO consultas (fonte, texto, registro_id, criada_em) VALUES ('manual', 't', 'Dusp-1', ?)", (AGORA,)),
+    "consulta_registro_id_espaco": ("INSERT INTO consultas (fonte, texto, registro_id, criada_em) VALUES ('manual', 't', 'dusp 1', ?)", (AGORA,)),
+    "consulta_critica_bool": ("INSERT INTO consultas (fonte, texto, critica, criada_em) VALUES ('manual', 't', 2, ?)", (AGORA,)),
+    # cota_uso (0004)
+    "cota_mes_fora_do_formato": ("INSERT INTO cota_uso (fonte, mes, chamadas, atualizada_em) VALUES ('brave_search', '11/2026', 1, ?)", (AGORA,)),
+    "cota_chamadas_negativas": ("INSERT INTO cota_uso (fonte, mes, chamadas, atualizada_em) VALUES ('brave_search', '2026-11', -1, ?)", (AGORA,)),
+    "cota_data_fora_de_iso": ("INSERT INTO cota_uso (fonte, mes, chamadas, atualizada_em) VALUES ('brave_search', '2026-11', 1, 'hoje')", ()),
+    # sondagem_consulta (0004)
+    "sondagem_perfis_acima_dos_resultados": (SONDAGEM.format(perfis=5, saturada=0, parada="'fim'"), ()),
+    "sondagem_saturada_sem_teto": (SONDAGEM.format(perfis=1, saturada=1, parada="'fim'"), ()),
+    "sondagem_teto_sem_saturada": (SONDAGEM.format(perfis=1, saturada=0, parada="'teto'"), ()),
+    "sondagem_parada_desconhecida": (SONDAGEM.format(perfis=1, saturada=0, parada="'cansou'"), ()),
     # pessoa_lista
     "lista_status": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'ativo', ?)", (AGORA,)),
     "lista_descartado_sem_motivo": ("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'descartado', ?)", (AGORA,)),
@@ -129,6 +148,9 @@ def base(conn):
     inserir_consulta(conn)
     conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
                  "VALUES ('descoberta', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,))
+    # Série (1, 2), para a sondagem_consulta; os casos da série usam (1, 1) livre.
+    inserir_consulta(conn, texto="segunda consulta sintética")
+    conn.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (1, 2, 'ok')")
     return conn
 
 
@@ -146,3 +168,8 @@ def test_todo_check_tem_caso_negativo(conn):
     sqls = " ".join(sql for sql, _ in CASOS.values())
     for tabela in tabelas:
         assert f"INTO {tabela} " in sqls or f"INTO {tabela}(" in sqls, tabela
+
+
+def test_sondagem_valida_e_aceita(base):
+    # Controle positivo: a mesma linha com valores coerentes grava.
+    base.execute(SONDAGEM.format(perfis=2, saturada=1, parada="'teto'"))
