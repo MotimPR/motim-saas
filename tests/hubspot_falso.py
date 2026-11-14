@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, urlsplit
 
-from motim_crawler.hubspot.cliente import FalhaRede, Requisicao, RespostaHttp
+from motim_crawler.hubspot.cliente import Requisicao, RespostaHttp
 
 TOKEN_FALSO = "pat-na1-token-sintetico-de-teste-0000"
 
@@ -176,5 +176,5 @@ def negocio(i: int, estagio: str, *, empresas=(), contatos=(), pipeline: str = "
     return {"id": str(i), "properties": {"dealstage": estagio, "pipeline": pipeline}, "associations": associacoes}
 
 
-__all__ = ["FalhaRede", "FilaDeRespostas", "HubSpotFalso", "TOKEN_FALSO", "empresa", "erro_hubspot", "negocio",
+__all__ = ["FilaDeRespostas", "HubSpotFalso", "TOKEN_FALSO", "empresa", "erro_hubspot", "negocio",
            "resposta"]
