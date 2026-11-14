@@ -1,0 +1,56 @@
+# Integração com o HubSpot, o CRM da Motim (decisões de 13/11/2026).
+#
+# Lido por motim_crawler/hubspot/config.py com tomllib. Toda chave é
+# obrigatória e chave desconhecida é erro, para um erro de digitação não
+# virar padrão calado. Valores conferidos na conta da Motim em 14/11/2026
+# (leitura), salvo os marcados "a conferir no HubSpot da Motim".
+# Nenhuma chave de API mora aqui: o token fica em MOTIM_HUBSPOT_TOKEN, no .env.
+
+[exclusoes]
+# Validade da última sincronização, em horas. Passado o prazo, ou sem
+# sincronização nenhuma, a fila de abordagem fica bloqueada (falha fechado).
+horas_validade = 24
+
+# Piso de sanidade: carga com menos empresas que isto é erro, não resultado.
+# A conferir no HubSpot da Motim: ajuste para perto do total real de
+# empresas, com folga para baixo.
+piso_empresas = 20
+
+# Cliente: empresa com lifecyclestage numa destas OU com uma destas
+# propriedades verdadeira. Conferido em 14/11/2026.
+estagios_cliente = ["customer"]
+propriedades_cliente = ["hs_current_customer"]
+
+# Ex-cliente: empresa com uma destas propriedades preenchida.
+# Conferido em 14/11/2026: hs_v2_date_exited_customer é a data em que a
+# empresa saiu do estágio Customer; não existe propriedade própria de
+# ex-cliente.
+propriedades_ex_cliente = ["hs_v2_date_exited_customer"]
+
+# Negociação aberta: negócio em qualquer estágio FORA desta lista (estágio
+# vazio também conta como aberto). Conferido em 14/11/2026:
+#   1427905134  Negócio Perdido (Pipeline de pré vendas, 930425192)
+#   1428877474  Ganho           (Pipeline de vendas 2026, 930504363)
+#   1428877475  Perdido         (Pipeline de vendas 2026, 930504363)
+#   closedwon e closedlost      (Base Legada 2025, default)
+estagios_fechados = ["1427905134", "1428877474", "1428877475", "closedwon", "closedlost"]
+
+[abordagem]
+# Propriedades do contato onde procurar o perfil do LinkedIn antes de criar,
+# nesta ordem, todas comparadas pela chave forte normalizada.
+# Conferido em 14/11/2026.
+propriedades_linkedin = ["hs_linkedin_url", "linkedin_profile_link", "heyreachliurl", "lemlistlinkedinurl"]
+
+# Onde gravar a URL do perfil ao criar o contato. Conferido em 14/11/2026.
+propriedade_linkedin_gravar = "hs_linkedin_url"
+
+# Propriedade de origem no contato. Vazia por padrão: conferido em
+# 14/11/2026 que não existe propriedade de origem no contato. Enquanto o
+# Felipe não decide, a origem vai no nome do negócio ("Direito USP - <empresa>").
+# O crawler não cria propriedade nova: a chave só escreve contato e negócio.
+propriedade_origem = ""
+valor_origem = "Direito USP"
+
+# Negócio criado na abordagem. Conferido em 14/11/2026.
+pipeline = "930425192"  # Pipeline de pré vendas
+estagio = "1427905127"  # Em Cadência
