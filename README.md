@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte e o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)). Os clientes de descoberta (Brave, Apollo, IA) entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A Brave segue desligada na descoberta até a F0 medir. Apollo e IA entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
 
 Princípios que o código já segue:
 
@@ -22,7 +22,9 @@ Princípios que o código já segue:
 - **Janela de reabordagem de 180 dias** (`JANELA_REABORDAGEM_DIAS`): quem foi abordado em qualquer lista há 180 dias ou menos é recusado na fila com `ja_abordado`; abordado sem data conhecida conta como dentro.
 - **No máximo 2 pessoas da mesma empresa por leva**, um decisor e uma ponte (`TETO_POR_EMPRESA_NA_LEVA`), pela chave canônica de empresa e contando quem foi abordado na mesma empresa dentro da janela. Quem sobra fica para a leva seguinte; sem empresa conhecida, a pessoa não entra.
 - **Só o trecho prova.** A consulta que achou a pessoa nunca vira evidência.
-- **Erro nunca vira zero.** Erro de fonte fica gravado na série por consulta; cota esgotada deixa a consulta pendente e a rodada seguinte começa por ela; erro de conta aborta.
+- **Erro nunca vira zero.** Erro de fonte fica gravado na série por consulta; cota esgotada deixa a consulta pendente e a rodada seguinte começa por ela; erro de conta aborta. Resposta 200 sem a estrutura esperada é erro, não "ninguém".
+- **Cota do mês somada no banco** (`cota_uso`), entre todas as rodadas e etapas, conferida antes de cada requisição. Quando acaba, a rodada para limpo, com o motivo gravado, e o restante nunca fica negativo.
+- **Uma régua só.** As regras puras de um resultado de busca moram em `regua.avaliar_item`; a descoberta e a sondagem da F0 chamam a mesma função.
 - **Toda rodada com `--apply` é gravada**, inclusive a vazia, a que falha e a interrompida por Ctrl+C. Na largada de todo comando que grava, depois da trava, as rodadas que ficaram abertas (queda, kill) viram `interrompida`.
 - **Só a biblioteca padrão** no código; pytest só nos testes.
 
@@ -38,7 +40,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[teste]"
 ```
 
-Copie `.env.example` para `.env` (fora do git e fora do vault). A única chave de API usada hoje é `MOTIM_HUBSPOT_TOKEN`, e só pelos comandos do HubSpot com `--apply` (e pela simulação da sincronização, que lê). `MOTIM_LAPIDE_SEGREDO` só é exigido quando houver lápide no banco.
+Copie `.env.example` para `.env` (fora do git e fora do vault). As chaves de API usadas hoje são `MOTIM_HUBSPOT_TOKEN`, só pelos comandos do HubSpot com `--apply` (e pela simulação da sincronização, que lê), e `MOTIM_BRAVE_TOKEN`, só pelo `sondar --apply`. `MOTIM_LAPIDE_SEGREDO` só é exigido quando houver lápide no banco.
 
 ```bash
 python -m motim_crawler init                  # simula: mostra onde criaria e que migrações aplicaria
@@ -54,6 +56,8 @@ python -m motim_crawler hubspot sincronizar-exclusoes            # lê o HubSpot
 python -m motim_crawler hubspot sincronizar-exclusoes --apply    # troca as exclusões, tudo ou nada
 python -m motim_crawler abordado --pessoa 12 --lista direito_usp --criar-no-hubspot           # mostra o que criaria, sem chamada
 python -m motim_crawler abordado --pessoa 12 --lista direito_usp --criar-no-hubspot --apply   # cria contato e negócio
+python -m motim_crawler sondar                                   # F0 simulada: consultas, chamadas e cota, sem chamar
+python -m motim_crawler sondar --apply                           # F0: chama a Brave dentro do teto e da cota
 ```
 
 O `abordado` só aceita quem está `confirmado` e elegível na lista. O id do contato vem de fora (`--hubspot-id`, para quem já foi criado à mão) ou da API (`--criar-no-hubspot`). Com `--apply`, grava a data e o id na linha da lista, o id em `identificadores` e a transição em `transicoes_lista`, numa transação só.
@@ -70,7 +74,7 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 |---|---|
 | 0 | ok |
 | 1 | falha (rodada abortada, erro inesperado) |
-| 2 | argumento inválido |
+| 2 | argumento inválido (inclui consulta ou lista desconhecida e consulta desligada sem `--forcar`) |
 | 3 | banco ausente ou em versão errada |
 | 4 | trava ocupada: outra rodada usa o mesmo banco |
 | 5 | rodada parcial (consulta com erro, pendente ou pulada) |
@@ -82,7 +86,7 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 python -m pytest -q
 ```
 
-Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` real for chamado. O HubSpot dos testes é um transporte falso em memória (`tests/hubspot_falso.py`) com respostas no formato da API de CRM v3. As fixtures são sintéticas, sem nome real.
+Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` real for chamado. O HubSpot e a Brave dos testes são transportes falsos em memória (`tests/hubspot_falso.py`, `tests/brave_falso.py`) com respostas no formato das APIs (CRM v3; busca web da Brave). As fixtures são sintéticas, sem nome real.
 
 ## Integração com o HubSpot
 
@@ -132,19 +136,82 @@ Os padrões ficam no `config/hubspot.toml`. Foram conferidos na conta em 14/11/2
 
 O crawler não cria propriedade, pipeline nem estágio: a chave só escreve contato e negócio.
 
+## Brave Search API e a F0
+
+Decisão 21 (13/11/2026): a Brave entra **só na cota gratuita**. Nenhuma chamada paga sem aprovação do Felipe. Nenhum robô abre perfil do LinkedIn: da busca, o crawler usa só o título e o trecho que a API devolve.
+
+### Obter a chave no plano gratuito
+
+1. Com uma conta da Motim (não pessoal), entre no painel da Brave Search API (`api-dashboard.search.brave.com`, a partir de `brave.com/search/api`).
+2. Assine **só o plano gratuito** da busca web. Se o cadastro pedir cartão, confira no painel se há cobrança por excedente e, se houver um limite de gasto, deixe em zero. Plano pago não se assina sem aprovação.
+3. Em "API Keys", crie uma chave só para o crawler (nome sugerido: "motim-crawler"). A chave não é partilhada com outros usos.
+4. Grave a chave em `MOTIM_BRAVE_TOKEN` no `.env`, fora do git e do vault. Ela vai só no cabeçalho `X-Subscription-Token`, nunca na URL, e não aparece em mensagem, log, relatório nem no banco. Se vazar, gire a chave no painel.
+5. Confira no painel os limites da tabela abaixo e ajuste o `config/brave.toml` antes do primeiro `--apply`.
+
+### Limites a conferir
+
+Os padrões ficam no `config/brave.toml` e são provisórios:
+
+| Item | Valor no config | Onde conferir |
+|---|---|---|
+| Resultados por página (`count_max`) | 20 | documentação da Brave (busca web) |
+| Maior offset (`offset_max`, em páginas, a partir de 0) | 9 (até 10 páginas por consulta) | documentação da Brave |
+| Cota do mês (`cota_mensal`) | 1000 chamadas, de propósito abaixo do plano | plano gratuito no painel |
+| Intervalo entre requisições (`intervalo_minimo_segundos`) | 1 s | plano gratuito (requisições por segundo) |
+| Sinal de fim | `query.more_results_available` | documentação; uma consulta sem resultado precisa vir com `web.results` vazio, senão o cliente a trata como resposta inválida |
+| 429 de cota do plano | código de erro com "QUOTA" para a fonte sem repetir | conferir o código real de erro da Brave |
+| `X-RateLimit-Remaining` | só anotado no relatório | conferir o formato e o que cada número conta |
+| `result_filter=web` | enviado em toda chamada | documentação |
+
+Contagem: cada requisição conta uma chamada na cota local, inclusive a nova tentativa depois de 429 ou 5xx, porque a Brave pode contá-la. A conta erra para o lado seguro.
+
+### Como o cliente se comporta
+
+- Só `urllib` (transporte comum em `http.py`), timeout explícito, redirecionamento não seguido.
+- 429 respeita o `Retry-After` (acima de 60 s, desiste); sem ele, espera crescente. No máximo 3 tentativas; o 429 que não passa, ou o de cota do plano, para a fonte e deixa as consultas pendentes. 5xx e rede repetem; outro 4xx não.
+- 401, 402 e 403 abortam a rodada, e o cliente se recusa a chamar de novo. Cinco falhas seguidas abrem o disjuntor.
+- Paginação pelo `offset` até o sinal de fim ou o teto, nunca só porque veio menos que o pedido. Bater no teto com resultado sobrando marca a consulta como **saturada** (a contagem dela é piso, nunca volume). Página repetida encerra com motivo; página vazia com "há mais" é resposta inválida.
+- Saída do adaptador: fonte, consulta, URL, título, trecho e data. Título e trecho passam por `html.unescape` e perdem as tags de destaque. URL que não é perfil `/in/` é descartada com motivo, e o host é conferido por sufixo exato (`linkedin.com.exemplo.net` cai).
+
+### Registro de consultas (`config/consultas.toml`)
+
+Versionado, sem nomes. Cada consulta tem id estável, texto, lista de afinidade, tier, `enabled` (com motivo quando desligada), `critica`, `fixa_por_estrategia`, o caso conhecido esperado (descrito por padrão, nunca por nome real) e `hipotese`. As consultas iniciais da lista `direito_usp` combinam "Direito" com "USP", "Universidade de São Paulo" ou "Largo São Francisco" e cargos de decisão nas duas formas de gênero, com `site:linkedin.com/in`; todas são hipótese até a F0.
+
+A carga recusa chave desconhecida, chave ausente, id repetido e texto repetido. Texto mudado com o mesmo id é recusado ao sincronizar com o banco: consulta alterada é consulta nova. Consulta que sai do arquivo fica desligada no banco, com motivo. Testes de espelho conferem que o cargo de cada consulta é reconhecido pelo classificador de papel e que a régua de escola e curso reconhece os termos dela.
+
+### Como rodar a F0
+
+```bash
+python -m motim_crawler sondar                                   # simula: amostra, chamadas e cota, sem chamar
+python -m motim_crawler sondar --consulta dusp-diretor --consulta largo-diretor   # simula só estas
+python -m motim_crawler sondar --amostra 4 --teto-chamadas 20 --apply              # chama a Brave
+python -m motim_crawler sondar --consulta largo-de-diretor --forcar --apply        # desligada, forçada
+```
+
+- Sem `--consulta`, entra a amostra do config (8), com as pendentes da rodada anterior primeiro, depois por tier. Desligada só roda nomeada **e** com `--forcar`, que fica gravado na rodada.
+- Com `--apply`, cada consulta mede: resultados, perfis, escola e curso ligados (evidência forte) ou soltos (fraca), admissíveis (passariam no gate de entrada do banco), decisor ou ponte, já no banco, novos únicos (na primeira consulta que os trouxe), exclusivos ("deixa um de fora": só esta consulta trouxe), exterior, Brasil e sem localidade (pelo campo de localidade do trecho, listas em hipótese) e saturação.
+- A sondagem não grava pessoa nem evidência. Ficam no banco a rodada (`rodadas`, etapa `sondagem`), a série (`rodada_consulta`), os números (`sondagem_consulta`) e o uso da cota (`cota_uso`). O relatório agregado, sem nomes, vai para `data/sondagens/sondagem-NNNNN.md`, com escrita atômica.
+- Consulta que não coube na cota ou no teto fica pendente, nunca zero, e a sondagem seguinte começa por ela. Saída 5 quando a rodada fica parcial.
+- A F0 deve rodar com as exclusões do HubSpot, o export do Gaba e as chaves de dedup carregados; sem eles, "novos únicos" sai inflado.
+
 ## Estrutura
 
 ```
 src/motim_crawler/
   __main__.py      python -m motim_crawler
-  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot
+  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, sondar
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
-  migracoes/       0001_inicial.sql, 0002_hubspot_crm.sql, 0003_hubspot_integracao.sql (migração aplicada não se edita)
+  migracoes/       0001 a 0004 (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
   etapas.py        descoberta (gate de entrada no banco) e repontuar
+  regua.py         as regras puras de um resultado de busca (avaliar_item), usadas pela descoberta e pela F0
   fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar e a leva com teto por empresa
   abordagem.py     marcar_abordado (pura) e a gravação da abordagem com o id do HubSpot
   hubspot/         cliente HTTP (cliente.py), config (config.py), exclusões (exclusoes.py), criação na abordagem (abordagem.py)
+  brave/           cliente e adaptador (cliente.py), config (config.py), cota do mês (cota.py), F0 (sondagem.py)
+  registro.py      registro versionado de consultas: carga validada e sincronização com o banco
+  http.py          transporte urllib comum aos clientes (timeout, sem redirecionamento)
+  localidade.py    Brasil, exterior ou sem localidade, pelo campo de localidade do trecho
   adaptadores.py   protocolo de adaptador de fonte e erros com tipo
   trava.py         trava do sistema operacional (msvcrt no Windows, fcntl no Linux)
   arquivos.py      escrita atômica de relatório
@@ -160,16 +227,19 @@ src/motim_crawler/
   motivos.py       status e motivos em enum fechado
   relogio.py       relógio injetável
 config/hubspot.toml  critérios de exclusão, propriedades, pipeline e estágio do HubSpot (versionado, sem chave)
+config/brave.toml    limites da API, cota do mês e padrões da sondagem (provisórios, sem chave)
+config/consultas.toml  registro de consultas (sem nomes)
 tests/             suíte pytest
 ```
 
 ## Banco
 
-SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 3 (`PRAGMA user_version`, conferido na largada de todo comando):
+SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 4 (`PRAGMA user_version`, conferido na largada de todo comando):
 
 - `0001_inicial.sql`: o esquema inicial.
 - `0002_hubspot_crm.sql`: `abordado_em` e `hubspot_id` em `pessoa_lista` (só se preenchem juntos, e a data só anda para a frente) e a tabela `transicoes_lista`. O tipo `hubspot` já estava no CHECK de `identificadores` desde a 0001.
 - `0003_hubspot_integracao.sql`: `empresa_chave` e `hubspot_id` em `exclusoes`, a tabela `sincronizacoes_exclusoes` (uma linha por sincronização que deu certo) e a tabela `hubspot_abordagens` (intenção de abordagem, gravada antes de chamar a API).
+- `0004_brave_f0.sql`: `rodadas` refeita com a etapa `sondagem` (o SQLite não altera CHECK; a migração roda com as chaves estrangeiras desligadas e confere `foreign_key_check` antes do COMMIT), `registro_id`, `lista`, `critica` e `caso_esperado` em `consultas`, e as tabelas `cota_uso` e `sondagem_consulta`.
 
 | Tabela | Uma linha por |
 |---|---|
@@ -187,11 +257,13 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `transicoes_lista` | mudança de status ou abordagem numa lista, gravada por gatilho |
 | `sincronizacoes_exclusoes` | sincronização de exclusões do HubSpot que deu certo, com os totais |
 | `hubspot_abordagens` | intenção de abordagem no HubSpot, com o id do contato e do negócio a cada passo |
+| `cota_uso` | fonte e mês, com as chamadas gastas (somadas entre rodadas e etapas) |
+| `sondagem_consulta` | os números da F0 por rodada e consulta, sem nome |
 
 ## Próximos passos
 
-- Cliente da Brave Search API atrás de `AdaptadorFonte`, com teto por rodada e erros com tipo.
-- Registro de consultas versionado (definição sem nomes) e carga validada.
+- Conferir os limites da Brave (tabela acima), criar a chave e rodar a F0; com a ficha de sondagem datada e o caso conhecido, ligar a Brave na descoberta (o `rodada --etapa descoberta` ainda não monta o adaptador da Brave nem sincroniza o registro).
+- Parcial retomado da página onde parou (hoje a consulta pendente recomeça da página 0) e disjuntor gravado no banco.
 - Importadores: export do LinkedIn do Gaba, CVM.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
 - Etapas de enriquecimento, gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir) e confirmação.
