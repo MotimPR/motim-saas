@@ -23,12 +23,20 @@ from pathlib import Path
 from typing import TextIO
 
 from motim_crawler import __version__
+from motim_crawler.abordagem import AbordagemRecusada, gravar_abordagem, marcar_abordado
 from motim_crawler.adaptadores import AdaptadorFonte
 from motim_crawler.arquivos import escrever_atomico
 from motim_crawler.banco import ErroBanco, abrir, contar_por_status, criar_ou_migrar, listar_migracoes, pendentes
 from motim_crawler.config import caminho_banco
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
-from motim_crawler.fila import LISTA_DIREITO_USP, fila_de_abordagem
+from motim_crawler.fila import (
+    LISTA_DIREITO_USP,
+    ForaDaLeva,
+    Lista,
+    carregar_para_fila,
+    fila_de_abordagem,
+    montar_leva_do_banco,
+)
 from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
 from motim_crawler.motivos import Status
 from motim_crawler.relogio import Relogio, ler_iso, relogio_sistema
@@ -63,6 +71,12 @@ def _parser() -> argparse.ArgumentParser:
 
     rep = sub.add_parser("repontuar", help="recalcula a nota de todos do zero")
     rep.add_argument("--apply", action="store_true", help="grava (sem isto, só simula)")
+
+    abo = sub.add_parser("abordado", help="registra a abordagem de quem está confirmado (o id vem do HubSpot)")
+    abo.add_argument("--pessoa", type=int, required=True, help="id da pessoa no banco local")
+    abo.add_argument("--lista", required=True, help="código da lista (ex.: direito_usp)")
+    abo.add_argument("--hubspot-id", required=True, help="id do contato no HubSpot")
+    abo.add_argument("--apply", action="store_true", help="grava (sem isto, só simula)")
     return p
 
 
@@ -85,6 +99,8 @@ def main(
             return _init(banco, args.apply, relogio, dizer)
         if args.comando == "status":
             return _status(banco, relogio, dizer)
+        if args.comando == "abordado":
+            return _abordado(banco, args.pessoa, args.lista, args.hubspot_id, args.apply, relogio, dizer)
         if args.comando == "repontuar":
             return _rodada(banco, "repontuar", args.apply, {}, relogio, adaptadores or {}, dizer)
         parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas}
@@ -146,6 +162,10 @@ def _status(banco: Path, relogio: Relogio, dizer) -> int:
         dizer(f"total bate com a soma por status: {'sim' if soma == total else 'NÃO'} ({soma} de {total})")
         fila = fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio)
         dizer(f"fila de abordagem ({LISTA_DIREITO_USP.codigo}): {len(fila)}")
+        leva = montar_leva_do_banco(conn, LISTA_DIREITO_USP, relogio=relogio)
+        fora = {razao: sum(1 for _, r in leva.ficam if r == razao) for razao in ForaDaLeva}
+        dizer(f"próxima leva: {len(leva.entram)} (ficam para depois: {fora[ForaDaLeva.TETO_EMPRESA]} pelo teto "
+              f"por empresa, {fora[ForaDaLeva.SEM_EMPRESA]} sem empresa)")
         abertas = conn.execute("SELECT count(*) FROM rodadas WHERE status = 'em_andamento'").fetchone()[0]
         dizer(f"rodadas em andamento: {abertas}")
         ultima_ok = conn.execute(
@@ -158,6 +178,42 @@ def _status(banco: Path, relogio: Relogio, dizer) -> int:
     finally:
         conn.close()
     return SAIDA_OK if soma == total else SAIDA_FALHA
+
+
+def _abordado(banco: Path, pessoa_id: int, codigo_lista: str, hubspot_id: str, aplicar: bool, relogio: Relogio,
+              dizer) -> int:
+    lista = Lista(codigo_lista)
+    quando = relogio()
+    if not aplicar:
+        conn = abrir(banco, somente_leitura=True)
+        try:
+            abordagem = marcar_abordado(carregar_para_fila(conn, pessoa_id, lista), lista, hubspot_id, quando)
+        except (LookupError, AbordagemRecusada) as exc:
+            dizer(f"RECUSADO: {exc}")
+            return SAIDA_FALHA
+        finally:
+            conn.close()
+        dizer(f"[simulação] gravaria a abordagem da pessoa {pessoa_id} na lista {lista.codigo} "
+              f"(HubSpot {abordagem.hubspot_id}, em {abordagem.abordado_em}).")
+        dizer("[simulação] nada gravado. Use --apply para gravar.")
+        return SAIDA_OK
+
+    with TravaBanco(banco):
+        conn = abrir(banco)
+        try:
+            orfas = motor.reconciliar_orfas(conn, relogio)
+            if orfas:
+                dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
+            abordagem = marcar_abordado(carregar_para_fila(conn, pessoa_id, lista), lista, hubspot_id, quando)
+            gravar_abordagem(conn, pessoa_id, abordagem)
+        except (LookupError, AbordagemRecusada) as exc:
+            dizer(f"RECUSADO: {exc}")
+            return SAIDA_FALHA
+        finally:
+            conn.close()
+    dizer(f"abordagem gravada: pessoa {pessoa_id}, lista {lista.codigo}, HubSpot {abordagem.hubspot_id}, "
+          f"em {abordagem.abordado_em}.")
+    return SAIDA_OK
 
 
 def _caminho_relatorio(banco: Path, rodada_id: int, etapa: str) -> Path:

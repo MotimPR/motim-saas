@@ -9,8 +9,10 @@ from motim_crawler.fila import (
     LISTA_DIREITO_USP,
     Lista,
     PessoaParaFila,
+    carregar_para_fila,
     elegivel_para_abordar,
     fila_de_abordagem,
+    status_a_gravar,
 )
 from motim_crawler.motivos import Motivo, Status
 from motim_crawler.papel import Papel
@@ -129,3 +131,93 @@ def test_exclusao_por_empresa(conn, relogio):
 def test_marca_com_ex_nao_veta(conn, relogio):
     pid = _no_banco(conn, marcas=[{"categoria": "magistratura_mp", "termo": "juiz", "campo": "cargo", "atual": False}])
     assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == [pid]
+
+
+# Janela de reabordagem (decisão 13/11/2026)
+
+@pytest.mark.parametrize("dias, recusa", [(179, True), (180, True), (181, False)])
+def test_janela_de_reabordagem_nas_bordas(dias, recusa):
+    from motim_crawler.relogio import relogio_fixo
+
+    pessoa = _com(abordagens=(MOMENTO,), cargo_conferido_em=MOMENTO + timedelta(days=dias))
+    r = elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio_fixo(MOMENTO + timedelta(days=dias)))
+    assert r.elegivel is not recusa
+    assert (r.motivo == Motivo.JA_ABORDADO) is recusa
+
+
+def test_abordado_sem_data_conta_como_dentro_da_janela(relogio):
+    r = elegivel_para_abordar(_com(abordagens=(None,)), LISTA_DIREITO_USP, relogio=relogio)
+    assert not r.elegivel and r.motivo == Motivo.JA_ABORDADO
+
+
+def test_ja_abordado_nao_muda_o_status(relogio):
+    r = elegivel_para_abordar(_com(abordagens=(MOMENTO,)), LISTA_DIREITO_USP, relogio=relogio)
+    assert r.status_sugerido == Status.CONFIRMADO
+    r = elegivel_para_abordar(_com(abordagens=(MOMENTO,), status_lista=Status.QUALIFICADO), LISTA_DIREITO_USP,
+                              relogio=relogio)
+    assert r.motivo == Motivo.JA_ABORDADO and r.status_sugerido == Status.QUALIFICADO
+
+
+def test_ja_abordado_vem_por_ultimo(relogio):
+    r = elegivel_para_abordar(_com(abordagens=(MOMENTO,), forca_escola=None), LISTA_DIREITO_USP, relogio=relogio)
+    assert r.motivo == Motivo.FALTA_CURSO
+    assert r.disparados == (Motivo.FALTA_CURSO, Motivo.JA_ABORDADO)
+
+
+def test_qualquer_abordagem_na_janela_recusa(relogio):
+    pessoa = _com(abordagens=(MOMENTO - timedelta(days=400), MOMENTO - timedelta(days=10)))
+    assert elegivel_para_abordar(pessoa, LISTA_DIREITO_USP, relogio=relogio).motivo == Motivo.JA_ABORDADO
+    antiga = _com(abordagens=(MOMENTO - timedelta(days=400),))
+    assert elegivel_para_abordar(antiga, LISTA_DIREITO_USP, relogio=relogio).elegivel
+
+
+def test_abordagem_em_outra_lista_vale_na_fila(conn, relogio):
+    pid = _no_banco(conn)
+    conn.execute("INSERT INTO listas (codigo, nome, criada_em) VALUES ('outra_lista', 'Outra', ?)", (AGORA,))
+    conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, abordado_em, hubspot_id, atualizado_em) "
+                 "VALUES (?, 2, 'confirmado', ?, 'hs-9', ?)", (pid, AGORA, AGORA))
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == []
+
+
+def test_id_do_hubspot_sem_linha_de_abordagem_e_abordado_sem_data(conn, relogio):
+    pid = _no_banco(conn)
+    conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
+                 "VALUES (?, 'hubspot', 'hs-7', 1, 'hubspot', ?)", (pid, AGORA))
+    pessoa = carregar_para_fila(conn, pid, LISTA_DIREITO_USP)
+    assert pessoa.abordagens == (None,)
+    assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == []
+
+
+# Confirmado é o fim da linha (decisão 13/11/2026)
+
+@pytest.mark.parametrize("mudancas", [
+    {"exclusoes": frozenset({Motivo.PEDIU_NAO_ABORDAR})},
+    {"exclusoes": frozenset({Motivo.NEGOCIACAO_ABERTA})},
+    {"forca_escola": None},
+    {"papel": Papel.A_CLASSIFICAR},
+    {"abordagens": (MOMENTO,)},
+    {},
+])
+def test_confirmado_nao_muda_de_status_sozinho(relogio, mudancas):
+    r = elegivel_para_abordar(_com(**mudancas), LISTA_DIREITO_USP, relogio=relogio)
+    assert status_a_gravar(Status.CONFIRMADO, r) is None
+
+
+def test_confirmado_so_sai_pela_reconfirmacao_de_cargo(relogio):
+    fora = elegivel_para_abordar(_com(papel=Papel.NAO_DECISOR, ja_confirmada=True,
+                                      exclusoes=frozenset({Motivo.CLIENTE})), LISTA_DIREITO_USP, relogio=relogio)
+    assert status_a_gravar(Status.CONFIRMADO, fora) == (Status.PAUSADO, Motivo.POSICAO_NOVA_FORA_DO_PERFIL)
+    velho = elegivel_para_abordar(_com(cargo_conferido_em=None), LISTA_DIREITO_USP, relogio=relogio)
+    assert status_a_gravar(Status.CONFIRMADO, velho) == (Status.A_CONFIRMAR, Motivo.CARGO_DESATUALIZADO)
+
+
+def test_status_a_gravar_fora_de_confirmado(relogio):
+    candidato = _com(status_lista=Status.CANDIDATO, exclusoes=frozenset({Motivo.CLIENTE}))
+    r = elegivel_para_abordar(candidato, LISTA_DIREITO_USP, relogio=relogio)
+    assert status_a_gravar(Status.CANDIDATO, r) == (Status.DESCARTADO, Motivo.CLIENTE)
+    abordado = _com(status_lista=Status.QUALIFICADO, abordagens=(MOMENTO,))
+    r = elegivel_para_abordar(abordado, LISTA_DIREITO_USP, relogio=relogio)
+    assert status_a_gravar(Status.QUALIFICADO, r) is None
+    pronto = elegivel_para_abordar(_com(status_lista=Status.CANDIDATO), LISTA_DIREITO_USP, relogio=relogio)
+    assert status_a_gravar(Status.CANDIDATO, pronto) == (Status.QUALIFICADO, None)
+    assert status_a_gravar(Status.QUALIFICADO, pronto) is None

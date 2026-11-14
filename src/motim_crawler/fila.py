@@ -9,23 +9,49 @@ Há dois gates separados:
   o banco não alarga a fila, porque a fila só aceita quem passa aqui.
 
 Ordem fixa de avaliação, gravando o motivo decisivo e todos os que dispararam:
-exclusões e pedido de saída, vetos permanentes, cargo e setor, transitórios.
+exclusões e pedido de saída, vetos permanentes, cargo e setor, transitórios e,
+por último, a janela de reabordagem.
+
+Confirmado é o fim da linha no banco local (decisão de 13/11/2026): daí em
+diante o relacionamento mora no HubSpot. ``status_a_gravar`` é a regra que
+toda etapa do crawler usa para decidir o que gravar a partir da elegibilidade;
+de confirmado, só a reconfirmação de cargo tira (para pausado ou a_confirmar).
+
+A leva é montada depois da elegibilidade e da ordem pela nota
+(``montar_leva``): por empresa, no máximo um decisor e uma ponte, contando
+quem já foi abordado na mesma empresa dentro da janela de reabordagem. Quem
+sobra fica para a leva seguinte, sem mudar de status.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import StrEnum
+from types import MappingProxyType
 
 from motim_crawler.evidencia import Forca
-from motim_crawler.motivos import CATEGORIA, STATUS_POR_CATEGORIA, Motivo, Status
+from motim_crawler.motivos import CATEGORIA, CATEGORIAS_FORA_DO_BANCO, STATUS_POR_CATEGORIA, Motivo, Status
+from motim_crawler.normalizacao import normalizar_empresa
 from motim_crawler.papel import Papel
 from motim_crawler.relogio import Relogio, ler_iso
 
 # Provisório até a F0, como todo número do GTM.
 DIAS_VALIDADE_CARGO = 60
+
+# Janela de reabordagem, decisão 13/11/2026. Quem foi abordado, em qualquer
+# lista, há 180 dias ou menos não volta à fila. Como na validade do cargo, o
+# último dia ainda conta: no dia 180 a pessoa está dentro; no 181, fora.
+JANELA_REABORDAGEM_DIAS = 180
+
+# Teto por empresa em cada leva, decisão 13/11/2026: no máximo 2 pessoas da
+# mesma empresa por leva, sendo um decisor e uma ponte. Papel fora daqui tem
+# teto zero.
+TETO_POR_EMPRESA_NA_LEVA: Mapping[Papel, int] = MappingProxyType({Papel.DECISOR: 1, Papel.PONTE: 1})
 
 # Ordem das exclusões: pedido de saída antes de tudo.
 ORDEM_EXCLUSOES: tuple[Motivo, ...] = (
@@ -62,6 +88,9 @@ class PessoaParaFila:
     obituario: bool = False
     ja_confirmada: bool = False
     cargo_conferido_em: datetime | None = None
+    # Datas de abordagem em qualquer lista. None é abordado sem data conhecida
+    # (está no HubSpot, mas a data não veio), que conta como dentro da janela.
+    abordagens: tuple[datetime | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -86,6 +115,13 @@ def _vetos_de_cargo(pessoa: PessoaParaFila, lista: Lista) -> list[Motivo]:
     if pessoa.papel == Papel.NAO_DECISOR:
         vetos.append(Motivo.ABAIXO_NIVEL_DECISAO)
     return vetos
+
+
+def abordado_na_janela(abordado_em: datetime | None, agora: datetime) -> bool:
+    """Abordagem dentro da janela de reabordagem. Sem data conhecida, conta como dentro."""
+    if abordado_em is None:
+        return True
+    return agora - abordado_em <= timedelta(days=JANELA_REABORDAGEM_DIAS)
 
 
 def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relogio) -> Elegibilidade:
@@ -115,11 +151,37 @@ def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relo
     if pessoa.cargo_conferido_em is None or agora - pessoa.cargo_conferido_em > timedelta(days=DIAS_VALIDADE_CARGO):
         disparados.append(Motivo.CARGO_DESATUALIZADO)
 
+    # Por último: só decide quando nada mais disparou, e não muda o status.
+    if any(abordado_na_janela(quando, agora) for quando in pessoa.abordagens):
+        disparados.append(Motivo.JA_ABORDADO)
+
     if disparados:
         decisivo = disparados[0]
-        return Elegibilidade(False, decisivo, tuple(disparados), STATUS_POR_CATEGORIA[CATEGORIA[decisivo]])
+        # Categoria sem status próprio (reabordagem) deixa o status como está.
+        status = STATUS_POR_CATEGORIA.get(CATEGORIA[decisivo], pessoa.status_lista)
+        return Elegibilidade(False, decisivo, tuple(disparados), status)
     # Passou em tudo: só entra na fila quem já foi confirmado nesta lista.
     return Elegibilidade(pessoa.status_lista == Status.CONFIRMADO, None, (), Status.QUALIFICADO)
+
+
+def status_a_gravar(atual: Status, elegibilidade: Elegibilidade) -> tuple[Status, Motivo | None] | None:
+    """Status e motivo que uma etapa do crawler pode gravar; None quando nada muda.
+
+    Confirmado é o fim da linha: exclusão, veto ou janela de reabordagem
+    recusam a fila (a elegibilidade já diz isso), mas não mudam o status. A
+    única saída é a reconfirmação de cargo: posição nova fora do perfil vai a
+    pausado, cargo desatualizado vai a a_confirmar.
+    """
+    if atual == Status.CONFIRMADO:
+        if Motivo.POSICAO_NOVA_FORA_DO_PERFIL in elegibilidade.disparados:
+            return Status.PAUSADO, Motivo.POSICAO_NOVA_FORA_DO_PERFIL
+        if Motivo.CARGO_DESATUALIZADO in elegibilidade.disparados:
+            return Status.A_CONFIRMAR, Motivo.CARGO_DESATUALIZADO
+        return None
+    if elegibilidade.motivo is not None and CATEGORIA[elegibilidade.motivo] in CATEGORIAS_FORA_DO_BANCO:
+        return None
+    novo = (elegibilidade.status_sugerido, elegibilidade.motivo)
+    return None if novo == (atual, None) else novo
 
 
 def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -> PessoaParaFila:
@@ -148,6 +210,7 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
         (pessoa_id, linha["empresa"], linha["empresa"]),
     ))
     return PessoaParaFila(
+        abordagens=_abordagens(conn, pessoa_id),
         status_lista=Status(linha["status_lista"]),
         papel=Papel(linha["papel"]) if linha["papel"] else None,
         marcas_atuais=frozenset(m["categoria"] for m in marcas if m.get("atual")),
@@ -162,9 +225,127 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
     )
 
 
+def _abordagens(conn: sqlite3.Connection, pessoa_id: int) -> tuple[datetime | None, ...]:
+    """Datas de abordagem da pessoa em todas as listas.
+
+    Id do HubSpot que não está em nenhuma linha de abordagem (veio por outra
+    via) é abordagem sem data conhecida: a pessoa só entra no HubSpot quando é
+    abordada.
+    """
+    datas: list[datetime | None] = [ler_iso(r[0]) for r in conn.execute(
+        "SELECT abordado_em FROM pessoa_lista WHERE pessoa_id = ? AND abordado_em IS NOT NULL", (pessoa_id,))]
+    sem_data = conn.execute(
+        """
+        SELECT count(*) FROM identificadores i
+         WHERE i.pessoa_id = ? AND i.tipo = 'hubspot'
+           AND NOT EXISTS (SELECT 1 FROM pessoa_lista pl WHERE pl.pessoa_id = i.pessoa_id AND pl.hubspot_id = i.valor)
+        """,
+        (pessoa_id,),
+    ).fetchone()[0]
+    datas.extend([None] * sem_data)
+    return tuple(datas)
+
+
 def fila_de_abordagem(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[int]:
     """Ids elegíveis, sempre pela mesma função de elegibilidade."""
     ids = [r[0] for r in conn.execute(
         "SELECT pl.pessoa_id FROM pessoa_lista pl JOIN listas l ON l.id = pl.lista_id "
         "WHERE l.codigo = ? ORDER BY pl.pessoa_id", (lista.codigo,))]
     return [i for i in ids if elegivel_para_abordar(carregar_para_fila(conn, i, lista), lista, relogio=relogio).elegivel]
+
+
+class ForaDaLeva(StrEnum):
+    """Por que um elegível ficou fora desta leva. Não é motivo de status: a pessoa espera a próxima."""
+
+    # Empresa atual é campo obrigatório para entrar na fila.
+    SEM_EMPRESA = "sem_empresa"
+    # A empresa já tem, nesta leva ou abordado na janela, alguém do mesmo papel.
+    TETO_EMPRESA = "teto_empresa"
+
+
+@dataclass(frozen=True)
+class CandidatoLeva:
+    pessoa_id: int
+    empresa: str | None
+    papel: Papel | None
+    nota: int | None
+
+
+@dataclass(frozen=True)
+class AbordadoRecente:
+    """Alguém abordado dentro da janela, que ocupa a vaga do seu papel na empresa."""
+
+    empresa: str | None
+    papel: Papel | None
+
+
+@dataclass(frozen=True)
+class Leva:
+    entram: tuple[int, ...]
+    ficam: tuple[tuple[int, ForaDaLeva], ...] = ()
+
+
+def montar_leva(candidatos: Iterable[CandidatoLeva], abordados_recentes: Iterable[AbordadoRecente] = ()) -> Leva:
+    """Aplica o teto por empresa aos elegíveis, do maior para o menor nota.
+
+    A empresa conta pela chave canônica (``normalizar_empresa``). Nota
+    desconhecida vai para o fim; empate desempata pelo id, para a leva ser
+    sempre a mesma com os mesmos dados.
+    """
+    ocupadas: Counter[tuple[str, Papel]] = Counter()
+    for abordado in abordados_recentes:
+        chave = normalizar_empresa(abordado.empresa)
+        if chave is not None and abordado.papel is not None:
+            ocupadas[(chave, abordado.papel)] += 1
+    entram: list[int] = []
+    ficam: list[tuple[int, ForaDaLeva]] = []
+    for c in sorted(candidatos, key=lambda c: (c.nota is None, -(c.nota or 0), c.pessoa_id)):
+        chave = normalizar_empresa(c.empresa)
+        if chave is None:
+            ficam.append((c.pessoa_id, ForaDaLeva.SEM_EMPRESA))
+            continue
+        teto = TETO_POR_EMPRESA_NA_LEVA.get(c.papel, 0) if c.papel is not None else 0
+        if ocupadas[(chave, c.papel)] >= teto:
+            ficam.append((c.pessoa_id, ForaDaLeva.TETO_EMPRESA))
+            continue
+        ocupadas[(chave, c.papel)] += 1
+        entram.append(c.pessoa_id)
+    return Leva(tuple(entram), tuple(ficam))
+
+
+def _abordados_recentes(conn: sqlite3.Connection, agora: datetime) -> list[AbordadoRecente]:
+    """Quem foi abordado, em qualquer lista, dentro da janela. Uma entrada por pessoa.
+
+    Id do HubSpot sem linha de abordagem conta como abordado sem data, dentro
+    da janela, como em ``_abordagens``.
+    """
+    linhas = conn.execute(
+        """
+        SELECT p.id, p.empresa, p.papel, pl.abordado_em
+          FROM pessoa_lista pl JOIN pessoas p ON p.id = pl.pessoa_id
+         WHERE pl.abordado_em IS NOT NULL
+        UNION ALL
+        SELECT p.id, p.empresa, p.papel, NULL
+          FROM identificadores i JOIN pessoas p ON p.id = i.pessoa_id
+         WHERE i.tipo = 'hubspot'
+           AND NOT EXISTS (SELECT 1 FROM pessoa_lista pl WHERE pl.pessoa_id = i.pessoa_id AND pl.hubspot_id = i.valor)
+        """
+    ).fetchall()
+    recentes: dict[int, AbordadoRecente] = {}
+    for linha in linhas:
+        quando = ler_iso(linha["abordado_em"]) if linha["abordado_em"] else None
+        if abordado_na_janela(quando, agora):
+            papel = Papel(linha["papel"]) if linha["papel"] else None
+            recentes[linha["id"]] = AbordadoRecente(linha["empresa"], papel)
+    return list(recentes.values())
+
+
+def montar_leva_do_banco(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> Leva:
+    """A leva de abordagem: elegíveis, pela nota, com o teto por empresa."""
+    ids = fila_de_abordagem(conn, lista, relogio=relogio)
+    candidatos = []
+    for pessoa_id in ids:
+        linha = conn.execute("SELECT empresa, papel, nota FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
+        papel = Papel(linha["papel"]) if linha["papel"] else None
+        candidatos.append(CandidatoLeva(pessoa_id, linha["empresa"], papel, linha["nota"]))
+    return montar_leva(candidatos, _abordados_recentes(conn, relogio()))

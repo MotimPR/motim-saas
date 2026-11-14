@@ -10,6 +10,9 @@
 O nome passa por ``normalizar_nome``, que tira ruído por lista fechada
 (tratamento, pós-nominais, número da OAB) e mantém Filho, Júnior, Neto e
 Sobrinho, que distinguem pessoas da mesma família.
+
+A empresa passa por ``normalizar_empresa``, a chave canônica usada para
+contar pessoas da mesma empresa por leva.
 """
 
 from __future__ import annotations
@@ -67,3 +70,28 @@ def normalizar_nome(nome: str) -> str:
             continue
         saida.append(_SUFIXOS_FAMILIA.get(token, token))
     return " ".join(saida)
+
+
+# Forma societária no fim do nome da empresa, por lista fechada. "S.A." e
+# "S/A" viram os tokens "s a" e saem juntos.
+_FORMAS_SOCIETARIAS = frozenset({"sa", "ltda", "ltd", "eireli", "epp", "inc", "llc", "plc", "corp"})
+
+
+def normalizar_empresa(empresa: str | None) -> str | None:
+    """Chave canônica da empresa, para contar pessoas por empresa.
+
+    Tira acento, caixa, pontuação e a forma societária do fim ("Alfa S.A.",
+    "ALFA SA" e "Alfa Ltda." viram "alfa"). Empresa vazia ou só com forma
+    societária volta como None: empresa desconhecida.
+    """
+    if empresa is None:
+        return None
+    tokens = normalizar_chave(empresa).split()
+    while tokens:
+        if tokens[-1] in _FORMAS_SOCIETARIAS:
+            tokens.pop()
+        elif tokens[-2:] == ["s", "a"]:
+            del tokens[-2:]
+        else:
+            break
+    return " ".join(tokens) or None

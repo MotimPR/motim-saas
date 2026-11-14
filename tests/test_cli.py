@@ -69,6 +69,7 @@ def test_status(caminho_banco, relogio, saida):
     texto = saida.getvalue()
     assert "pessoas: 0" in texto and "total bate com a soma por status: sim" in texto
     assert "nenhuma descoberta ok ainda" in texto
+    assert "próxima leva: 0 (ficam para depois: 0 pelo teto por empresa, 0 sem empresa)" in texto
 
 
 def test_argumento_invalido_sai_com_2(caminho_banco, relogio, saida):
@@ -322,3 +323,25 @@ def test_modulo_executavel():
     ambiente = {**os.environ, "PYTHONPATH": str(RAIZ / "src")}
     r = subprocess.run([sys.executable, "-m", "motim_crawler", "--help"], capture_output=True, text=True, env=ambiente)
     assert r.returncode == 0 and "init" in r.stdout and "repontuar" in r.stdout
+
+
+# Confirmado é o fim da linha: nenhuma etapa muda o status por conta própria.
+
+def test_etapas_nao_mudam_status_de_confirmado(caminho_banco, conn, relogio, saida):
+    inserir_consulta(conn)
+    adaptador = AdaptadorFalso(itens=ITENS[:1])
+    _descoberta(caminho_banco, relogio, saida, adaptador)
+    pid = conn.execute("SELECT id FROM pessoas").fetchone()[0]
+    conn.execute("UPDATE pessoas SET status = 'confirmado', confirmado_em = ?, nota = 1 WHERE id = ?", (AGORA, pid))
+    conn.execute("UPDATE pessoa_lista SET status = 'confirmado', abordado_em = ?, hubspot_id = 'hs-1' "
+                 "WHERE pessoa_id = ?", (AGORA, pid))
+    transicoes = conn.execute("SELECT count(*) FROM transicoes").fetchone()[0]
+    por_lista = conn.execute("SELECT count(*) FROM transicoes_lista").fetchone()[0]
+    # A descoberta reencontra a pessoa e a re-pontuação muda a nota; o status fica.
+    assert _descoberta(caminho_banco, relogio, saida, adaptador) == 0
+    assert _rodar(caminho_banco, relogio, saida, "repontuar", "--apply") == 0
+    assert conn.execute("SELECT status FROM pessoas WHERE id = ?", (pid,)).fetchone()[0] == "confirmado"
+    assert conn.execute("SELECT status FROM pessoa_lista WHERE pessoa_id = ?", (pid,)).fetchone()[0] == "confirmado"
+    assert conn.execute("SELECT nota FROM pessoas WHERE id = ?", (pid,)).fetchone()[0] != 1
+    assert conn.execute("SELECT count(*) FROM transicoes").fetchone()[0] == transicoes
+    assert conn.execute("SELECT count(*) FROM transicoes_lista").fetchone()[0] == por_lista
