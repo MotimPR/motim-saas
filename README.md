@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) e os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)). Os clientes de descoberta (Brave, Apollo, IA) entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), e a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)). Os clientes de descoberta (Brave, Apollo, IA) entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
 
 Princípios que o código já segue:
 
@@ -58,6 +58,10 @@ python -m motim_crawler importar connections --arquivo data/importacoes/Connecti
 python -m motim_crawler importar connections --arquivo data/importacoes/Connections.csv --data-export 2026-11-14 --apply    # grava, tudo ou nada
 python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026            # simula
 python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026 --apply    # grava, tudo ou nada
+python -m motim_crawler cowork gerar --data 2026-11-16            # simula a lista do dia do Cowork
+python -m motim_crawler cowork gerar --data 2026-11-16 --apply    # grava a lista e o CSV em data/cowork/
+python -m motim_crawler cowork importar --arquivo data/cowork/cowork-direito_usp-2026-11-16.csv            # simula
+python -m motim_crawler cowork importar --arquivo data/cowork/cowork-direito_usp-2026-11-16.csv --apply    # grava, tudo ou nada
 ```
 
 O `abordado` só aceita quem está `confirmado` e elegível na lista. O id do contato vem de fora (`--hubspot-id`, para quem já foi criado à mão) ou da API (`--criar-no-hubspot`). Com `--apply`, grava a data e o id na linha da lista, o id em `identificadores` e a transição em `transicoes_lista`, numa transação só.
@@ -175,17 +179,73 @@ As duas fontes de "conjunto inteiro com filtro local". Cada uma tem um adaptador
 - Sem âncora: ignorado com motivo (`sem_ancora`), sem gravar nada; se a pessoa já existe pela chave da CVM ou pela canônica, só ganha evidência de cargo e empresa.
 - Vale a última versão do formulário de cada companhia (`versao_superada` para as anteriores). O mesmo nome em companhias diferentes é contado (`nomes_em_mais_de_uma_companhia`), nunca fundido.
 
+## Conferência pelo Cowork
+
+Decisões de 13 e 14/11/2026: a conferência perfil a perfil é feita pelo **Cowork, na conta do LinkedIn do Gaba, com o Gaba revisando**. É uma etapa supervisionada, fora do código do crawler: o crawler só gera a lista de trabalho e importa o resultado. **Nenhum código do crawler abre o LinkedIn.**
+
+### O fluxo diário
+
+1. **Gerar** (`cowork gerar --data AAAA-MM-DD --apply`): grava a lista do dia na tabela `conferencias` e escreve `data/cowork/cowork-<lista>-<data>.csv` (fora do git e do vault), de forma atômica. Sem `--apply`, só mostra quem entraria.
+2. **Conferir:** o Cowork abre cada URL na conta do Gaba e preenche as colunas de resultado; o Gaba revisa linha a linha antes de devolver o arquivo.
+3. **Importar** (`cowork importar --arquivo <csv> --apply`): grava o resultado numa transação só, como rodada da etapa `confirmacao`, com o resumo em `data/relatorios/`. Sem `--apply`, roda tudo numa cópia do banco em memória e mostra o que faria.
+
+### A lista do dia
+
+- **10 perfis por dia, sempre nesta ordem:** primeiro até 3 reconfirmações de cargo de quem vai receber mensagem, depois as confirmações novas pela nota. A divisão e o total ficam em `cowork.CAPACIDADE_DIARIA` (decisão 13/11/2026). Sem reconfirmação pendente, as vagas vão para os novos; a sobra dos novos não vai para as reconfirmações, porque a leva leva no máximo uma pessoa por reconfirmação do dia.
+- **Reconfirmar:** quem já foi confirmado na lista e passaria na fila de abordagem em tudo, menos na validade do cargo (60 dias), na ordem da leva (nota e teto por empresa). A sincronia das exclusões não pesa na escolha: a abordagem confere de novo.
+- **Confirmar:** quem ainda não foi confirmado, pela nota (maior primeiro, sem nota no fim, empate pelo id). Fica de fora quem dispara um veto que a conferência não resolve: exclusão, veto permanente, cargo fora do recorte, negociação aberta ou abordagem dentro da janela.
+- Só entra quem tem perfil do LinkedIn conhecido. Quem já está numa lista em aberto não entra de novo, e quem teve conferência sem efeito (inconclusivo, perfil que não abriu, ou confirmação sem cargo e empresa) fica fora até chegar evidência nova de outra fonte.
+- **Idempotente:** gerar de novo a mesma data devolve a mesma lista e reescreve o mesmo arquivo, sem acrescentar ninguém. Não se gera lista para uma data que já passou.
+
+### O arquivo
+
+Uma linha por pessoa, só com o necessário: `data`, `pessoa_id` (o id interno), `tipo` (`reconfirmar` ou `confirmar`), `url_perfil`, `conferir` (o que olhar), `cargo_declarado`, `empresa_declarada` e `declarado_em` (o que o banco já sabe, para comparar), e as colunas vazias de resultado. Nada de nome, e-mail, telefone ou trecho longo. UTF-8 com BOM, para a planilha do Windows ler os acentos.
+
+| Coluna | Valores aceitos |
+|---|---|
+| `curso` | `Direito`, `outro` |
+| `unidade` | `Largo`, `Ribeirão Preto`, `outra USP`, `não USP` |
+| `nivel` | `graduação`, `pós` |
+| `ano` | AAAA (opcional) |
+| `cargo_atual`, `empresa_atual` | texto, até 120 caracteres |
+| `resultado` | `confere`, `não confere`, `inconclusivo`, `perfil não abriu` |
+
+Maiúsculas e acentos não importam. Os campos mínimos para a fila de abordagem são curso e unidade confirmados, cargo e empresa atuais; só a graduação no Largo conta.
+
+### O que a importação faz
+
+| Linha | Efeito |
+|---|---|
+| confirmar, `confere` (Direito, Largo, graduação) | evidência do Cowork com força forte (`escola_curso`, ano, cargo, empresa); a pessoa vai para `confirmado` por transição registrada, só se cargo e empresa vierem preenchidos. Sem eles, fica a evidência e o status não muda |
+| confirmar, `não confere` | descarte com o motivo próprio: `ribeirao_preto_confirmada`, `nao_usp`, `outro_curso` (curso que não é Direito, ou outra unidade da USP) ou `so_pos`. Sem motivo, a linha é erro e nada é descartado |
+| reconfirmar, `confere` (cargo igual) | atualiza a data da última conferência do cargo; quem estava em `a_confirmar` por cargo desatualizado volta a `confirmado`. Cargo ou empresa preenchidos têm de repetir o que o banco sabe |
+| reconfirmar, `não confere` (cargo mudado) | grava o cargo e a empresa novos (papel e nota recalculados) e reabre o gate pela regra que já existe: `a_confirmar` (cargo desatualizado) ou `pausado` (posição nova fora do perfil). A data não muda |
+| `inconclusivo` ou `perfil não abriu` | soma tentativa; não muda a data nem o status e nunca descarta. A pessoa sai da lista diária até chegar evidência nova |
+
+A data de conferência só muda com conferência bem-sucedida. Status que mudou desde a geração (descartado, pausado, estacionado) não é atropelado: fica só a evidência.
+
+**Validação, tudo ou nada.** Valor fora da lista, resultado vazio ou combinação incoerente é erro da linha, contado e listado; com qualquer erro, nada é gravado. O arquivo é recusado inteiro se misturar datas, se tiver pessoa que não está em aberto na lista daquela data, pessoa repetida, tipo diferente do gerado, ou se faltar alguém da lista. Uma lista já importada não se importa de novo.
+
+### Rampa
+
+O total diário é teto, não meta. **Não há subida automática:** subir é decisão manual do Felipe, depois de algumas semanas sem aviso do LinkedIn, e entra trocando `CAPACIDADE_DIARIA` por pull request.
+
+### Risco registrado
+
+O Cowork é **automação na conta pessoal do LinkedIn do Gaba**, que é o canal do outbound: há risco de aviso ou restrição da conta. O risco foi aceito por decisão do Felipe (14/11/2026) e fica registrado aqui, com as salvaguardas combinadas: o Gaba revisa cada linha, o volume fica em 10 perfis por dia e a rampa só sobe depois de algumas semanas sem aviso do LinkedIn. Todo aviso recebido deve ser anotado, porque é ele que decide a rampa. O crawler continua sem nenhum código que abra o LinkedIn.
+
 ## Estrutura
 
 ```
 src/motim_crawler/
   __main__.py      python -m motim_crawler
-  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar
+  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar, cowork
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
-  migracoes/       0001_inicial.sql a 0004_importadores.sql (migração aplicada não se edita)
+  migracoes/       0001_inicial.sql a 0005_cowork.sql (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
   etapas.py        descoberta (gate de entrada no banco) e repontuar
   fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar e a leva com teto por empresa
+  cowork.py        lista do dia do Cowork (reconfirmações e novos) e importação do resultado
   abordagem.py     marcar_abordado (pura) e a gravação da abordagem com o id do HubSpot
   hubspot/         cliente HTTP (cliente.py), config (config.py), exclusões (exclusoes.py), criação na abordagem (abordagem.py)
   adaptadores.py   protocolos de adaptador (termo e conjunto inteiro) e erros com tipo
@@ -211,12 +271,13 @@ tests/             suíte pytest
 
 ## Banco
 
-SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 4 (`PRAGMA user_version`, conferido na largada de todo comando):
+SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 5 (`PRAGMA user_version`, conferido na largada de todo comando):
 
 - `0001_inicial.sql`: o esquema inicial.
 - `0002_hubspot_crm.sql`: `abordado_em` e `hubspot_id` em `pessoa_lista` (só se preenchem juntos, e a data só anda para a frente) e a tabela `transicoes_lista`. O tipo `hubspot` já estava no CHECK de `identificadores` desde a 0001.
 - `0003_hubspot_integracao.sql`: `empresa_chave` e `hubspot_id` em `exclusoes`, a tabela `sincronizacoes_exclusoes` (uma linha por sincronização que deu certo) e a tabela `hubspot_abordagens` (intenção de abordagem, gravada antes de chamar a API).
 - `0004_importadores.sql`: a etapa `importacao` em `rodadas`; a prova `relacao`, o `localizador` e a `ref_origem` (que entra na chave de dedup) em `evidencias`; a tabela `relacoes_conhecidas`; o índice da chave canônica; e o que a CVM e o export provam na tabela `fontes`. Ela recria `rodadas` e `evidencias`, então começa com `-- motim: foreign_keys=off`: o aplicador desliga as chaves estrangeiras só durante ela, confere com `PRAGMA foreign_key_check` antes do COMMIT (desfaz tudo se houver órfã) e religa, como manda a documentação do SQLite. A sequência do AUTOINCREMENT é preservada.
+- `0005_cowork.sql`: a tabela `conferencias` (lista do dia do Cowork, uma pendente por pessoa), a fonte `cowork` e os motivos de descarte pela âncora `nao_usp`, `so_pos` e `outro_curso`. Para acrescentar motivo ao CHECK, recria `pessoas` e `pessoa_lista` pelo mesmo procedimento da 0004, com os gatilhos, os índices e a sequência preservados.
 
 | Tabela | Uma linha por |
 |---|---|
@@ -235,6 +296,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `sincronizacoes_exclusoes` | sincronização de exclusões do HubSpot que deu certo, com os totais |
 | `hubspot_abordagens` | intenção de abordagem no HubSpot, com o id do contato e do negócio a cada passo |
 | `relacoes_conhecidas` | perfil do export do Gaba (1º grau), com ou sem pessoa no banco: só a chave e as datas |
+| `conferencias` | pessoa numa lista do dia do Cowork: tipo, ordem, estado, resultado e tentativas |
 
 ## Próximos passos
 
@@ -242,6 +304,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - Registro de consultas versionado (definição sem nomes) e carga validada.
 - Importadores: conferir o layout da CVM num arquivo real (colunas, encoding, separador, vocabulário de cargos, data de referência) e o formato do Connections.csv num export real do Gaba; ajustar os pisos ao volume real; ler o zip da CVM direto, conferindo a integridade; casamento aproximado de nome (o nome civil da CVM difere do nome curto do LinkedIn) e fusão; lápide também pela chave da CVM; a relação com o Gaba na nota (o componente `relacao` ainda está sem insumo); importador do Sales Navigator.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
-- Etapas de enriquecimento, gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir) e confirmação.
+- Etapas de enriquecimento e gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir).
+- Cowork: cancelar uma lista do dia que não volta (hoje a pendente segura a pessoa até a importação); alerta se o fluxo de conferências ficar em zero por dias.
 - Exclusão por empresa pela chave canônica também nas exclusões manuais (as do HubSpot já casam pela chave).
 - Fusão de pessoas, conflitos de valor e histórico de cargos.
