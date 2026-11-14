@@ -9,8 +9,13 @@ Há dois gates separados:
   o banco não alarga a fila, porque a fila só aceita quem passa aqui.
 
 Ordem fixa de avaliação, gravando o motivo decisivo e todos os que dispararam:
-exclusões e pedido de saída, vetos permanentes, cargo e setor, transitórios e,
-por último, a janela de reabordagem.
+exclusões e pedido de saída, vetos permanentes, cargo e setor, transitórios,
+a janela de reabordagem e, por último, a sincronia das exclusões do CRM.
+
+Exclusão ausente bloqueia a abordagem (decisão de 13/11/2026, falha fechado):
+sem sincronização das exclusões do HubSpot, ou com a última mais velha que
+``HORAS_VALIDADE_EXCLUSOES``, ninguém entra na fila nem na leva. O bloqueio
+não muda status: só recusa, como a janela de reabordagem.
 
 Confirmado é o fim da linha no banco local (decisão de 13/11/2026): daí em
 diante o relacionamento mora no HubSpot. ``status_a_gravar`` é a regra que
@@ -53,6 +58,14 @@ JANELA_REABORDAGEM_DIAS = 180
 # teto zero.
 TETO_POR_EMPRESA_NA_LEVA: Mapping[Papel, int] = MappingProxyType({Papel.DECISOR: 1, Papel.PONTE: 1})
 
+# Validade das exclusões sincronizadas do HubSpot, decisão 13/11/2026. Depois
+# disso a fila fica bloqueada até a próxima sincronização. Como nas outras
+# validades, o limite ainda vale: com exatamente 24 horas, a sincronização
+# serve; com um segundo a mais, não. O config/hubspot.toml pode trocar o valor.
+HORAS_VALIDADE_EXCLUSOES = 24
+
+FONTE_EXCLUSOES = "hubspot"
+
 # Ordem das exclusões: pedido de saída antes de tudo.
 ORDEM_EXCLUSOES: tuple[Motivo, ...] = (
     Motivo.PEDIU_NAO_ABORDAR,
@@ -91,6 +104,9 @@ class PessoaParaFila:
     # Datas de abordagem em qualquer lista. None é abordado sem data conhecida
     # (está no HubSpot, mas a data não veio), que conta como dentro da janela.
     abordagens: tuple[datetime | None, ...] = ()
+    # Data da última sincronização das exclusões do CRM que deu certo. None é
+    # nunca sincronizado, que bloqueia a fila (falha fechado).
+    exclusoes_sincronizadas_em: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -124,7 +140,20 @@ def abordado_na_janela(abordado_em: datetime | None, agora: datetime) -> bool:
     return agora - abordado_em <= timedelta(days=JANELA_REABORDAGEM_DIAS)
 
 
-def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relogio) -> Elegibilidade:
+def bloqueio_por_exclusoes(sincronizadas_em: datetime | None, agora: datetime,
+                           horas_validade: int = HORAS_VALIDADE_EXCLUSOES) -> Motivo | None:
+    """Motivo que bloqueia a fila por causa das exclusões do CRM, ou None se estão frescas."""
+    if horas_validade <= 0:
+        raise ValueError("a validade das exclusões precisa ser positiva")
+    if sincronizadas_em is None:
+        return Motivo.EXCLUSOES_AUSENTES
+    if agora - sincronizadas_em > timedelta(hours=horas_validade):
+        return Motivo.EXCLUSOES_DESATUALIZADAS
+    return None
+
+
+def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relogio,
+                          horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> Elegibilidade:
     disparados: list[Motivo] = [m for m in ORDEM_EXCLUSOES if m in pessoa.exclusoes]
 
     if pessoa.unidade == "ribeirao_preto":
@@ -154,6 +183,12 @@ def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relo
     # Por último: só decide quando nada mais disparou, e não muda o status.
     if any(abordado_na_janela(quando, agora) for quando in pessoa.abordagens):
         disparados.append(Motivo.JA_ABORDADO)
+
+    # Também por último e também sem mudar o status: sem exclusões frescas,
+    # ninguém entra na fila.
+    bloqueio = bloqueio_por_exclusoes(pessoa.exclusoes_sincronizadas_em, agora, horas_validade_exclusoes)
+    if bloqueio is not None:
+        disparados.append(bloqueio)
 
     if disparados:
         decisivo = disparados[0]
@@ -201,15 +236,20 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
     forcas = [r[0] for r in conn.execute(
         "SELECT forca FROM evidencias WHERE pessoa_id = ? AND prova = 'escola_curso'", (pessoa_id,))]
     forca = Forca.FORTE if "forte" in forcas else Forca.MEDIA if "media" in forcas else Forca.FRACA if forcas else None
+    # Empresa casa pelo texto exato ou pela chave canônica (linhas do HubSpot).
+    chave_empresa = normalizar_empresa(linha["empresa"])
     exclusoes = frozenset(Motivo(r[0]) for r in conn.execute(
         """
         SELECT motivo FROM exclusoes WHERE tipo = 'pessoa' AND pessoa_id = ?
         UNION
-        SELECT motivo FROM exclusoes WHERE tipo = 'empresa' AND ? IS NOT NULL AND empresa = ?
+        SELECT motivo FROM exclusoes
+         WHERE tipo = 'empresa'
+           AND ((? IS NOT NULL AND empresa = ?) OR (? IS NOT NULL AND empresa_chave = ?))
         """,
-        (pessoa_id, linha["empresa"], linha["empresa"]),
+        (pessoa_id, linha["empresa"], linha["empresa"], chave_empresa, chave_empresa),
     ))
     return PessoaParaFila(
+        exclusoes_sincronizadas_em=ultima_sincronizacao_exclusoes(conn),
         abordagens=_abordagens(conn, pessoa_id),
         status_lista=Status(linha["status_lista"]),
         papel=Papel(linha["papel"]) if linha["papel"] else None,
@@ -223,6 +263,13 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
         ja_confirmada=linha["confirmado_em"] is not None,
         cargo_conferido_em=ler_iso(linha["cargo_conferido_em"]) if linha["cargo_conferido_em"] else None,
     )
+
+
+def ultima_sincronizacao_exclusoes(conn: sqlite3.Connection) -> datetime | None:
+    """Data da última sincronização das exclusões do HubSpot que deu certo, ou None."""
+    texto = conn.execute("SELECT max(sincronizada_em) FROM sincronizacoes_exclusoes WHERE fonte = ?",
+                         (FONTE_EXCLUSOES,)).fetchone()[0]
+    return ler_iso(texto) if texto else None
 
 
 def _abordagens(conn: sqlite3.Connection, pessoa_id: int) -> tuple[datetime | None, ...]:
@@ -246,12 +293,15 @@ def _abordagens(conn: sqlite3.Connection, pessoa_id: int) -> tuple[datetime | No
     return tuple(datas)
 
 
-def fila_de_abordagem(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[int]:
+def fila_de_abordagem(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio,
+                      horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> list[int]:
     """Ids elegíveis, sempre pela mesma função de elegibilidade."""
     ids = [r[0] for r in conn.execute(
         "SELECT pl.pessoa_id FROM pessoa_lista pl JOIN listas l ON l.id = pl.lista_id "
         "WHERE l.codigo = ? ORDER BY pl.pessoa_id", (lista.codigo,))]
-    return [i for i in ids if elegivel_para_abordar(carregar_para_fila(conn, i, lista), lista, relogio=relogio).elegivel]
+    return [i for i in ids if elegivel_para_abordar(
+        carregar_para_fila(conn, i, lista), lista, relogio=relogio,
+        horas_validade_exclusoes=horas_validade_exclusoes).elegivel]
 
 
 class ForaDaLeva(StrEnum):
@@ -261,6 +311,8 @@ class ForaDaLeva(StrEnum):
     SEM_EMPRESA = "sem_empresa"
     # A empresa já tem, nesta leva ou abordado na janela, alguém do mesmo papel.
     TETO_EMPRESA = "teto_empresa"
+    # As exclusões do CRM não estão frescas: a leva inteira fica bloqueada.
+    SEM_EXCLUSOES = "sem_exclusoes"
 
 
 @dataclass(frozen=True)
@@ -283,15 +335,27 @@ class AbordadoRecente:
 class Leva:
     entram: tuple[int, ...]
     ficam: tuple[tuple[int, ForaDaLeva], ...] = ()
+    # Por que a leva inteira ficou bloqueada (exclusões do CRM), ou None.
+    bloqueio: Motivo | None = None
 
 
-def montar_leva(candidatos: Iterable[CandidatoLeva], abordados_recentes: Iterable[AbordadoRecente] = ()) -> Leva:
+def montar_leva(candidatos: Iterable[CandidatoLeva], abordados_recentes: Iterable[AbordadoRecente] = (), *,
+                exclusoes_sincronizadas_em: datetime | None, agora: datetime,
+                horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> Leva:
     """Aplica o teto por empresa aos elegíveis, do maior para o menor nota.
 
     A empresa conta pela chave canônica (``normalizar_empresa``). Nota
     desconhecida vai para o fim; empate desempata pelo id, para a leva ser
     sempre a mesma com os mesmos dados.
+
+    Sem exclusões frescas do CRM, ninguém entra: todos ficam com
+    ``SEM_EXCLUSOES`` e a leva leva o motivo do bloqueio.
     """
+    candidatos = list(candidatos)
+    bloqueio = bloqueio_por_exclusoes(exclusoes_sincronizadas_em, agora, horas_validade_exclusoes)
+    if bloqueio is not None:
+        ordem = sorted(candidatos, key=lambda c: c.pessoa_id)
+        return Leva((), tuple((c.pessoa_id, ForaDaLeva.SEM_EXCLUSOES) for c in ordem), bloqueio)
     ocupadas: Counter[tuple[str, Papel]] = Counter()
     for abordado in abordados_recentes:
         chave = normalizar_empresa(abordado.empresa)
@@ -340,12 +404,16 @@ def _abordados_recentes(conn: sqlite3.Connection, agora: datetime) -> list[Abord
     return list(recentes.values())
 
 
-def montar_leva_do_banco(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> Leva:
+def montar_leva_do_banco(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio,
+                         horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> Leva:
     """A leva de abordagem: elegíveis, pela nota, com o teto por empresa."""
-    ids = fila_de_abordagem(conn, lista, relogio=relogio)
+    ids = fila_de_abordagem(conn, lista, relogio=relogio, horas_validade_exclusoes=horas_validade_exclusoes)
     candidatos = []
     for pessoa_id in ids:
         linha = conn.execute("SELECT empresa, papel, nota FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
         papel = Papel(linha["papel"]) if linha["papel"] else None
         candidatos.append(CandidatoLeva(pessoa_id, linha["empresa"], papel, linha["nota"]))
-    return montar_leva(candidatos, _abordados_recentes(conn, relogio()))
+    agora = relogio()
+    return montar_leva(candidatos, _abordados_recentes(conn, agora),
+                       exclusoes_sincronizadas_em=ultima_sincronizacao_exclusoes(conn), agora=agora,
+                       horas_validade_exclusoes=horas_validade_exclusoes)

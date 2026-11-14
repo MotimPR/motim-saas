@@ -65,6 +65,13 @@ def inserir_pessoa(conn, **campos) -> int:
     return int(cursor.lastrowid)
 
 
+def registrar_sincronizacao(conn, quando: str = AGORA, empresas: int = 50) -> None:
+    """Marca uma sincronização de exclusões do HubSpot que deu certo (destrava a fila)."""
+    conn.execute(
+        "INSERT INTO sincronizacoes_exclusoes (fonte, sincronizada_em, empresas_lidas, negocios_lidos, "
+        "exclusoes_gravadas, chamadas) VALUES ('hubspot', ?, ?, 0, 0, 1)", (quando, empresas))
+
+
 def inserir_consulta(conn, fonte: str = "brave_search", texto: str = "consulta sintética", tier: int = 1) -> int:
     cursor = conn.execute(
         "INSERT INTO consultas (fonte, texto, tier, criada_em) VALUES (?, ?, ?, ?)", (fonte, texto, tier, AGORA))

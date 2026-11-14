@@ -38,6 +38,10 @@ class Categoria(StrEnum):
     # Abordado há pouco: espera a janela de reabordagem sem mudar de status.
     # Só recusa a fila; nunca vira motivo gravado na pessoa.
     REABORDAGEM = "reabordagem"
+    # As exclusões do CRM não estão frescas: a fila fica bloqueada para todos,
+    # sem mudar status (falha fechado). Só recusa a fila; nunca vira motivo
+    # gravado na pessoa.
+    SINCRONIA_CRM = "sincronia_crm"
 
 
 class Motivo(StrEnum):
@@ -84,6 +88,9 @@ class Motivo(StrEnum):
     POSICAO_NOVA_FORA_DO_PERFIL = "posicao_nova_fora_do_perfil"
     # Reabordagem
     JA_ABORDADO = "ja_abordado"
+    # Sincronia das exclusões do CRM
+    EXCLUSOES_AUSENTES = "exclusoes_ausentes"
+    EXCLUSOES_DESATUALIZADAS = "exclusoes_desatualizadas"
 
 
 CATEGORIA: dict[Motivo, Categoria] = {
@@ -116,12 +123,16 @@ CATEGORIA: dict[Motivo, Categoria] = {
     Motivo.ADIADO_POR_TETO: Categoria.INCONCLUSIVO,
     Motivo.POSICAO_NOVA_FORA_DO_PERFIL: Categoria.PAUSA,
     Motivo.JA_ABORDADO: Categoria.REABORDAGEM,
+    Motivo.EXCLUSOES_AUSENTES: Categoria.SINCRONIA_CRM,
+    Motivo.EXCLUSOES_DESATUALIZADAS: Categoria.SINCRONIA_CRM,
 }
 
 # Categorias cujo motivo nunca é gravado como motivo de status, e por isso não
-# entram no CHECK do banco: a admissão nem vira pessoa, e a reabordagem só
-# recusa a fila, deixando o status como está.
-CATEGORIAS_FORA_DO_BANCO: frozenset[Categoria] = frozenset({Categoria.ADMISSAO, Categoria.REABORDAGEM})
+# entram no CHECK do banco: a admissão nem vira pessoa, e a reabordagem e a
+# sincronia do CRM só recusam a fila, deixando o status como está.
+CATEGORIAS_FORA_DO_BANCO: frozenset[Categoria] = frozenset({
+    Categoria.ADMISSAO, Categoria.REABORDAGEM, Categoria.SINCRONIA_CRM,
+})
 
 # Status que o pré-filtro, o gate ou a confirmação dão a quem SAI da fila.
 STATUS_FORA_DA_FILA: frozenset[Status] = frozenset({
