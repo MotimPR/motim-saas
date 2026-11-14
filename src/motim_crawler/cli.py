@@ -17,7 +17,8 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import TextIO
@@ -33,13 +34,19 @@ from motim_crawler.fila import (
     LISTA_DIREITO_USP,
     ForaDaLeva,
     Lista,
+    bloqueio_por_exclusoes,
     carregar_para_fila,
     fila_de_abordagem,
     montar_leva_do_banco,
+    ultima_sincronizacao_exclusoes,
 )
+from motim_crawler.hubspot.abordagem import abordar_no_hubspot, planejar_abordagem
+from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroHubSpot, Transporte, transporte_urllib
+from motim_crawler.hubspot.config import ConfigHubSpot, ErroConfigHubSpot, carregar_config
+from motim_crawler.hubspot.exclusoes import ErroSincronizacao, sincronizar_exclusoes
 from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
 from motim_crawler.motivos import Status
-from motim_crawler.relogio import Relogio, ler_iso, relogio_sistema
+from motim_crawler.relogio import Relogio, iso, ler_iso, relogio_sistema
 from motim_crawler import rodada as motor
 from motim_crawler.trava import TravaBanco, TravaOcupada
 
@@ -54,6 +61,7 @@ SAIDA_INTERROMPIDA = 130
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="motim_crawler", description="Crawler do banco de relacionamento da Motim.")
     p.add_argument("--db", help="caminho do banco SQLite (padrão: MOTIM_DB ou data/motim.db)")
+    p.add_argument("--config-hubspot", help="config do HubSpot (padrão: MOTIM_HUBSPOT_CONFIG ou config/hubspot.toml)")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="comando", required=True)
 
@@ -72,11 +80,21 @@ def _parser() -> argparse.ArgumentParser:
     rep = sub.add_parser("repontuar", help="recalcula a nota de todos do zero")
     rep.add_argument("--apply", action="store_true", help="grava (sem isto, só simula)")
 
-    abo = sub.add_parser("abordado", help="registra a abordagem de quem está confirmado (o id vem do HubSpot)")
+    abo = sub.add_parser("abordado", help="registra a abordagem de quem está confirmado")
     abo.add_argument("--pessoa", type=int, required=True, help="id da pessoa no banco local")
     abo.add_argument("--lista", required=True, help="código da lista (ex.: direito_usp)")
-    abo.add_argument("--hubspot-id", required=True, help="id do contato no HubSpot")
-    abo.add_argument("--apply", action="store_true", help="grava (sem isto, só simula)")
+    origem = abo.add_mutually_exclusive_group(required=True)
+    origem.add_argument("--hubspot-id", help="id do contato no HubSpot, criado fora do crawler")
+    origem.add_argument("--criar-no-hubspot", action="store_true",
+                        help="cria (ou reaproveita) o contato e o negócio no HubSpot pela API")
+    abo.add_argument("--apply", action="store_true", help="grava e chama o HubSpot (sem isto, só simula)")
+
+    hub = sub.add_parser("hubspot", help="integração com o HubSpot")
+    hub_sub = hub.add_subparsers(dest="acao_hubspot", required=True)
+    sinc = hub_sub.add_parser("sincronizar-exclusoes",
+                              help="lê do HubSpot clientes, ex-clientes e negociação aberta")
+    sinc.add_argument("--apply", action="store_true",
+                      help="grava as exclusões (sem isto, só lê o HubSpot e mostra os totais)")
     return p
 
 
@@ -86,6 +104,8 @@ def main(
     relogio: Relogio = relogio_sistema,
     adaptadores: Mapping[str, AdaptadorFonte] | None = None,
     saida: TextIO | None = None,
+    transporte_hubspot: Transporte | None = None,
+    dormir: Callable[[float], None] = time.sleep,
 ) -> int:
     saida = saida or sys.stdout
     args = _parser().parse_args(argv)
@@ -94,13 +114,24 @@ def main(
     def dizer(texto: str) -> None:
         print(texto, file=saida)
 
+    def config() -> ConfigHubSpot:
+        return carregar_config(args.config_hubspot)
+
+    def cliente() -> ClienteHubSpot:
+        # Só aqui o token é lido; a simulação da abordagem nunca chega a isto.
+        return ClienteHubSpot.do_ambiente(transporte=transporte_hubspot or transporte_urllib, dormir=dormir)
+
     try:
         if args.comando == "init":
             return _init(banco, args.apply, relogio, dizer)
         if args.comando == "status":
-            return _status(banco, relogio, dizer)
+            return _status(banco, relogio, dizer, config())
+        if args.comando == "abordado" and args.criar_no_hubspot:
+            return _abordado_no_hubspot(banco, args.pessoa, args.lista, args.apply, relogio, dizer, config(), cliente)
         if args.comando == "abordado":
-            return _abordado(banco, args.pessoa, args.lista, args.hubspot_id, args.apply, relogio, dizer)
+            return _abordado(banco, args.pessoa, args.lista, args.hubspot_id, args.apply, relogio, dizer, config())
+        if args.comando == "hubspot":
+            return _sincronizar_exclusoes(banco, args.apply, relogio, dizer, config(), cliente)
         if args.comando == "repontuar":
             return _rodada(banco, "repontuar", args.apply, {}, relogio, adaptadores or {}, dizer)
         parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas}
@@ -113,6 +144,13 @@ def main(
         return SAIDA_TRAVA
     except SegredoAusente as exc:
         dizer(f"ERRO: {exc}")
+        return SAIDA_FALHA
+    except ErroConfigHubSpot as exc:
+        dizer(f"ERRO de configuração do HubSpot: {exc}")
+        return SAIDA_FALHA
+    except ErroHubSpot as exc:
+        # A mensagem do cliente não tem token nem dado pessoal.
+        dizer(f"ERRO do HubSpot ({type(exc).__name__}): {exc}")
         return SAIDA_FALHA
 
 
@@ -149,7 +187,7 @@ def abrir_sem_conferir(banco: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"{banco.resolve().as_uri()}?mode=ro", uri=True)
 
 
-def _status(banco: Path, relogio: Relogio, dizer) -> int:
+def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
     conn = abrir(banco, somente_leitura=True)
     try:
         por_status = contar_por_status(conn)
@@ -160,9 +198,15 @@ def _status(banco: Path, relogio: Relogio, dizer) -> int:
             dizer(f"  {status.value}: {por_status.get(status.value, 0)}")
         soma = sum(por_status.values())
         dizer(f"total bate com a soma por status: {'sim' if soma == total else 'NÃO'} ({soma} de {total})")
-        fila = fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio)
+        horas = config.exclusoes.horas_validade
+        sincronizada = ultima_sincronizacao_exclusoes(conn)
+        bloqueio = bloqueio_por_exclusoes(sincronizada, relogio(), horas)
+        dizer(f"exclusões do HubSpot: última sincronização "
+              f"{iso(sincronizada) if sincronizada else 'nenhuma'} (validade {horas} h)"
+              + (f"; FILA BLOQUEADA: {bloqueio.value}" if bloqueio else ""))
+        fila = fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio, horas_validade_exclusoes=horas)
         dizer(f"fila de abordagem ({LISTA_DIREITO_USP.codigo}): {len(fila)}")
-        leva = montar_leva_do_banco(conn, LISTA_DIREITO_USP, relogio=relogio)
+        leva = montar_leva_do_banco(conn, LISTA_DIREITO_USP, relogio=relogio, horas_validade_exclusoes=horas)
         fora = {razao: sum(1 for _, r in leva.ficam if r == razao) for razao in ForaDaLeva}
         dizer(f"próxima leva: {len(leva.entram)} (ficam para depois: {fora[ForaDaLeva.TETO_EMPRESA]} pelo teto "
               f"por empresa, {fora[ForaDaLeva.SEM_EMPRESA]} sem empresa)")
@@ -181,13 +225,15 @@ def _status(banco: Path, relogio: Relogio, dizer) -> int:
 
 
 def _abordado(banco: Path, pessoa_id: int, codigo_lista: str, hubspot_id: str, aplicar: bool, relogio: Relogio,
-              dizer) -> int:
+              dizer, config: ConfigHubSpot) -> int:
     lista = Lista(codigo_lista)
     quando = relogio()
+    horas = config.exclusoes.horas_validade
     if not aplicar:
         conn = abrir(banco, somente_leitura=True)
         try:
-            abordagem = marcar_abordado(carregar_para_fila(conn, pessoa_id, lista), lista, hubspot_id, quando)
+            abordagem = marcar_abordado(carregar_para_fila(conn, pessoa_id, lista), lista, hubspot_id, quando,
+                                        horas_validade_exclusoes=horas)
         except (LookupError, AbordagemRecusada) as exc:
             dizer(f"RECUSADO: {exc}")
             return SAIDA_FALHA
@@ -204,7 +250,8 @@ def _abordado(banco: Path, pessoa_id: int, codigo_lista: str, hubspot_id: str, a
             orfas = motor.reconciliar_orfas(conn, relogio)
             if orfas:
                 dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
-            abordagem = marcar_abordado(carregar_para_fila(conn, pessoa_id, lista), lista, hubspot_id, quando)
+            abordagem = marcar_abordado(carregar_para_fila(conn, pessoa_id, lista), lista, hubspot_id, quando,
+                                        horas_validade_exclusoes=horas)
             gravar_abordagem(conn, pessoa_id, abordagem)
         except (LookupError, AbordagemRecusada) as exc:
             dizer(f"RECUSADO: {exc}")
@@ -213,6 +260,95 @@ def _abordado(banco: Path, pessoa_id: int, codigo_lista: str, hubspot_id: str, a
             conn.close()
     dizer(f"abordagem gravada: pessoa {pessoa_id}, lista {lista.codigo}, HubSpot {abordagem.hubspot_id}, "
           f"em {abordagem.abordado_em}.")
+    return SAIDA_OK
+
+
+def _abordado_no_hubspot(banco: Path, pessoa_id: int, codigo_lista: str, aplicar: bool, relogio: Relogio, dizer,
+                         config: ConfigHubSpot, fazer_cliente: Callable[[], ClienteHubSpot]) -> int:
+    """Cria (ou reaproveita) contato e negócio no HubSpot e grava a abordagem."""
+    lista = Lista(codigo_lista)
+    if not aplicar:
+        # Simulação: banco só leitura e nenhuma chamada ao HubSpot.
+        conn = abrir(banco, somente_leitura=True)
+        try:
+            plano = planejar_abordagem(conn, pessoa_id, lista, config, relogio=relogio)
+        except (LookupError, AbordagemRecusada) as exc:
+            dizer(f"RECUSADO: {exc}")
+            return SAIDA_FALHA
+        finally:
+            conn.close()
+        if plano.retomada:
+            dizer(f"[simulação] retomaria a abordagem da pessoa {pessoa_id} parada em {plano.retomada}.")
+        busca = (f"pelo perfil do LinkedIn em {', '.join(plano.busca_linkedin)} e " if plano.busca_linkedin else "")
+        dizer(f"[simulação] procuraria o contato {busca}pelo nome com a empresa; só criaria se não achasse.")
+        dizer(f"[simulação] contato novo levaria só: {', '.join(plano.propriedades_contato)}.")
+        dizer(f"[simulação] negócio no pipeline {plano.pipeline}, estágio {plano.estagio}, "
+              f"nome \"{plano.nome_negocio}\", associado ao contato.")
+        dizer(f"[simulação] gravaria a abordagem da pessoa {pessoa_id} na lista {lista.codigo} com o id do contato.")
+        dizer("[simulação] nada gravado e nenhuma chamada feita. Use --apply para criar no HubSpot.")
+        return SAIDA_OK
+
+    cliente = fazer_cliente()
+    with TravaBanco(banco):
+        conn = abrir(banco)
+        try:
+            orfas = motor.reconciliar_orfas(conn, relogio)
+            if orfas:
+                dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
+            resultado = abordar_no_hubspot(pessoa_id, lista, conn=conn, cliente=cliente, config=config,
+                                           relogio=relogio)
+        except (LookupError, AbordagemRecusada) as exc:
+            dizer(f"RECUSADO: {exc}")
+            return SAIDA_FALHA
+        except ErroHubSpot as exc:
+            dizer(f"ERRO do HubSpot ({type(exc).__name__}): {exc}")
+            dizer("O que já foi criado ficou registrado; rode o mesmo comando de novo para retomar.")
+            return SAIDA_FALHA
+        finally:
+            conn.close()
+    dizer(f"abordagem gravada: pessoa {pessoa_id}, lista {lista.codigo}, contato {resultado.contato_id} "
+          f"({'criado' if resultado.contato_criado else 'reaproveitado'}), negócio {resultado.negocio_id} "
+          f"({'criado' if resultado.negocio_criado else 'reaproveitado'}), em {resultado.abordado_em}"
+          + (" (retomada)." if resultado.retomada else "."))
+    dizer(f"chamadas ao HubSpot: {cliente.chamadas}")
+    return SAIDA_OK
+
+
+def _sincronizar_exclusoes(banco: Path, aplicar: bool, relogio: Relogio, dizer, config: ConfigHubSpot,
+                           fazer_cliente: Callable[[], ClienteHubSpot]) -> int:
+    """Lê as exclusões do HubSpot. Grava só com --apply, tudo ou nada."""
+    cliente = fazer_cliente()
+    if not aplicar:
+        # Simulação: lê o HubSpot (só GET) e o banco só para leitura; não grava.
+        conn = abrir(banco, somente_leitura=True)
+        try:
+            carga = sincronizar_exclusoes(conn, cliente, config.exclusoes, relogio=relogio, gravar=False)
+        except ErroSincronizacao as exc:
+            dizer(f"ERRO na sincronização: {exc}")
+            return SAIDA_FALHA
+        finally:
+            conn.close()
+        for linha in carga.linhas_de_resumo():
+            dizer(f"[simulação] {linha}")
+        dizer("[simulação] nada gravado. Use --apply para trocar as exclusões.")
+        return SAIDA_OK
+
+    with TravaBanco(banco):
+        conn = abrir(banco)
+        try:
+            orfas = motor.reconciliar_orfas(conn, relogio)
+            if orfas:
+                dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
+            carga = sincronizar_exclusoes(conn, cliente, config.exclusoes, relogio=relogio, gravar=True)
+        except ErroSincronizacao as exc:
+            dizer(f"ERRO na sincronização: {exc}")
+            return SAIDA_FALHA
+        finally:
+            conn.close()
+    for linha in carga.linhas_de_resumo():
+        dizer(linha)
+    dizer("exclusões do HubSpot gravadas; a fila vale pelas próximas "
+          f"{config.exclusoes.horas_validade} h.")
     return SAIDA_OK
 
 
