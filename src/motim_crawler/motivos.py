@@ -61,6 +61,13 @@ class Motivo(StrEnum):
     RIBEIRAO_PRETO_CONFIRMADA = "ribeirao_preto_confirmada"
     EVIDENCIA_CONTRARIA = "evidencia_contraria"
     OBITUARIO = "obituario"
+    # Âncora contrariada pela conferência do Cowork (migração 0005).
+    # A graduação não foi na USP.
+    NAO_USP = "nao_usp"
+    # O Largo aparece só na pós (pós, mestrado, doutorado, LL.M.).
+    SO_POS = "so_pos"
+    # O curso não é Direito (ou a unidade é outra da USP, que não tem Direito).
+    OUTRO_CURSO = "outro_curso"
     # Cargo atual
     ESCRITORIO_ADVOCACIA = "escritorio_advocacia"
     SETOR_PUBLICO = "setor_publico"
@@ -122,6 +129,9 @@ CATEGORIA: dict[Motivo, Categoria] = {
     Motivo.RIBEIRAO_PRETO_CONFIRMADA: Categoria.PERMANENTE,
     Motivo.EVIDENCIA_CONTRARIA: Categoria.PERMANENTE,
     Motivo.OBITUARIO: Categoria.PERMANENTE,
+    Motivo.NAO_USP: Categoria.PERMANENTE,
+    Motivo.SO_POS: Categoria.PERMANENTE,
+    Motivo.OUTRO_CURSO: Categoria.PERMANENTE,
     Motivo.ESCRITORIO_ADVOCACIA: Categoria.CARGO_ATUAL,
     Motivo.SETOR_PUBLICO: Categoria.CARGO_ATUAL,
     Motivo.ACADEMIA: Categoria.CARGO_ATUAL,
