@@ -95,6 +95,27 @@ def test_banco_vazio_so_repontuar_roda_e_as_puladas_nao_viram_ok(caminho_banco, 
     assert "exclusoes_ausentes" in gravadas[3]["erro"] and "a fila não é montada" in gravadas[3]["erro"]
     assert gravadas[0]["escopo"] == "ciclo" and gravadas[2]["escopo"] != "ciclo"
     assert json.loads(gravadas[0]["parametros"])["situacao"] == "pulada_guarda"
+    # A rodada que o filho gravou leva a marca do ciclo, a mesma das linhas do próprio ciclo.
+    marcas = {json.loads(r["parametros"])["ciclo"] for r in gravadas}
+    assert len(marcas) == 1 and marcas.pop()
+
+
+def test_rodada_do_ciclo_conta_para_o_verificador_e_a_manual_nao(caminho_banco, conn, relogio, saida):
+    from motim_crawler.agenda_config import SAUDE_RESERVA
+    from motim_crawler.saude import diagnosticar
+
+    assert main(["--db", str(caminho_banco), "repontuar", "--apply"], relogio=relogio, saida=saida,
+                ambiente={}) == 0
+    manual = linhas(conn)[-1]
+    assert manual["status"] == "ok" and "ciclo" not in json.loads(manual["parametros"])
+    assert [p.chave for p in diagnosticar(conn, relogio, SAUDE_RESERVA).problemas] == ["sem_rodada_ok"]
+
+    novo_ciclo(caminho_banco, relogio, saida, ambiente={"PATH": os.environ.get("PATH", ""),
+                                                        "MOTIM_CICLO": "valor-herdado"}).executar()
+    do_ciclo = [r for r in linhas(conn) if r["etapa"] == "repontuar"][-1]
+    assert do_ciclo["status"] == "ok" and do_ciclo["escopo"] != "ciclo"
+    assert json.loads(do_ciclo["parametros"])["ciclo"] not in ("", "valor-herdado")
+    assert diagnosticar(conn, relogio, SAUDE_RESERVA).problemas == ()
 
 
 def test_etapa_sem_implementacao_aparece_pulada_nunca_ok(caminho_banco, conn, relogio, saida):

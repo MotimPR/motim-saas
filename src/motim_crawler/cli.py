@@ -47,7 +47,15 @@ from motim_crawler.banco import (
     listar_migracoes,
     pendentes,
 )
-from motim_crawler.ciclo import Ciclo, Lancar, argv_base_padrao, caminho_trava_ciclo, lancar_sem_janela
+from motim_crawler.ciclo import (
+    CHAVE_CICLO,
+    VARIAVEL_CICLO,
+    Ciclo,
+    Lancar,
+    argv_base_padrao,
+    caminho_trava_ciclo,
+    lancar_sem_janela,
+)
 from motim_crawler.config import caminho_banco
 from motim_crawler import cowork
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
@@ -145,7 +153,7 @@ def _parser() -> argparse.ArgumentParser:
 
     sau = sub.add_parser("saude", help="verificador independente da rodada diária e alerta")
     sau_sub = sau.add_subparsers(dest="acao_saude", required=True)
-    ver = sau_sub.add_parser("verificar", help="confere a última rodada ok e alerta se passou do prazo ou falhou")
+    ver = sau_sub.add_parser("verificar", help="confere a última rodada ok do ciclo e alerta se passou do prazo ou falhou")
     ver.add_argument("--apply", action="store_true", help="manda o alerta (sem isto, só mostra o diagnóstico)")
     tes = sau_sub.add_parser("testar-alerta", help="manda uma mensagem de teste pelos canais do alerta")
     tes.add_argument("--apply", action="store_true", help="manda de verdade (sem isto, só mostra os canais)")
@@ -233,9 +241,10 @@ def main(
         if args.comando == "saude":
             return _saude(banco, args, relogio, dizer, ambiente=os.environ if ambiente is None else ambiente,
                           monotonico=monotonico, transporte_slack=transporte_slack, fabrica_smtp=fabrica_smtp)
+        marca = _marca_do_ciclo(os.environ if ambiente is None else ambiente)
         if args.comando == "repontuar":
-            return _rodada(banco, "repontuar", args.apply, {}, relogio, adaptadores or {}, dizer)
-        parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas}
+            return _rodada(banco, "repontuar", args.apply, {**marca}, relogio, adaptadores or {}, dizer)
+        parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas, **marca}
         return _rodada(banco, args.etapa, args.apply, parametros, relogio, adaptadores or {}, dizer)
     except ErroBanco as exc:
         dizer(f"ERRO de banco: {exc}")
@@ -651,6 +660,12 @@ def _linhas_importacao(rotulo: str, c: motor.Contadores, resultado: Mapping[str,
 def _caminho_relatorio(banco: Path, rodada_id: int, etapa: str) -> Path:
     # Ao lado do banco (data/, fora do git e do vault).
     return banco.resolve().parent / "relatorios" / f"rodada-{rodada_id:05d}-{etapa}.md"
+
+
+def _marca_do_ciclo(ambiente: Mapping[str, str]) -> dict[str, str]:
+    """Aberta pelo ciclo agendado, a rodada leva o id dele em ``parametros``; manual, não leva nada."""
+    id_ciclo = ambiente.get(VARIAVEL_CICLO, "").strip()
+    return {CHAVE_CICLO: id_ciclo} if id_ciclo else {}
 
 
 def _rodada(banco: Path, nome_etapa: str, aplicar: bool, parametros: dict, relogio: Relogio,

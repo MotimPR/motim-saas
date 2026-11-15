@@ -260,6 +260,7 @@ Roda as etapas do dia em ordem, cada uma atrás da sua guarda por pré-condiçã
 
 - **Simula por padrão:** avalia as guardas lendo o banco e mostra o que rodaria, sem gravar e sem abrir processo. Com `--apply`, roda.
 - **Cada etapa deixa uma linha em `rodadas`**, inclusive a pulada e a que não rodou. A etapa implementada grava a própria rodada; a linha que o ciclo grava leva `escopo = 'ciclo'`, o motivo em `erro` e a situação em `parametros`. Pulada (pela guarda ou por falta de implementação) e "não rodou" ficam `parcial`, **nunca `ok`**. As etapas do ciclo são as do vocabulário da tabela, então não houve migração.
+- **Marca do ciclo:** o filho recebe o id do ciclo na variável `MOTIM_CICLO` e grava `"ciclo": <id>` nos `parametros` da própria rodada, como as linhas que o ciclo grava. É por essa marca que o verificador separa a rodada do ciclo da manual. Não houve migração: a marca vai no campo `parametros`, que já existia.
 - **Teto de tempo:** a etapa implementada roda num processo filho, com teto por etapa e teto total do ciclo. Passou do teto, o filho é morto e a linha dele vira `interrompida`, com o motivo.
 - **Falha para o ciclo:** código diferente de 0 e de 5, código negativo, morte por sinal e teto estourado são falha. As etapas seguintes ficam gravadas como "não rodou" e o ciclo sai com 1 (5 se alguma etapa terminou parcial, 0 se tudo o que rodou terminou ok). Etapa que termina com 0 sem gravar a rodada também é falha.
 - **Ctrl+C** grava a etapa em curso como `interrompida` e sai com 130.
@@ -269,11 +270,13 @@ Roda as etapas do dia em ordem, cada uma atrás da sua guarda por pré-condiçã
 
 Agendado à parte, como uma segunda tarefa, para alertar mesmo quando o ciclo nem começa. Só lê o banco e alerta quando:
 
-- a última rodada `ok` (pelo `terminada_em`) passou do prazo, 36 horas por padrão; qualquer outro status não conta como sinal de vida;
-- não há nenhuma rodada `ok`;
-- alguma rodada terminou `abortada` ou `interrompida` depois da última ok (a falha não fica escondida por uma etapa pulada ou por uma ok anterior do mesmo ciclo);
-- há rodada `em_andamento` há mais que o teto (6 horas por padrão, maior que o teto total do ciclo);
+- a última rodada `ok` aberta pelo ciclo agendado (pelo `terminada_em`) passou do prazo, 36 horas por padrão; qualquer outro status não conta como sinal de vida;
+- não há nenhuma rodada `ok` do ciclo;
+- alguma rodada, do ciclo ou manual, terminou `abortada` ou `interrompida` depois da última ok do ciclo (a falha não fica escondida por uma etapa pulada, por uma ok anterior do mesmo ciclo nem por uma rodada manual ok);
+- há rodada `em_andamento`, do ciclo ou manual, há mais que o teto (6 horas por padrão, maior que o teto total do ciclo);
 - o banco não abre.
+
+**Só o ciclo é sinal de vida.** Rodada manual (sondagem da Brave, importação, Cowork, `rodada` ou `repontuar` avulsos) continua gravada em `rodadas` como sempre, mas não leva a marca do ciclo e não reinicia o prazo: senão um comando avulso esconderia um agendador parado. Na troca de versão, as rodadas ok de ciclos antigos não têm a marca, então o verificador pode alertar "nenhum ciclo ok" até o primeiro ciclo depois da atualização.
 
 Tem limite de tempo próprio (120 s, somando leitura e envio), que corta as tentativas de envio. Com o `config/agenda.toml` quebrado, usa os valores de reserva e avisa disso no alerta. Sem `--apply`, só mostra o diagnóstico. Com `--apply` e sem nenhum canal configurado, sai com 1 mesmo saudável: um verificador que não consegue alertar tem de aparecer já.
 
