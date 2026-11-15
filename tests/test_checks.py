@@ -28,7 +28,10 @@ CASOS = {
     "pessoa_a_confirmar_sem_motivo": (PESSOA, ("a_confirmar", None)),
     "pessoa_descartado_com_motivo_transitorio": (PESSOA, ("descartado", "falta_curso")),
     "pessoa_descartado_com_motivo_de_admissao": (PESSOA, ("descartado", "sem_escola_curso")),
-    "pessoa_estacionado_com_motivo_permanente": (PESSOA, ("estacionado", "cliente")),
+    "pessoa_estacionado_com_motivo_de_ancora": (PESSOA, ("estacionado", "so_pos")),
+    # Só a âncora descarta (0008): veto e cargo fora do recorte, não.
+    "pessoa_descartado_com_veto": (PESSOA, ("descartado", "cliente")),
+    "pessoa_descartado_com_cargo_fora_do_recorte": (PESSOA, ("descartado", "academia")),
     "pessoa_pausado_com_motivo_de_cargo": (PESSOA, ("pausado", "academia")),
     "pessoa_a_confirmar_com_motivo_permanente": (PESSOA, ("a_confirmar", "obituario")),
     "pessoa_qualificado_com_motivo": (PESSOA, ("qualificado", "falta_curso")),
@@ -186,6 +189,13 @@ CASOS = {
     "enriquecimento_desfecho_so_pos_sem_prefixo": ("INSERT INTO enriquecimentos (pessoa_id, desfecho, rodada_id, avaliado_em) VALUES (1, 'so_pos', 1, ?)", (AGORA,)),
     "lapide_motivo_fora": ("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, 1, 'outro_curso', ?)", ("e" * 64, AGORA)),
     "resposta_ia_valida_sem_corpo": ("INSERT INTO respostas_ia (pessoa_id, rodada_id, desfecho, criada_em) VALUES (1, 1, 'valida', ?)", (AGORA,)),
+    # elegibilidade_lista e transicoes_elegibilidade (0008)
+    "elegibilidade_situacao_fora": ("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, rodada_id, avaliada_em) VALUES (1, 1, 'sumida', 1, ?)", (AGORA,)),
+    "elegibilidade_vetada_sem_motivo": ("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, rodada_id, avaliada_em) VALUES (1, 1, 'vetada', 1, ?)", (AGORA,)),
+    "elegibilidade_elegivel_com_motivo": ("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, motivo, rodada_id, avaliada_em) VALUES (1, 1, 'elegivel', 'cliente', 1, ?)", (AGORA,)),
+    "elegibilidade_fora_do_recorte_com_veto": ("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, motivo, rodada_id, avaliada_em) VALUES (1, 1, 'fora_do_recorte', 'cliente', 1, ?)", (AGORA,)),
+    "elegibilidade_disparados_objeto": ("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, disparados, rodada_id, avaliada_em) VALUES (1, 1, 'elegivel', '{}', 1, ?)", (AGORA,)),
+    "transicao_elegibilidade_para": ("INSERT INTO transicoes_elegibilidade (pessoa_id, lista_id, para, rodada_id, em) VALUES (1, 1, 'sumida', 1, ?)", (AGORA,)),
     # transicoes_lista (0002)
     "transicao_lista_evento": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'mudou', 'confirmado', ?)", (AGORA,)),
     "transicao_lista_para": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'status', 'sumido', ?)", (AGORA,)),

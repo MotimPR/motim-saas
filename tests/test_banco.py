@@ -71,14 +71,14 @@ def test_id_de_pessoa_nunca_reaproveitado(conn):
 
 def test_transicoes_por_gatilho(conn):
     pid = inserir_pessoa(conn)
-    conn.execute("UPDATE pessoas SET status = 'descartado', motivo = 'setor_publico', motivo_valor = 'cargo=juiz', "
+    conn.execute("UPDATE pessoas SET status = 'estacionado', motivo = 'setor_publico', motivo_valor = 'cargo=juiz', "
                  "atualizado_em = '2026-11-14T08:00:00Z' WHERE id = ?", (pid,))
     conn.execute("UPDATE pessoas SET cidade = 'São Paulo' WHERE id = ?", (pid,))  # não é transição
     linhas = conn.execute("SELECT de, para, motivo, motivo_valor, em FROM transicoes WHERE pessoa_id = ? ORDER BY id",
                           (pid,)).fetchall()
     assert [tuple(l) for l in linhas] == [
         (None, "candidato", None, None, AGORA),
-        ("candidato", "descartado", "setor_publico", "cargo=juiz", "2026-11-14T08:00:00Z"),
+        ("candidato", "estacionado", "setor_publico", "cargo=juiz", "2026-11-14T08:00:00Z"),
     ]
 
 
@@ -565,11 +565,12 @@ def test_0007_vem_logo_depois_da_0006():
     numero_brave = _numero_da_migracao("_brave_f0.sql")
     numero_enriq = _numero_da_migracao("_enriquecimento.sql")
     assert (numero_brave, numero_enriq) == (6, 7)
-    assert banco.versao_esperada() == numero_enriq
 
 
-def test_migracao_0007_sobre_a_0006_nao_perde_nada(tmp_path):
+def test_migracao_0007_sobre_a_0006_nao_perde_nada(tmp_path, monkeypatch):
     numero = _numero_da_migracao("_enriquecimento.sql")
+    # Só a 0007: a 0008 recria pessoas e pessoa_lista e tem o próprio teste.
+    _so_ate(monkeypatch, numero)
     caminho = tmp_path / "v6.db"
     antigo = _banco_na_versao(caminho, numero - 1)
     antigo.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Pessoa Sintética', ?, ?)", (AGORA, AGORA))
@@ -636,4 +637,81 @@ def test_migracao_0007_sobre_a_0006_nao_perde_nada(tmp_path):
     with pytest.raises(sqlite3.IntegrityError, match="chave com lápide"):
         conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
                      "VALUES (1, 'linkedin_slug', 'slug-so-pos', 1, 'manual', ?)", (AGORA,))
+    conn.close()
+
+
+# Migração 0008: gate e fila (só a âncora descarta, terceira camada)
+
+def test_0008_vem_logo_depois_da_0007():
+    assert _numero_da_migracao("_gate_e_fila.sql") == _numero_da_migracao("_enriquecimento.sql") + 1 == 8
+    assert banco.versao_esperada() == 8
+
+
+def test_migracao_0008_converte_veto_em_estacionado_e_preserva_o_resto(tmp_path):
+    numero = _numero_da_migracao("_gate_e_fila.sql")
+    caminho = tmp_path / "v7.db"
+    antigo = _banco_na_versao(caminho, numero - 1)
+    for nome in ("Um", "Dois", "Três", "Quatro"):
+        antigo.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES (?, ?, ?)", (nome, AGORA, AGORA))
+    antigo.execute("DELETE FROM transicoes WHERE pessoa_id = 4")
+    antigo.execute("DELETE FROM pessoas WHERE id = 4")
+    # Descarte por veto (o mesmo nome de status servia ao recorte) e descarte pela âncora.
+    antigo.execute("UPDATE pessoas SET status = 'descartado', motivo = 'cliente' WHERE id = 1")
+    antigo.execute("UPDATE pessoas SET status = 'descartado', motivo = 'so_pos' WHERE id = 2")
+    antigo.execute("UPDATE pessoas SET status = 'confirmado', confirmado_em = ? WHERE id = 3", (AGORA,))
+    antigo.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, motivo, atualizado_em) "
+                   "VALUES (1, 1, 'descartado', 'academia', ?)", (AGORA,))
+    antigo.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, motivo, atualizado_em) "
+                   "VALUES (2, 1, 'descartado', 'so_pos', ?)", (AGORA,))
+    antigo.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em, abordado_em, hubspot_id) "
+                   "VALUES (3, 1, 'confirmado', ?, ?, 'hs-3')", (AGORA, AGORA))
+    pessoas_antes = [tuple(r) for r in antigo.execute("SELECT * FROM pessoas ORDER BY id")]
+    lista_antes = [tuple(r) for r in antigo.execute("SELECT * FROM pessoa_lista ORDER BY pessoa_id")]
+    transicoes_antes = antigo.execute("SELECT count(*) FROM transicoes").fetchone()[0]
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (numero - 1, numero)
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    # Só o descarte por veto muda: vira estacionado, com o mesmo motivo; o resto passa igual.
+    pessoas = [tuple(r) for r in conn.execute("SELECT * FROM pessoas ORDER BY id")]
+    assert pessoas[1:] == pessoas_antes[1:]
+    assert (pessoas[0][12], pessoas[0][13]) == ("estacionado", "cliente")
+    assert pessoas[0][:12] == pessoas_antes[0][:12] and pessoas[0][14:] == pessoas_antes[0][14:]
+    lista = [tuple(r) for r in conn.execute("SELECT * FROM pessoa_lista ORDER BY pessoa_id")]
+    assert lista[1:] == lista_antes[1:]
+    assert lista[0][2:4] == ("estacionado", "academia")
+    # A conversão fica nas transições.
+    assert conn.execute("SELECT count(*) FROM transicoes").fetchone()[0] == transicoes_antes + 1
+    assert conn.execute("SELECT de, para, motivo FROM transicoes ORDER BY id DESC").fetchone()[:] == (
+        "descartado", "estacionado", "cliente")
+    assert conn.execute("SELECT de, para, motivo FROM transicoes_lista WHERE evento = 'status'").fetchone()[:] == (
+        "descartado", "estacionado", "academia")
+    # Só a âncora descarta daqui em diante; o veto estaciona.
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        conn.execute("UPDATE pessoas SET status = 'descartado', motivo = 'cliente' WHERE id = 1")
+    conn.execute("UPDATE pessoa_lista SET status = 'a_confirmar', motivo = 'falta_empresa' WHERE pessoa_id = 1")
+    conn.execute("UPDATE pessoa_lista SET status = 'a_confirmar', motivo = 'conferencia_inconclusiva' "
+                 "WHERE pessoa_id = 1")
+    # A sequência não volta, e os gatilhos e índices voltaram.
+    novo = conn.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Nova', ?, ?)",
+                        (AGORA, AGORA)).lastrowid
+    assert novo == 5
+    with pytest.raises(sqlite3.IntegrityError, match="confirmado_em"):
+        conn.execute("UPDATE pessoas SET confirmado_em = '2027-01-01T00:00:00Z' WHERE id = 3")
+    with pytest.raises(sqlite3.IntegrityError, match="só anda para a frente"):
+        conn.execute("UPDATE pessoa_lista SET abordado_em = '2020-01-01T00:00:00Z' WHERE pessoa_id = 3")
+    nomes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger', 'table')")}
+    assert {"pessoas_status", "pessoas_nome_canonico", "pessoa_lista_abordado", "pessoas_protege_criado_em",
+            "pessoas_protege_confirmado_em", "pessoas_transicao_insert", "pessoas_transicao_update",
+            "pessoa_lista_protege_abordado_em", "pessoa_lista_transicao_status",
+            "pessoa_lista_transicao_abordagem_insert", "pessoa_lista_transicao_abordagem_update",
+            "elegibilidade_lista", "transicoes_elegibilidade", "elegibilidade_lista_transicao_insert",
+            "elegibilidade_lista_transicao_update"} <= nomes
+    assert not {n for n in nomes if n.startswith("_")}
+    # As referências a pessoas seguem valendo.
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM pessoas WHERE id = 2")
     conn.close()
