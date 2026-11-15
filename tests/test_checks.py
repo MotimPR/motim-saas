@@ -182,6 +182,9 @@ CASOS = {
     "formacao_nivel_fora": ("INSERT INTO formacoes (pessoa_id, rodada_id, trecho, nivel, origem, qualifica, coletada_em) VALUES (1, 1, 't', 'tecnico', 'regra', 0, ?)", (AGORA,)),
     "formacao_trecho_vazio": ("INSERT INTO formacoes (pessoa_id, rodada_id, trecho, nivel, origem, qualifica, coletada_em) VALUES (1, 1, ' ', 'graduacao', 'regra', 1, ?)", (AGORA,)),
     "resposta_ia_desfecho": ("INSERT INTO respostas_ia (pessoa_id, rodada_id, desfecho, resposta_bruta, criada_em) VALUES (1, 1, 'otima', '{}', ?)", (AGORA,)),
+    "resposta_ia_tokens_negativos": ("INSERT INTO respostas_ia (pessoa_id, rodada_id, desfecho, resposta_bruta, tokens_entrada, criada_em) VALUES (1, 1, 'recebida', '{}', -1, ?)", (AGORA,)),
+    "enriquecimento_desfecho_so_pos_sem_prefixo": ("INSERT INTO enriquecimentos (pessoa_id, desfecho, rodada_id, avaliado_em) VALUES (1, 'so_pos', 1, ?)", (AGORA,)),
+    "lapide_motivo_fora": ("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, 1, 'outro_curso', ?)", ("e" * 64, AGORA)),
     "resposta_ia_valida_sem_corpo": ("INSERT INTO respostas_ia (pessoa_id, rodada_id, desfecho, criada_em) VALUES (1, 1, 'valida', ?)", (AGORA,)),
     # transicoes_lista (0002)
     "transicao_lista_evento": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'mudou', 'confirmado', ?)", (AGORA,)),

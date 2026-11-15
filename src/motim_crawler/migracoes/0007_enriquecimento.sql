@@ -113,7 +113,9 @@ CREATE INDEX formacoes_pessoa ON formacoes (pessoa_id);
 -- auditar o que o parser recusou. O desfecho nasce com o que o transporte
 -- disse (recebida, transitorio, erro_conta, truncada) e só uma resposta
 -- recebida passa depois a valida ou invalida. O pedido não é guardado: ele
--- leva o trecho de terceiro, e a máscara já tirou o nome.
+-- leva o trecho de terceiro, e a máscara já tirou o nome. Os tokens de
+-- entrada e de saída que o provedor informa medem o custo por rodada
+-- (decisão 25 de 15/11/2026: Claude pela API da Anthropic).
 CREATE TABLE respostas_ia (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     pessoa_id INTEGER NOT NULL REFERENCES pessoas (id) ON DELETE RESTRICT,
@@ -122,6 +124,8 @@ CREATE TABLE respostas_ia (
     desfecho TEXT NOT NULL CHECK (desfecho IN ('recebida', 'valida', 'invalida', 'transitorio', 'erro_conta', 'truncada')),
     resposta_bruta TEXT,
     modelo TEXT,
+    tokens_entrada INTEGER CHECK (tokens_entrada IS NULL OR tokens_entrada >= 0),
+    tokens_saida INTEGER CHECK (tokens_saida IS NULL OR tokens_saida >= 0),
     criada_em TEXT NOT NULL CHECK (criada_em GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
     -- Resposta recebida, válida ou inválida tem corpo.
     CHECK (desfecho NOT IN ('recebida', 'valida', 'invalida') OR resposta_bruta IS NOT NULL)

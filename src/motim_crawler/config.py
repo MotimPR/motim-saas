@@ -13,7 +13,7 @@ CHAVES_AMBIENTE: tuple[str, ...] = (
     "MOTIM_BRAVE_TOKEN",
     "APOLLO_API_KEY",
     "MOTIM_HUBSPOT_TOKEN",
-    "IA_API_KEY",
+    "MOTIM_ANTHROPIC_TOKEN",
     "MOTIM_LAPIDE_SEGREDO",
     # Canais do alerta (Slack e e-mail de reserva): a URL do webhook e a senha
     # do SMTP são segredo; o resto não é, mas também sai do ambiente nos testes.

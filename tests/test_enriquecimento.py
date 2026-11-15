@@ -713,3 +713,24 @@ def test_simulacao_conta_quem_seria_descartado_por_so_pos(conn, caminho_banco, r
     candidato(conn, POS)
     assert _cli(caminho_banco, relogio, saida) == 0
     assert "1 com só pós provada, sem dúvida: seriam descartados" in saida.getvalue()
+
+
+# decisão 25: Claude pela API da Anthropic, custo medido por rodada
+
+def test_cliente_anthropic_no_enriquecimento_grava_modelo_e_tokens(conn, relogio):
+    from anthropic_falso import CHAVE_FALSA, TransporteAnthropicFalso, ok
+    from motim_crawler.ia import ClienteAnthropic
+
+    pid = candidato(conn, AMBIGUO)
+    outra = candidato(conn, AMBIGUO, nome="Bia Exemplo")
+    t = TransporteAnthropicFalso(ok(resposta_json(), entrada=300, saida=50),
+                                 ok(resposta_json(), entrada=280, saida=40))
+    r = rodar(conn, relogio, ia=ClienteAnthropic(CHAVE_FALSA, transporte=t))
+    assert status(conn, pid) == status(conn, outra) == ("em_analise", None)
+    linhas = [tuple(x) for x in conn.execute(
+        "SELECT desfecho, modelo, tokens_entrada, tokens_saida FROM respostas_ia ORDER BY id")]
+    assert linhas == [("valida", "claude-haiku-5-5", 300, 50), ("valida", "claude-haiku-5-5", 280, 40)]
+    res = resultado(conn, r.rodada_id)
+    assert (res["ia_modelo"], res["ia_tokens_entrada"], res["ia_tokens_saida"]) == ("claude-haiku-5-5", 580, 90)
+    # O nome não sai em pedido nenhum.
+    assert all(NOME not in req.corpo.decode("utf-8") for req in t.requisicoes)

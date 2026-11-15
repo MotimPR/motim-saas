@@ -467,6 +467,10 @@ class Enriquecimento:
         resultado: dict[str, object] = {k: v for k, v in sorted(m.items())}
         resultado["pessoas_avaliadas"] = avaliadas
         resultado["foram_a_ia"] = foram
+        if servicos.ia is not None:
+            resultado["ia_modelo"] = getattr(servicos.ia, "modelo", None)
+            resultado["ia_tokens_entrada"] = m["ia_tokens_entrada"]
+            resultado["ia_tokens_saida"] = m["ia_tokens_saida"]
         resultado["fracao_ia"] = f"{foram}/{avaliadas}" + (f" ({100 * foram / avaliadas:.1f}%)" if avaliadas else "")
         if paginas_desligadas:
             resultado["paginas"] = PAGINAS_DESLIGADAS
@@ -566,11 +570,17 @@ class Enriquecimento:
             conn.execute("BEGIN")
             cursor = conn.execute(
                 "INSERT INTO respostas_ia (pessoa_id, rodada_id, evidencia_id, desfecho, resposta_bruta, modelo, "
-                "criada_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "tokens_entrada, tokens_saida, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (pessoa.id, rodada_id, achada.trecho.evidencia_id, resposta.desfecho.value, resposta.corpo,
-                 getattr(cliente, "modelo", None), agora_iso(ctx.relogio)))
+                 getattr(cliente, "modelo", None), resposta.tokens_entrada, resposta.tokens_saida,
+                 agora_iso(ctx.relogio)))
             conn.execute("COMMIT")
             resposta_id = int(cursor.lastrowid)
+            # Custo por rodada (decisão 25): os tokens que o provedor informou.
+            for chave, valor in (("ia_tokens_entrada", resposta.tokens_entrada),
+                                 ("ia_tokens_saida", resposta.tokens_saida)):
+                if valor:
+                    m[chave] += valor
             m[f"ia_{resultado.desfecho.value}"] += 1
             if resultado.desfecho in (DesfechoIA.VALIDA, DesfechoIA.INVALIDA):
                 conn.execute("UPDATE respostas_ia SET desfecho = ? WHERE id = ?", (resultado.desfecho.value, resposta_id))

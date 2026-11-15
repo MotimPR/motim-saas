@@ -1,9 +1,13 @@
 """IA só no ambíguo (decisão 6 de 13/11/2026): interface, máscara e conferência.
 
-Este módulo NÃO tem provedor real. Tem a interface do cliente (``ClienteIA``),
-o pedido que sai, a máscara que roda antes e a regra que confere o que volta.
-O provedor escolhido depois tem de ser pago e não treinar com o dado, ou ser
-um modelo local (lições: IA).
+Tem a interface do cliente (``ClienteIA``), o pedido que sai, a máscara que
+roda antes e a regra que confere o que volta, e o cliente do provedor
+escolhido: Claude pela API paga da Anthropic (``ClienteAnthropic``, decisão 25
+de 15/11/2026), que pelos termos comerciais não treina com o dado enviado. O
+modelo é o mais barato que der conta, com custo medido por rodada (os tokens
+de entrada e de saída de cada resposta). A chave vem de
+``MOTIM_ANTHROPIC_TOKEN``. Nenhum teste faz chamada real: o transporte é
+injetável e uma fixture barra o urllib.
 
 O que vale para todo pedido:
 - Só vai à IA o trecho que a regra deixou ambíguo, e só de fonte com
@@ -26,6 +30,7 @@ O que vale para todo pedido:
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -42,6 +47,7 @@ from motim_crawler.formacao import (
     Nivel,
     clausulas,
 )
+from motim_crawler.http import FalhaRede, Requisicao, Transporte, chave_bem_formada, transporte_urllib
 from motim_crawler.normalizacao import dobrar, normalizar_nome, normalizar_regra
 from motim_crawler.termos import casa, primeiro_que_casa
 
@@ -78,6 +84,9 @@ class PedidoIA:
 class RespostaCliente:
     desfecho: DesfechoTransporte
     corpo: str | None = None
+    # Uso informado pelo provedor, para o custo por rodada; None se não veio.
+    tokens_entrada: int | None = None
+    tokens_saida: int | None = None
 
 
 @runtime_checkable
@@ -85,7 +94,7 @@ class ClienteIA(Protocol):
     modelo: str
 
     def classificar(self, pedido: PedidoIA) -> RespostaCliente:
-        """Única operação com chamada externa. Nenhum provedor real neste PR."""
+        """Única operação com chamada externa."""
         ...
 
 
@@ -365,3 +374,103 @@ def avaliar_com_ia(cliente: ClienteIA, trecho: str, nome: str | None, *, ano_atu
         return resposta, pedido, ResultadoIA(Desfecho.TRUNCADA, motivo="resposta truncada")
     resultado = interpretar(resposta.corpo, ano_atual=ano_atual)
     return resposta, pedido, conferir(resultado, pedido.trecho)
+
+
+# Provedor: Claude pela API da Anthropic (decisão 25 de 15/11/2026)
+
+VARIAVEL_TOKEN = "MOTIM_ANTHROPIC_TOKEN"
+URL_API_ANTHROPIC = "https://api.anthropic.com/v1/messages"
+VERSAO_API_ANTHROPIC = "2026-10-21"
+# O mais barato da tabela de modelos de 11/2026. Se ele dá conta é hipótese:
+# a fração de inválidas e de invenções por rodada é que mede.
+MODELO_PADRAO = "claude-haiku-5-5"
+# A resposta é um JSON curto; o esforço baixo basta para classificar.
+ESFORCO_PADRAO = "low"
+MAX_TOKENS_PADRAO = 2048
+TIMEOUT_SEGUNDOS = 30.0
+# Status que não dizem nada da conta: a pessoa não gasta tentativa e volta.
+_STATUS_TRANSITORIOS = frozenset({408, 409, 429})
+
+
+class ErroConfiguracaoIA(Exception):
+    """Chave ausente ou mal formada."""
+
+
+def token_do_ambiente() -> str:
+    token = os.environ.get(VARIAVEL_TOKEN, "").strip()
+    if not token:
+        raise ErroConfiguracaoIA(f"{VARIAVEL_TOKEN} não definido: crie a chave da API da Anthropic e preencha o .env")
+    return token
+
+
+def _uso(dados: Mapping[str, object], campo: str) -> int | None:
+    uso = dados.get("usage")
+    valor = uso.get(campo) if isinstance(uso, dict) else None
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) and valor >= 0 else None
+
+
+class ClienteAnthropic:
+    """Cliente da Messages API. Uma chamada por pedido, sem nova tentativa: a etapa decide.
+
+    Sai só o pedido: as instruções em ``system`` e o trecho mascarado e
+    cercado como mensagem do usuário. A chave vai no cabeçalho ``x-api-key``
+    e nunca aparece em erro, log ou resposta gravada.
+    """
+
+    def __init__(self, token: str | None = None, *, modelo: str = MODELO_PADRAO, esforco: str = ESFORCO_PADRAO,
+                 max_tokens: int = MAX_TOKENS_PADRAO, timeout: float = TIMEOUT_SEGUNDOS,
+                 transporte: Transporte | None = None) -> None:
+        chave = token_do_ambiente() if token is None else token.strip()
+        if not chave_bem_formada(chave):
+            raise ErroConfiguracaoIA(f"{VARIAVEL_TOKEN} mal formado (vazio, com espaço ou caractere de controle)")
+        if timeout <= 0 or max_tokens <= 0:
+            raise ValueError("timeout e max_tokens precisam ser positivos")
+        self._chave = chave
+        self.modelo = modelo
+        self.esforco = esforco
+        self.max_tokens = max_tokens
+        self.timeout = timeout
+        self._transporte = transporte or transporte_urllib
+
+    def __repr__(self) -> str:
+        return f"ClienteAnthropic(modelo={self.modelo!r})"
+
+    def corpo(self, pedido: PedidoIA) -> dict[str, object]:
+        return {
+            "model": self.modelo,
+            "max_tokens": self.max_tokens,
+            "system": pedido.instrucoes,
+            "messages": [{"role": "user", "content": pedido.trecho}],
+            "output_config": {"effort": self.esforco},
+        }
+
+    def classificar(self, pedido: PedidoIA) -> RespostaCliente:
+        requisicao = Requisicao(
+            "POST", URL_API_ANTHROPIC,
+            {"x-api-key": self._chave, "anthropic-version": VERSAO_API_ANTHROPIC, "content-type": "application/json"},
+            json.dumps(self.corpo(pedido), ensure_ascii=False).encode("utf-8"), self.timeout)
+        try:
+            resposta = self._transporte(requisicao)
+        except FalhaRede:
+            return RespostaCliente(DesfechoTransporte.TRANSITORIO)
+        status = resposta.status
+        if status in _STATUS_TRANSITORIOS or status >= 500:
+            return RespostaCliente(DesfechoTransporte.TRANSITORIO)
+        if status != 200:
+            # 400 (pedido recusado, saldo), 401, 403, 404 (modelo): é da conta
+            # ou da configuração, e repetir não resolve. A rodada para.
+            return RespostaCliente(DesfechoTransporte.ERRO_CONTA)
+        try:
+            dados = json.loads(resposta.corpo.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return RespostaCliente(DesfechoTransporte.TRANSITORIO)
+        if not isinstance(dados, dict) or not isinstance(dados.get("content"), list):
+            return RespostaCliente(DesfechoTransporte.TRANSITORIO)
+        texto = "".join(b["text"] for b in dados["content"]
+                        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
+        entrada, saida = _uso(dados, "input_tokens"), _uso(dados, "output_tokens")
+        if dados.get("stop_reason") == "max_tokens":
+            return RespostaCliente(DesfechoTransporte.TRUNCADA, texto or None, entrada, saida)
+        # Recusa ("refusal") volta como recebida: o corpo não é o JSON pedido,
+        # a regra a lê como inválida e a pessoa gasta a tentativa, com teto.
+        return RespostaCliente(DesfechoTransporte.RECEBIDA, texto, entrada, saida)

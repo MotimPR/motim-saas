@@ -1,5 +1,6 @@
 """IA só no ambíguo: máscara, delimitadores, enumeração fechada e citação conferida."""
 
+import json
 import re
 
 import pytest
@@ -208,3 +209,85 @@ def test_ia_obediente_a_injecao_e_barrada_pela_conferencia():
 
 def test_ia_falsa_cumpre_o_protocolo():
     assert isinstance(IAFalsa(), ClienteIA)
+
+
+# provedor: Claude pela API da Anthropic (decisão 25), sem chamada real
+
+from anthropic_falso import CHAVE_FALSA, FalhaRede, TransporteAnthropicFalso, ok, status  # noqa: E402
+from motim_crawler.config import CHAVES_AMBIENTE  # noqa: E402
+from motim_crawler.ia import (  # noqa: E402
+    MODELO_PADRAO,
+    URL_API_ANTHROPIC,
+    VARIAVEL_TOKEN,
+    ClienteAnthropic,
+    ErroConfiguracaoIA,
+)
+
+
+def test_cliente_anthropic_cumpre_a_interface_e_le_a_chave_do_ambiente(monkeypatch):
+    assert VARIAVEL_TOKEN == "MOTIM_ANTHROPIC_TOKEN" and VARIAVEL_TOKEN in CHAVES_AMBIENTE
+    with pytest.raises(ErroConfiguracaoIA, match=VARIAVEL_TOKEN):
+        ClienteAnthropic(transporte=TransporteAnthropicFalso())
+    monkeypatch.setenv(VARIAVEL_TOKEN, CHAVE_FALSA)
+    cliente = ClienteAnthropic(transporte=TransporteAnthropicFalso())
+    assert isinstance(cliente, ClienteIA) and cliente.modelo == MODELO_PADRAO == "claude-haiku-5-5"
+    assert CHAVE_FALSA not in repr(cliente)
+
+
+@pytest.mark.parametrize("chave", ["", "  ", "com espaço", "quebra\nde-linha"])
+def test_chave_mal_formada_e_recusada(chave):
+    with pytest.raises(ErroConfiguracaoIA):
+        ClienteAnthropic(chave, transporte=TransporteAnthropicFalso())
+
+
+def test_pedido_leva_so_as_instrucoes_e_o_trecho_mascarado():
+    t = TransporteAnthropicFalso(ok(resposta_json()))
+    cliente = ClienteAnthropic(CHAVE_FALSA, transporte=t)
+    pedido = montar_pedido(f"{NOME}: {AMBIGUO}", NOME)
+    cliente.classificar(pedido)
+    (req,) = t.requisicoes
+    assert (req.metodo, req.url) == ("POST", URL_API_ANTHROPIC) and req.timeout > 0
+    assert req.cabecalhos["x-api-key"] == CHAVE_FALSA and req.cabecalhos["anthropic-version"]
+    corpo = t.corpo()
+    assert set(corpo) == {"model", "max_tokens", "system", "messages", "output_config"}
+    assert corpo["model"] == MODELO_PADRAO and corpo["system"] == pedido.instrucoes
+    assert corpo["messages"] == [{"role": "user", "content": pedido.trecho}]
+    assert _vaza(NOME, req.corpo.decode("utf-8")) == []
+    assert CHAVE_FALSA not in req.corpo.decode("utf-8")
+
+
+def test_resposta_recebida_traz_o_texto_e_os_tokens():
+    t = TransporteAnthropicFalso(ok(resposta_json(), entrada=321, saida=45))
+    r = ClienteAnthropic(CHAVE_FALSA, transporte=t).classificar(montar_pedido(AMBIGUO, None))
+    assert r.desfecho == DesfechoTransporte.RECEBIDA and json.loads(r.corpo) == json.loads(resposta_json())
+    assert (r.tokens_entrada, r.tokens_saida) == (321, 45)
+
+
+@pytest.mark.parametrize("resposta, desfecho", [
+    (ok('{"escola": ', stop_reason="max_tokens"), DesfechoTransporte.TRUNCADA),
+    (ok("", stop_reason="refusal"), DesfechoTransporte.RECEBIDA),
+    (status(429), DesfechoTransporte.TRANSITORIO),
+    (status(500), DesfechoTransporte.TRANSITORIO),
+    (status(529), DesfechoTransporte.TRANSITORIO),
+    (status(408), DesfechoTransporte.TRANSITORIO),
+    (FalhaRede("TimeoutError"), DesfechoTransporte.TRANSITORIO),
+    (status(400), DesfechoTransporte.ERRO_CONTA),
+    (status(401), DesfechoTransporte.ERRO_CONTA),
+    (status(403), DesfechoTransporte.ERRO_CONTA),
+    (status(404), DesfechoTransporte.ERRO_CONTA),
+])
+def test_desfechos_do_transporte_da_anthropic(resposta, desfecho):
+    t = TransporteAnthropicFalso(resposta)
+    assert ClienteAnthropic(CHAVE_FALSA, transporte=t).classificar(montar_pedido(AMBIGUO, None)).desfecho == desfecho
+
+
+def test_recusa_do_modelo_vira_invalida_e_nao_inventa_campo():
+    t = TransporteAnthropicFalso(ok("", stop_reason="refusal"))
+    _, _, resultado = avaliar_com_ia(ClienteAnthropic(CHAVE_FALSA, transporte=t), AMBIGUO, None, ano_atual=ANO)
+    assert resultado.desfecho == Desfecho.INVALIDA and not resultado.campos
+
+
+def test_sem_transporte_injetado_usaria_o_urllib_que_os_testes_barram():
+    cliente = ClienteAnthropic(CHAVE_FALSA)
+    with pytest.raises(AssertionError, match="urllib real"):
+        cliente.classificar(montar_pedido(AMBIGUO, None))
