@@ -1,0 +1,55 @@
+# Rodada diária agendada e verificador de saúde (decisões de 14/11/2026).
+#
+# Lido por motim_crawler/agenda_config.py com tomllib. Toda chave é
+# obrigatória e chave desconhecida é erro, para um erro de digitação não
+# virar padrão calado. Nenhum segredo mora aqui: o webhook do Slack e o SMTP
+# ficam em variáveis de ambiente (ver .env.example).
+
+[ciclo]
+# Teto de tempo do ciclo inteiro, em segundos. Etapa que ainda não começou
+# quando o teto estoura não roda e fica gravada com o motivo.
+teto_total_segundos = 14400
+
+# Teto padrão de cada etapa, em segundos. A etapa que passa do teto é morta
+# e gravada como interrompida; o ciclo para ali.
+teto_etapa_segundos = 3600
+
+# Teto próprio por etapa, quando difere do padrão. Etapas válidas:
+# descoberta, enriquecimento, repontuar, gate, confirmacao.
+tetos_por_etapa = { descoberta = 7200, repontuar = 1800, gate = 900 }
+
+# Quanto o ciclo espera pela trava do banco (outro comando gravando) antes
+# de desistir, em segundos.
+espera_trava_segundos = 120
+
+[saude]
+# Prazo sem rodada ok, em horas. Passado o prazo, alerta.
+prazo_horas = 36
+
+# Rodada em andamento há mais que isto, em horas, é rodada parada. Tem de
+# ser maior que o teto total do ciclo.
+teto_em_andamento_horas = 6
+
+# Limite de tempo do próprio verificador, em segundos (leitura do banco e
+# envio do alerta, somados).
+teto_segundos = 120
+
+[alerta]
+# O mesmo alerta não se repete dentro desta janela, em horas.
+janela_repeticao_horas = 12
+
+# Tempo máximo de cada tentativa de envio (Slack ou e-mail), em segundos.
+timeout_segundos = 20
+
+[agendador]
+# Hora local de início do ciclo diário, HH:MM. Minuto fora da hora cheia
+# para não cair junto com as outras tarefas da máquina.
+horario_ciclo = "06:47"
+
+# Primeira execução do verificador no dia, HH:MM, e o intervalo entre as
+# execuções, em horas. O verificador roda à parte do ciclo.
+horario_saude = "07:43"
+intervalo_saude_horas = 6
+
+# Pasta das duas tarefas no Agendador de Tarefas do Windows.
+pasta = "Motim"
