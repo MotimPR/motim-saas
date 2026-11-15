@@ -1,9 +1,7 @@
-"""Etapas registradas: descoberta, enriquecimento (em enriquecimento.py) e repontuar.
+"""Etapas registradas: descoberta, enriquecimento (em enriquecimento.py), gate (em gate.py) e repontuar.
 
-Gate e confirmação entram nos próximos PRs. O gate de fila já
-existe como regra pura (fila.py), mas a etapa que grava o status depende de
-pré-condições de dado (export do Gaba, exclusões do HubSpot) que ainda não
-têm importador.
+A confirmação não é etapa de rodada: é a conferência supervisionada do
+Cowork (``cowork gerar`` e ``cowork importar``, em cowork.py).
 """
 
 from __future__ import annotations
@@ -290,7 +288,8 @@ class Repontuar:
         return StatusRodada.OK
 
 
-# O enriquecimento mora no próprio módulo (enriquecimento.py).
+# O enriquecimento e o gate moram nos próprios módulos.
 from motim_crawler.enriquecimento import Enriquecimento  # noqa: E402
+from motim_crawler.gate import Gate  # noqa: E402
 
-ETAPAS = {"descoberta": Descoberta(), "enriquecimento": Enriquecimento(), "repontuar": Repontuar()}
+ETAPAS = {"descoberta": Descoberta(), "enriquecimento": Enriquecimento(), "gate": Gate(), "repontuar": Repontuar()}

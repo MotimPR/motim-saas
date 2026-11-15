@@ -12,8 +12,8 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import AGORA, MOMENTO, inserir_pessoa
-from motim_crawler import cowork
+from conftest import AGORA, MOMENTO, SEGREDO_TESTE, inserir_pessoa
+from motim_crawler import banco, cowork
 from motim_crawler.cli import main
 from motim_crawler.cowork import CAPACIDADE_DIARIA, CapacidadeDiaria, Selecao, selecionar
 from motim_crawler.relogio import relogio_fixo
@@ -287,7 +287,10 @@ def test_confirmacao_sem_cargo_nao_confirma_e_sai_da_lista(tmp_path, caminho_ban
     ({"curso": "outro", "unidade": "outra USP", "nivel": "graduação"}, "outro_curso"),
     ({"curso": "outro", "unidade": "Largo", "nivel": "graduação"}, "outro_curso"),
 ])
-def test_ancora_contrariada_descarta_com_motivo_proprio(tmp_path, caminho_banco, conn, lista_gerada, campos, motivo):
+def test_ancora_contrariada_descarta_com_motivo_proprio(tmp_path, caminho_banco, conn, lista_gerada, campos, motivo,
+                                                       monkeypatch):
+    # Só pós deixa lápide (decisão 26), e a lápide pede o segredo local.
+    monkeypatch.setenv("MOTIM_LAPIDE_SEGREDO", SEGREDO_TESTE.decode())
     novo = lista_gerada["novo"]
     resultado = dict(campos, resultado="não confere")
     codigo, texto = _importar(caminho_banco, _resultado(tmp_path, lista_gerada, novo=resultado))
@@ -301,6 +304,37 @@ def test_ancora_contrariada_descarta_com_motivo_proprio(tmp_path, caminho_banco,
     # Descarte pela âncora não grava evidência de escola e curso.
     assert conn.execute("SELECT count(*) FROM evidencias WHERE pessoa_id = ? AND fonte = 'cowork' "
                         "AND prova = 'escola_curso'", (novo,)).fetchone()[0] == 0
+    # Só pós ganha lápide, pelo mesmo caminho do enriquecimento; os outros descartes, não.
+    assert banco.tem_lapide(conn, "linkedin_slug", "novo", SEGREDO_TESTE) is (motivo == "so_pos")
+    if motivo == "so_pos":
+        assert conn.execute("SELECT motivo FROM lapides").fetchone()[0] == "so_pos"
+        assert "lapides_so_pos=1" in texto
+
+
+def test_so_pos_sem_segredo_recusa_tudo_e_nada_descarta(tmp_path, caminho_banco, conn, lista_gerada):
+    so_pos = {"curso": "Direito", "unidade": "Largo", "nivel": "pós", "resultado": "não confere"}
+    codigo, texto = _importar(caminho_banco, _resultado(tmp_path, lista_gerada, novo=so_pos))
+    assert codigo == 1 and "MOTIM_LAPIDE_SEGREDO" in texto
+    assert _status(conn, lista_gerada["novo"])[0] == ("candidato", None)
+    assert conn.execute("SELECT count(*) FROM lapides").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM conferencias WHERE estado = 'pendente'").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("resultado", ["inconclusivo", "perfil não abriu"])
+def test_confirmacao_inconclusiva_de_qualificado_vai_a_a_confirmar(tmp_path, caminho_banco, conn, resultado):
+    pid = _pessoa(conn, "qualificada", status="qualificado", evidencia_escola=True)
+    assert _gerar(caminho_banco)[0] == 0
+    arquivo = _preencher(_arquivo(caminho_banco), tmp_path / "r.csv", {pid: {"resultado": resultado}})
+    codigo, texto = _importar(caminho_banco, arquivo)
+    assert codigo == 0, texto
+    lista, pessoa = _status(conn, pid)
+    assert lista == ("a_confirmar", "conferencia_inconclusiva")
+    assert (pessoa["status"], pessoa["motivo"]) == ("a_confirmar", "conferencia_inconclusiva")
+    assert conn.execute("SELECT descartados FROM rodadas").fetchone()[0] == 0
+    # O gate não desfaz: inconclusivo só sai com evidência nova, pela conferência.
+    from motim_crawler.fila import LISTA_DIREITO_USP
+    from motim_crawler.gate import decidir
+    assert decidir(conn, pid, LISTA_DIREITO_USP, relogio=relogio_fixo(MOMENTO)).novo is None
 
 
 def test_nao_confere_sem_motivo_nao_descarta_e_recusa_tudo(tmp_path, caminho_banco, conn, lista_gerada):

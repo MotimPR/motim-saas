@@ -165,7 +165,8 @@ ETAPAS_CICLO: tuple[EtapaCiclo, ...] = (
     EtapaCiclo("descoberta", ("rodada", "--etapa", "descoberta", "--apply"), guarda_descoberta),
     EtapaCiclo("enriquecimento", ("rodada", "--etapa", "enriquecimento", "--apply"), guarda_enriquecimento),
     EtapaCiclo("repontuar", ("repontuar", "--apply"), guarda_repontuar),
-    EtapaCiclo("gate", None, guarda_gate, preparo_gate, "a sincronização das exclusões do HubSpot"),
+    EtapaCiclo("gate", ("rodada", "--etapa", "gate", "--apply"), guarda_gate, preparo_gate,
+               "a sincronização das exclusões do HubSpot"),
     EtapaCiclo("confirmacao", None, guarda_confirmacao),
 )
 assert tuple(e.nome for e in ETAPAS_CICLO) == ETAPAS_DO_CICLO

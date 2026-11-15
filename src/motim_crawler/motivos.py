@@ -21,8 +21,14 @@ class Status(StrEnum):
 
 
 class Categoria(StrEnum):
-    # Não volta sozinho; só um comando explícito reabre.
+    # Veto de abordagem que não volta sozinho (exclusões e vetos do CRM e da
+    # Motim); só um comando explícito reabre. Tira da fila, não do banco: na
+    # lista, a pessoa fica estacionada (migração 0008).
     PERMANENTE = "permanente"
+    # A âncora contrariada: não é ex-aluno da graduação em Direito do Largo
+    # (proposta, gate 2, item 2: Ribeirão Preto confirmada, só a pós no Largo,
+    # evidência contrária, obituário). É o único descarte (migração 0008).
+    ANCORA = "ancora"
     # Revalidado quando a pessoa reaparece com outro cargo.
     CARGO_ATUAL = "cargo_atual"
     # Revalidado a cada sincronização do CRM.
@@ -106,10 +112,16 @@ class Motivo(StrEnum):
     FALTA_UNIDADE = "falta_unidade"
     CARGO_DESATUALIZADO = "cargo_desatualizado"
     PAPEL_A_CLASSIFICAR = "papel_a_classificar"
+    # Campo mínimo da fila (decisão 15 de 13/11/2026): sem empresa atual
+    # conhecida (migração 0008).
+    FALTA_EMPRESA = "falta_empresa"
     # Inconclusivos
     ERRO_API = "erro_api"
     COTA = "cota"
     ADIADO_POR_TETO = "adiado_por_teto"
+    # A conferência do Cowork não concluiu (inconclusivo ou perfil que não
+    # abriu): inconclusivo nunca descarta (migração 0008).
+    CONFERENCIA_INCONCLUSIVA = "conferencia_inconclusiva"
     # Pausa
     POSICAO_NOVA_FORA_DO_PERFIL = "posicao_nova_fora_do_perfil"
     # Reabordagem
@@ -126,12 +138,12 @@ CATEGORIA: dict[Motivo, Categoria] = {
     Motivo.CONTATO_PILOTO: Categoria.PERMANENTE,
     Motivo.CLIENTE: Categoria.PERMANENTE,
     Motivo.EX_CLIENTE: Categoria.PERMANENTE,
-    Motivo.RIBEIRAO_PRETO_CONFIRMADA: Categoria.PERMANENTE,
-    Motivo.EVIDENCIA_CONTRARIA: Categoria.PERMANENTE,
-    Motivo.OBITUARIO: Categoria.PERMANENTE,
-    Motivo.NAO_USP: Categoria.PERMANENTE,
-    Motivo.SO_POS: Categoria.PERMANENTE,
-    Motivo.OUTRO_CURSO: Categoria.PERMANENTE,
+    Motivo.RIBEIRAO_PRETO_CONFIRMADA: Categoria.ANCORA,
+    Motivo.EVIDENCIA_CONTRARIA: Categoria.ANCORA,
+    Motivo.OBITUARIO: Categoria.ANCORA,
+    Motivo.NAO_USP: Categoria.ANCORA,
+    Motivo.SO_POS: Categoria.ANCORA,
+    Motivo.OUTRO_CURSO: Categoria.ANCORA,
     Motivo.ESCRITORIO_ADVOCACIA: Categoria.CARGO_ATUAL,
     Motivo.SETOR_PUBLICO: Categoria.CARGO_ATUAL,
     Motivo.ACADEMIA: Categoria.CARGO_ATUAL,
@@ -155,9 +167,11 @@ CATEGORIA: dict[Motivo, Categoria] = {
     Motivo.FALTA_UNIDADE: Categoria.TRANSITORIO,
     Motivo.CARGO_DESATUALIZADO: Categoria.TRANSITORIO,
     Motivo.PAPEL_A_CLASSIFICAR: Categoria.TRANSITORIO,
+    Motivo.FALTA_EMPRESA: Categoria.TRANSITORIO,
     Motivo.ERRO_API: Categoria.INCONCLUSIVO,
     Motivo.COTA: Categoria.INCONCLUSIVO,
     Motivo.ADIADO_POR_TETO: Categoria.INCONCLUSIVO,
+    Motivo.CONFERENCIA_INCONCLUSIVA: Categoria.INCONCLUSIVO,
     Motivo.POSICAO_NOVA_FORA_DO_PERFIL: Categoria.PAUSA,
     Motivo.JA_ABORDADO: Categoria.REABORDAGEM,
     Motivo.EXCLUSOES_AUSENTES: Categoria.SINCRONIA_CRM,
@@ -176,10 +190,13 @@ STATUS_FORA_DA_FILA: frozenset[Status] = frozenset({
     Status.DESCARTADO, Status.ESTACIONADO, Status.PAUSADO, Status.A_CONFIRMAR,
 })
 
-# Status sugerido para cada categoria de motivo decisivo.
+# Status sugerido para cada categoria de motivo decisivo. Desde a migração
+# 0008, só a âncora descarta; veto, cargo fora do recorte e CRM estacionam
+# (reversível: a pessoa continua no banco e na lista, fora da fila ativa).
 STATUS_POR_CATEGORIA: dict[Categoria, Status] = {
-    Categoria.PERMANENTE: Status.DESCARTADO,
-    Categoria.CARGO_ATUAL: Status.DESCARTADO,
+    Categoria.ANCORA: Status.DESCARTADO,
+    Categoria.PERMANENTE: Status.ESTACIONADO,
+    Categoria.CARGO_ATUAL: Status.ESTACIONADO,
     Categoria.CRM: Status.ESTACIONADO,
     Categoria.TRANSITORIO: Status.A_CONFIRMAR,
     Categoria.INCONCLUSIVO: Status.A_CONFIRMAR,
@@ -189,11 +206,60 @@ STATUS_POR_CATEGORIA: dict[Categoria, Status] = {
 # Que categorias de motivo cada status aceita. Status fora daqui exige motivo
 # nulo. O banco aplica a mesma tabela em CHECK.
 CATEGORIAS_POR_STATUS: dict[Status, frozenset[Categoria]] = {
-    Status.DESCARTADO: frozenset({Categoria.PERMANENTE, Categoria.CARGO_ATUAL}),
+    Status.DESCARTADO: frozenset({Categoria.ANCORA}),
     Status.A_CONFIRMAR: frozenset({Categoria.TRANSITORIO, Categoria.INCONCLUSIVO}),
-    Status.ESTACIONADO: frozenset({Categoria.CRM, Categoria.INCONCLUSIVO}),
+    Status.ESTACIONADO: frozenset({Categoria.PERMANENTE, Categoria.CARGO_ATUAL, Categoria.CRM,
+                                   Categoria.INCONCLUSIVO}),
     Status.PAUSADO: frozenset({Categoria.PAUSA}),
 }
+
+
+class SituacaoFila(StrEnum):
+    """Terceira camada: a abordagem da pessoa naquela lista (migração 0008).
+
+    Recalculada pelo gate a cada rodada, sempre por ``elegivel_para_abordar``.
+    É separada do status da lista: veto e cargo fora do recorte tiram da fila,
+    não do banco nem da lista.
+    """
+
+    ELEGIVEL = "elegivel"
+    # Passou em tudo, mas ainda não foi confirmada pela conferência humana.
+    AGUARDA_CONFIRMACAO = "aguarda_confirmacao"
+    # Falta campo mínimo ou a evidência é inconclusiva.
+    PENDENTE = "pendente"
+    # Exclusão, veto permanente, estado do CRM ou âncora contrariada.
+    VETADA = "vetada"
+    # Cargo atual fora do recorte da lista.
+    FORA_DO_RECORTE = "fora_do_recorte"
+    # Posição nova fora do perfil, depois da confirmação.
+    PAUSADA = "pausada"
+    # Abordada dentro da janela de reabordagem.
+    JA_ABORDADA = "ja_abordada"
+
+
+# Situação de quem sai da fila, pela categoria do motivo decisivo. Admissão e
+# sincronia do CRM não entram: a admissão nem vira pessoa, e sem exclusões
+# frescas o gate nem roda.
+SITUACAO_POR_CATEGORIA: dict[Categoria, SituacaoFila] = {
+    Categoria.PERMANENTE: SituacaoFila.VETADA,
+    Categoria.ANCORA: SituacaoFila.VETADA,
+    Categoria.CRM: SituacaoFila.VETADA,
+    Categoria.CARGO_ATUAL: SituacaoFila.FORA_DO_RECORTE,
+    Categoria.PAUSA: SituacaoFila.PAUSADA,
+    Categoria.REABORDAGEM: SituacaoFila.JA_ABORDADA,
+    Categoria.TRANSITORIO: SituacaoFila.PENDENTE,
+    Categoria.INCONCLUSIVO: SituacaoFila.PENDENTE,
+}
+
+# Situações sem motivo: quem está na fila e quem ainda não entrou nela.
+SITUACOES_SEM_MOTIVO: frozenset[SituacaoFila] = frozenset({SituacaoFila.ELEGIVEL, SituacaoFila.AGUARDA_CONFIRMACAO})
+
+
+def situacao_aceita(situacao: SituacaoFila, motivo: Motivo | None) -> bool:
+    """Regra que o CHECK de elegibilidade_lista repete: toda saída da fila leva motivo da categoria certa."""
+    if situacao in SITUACOES_SEM_MOTIVO:
+        return motivo is None
+    return motivo is not None and SITUACAO_POR_CATEGORIA.get(CATEGORIA[motivo]) == situacao
 
 
 def motivo_aceito(status: Status, motivo: Motivo | None) -> bool:

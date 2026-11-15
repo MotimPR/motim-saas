@@ -12,12 +12,15 @@ from motim_crawler.motivos import (
     CATEGORIA,
     CATEGORIAS_FORA_DO_BANCO,
     CATEGORIAS_POR_STATUS,
+    SITUACAO_POR_CATEGORIA,
     STATUS_FORA_DA_FILA,
     STATUS_POR_CATEGORIA,
     Categoria,
     Motivo,
+    SituacaoFila,
     Status,
     motivo_aceito,
+    situacao_aceita,
 )
 from motim_crawler.papel import FUNCOES
 from motim_crawler.prefiltro import TERMOS_MARCA
@@ -114,3 +117,37 @@ def test_vocabulario_do_banco_igual_ao_enum(conn):
     assert no_banco == gravaveis
     status_banco = set(re.findall(r"'([a-z_]+)'", re.search(r"status TEXT NOT NULL DEFAULT 'candidato' CHECK \(status IN \((.*?)\)\)", sql, re.S).group(1)))
     assert status_banco == {s.value for s in Status}
+
+
+def test_so_a_ancora_descarta():
+    assert CATEGORIAS_POR_STATUS[Status.DESCARTADO] == {Categoria.ANCORA}
+    assert {m for m in Motivo if CATEGORIA[m] == Categoria.ANCORA} == {
+        Motivo.RIBEIRAO_PRETO_CONFIRMADA, Motivo.EVIDENCIA_CONTRARIA, Motivo.OBITUARIO,
+        Motivo.NAO_USP, Motivo.SO_POS, Motivo.OUTRO_CURSO}
+    for categoria in (Categoria.PERMANENTE, Categoria.CARGO_ATUAL, Categoria.CRM):
+        assert STATUS_POR_CATEGORIA[categoria] == Status.ESTACIONADO
+
+
+def test_toda_categoria_gravavel_tem_situacao_na_terceira_camada():
+    assert set(SITUACAO_POR_CATEGORIA) == set(Categoria) - {Categoria.ADMISSAO, Categoria.SINCRONIA_CRM}
+    assert set(SITUACAO_POR_CATEGORIA.values()) | {SituacaoFila.ELEGIVEL, SituacaoFila.AGUARDA_CONFIRMACAO} == set(
+        SituacaoFila)
+
+
+def test_banco_e_codigo_concordam_situacao_por_motivo(conn):
+    """Terceira camada: para cada situação e cada motivo (e nulo), o banco aceita sse o código aceita."""
+    conn.execute("INSERT INTO pessoas (criado_em, atualizado_em) VALUES (?, ?)", (AGORA, AGORA))
+    conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
+                 "VALUES ('gate', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,))
+    for situacao in SituacaoFila:
+        for motivo in [None, *Motivo]:
+            conn.execute("SAVEPOINT s")
+            try:
+                conn.execute("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, motivo, rodada_id, "
+                             "avaliada_em) VALUES (1, 1, ?, ?, 1, ?)", (situacao.value, motivo and motivo.value, AGORA))
+                aceitou = True
+            except sqlite3.IntegrityError:
+                aceitou = False
+            conn.execute("ROLLBACK TO s")
+            conn.execute("RELEASE s")
+            assert aceitou == situacao_aceita(situacao, motivo), (situacao, motivo)

@@ -14,10 +14,12 @@ O fluxo diário:
 
 A lista tem no máximo ``CAPACIDADE_DIARIA.total`` perfis, sempre nesta ordem:
 primeiro as reconfirmações de cargo de quem vai receber mensagem (até
-``CAPACIDADE_DIARIA.reconfirmacoes``), depois as confirmações novas pela nota.
-Sem reconfirmação pendente, as vagas vão para os novos. A sobra dos novos não
+``CAPACIDADE_DIARIA.reconfirmacoes``), depois as confirmações novas. Sem
+reconfirmação pendente, as vagas vão para os novos. A sobra dos novos não
 vai para as reconfirmações: a leva leva no máximo uma pessoa por
-reconfirmação do dia.
+reconfirmação do dia. A divisão, a ordem (Brasil primeiro, depois a nota) e o
+teto de 2 pessoas da mesma empresa no dia moram em ``fila``
+(``montar_lista_do_dia``), a mesma regra da leva.
 
 Regras da importação:
 - confirmação válida (Direito, Largo, graduação) grava evidência do Cowork,
@@ -25,13 +27,18 @@ Regras da importação:
   só se os campos mínimos fecharem (curso e unidade confirmados, cargo e
   empresa atuais);
 - Ribeirão Preto, fora da USP, só pós ou outro curso descartam, sempre com o
-  motivo próprio; sem motivo, nada é descartado (a linha é erro);
+  motivo próprio; sem motivo, nada é descartado (a linha é erro). Só pós
+  deixa a lápide das chaves da pessoa (decisão 26), pelo mesmo caminho do
+  enriquecimento (``banco.gravar_lapides_da_pessoa``), na mesma transação;
+- confirmação inconclusiva (inconclusivo ou perfil que não abriu) de quem
+  estava em análise ou qualificado leva a ``a_confirmar`` com
+  ``conferencia_inconclusiva``: inconclusivo nunca descarta;
 - reconfirmação com o cargo igual atualiza a data da última conferência; com o
   cargo mudado, reabre o gate (``a_confirmar``) ou pausa, pela regra que já
   existe em ``fila.status_a_gravar``;
-- inconclusivo ou perfil que não abriu somam tentativa, não mudam data nem
-  status, nunca descartam, e tiram a pessoa da lista diária até chegar
-  evidência nova de outra fonte.
+- inconclusivo ou perfil que não abriu somam tentativa, não mudam data,
+  nunca descartam, e tiram a pessoa da lista diária até chegar evidência
+  nova de outra fonte.
 """
 
 from __future__ import annotations
@@ -49,44 +56,38 @@ from pathlib import Path
 from urllib.parse import quote
 
 from motim_crawler import VERSAO_REGRAS
+from motim_crawler.banco import gravar_lapides_da_pessoa
 from motim_crawler.chave import TIPO_CHAVE_FORTE
 from motim_crawler.etapas import nota_a_partir_do_banco
 from motim_crawler.fila import (
+    CAPACIDADE_DIARIA,
     CandidatoLeva,
+    CapacidadeDiaria,
     Lista,
+    Selecao,
     _abordados_recentes,
+    candidato_do_banco,
     carregar_para_fila,
+    chave_de_ordem,
     elegivel_para_abordar,
     montar_leva,
+    montar_lista_do_dia,
+    mudar_status_na_lista,
     status_a_gravar,
 )
 from motim_crawler.motivos import CATEGORIA, Categoria, Motivo, Status
 from motim_crawler.normalizacao import normalizar_chave, normalizar_empresa, normalizar_regra
-from motim_crawler.papel import Papel, classificar_papel
+from motim_crawler.papel import classificar_papel
 from motim_crawler.prefiltro import marcar
 from motim_crawler.relogio import Relogio, agora_iso
 from motim_crawler.rodada import Contadores, Contexto, Plano, StatusRodada
 from motim_crawler.titulo import TituloLinkedIn
 
 
-@dataclass(frozen=True)
-class CapacidadeDiaria:
-    """Quantos perfis o Cowork confere por dia na conta do Gaba."""
-
-    total: int
-    reconfirmacoes: int
-
-    def __post_init__(self) -> None:
-        if self.total <= 0 or not 0 <= self.reconfirmacoes <= self.total:
-            raise ValueError("capacidade diária inválida")
-
-
-# Capacidade diária da conferência pelo Cowork, decisão 13/11/2026: 10
-# perfis por dia, 3 para reconfirmar o cargo de quem vai receber mensagem
-# (rodam primeiro) e 7 para confirmar novos pela nota. É teto, não meta. Não há
-# subida automática: subir é decisão manual do Felipe, depois de algumas
-# semanas sem aviso do LinkedIn na conta do Gaba, e entra trocando este valor.
-CAPACIDADE_DIARIA = CapacidadeDiaria(total=10, reconfirmacoes=3)
+# A capacidade diária (CAPACIDADE_DIARIA, CapacidadeDiaria), a Selecao e a
+# divisão do dia moram em fila.py, uma regra só para a leva e a lista do dia;
+# o import acima as deixa disponíveis daqui para quem já as usava.
+_REEXPORTADAS = (CAPACIDADE_DIARIA, CapacidadeDiaria, Selecao)
 
 FONTE_COWORK = "cowork"
 ETAPA_CONFIRMACAO = "confirmacao"
@@ -165,7 +166,7 @@ STATUS_A_CONFIRMAR = (Status.CANDIDATO, Status.EM_ANALISE, Status.QUALIFICADO, S
 # Categorias de veto que a conferência não resolve: a pessoa não gasta vaga
 # do dia enquanto disparar uma delas.
 CATEGORIAS_FORA_DA_CONFIRMACAO = frozenset({
-    Categoria.PERMANENTE, Categoria.CARGO_ATUAL, Categoria.CRM, Categoria.REABORDAGEM,
+    Categoria.PERMANENTE, Categoria.ANCORA, Categoria.CARGO_ATUAL, Categoria.CRM, Categoria.REABORDAGEM,
 })
 
 
@@ -198,16 +199,6 @@ class LinhaDoDia:
         }
         base.update({coluna: "" for coluna in COLUNAS_RESULTADO})
         return base
-
-
-@dataclass(frozen=True)
-class Selecao:
-    reconfirmar: tuple[int, ...]
-    confirmar: tuple[int, ...]
-
-    @property
-    def ids(self) -> tuple[int, ...]:
-        return self.reconfirmar + self.confirmar
 
 
 @dataclass(frozen=True)
@@ -273,7 +264,7 @@ def _disponivel(conn: sqlite3.Connection, pessoa_id: int, confirmada: bool) -> b
     return not _fora_ate_evidencia_nova(conn, pessoa_id, confirmada)
 
 
-def candidatos_reconfirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[int]:
+def candidatos_reconfirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
     """Quem vai receber mensagem e precisa do cargo reconfirmado, na ordem da leva.
 
     Já confirmado na lista (ou de volta a ``a_confirmar`` por cargo
@@ -284,7 +275,7 @@ def candidatos_reconfirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: R
     agora = relogio()
     linhas = conn.execute(
         """
-        SELECT p.id, p.empresa, p.papel, p.nota
+        SELECT p.id
           FROM pessoa_lista pl
           JOIN listas l ON l.id = pl.lista_id AND l.codigo = ?
           JOIN pessoas p ON p.id = pl.pessoa_id
@@ -303,14 +294,14 @@ def candidatos_reconfirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: R
         elegibilidade = elegivel_para_abordar(pessoa, lista, relogio=relogio)
         if elegibilidade.disparados != (Motivo.CARGO_DESATUALIZADO,):
             continue
-        papel = Papel(linha["papel"]) if linha["papel"] else None
-        candidatos.append(CandidatoLeva(linha["id"], linha["empresa"], papel, linha["nota"]))
+        candidatos.append(candidato_do_banco(conn, linha["id"]))
     leva = montar_leva(candidatos, _abordados_recentes(conn, agora), exclusoes_sincronizadas_em=agora, agora=agora)
-    return list(leva.entram)
+    por_id = {c.pessoa_id: c for c in candidatos}
+    return [por_id[i] for i in leva.entram]
 
 
-def candidatos_confirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[int]:
-    """Quem ainda não foi confirmado, pela nota (maior primeiro; sem nota no fim; empate pelo id).
+def candidatos_confirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
+    """Quem ainda não foi confirmado, na ordem única da fila (Brasil primeiro, depois a nota e o id).
 
     Fica de fora quem dispara um veto que a conferência não resolve (exclusão,
     veto permanente, cargo fora do recorte, negociação aberta, abordado na
@@ -324,28 +315,23 @@ def candidatos_confirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Rel
           JOIN pessoas p ON p.id = pl.pessoa_id
          WHERE p.confirmado_em IS NULL
            AND pl.status IN ({", ".join("?" for _ in STATUS_A_CONFIRMAR)})
-         ORDER BY p.nota IS NULL, p.nota DESC, p.id
+         ORDER BY p.id
         """,
         (lista.codigo, *(s.value for s in STATUS_A_CONFIRMAR)),
     ).fetchall()
-    escolhidos: list[int] = []
+    escolhidos: list[CandidatoLeva] = []
     for linha in linhas:
         if not _disponivel(conn, linha["id"], confirmada=False):
             continue
         elegibilidade = elegivel_para_abordar(carregar_para_fila(conn, linha["id"], lista), lista, relogio=relogio)
         if any(CATEGORIA[m] in CATEGORIAS_FORA_DA_CONFIRMACAO for m in elegibilidade.disparados):
             continue
-        escolhidos.append(linha["id"])
-    return escolhidos
+        escolhidos.append(candidato_do_banco(conn, linha["id"]))
+    return sorted(escolhidos, key=chave_de_ordem)
 
 
-def selecionar(reconfirmar: Sequence[int], confirmar: Sequence[int],
-               capacidade: CapacidadeDiaria = CAPACIDADE_DIARIA) -> Selecao:
-    """Divide as vagas do dia: reconfirmações primeiro; a sobra delas vai para os novos."""
-    vez_reconfirmar = tuple(reconfirmar[:capacidade.reconfirmacoes])
-    ja = set(vez_reconfirmar)
-    novos = tuple(i for i in confirmar if i not in ja)[:capacidade.total - len(vez_reconfirmar)]
-    return Selecao(vez_reconfirmar, novos)
+# A divisão do dia é a de fila.py: uma função só, com a ordem e o teto por empresa.
+selecionar = montar_lista_do_dia
 
 
 def _declarado(conn: sqlite3.Connection, pessoa_id: int) -> tuple[str, str, str]:
@@ -715,25 +701,9 @@ def _atualizar_cargo(conn: sqlite3.Connection, pessoa_id: int, cargo: str, empre
     return True
 
 
-def _mudar_status(conn: sqlite3.Connection, pessoa_id: int, lista_id: int, novo: Status, motivo: Motivo | None,
-                  motivo_valor: str | None, agora: str) -> None:
-    """Grava o status na lista (o gatilho registra a transição) e no status geral, se andavam juntos."""
-    antes = conn.execute("SELECT status, motivo FROM pessoa_lista WHERE pessoa_id = ? AND lista_id = ?",
-                         (pessoa_id, lista_id)).fetchone()
-    pessoa = conn.execute("SELECT status, motivo FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
-    valor_motivo = motivo.value if motivo else None
-    conn.execute("UPDATE pessoa_lista SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ? "
-                 "WHERE pessoa_id = ? AND lista_id = ?",
-                 (novo.value, valor_motivo, motivo_valor, agora, pessoa_id, lista_id))
-    if novo == Status.CONFIRMADO:
-        conn.execute("UPDATE pessoas SET confirmado_em = coalesce(confirmado_em, ?) WHERE id = ?", (agora, pessoa_id))
-    if (pessoa["status"], pessoa["motivo"]) == (antes["status"], antes["motivo"]):
-        conn.execute("UPDATE pessoas SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ? WHERE id = ?",
-                     (novo.value, valor_motivo, motivo_valor, agora, pessoa_id))
-
-
 def _aplicar_confirmar(conn: sqlite3.Connection, linha: LinhaResultado, conferencia: sqlite3.Row, url: str | None,
-                       rodada_id: int, agora: str, c: Contadores, balanco: Balanco) -> None:
+                       rodada_id: int, agora: str, c: Contadores, balanco: Balanco,
+                       segredo: bytes | None = None) -> None:
     pessoa_id, lista_id = linha.pessoa_id, conferencia["lista_id"]
     atual = conn.execute("SELECT status FROM pessoa_lista WHERE pessoa_id = ? AND lista_id = ?",
                          (pessoa_id, lista_id)).fetchone()
@@ -755,11 +725,18 @@ def _aplicar_confirmar(conn: sqlite3.Connection, linha: LinhaResultado, conferen
         evidencia(prova, trecho)
         if motivo == Motivo.RIBEIRAO_PRETO_CONFIRMADA:
             conn.execute("UPDATE pessoas SET unidade = 'ribeirao_preto' WHERE id = ?", (pessoa_id,))
+        if motivo == Motivo.SO_POS:
+            # Decisão 26: só pós deixa a lápide, para não ser redescoberto. O
+            # mesmo caminho do enriquecimento; sem o segredo, a importação
+            # inteira é recusada (falha fechado), nada descartado sem lápide.
+            novas = gravar_lapides_da_pessoa(conn, pessoa_id, Motivo.SO_POS.value, agora, segredo)
+            if novas:
+                balanco.contagem["lapides_so_pos"] += novas
         if status == Status.DESCARTADO:
             balanco("ja_descartado")
             c.duplicados += 1
             return
-        _mudar_status(conn, pessoa_id, lista_id, Status.DESCARTADO, motivo, "conferência do Cowork", agora)
+        mudar_status_na_lista(conn, pessoa_id, lista_id, Status.DESCARTADO, motivo, "conferência do Cowork", agora)
         c.descartar(motivo)
         return
 
@@ -783,9 +760,32 @@ def _aplicar_confirmar(conn: sqlite3.Connection, linha: LinhaResultado, conferen
         balanco("status_mudou_desde_a_geracao")
         c.duplicados += 1
         return
-    _mudar_status(conn, pessoa_id, lista_id, Status.CONFIRMADO, None, None, agora)
+    mudar_status_na_lista(conn, pessoa_id, lista_id, Status.CONFIRMADO, None, None, agora)
     balanco("confirmados")
     c.alterados += 1
+
+
+def _aplicar_inconclusivo(conn: sqlite3.Connection, linha: LinhaResultado, conferencia: sqlite3.Row, agora: str,
+                          c: Contadores, balanco: Balanco) -> None:
+    """Conferência sem conclusão: soma tentativa e nunca descarta.
+
+    Na confirmação, quem estava em análise ou qualificado vai para
+    ``a_confirmar`` (proposta: "qualificado -> a_confirmar, inconclusivo nunca
+    descarta"). Candidato fica, porque ainda é do enriquecimento; quem já está
+    em ``a_confirmar`` mantém o motivo que tinha; a reconfirmação não muda
+    status (confirmado é o fim da linha).
+    """
+    balanco("inconclusivos" if linha.resultado == Resultado.INCONCLUSIVO else "perfil_nao_abriu")
+    atual = conn.execute("SELECT status FROM pessoa_lista WHERE pessoa_id = ? AND lista_id = ?",
+                         (linha.pessoa_id, conferencia["lista_id"])).fetchone()
+    if linha.tipo == Tipo.CONFIRMAR and atual["status"] in (Status.EM_ANALISE.value, Status.QUALIFICADO.value):
+        rotulo = "inconclusivo" if linha.resultado == Resultado.INCONCLUSIVO else "perfil não abriu"
+        mudar_status_na_lista(conn, linha.pessoa_id, conferencia["lista_id"], Status.A_CONFIRMAR,
+                      Motivo.CONFERENCIA_INCONCLUSIVA, f"conferência do Cowork: {rotulo}", agora)
+        balanco("a_confirmar_por_conferencia_inconclusiva")
+        c.alterados += 1
+        return
+    c.duplicados += 1
 
 
 def _aplicar_reconfirmar(conn: sqlite3.Connection, linha: LinhaResultado, conferencia: sqlite3.Row,
@@ -814,7 +814,7 @@ def _aplicar_reconfirmar(conn: sqlite3.Connection, linha: LinhaResultado, confer
                      (agora, agora, pessoa_id))
         if status == Status.A_CONFIRMAR and atual["motivo"] == Motivo.CARGO_DESATUALIZADO.value:
             # O gate reaberto por cargo desatualizado fecha com o cargo conferido.
-            _mudar_status(conn, pessoa_id, lista_id, Status.CONFIRMADO, None, None, agora)
+            mudar_status_na_lista(conn, pessoa_id, lista_id, Status.CONFIRMADO, None, None, agora)
             balanco("reconfirmados_de_volta_a_confirmado")
         else:
             balanco("reconfirmados")
@@ -838,7 +838,7 @@ def _aplicar_reconfirmar(conn: sqlite3.Connection, linha: LinhaResultado, confer
         raise RuntimeError("cargo mudado sem decisão de status")
     novo, motivo = decisao
     if (novo.value, motivo.value if motivo else None) != (atual["status"], atual["motivo"]):
-        _mudar_status(conn, pessoa_id, lista_id, novo, motivo, "reconfirmação do Cowork: cargo mudou", agora)
+        mudar_status_na_lista(conn, pessoa_id, lista_id, novo, motivo, "reconfirmação do Cowork: cargo mudou", agora)
     balanco("cargo_mudou_pausado" if novo == Status.PAUSADO else "cargo_mudou_a_confirmar")
     c.alterados += 1
 
@@ -888,11 +888,9 @@ class ImportarCowork:
             slug = _slug(conn, linha.pessoa_id)
             url = url_do_perfil(slug) if slug else None
             if linha.resultado in (Resultado.INCONCLUSIVO, Resultado.NAO_ABRIU):
-                # Soma tentativa; nada muda na pessoa.
-                balanco("inconclusivos" if linha.resultado == Resultado.INCONCLUSIVO else "perfil_nao_abriu")
-                c.duplicados += 1
+                _aplicar_inconclusivo(conn, linha, conferencia, agora, c, balanco)
             elif linha.tipo == Tipo.CONFIRMAR:
-                _aplicar_confirmar(conn, linha, conferencia, url, rodada_id, agora, c, balanco)
+                _aplicar_confirmar(conn, linha, conferencia, url, rodada_id, agora, c, balanco, ctx.segredo)
             else:
                 _aplicar_reconfirmar(conn, linha, conferencia, url, rodada_id, agora, ctx.relogio, c, balanco)
             _fechar_conferencia(conn, conferencia, linha, rodada_id, agora)

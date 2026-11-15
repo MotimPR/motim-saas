@@ -10,13 +10,14 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A Brave segue desligada na descoberta até a F0 medir, e a sondagem é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O cliente da IA (Claude pela API da Anthropic) está pronto, mas a CLI ainda não o monta; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Nenhum deles faz chamada real neste repositório.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A Brave segue desligada na descoberta até a F0 medir, e a sondagem é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O **gate** grava o status da lista e a terceira camada (a abordagem naquela lista), manda o confirmado com o cargo vencido de volta para a reconfirmação e roda no ciclo; a leva e a lista diária do Cowork saem de uma regra só (ver [Gate e fila](#gate-e-fila)). O cliente da IA (Claude pela API da Anthropic) está pronto, mas a CLI ainda não o monta; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Nenhum deles faz chamada real neste repositório.
 
 Princípios que o código já segue:
 
 - **Simulação por padrão.** Todo comando só simula; gravar ou chamar fonte exige `--apply`. A simulação abre o banco só para leitura e não chama adaptador nenhum (provado por teste). Duas exceções: a simulação de `hubspot sincronizar-exclusoes`, que lê o HubSpot (só GET) para mostrar os totais, sem gravar nada; e a de `importar`, que lê o arquivo local da fonte (sem rede) e roda a carga inteira numa cópia do banco em memória, pelo mesmo caminho do `--apply`, sem tocar o arquivo do banco.
 - **Nenhuma pessoa some sem registro.** Status em vocabulário fechado; todo status fora da fila (descartado, estacionado, pausado, a confirmar) exige motivo da categoria certa, com CHECK no banco.
-- **Dois gates separados.** Entrar no banco: só a âncora de ex-aluno descarta (escola e curso no trecho, perfil de verdade, sem lápide); cargo, setor e escritório viram rótulo. Entrar na fila de abordagem: uma única função, `fila.elegivel_para_abordar(pessoa, lista)`. Alargar o banco não alarga a fila.
+- **Dois gates separados.** Entrar no banco: só a âncora de ex-aluno descarta (escola e curso no trecho, perfil de verdade, sem lápide); cargo, setor e escritório viram rótulo. Entrar na fila de abordagem: uma única função, `fila.elegivel_para_abordar(pessoa, lista)`. Alargar o banco não alarga a fila (provado por teste, também com o gate gravando).
+- **Só a âncora descarta; o resto é reversível** (migração 0008). `descartado` aceita só a âncora contrariada (Ribeirão Preto confirmada, evidência contrária, obituário, fora da USP, só pós, outro curso). Veto, cargo fora do recorte e negociação aberta estacionam a pessoa na lista. A abordagem naquela lista é uma terceira camada separada (`elegibilidade_lista`), e toda saída da fila leva motivo do vocabulário fechado.
 - **O HubSpot é o CRM; o banco local só descobre e qualifica** (decisão de 13/11/2026). A pessoa entra no HubSpot só quando é abordada; daí em diante o relacionamento mora lá, e o banco guarda a ligação por id e a data da abordagem. `confirmado` é o fim da linha: nenhuma etapa muda esse status por conta própria, exceto a reconfirmação de cargo (para `pausado` ou `a_confirmar`), regra que mora em `fila.status_a_gravar`.
 - **Exclusão ausente bloqueia a abordagem** (falha fechado, decisão de 13/11/2026). O crawler lê do HubSpot clientes, ex-clientes e negociação aberta. Sem nenhuma sincronização, ou com a última mais velha que 24 horas (`horas_validade` no `config/hubspot.toml`), `elegivel_para_abordar` recusa com `exclusoes_ausentes` ou `exclusoes_desatualizadas` e `montar_leva` não deixa ninguém entrar. O bloqueio não muda status.
 - **Janela de reabordagem de 180 dias** (`JANELA_REABORDAGEM_DIAS`): quem foi abordado em qualquer lista há 180 dias ou menos é recusado na fila com `ja_abordado`; abordado sem data conhecida conta como dentro.
@@ -51,6 +52,8 @@ python -m motim_crawler rodada --etapa descoberta --apply      # grava (sem adap
 python -m motim_crawler rodada --etapa enriquecimento          # simula: quantos atingiriam o critério, quantos iriam à IA, zero chamadas
 python -m motim_crawler rodada --etapa enriquecimento --apply  # grava, só com as regras (página, IA e Apollo desligados)
 python -m motim_crawler rodada --etapa enriquecimento --fonte pagina_web --apply   # páginas fora do LinkedIn: sem efeito até ligar config/paginas.toml (depois da F0)
+python -m motim_crawler rodada --etapa gate                    # simula: quantos mudariam de status e a terceira camada
+python -m motim_crawler rodada --etapa gate --apply            # grava o status da lista e a terceira camada (exige exclusões frescas)
 python -m motim_crawler repontuar             # simula quantas notas mudariam
 python -m motim_crawler repontuar --apply     # recalcula a nota de todos do zero
 python -m motim_crawler abordado --pessoa 12 --lista direito_usp --hubspot-id 987   # simula a abordagem
@@ -206,9 +209,10 @@ Decisões de 13 e 14/11/2026: a conferência perfil a perfil é feita pelo **Cow
 
 ### A lista do dia
 
-- **10 perfis por dia, sempre nesta ordem:** primeiro até 3 reconfirmações de cargo de quem vai receber mensagem, depois as confirmações novas pela nota. A divisão e o total ficam em `cowork.CAPACIDADE_DIARIA` (decisão 13/11/2026). Sem reconfirmação pendente, as vagas vão para os novos; a sobra dos novos não vai para as reconfirmações, porque a leva leva no máximo uma pessoa por reconfirmação do dia.
-- **Reconfirmar:** quem já foi confirmado na lista e passaria na fila de abordagem em tudo, menos na validade do cargo (60 dias), na ordem da leva (nota e teto por empresa). A sincronia das exclusões não pesa na escolha: a abordagem confere de novo.
-- **Confirmar:** quem ainda não foi confirmado, pela nota (maior primeiro, sem nota no fim, empate pelo id). Fica de fora quem dispara um veto que a conferência não resolve: exclusão, veto permanente, cargo fora do recorte, negociação aberta ou abordagem dentro da janela.
+- **10 perfis por dia, sempre nesta ordem:** primeiro até 3 reconfirmações de cargo de quem vai receber mensagem, depois as confirmações novas. A divisão e o total ficam em `fila.CAPACIDADE_DIARIA` (decisão 13/11/2026; reexportada por `cowork`). Sem reconfirmação pendente, as vagas vão para os novos; a sobra dos novos não vai para as reconfirmações, porque a leva leva no máximo uma pessoa por reconfirmação do dia.
+- **Uma regra só com a leva** (`fila.montar_lista_do_dia` e `fila.chave_de_ordem`): Brasil antes do exterior (sem país conhecido no meio, pelo país do enriquecimento), depois a nota (maior primeiro, sem nota no fim) e o id; no máximo 2 pessoas da mesma empresa no dia (`TETO_POR_EMPRESA_NO_DIA`), somando reconfirmações e confirmações, pela chave canônica ("Confidencial" e "Autônomo" não contam como empresa).
+- **Reconfirmar:** quem já foi confirmado na lista e passaria na fila de abordagem em tudo, menos na validade do cargo (60 dias), na ordem da leva (teto de um decisor e uma ponte por empresa, contando os abordados na janela de 180 dias). Quem o gate tirou de `confirmado` por cargo vencido (`a_confirmar` com `cargo_desatualizado`) entra aqui. A sincronia das exclusões não pesa na escolha: a abordagem confere de novo.
+- **Confirmar:** quem ainda não foi confirmado. Fica de fora quem dispara um veto que a conferência não resolve: exclusão, veto permanente, âncora contrariada, cargo fora do recorte, negociação aberta ou abordagem dentro da janela.
 - Só entra quem tem perfil do LinkedIn conhecido. Quem já está numa lista em aberto não entra de novo, e quem teve conferência sem efeito (inconclusivo, perfil que não abriu, ou confirmação sem cargo e empresa) fica fora até chegar evidência nova de outra fonte.
 - **Idempotente:** gerar de novo a mesma data devolve a mesma lista e reescreve o mesmo arquivo, sem acrescentar ninguém. Não se gera lista para uma data que já passou.
 
@@ -232,10 +236,10 @@ Maiúsculas e acentos não importam. Os campos mínimos para a fila de abordagem
 | Linha | Efeito |
 |---|---|
 | confirmar, `confere` (Direito, Largo, graduação) | evidência do Cowork com força forte (`escola_curso`, ano, cargo, empresa); a pessoa vai para `confirmado` por transição registrada, só se cargo e empresa vierem preenchidos. Sem eles, fica a evidência e o status não muda |
-| confirmar, `não confere` | descarte com o motivo próprio: `ribeirao_preto_confirmada`, `nao_usp`, `outro_curso` (curso que não é Direito, ou outra unidade da USP) ou `so_pos`. Sem motivo, a linha é erro e nada é descartado |
+| confirmar, `não confere` | descarte com o motivo próprio: `ribeirao_preto_confirmada`, `nao_usp`, `outro_curso` (curso que não é Direito, ou outra unidade da USP) ou `so_pos`. Sem motivo, a linha é erro e nada é descartado. Só pós deixa a lápide de cada identificador da pessoa (decisão 26), pelo mesmo caminho do enriquecimento (`banco.gravar_lapides_da_pessoa`), na mesma transação; sem `MOTIM_LAPIDE_SEGREDO`, a importação inteira é recusada |
 | reconfirmar, `confere` (cargo igual) | atualiza a data da última conferência do cargo; quem estava em `a_confirmar` por cargo desatualizado volta a `confirmado`. Cargo ou empresa preenchidos têm de repetir o que o banco sabe |
 | reconfirmar, `não confere` (cargo mudado) | grava o cargo e a empresa novos (papel e nota recalculados) e reabre o gate pela regra que já existe: `a_confirmar` (cargo desatualizado) ou `pausado` (posição nova fora do perfil). A data não muda |
-| `inconclusivo` ou `perfil não abriu` | soma tentativa; não muda a data nem o status e nunca descarta. A pessoa sai da lista diária até chegar evidência nova |
+| `inconclusivo` ou `perfil não abriu` | soma tentativa; não muda a data e nunca descarta. Na confirmação, quem estava `em_analise` ou `qualificado` vai para `a_confirmar` com `conferencia_inconclusiva` (o gate não desfaz); candidato, quem já estava em `a_confirmar` e a reconfirmação ficam com o status que tinham. A pessoa sai da lista diária até chegar evidência nova |
 
 A data de conferência só muda com conferência bem-sucedida. Status que mudou desde a geração (descartado, pausado, estacionado) não é atropelado: fica só a evidência.
 
@@ -320,8 +324,8 @@ Roda as etapas do dia em ordem, cada uma atrás da sua guarda por pré-condiçã
 | `descoberta` | há consulta ativa no registro | roda `rodada --etapa descoberta --apply` |
 | `enriquecimento` | há pessoa candidata | roda `rodada --etapa enriquecimento --apply` (só regras: páginas desligadas, sem IA nem Apollo) |
 | `repontuar` | nenhuma (com o banco vazio, termina ok com zero alterações) | roda `repontuar --apply` |
-| `gate` | exclusões frescas do HubSpot: sem elas, a fila não é montada. Com `MOTIM_HUBSPOT_TOKEN`, sincroniza as exclusões antes de conferir | pulada, sem implementação |
-| `confirmacao` | o gate deste ciclo terminou ok | pulada, sem implementação |
+| `gate` | exclusões frescas do HubSpot: sem elas, a fila não é montada. Com `MOTIM_HUBSPOT_TOKEN`, sincroniza as exclusões antes de conferir | roda `rodada --etapa gate --apply` |
+| `confirmacao` | o gate deste ciclo terminou ok | pulada, sem implementação: é a conferência supervisionada do Cowork |
 
 - **Simula por padrão:** avalia as guardas lendo o banco e mostra o que rodaria, sem gravar e sem abrir processo. Com `--apply`, roda.
 - **A sondagem da F0 fica fora do ciclo.** O `sondar` é manual, e a etapa `sondagem` (migração 0006) não está em `ETAPAS_CICLO`. O ciclo só lê e grava as linhas de `rodadas` das próprias etapas (filtra por `etapa`), então uma sondagem no mesmo banco não muda a decisão dele. O verificador olha todas as etapas: uma sondagem `ok` conta como sinal de vida, e uma `abortada` ou `interrompida` depois da última ok gera alerta, como a importação e o Cowork.
@@ -461,6 +465,39 @@ Para ligar depois da F0: publicar a página da Motim, trocar `url_sobre` pela UR
 
 **Apollo (`apollo.py`).** Só a interface da busca de empresas, que não gasta crédito, e um falso nos testes. A empresa só vale com a chave canônica igual à da pessoa; nunca a mais parecida. Um teste garante que nenhum método de revelar e-mail ou de enriquecer pessoa existe.
 
+## Gate e fila
+
+Passo 4 da proposta (decisão 30: antes da fusão de pessoas e do histórico de cargos). Decisões que ele segue, de 13/11/2026: campos mínimos (15), teto de 2 por empresa (7), Brasil primeiro (5), janela de reabordagem de 180 dias (9), 3 mais 7 perfis por dia (10) e "na dúvida, o reversível".
+
+**A etapa `gate` (`gate.py`).** Uma rodada como as outras: simula por padrão, grava com `--apply`, roda no ciclo depois da sincronização das exclusões e leva a marca do ciclo. A decisão é sempre a de `fila.elegivel_para_abordar`: o status pela `status_a_gravar` e a terceira camada pela `situacao_na_fila`.
+
+| Status na lista | O que o gate faz |
+|---|---|
+| `candidato` | nada: é do enriquecimento |
+| `em_analise`, `qualificado`, `a_confirmar`, `estacionado` | reavalia: `qualificado` (passou em tudo, falta a conferência), `a_confirmar` (falta campo mínimo), `estacionado` (veto, cargo fora do recorte, negociação aberta) ou `descartado` (só a âncora). Quando o motivo some (a exclusão saiu do HubSpot, o cargo mudou), a pessoa volta |
+| `a_confirmar` ou `estacionado` com motivo inconclusivo | nada: só evidência nova, pela conferência, tira a pessoa dali |
+| `confirmado` | fim da linha; só a reconfirmação de cargo: cargo conferido há mais de 60 dias vai para `a_confirmar` com `cargo_desatualizado`, que põe a pessoa na lista de reconfirmação do Cowork; posição nova fora do perfil vai para `pausado` |
+| `descartado`, `pausado` | nada no status; a terceira camada mostra `vetada` ou `pausada` com o motivo |
+
+- **Sem exclusões frescas do HubSpot, a rodada é abortada** antes de olhar qualquer pessoa (a validade é a do `config/hubspot.toml`). Pessoa a pessoa, cada uma na própria transação; falha numa pessoa conta como erro e a rodada fica parcial.
+- **Campos mínimos** (decisão 15): curso (a graduação provada; depois que o enriquecimento avaliou a pessoa, o trecho da busca sozinho não basta, vale a formação que qualifica ou a conferência do Cowork), unidade (a do banco ou o Largo provado no trecho; Ribeirão Preto só pela conferência), empresa atual (`falta_empresa`, novo; "Confidencial" e "Autônomo" contam como sem empresa) e cargo atual (papel classificável; validade de 60 dias para quem já foi confirmado, porque antes disso quem confere o cargo é a própria confirmação).
+- **A âncora descarta mesmo atrás de um veto:** o decisivo da fila segue a ordem fixa, mas o status da lista é o da âncora.
+- **O resultado da rodada** traz as mudanças de status (`status_<de>_para_<para>`), a contagem por situação, as saídas da fila por motivo, e o tamanho da fila e da leva depois do gate. `status` mostra a terceira camada da última rodada.
+
+**A terceira camada (`elegibilidade_lista`).** Uma linha por pessoa e lista, com a situação, o motivo decisivo e todos os que dispararam, na ordem fixa. CHECK no banco, conferido contra `motivos.situacao_aceita` por teste de contrato; as mudanças ficam em `transicoes_elegibilidade`, por gatilho.
+
+| Situação | Motivo |
+|---|---|
+| `elegivel` | nenhum: está na fila |
+| `aguarda_confirmacao` | nenhum: passou em tudo, falta a conferência humana |
+| `pendente` | transitório ou inconclusivo (falta campo mínimo, cargo vencido, conferência inconclusiva) |
+| `vetada` | exclusão, veto permanente, negociação aberta ou âncora contrariada |
+| `fora_do_recorte` | cargo atual: escritório, setor público, academia sem decisão, abaixo do nível de decisão |
+| `pausada` | posição nova fora do perfil |
+| `ja_abordada` | abordada nos últimos 180 dias, em qualquer lista |
+
+**A leva e a lista do dia** usam a mesma ordem (`fila.chave_de_ordem`: Brasil, sem país, exterior; depois a nota e o id). A leva (`montar_leva`) aplica um decisor e uma ponte por empresa, contando os abordados na janela; a lista diária do Cowork (`montar_lista_do_dia`) leva 10 perfis, as 3 reconfirmações primeiro, e no máximo 2 pessoas da mesma empresa no dia (ver [Conferência pelo Cowork](#conferência-pelo-cowork)).
+
 ## Estrutura
 
 ```
@@ -468,7 +505,7 @@ src/motim_crawler/
   __main__.py      python -m motim_crawler
   cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar, cowork, sondar, ciclo, saude, agenda
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
-  migracoes/       0001_inicial.sql a 0007_enriquecimento.sql (migração aplicada não se edita)
+  migracoes/       0001_inicial.sql a 0008_gate_e_fila.sql (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
   ciclo.py         ciclo diário: etapas em ordem, guardas, processo filho com teto, uma linha por etapa
   saude.py         verificador independente: prazo da última rodada ok, falha, rodada travada
@@ -476,6 +513,7 @@ src/motim_crawler/
   agenda.py        lançador sem janela e XML das tarefas do Agendador de Tarefas do Windows
   agenda_config.py leitura do config/agenda.toml
   etapas.py        descoberta (gate de entrada no banco) e repontuar
+  gate.py          etapa gate: status da lista e terceira camada, pela função única de elegibilidade
   regua.py         as regras puras de um resultado de busca (avaliar_item), usadas pela descoberta e pela F0
   enriquecimento.py  etapa 2: de candidato para em_analise, com o critério e o teto de tentativas
   formacao.py      cláusulas, nível (só a graduação qualifica) e campos literais de formação
@@ -483,7 +521,7 @@ src/motim_crawler/
   paginas/         GET simples fora do LinkedIn: transporte (transporte.py), conduta e User-Agent (cliente.py), JSON-LD e bloco do nome (extrator.py), config (config.py)
   ia.py            interface da IA, máscara, delimitadores, enumeração fechada, citação conferida e o cliente da API da Anthropic
   apollo.py        interface da busca de empresas do Apollo sem crédito (setor e porte)
-  fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar e a leva com teto por empresa
+  fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar, situacao_na_fila, a ordem única, a leva e a lista do dia
   cowork.py        lista do dia do Cowork (reconfirmações e novos) e importação do resultado
   abordagem.py     marcar_abordado (pura) e a gravação da abordagem com o id do HubSpot
   hubspot/         cliente HTTP (cliente.py), config (config.py), exclusões (exclusoes.py), criação na abordagem (abordagem.py)
@@ -518,7 +556,7 @@ tests/             suíte pytest
 
 ## Banco
 
-SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 7 (`PRAGMA user_version`, conferido na largada de todo comando):
+SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 8 (`PRAGMA user_version`, conferido na largada de todo comando):
 
 - `0001_inicial.sql`: o esquema inicial.
 - `0002_hubspot_crm.sql`: `abordado_em` e `hubspot_id` em `pessoa_lista` (só se preenchem juntos, e a data só anda para a frente) e a tabela `transicoes_lista`. O tipo `hubspot` já estava no CHECK de `identificadores` desde a 0001.
@@ -527,6 +565,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - `0005_cowork.sql`: a tabela `conferencias` (lista do dia do Cowork, uma pendente por pessoa), a fonte `cowork` e os motivos de descarte pela âncora `nao_usp`, `so_pos` e `outro_curso`. Para acrescentar motivo ao CHECK, recria `pessoas` e `pessoa_lista` pelo mesmo procedimento da 0004, com os gatilhos, os índices e a sequência preservados.
 - `0006_brave_f0.sql` (depois da 0005): `rodadas` refeita de novo, com as etapas `importacao` e `sondagem` (mesmo roteiro, com as chaves estrangeiras desligadas e a sequência preservada; a referência de `conferencias` a `rodadas`, da 0005, continua valendo), `registro_id`, `lista`, `critica` e `caso_esperado` em `consultas`, e as tabelas `cota_uso` e `sondagem_consulta`. Não toca `pessoas`, `pessoa_lista` nem `conferencias`.
 - `0007_enriquecimento.sql` (logo depois da 0006): a fonte `pagina_web` (força fraca, desligada) e as tabelas `enriquecimentos` (com o desfecho `descartado_so_pos`), `campos_enriquecimento`, `formacoes` e `respostas_ia` (com os tokens de entrada e de saída). Recria só `lapides`, para aceitar o motivo `so_pos` (decisão 26), com a sequência guardada e o gatilho `identificadores_barra_lapide` devolvido igual; `lapides` não tem chave estrangeira, então as chaves seguem ligadas. Não toca o que a 0006 mudou. Motivo novo de pessoa não entra: o teto usa `falta_curso` e o descarte, `so_pos`, que já estavam no CHECK.
+- `0008_gate_e_fila.sql` (logo depois da 0007): só a âncora descarta. Recria `pessoas` e `pessoa_lista` pelo roteiro da 0005 (chaves estrangeiras desligadas, gatilhos, índices e sequência preservados, colunas iguais): `descartado` aceita só a âncora contrariada, `estacionado` passa a aceitar veto e cargo fora do recorte, e entram os motivos `falta_empresa` e `conferencia_inconclusiva`. Linha que estivesse descartada por veto ou recorte vira `estacionado` com o mesmo motivo, e a mudança fica nas transições. Cria `elegibilidade_lista` (a terceira camada) e `transicoes_elegibilidade`, com os gatilhos.
 
 | Tabela | Uma linha por |
 |---|---|
@@ -552,6 +591,8 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `respostas_ia` | resposta crua da IA, gravada antes dos campos derivados, com o desfecho, o modelo e os tokens |
 | `cota_uso` | fonte e mês, com as chamadas gastas (somadas entre rodadas e etapas) |
 | `sondagem_consulta` | os números da F0 por rodada e consulta, sem nome |
+| `elegibilidade_lista` | pessoa e lista: a situação da abordagem (terceira camada), o motivo decisivo e os disparados, da última rodada do gate |
+| `transicoes_elegibilidade` | mudança de situação na terceira camada, gravada por gatilho |
 
 ## Próximos passos
 
@@ -559,9 +600,9 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - Parcial retomado da página onde parou (hoje a consulta pendente recomeça da página 0) e disjuntor gravado no banco.
 - Importadores: conferir o layout da CVM num arquivo real (colunas, encoding, separador, vocabulário de cargos, data de referência) e o formato do Connections.csv num export real do Gaba; ajustar os pisos ao volume real; ler o zip da CVM direto, conferindo a integridade; casamento aproximado de nome (o nome civil da CVM difere do nome curto do LinkedIn) e fusão; lápide também pela chave da CVM; a relação com o Gaba na nota (o componente `relacao` ainda está sem insumo); importador do Sales Navigator.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
-- Etapa do gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir), lendo os campos do enriquecimento.
-- Ciclo diário: quando o gate existir, ligar o comando dele em `ETAPAS_CICLO` (`ciclo.py`), que hoje o grava como "pulada, sem implementação". A `confirmacao` do ciclo segue sem comando: a conferência é o fluxo supervisionado do Cowork (`cowork gerar` e `cowork importar`), e gerar a lista sozinho todo dia depende de cancelar a lista que não volta.
-- Enriquecimento: criar a chave da API da Anthropic, montar o `ClienteAnthropic` na CLI e medir se o `claude-haiku-5-5` dá conta (inválidas, invenções, tokens por rodada); o cliente HTTP do Apollo atrás de `BuscaEmpresasApollo`, com o endpoint sem crédito conferido; publicar a página da Motim sobre o crawler e trocar o `url_sobre` "a definir" de `config/paginas.toml`; ligar a busca de páginas só se a F0 mostrar que o trecho não basta; a lápide `so_pos` também no descarte do Cowork (hoje ele descarta com `so_pos` sem lápide); levar as respostas cruas da IA e os campos para o expurgo; unificar `pais.py` com o `localidade.py` da Brave; conferir o critério de saída e o teto de tentativas depois da F0.
+- Ciclo diário: a `confirmacao` segue sem comando: a conferência é o fluxo supervisionado do Cowork (`cowork gerar` e `cowork importar`), e gerar a lista sozinho todo dia depende de cancelar a lista que não volta.
+- Gate: `pausado` só sai pela reconfirmação, mas a lista de reconfirmação não pega quem está pausado; decidir como a pessoa pausada volta (outra troca de cargo, revisão anual). A revisão anual do confirmado não abordado e o expurgo do candidato em 180 dias seguem por fazer. Revisar os campos mínimos depois da F0 (decisão 15).
+- Enriquecimento: criar a chave da API da Anthropic, montar o `ClienteAnthropic` na CLI e medir se o `claude-haiku-5-5` dá conta (inválidas, invenções, tokens por rodada); o cliente HTTP do Apollo atrás de `BuscaEmpresasApollo`, com o endpoint sem crédito conferido; publicar a página da Motim sobre o crawler e trocar o `url_sobre` "a definir" de `config/paginas.toml`; ligar a busca de páginas só se a F0 mostrar que o trecho não basta; levar as respostas cruas da IA e os campos para o expurgo; unificar `pais.py` com o `localidade.py` da Brave; conferir o critério de saída e o teto de tentativas depois da F0.
 - Cowork: cancelar uma lista do dia que não volta (hoje a pendente segura a pessoa até a importação); alerta se o fluxo de conferências ficar em zero por dias.
 - Exclusão por empresa pela chave canônica também nas exclusões manuais (as do HubSpot já casam pela chave).
 - Fusão de pessoas, conflitos de valor e histórico de cargos.

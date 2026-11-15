@@ -24,6 +24,7 @@ BOA = PessoaParaFila(
     unidade="largo",
     cargo_conferido_em=MOMENTO - timedelta(days=10),
     exclusoes_sincronizadas_em=MOMENTO - timedelta(hours=1),
+    empresa="Empresa Boa",
 )
 
 
@@ -42,18 +43,21 @@ def test_sem_confirmacao_nao_entra_mas_sem_motivo(relogio):
     assert not r.elegivel and r.motivo is None
 
 
+# Só a âncora descarta; veto, cargo fora do recorte e CRM estacionam (migração 0008).
 @pytest.mark.parametrize("mudancas, motivo, status", [
-    ({"exclusoes": frozenset({Motivo.PEDIU_NAO_ABORDAR})}, Motivo.PEDIU_NAO_ABORDAR, Status.DESCARTADO),
+    ({"exclusoes": frozenset({Motivo.PEDIU_NAO_ABORDAR})}, Motivo.PEDIU_NAO_ABORDAR, Status.ESTACIONADO),
     ({"exclusoes": frozenset({Motivo.NEGOCIACAO_ABERTA})}, Motivo.NEGOCIACAO_ABERTA, Status.ESTACIONADO),
     ({"unidade": "ribeirao_preto"}, Motivo.RIBEIRAO_PRETO_CONFIRMADA, Status.DESCARTADO),
     ({"evidencia_contraria": True}, Motivo.EVIDENCIA_CONTRARIA, Status.DESCARTADO),
     ({"obituario": True}, Motivo.OBITUARIO, Status.DESCARTADO),
-    ({"marcas_atuais": frozenset({"magistratura_mp"})}, Motivo.SETOR_PUBLICO, Status.DESCARTADO),
-    ({"marcas_atuais": frozenset({"advocacia"})}, Motivo.ESCRITORIO_ADVOCACIA, Status.DESCARTADO),
-    ({"funcoes": frozenset({"academia"}), "papel": Papel.INDEFINIDO}, Motivo.ACADEMIA, Status.DESCARTADO),
-    ({"papel": Papel.NAO_DECISOR}, Motivo.ABAIXO_NIVEL_DECISAO, Status.DESCARTADO),
+    ({"marcas_atuais": frozenset({"magistratura_mp"})}, Motivo.SETOR_PUBLICO, Status.ESTACIONADO),
+    ({"marcas_atuais": frozenset({"advocacia"})}, Motivo.ESCRITORIO_ADVOCACIA, Status.ESTACIONADO),
+    ({"funcoes": frozenset({"academia"}), "papel": Papel.INDEFINIDO}, Motivo.ACADEMIA, Status.ESTACIONADO),
+    ({"papel": Papel.NAO_DECISOR}, Motivo.ABAIXO_NIVEL_DECISAO, Status.ESTACIONADO),
     ({"forca_escola": None}, Motivo.FALTA_CURSO, Status.A_CONFIRMAR),
     ({"forca_escola": Forca.FRACA, "unidade": None}, Motivo.FALTA_UNIDADE, Status.A_CONFIRMAR),
+    ({"empresa": None}, Motivo.FALTA_EMPRESA, Status.A_CONFIRMAR),
+    ({"empresa": "Confidencial"}, Motivo.FALTA_EMPRESA, Status.A_CONFIRMAR),
     ({"papel": Papel.A_CLASSIFICAR}, Motivo.PAPEL_A_CLASSIFICAR, Status.A_CONFIRMAR),
     ({"cargo_conferido_em": MOMENTO - timedelta(days=61)}, Motivo.CARGO_DESATUALIZADO, Status.A_CONFIRMAR),
     ({"cargo_conferido_em": None}, Motivo.CARGO_DESATUALIZADO, Status.A_CONFIRMAR),
@@ -65,6 +69,16 @@ def test_cada_motivo(relogio, mudancas, motivo, status):
     assert r.motivo == motivo
     assert r.status_sugerido == status
     assert motivo in r.disparados
+
+
+def test_ancora_descarta_mesmo_atras_de_um_veto(relogio):
+    # O decisivo da fila segue a ordem fixa (a exclusão vem antes), mas o
+    # status da lista é o da âncora: o veto é da abordagem, a âncora é da lista.
+    r = elegivel_para_abordar(_com(exclusoes=frozenset({Motivo.CLIENTE}), unidade="ribeirao_preto"),
+                              LISTA_DIREITO_USP, relogio=relogio)
+    assert r.motivo == Motivo.CLIENTE
+    assert (r.status_sugerido, r.motivo_status) == (Status.DESCARTADO, Motivo.RIBEIRAO_PRETO_CONFIRMADA)
+    assert status_a_gravar(Status.QUALIFICADO, r) == (Status.DESCARTADO, Motivo.RIBEIRAO_PRETO_CONFIRMADA)
 
 
 def test_ordem_fixa_grava_decisivo_e_todos(relogio):
@@ -96,6 +110,7 @@ def test_lista_define_papeis_aceitos(relogio):
 
 def _no_banco(conn, *, status_lista="confirmado", papel="decisor", marcas=(), forca="forte", unidade="largo",
               sincronizar=True, **campos) -> int:
+    campos.setdefault("empresa", "Empresa Sintética")
     pid = inserir_pessoa(conn, papel=papel, marcas=json.dumps(list(marcas)), unidade=unidade,
                          cargo_conferido_em=AGORA, **campos)
     conn.execute("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) "
@@ -218,7 +233,7 @@ def test_confirmado_so_sai_pela_reconfirmacao_de_cargo(relogio):
 def test_status_a_gravar_fora_de_confirmado(relogio):
     candidato = _com(status_lista=Status.CANDIDATO, exclusoes=frozenset({Motivo.CLIENTE}))
     r = elegivel_para_abordar(candidato, LISTA_DIREITO_USP, relogio=relogio)
-    assert status_a_gravar(Status.CANDIDATO, r) == (Status.DESCARTADO, Motivo.CLIENTE)
+    assert status_a_gravar(Status.CANDIDATO, r) == (Status.ESTACIONADO, Motivo.CLIENTE)
     abordado = _com(status_lista=Status.QUALIFICADO, abordagens=(MOMENTO,))
     r = elegivel_para_abordar(abordado, LISTA_DIREITO_USP, relogio=relogio)
     assert status_a_gravar(Status.QUALIFICADO, r) is None
