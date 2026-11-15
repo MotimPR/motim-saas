@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -409,3 +410,37 @@ def test_conferencia_uma_pendente_por_pessoa(conn):
     conn.execute(sql, (pid, "2026-11-14", 1, AGORA))
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
         conn.execute(sql.replace("'confirmar'", "'reconfirmar'"), (pid, "2026-11-14", 2, AGORA))
+
+
+# Migração 0007: enriquecimento (só acrescenta; a 0006 é do PR da Brave)
+
+@pytest.mark.aguarda_0006
+def test_migracao_0007_acrescenta_fonte_e_tabelas_sem_tocar_o_resto(tmp_path):
+    caminho = tmp_path / "v6.db"
+    antigo = _banco_na_versao(caminho, 6)
+    antigo.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Pessoa Sintética', ?, ?)", (AGORA, AGORA))
+    esquema_antes = {r[0]: r[1] for r in antigo.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")}
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (6, banco.versao_esperada())
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    esquema = {r[0]: r[1] for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")}
+    # Nenhuma tabela anterior foi recriada nem alterada.
+    assert {nome: esquema[nome] for nome in esquema_antes} == esquema_antes
+    assert set(esquema) - set(esquema_antes) == {"enriquecimentos", "campos_enriquecimento", "formacoes", "respostas_ia"}
+    fonte = conn.execute("SELECT * FROM fontes WHERE codigo = 'pagina_web'").fetchone()
+    assert (fonte["forca"], fonte["enabled"], fonte["ia_permitida"]) == ("fraca", 0, 1)
+    assert conn.execute("SELECT count(*) FROM pessoas").fetchone()[0] == 1
+    conn.close()
+
+
+@pytest.mark.aguarda_0006
+def test_codigo_de_producao_recusa_a_lacuna_da_0006():
+    # A lacuna só é preenchida nos testes; o banco.py continua recusando buraco.
+    from conftest import _LISTAR_ORIGINAL
+    pasta = Path(banco.__file__).parent / "migracoes"
+    if any(pasta.glob("0006_*.sql")):
+        pytest.skip("a 0006 já entrou: a lacuna acabou")
+    with pytest.raises(banco.ErroBanco, match="buraco"):
+        _LISTAR_ORIGINAL()
