@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), e a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)). Os clientes de descoberta (Brave, Apollo, IA) entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **enriquecimento**, que move pessoas de `candidato` para `em_analise` (ver [Enriquecimento](#enriquecimento)). O cliente da Brave entra pelo PR da F0; os provedores de IA e o cliente HTTP do Apollo ainda não existem: o enriquecimento tem só as interfaces deles.
 
 Princípios que o código já segue:
 
@@ -46,6 +46,9 @@ python -m motim_crawler init --apply          # cria data/motim.db e aplica as m
 python -m motim_crawler status                # contagem por status, fila de abordagem, rodadas abertas
 python -m motim_crawler rodada --etapa descoberta              # simula: consultas e chamadas estimadas
 python -m motim_crawler rodada --etapa descoberta --apply      # grava (sem adaptador, as consultas ficam puladas)
+python -m motim_crawler rodada --etapa enriquecimento          # simula: quantos atingiriam o critério, quantos iriam à IA, zero chamadas
+python -m motim_crawler rodada --etapa enriquecimento --apply  # grava, só com as regras (página, IA e Apollo desligados)
+python -m motim_crawler rodada --etapa enriquecimento --fonte pagina_web --apply   # abre as páginas fora do LinkedIn (GET simples)
 python -m motim_crawler repontuar             # simula quantas notas mudariam
 python -m motim_crawler repontuar --apply     # recalcula a nota de todos do zero
 python -m motim_crawler abordado --pessoa 12 --lista direito_usp --hubspot-id 987   # simula a abordagem
@@ -90,7 +93,9 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 python -m pytest -q
 ```
 
-Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` real for chamado. O HubSpot dos testes é um transporte falso em memória (`tests/hubspot_falso.py`) com respostas no formato da API de CRM v3. Os arquivos do Connections.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`). As fixtures são sintéticas, sem nome real.
+Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` real for chamado. O HubSpot dos testes é um transporte falso em memória (`tests/hubspot_falso.py`) com respostas no formato da API de CRM v3. O enriquecimento usa um transporte de páginas falso (`tests/paginas_falsas.py`), uma IA falsa e uma que falha se for chamada (`tests/ia_falsa.py`) e uma busca do Apollo falsa (`tests/apollo_falso.py`).
+
+**Lacuna da migração 0006, temporária.** A 0006 é do PR da Brave, ainda aberto, e este PR trouxe a 0007. O `banco.py` continua recusando buraco na numeração; só os testes preenchem a lacuna com uma 0006 vazia (`tests/conftest.py`, fixture `lacuna_0006`). Os testes que dependem disso levam o marcador `aguarda_0006`. Quando a 0006 entrar na main, a fixture para de agir sozinha e pode ser apagada junto com o marcador, e o teste da trava entre processos volta a chamar `python -m motim_crawler`. Os arquivos do Connections.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`). As fixtures são sintéticas, sem nome real.
 
 ## Integração com o HubSpot
 
@@ -234,6 +239,49 @@ O total diário é teto, não meta. **Não há subida automática:** subir é de
 
 O Cowork é **automação na conta pessoal do LinkedIn do Gaba**, que é o canal do outbound: há risco de aviso ou restrição da conta. O risco foi aceito por decisão do Felipe (14/11/2026) e fica registrado aqui, com as salvaguardas combinadas: o Gaba revisa cada linha, o volume fica em 10 perfis por dia e a rampa só sobe depois de algumas semanas sem aviso do LinkedIn. Todo aviso recebido deve ser anotado, porque é ele que decide a rampa. O crawler continua sem nenhum código que abra o LinkedIn.
 
+## Enriquecimento
+
+Etapa 2 do pipeline (passo 3 das fases da proposta): move pessoas de `candidato` para `em_analise`. Nada aqui descarta ninguém. Decisões que ela segue: só graduação (4), exterior como rótulo (5), IA só no ambíguo (6), GET simples fora do LinkedIn (11) e zero crédito no Apollo (14), todas de 13/11/2026.
+
+**Ordem, do barato ao caro.**
+
+1. Exclusão (pessoa ou empresa, pela chave canônica) e lápide são conferidas na entrada. Quem tem uma delas não abre página, não vai à IA nem ao Apollo; as regras sobre o que já está guardado rodam igual.
+2. Página fora do LinkedIn (`paginas/`), só para as URLs que já estão nas evidências, e só com a fonte `pagina_web` ligada ou nomeada em `--fonte`.
+3. Regras sobre todos os trechos guardados e os blocos das páginas.
+4. IA só no ambíguo, e só se a regra não achou a graduação.
+5. Setor e porte pelo Apollo sem crédito, com a fonte `apollo` ligada ou nomeada.
+
+**Regras (`formacao.py`, `pais.py`, `papel.py`).**
+
+- O trecho é cortado em cláusulas (separadores, fins de frase e cada novo termo de nível). Escola e curso só se ligam dentro de uma cláusula: "Direito pela PUC-SP · MBA pela FEA-USP" não vira âncora, nem "Bacharel em Direito pela PUC e Mestre em Direito pela USP".
+- Escola, curso, unidade e ano só valem com o termo literal no trecho, gravado junto (CHECK no banco). Papel sai do cargo e época (a década) do ano: são os deriváveis.
+- Nível por regra: o termo mais específico da cláusula decide (LL.M., doutorado, mestrado, pós, graduação); sem termo, graduação presumida, sem termo gravado. "Mestre em Direito pela USP" não prova graduação. Pós, mestrado, doutorado e LL.M. ficam em `formacoes` com `qualifica = 0` e motivo `so_pos`, e nunca viram evidência de escola e curso (que contaria no gate).
+- A USP como empregadora ("Professor Titular da Faculdade de Direito da USP") não prova formação. "Ribeirão Preto" sozinho não é unidade.
+- País em ISO de duas letras, só da localidade declarada ("Localidade:", "Location:", "baseado em" ou o segmento "Cidade, Estado, País"), lida do fim para o começo. "Universidade de São Paulo" não é cidade. Países em conflito ficam não cobertos.
+- Cada campo tem três estados: sem linha em `campos_enriquecimento` é nunca avaliado; `nao_coberto` é avaliado sem resposta, com motivo; `erro` é falha de fonte ou de IA, com motivo.
+
+**Critério de saída.** `CRITERIO_EM_ANALISE` (em `enriquecimento.py`): a graduação em Direito na USP provada por cláusula literal, pela regra ou pela IA conferida (escola `usp`, curso `direito`, nível `graduacao`). Hipótese, a revisar depois da F0. Abaixo dele, a pessoa continua `candidato` e soma uma tentativa; no teto (`TETO_TENTATIVAS_ENRIQUECIMENTO`, 3) vai para `a_confirmar` com `falta_curso` (`MOTIVO_NO_TETO`), um motivo transitório que já existia. Erro de fonte ou de IA, bloqueio da fonte e resposta truncada não somam tentativa. Quem dependia de página ou IA e não coube no teto de chamadas fica pendente, sem gravar nada.
+
+**Página fora do LinkedIn (`paginas/`).**
+
+- Nunca LinkedIn: o host é conferido com sufixo exato antes de qualquer pedido.
+- O robots.txt de cada host é lido antes, com `urllib.robotparser`, e obedecido para o `MotimCrawler`; ilegível conta como proibido. O `Crawl-delay` dele vira o intervalo do host.
+- Sem navegador, sem fallback e sem seguir redirecionamento. Para no primeiro 403 ou 429 (e na página de bloqueio com 200) e desliga a fonte na rodada. Redirecionamento para outro domínio ou para a raiz é inconclusivo; 404 é "cargo a reverificar".
+- User-Agent `MotimCrawler/<versão> (crawler de pesquisa da Motim; respeita robots.txt)`, timeout de 10 s, teto de 50 páginas e 20 MB por rodada, 1 MB por página, 3 páginas por host.
+- O JSON-LD `Person` (`alumniOf`, `jobTitle`, `worksFor`) sai antes de limpar o HTML e só vale sem redirecionamento e com o nome da pessoa. No texto, escola e curso só valem no bloco do nome (a seção do título com o nome, ou o parágrafo).
+- A evidência é o trecho literal, com URL, domínio e data, da fonte `pagina_web` (força fraca, desligada até a precisão ser medida). Página já lida não é pedida de novo.
+
+**IA (`ia.py`).** Neste PR não há provedor nenhum: só o protocolo `ClienteIA` e os falsos dos testes. O provedor escolhido tem de ser pago e não treinar com o dado, ou ser um modelo local.
+
+- Vai à IA só a cláusula com escola e curso soltos (sem o par ligado), de fonte com `ia_permitida`, sem cara de injeção de prompt ("ignore as instruções"), no máximo duas por pessoa.
+- Máscara em duas camadas antes de sair: e-mail, CPF, número da OAB (até 6 dígitos) e telefone; depois o nome conhecido, cada termo, sem acento e as iniciais. Lugares como "São Paulo" ficam, para a escola sobreviver.
+- O pedido tem só as instruções e o trecho cercado por delimitadores, com o de fechamento neutralizado dentro do texto. Nunca a consulta de origem, a URL ou o nome.
+- A resposta é um JSON com chaves exatas e valores de enumeração fechada. A regra confere o termo citado no trecho, no vocabulário do valor e, para escola e curso, na mesma cláusula; sem isso, o campo fica não coberto e conta como invenção.
+- A resposta crua vai para `respostas_ia` antes de qualquer campo derivado. Desfechos: válida, inválida (gasta tentativa), transitório e truncada (não gastam), erro de conta (aborta a rodada).
+- A fração de pessoas que foi à IA fica no resultado da rodada (`fracao_ia`), com as invenções e as cláusulas com cara de injeção.
+
+**Apollo (`apollo.py`).** Só a interface da busca de empresas, que não gasta crédito, e um falso nos testes. A empresa só vale com a chave canônica igual à da pessoa; nunca a mais parecida. Um teste garante que nenhum método de revelar e-mail ou de enriquecer pessoa existe.
+
 ## Estrutura
 
 ```
@@ -241,9 +289,15 @@ src/motim_crawler/
   __main__.py      python -m motim_crawler
   cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar, cowork
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
-  migracoes/       0001_inicial.sql a 0005_cowork.sql (migração aplicada não se edita)
+  migracoes/       0001_inicial.sql a 0007_enriquecimento.sql, com a 0006 no PR da Brave (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
   etapas.py        descoberta (gate de entrada no banco) e repontuar
+  enriquecimento.py  etapa 2: de candidato para em_analise, com o critério e o teto de tentativas
+  formacao.py      cláusulas, nível (só a graduação qualifica) e campos literais de formação
+  pais.py          país declarado no trecho, em ISO
+  paginas/         GET simples fora do LinkedIn: transporte (transporte.py), conduta (cliente.py), JSON-LD e bloco do nome (extrator.py)
+  ia.py            interface da IA, máscara, delimitadores, enumeração fechada e citação conferida
+  apollo.py        interface da busca de empresas do Apollo sem crédito (setor e porte)
   fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar e a leva com teto por empresa
   cowork.py        lista do dia do Cowork (reconfirmações e novos) e importação do resultado
   abordagem.py     marcar_abordado (pura) e a gravação da abordagem com o id do HubSpot
@@ -271,13 +325,15 @@ tests/             suíte pytest
 
 ## Banco
 
-SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 5 (`PRAGMA user_version`, conferido na largada de todo comando):
+SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema vai para a versão 7 (`PRAGMA user_version`, conferido na largada de todo comando) quando a 0006 do PR da Brave entrar; até lá, só os testes rodam, com a lacuna preenchida:
 
 - `0001_inicial.sql`: o esquema inicial.
 - `0002_hubspot_crm.sql`: `abordado_em` e `hubspot_id` em `pessoa_lista` (só se preenchem juntos, e a data só anda para a frente) e a tabela `transicoes_lista`. O tipo `hubspot` já estava no CHECK de `identificadores` desde a 0001.
 - `0003_hubspot_integracao.sql`: `empresa_chave` e `hubspot_id` em `exclusoes`, a tabela `sincronizacoes_exclusoes` (uma linha por sincronização que deu certo) e a tabela `hubspot_abordagens` (intenção de abordagem, gravada antes de chamar a API).
 - `0004_importadores.sql`: a etapa `importacao` em `rodadas`; a prova `relacao`, o `localizador` e a `ref_origem` (que entra na chave de dedup) em `evidencias`; a tabela `relacoes_conhecidas`; o índice da chave canônica; e o que a CVM e o export provam na tabela `fontes`. Ela recria `rodadas` e `evidencias`, então começa com `-- motim: foreign_keys=off`: o aplicador desliga as chaves estrangeiras só durante ela, confere com `PRAGMA foreign_key_check` antes do COMMIT (desfaz tudo se houver órfã) e religa, como manda a documentação do SQLite. A sequência do AUTOINCREMENT é preservada.
 - `0005_cowork.sql`: a tabela `conferencias` (lista do dia do Cowork, uma pendente por pessoa), a fonte `cowork` e os motivos de descarte pela âncora `nao_usp`, `so_pos` e `outro_curso`. Para acrescentar motivo ao CHECK, recria `pessoas` e `pessoa_lista` pelo mesmo procedimento da 0004, com os gatilhos, os índices e a sequência preservados.
+- `0006`: do PR da Brave (etapa `sondagem`, registro de consultas, cota e sondagem), ainda fora da main.
+- `0007_enriquecimento.sql`: a fonte `pagina_web` (força fraca, desligada) e as tabelas `enriquecimentos`, `campos_enriquecimento`, `formacoes` e `respostas_ia`. Só acrescenta: não recria tabela nenhuma nem depende do que a 0006 muda. Motivo novo não entra (o teto usa `falta_curso`).
 
 | Tabela | Uma linha por |
 |---|---|
@@ -297,6 +353,10 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `hubspot_abordagens` | intenção de abordagem no HubSpot, com o id do contato e do negócio a cada passo |
 | `relacoes_conhecidas` | perfil do export do Gaba (1º grau), com ou sem pessoa no banco: só a chave e as datas |
 | `conferencias` | pessoa numa lista do dia do Cowork: tipo, ordem, estado, resultado e tentativas |
+| `enriquecimentos` | pessoa avaliada pelo enriquecimento: tentativas e desfecho da última avaliação |
+| `campos_enriquecimento` | pessoa e campo (escola, curso, unidade, ano, nível, papel, época, país, setor, porte): estado, valor, termo literal, origem e motivo |
+| `formacoes` | cláusula que liga a USP ao Direito, com o nível; só a graduação qualifica, a pós leva `so_pos` |
+| `respostas_ia` | resposta crua da IA, gravada antes dos campos derivados, com o desfecho |
 
 ## Próximos passos
 
@@ -304,7 +364,8 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - Registro de consultas versionado (definição sem nomes) e carga validada.
 - Importadores: conferir o layout da CVM num arquivo real (colunas, encoding, separador, vocabulário de cargos, data de referência) e o formato do Connections.csv num export real do Gaba; ajustar os pisos ao volume real; ler o zip da CVM direto, conferindo a integridade; casamento aproximado de nome (o nome civil da CVM difere do nome curto do LinkedIn) e fusão; lápide também pela chave da CVM; a relação com o Gaba na nota (o componente `relacao` ainda está sem insumo); importador do Sales Navigator.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
-- Etapas de enriquecimento e gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir).
+- Etapa do gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir), lendo os campos do enriquecimento.
+- Enriquecimento: escolher o provedor de IA (pago e sem treino com o dado, ou modelo local) e escrever o cliente atrás de `ClienteIA`; o cliente HTTP do Apollo atrás de `BuscaEmpresasApollo`, com o endpoint sem crédito conferido; o contato institucional no User-Agent; ligar `pagina_web` depois de medir a precisão; levar as respostas cruas da IA e os campos para o expurgo; unificar `pais.py` com o `localidade.py` da Brave; conferir o critério de saída e o teto de tentativas depois da F0.
 - Cowork: cancelar uma lista do dia que não volta (hoje a pendente segura a pessoa até a importação); alerta se o fluxo de conferências ficar em zero por dias.
 - Exclusão por empresa pela chave canônica também nas exclusões manuais (as do HubSpot já casam pela chave).
 - Fusão de pessoas, conflitos de valor e histórico de cargos.
