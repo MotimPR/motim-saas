@@ -15,6 +15,17 @@ CHAVES_AMBIENTE: tuple[str, ...] = (
     "MOTIM_HUBSPOT_TOKEN",
     "IA_API_KEY",
     "MOTIM_LAPIDE_SEGREDO",
+    # Canais do alerta (Slack e e-mail de reserva): a URL do webhook e a senha
+    # do SMTP são segredo; o resto não é, mas também sai do ambiente nos testes.
+    "MOTIM_SLACK_WEBHOOK",
+    "MOTIM_SLACK_MENCAO",
+    "MOTIM_SMTP_SERVIDOR",
+    "MOTIM_SMTP_PORTA",
+    "MOTIM_SMTP_SEGURANCA",
+    "MOTIM_SMTP_USUARIO",
+    "MOTIM_SMTP_SENHA",
+    "MOTIM_ALERTA_REMETENTE",
+    "MOTIM_ALERTA_DESTINATARIO",
 )
 
 CAMINHO_PADRAO_BANCO = Path("data") / "motim.db"
