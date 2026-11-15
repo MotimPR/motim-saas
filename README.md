@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **enriquecimento**, que move pessoas de `candidato` para `em_analise` (ver [Enriquecimento](#enriquecimento)). O cliente da Brave entra pelo PR da F0; os provedores de IA e o cliente HTTP do Apollo ainda não existem: o enriquecimento tem só as interfaces deles.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A Brave segue desligada na descoberta até a F0 medir, e a sondagem é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise` e roda no ciclo (ver [Enriquecimento](#enriquecimento)); o cliente da IA (API da Anthropic) e o do Apollo existem só como interface, sem chamada real neste repositório.
 
 Princípios que o código já segue:
 
@@ -22,7 +22,9 @@ Princípios que o código já segue:
 - **Janela de reabordagem de 180 dias** (`JANELA_REABORDAGEM_DIAS`): quem foi abordado em qualquer lista há 180 dias ou menos é recusado na fila com `ja_abordado`; abordado sem data conhecida conta como dentro.
 - **No máximo 2 pessoas da mesma empresa por leva**, um decisor e uma ponte (`TETO_POR_EMPRESA_NA_LEVA`), pela chave canônica de empresa e contando quem foi abordado na mesma empresa dentro da janela. Quem sobra fica para a leva seguinte; sem empresa conhecida, a pessoa não entra.
 - **Só o trecho prova.** A consulta que achou a pessoa nunca vira evidência.
-- **Erro nunca vira zero.** Erro de fonte fica gravado na série por consulta; cota esgotada deixa a consulta pendente e a rodada seguinte começa por ela; erro de conta aborta.
+- **Erro nunca vira zero.** Erro de fonte fica gravado na série por consulta; cota esgotada deixa a consulta pendente e a rodada seguinte começa por ela; erro de conta aborta. Resposta 200 sem a estrutura esperada é erro, não "ninguém".
+- **Cota do mês somada no banco** (`cota_uso`), entre todas as rodadas e etapas, conferida antes de cada requisição. Quando acaba, a rodada para limpo, com o motivo gravado, e o restante nunca fica negativo.
+- **Uma régua só.** As regras puras de um resultado de busca moram em `regua.avaliar_item`; a descoberta e a sondagem da F0 chamam a mesma função.
 - **Toda rodada com `--apply` é gravada**, inclusive a vazia, a que falha e a interrompida por Ctrl+C. Na largada de todo comando que grava, depois da trava, as rodadas que ficaram abertas (queda, kill) viram `interrompida`.
 - **Só a biblioteca padrão** no código; pytest só nos testes.
 
@@ -38,7 +40,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[teste]"
 ```
 
-Copie `.env.example` para `.env` (fora do git e fora do vault). A única chave de API usada hoje é `MOTIM_HUBSPOT_TOKEN`, e só pelos comandos do HubSpot com `--apply` (e pela simulação da sincronização, que lê). `MOTIM_LAPIDE_SEGREDO` só é exigido quando houver lápide no banco.
+Copie `.env.example` para `.env` (fora do git e fora do vault). As chaves de API usadas hoje são `MOTIM_HUBSPOT_TOKEN`, só pelos comandos do HubSpot com `--apply` (e pela simulação da sincronização, que lê), e `MOTIM_BRAVE_TOKEN`, só pelo `sondar --apply`. `MOTIM_LAPIDE_SEGREDO` só é exigido quando houver lápide no banco. Os canais do alerta (`MOTIM_SLACK_WEBHOOK` e o SMTP de reserva) só valem para `saude verificar --apply`. A CLI lê as variáveis do ambiente; quem lê o `.env` sozinho é o lançador das tarefas agendadas.
 
 ```bash
 python -m motim_crawler init                  # simula: mostra onde criaria e que migrações aplicaria
@@ -61,15 +63,24 @@ python -m motim_crawler importar connections --arquivo data/importacoes/Connecti
 python -m motim_crawler importar connections --arquivo data/importacoes/Connections.csv --data-export 2026-11-14 --apply    # grava, tudo ou nada
 python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026            # simula
 python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026 --apply    # grava, tudo ou nada
+python -m motim_crawler ciclo                 # simula: avalia as guardas e mostra o que rodaria
+python -m motim_crawler ciclo --apply         # roda as etapas do dia e grava cada uma em rodadas
+python -m motim_crawler saude verificar       # mostra o diagnóstico, sem alertar
+python -m motim_crawler saude verificar --apply        # alerta no Slack (e-mail de reserva) se a rodada parou ou falhou
+python -m motim_crawler saude testar-alerta --apply    # manda uma mensagem de teste pelos canais
+python -m motim_crawler agenda instalar       # simula: mostra os arquivos que escreveria
+python -m motim_crawler agenda instalar --apply        # escreve o lançador e o XML das duas tarefas, sem registrar
 python -m motim_crawler cowork gerar --data 2026-11-16            # simula a lista do dia do Cowork
 python -m motim_crawler cowork gerar --data 2026-11-16 --apply    # grava a lista e o CSV em data/cowork/
 python -m motim_crawler cowork importar --arquivo data/cowork/cowork-direito_usp-2026-11-16.csv            # simula
 python -m motim_crawler cowork importar --arquivo data/cowork/cowork-direito_usp-2026-11-16.csv --apply    # grava, tudo ou nada
+python -m motim_crawler sondar                                   # F0 simulada: consultas, chamadas e cota, sem chamar
+python -m motim_crawler sondar --apply                           # F0: chama a Brave dentro do teto e da cota
 ```
 
 O `abordado` só aceita quem está `confirmado` e elegível na lista. O id do contato vem de fora (`--hubspot-id`, para quem já foi criado à mão) ou da API (`--criar-no-hubspot`). Com `--apply`, grava a data e o id na linha da lista, o id em `identificadores` e a transição em `transicoes_lista`, numa transação só.
 
-Opções úteis: `--db <caminho>` (ou `MOTIM_DB`), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--config-importadores <caminho>` (ou `MOTIM_IMPORTADORES_CONFIG`; padrão `config/importadores.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente).
+Opções úteis: `--db <caminho>` (ou `MOTIM_DB`), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--config-importadores <caminho>` (ou `MOTIM_IMPORTADORES_CONFIG`; padrão `config/importadores.toml`), `--config-agenda <caminho>` (ou `MOTIM_AGENDA_CONFIG`; padrão `config/agenda.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente).
 
 Só o `init --apply` cria o arquivo do banco. Os outros comandos abrem com `mode=rw` (ou `mode=ro` em simulação) e falham com aviso se o caminho estiver errado, em vez de criar um banco vazio.
 
@@ -81,10 +92,11 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 |---|---|
 | 0 | ok |
 | 1 | falha (rodada abortada, erro inesperado) |
-| 2 | argumento inválido |
+| 2 | argumento inválido (inclui consulta ou lista desconhecida e consulta desligada sem `--forcar`) |
 | 3 | banco ausente ou em versão errada |
 | 4 | trava ocupada: outra rodada usa o mesmo banco |
 | 5 | rodada parcial (consulta com erro, pendente ou pulada) |
+| 6 | `saude verificar`: problema achado e avisado (alerta entregue ou já enviado dentro da janela) |
 | 130 | interrompida (Ctrl+C) |
 
 ### Testes
@@ -93,9 +105,7 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 python -m pytest -q
 ```
 
-Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` real for chamado. O HubSpot dos testes é um transporte falso em memória (`tests/hubspot_falso.py`) com respostas no formato da API de CRM v3. O enriquecimento usa um transporte de páginas falso (`tests/paginas_falsas.py`), uma IA falsa e uma que falha se for chamada (`tests/ia_falsa.py`) e uma busca do Apollo falsa (`tests/apollo_falso.py`).
-
-**Lacuna da migração 0006, temporária.** A 0006 é do PR da Brave, ainda aberto, e este PR trouxe a 0007. O `banco.py` continua recusando buraco na numeração; só os testes preenchem a lacuna com uma 0006 vazia (`tests/conftest.py`, fixture `lacuna_0006`). Os testes que dependem disso levam o marcador `aguarda_0006`. Quando a 0006 entrar na main, a fixture para de agir sozinha e pode ser apagada junto com o marcador, e o teste da trava entre processos volta a chamar `python -m motim_crawler`. Os arquivos do Connections.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`). As fixtures são sintéticas, sem nome real.
+Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` ou o `smtplib` reais forem chamados. O Slack e o SMTP dos testes são falsos em memória; o ciclo abre processos filhos de verdade (o próprio `python -m motim_crawler` e scripts curtos que falham, morrem por sinal ou passam do teto), e nenhum teste chama o `schtasks`. O HubSpot e a Brave dos testes são transportes falsos em memória (`tests/hubspot_falso.py`, `tests/brave_falso.py`) com respostas no formato das APIs (CRM v3; busca web da Brave). O enriquecimento usa um transporte de páginas falso (`tests/paginas_falsas.py`), uma IA falsa e uma que falha se for chamada (`tests/ia_falsa.py`), um transporte falso da API da Anthropic e uma busca do Apollo falsa (`tests/apollo_falso.py`). Os arquivos do Connections.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`). As fixtures são sintéticas, sem nome real.
 
 ## Integração com o HubSpot
 
@@ -239,6 +249,162 @@ O total diário é teto, não meta. **Não há subida automática:** subir é de
 
 O Cowork é **automação na conta pessoal do LinkedIn do Gaba**, que é o canal do outbound: há risco de aviso ou restrição da conta. O risco foi aceito por decisão do Felipe (14/11/2026) e fica registrado aqui, com as salvaguardas combinadas: o Gaba revisa cada linha, o volume fica em 10 perfis por dia e a rampa só sobe depois de algumas semanas sem aviso do LinkedIn. Todo aviso recebido deve ser anotado, porque é ele que decide a rampa. O crawler continua sem nenhum código que abra o LinkedIn.
 
+## Brave Search API e a F0
+
+Decisão 21 (13/11/2026): a Brave entra **só na cota gratuita**. Nenhuma chamada paga sem aprovação do Felipe. Nenhum robô abre perfil do LinkedIn: da busca, o crawler usa só o título e o trecho que a API devolve.
+
+### Obter a chave no plano gratuito
+
+1. Com uma conta da Motim (não pessoal), entre no painel da Brave Search API (`api-dashboard.search.brave.com`, a partir de `brave.com/search/api`).
+2. Assine **só o plano gratuito** da busca web. Se o cadastro pedir cartão, confira no painel se há cobrança por excedente e, se houver um limite de gasto, deixe em zero. Plano pago não se assina sem aprovação.
+3. Em "API Keys", crie uma chave só para o crawler (nome sugerido: "motim-crawler"). A chave não é partilhada com outros usos.
+4. Grave a chave em `MOTIM_BRAVE_TOKEN` no `.env`, fora do git e do vault. Ela vai só no cabeçalho `X-Subscription-Token`, nunca na URL, e não aparece em mensagem, log, relatório nem no banco. Se vazar, gire a chave no painel.
+5. Confira no painel os limites da tabela abaixo e ajuste o `config/brave.toml` antes do primeiro `--apply`.
+
+### Limites a conferir
+
+Os padrões ficam no `config/brave.toml` e são provisórios:
+
+| Item | Valor no config | Onde conferir |
+|---|---|---|
+| Resultados por página (`count_max`) | 20 | documentação da Brave (busca web) |
+| Maior offset (`offset_max`, em páginas, a partir de 0) | 9 (até 10 páginas por consulta) | documentação da Brave |
+| Cota do mês (`cota_mensal`) | 1000 chamadas, de propósito abaixo do plano | plano gratuito no painel |
+| Intervalo entre requisições (`intervalo_minimo_segundos`) | 1 s | plano gratuito (requisições por segundo) |
+| Sinal de fim | `query.more_results_available` | documentação; uma consulta sem resultado precisa vir com `web.results` vazio, senão o cliente a trata como resposta inválida |
+| 429 de cota do plano | código de erro com "QUOTA" para a fonte sem repetir | conferir o código real de erro da Brave |
+| `X-RateLimit-Remaining` | só anotado no relatório | conferir o formato e o que cada número conta |
+| `result_filter=web` | enviado em toda chamada | documentação |
+
+Contagem: cada requisição conta uma chamada na cota local, inclusive a nova tentativa depois de 429 ou 5xx, porque a Brave pode contá-la. A conta erra para o lado seguro.
+
+### Como o cliente se comporta
+
+- Só `urllib` (transporte comum em `http.py`), timeout explícito, redirecionamento não seguido.
+- 429 respeita o `Retry-After` (acima de 60 s, desiste); sem ele, espera crescente. No máximo 3 tentativas; o 429 que não passa, ou o de cota do plano, para a fonte e deixa as consultas pendentes. 5xx e rede repetem; outro 4xx não.
+- 401, 402 e 403 abortam a rodada, e o cliente se recusa a chamar de novo. Cinco falhas seguidas abrem o disjuntor.
+- Paginação pelo `offset` até o sinal de fim ou o teto, nunca só porque veio menos que o pedido. Bater no teto com resultado sobrando marca a consulta como **saturada** (a contagem dela é piso, nunca volume). Página repetida encerra com motivo; página vazia com "há mais" é resposta inválida.
+- Saída do adaptador: fonte, consulta, URL, título, trecho e data. Título e trecho passam por `html.unescape` e perdem as tags de destaque. URL que não é perfil `/in/` é descartada com motivo, e o host é conferido por sufixo exato (`linkedin.com.exemplo.net` cai).
+
+### Registro de consultas (`config/consultas.toml`)
+
+Versionado, sem nomes. Cada consulta tem id estável, texto, lista de afinidade, tier, `enabled` (com motivo quando desligada), `critica`, `fixa_por_estrategia`, o caso conhecido esperado (descrito por padrão, nunca por nome real) e `hipotese`. As consultas iniciais da lista `direito_usp` combinam "Direito" com "USP", "Universidade de São Paulo" ou "Largo São Francisco" e cargos de decisão nas duas formas de gênero, com `site:linkedin.com/in`; todas são hipótese até a F0.
+
+A carga recusa chave desconhecida, chave ausente, id repetido e texto repetido. Texto mudado com o mesmo id é recusado ao sincronizar com o banco: consulta alterada é consulta nova. Consulta que sai do arquivo fica desligada no banco, com motivo. Testes de espelho conferem que o cargo de cada consulta é reconhecido pelo classificador de papel e que a régua de escola e curso reconhece os termos dela.
+
+### Como rodar a F0
+
+```bash
+python -m motim_crawler sondar                                   # simula: amostra, chamadas e cota, sem chamar
+python -m motim_crawler sondar --consulta dusp-diretor --consulta largo-diretor   # simula só estas
+python -m motim_crawler sondar --amostra 4 --teto-chamadas 20 --apply              # chama a Brave
+python -m motim_crawler sondar --consulta largo-de-diretor --forcar --apply        # desligada, forçada
+```
+
+- Sem `--consulta`, entra a amostra do config (8), com as pendentes da rodada anterior primeiro, depois por tier. Desligada só roda nomeada **e** com `--forcar`, que fica gravado na rodada.
+- Com `--apply`, cada consulta mede: resultados, perfis, escola e curso ligados (evidência forte) ou soltos (fraca), admissíveis (passariam no gate de entrada do banco), decisor ou ponte, já no banco, novos únicos (na primeira consulta que os trouxe), exclusivos ("deixa um de fora": só esta consulta trouxe), exterior, Brasil e sem localidade (pelo campo de localidade do trecho, listas em hipótese) e saturação.
+- A sondagem não grava pessoa nem evidência. Ficam no banco a rodada (`rodadas`, etapa `sondagem`), a série (`rodada_consulta`), os números (`sondagem_consulta`) e o uso da cota (`cota_uso`). O relatório agregado, sem nomes, vai para `data/sondagens/sondagem-NNNNN.md`, com escrita atômica.
+- Consulta que não coube na cota ou no teto fica pendente, nunca zero, e a sondagem seguinte começa por ela. Saída 5 quando a rodada fica parcial.
+- A F0 deve rodar com as exclusões do HubSpot, o export do Gaba e as chaves de dedup carregados; sem eles, "novos únicos" sai inflado.
+
+## Rodada diária agendada e alerta
+
+Decisões de 14/11/2026: a descoberta roda todo dia na máquina do Felipe (Windows), pelo Agendador de Tarefas, com trava contra duas rodadas; o alerta de rodada parada ou de falha vai para o Slack da Motim, com menção ao Felipe, e o e-mail é a reserva; o alerta de "dias desde a última rodada ok" funciona mesmo quando a rodada nem começa, por um verificador independente; e nada abre janela de terminal na frente do Felipe. Os tetos, o prazo, a janela do alerta e os horários ficam no `config/agenda.toml`, com toda chave obrigatória.
+
+### O ciclo (`ciclo`)
+
+Roda as etapas do dia em ordem, cada uma atrás da sua guarda por pré-condição de dado:
+
+| Etapa | Guarda | Hoje |
+|---|---|---|
+| `descoberta` | há consulta ativa no registro | roda `rodada --etapa descoberta --apply` |
+| `enriquecimento` | há pessoa candidata | pulada, sem implementação |
+| `repontuar` | nenhuma (com o banco vazio, termina ok com zero alterações) | roda `repontuar --apply` |
+| `gate` | exclusões frescas do HubSpot: sem elas, a fila não é montada. Com `MOTIM_HUBSPOT_TOKEN`, sincroniza as exclusões antes de conferir | pulada, sem implementação |
+| `confirmacao` | o gate deste ciclo terminou ok | pulada, sem implementação |
+
+- **Simula por padrão:** avalia as guardas lendo o banco e mostra o que rodaria, sem gravar e sem abrir processo. Com `--apply`, roda.
+- **A sondagem da F0 fica fora do ciclo.** O `sondar` é manual, e a etapa `sondagem` (migração 0006) não está em `ETAPAS_CICLO`. O ciclo só lê e grava as linhas de `rodadas` das próprias etapas (filtra por `etapa`), então uma sondagem no mesmo banco não muda a decisão dele. O verificador olha todas as etapas: uma sondagem `ok` conta como sinal de vida, e uma `abortada` ou `interrompida` depois da última ok gera alerta, como a importação e o Cowork.
+- **Cada etapa deixa uma linha em `rodadas`**, inclusive a pulada e a que não rodou. A etapa implementada grava a própria rodada; a linha que o ciclo grava leva `escopo = 'ciclo'`, o motivo em `erro` e a situação em `parametros`. Pulada (pela guarda ou por falta de implementação) e "não rodou" ficam `parcial`, **nunca `ok`**. As etapas do ciclo são as do vocabulário da tabela, então não houve migração.
+- **Marca do ciclo:** o filho recebe o id do ciclo na variável `MOTIM_CICLO` e grava `"ciclo": <id>` nos `parametros` da própria rodada, como as linhas que o ciclo grava. É por essa marca que o verificador separa a rodada do ciclo da manual. Não houve migração: a marca vai no campo `parametros`, que já existia.
+- **Teto de tempo:** a etapa implementada roda num processo filho, com teto por etapa e teto total do ciclo. Passou do teto, o filho é morto e a linha dele vira `interrompida`, com o motivo.
+- **Falha para o ciclo:** código diferente de 0 e de 5, código negativo, morte por sinal e teto estourado são falha. As etapas seguintes ficam gravadas como "não rodou" e o ciclo sai com 1 (5 se alguma etapa terminou parcial, 0 se tudo o que rodou terminou ok). Etapa que termina com 0 sem gravar a rodada também é falha.
+- **Ctrl+C** grava a etapa em curso como `interrompida` e sai com 130.
+- **Trava:** o ciclo segura `<banco>.ciclo.lock` do começo ao fim (um segundo ciclo sai com 4) e pega a trava do banco só por instantes, para gravar; ela fica livre para o filho.
+
+### O verificador (`saude verificar`)
+
+Agendado à parte, como uma segunda tarefa, para alertar mesmo quando o ciclo nem começa. Só lê o banco e alerta quando:
+
+- a última rodada `ok` aberta pelo ciclo agendado (pelo `terminada_em`) passou do prazo, 36 horas por padrão; qualquer outro status não conta como sinal de vida;
+- não há nenhuma rodada `ok` do ciclo;
+- alguma rodada, do ciclo ou manual, terminou `abortada` ou `interrompida` depois da última ok do ciclo (a falha não fica escondida por uma etapa pulada, por uma ok anterior do mesmo ciclo nem por uma rodada manual ok);
+- há rodada `em_andamento`, do ciclo ou manual, há mais que o teto (6 horas por padrão, maior que o teto total do ciclo);
+- o banco não abre.
+
+**Só o ciclo é sinal de vida.** Rodada manual (sondagem da Brave, importação, Cowork, `rodada` ou `repontuar` avulsos) continua gravada em `rodadas` como sempre, mas não leva a marca do ciclo e não reinicia o prazo: senão um comando avulso esconderia um agendador parado. Na troca de versão, as rodadas ok de ciclos antigos não têm a marca, então o verificador pode alertar "nenhum ciclo ok" até o primeiro ciclo depois da atualização.
+
+Tem limite de tempo próprio (120 s, somando leitura e envio), que corta as tentativas de envio. Com o `config/agenda.toml` quebrado, usa os valores de reserva e avisa disso no alerta. Sem `--apply`, só mostra o diagnóstico. Com `--apply` e sem nenhum canal configurado, sai com 1 mesmo saudável: um verificador que não consegue alertar tem de aparecer já.
+
+### O alerta
+
+- **Slack:** webhook de entrada (`MOTIM_SLACK_WEBHOOK`, só `https://hooks.slack.com/`), com menção pelo ID de membro (`MOTIM_SLACK_MENCAO`). Só conta como entregue com HTTP 200 e corpo `ok`.
+- **E-mail de reserva:** `smtplib`, com `starttls` por padrão. Só conta como entregue sem destinatário recusado.
+- **Nunca em silêncio:** falha no Slack tenta o e-mail; falha nos dois fica gravada em `data/alerta-estado.json` (as 50 mais novas) e o comando sai com 1.
+- **Sem repetição:** o mesmo alerta não sai de novo dentro de 12 horas (`janela_repeticao_horas`). Uma falha nova (outra rodada) sai na hora. O estado fica em `data/alerta-estado.json`, escrito de forma atômica; ilegível, recomeça (repetir é melhor que calar).
+- **Conteúdo:** só contagens, etapa, status, motivo e data. O texto livre da coluna `erro`, que pode trazer dado de pessoa, não vai na mensagem; a URL do webhook e a senha nunca aparecem em mensagem nem em log.
+
+### Criar o webhook no Slack
+
+1. Em `api.slack.com/apps`, com a conta da Motim: Create New App, From scratch. Nome sugerido: "Motim alertas"; workspace: o da Motim. Se o workspace exigir aprovação de app, um admin aprova.
+2. No app, Incoming Webhooks: ligue "Activate Incoming Webhooks" e clique em "Add New Webhook to Workspace". Escolha o canal do alerta (um canal de operação, que o Felipe acompanhe) e autorize.
+3. Copie a URL (`https://hooks.slack.com/services/...`) para `MOTIM_SLACK_WEBHOOK` no `.env`. Ela é segredo: quem tem a URL posta no canal. Se vazar, apague o webhook no app e crie outro.
+4. O ID do Felipe: no Slack, abra o perfil dele, menu de três pontos, "Copiar ID de membro" (formato `U0123ABCD`). Grave em `MOTIM_SLACK_MENCAO`.
+5. E-mail de reserva: preencha `MOTIM_SMTP_SERVIDOR`, `MOTIM_ALERTA_REMETENTE` e `MOTIM_ALERTA_DESTINATARIO` (e, se o servidor pedir, `MOTIM_SMTP_USUARIO` e `MOTIM_SMTP_SENHA`; no Google Workspace, uma senha de app).
+
+### Variáveis de ambiente do alerta
+
+| Variável | Para quê | Obrigatória |
+|---|---|---|
+| `MOTIM_SLACK_WEBHOOK` | URL do webhook de entrada (segredo) | para o Slack |
+| `MOTIM_SLACK_MENCAO` | ID de membro do Felipe | não; sem ela, o alerta sai sem menção e o comando avisa |
+| `MOTIM_SMTP_SERVIDOR` | servidor SMTP | para o e-mail |
+| `MOTIM_SMTP_PORTA` | porta; padrão 587 (`starttls`), 465 (`ssl`) ou 25 (`nenhuma`) | não |
+| `MOTIM_SMTP_SEGURANCA` | `starttls` (padrão), `ssl` ou `nenhuma` (só sem senha) | não |
+| `MOTIM_SMTP_USUARIO` e `MOTIM_SMTP_SENHA` | login no SMTP (a senha é segredo); vão juntos | se o servidor pedir |
+| `MOTIM_ALERTA_REMETENTE` e `MOTIM_ALERTA_DESTINATARIO` | endereços do e-mail | para o e-mail |
+
+Valor malformado desliga o canal com aviso, sem mostrar o valor.
+
+### Instalar as duas tarefas no Windows
+
+1. Com o ambiente virtual criado e o `.env` preenchido, na raiz do repositório:
+
+   ```
+   .venv\Scripts\python -m motim_crawler agenda instalar           # mostra o que escreveria
+   .venv\Scripts\python -m motim_crawler agenda instalar --apply   # escreve em data\agenda\
+   ```
+
+   O comando só escreve três arquivos, sem executar nenhum: `motim_lancador.pyw` (o lançador), `motim-ciclo.xml` (o ciclo, todo dia às 06:47) e `motim-saude.xml` (o verificador, às 07:43 e a cada 6 horas). Ele usa o `pythonw.exe` do ambiente virtual atual (ou `--pythonw`) e recusa o `python.exe`, que abre janela.
+2. Confira o canal do alerta antes de agendar: `.venv\Scripts\pythonw.exe data\agenda\motim_lancador.pyw teste` manda uma mensagem de teste, com o `.env` lido pelo lançador; o resultado fica em `data\logs\motim-teste-AAAA-MM.log`.
+3. Registre as duas tarefas, num Prompt de Comando aberto por você (o `agenda instalar --apply` imprime os caminhos certos):
+
+   ```
+   schtasks /Create /TN "Motim\Ciclo diario" /XML "C:\...\motim-saas\data\agenda\motim-ciclo.xml"
+   schtasks /Create /TN "Motim\Verificador" /XML "C:\...\motim-saas\data\agenda\motim-saude.xml"
+   ```
+
+   Alternativa sem linha de comando: no Agendador de Tarefas, Ação, Importar tarefa, um XML de cada vez.
+4. Para testar na hora: `schtasks /Run /TN "Motim\Verificador"` e `schtasks /Query /TN "Motim\Verificador" /V /FO LIST` (o "Último resultado" é o código de saída da tabela acima). A saída de cada execução vai para `data\logs\motim-<tarefa>-AAAA-MM.log`.
+
+Como ficam as tarefas e o lançador:
+
+- A tarefa chama o `pythonw.exe` do ambiente virtual, que não tem console, e o lançador abre o comando com `CREATE_NO_WINDOW`. Nada de `powershell`, `-WindowStyle Hidden` ou arquivo `.cmd`: nenhuma janela abre na frente de quem usa a máquina.
+- Roda com o usuário logado, sem senha guardada e sem privilégio elevado. Máquina desligada na hora: roda assim que der (`StartWhenAvailable`). Nunca duas instâncias da mesma tarefa (`IgnoreNew`).
+- O lançador lê o `.env` do repositório (o que já está no ambiente vence), não atualiza o código nem baixa nada: roda o que está no disco. Depois de atualizar o repositório, rode `agenda instalar --apply` de novo só se o caminho, os tetos ou os horários mudaram.
+- Três tetos em camadas: o código se corta pelo `config/agenda.toml`, o lançador mata o processo 15 minutos depois (1 minuto no verificador) e o Agendador encerra a tarefa 30 minutos depois (5 no verificador).
+- Para tirar: `schtasks /Delete /TN "Motim\Ciclo diario"` e `schtasks /Delete /TN "Motim\Verificador"`.
+
 ## Enriquecimento
 
 Etapa 2 do pipeline (passo 3 das fases da proposta): move pessoas de `candidato` para `em_analise`. Nada aqui descarta ninguém. Decisões que ela segue: só graduação (4), exterior como rótulo (5), IA só no ambíguo (6), GET simples fora do LinkedIn (11) e zero crédito no Apollo (14), todas de 13/11/2026.
@@ -287,11 +453,17 @@ Etapa 2 do pipeline (passo 3 das fases da proposta): move pessoas de `candidato`
 ```
 src/motim_crawler/
   __main__.py      python -m motim_crawler
-  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar, cowork
+  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar, cowork, sondar, ciclo, saude, agenda
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
-  migracoes/       0001_inicial.sql a 0007_enriquecimento.sql, com a 0006 no PR da Brave (migração aplicada não se edita)
+  migracoes/       0001_inicial.sql a 0007_enriquecimento.sql (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
+  ciclo.py         ciclo diário: etapas em ordem, guardas, processo filho com teto, uma linha por etapa
+  saude.py         verificador independente: prazo da última rodada ok, falha, rodada travada
+  alerta.py        Slack com prova de entrega, e-mail de reserva, janela sem repetição
+  agenda.py        lançador sem janela e XML das tarefas do Agendador de Tarefas do Windows
+  agenda_config.py leitura do config/agenda.toml
   etapas.py        descoberta (gate de entrada no banco) e repontuar
+  regua.py         as regras puras de um resultado de busca (avaliar_item), usadas pela descoberta e pela F0
   enriquecimento.py  etapa 2: de candidato para em_analise, com o critério e o teto de tentativas
   formacao.py      cláusulas, nível (só a graduação qualifica) e campos literais de formação
   pais.py          país declarado no trecho, em ISO
@@ -305,6 +477,10 @@ src/motim_crawler/
   adaptadores.py   protocolos de adaptador (termo e conjunto inteiro) e erros com tipo
   importadores/    Connections.csv (connections.py), CVM (cvm.py), leitura estrita (leitura.py), peças comuns (comum.py), config (config.py)
   relacoes.py      relações conhecidas: o 1º grau do Gaba por presença no export
+  brave/           cliente e adaptador (cliente.py), config (config.py), cota do mês (cota.py), F0 (sondagem.py)
+  registro.py      registro versionado de consultas: carga validada e sincronização com o banco
+  http.py          transporte urllib comum aos clientes (timeout, sem redirecionamento)
+  localidade.py    Brasil, exterior ou sem localidade, pelo campo de localidade do trecho
   trava.py         trava do sistema operacional (msvcrt no Windows, fcntl no Linux)
   arquivos.py      escrita atômica de relatório
   titulo.py        parser de "Nome - Cargo - Empresa | LinkedIn"
@@ -320,19 +496,22 @@ src/motim_crawler/
   relogio.py       relógio injetável
 config/hubspot.toml  critérios de exclusão, propriedades, pipeline e estágio do HubSpot (versionado, sem chave)
 config/importadores.toml  pisos, limites e o layout da CVM, a conferir (versionado, sem dado de pessoa)
+config/brave.toml    limites da API, cota do mês e padrões da sondagem (provisórios, sem chave)
+config/consultas.toml  registro de consultas (sem nomes)
+config/agenda.toml   tetos do ciclo, prazo do verificador, janela do alerta e horários das tarefas (versionado, sem segredo)
 tests/             suíte pytest
 ```
 
 ## Banco
 
-SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema vai para a versão 7 (`PRAGMA user_version`, conferido na largada de todo comando) quando a 0006 do PR da Brave entrar; até lá, só os testes rodam, com a lacuna preenchida:
+SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 7 (`PRAGMA user_version`, conferido na largada de todo comando):
 
 - `0001_inicial.sql`: o esquema inicial.
 - `0002_hubspot_crm.sql`: `abordado_em` e `hubspot_id` em `pessoa_lista` (só se preenchem juntos, e a data só anda para a frente) e a tabela `transicoes_lista`. O tipo `hubspot` já estava no CHECK de `identificadores` desde a 0001.
 - `0003_hubspot_integracao.sql`: `empresa_chave` e `hubspot_id` em `exclusoes`, a tabela `sincronizacoes_exclusoes` (uma linha por sincronização que deu certo) e a tabela `hubspot_abordagens` (intenção de abordagem, gravada antes de chamar a API).
 - `0004_importadores.sql`: a etapa `importacao` em `rodadas`; a prova `relacao`, o `localizador` e a `ref_origem` (que entra na chave de dedup) em `evidencias`; a tabela `relacoes_conhecidas`; o índice da chave canônica; e o que a CVM e o export provam na tabela `fontes`. Ela recria `rodadas` e `evidencias`, então começa com `-- motim: foreign_keys=off`: o aplicador desliga as chaves estrangeiras só durante ela, confere com `PRAGMA foreign_key_check` antes do COMMIT (desfaz tudo se houver órfã) e religa, como manda a documentação do SQLite. A sequência do AUTOINCREMENT é preservada.
 - `0005_cowork.sql`: a tabela `conferencias` (lista do dia do Cowork, uma pendente por pessoa), a fonte `cowork` e os motivos de descarte pela âncora `nao_usp`, `so_pos` e `outro_curso`. Para acrescentar motivo ao CHECK, recria `pessoas` e `pessoa_lista` pelo mesmo procedimento da 0004, com os gatilhos, os índices e a sequência preservados.
-- `0006`: do PR da Brave (etapa `sondagem`, registro de consultas, cota e sondagem), ainda fora da main.
+- `0006_brave_f0.sql` (depois da 0005): `rodadas` refeita de novo, com as etapas `importacao` e `sondagem` (mesmo roteiro, com as chaves estrangeiras desligadas e a sequência preservada; a referência de `conferencias` a `rodadas`, da 0005, continua valendo), `registro_id`, `lista`, `critica` e `caso_esperado` em `consultas`, e as tabelas `cota_uso` e `sondagem_consulta`. Não toca `pessoas`, `pessoa_lista` nem `conferencias`.
 - `0007_enriquecimento.sql`: a fonte `pagina_web` (força fraca, desligada) e as tabelas `enriquecimentos`, `campos_enriquecimento`, `formacoes` e `respostas_ia`. Só acrescenta: não recria tabela nenhuma nem depende do que a 0006 muda. Motivo novo não entra (o teto usa `falta_curso`).
 
 | Tabela | Uma linha por |
@@ -357,11 +536,13 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `campos_enriquecimento` | pessoa e campo (escola, curso, unidade, ano, nível, papel, época, país, setor, porte): estado, valor, termo literal, origem e motivo |
 | `formacoes` | cláusula que liga a USP ao Direito, com o nível; só a graduação qualifica, a pós leva `so_pos` |
 | `respostas_ia` | resposta crua da IA, gravada antes dos campos derivados, com o desfecho |
+| `cota_uso` | fonte e mês, com as chamadas gastas (somadas entre rodadas e etapas) |
+| `sondagem_consulta` | os números da F0 por rodada e consulta, sem nome |
 
 ## Próximos passos
 
-- Cliente da Brave Search API atrás de `AdaptadorFonte`, com teto por rodada e erros com tipo.
-- Registro de consultas versionado (definição sem nomes) e carga validada.
+- Conferir os limites da Brave (tabela acima), criar a chave e rodar a F0; com a ficha de sondagem datada e o caso conhecido, ligar a Brave na descoberta (o `rodada --etapa descoberta` ainda não monta o adaptador da Brave nem sincroniza o registro).
+- Parcial retomado da página onde parou (hoje a consulta pendente recomeça da página 0) e disjuntor gravado no banco.
 - Importadores: conferir o layout da CVM num arquivo real (colunas, encoding, separador, vocabulário de cargos, data de referência) e o formato do Connections.csv num export real do Gaba; ajustar os pisos ao volume real; ler o zip da CVM direto, conferindo a integridade; casamento aproximado de nome (o nome civil da CVM difere do nome curto do LinkedIn) e fusão; lápide também pela chave da CVM; a relação com o Gaba na nota (o componente `relacao` ainda está sem insumo); importador do Sales Navigator.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
 - Etapa do gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir), lendo os campos do enriquecimento.

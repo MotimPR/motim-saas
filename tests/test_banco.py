@@ -412,35 +412,148 @@ def test_conferencia_uma_pendente_por_pessoa(conn):
         conn.execute(sql.replace("'confirmar'", "'reconfirmar'"), (pid, "2026-11-14", 2, AGORA))
 
 
-# Migração 0007: enriquecimento (só acrescenta; a 0006 é do PR da Brave)
+# Migração da Brave e da F0 (refaz rodadas de novo, depois da 0004)
 
-@pytest.mark.aguarda_0006
-def test_migracao_0007_acrescenta_fonte_e_tabelas_sem_tocar_o_resto(tmp_path):
-    caminho = tmp_path / "v6.db"
-    antigo = _banco_na_versao(caminho, 6)
-    antigo.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Pessoa Sintética', ?, ?)", (AGORA, AGORA))
-    esquema_antes = {r[0]: r[1] for r in antigo.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")}
+def _numero_da_migracao(sufixo):
+    return next(m.numero for m in banco.listar_migracoes() if m.nome.endswith(sufixo))
+
+
+def test_migracao_brave_f0_preserva_rodadas_chaves_e_sequencia(tmp_path):
+    numero = _numero_da_migracao("_brave_f0.sql")
+    caminho = tmp_path / "antes_da_brave.db"
+    antigo = _banco_na_versao(caminho, numero - 1)
+    antigo.execute("INSERT INTO consultas (fonte, texto, criada_em) VALUES ('brave_search', 'consulta sintética', ?)",
+                   (AGORA,))
+    for etapa in ("descoberta", "importacao", "descoberta"):
+        antigo.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, "
+                       "terminada_em, chamadas) VALUES (?, 'ok', 'x', '{}', 'v', 1, ?, ?, 7)", (etapa, AGORA, AGORA))
+    # A rodada de id mais alto some (sem filhos): o id dela não pode voltar.
+    antigo.execute("DELETE FROM rodadas WHERE id = 3")
+    antigo.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status, chamadas) VALUES (1, 1, 'ok', 7)")
     antigo.close()
 
     antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
-    assert (antes, depois) == (6, banco.versao_esperada())
+    assert (antes, depois) == (numero - 1, banco.versao_esperada())
     conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
-    esquema = {r[0]: r[1] for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")}
-    # Nenhuma tabela anterior foi recriada nem alterada.
-    assert {nome: esquema[nome] for nome in esquema_antes} == esquema_antes
-    assert set(esquema) - set(esquema_antes) == {"enriquecimentos", "campos_enriquecimento", "formacoes", "respostas_ia"}
-    fonte = conn.execute("SELECT * FROM fontes WHERE codigo = 'pagina_web'").fetchone()
-    assert (fonte["forca"], fonte["enabled"], fonte["ia_permitida"]) == ("fraca", 0, 1)
-    assert conn.execute("SELECT count(*) FROM pessoas").fetchone()[0] == 1
+    assert [tuple(r) for r in conn.execute("SELECT id, etapa, chamadas FROM rodadas ORDER BY id")] == [
+        (1, "descoberta", 7), (2, "importacao", 7)]
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    # As chaves estrangeiras seguem apontando para a tabela refeita.
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (99, 1, 'ok')")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM rodadas WHERE id = 1")
+    # As etapas das duas migrações valem; a sequência não anda para trás.
+    sql = ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
+           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?)")
+    assert conn.execute(sql, ("sondagem", AGORA)).lastrowid == 4
+    assert conn.execute(sql, ("importacao", AGORA)).lastrowid == 5
+    fonte = conn.execute("SELECT enabled, motivo_desligada FROM fontes WHERE codigo = 'brave_search'").fetchone()
+    assert fonte[0] == 0 and "F0" in fonte[1]
     conn.close()
 
 
-@pytest.mark.aguarda_0006
-def test_codigo_de_producao_recusa_a_lacuna_da_0006():
-    # A lacuna só é preenchida nos testes; o banco.py continua recusando buraco.
-    from conftest import _LISTAR_ORIGINAL
-    pasta = Path(banco.__file__).parent / "migracoes"
-    if any(pasta.glob("0006_*.sql")):
-        pytest.skip("a 0006 já entrou: a lacuna acabou")
-    with pytest.raises(banco.ErroBanco, match="buraco"):
-        _LISTAR_ORIGINAL()
+# Migração 0006 sobre a 0005: a Brave refaz rodadas depois do Cowork, sem apagar
+# nada do que a 0005 criou.
+
+def _esquema(conn, excluir=()):
+    return {(r[0], r[1]): r[2] for r in conn.execute(
+        "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'") if r[1] not in excluir}
+
+
+def _so_ate(monkeypatch, numero):
+    """O mundo em que a migração ``numero`` era a última: as seguintes ficam de fora."""
+    todas = banco.listar_migracoes()
+    monkeypatch.setattr(banco, "listar_migracoes", lambda: todas[:numero])
+
+
+def test_migracao_0006_preserva_o_que_a_0005_criou(tmp_path, monkeypatch):
+    numero_cowork = _numero_da_migracao("_cowork.sql")
+    numero_brave = _numero_da_migracao("_brave_f0.sql")
+    assert numero_brave == numero_cowork + 1
+    # Só a 0006: o que vem depois dela (a 0007 refaz lapides) tem o próprio teste.
+    _so_ate(monkeypatch, numero_brave)
+    caminho = tmp_path / "v5.db"
+    antigo = _banco_na_versao(caminho, numero_cowork)
+    for nome in ("Pessoa Um", "Pessoa Dois", "Pessoa Três"):
+        antigo.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES (?, ?, ?)", (nome, AGORA, AGORA))
+    # Motivo novo da 0005, já gravado antes da 0006.
+    antigo.execute("UPDATE pessoas SET status = 'descartado', motivo = 'nao_usp', atualizado_em = ? WHERE id = 3",
+                   (AGORA,))
+    antigo.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, motivo, atualizado_em) "
+                   "VALUES (3, 1, 'descartado', 'so_pos', ?)", (AGORA,))
+    antigo.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'candidato', ?)",
+                   (AGORA,))
+    # Rodada de confirmação do Cowork, com uma conferência importada por ela e uma pendente.
+    antigo.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, "
+                   "terminada_em) VALUES ('confirmacao', 'ok', 'cowork', '{\"data\": \"2026-11-13\"}', 'v', 1, ?, ?)",
+                   (AGORA, AGORA))
+    antigo.execute("INSERT INTO conferencias (pessoa_id, lista_id, data, tipo, ordem, estado, resultado, tentativas, "
+                   "rodada_id, criada_em, conferida_em) VALUES (2, 1, '2026-11-13', 'confirmar', 1, 'inconclusiva', "
+                   "'inconclusivo', 1, 1, ?, ?)", (AGORA, AGORA))
+    antigo.execute("INSERT INTO conferencias (pessoa_id, lista_id, data, tipo, ordem, criada_em) "
+                   "VALUES (1, 1, '2026-11-14', 'confirmar', 1, ?)", (AGORA,))
+    # A 0006 refaz rodadas e acrescenta colunas a consultas; o resto não muda.
+    refeitas = ("rodadas", "rodadas_etapa", "consultas")
+    esquema_antes = _esquema(antigo, excluir=refeitas)
+    colunas_antes = {t: [r[1] for r in antigo.execute(f"PRAGMA table_info({t})")] for t in ("rodadas", "consultas")}
+    etapas_antes = antigo.execute("SELECT sql FROM sqlite_master WHERE name = 'rodadas'").fetchone()[0]
+    dados_antes = {t: [tuple(r) for r in antigo.execute(f"SELECT * FROM {t} ORDER BY rowid")]
+                   for t in ("pessoas", "pessoa_lista", "conferencias", "transicoes", "transicoes_lista", "fontes")}
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (numero_cowork, banco.versao_esperada())
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    # Tabelas, colunas, CHECK, índices e gatilhos da 0005 (e de antes) seguem
+    # iguais, texto a texto; a 0006 só acrescenta.
+    esquema_depois = _esquema(conn, excluir=refeitas)
+    for chave, sql in esquema_antes.items():
+        assert esquema_depois.get(chave) == sql, chave
+    for tabela, colunas in colunas_antes.items():
+        assert [r[1] for r in conn.execute(f"PRAGMA table_info({tabela})")][:len(colunas)] == colunas, tabela
+    assert {("table", "cota_uso"), ("table", "sondagem_consulta")} <= set(esquema_depois)
+    assert conn.execute("SELECT count(*) FROM sqlite_master WHERE name = 'consultas_registro_id'").fetchone()[0] == 1
+    # Os dados da 0005 passam inteiros (fontes muda só a linha da Brave).
+    for tabela, linhas in dados_antes.items():
+        depois_linhas = [tuple(r) for r in conn.execute(f"SELECT * FROM {tabela} ORDER BY rowid")]
+        if tabela == "fontes":
+            cowork = [r for r in linhas if r[0] == "cowork"]
+            assert cowork and cowork == [r for r in depois_linhas if r[0] == "cowork"]
+            assert len(depois_linhas) == len(linhas)
+        else:
+            assert depois_linhas == linhas, tabela
+    # Toda etapa que o CHECK aceitava antes continua aceita, mais a sondagem.
+    etapas = ("descoberta", "enriquecimento", "gate", "confirmacao", "repontuar", "importacao")
+    assert all(f"'{e}'" in etapas_antes for e in etapas)
+    sql = ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
+           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?)")
+    for etapa in etapas + ("sondagem",):
+        conn.execute("SAVEPOINT s")
+        conn.execute(sql, (etapa, AGORA))
+        conn.execute("ROLLBACK TO s")
+        conn.execute("RELEASE s")
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        conn.execute(sql, ("etapa_inventada", AGORA))
+    # A referência de conferencias a rodadas segue valendo na tabela refeita.
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM rodadas WHERE id = 1")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE conferencias SET rodada_id = 99 WHERE pessoa_id = 2")
+    # A sequência de rodadas não volta.
+    assert conn.execute(sql, ("sondagem", AGORA)).lastrowid == 2
+    # Os motivos da 0005 continuam aceitos; motivo fora do vocabulário, não.
+    conn.execute("UPDATE pessoas SET status = 'descartado', motivo = 'outro_curso', atualizado_em = ? WHERE id = 2",
+                 (AGORA,))
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        conn.execute("UPDATE pessoas SET motivo = 'motivo_inventado' WHERE id = 2")
+    assert conn.execute("SELECT para, motivo FROM transicoes WHERE pessoa_id = 2 ORDER BY id DESC").fetchone()[:] == (
+        "descartado", "outro_curso")
+    # Uma pendente por pessoa, como na 0005.
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        conn.execute("INSERT INTO conferencias (pessoa_id, lista_id, data, tipo, ordem, criada_em) "
+                     "VALUES (1, 1, '2026-11-15', 'confirmar', 1, ?)", (AGORA,))
+    conn.close()

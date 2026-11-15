@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import re
+import smtplib
 import socket
 import urllib.request
 from datetime import datetime, timezone
@@ -37,13 +38,20 @@ def sem_credencial_nem_rede(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "create_connection", _sem_rede)
     monkeypatch.setattr(socket.socket, "connect", _sem_rede)
 
-    # O urllib real (o transporte de produção do cliente do HubSpot) nunca
+    # O urllib real (o transporte de produção dos clientes do HubSpot e da Brave) nunca
     # roda em teste: os testes usam transporte falso.
     def _sem_urllib(*args, **kwargs):
         raise AssertionError("teste tentou usar o urllib real")
 
     monkeypatch.setattr(urllib.request, "urlopen", _sem_urllib)
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", _sem_urllib)
+
+    # O SMTP real (o e-mail de reserva do alerta) também nunca roda em teste.
+    def _sem_smtp(*args, **kwargs):
+        raise AssertionError("teste tentou usar o smtplib real")
+
+    monkeypatch.setattr(smtplib, "SMTP", _sem_smtp)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", _sem_smtp)
 
 
 # Lacuna da migração 0006, TEMPORÁRIA. A 0006 é do PR da Brave, ainda aberto,
