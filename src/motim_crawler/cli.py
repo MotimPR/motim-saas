@@ -9,12 +9,14 @@ Códigos de saída:
   3 banco ausente ou em versão errada
   4 trava ocupada (outra rodada)
   5 rodada parcial
+  6 saude verificar: problema achado e avisado (alerta entregue ou já enviado na janela)
   130 interrompida (Ctrl+C)
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sqlite3
 import sys
@@ -27,6 +29,13 @@ from typing import TextIO
 from motim_crawler import __version__
 from motim_crawler.abordagem import AbordagemRecusada, gravar_abordagem, marcar_abordado
 from motim_crawler.adaptadores import AdaptadorFonte
+from motim_crawler.agenda_config import (
+    ALERTA_RESERVA,
+    SAUDE_RESERVA,
+    ErroConfigAgenda,
+    carregar_config as carregar_config_agenda,
+)
+from motim_crawler.alerta import Alerta, Canais, FabricaSmtp, TransporteSlack, caminho_estado, entregar
 from motim_crawler.arquivos import escrever_atomico
 from motim_crawler.banco import (
     ErroBanco,
@@ -61,6 +70,7 @@ from motim_crawler import relacoes
 from motim_crawler.motivos import Status
 from motim_crawler.relogio import Relogio, iso, ler_iso, relogio_sistema
 from motim_crawler import rodada as motor
+from motim_crawler.saude import com_aviso_de_config, diagnosticar, diagnostico_sem_banco
 from motim_crawler.trava import TravaBanco, TravaOcupada
 
 SAIDA_OK = 0
@@ -69,6 +79,7 @@ SAIDA_ARGUMENTO = 2
 SAIDA_BANCO = 3
 SAIDA_TRAVA = 4
 SAIDA_PARCIAL = 5
+SAIDA_ALERTA = 6
 SAIDA_INTERROMPIDA = 130
 
 
@@ -78,6 +89,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--config-hubspot", help="config do HubSpot (padrão: MOTIM_HUBSPOT_CONFIG ou config/hubspot.toml)")
     p.add_argument("--config-importadores",
                    help="config dos importadores (padrão: MOTIM_IMPORTADORES_CONFIG ou config/importadores.toml)")
+    p.add_argument("--config-agenda",
+                   help="config do ciclo, do verificador e da agenda (padrão: MOTIM_AGENDA_CONFIG ou config/agenda.toml)")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="comando", required=True)
 
@@ -122,6 +135,13 @@ def _parser() -> argparse.ArgumentParser:
     cvm.add_argument("--pasta", required=True, help="pasta com o CSV extraído do zip da CVM (em data/)")
     cvm.add_argument("--ano", required=True, type=int, help="ano do formulário, AAAA")
     cvm.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
+
+    sau = sub.add_parser("saude", help="verificador independente da rodada diária e alerta")
+    sau_sub = sau.add_subparsers(dest="acao_saude", required=True)
+    ver = sau_sub.add_parser("verificar", help="confere a última rodada ok e alerta se passou do prazo ou falhou")
+    ver.add_argument("--apply", action="store_true", help="manda o alerta (sem isto, só mostra o diagnóstico)")
+    tes = sau_sub.add_parser("testar-alerta", help="manda uma mensagem de teste pelos canais do alerta")
+    tes.add_argument("--apply", action="store_true", help="manda de verdade (sem isto, só mostra os canais)")
     return p
 
 
@@ -142,6 +162,10 @@ def main(
     saida: TextIO | None = None,
     transporte_hubspot: Transporte | None = None,
     dormir: Callable[[float], None] = time.sleep,
+    monotonico: Callable[[], float] = time.monotonic,
+    ambiente: Mapping[str, str] | None = None,
+    transporte_slack: TransporteSlack | None = None,
+    fabrica_smtp: FabricaSmtp | None = None,
 ) -> int:
     saida = saida or sys.stdout
     args = _parser().parse_args(argv)
@@ -170,6 +194,9 @@ def main(
             return _sincronizar_exclusoes(banco, args.apply, relogio, dizer, config(), cliente)
         if args.comando == "importar":
             return _importar(banco, args, relogio, dizer)
+        if args.comando == "saude":
+            return _saude(banco, args, relogio, dizer, ambiente=os.environ if ambiente is None else ambiente,
+                          monotonico=monotonico, transporte_slack=transporte_slack, fabrica_smtp=fabrica_smtp)
         if args.comando == "repontuar":
             return _rodada(banco, "repontuar", args.apply, {}, relogio, adaptadores or {}, dizer)
         parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas}
@@ -192,6 +219,9 @@ def main(
         return SAIDA_FALHA
     except ErroConfigImportadores as exc:
         dizer(f"ERRO de configuração dos importadores: {exc}")
+        return SAIDA_FALHA
+    except ErroConfigAgenda as exc:
+        dizer(f"ERRO de configuração da agenda: {exc}")
         return SAIDA_FALHA
 
 
@@ -535,3 +565,86 @@ def _relatorio(conn, banco: Path, rodada_id: int, etapa: str, dizer) -> None:
     destino = _caminho_relatorio(banco, rodada_id, etapa)
     escrever_atomico(destino, motor.resumo_markdown(conn, rodada_id))
     dizer(f"resumo em {destino}")
+
+
+def _saude(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer, *, ambiente: Mapping[str, str],
+           monotonico: Callable[[], float], transporte_slack: TransporteSlack | None,
+           fabrica_smtp: FabricaSmtp | None) -> int:
+    """Verificador independente. Só lê o banco; com --apply, manda o alerta."""
+    inicio = monotonico()
+    erro_config: str | None = None
+    try:
+        agenda = carregar_config_agenda(args.config_agenda)
+        config_saude, config_alerta = agenda.saude, agenda.alerta
+    except ErroConfigAgenda as exc:
+        # O verificador ainda alerta com a reserva; a configuração quebrada vira um problema.
+        config_saude, config_alerta = SAUDE_RESERVA, ALERTA_RESERVA
+        erro_config = type(exc).__name__
+        dizer(f"AVISO: {exc}")
+
+    def restante() -> float:
+        return config_saude.teto_segundos - (monotonico() - inicio)
+
+    canais = Canais.do_ambiente(ambiente)
+    for aviso in canais.avisos:
+        dizer(f"AVISO: {aviso}")
+    descricao_canais = (f"Slack {'configurado' if canais.slack_configurado else 'não configurado'}, "
+                        f"e-mail {'configurado' if canais.email_configurado else 'não configurado'}")
+
+    def entregar_alerta(alerta: Alerta, ignorar_janela: bool = False) -> int:
+        entrega = entregar(alerta, canais, caminho=caminho_estado(banco), relogio=relogio,
+                           janela_horas=config_alerta.janela_repeticao_horas, timeout=config_alerta.timeout_segundos,
+                           restante=restante, transporte_slack=transporte_slack, fabrica_smtp=fabrica_smtp,
+                           ignorar_janela=ignorar_janela)
+        for aviso in entrega.avisos:
+            if aviso not in canais.avisos:
+                dizer(f"AVISO: {aviso}")
+        for falha in entrega.falhas:
+            dizer(f"falha de entrega: {falha}")
+        if entrega.situacao == "suprimido":
+            dizer(f"alerta já enviado nas últimas {config_alerta.janela_repeticao_horas} h; não repetido.")
+        elif entrega.situacao == "entregue":
+            dizer(f"alerta entregue por {entrega.canal}.")
+        else:
+            dizer(f"ERRO: o alerta não foi entregue em nenhum canal; a falha ficou gravada em "
+                  f"{caminho_estado(banco).name}.")
+        return SAIDA_OK if entrega.ok else SAIDA_FALHA
+
+    if args.acao_saude == "testar-alerta":
+        alerta = Alerta(("teste",), "alerta de teste",
+                        ("Mensagem de teste do canal de alerta, pedida à mão.", f"Enviada em {iso(relogio())}."))
+        if not args.apply:
+            dizer(f"[simulação] canais: {descricao_canais}. Use --apply para mandar a mensagem de teste.")
+            return SAIDA_OK
+        return entregar_alerta(alerta, ignorar_janela=True)
+
+    try:
+        conn = abrir(banco, somente_leitura=True)
+        try:
+            diagnostico = diagnosticar(conn, relogio, config_saude)
+        finally:
+            conn.close()
+    except (ErroBanco, sqlite3.Error) as exc:
+        dizer(f"ERRO de banco: {exc}")
+        diagnostico = diagnostico_sem_banco(relogio, type(exc).__name__)
+    if erro_config:
+        diagnostico = com_aviso_de_config(diagnostico, erro_config)
+    for linha in diagnostico.linhas:
+        dizer(linha)
+    for problema in diagnostico.problemas:
+        dizer(f"PROBLEMA: {problema.descricao}")
+    if diagnostico.saudavel:
+        dizer(f"saudável: há rodada ok dentro do prazo de {config_saude.prazo_horas} h, sem falha depois dela.")
+
+    if not args.apply:
+        situacao = "nada a alertar" if diagnostico.saudavel else "alertaria"
+        dizer(f"[simulação] {situacao}; canais: {descricao_canais}. Use --apply para mandar o alerta.")
+        return SAIDA_OK if diagnostico.saudavel else SAIDA_ALERTA
+    if not canais.algum_configurado and diagnostico.saudavel:
+        # Sem canal, o verificador nunca vai conseguir alertar: isso aparece já, não no dia do problema.
+        dizer("ERRO: nenhum canal de alerta configurado (MOTIM_SLACK_WEBHOOK ou o SMTP do e-mail de reserva).")
+        return SAIDA_FALHA
+    if diagnostico.saudavel:
+        return SAIDA_OK
+    codigo = entregar_alerta(diagnostico.alerta())
+    return SAIDA_ALERTA if codigo == SAIDA_OK else codigo

@@ -68,3 +68,10 @@ def test_fixture_barra_smtp_e_urllib_reais():
         smtplib.SMTP_SSL("localhost", 465)
     with pytest.raises(AssertionError, match="urllib real"):
         urllib.request.urlopen("https://hooks.slack.com/services/x")
+
+
+def test_reserva_do_verificador_igual_ao_arquivo():
+    from motim_crawler.agenda_config import ALERTA_RESERVA, SAUDE_RESERVA
+
+    config = carregar_config()
+    assert config.saude == SAUDE_RESERVA and config.alerta == ALERTA_RESERVA

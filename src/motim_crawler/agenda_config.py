@@ -70,6 +70,12 @@ class ConfigAgenda:
     agendador: ConfigAgendador
 
 
+# Valores de reserva do verificador, iguais aos do arquivo versionado. Valem só
+# quando o arquivo não carrega: o verificador ainda alerta, e avisa do arquivo.
+SAUDE_RESERVA = ConfigSaude(prazo_horas=36, teto_em_andamento_horas=6, teto_segundos=120)
+ALERTA_RESERVA = ConfigAlerta(janela_repeticao_horas=12, timeout_segundos=20)
+
+
 def caminho_config(argumento: str | None = None) -> Path:
     if argumento:
         return Path(argumento)
