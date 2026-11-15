@@ -51,8 +51,7 @@ TERMOS_NIVEL: tuple[tuple[Nivel, tuple[str, ...]], ...] = (
                  "especializacao", "especialista em", "mba", "extensao", "lato sensu", "stricto sensu",
                  "certificate", "certificado em")),
     (Nivel.GRADUACAO, ("graduacao", "graduado em", "graduada em", "graduado pela", "graduada pela", "graduou-se",
-                       "bacharel", "bacharela", "bacharelado", "bacharelou-se", "formado em", "formada em",
-                       "formado pela", "formada pela", "formou-se", "bachelor", "llb", "ll.b", "undergraduate")),
+                       "bacharel", "bacharela", "bacharelado", "bacharelou-se", "formado", "formada", "formou-se", "bachelor", "llb", "ll.b", "undergraduate")),
 )
 
 # Escola: só a USP interessa à lista Direito USP. O par ligado de PARES_FORTES
