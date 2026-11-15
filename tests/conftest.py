@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import re
+import smtplib
 import socket
 import urllib.request
 from datetime import datetime, timezone
@@ -44,6 +45,13 @@ def sem_credencial_nem_rede(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(urllib.request, "urlopen", _sem_urllib)
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", _sem_urllib)
+
+    # O SMTP real (o e-mail de reserva do alerta) também nunca roda em teste.
+    def _sem_smtp(*args, **kwargs):
+        raise AssertionError("teste tentou usar o smtplib real")
+
+    monkeypatch.setattr(smtplib, "SMTP", _sem_smtp)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", _sem_smtp)
 
 
 @pytest.fixture
