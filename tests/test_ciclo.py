@@ -122,14 +122,31 @@ def test_etapa_sem_implementacao_aparece_pulada_nunca_ok(caminho_banco, conn, re
     inserir_pessoa(conn)
     registrar_sincronizacao(conn, AGORA)
     resultado = novo_ciclo(caminho_banco, relogio, saida).executar()
-    assert dict(situacoes(resultado))["enriquecimento"] == Situacao.PULADA_SEM_IMPLEMENTACAO
     assert dict(situacoes(resultado))["gate"] == Situacao.PULADA_SEM_IMPLEMENTACAO
     gravadas = {r["etapa"]: r for r in linhas(conn)}
-    for nome in ("enriquecimento", "gate"):
-        assert gravadas[nome]["status"] == "parcial"
-        assert gravadas[nome]["erro"] == "pulada, sem implementação"
+    assert gravadas["gate"]["status"] == "parcial"
+    assert gravadas["gate"]["erro"] == "pulada, sem implementação"
     assert "pulada, sem implementação" in saida.getvalue()
     assert resultado.codigo_saida() == 0
+
+
+def test_enriquecimento_roda_no_ciclo_e_a_rodada_leva_a_marca(caminho_banco, conn, relogio, saida):
+    pid = inserir_pessoa(conn)
+    conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, 1, 'candidato', ?)",
+                 (pid, AGORA))
+    conn.execute("INSERT INTO evidencias (pessoa_id, fonte, url, trecho, prova, forca, coletada_em, versao_regras, "
+                 "ref_origem) VALUES (?, 'brave_search', 'https://br.linkedin.com/in/x', "
+                 "'Bacharel em Direito pela USP', 'escola_curso', 'fraca', ?, 1, 't0')", (pid, AGORA))
+    resultado = novo_ciclo(caminho_banco, relogio, saida).executar()
+    assert dict(situacoes(resultado))["enriquecimento"] == Situacao.OK
+    rodadas = [r for r in linhas(conn) if r["etapa"] == "enriquecimento"]
+    assert len(rodadas) == 1 and rodadas[0]["status"] == "ok" and rodadas[0]["escopo"] != "ciclo"
+    parametros = json.loads(rodadas[0]["parametros"])
+    # A marca do ciclo é a mesma das linhas que o próprio ciclo gravou.
+    marcas = {json.loads(r["parametros"])["ciclo"] for r in linhas(conn)}
+    assert parametros["ciclo"] and marcas == {parametros["ciclo"]}
+    assert parametros["resultado"]["pessoas_avaliadas"] == 1
+    assert conn.execute("SELECT status FROM pessoas WHERE id = ?", (pid,)).fetchone()[0] == "em_analise"
 
 
 def test_etapa_que_falha_para_o_ciclo(caminho_banco, conn, relogio, saida):
