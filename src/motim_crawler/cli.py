@@ -60,6 +60,8 @@ from motim_crawler.importadores.cvm import AdaptadorCvm, ImportarCvm
 from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
 from motim_crawler import relacoes
 from motim_crawler.motivos import Status
+from motim_crawler.paginas.cliente import FONTE_PAGINA, ClientePaginas
+from motim_crawler.paginas.transporte import Transporte as TransportePaginas, transporte_urllib as transporte_paginas_urllib
 from motim_crawler.relogio import Relogio, iso, ler_iso, relogio_sistema
 from motim_crawler import rodada as motor
 from motim_crawler.trava import TravaBanco, TravaOcupada
@@ -153,6 +155,7 @@ def main(
     saida: TextIO | None = None,
     transporte_hubspot: Transporte | None = None,
     dormir: Callable[[float], None] = time.sleep,
+    transporte_paginas: TransportePaginas | None = None,
 ) -> int:
     saida = saida or sys.stdout
     args = _parser().parse_args(argv)
@@ -188,7 +191,12 @@ def main(
         if args.comando == "repontuar":
             return _rodada(banco, "repontuar", args.apply, {}, relogio, adaptadores or {}, dizer)
         parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas}
-        return _rodada(banco, args.etapa, args.apply, parametros, relogio, adaptadores or {}, dizer)
+        servicos = dict(adaptadores or {})
+        if args.etapa == "enriquecimento" and FONTE_PAGINA not in servicos:
+            # Criar o cliente não faz pedido nenhum: a etapa só o usa com a
+            # fonte ligada ou nomeada (--fonte pagina_web), e a simulação nunca.
+            servicos[FONTE_PAGINA] = ClientePaginas(transporte_paginas or transporte_paginas_urllib, dormir=dormir)
+        return _rodada(banco, args.etapa, args.apply, parametros, relogio, servicos, dizer)
     except ErroBanco as exc:
         dizer(f"ERRO de banco: {exc}")
         return SAIDA_BANCO

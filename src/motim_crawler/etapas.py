@@ -1,6 +1,6 @@
-"""Etapas registradas neste PR: descoberta e repontuar.
+"""Etapas registradas: descoberta, enriquecimento (em enriquecimento.py) e repontuar.
 
-Enriquecimento, gate e confirmação entram nos próximos PRs. O gate de fila já
+Gate e confirmação entram nos próximos PRs. O gate de fila já
 existe como regra pura (fila.py), mas a etapa que grava o status depende de
 pré-condições de dado (export do Gaba, exclusões do HubSpot) que ainda não
 têm importador.
@@ -306,4 +306,7 @@ class Repontuar:
         return StatusRodada.OK
 
 
-ETAPAS = {"descoberta": Descoberta(), "repontuar": Repontuar()}
+# O enriquecimento mora no próprio módulo (enriquecimento.py).
+from motim_crawler.enriquecimento import Enriquecimento  # noqa: E402
+
+ETAPAS = {"descoberta": Descoberta(), "enriquecimento": Enriquecimento(), "repontuar": Repontuar()}

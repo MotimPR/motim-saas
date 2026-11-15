@@ -146,7 +146,7 @@ def clausulas(texto: str) -> list[str]:
         inicios = [m.start() for m in _NIVEIS.finditer(dobrar(frase))]
         cortes = [0, *inicios[1:], len(frase)]
         for a, b in zip(cortes, cortes[1:]):
-            pedaco = frase[a:b].strip(" ,;:-–")
+            pedaco = frase[a:b].strip(" ,;:-\u2013")
             if pedaco:
                 saida.append(pedaco)
     return saida
