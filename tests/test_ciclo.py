@@ -119,13 +119,18 @@ def test_rodada_do_ciclo_conta_para_o_verificador_e_a_manual_nao(caminho_banco, 
 
 
 def test_etapa_sem_implementacao_aparece_pulada_nunca_ok(caminho_banco, conn, relogio, saida):
+    from motim_crawler.relogio import agora_iso, relogio_sistema
+
     inserir_pessoa(conn)
-    registrar_sincronizacao(conn, AGORA)
+    # O filho do gate roda com o relógio do sistema: as exclusões têm de estar frescas agora.
+    registrar_sincronizacao(conn, agora_iso(relogio_sistema))
     resultado = novo_ciclo(caminho_banco, relogio, saida).executar()
-    assert dict(situacoes(resultado))["gate"] == Situacao.PULADA_SEM_IMPLEMENTACAO
+    # O gate roda (passo 4); a confirmação é o fluxo supervisionado do Cowork.
+    assert dict(situacoes(resultado))["gate"] == Situacao.OK
+    assert dict(situacoes(resultado))["confirmacao"] == Situacao.PULADA_SEM_IMPLEMENTACAO
     gravadas = {r["etapa"]: r for r in linhas(conn)}
-    assert gravadas["gate"]["status"] == "parcial"
-    assert gravadas["gate"]["erro"] == "pulada, sem implementação"
+    assert gravadas["confirmacao"]["status"] == "parcial"
+    assert gravadas["confirmacao"]["erro"] == "pulada, sem implementação"
     assert "pulada, sem implementação" in saida.getvalue()
     assert resultado.codigo_saida() == 0
 
@@ -266,21 +271,29 @@ def test_ctrl_c_grava_a_etapa_como_interrompida(caminho_banco, conn, relogio, sa
 def test_gate_sincroniza_as_exclusoes_antes_da_guarda(caminho_banco, conn, relogio, saida):
     vistos = []
 
+    def gate_gravou():
+        conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, "
+                     "terminada_em) VALUES ('gate', 'ok', 'lista=direito_usp', '{}', 'v', 1, ?, ?)", (AGORA, AGORA))
+
     def lancar(argv, ambiente):
         vistos.append((argv, ambiente))
-        return ProcessoFalso(0, lambda: registrar_sincronizacao(conn, AGORA))
+        if "sincronizar-exclusoes" in argv:
+            return ProcessoFalso(0, lambda: registrar_sincronizacao(conn, AGORA))
+        return ProcessoFalso(0, gate_gravou)
 
     etapas = ETAPAS_CICLO[3:]
     ambiente = {"MOTIM_HUBSPOT_TOKEN": "token-sintetico"}
     resultado = novo_ciclo(caminho_banco, relogio, saida, etapas=etapas, lancar=lancar,
                            ambiente=ambiente).executar()
-    assert situacoes(resultado) == [("gate", Situacao.PULADA_SEM_IMPLEMENTACAO),
-                                    ("confirmacao", Situacao.PULADA_GUARDA)]
+    assert situacoes(resultado) == [("gate", Situacao.OK), ("confirmacao", Situacao.PULADA_SEM_IMPLEMENTACAO)]
     argv, ambiente_filho = vistos[0]
     assert argv[-3:] == ["hubspot", "sincronizar-exclusoes", "--apply"]
     assert argv[argv.index("--db") + 1] == str(caminho_banco)
     assert ambiente_filho["PYTHONUTF8"] == "1" and ambiente_filho["PYTHONPATH"]
-    assert "sincronização das exclusões do HubSpot terminou ok" in linhas(conn)[0]["erro"]
+    # Depois do preparo e da guarda, o próprio gate roda, com a marca do ciclo.
+    argv_gate, ambiente_gate = vistos[1]
+    assert argv_gate[-4:] == ["rodada", "--etapa", "gate", "--apply"]
+    assert ambiente_gate["MOTIM_CICLO"]
 
 
 def test_falha_na_sincronizacao_e_falha_do_gate(caminho_banco, conn, relogio, saida):

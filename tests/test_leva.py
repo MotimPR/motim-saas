@@ -6,11 +6,15 @@ from conftest import AGORA, MOMENTO, registrar_sincronizacao
 from motim_crawler.fila import (
     LISTA_DIREITO_USP,
     TETO_POR_EMPRESA_NA_LEVA,
+    TETO_POR_EMPRESA_NO_DIA,
     AbordadoRecente,
     CandidatoLeva,
+    CapacidadeDiaria,
     ForaDaLeva,
+    chave_de_ordem,
     montar_leva,
     montar_leva_do_banco,
+    montar_lista_do_dia,
 )
 from motim_crawler.motivos import Motivo
 from motim_crawler.papel import Papel
@@ -138,3 +142,46 @@ def test_leva_do_banco_sem_sincronizacao_e_bloqueada(conn, relogio):
     _no_banco(conn, empresa="Empresa Alfa", sincronizar=False)
     leva = montar_leva_do_banco(conn, LISTA_DIREITO_USP, relogio=relogio)
     assert (leva.entram, leva.bloqueio) == ((), Motivo.EXCLUSOES_AUSENTES)
+
+
+# Ordem única da fila: Brasil antes do exterior, depois a nota (decisão 5 da segunda rodada)
+
+def test_brasil_antes_do_exterior_e_sem_pais_no_meio():
+    candidatos = [
+        CandidatoLeva(1, "Empresa Um", D, 90, "US"),
+        CandidatoLeva(2, "Empresa Dois", D, 10, "BR"),
+        CandidatoLeva(3, "Empresa Três", D, 50, None),
+        CandidatoLeva(4, "Empresa Quatro", D, 80, "BR"),
+    ]
+    assert _leva(candidatos).entram == (4, 2, 3, 1)
+    assert [c.pessoa_id for c in sorted(candidatos, key=chave_de_ordem)] == [4, 2, 3, 1]
+
+
+def test_lista_do_dia_reconfirmacoes_primeiro_e_teto_de_duas_por_empresa():
+    recon = [CandidatoLeva(1, "Alfa S.A.", D, 90), CandidatoLeva(2, "Beta", D, 80)]
+    novos = [CandidatoLeva(10, "ALFA LTDA", D, 99), CandidatoLeva(11, "Alfa", P, 98), CandidatoLeva(12, "Gama", D, 1),
+             CandidatoLeva(13, "Confidencial", D, 1), CandidatoLeva(14, "Confidencial", D, 1),
+             CandidatoLeva(15, "Confidencial", D, 1)]
+    s = montar_lista_do_dia(recon, novos)
+    # A reconfirmação de Alfa já ocupa uma das duas vagas da empresa no dia.
+    assert s.reconfirmar == (1, 2)
+    assert s.confirmar == (10, 12, 13, 14, 15)
+    assert TETO_POR_EMPRESA_NO_DIA == 2
+
+
+def test_lista_do_dia_respeita_a_capacidade():
+    novos = [CandidatoLeva(i, f"Empresa {i}", D, 50) for i in range(1, 30)]
+    s = montar_lista_do_dia([], novos, CapacidadeDiaria(total=10, reconfirmacoes=3))
+    assert len(s.ids) == 10
+
+
+def test_leva_do_banco_brasil_primeiro_pelo_pais_do_enriquecimento(conn, relogio):
+    exterior = _no_banco(conn, empresa="Empresa Um", nota=90)
+    brasil = _no_banco(conn, empresa="Empresa Dois", nota=10)
+    rodada = conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, "
+                          "terminada_em) VALUES ('enriquecimento', 'ok', 'x', '{}', 'v', 1, ?, ?)",
+                          (AGORA, AGORA)).lastrowid
+    for pid, pais in ((exterior, "PT"), (brasil, "BR")):
+        conn.execute("INSERT INTO campos_enriquecimento (pessoa_id, campo, estado, valor, origem, rodada_id, "
+                     "avaliado_em) VALUES (?, 'pais', 'coberto', ?, 'regra', ?, ?)", (pid, pais, rodada, AGORA))
+    assert montar_leva_do_banco(conn, LISTA_DIREITO_USP, relogio=relogio).entram == (brasil, exterior)

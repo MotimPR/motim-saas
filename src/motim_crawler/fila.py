@@ -22,10 +22,20 @@ diante o relacionamento mora no HubSpot. ``status_a_gravar`` é a regra que
 toda etapa do crawler usa para decidir o que gravar a partir da elegibilidade;
 de confirmado, só a reconfirmação de cargo tira (para pausado ou a_confirmar).
 
-A leva é montada depois da elegibilidade e da ordem pela nota
-(``montar_leva``): por empresa, no máximo um decisor e uma ponte, contando
-quem já foi abordado na mesma empresa dentro da janela de reabordagem. Quem
-sobra fica para a leva seguinte, sem mudar de status.
+Só a âncora descarta (migração 0008): veto, cargo fora do recorte e estado
+do CRM estacionam a pessoa na lista, que é reversível. A terceira camada, a
+abordagem naquela lista (``situacao_na_fila``), é separada do status da lista
+e é o que o gate grava em ``elegibilidade_lista``.
+
+Uma ordem só (``chave_de_ordem``) vale para a leva e para a lista diária do
+Cowork: Brasil antes do exterior (quem não tem país conhecido fica entre os
+dois), depois a nota (maior primeiro; sem nota no fim) e o id. A leva é
+montada depois da elegibilidade (``montar_leva``): por empresa, no máximo um
+decisor e uma ponte, contando quem já foi abordado na mesma empresa dentro da
+janela de reabordagem. Quem sobra fica para a leva seguinte, sem mudar de
+status. A lista diária de conferência (``montar_lista_do_dia``) leva no
+máximo ``CAPACIDADE_DIARIA.total`` perfis, as reconfirmações primeiro, e no
+máximo ``TETO_POR_EMPRESA_NO_DIA`` pessoas da mesma empresa.
 """
 
 from __future__ import annotations
@@ -33,15 +43,24 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
 
 from motim_crawler.evidencia import Forca
-from motim_crawler.motivos import CATEGORIA, CATEGORIAS_FORA_DO_BANCO, STATUS_POR_CATEGORIA, Motivo, Status
-from motim_crawler.normalizacao import normalizar_empresa
+from motim_crawler.motivos import (
+    CATEGORIA,
+    CATEGORIAS_FORA_DO_BANCO,
+    SITUACAO_POR_CATEGORIA,
+    STATUS_POR_CATEGORIA,
+    Categoria,
+    Motivo,
+    SituacaoFila,
+    Status,
+)
+from motim_crawler.normalizacao import empresa_para_chave, normalizar_empresa
 from motim_crawler.papel import Papel
 from motim_crawler.relogio import Relogio, ler_iso
 
@@ -57,6 +76,16 @@ JANELA_REABORDAGEM_DIAS = 180
 # mesma empresa por leva, sendo um decisor e uma ponte. Papel fora daqui tem
 # teto zero.
 TETO_POR_EMPRESA_NA_LEVA: Mapping[Papel, int] = MappingProxyType({Papel.DECISOR: 1, Papel.PONTE: 1})
+
+# O mesmo teto na lista diária de conferência: no máximo 2 pessoas da mesma
+# empresa por dia, somando reconfirmações e confirmações. Antes de confirmar,
+# o papel ainda pode mudar, então ali o teto conta pessoas, não papéis.
+TETO_POR_EMPRESA_NO_DIA = sum(TETO_POR_EMPRESA_NA_LEVA.values())
+
+# Brasil primeiro (decisão 5 da segunda rodada, 13/11/2026): quem mora no
+# exterior forma um microcluster próprio, com o país como rótulo. Sem país
+# conhecido, a pessoa fica entre os dois.
+PAIS_BRASIL = "BR"
 
 # Validade das exclusões sincronizadas do HubSpot, decisão 13/11/2026. Depois
 # disso a fila fica bloqueada até a próxima sincronização. Como nas outras
@@ -107,6 +136,9 @@ class PessoaParaFila:
     # Data da última sincronização das exclusões do CRM que deu certo. None é
     # nunca sincronizado, que bloqueia a fila (falha fechado).
     exclusoes_sincronizadas_em: datetime | None = None
+    # Empresa atual, campo mínimo (decisão 15 de 13/11/2026). Sem ela, a
+    # pessoa espera em a_confirmar com falta_empresa.
+    empresa: str | None = None
 
 
 @dataclass(frozen=True)
@@ -114,8 +146,11 @@ class Elegibilidade:
     elegivel: bool
     motivo: Motivo | None
     disparados: tuple[Motivo, ...] = field(default_factory=tuple)
-    # Status que o gate gravaria; quem chama decide se grava.
+    # Status que o gate gravaria na lista, e com que motivo; quem chama decide
+    # se grava. O motivo do status pode não ser o decisivo da fila: a âncora
+    # contrariada descarta mesmo quando um veto veio antes na ordem fixa.
     status_sugerido: Status = Status.QUALIFICADO
+    motivo_status: Motivo | None = None
 
 
 def _vetos_de_cargo(pessoa: PessoaParaFila, lista: Lista) -> list[Motivo]:
@@ -170,14 +205,23 @@ def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relo
         disparados.append(Motivo.POSICAO_NOVA_FORA_DO_PERFIL)
     disparados.extend(vetos_cargo)
 
+    # Campos mínimos (decisão 15): curso e unidade, cargo e empresa atuais.
     if pessoa.forca_escola is None:
         disparados.append(Motivo.FALTA_CURSO)
     elif pessoa.forca_escola == Forca.FRACA and pessoa.unidade is None:
         disparados.append(Motivo.FALTA_UNIDADE)
+    # "Autônomo", "Confidencial" e o nome da plataforma contam como sem empresa.
+    if empresa_para_chave(pessoa.empresa) is None:
+        disparados.append(Motivo.FALTA_EMPRESA)
     if pessoa.papel in (None, Papel.A_CLASSIFICAR, Papel.INDEFINIDO):
         disparados.append(Motivo.PAPEL_A_CLASSIFICAR)
     agora = relogio()
-    if pessoa.cargo_conferido_em is None or agora - pessoa.cargo_conferido_em > timedelta(days=DIAS_VALIDADE_CARGO):
+    # Cargo conferido há mais de DIAS_VALIDADE_CARGO dias: vale para quem já foi
+    # confirmado. Antes disso, quem confere o cargo é a própria confirmação.
+    ja_passou_pela_confirmacao = pessoa.ja_confirmada or pessoa.status_lista == Status.CONFIRMADO
+    if ja_passou_pela_confirmacao and (
+            pessoa.cargo_conferido_em is None
+            or agora - pessoa.cargo_conferido_em > timedelta(days=DIAS_VALIDADE_CARGO)):
         disparados.append(Motivo.CARGO_DESATUALIZADO)
 
     # Por último: só decide quando nada mais disparou, e não muda o status.
@@ -192,9 +236,13 @@ def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relo
 
     if disparados:
         decisivo = disparados[0]
-        # Categoria sem status próprio (reabordagem) deixa o status como está.
-        status = STATUS_POR_CATEGORIA.get(CATEGORIA[decisivo], pessoa.status_lista)
-        return Elegibilidade(False, decisivo, tuple(disparados), status)
+        # A âncora contrariada é a única que descarta, e descarta mesmo atrás
+        # de um veto: o veto é da abordagem, a âncora é da lista.
+        do_status = next((m for m in disparados if CATEGORIA[m] == Categoria.ANCORA), decisivo)
+        if CATEGORIA[do_status] in CATEGORIAS_FORA_DO_BANCO:
+            # Categoria sem status próprio (reabordagem, sincronia) deixa o status como está.
+            return Elegibilidade(False, decisivo, tuple(disparados), pessoa.status_lista, None)
+        return Elegibilidade(False, decisivo, tuple(disparados), STATUS_POR_CATEGORIA[CATEGORIA[do_status]], do_status)
     # Passou em tudo: só entra na fila quem já foi confirmado nesta lista.
     return Elegibilidade(pessoa.status_lista == Status.CONFIRMADO, None, (), Status.QUALIFICADO)
 
@@ -213,10 +261,61 @@ def status_a_gravar(atual: Status, elegibilidade: Elegibilidade) -> tuple[Status
         if Motivo.CARGO_DESATUALIZADO in elegibilidade.disparados:
             return Status.A_CONFIRMAR, Motivo.CARGO_DESATUALIZADO
         return None
-    if elegibilidade.motivo is not None and CATEGORIA[elegibilidade.motivo] in CATEGORIAS_FORA_DO_BANCO:
+    if elegibilidade.motivo is not None and elegibilidade.motivo_status is None:
+        # Só reabordagem ou sincronia do CRM: recusam a fila, não mudam o status.
         return None
-    novo = (elegibilidade.status_sugerido, elegibilidade.motivo)
+    novo = (elegibilidade.status_sugerido, elegibilidade.motivo_status)
     return None if novo == (atual, None) else novo
+
+
+def mudar_status_na_lista(conn: sqlite3.Connection, pessoa_id: int, lista_id: int, novo: Status, motivo: Motivo | None,
+                  motivo_valor: str | None, agora: str) -> None:
+    """Grava o status na lista (o gatilho registra a transição) e no status geral, se andavam juntos.
+
+    Quem grava status de lista (o gate e a conferência do Cowork) passa por
+    aqui. Chamar dentro de uma transação aberta.
+    """
+    antes = conn.execute("SELECT status, motivo FROM pessoa_lista WHERE pessoa_id = ? AND lista_id = ?",
+                         (pessoa_id, lista_id)).fetchone()
+    pessoa = conn.execute("SELECT status, motivo FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
+    valor_motivo = motivo.value if motivo else None
+    conn.execute("UPDATE pessoa_lista SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ? "
+                 "WHERE pessoa_id = ? AND lista_id = ?",
+                 (novo.value, valor_motivo, motivo_valor, agora, pessoa_id, lista_id))
+    if novo == Status.CONFIRMADO:
+        conn.execute("UPDATE pessoas SET confirmado_em = coalesce(confirmado_em, ?) WHERE id = ?", (agora, pessoa_id))
+    if (pessoa["status"], pessoa["motivo"]) == (antes["status"], antes["motivo"]):
+        conn.execute("UPDATE pessoas SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ? WHERE id = ?",
+                     (novo.value, valor_motivo, motivo_valor, agora, pessoa_id))
+
+
+def situacao_na_fila(status_lista: Status, motivo_lista: Motivo | None,
+                     elegibilidade: Elegibilidade) -> tuple[SituacaoFila, Motivo | None, tuple[Motivo, ...]]:
+    """A terceira camada: a situação da abordagem naquela lista, com o motivo e todos os disparados.
+
+    Sai sempre da mesma elegibilidade. O status da lista entra só onde a
+    função de elegibilidade não enxerga o motivo: o descarte pela âncora
+    gravado pela conferência ou pelo enriquecimento (vetada), a pausa
+    (pausada) e o a_confirmar que espera evidência nova (pendente).
+    """
+    disparados = elegibilidade.disparados
+    if elegibilidade.elegivel:
+        return SituacaoFila.ELEGIVEL, None, ()
+    if status_lista == Status.DESCARTADO and motivo_lista is not None:
+        return SituacaoFila.VETADA, motivo_lista, _com_primeiro(motivo_lista, disparados)
+    if status_lista == Status.PAUSADO and motivo_lista is not None:
+        return SituacaoFila.PAUSADA, motivo_lista, _com_primeiro(motivo_lista, disparados)
+    motivo = elegibilidade.motivo
+    if motivo is None or CATEGORIA[motivo] == Categoria.SINCRONIA_CRM:
+        if status_lista in (Status.A_CONFIRMAR, Status.ESTACIONADO) and motivo_lista is not None:
+            situacao = SITUACAO_POR_CATEGORIA[CATEGORIA[motivo_lista]]
+            return situacao, motivo_lista, _com_primeiro(motivo_lista, disparados)
+        return SituacaoFila.AGUARDA_CONFIRMACAO, None, ()
+    return SITUACAO_POR_CATEGORIA[CATEGORIA[motivo]], motivo, disparados
+
+
+def _com_primeiro(motivo: Motivo, disparados: tuple[Motivo, ...]) -> tuple[Motivo, ...]:
+    return (motivo, *(m for m in disparados if m != motivo))
 
 
 def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -> PessoaParaFila:
@@ -233,9 +332,7 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
     if linha is None:
         raise LookupError(f"pessoa {pessoa_id} fora da lista {lista.codigo}")
     marcas = json.loads(linha["marcas"])
-    forcas = [r[0] for r in conn.execute(
-        "SELECT forca FROM evidencias WHERE pessoa_id = ? AND prova = 'escola_curso'", (pessoa_id,))]
-    forca = Forca.FORTE if "forte" in forcas else Forca.MEDIA if "media" in forcas else Forca.FRACA if forcas else None
+    forca = _forca_da_graduacao(conn, pessoa_id)
     # Empresa casa pelo texto exato ou pela chave canônica (linhas do HubSpot).
     chave_empresa = normalizar_empresa(linha["empresa"])
     exclusoes = frozenset(Motivo(r[0]) for r in conn.execute(
@@ -256,13 +353,60 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
         marcas_atuais=frozenset(m["categoria"] for m in marcas if m.get("atual")),
         funcoes=frozenset(json.loads(linha["funcoes"])),
         forca_escola=forca,
-        unidade=linha["unidade"],
+        unidade=linha["unidade"] or _unidade_do_enriquecimento(conn, pessoa_id),
+        empresa=linha["empresa"],
         evidencia_contraria=bool(linha["evidencia_contraria"]),
         exclusoes=exclusoes,
         obituario=any(m["categoria"] == "obituario" and m.get("atual") for m in marcas),
         ja_confirmada=linha["confirmado_em"] is not None,
         cargo_conferido_em=ler_iso(linha["cargo_conferido_em"]) if linha["cargo_conferido_em"] else None,
     )
+
+
+def _forca_da_graduacao(conn: sqlite3.Connection, pessoa_id: int) -> Forca | None:
+    """Força da evidência de escola e curso que vale para o gate.
+
+    Depois que o enriquecimento avaliou a pessoa, o trecho de busca sozinho
+    não basta: vale a graduação provada (formação que qualifica) ou a
+    conferência do Cowork. Sem avaliação do enriquecimento (pessoa que veio
+    por outro caminho), vale a evidência de escola e curso como antes.
+    """
+    forcas = [r[0] for r in conn.execute(
+        "SELECT forca FROM evidencias WHERE pessoa_id = ? AND prova = 'escola_curso'", (pessoa_id,))]
+    forca = Forca.FORTE if "forte" in forcas else Forca.MEDIA if "media" in forcas else Forca.FRACA if forcas else None
+    if forca is None:
+        return None
+    avaliada = conn.execute("SELECT 1 FROM enriquecimentos WHERE pessoa_id = ?", (pessoa_id,)).fetchone()
+    if avaliada is None:
+        return forca
+    provada = conn.execute(
+        """
+        SELECT 1 FROM formacoes WHERE pessoa_id = ? AND qualifica = 1
+        UNION ALL
+        SELECT 1 FROM evidencias WHERE pessoa_id = ? AND prova = 'escola_curso' AND fonte = 'cowork'
+        LIMIT 1
+        """, (pessoa_id, pessoa_id)).fetchone()
+    return forca if provada is not None else None
+
+
+def _unidade_do_enriquecimento(conn: sqlite3.Connection, pessoa_id: int) -> str | None:
+    """O Largo provado no trecho pelo enriquecimento conta como unidade.
+
+    Ribeirão Preto não: o descarte pela âncora pede a conferência humana (na
+    dúvida, o reversível), e a pessoa vai à lista do Cowork.
+    """
+    linha = conn.execute(
+        "SELECT valor FROM campos_enriquecimento WHERE pessoa_id = ? AND campo = 'unidade' AND estado = 'coberto'",
+        (pessoa_id,)).fetchone()
+    return "largo" if linha is not None and linha[0] == "largo" else None
+
+
+def pais_da_pessoa(conn: sqlite3.Connection, pessoa_id: int) -> str | None:
+    """País de residência como rótulo (ISO de duas letras), pelo enriquecimento; None se não se sabe."""
+    linha = conn.execute(
+        "SELECT valor FROM campos_enriquecimento WHERE pessoa_id = ? AND campo = 'pais' AND estado = 'coberto'",
+        (pessoa_id,)).fetchone()
+    return linha[0] if linha is not None else None
 
 
 def ultima_sincronizacao_exclusoes(conn: sqlite3.Connection) -> datetime | None:
@@ -321,6 +465,19 @@ class CandidatoLeva:
     empresa: str | None
     papel: Papel | None
     nota: int | None
+    # País de residência (ISO), quando conhecido. Só ordena: Brasil primeiro.
+    pais: str | None = None
+
+
+def _ordem_do_pais(pais: str | None) -> int:
+    if pais == PAIS_BRASIL:
+        return 0
+    return 1 if pais is None else 2
+
+
+def chave_de_ordem(c: CandidatoLeva) -> tuple[int, bool, int, int]:
+    """A ordem única da fila: Brasil, sem país, exterior; depois a nota (sem nota no fim); depois o id."""
+    return (_ordem_do_pais(c.pais), c.nota is None, -(c.nota or 0), c.pessoa_id)
 
 
 @dataclass(frozen=True)
@@ -342,11 +499,11 @@ class Leva:
 def montar_leva(candidatos: Iterable[CandidatoLeva], abordados_recentes: Iterable[AbordadoRecente] = (), *,
                 exclusoes_sincronizadas_em: datetime | None, agora: datetime,
                 horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> Leva:
-    """Aplica o teto por empresa aos elegíveis, do maior para o menor nota.
+    """Aplica o teto por empresa aos elegíveis, na ordem única da fila (``chave_de_ordem``).
 
-    A empresa conta pela chave canônica (``normalizar_empresa``). Nota
-    desconhecida vai para o fim; empate desempata pelo id, para a leva ser
-    sempre a mesma com os mesmos dados.
+    A empresa conta pela chave canônica (``normalizar_empresa``). Brasil vem
+    antes do exterior; nota desconhecida vai para o fim; empate desempata
+    pelo id, para a leva ser sempre a mesma com os mesmos dados.
 
     Sem exclusões frescas do CRM, ninguém entra: todos ficam com
     ``SEM_EXCLUSOES`` e a leva leva o motivo do bloqueio.
@@ -363,7 +520,7 @@ def montar_leva(candidatos: Iterable[CandidatoLeva], abordados_recentes: Iterabl
             ocupadas[(chave, abordado.papel)] += 1
     entram: list[int] = []
     ficam: list[tuple[int, ForaDaLeva]] = []
-    for c in sorted(candidatos, key=lambda c: (c.nota is None, -(c.nota or 0), c.pessoa_id)):
+    for c in sorted(candidatos, key=chave_de_ordem):
         chave = normalizar_empresa(c.empresa)
         if chave is None:
             ficam.append((c.pessoa_id, ForaDaLeva.SEM_EMPRESA))
@@ -408,12 +565,93 @@ def montar_leva_do_banco(conn: sqlite3.Connection, lista: Lista, *, relogio: Rel
                          horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> Leva:
     """A leva de abordagem: elegíveis, pela nota, com o teto por empresa."""
     ids = fila_de_abordagem(conn, lista, relogio=relogio, horas_validade_exclusoes=horas_validade_exclusoes)
-    candidatos = []
-    for pessoa_id in ids:
-        linha = conn.execute("SELECT empresa, papel, nota FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
-        papel = Papel(linha["papel"]) if linha["papel"] else None
-        candidatos.append(CandidatoLeva(pessoa_id, linha["empresa"], papel, linha["nota"]))
+    candidatos = [candidato_do_banco(conn, pessoa_id) for pessoa_id in ids]
     agora = relogio()
     return montar_leva(candidatos, _abordados_recentes(conn, agora),
                        exclusoes_sincronizadas_em=ultima_sincronizacao_exclusoes(conn), agora=agora,
                        horas_validade_exclusoes=horas_validade_exclusoes)
+
+
+def candidato_do_banco(conn: sqlite3.Connection, pessoa_id: int) -> CandidatoLeva:
+    """O que a ordem e o teto por empresa precisam saber de uma pessoa."""
+    linha = conn.execute("SELECT empresa, papel, nota FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
+    papel = Papel(linha["papel"]) if linha["papel"] else None
+    return CandidatoLeva(pessoa_id, linha["empresa"], papel, linha["nota"], pais_da_pessoa(conn, pessoa_id))
+
+
+# Lista diária de conferência
+
+@dataclass(frozen=True)
+class CapacidadeDiaria:
+    """Quantos perfis o Cowork confere por dia na conta do Gaba."""
+
+    total: int
+    reconfirmacoes: int
+
+    def __post_init__(self) -> None:
+        if self.total <= 0 or not 0 <= self.reconfirmacoes <= self.total:
+            raise ValueError("capacidade diária inválida")
+
+
+# Capacidade diária da conferência pelo Cowork, decisão 13/11/2026: 10
+# perfis por dia, 3 para reconfirmar o cargo de quem vai receber mensagem
+# (rodam primeiro) e 7 para confirmar novos pela nota. É teto, não meta. Não há
+# subida automática: subir é decisão manual do Felipe, depois de algumas
+# semanas sem aviso do LinkedIn na conta do Gaba, e entra trocando este valor.
+CAPACIDADE_DIARIA = CapacidadeDiaria(total=10, reconfirmacoes=3)
+
+
+@dataclass(frozen=True)
+class Selecao:
+    reconfirmar: tuple[int, ...]
+    confirmar: tuple[int, ...]
+
+    @property
+    def ids(self) -> tuple[int, ...]:
+        return self.reconfirmar + self.confirmar
+
+
+def montar_lista_do_dia(reconfirmar: Sequence[CandidatoLeva | int], confirmar: Sequence[CandidatoLeva | int],
+                        capacidade: CapacidadeDiaria = CAPACIDADE_DIARIA) -> Selecao:
+    """A lista diária: reconfirmações primeiro, a sobra delas vai para os novos, teto por empresa no dia.
+
+    As duas entradas já chegam na ordem única da fila (as reconfirmações já
+    passaram pelo teto da leva). Aqui só se divide: até
+    ``capacidade.reconfirmacoes`` reconfirmações, depois confirmações até o
+    total, sem repetir pessoa e com no máximo ``TETO_POR_EMPRESA_NO_DIA``
+    pessoas da mesma empresa (pela chave canônica; empresa "balde", como
+    "Confidencial", não conta). A sobra dos novos não vai
+    para as reconfirmações: a leva leva no máximo uma pessoa por reconfirmação
+    do dia. Id solto (sem empresa conhecida) não conta no teto.
+    """
+    def candidato(item: CandidatoLeva | int) -> CandidatoLeva:
+        return item if isinstance(item, CandidatoLeva) else CandidatoLeva(item, None, None, None)
+
+    por_empresa: Counter[str] = Counter()
+    escolhidos: set[int] = set()
+
+    def cabe(c: CandidatoLeva) -> bool:
+        if c.pessoa_id in escolhidos:
+            return False
+        chave = empresa_para_chave(c.empresa)
+        if chave is not None and por_empresa[chave] >= TETO_POR_EMPRESA_NO_DIA:
+            return False
+        escolhidos.add(c.pessoa_id)
+        if chave is not None:
+            por_empresa[chave] += 1
+        return True
+
+    vez_reconfirmar: list[int] = []
+    for c in map(candidato, reconfirmar):
+        if len(vez_reconfirmar) >= capacidade.reconfirmacoes:
+            break
+        if cabe(c):
+            vez_reconfirmar.append(c.pessoa_id)
+    novos: list[int] = []
+    vagas = capacidade.total - len(vez_reconfirmar)
+    for c in map(candidato, confirmar):
+        if len(novos) >= vagas:
+            break
+        if cabe(c):
+            novos.append(c.pessoa_id)
+    return Selecao(tuple(vez_reconfirmar), tuple(novos))

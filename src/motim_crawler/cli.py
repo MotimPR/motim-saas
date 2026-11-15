@@ -275,6 +275,10 @@ def main(
         if args.comando == "repontuar":
             return _rodada(banco, "repontuar", args.apply, {**marca}, relogio, adaptadores or {}, dizer)
         parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas, **marca}
+        if args.etapa == "gate":
+            # O gate só grava com exclusões frescas, pela mesma validade da fila.
+            parametros = {"lista": args.lista, "horas_validade_exclusoes": config().exclusoes.horas_validade,
+                          **marca}
         servicos = dict(adaptadores or {})
         if args.etapa == "enriquecimento":
             config_paginas = carregar_config_paginas(args.config_paginas)
@@ -379,6 +383,11 @@ def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
         dizer(f"exclusões do HubSpot: última sincronização "
               f"{iso(sincronizada) if sincronizada else 'nenhuma'} (validade {horas} h)"
               + (f"; FILA BLOQUEADA: {bloqueio.value}" if bloqueio else ""))
+        camada = conn.execute(
+            "SELECT e.situacao, count(*) FROM elegibilidade_lista e JOIN listas l ON l.id = e.lista_id "
+            "WHERE l.codigo = ? GROUP BY e.situacao ORDER BY e.situacao", (LISTA_DIREITO_USP.codigo,)).fetchall()
+        dizer(f"terceira camada ({LISTA_DIREITO_USP.codigo}, último gate): "
+              + (", ".join(f"{r[0]}={r[1]}" for r in camada) or "o gate ainda não rodou"))
         fila = fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio, horas_validade_exclusoes=horas)
         dizer(f"fila de abordagem ({LISTA_DIREITO_USP.codigo}): {len(fila)}")
         leva = montar_leva_do_banco(conn, LISTA_DIREITO_USP, relogio=relogio, horas_validade_exclusoes=horas)
