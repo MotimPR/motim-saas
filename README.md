@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A Brave segue desligada na descoberta até a F0 medir, e a sondagem é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise` e roda no ciclo (ver [Enriquecimento](#enriquecimento)); o cliente da IA (API da Anthropic) e o do Apollo existem só como interface, sem chamada real neste repositório.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A Brave segue desligada na descoberta até a F0 medir, e a sondagem é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O cliente da IA (Claude pela API da Anthropic) está pronto, mas a CLI ainda não o monta; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Nenhum deles faz chamada real neste repositório.
 
 Princípios que o código já segue:
 
@@ -50,7 +50,7 @@ python -m motim_crawler rodada --etapa descoberta              # simula: consult
 python -m motim_crawler rodada --etapa descoberta --apply      # grava (sem adaptador, as consultas ficam puladas)
 python -m motim_crawler rodada --etapa enriquecimento          # simula: quantos atingiriam o critério, quantos iriam à IA, zero chamadas
 python -m motim_crawler rodada --etapa enriquecimento --apply  # grava, só com as regras (página, IA e Apollo desligados)
-python -m motim_crawler rodada --etapa enriquecimento --fonte pagina_web --apply   # abre as páginas fora do LinkedIn (GET simples)
+python -m motim_crawler rodada --etapa enriquecimento --fonte pagina_web --apply   # páginas fora do LinkedIn: sem efeito até ligar config/paginas.toml (depois da F0)
 python -m motim_crawler repontuar             # simula quantas notas mudariam
 python -m motim_crawler repontuar --apply     # recalcula a nota de todos do zero
 python -m motim_crawler abordado --pessoa 12 --lista direito_usp --hubspot-id 987   # simula a abordagem
@@ -318,7 +318,7 @@ Roda as etapas do dia em ordem, cada uma atrás da sua guarda por pré-condiçã
 | Etapa | Guarda | Hoje |
 |---|---|---|
 | `descoberta` | há consulta ativa no registro | roda `rodada --etapa descoberta --apply` |
-| `enriquecimento` | há pessoa candidata | pulada, sem implementação |
+| `enriquecimento` | há pessoa candidata | roda `rodada --etapa enriquecimento --apply` (só regras: páginas desligadas, sem IA nem Apollo) |
 | `repontuar` | nenhuma (com o banco vazio, termina ok com zero alterações) | roda `repontuar --apply` |
 | `gate` | exclusões frescas do HubSpot: sem elas, a fila não é montada. Com `MOTIM_HUBSPOT_TOKEN`, sincroniza as exclusões antes de conferir | pulada, sem implementação |
 | `confirmacao` | o gate deste ciclo terminou ok | pulada, sem implementação |
@@ -407,15 +407,15 @@ Como ficam as tarefas e o lançador:
 
 ## Enriquecimento
 
-Etapa 2 do pipeline (passo 3 das fases da proposta): move pessoas de `candidato` para `em_analise`. Nada aqui descarta ninguém. Decisões que ela segue: só graduação (4), exterior como rótulo (5), IA só no ambíguo (6), GET simples fora do LinkedIn (11) e zero crédito no Apollo (14), todas de 13/11/2026.
+Etapa 2 do pipeline (passo 3 das fases da proposta): move pessoas de `candidato` para `em_analise`. O único descarte é o de quem tem só pós. Decisões que ela segue: só graduação (4), exterior como rótulo (5), IA só no ambíguo (6), GET simples fora do LinkedIn (11) e zero crédito no Apollo (14), de 13/11/2026; e a sexta rodada, de 15/11/2026: IA pela API paga da Anthropic (25), só pós descartado com motivo e lápide (26), páginas fora do LinkedIn desligadas até a F0 (27) e User-Agent com a página da Motim (28). Roda no ciclo diário, atrás da guarda "há pessoa candidata", e a rodada leva a marca do ciclo.
 
 **Ordem, do barato ao caro.**
 
 1. Exclusão (pessoa ou empresa, pela chave canônica) e lápide são conferidas na entrada. Quem tem uma delas não abre página, não vai à IA nem ao Apollo; as regras sobre o que já está guardado rodam igual.
-2. Página fora do LinkedIn (`paginas/`), só para as URLs que já estão nas evidências, e só com a fonte `pagina_web` ligada ou nomeada em `--fonte`.
+2. Página fora do LinkedIn (`paginas/`), só para as URLs que já estão nas evidências, só com a busca ligada em `config/paginas.toml` e a fonte `pagina_web` ligada ou nomeada em `--fonte`. Hoje desligada (decisão 27).
 3. Regras sobre todos os trechos guardados e os blocos das páginas.
 4. IA só no ambíguo, e só se a regra não achou a graduação.
-5. Setor e porte pelo Apollo sem crédito, com a fonte `apollo` ligada ou nomeada.
+5. Setor e porte pelo Apollo sem crédito, com a fonte `apollo` ligada ou nomeada, e nunca para quem vai ser descartado.
 
 **Regras (`formacao.py`, `pais.py`, `papel.py`).**
 
@@ -428,17 +428,30 @@ Etapa 2 do pipeline (passo 3 das fases da proposta): move pessoas de `candidato`
 
 **Critério de saída.** `CRITERIO_EM_ANALISE` (em `enriquecimento.py`): a graduação em Direito na USP provada por cláusula literal, pela regra ou pela IA conferida (escola `usp`, curso `direito`, nível `graduacao`). Hipótese, a revisar depois da F0. Abaixo dele, a pessoa continua `candidato` e soma uma tentativa; no teto (`TETO_TENTATIVAS_ENRIQUECIMENTO`, 3) vai para `a_confirmar` com `falta_curso` (`MOTIVO_NO_TETO`), um motivo transitório que já existia. Erro de fonte ou de IA, bloqueio da fonte e resposta truncada não somam tentativa. Quem dependia de página ou IA e não coube no teto de chamadas fica pendente, sem gravar nada.
 
+**Só pós (decisão 26).** Quem tem pós, mestrado, doutorado ou LL.M. na Faculdade de Direito da USP provada (cláusula com o par ligado, ou conferida da IA) e nenhuma graduação é **descartado** com `so_pos`: não é estacionado nem segue adiante, e não gasta tentativa (desfecho `descartado_so_pos`, contado em `descartes_por_motivo`). Na mesma transação fica a **lápide** de cada identificador da pessoa, com o motivo `so_pos` (a lápide que já existia fica como está), para ela não ser redescoberta. O descarte é irreversível, então só acontece sem dúvida pendente (`so_pos_provada`): cláusula ambígua sem resposta válida da IA (inclusive sem IA), escola e curso em cláusulas diferentes, pós com escola e curso soltos, erro de fonte ou de IA e o teto de chamadas deixam a pessoa como `candidato`. Sem `MOTIM_LAPIDE_SEGREDO`, a lápide não se calcula: o descarte espera e a pessoa conta como erro. Pessoa sem identificador é descartada sem lápide, e isso fica contado (`so_pos_sem_chave_para_lapide`). A simulação mostra quantos seriam descartados.
+
 **Página fora do LinkedIn (`paginas/`).**
 
 - Nunca LinkedIn: o host é conferido com sufixo exato antes de qualquer pedido.
 - O robots.txt de cada host é lido antes, com `urllib.robotparser`, e obedecido para o `MotimCrawler`; ilegível conta como proibido. O `Crawl-delay` dele vira o intervalo do host.
 - Sem navegador, sem fallback e sem seguir redirecionamento. Para no primeiro 403 ou 429 (e na página de bloqueio com 200) e desliga a fonte na rodada. Redirecionamento para outro domínio ou para a raiz é inconclusivo; 404 é "cargo a reverificar".
-- User-Agent `MotimCrawler/<versão> (crawler de pesquisa da Motim; respeita robots.txt)`, timeout de 10 s, teto de 50 páginas e 20 MB por rodada, 1 MB por página, 3 páginas por host.
+- User-Agent `MotimCrawler/<versão> (+<url_sobre>; crawler de pesquisa da Motim; respeita robots.txt)`, com a URL da página da Motim que explica o crawler e como pedir para sair, sem e-mail pessoal (decisão 28). O cliente não nasce sem uma URL https. Timeout de 10 s, teto de 50 páginas e 20 MB por rodada, 1 MB por página, 3 páginas por host.
 - O JSON-LD `Person` (`alumniOf`, `jobTitle`, `worksFor`) sai antes de limpar o HTML e só vale sem redirecionamento e com o nome da pessoa. No texto, escola e curso só valem no bloco do nome (a seção do título com o nome, ou o parágrafo).
 - A evidência é o trecho literal, com URL, domínio e data, da fonte `pagina_web` (força fraca, desligada até a precisão ser medida). Página já lida não é pedida de novo.
 
-**IA (`ia.py`).** Neste PR não há provedor nenhum: só o protocolo `ClienteIA` e os falsos dos testes. O provedor escolhido tem de ser pago e não treinar com o dado, ou ser um modelo local.
+**Configuração das páginas (`config/paginas.toml`, decisões 27 e 28).** Lida por `paginas/config.py`; o caminho vem de `--config-paginas`, de `MOTIM_PAGINAS_CONFIG` ou do arquivo versionado. Toda chave é obrigatória e chave desconhecida é erro.
 
+| Chave | Hoje | O que faz |
+|---|---|---|
+| `[busca] ligada` | `false` | Desligada até a F0 mostrar que o trecho da busca não basta para provar a formação. Desligada, a CLI nem cria o cliente: nenhuma página é pedida, nem com `--fonte pagina_web` (a CLI avisa), e a etapa roda com o resto. A rodada leva `"paginas": "desligada_na_configuracao"` nos parâmetros e no resultado. |
+| `[user_agent] url_sobre` | `"a definir"` | A URL https da página do site da Motim sobre o crawler, que vai no User-Agent. A página ainda não existe: enquanto o valor for "a definir", ligar a busca é recusado (saída 1). |
+
+Para ligar depois da F0: publicar a página da Motim, trocar `url_sobre` pela URL dela, pôr `ligada = true` e, até a precisão ser medida, rodar com `--fonte pagina_web`.
+
+**IA (`ia.py`).** O provedor é Claude pela API paga da Anthropic (decisão 25), que pelos termos comerciais não treina com o dado enviado. `ClienteAnthropic` cumpre o protocolo `ClienteIA` e chama a Messages API; a chave vem de `MOTIM_ANTHROPIC_TOKEN` e vai só no cabeçalho `x-api-key`. O modelo padrão é `claude-haiku-5-5`, o mais barato da tabela de 11/2026, com esforço baixo: se ele dá conta é hipótese, medida pela fração de inválidas e de invenções por rodada. **A CLI ainda não monta o cliente**, então nenhuma chamada real sai deste repositório: ligar a IA na rodada é o passo seguinte. Os testes usam um transporte falso (`tests/anthropic_falso.py`) e a fixture barra o urllib.
+
+- Desfechos do transporte: 429, 408, 409, 5xx e falha de rede são transitórios (não gastam tentativa); 400, 401, 403 e 404 são erro de conta (a rodada para); `stop_reason` `max_tokens` é truncada; a recusa do modelo vira inválida pela regra.
+- Custo por rodada: os tokens de entrada e de saída que a API informa vão para `respostas_ia`, e o total, com o modelo, para o resultado da rodada (`ia_modelo`, `ia_tokens_entrada`, `ia_tokens_saida`).
 - Vai à IA só a cláusula com escola e curso soltos (sem o par ligado), de fonte com `ia_permitida`, sem cara de injeção de prompt ("ignore as instruções"), no máximo duas por pessoa.
 - Máscara em duas camadas antes de sair: e-mail, CPF, número da OAB (até 6 dígitos) e telefone; depois o nome conhecido, cada termo, sem acento e as iniciais. Lugares como "São Paulo" ficam, para a escola sobreviver.
 - O pedido tem só as instruções e o trecho cercado por delimitadores, com o de fechamento neutralizado dentro do texto. Nunca a consulta de origem, a URL ou o nome.
@@ -467,8 +480,8 @@ src/motim_crawler/
   enriquecimento.py  etapa 2: de candidato para em_analise, com o critério e o teto de tentativas
   formacao.py      cláusulas, nível (só a graduação qualifica) e campos literais de formação
   pais.py          país declarado no trecho, em ISO
-  paginas/         GET simples fora do LinkedIn: transporte (transporte.py), conduta (cliente.py), JSON-LD e bloco do nome (extrator.py)
-  ia.py            interface da IA, máscara, delimitadores, enumeração fechada e citação conferida
+  paginas/         GET simples fora do LinkedIn: transporte (transporte.py), conduta e User-Agent (cliente.py), JSON-LD e bloco do nome (extrator.py), config (config.py)
+  ia.py            interface da IA, máscara, delimitadores, enumeração fechada, citação conferida e o cliente da API da Anthropic
   apollo.py        interface da busca de empresas do Apollo sem crédito (setor e porte)
   fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar e a leva com teto por empresa
   cowork.py        lista do dia do Cowork (reconfirmações e novos) e importação do resultado
@@ -498,6 +511,7 @@ config/hubspot.toml  critérios de exclusão, propriedades, pipeline e estágio 
 config/importadores.toml  pisos, limites e o layout da CVM, a conferir (versionado, sem dado de pessoa)
 config/brave.toml    limites da API, cota do mês e padrões da sondagem (provisórios, sem chave)
 config/consultas.toml  registro de consultas (sem nomes)
+config/paginas.toml  páginas fora do LinkedIn: ligada ou não (decisão 27) e a URL do User-Agent, "a definir" (decisão 28)
 config/agenda.toml   tetos do ciclo, prazo do verificador, janela do alerta e horários das tarefas (versionado, sem segredo)
 tests/             suíte pytest
 ```
@@ -512,7 +526,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - `0004_importadores.sql`: a etapa `importacao` em `rodadas`; a prova `relacao`, o `localizador` e a `ref_origem` (que entra na chave de dedup) em `evidencias`; a tabela `relacoes_conhecidas`; o índice da chave canônica; e o que a CVM e o export provam na tabela `fontes`. Ela recria `rodadas` e `evidencias`, então começa com `-- motim: foreign_keys=off`: o aplicador desliga as chaves estrangeiras só durante ela, confere com `PRAGMA foreign_key_check` antes do COMMIT (desfaz tudo se houver órfã) e religa, como manda a documentação do SQLite. A sequência do AUTOINCREMENT é preservada.
 - `0005_cowork.sql`: a tabela `conferencias` (lista do dia do Cowork, uma pendente por pessoa), a fonte `cowork` e os motivos de descarte pela âncora `nao_usp`, `so_pos` e `outro_curso`. Para acrescentar motivo ao CHECK, recria `pessoas` e `pessoa_lista` pelo mesmo procedimento da 0004, com os gatilhos, os índices e a sequência preservados.
 - `0006_brave_f0.sql` (depois da 0005): `rodadas` refeita de novo, com as etapas `importacao` e `sondagem` (mesmo roteiro, com as chaves estrangeiras desligadas e a sequência preservada; a referência de `conferencias` a `rodadas`, da 0005, continua valendo), `registro_id`, `lista`, `critica` e `caso_esperado` em `consultas`, e as tabelas `cota_uso` e `sondagem_consulta`. Não toca `pessoas`, `pessoa_lista` nem `conferencias`.
-- `0007_enriquecimento.sql`: a fonte `pagina_web` (força fraca, desligada) e as tabelas `enriquecimentos`, `campos_enriquecimento`, `formacoes` e `respostas_ia`. Só acrescenta: não recria tabela nenhuma nem depende do que a 0006 muda. Motivo novo não entra (o teto usa `falta_curso`).
+- `0007_enriquecimento.sql` (logo depois da 0006): a fonte `pagina_web` (força fraca, desligada) e as tabelas `enriquecimentos` (com o desfecho `descartado_so_pos`), `campos_enriquecimento`, `formacoes` e `respostas_ia` (com os tokens de entrada e de saída). Recria só `lapides`, para aceitar o motivo `so_pos` (decisão 26), com a sequência guardada e o gatilho `identificadores_barra_lapide` devolvido igual; `lapides` não tem chave estrangeira, então as chaves seguem ligadas. Não toca o que a 0006 mudou. Motivo novo de pessoa não entra: o teto usa `falta_curso` e o descarte, `so_pos`, que já estavam no CHECK.
 
 | Tabela | Uma linha por |
 |---|---|
@@ -524,7 +538,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `rodadas` | execução de etapa ou importação com `--apply` |
 | `rodada_consulta` | a série por rodada e consulta |
 | `transicoes` | mudança de status, gravada por gatilho |
-| `lapides` | HMAC da chave de quem pediu para sair ou foi eliminado |
+| `lapides` | HMAC da chave de quem pediu para sair, foi eliminado ou foi descartado por só ter pós |
 | `exclusoes` | pessoa ou empresa a não abordar, com a data da sincronização |
 | `listas` e `pessoa_lista` | listas de afinidade e o status da pessoa em cada uma, com a data da abordagem e o id do HubSpot |
 | `transicoes_lista` | mudança de status ou abordagem numa lista, gravada por gatilho |
@@ -535,7 +549,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `enriquecimentos` | pessoa avaliada pelo enriquecimento: tentativas e desfecho da última avaliação |
 | `campos_enriquecimento` | pessoa e campo (escola, curso, unidade, ano, nível, papel, época, país, setor, porte): estado, valor, termo literal, origem e motivo |
 | `formacoes` | cláusula que liga a USP ao Direito, com o nível; só a graduação qualifica, a pós leva `so_pos` |
-| `respostas_ia` | resposta crua da IA, gravada antes dos campos derivados, com o desfecho |
+| `respostas_ia` | resposta crua da IA, gravada antes dos campos derivados, com o desfecho, o modelo e os tokens |
 | `cota_uso` | fonte e mês, com as chamadas gastas (somadas entre rodadas e etapas) |
 | `sondagem_consulta` | os números da F0 por rodada e consulta, sem nome |
 
@@ -546,7 +560,8 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - Importadores: conferir o layout da CVM num arquivo real (colunas, encoding, separador, vocabulário de cargos, data de referência) e o formato do Connections.csv num export real do Gaba; ajustar os pisos ao volume real; ler o zip da CVM direto, conferindo a integridade; casamento aproximado de nome (o nome civil da CVM difere do nome curto do LinkedIn) e fusão; lápide também pela chave da CVM; a relação com o Gaba na nota (o componente `relacao` ainda está sem insumo); importador do Sales Navigator.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
 - Etapa do gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir), lendo os campos do enriquecimento.
-- Enriquecimento: escolher o provedor de IA (pago e sem treino com o dado, ou modelo local) e escrever o cliente atrás de `ClienteIA`; o cliente HTTP do Apollo atrás de `BuscaEmpresasApollo`, com o endpoint sem crédito conferido; o contato institucional no User-Agent; ligar `pagina_web` depois de medir a precisão; levar as respostas cruas da IA e os campos para o expurgo; unificar `pais.py` com o `localidade.py` da Brave; conferir o critério de saída e o teto de tentativas depois da F0.
+- Ciclo diário: quando o gate existir, ligar o comando dele em `ETAPAS_CICLO` (`ciclo.py`), que hoje o grava como "pulada, sem implementação". A `confirmacao` do ciclo segue sem comando: a conferência é o fluxo supervisionado do Cowork (`cowork gerar` e `cowork importar`), e gerar a lista sozinho todo dia depende de cancelar a lista que não volta.
+- Enriquecimento: criar a chave da API da Anthropic, montar o `ClienteAnthropic` na CLI e medir se o `claude-haiku-5-5` dá conta (inválidas, invenções, tokens por rodada); o cliente HTTP do Apollo atrás de `BuscaEmpresasApollo`, com o endpoint sem crédito conferido; publicar a página da Motim sobre o crawler e trocar o `url_sobre` "a definir" de `config/paginas.toml`; ligar a busca de páginas só se a F0 mostrar que o trecho não basta; a lápide `so_pos` também no descarte do Cowork (hoje ele descarta com `so_pos` sem lápide); levar as respostas cruas da IA e os campos para o expurgo; unificar `pais.py` com o `localidade.py` da Brave; conferir o critério de saída e o teto de tentativas depois da F0.
 - Cowork: cancelar uma lista do dia que não volta (hoje a pendente segura a pessoa até a importação); alerta se o fluxo de conferências ficar em zero por dias.
 - Exclusão por empresa pela chave canônica também nas exclusões manuais (as do HubSpot já casam pela chave).
 - Fusão de pessoas, conflitos de valor e histórico de cargos.
