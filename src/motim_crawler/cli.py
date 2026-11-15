@@ -29,6 +29,7 @@ from typing import TextIO
 from motim_crawler import __version__
 from motim_crawler.abordagem import AbordagemRecusada, gravar_abordagem, marcar_abordado
 from motim_crawler.adaptadores import AdaptadorFonte
+from motim_crawler.agenda import ErroAgenda, Instalacao, comandos_de_registro, gerar as gerar_agenda
 from motim_crawler.agenda_config import (
     ALERTA_RESERVA,
     SAUDE_RESERVA,
@@ -147,6 +148,16 @@ def _parser() -> argparse.ArgumentParser:
     ver.add_argument("--apply", action="store_true", help="manda o alerta (sem isto, só mostra o diagnóstico)")
     tes = sau_sub.add_parser("testar-alerta", help="manda uma mensagem de teste pelos canais do alerta")
     tes.add_argument("--apply", action="store_true", help="manda de verdade (sem isto, só mostra os canais)")
+
+    age = sub.add_parser("agenda", help="tarefas do Agendador de Tarefas do Windows")
+    age_sub = age.add_subparsers(dest="acao_agenda", required=True)
+    ins = age_sub.add_parser("instalar",
+                             help="escreve o lançador e o XML das duas tarefas (não registra nem executa nada)")
+    ins.add_argument("--apply", action="store_true", help="escreve os arquivos (sem isto, só mostra o que escreveria)")
+    ins.add_argument("--saida", help="pasta dos arquivos (padrão: data/agenda, ao lado do banco)")
+    ins.add_argument("--pythonw", help="pythonw.exe do ambiente virtual (padrão: o do ambiente atual, no Windows)")
+    ins.add_argument("--repo", help="raiz do repositório (padrão: esta cópia)")
+    ins.add_argument("--usuario", help="DOMINIO\\usuario dono das tarefas (padrão: o usuário atual, no Windows)")
     return p
 
 
@@ -200,6 +211,8 @@ def main(
             return _sincronizar_exclusoes(banco, args.apply, relogio, dizer, config(), cliente)
         if args.comando == "importar":
             return _importar(banco, args, relogio, dizer)
+        if args.comando == "agenda":
+            return _agenda(banco, args, relogio, dizer, os.environ if ambiente is None else ambiente)
         if args.comando == "ciclo":
             return _ciclo(banco, args, relogio, dizer, ambiente=os.environ if ambiente is None else ambiente,
                           monotonico=monotonico, dormir=dormir, lancar=lancar_processo or lancar_sem_janela)
@@ -690,3 +703,41 @@ def _ciclo(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer, *, am
         dizer(f"{len(resultado.orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {resultado.orfas}")
     dizer(resultado.resumo())
     return resultado.codigo_saida()
+
+
+def _agenda(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer, ambiente: Mapping[str, str]) -> int:
+    """Escreve o lançador e os dois XMLs do Agendador. Nunca registra nem executa nada."""
+    config = carregar_config_agenda(args.config_agenda)
+    pasta = Path(args.saida) if args.saida else banco.resolve().parent / "agenda"
+    pythonw = args.pythonw
+    if not pythonw:
+        if sys.platform != "win32":
+            dizer("ERRO: fora do Windows, informe --pythonw com o caminho do pythonw.exe do ambiente virtual.")
+            return SAIDA_ARGUMENTO
+        pythonw = str(Path(sys.prefix) / "Scripts" / "pythonw.exe")
+    if sys.platform == "win32" and not Path(pythonw).exists():
+        dizer(f"ERRO: {pythonw} não existe. Rode de dentro do ambiente virtual ou informe --pythonw.")
+        return SAIDA_ARGUMENTO
+    repo = args.repo or str(Path(__file__).resolve().parents[2])
+    usuario = args.usuario
+    if not usuario and ambiente.get("USERNAME"):
+        dominio = ambiente.get("USERDOMAIN", "")
+        usuario = f"{dominio}\\{ambiente['USERNAME']}" if dominio else ambiente["USERNAME"]
+    try:
+        instalacao = Instalacao(pythonw, repo, str(banco.resolve()), str(pasta.resolve()), usuario)
+    except ErroAgenda as exc:
+        dizer(f"ERRO: {exc}")
+        return SAIDA_ARGUMENTO
+    arquivos = gerar_agenda(instalacao, config, relogio().date())
+    if not args.apply:
+        for arquivo in arquivos:
+            dizer(f"[simulação] escreveria {pasta / arquivo.nome}")
+        dizer("[simulação] nada escrito, registrado ou executado. Use --apply para escrever os arquivos.")
+        return SAIDA_OK
+    for arquivo in arquivos:
+        escrever_atomico(pasta / arquivo.nome, arquivo.conteudo, encoding=arquivo.encoding)
+        dizer(f"escrito: {pasta / arquivo.nome}")
+    dizer("Nada foi registrado nem executado. Para registrar as duas tarefas, rode num Prompt de Comando:")
+    for comando in comandos_de_registro(instalacao, config):
+        dizer(f"  {comando}")
+    return SAIDA_OK
