@@ -1,15 +1,19 @@
 -- Migração 0007: enriquecimento (passo 3 do crawler), que move pessoas de
 -- candidato para em_analise.
 --
--- Vem logo depois da 0006 (Brave e F0). Esta migração só ACRESCENTA (uma
--- fonte e quatro tabelas): não recria tabela nenhuma, então não pede as
--- chaves estrangeiras desligadas e não toca o que a 0006 mudou (a etapa
+-- Vem logo depois da 0006 (Brave e F0) e não toca o que ela mudou (a etapa
 -- 'sondagem' em rodadas, as colunas do registro em consultas, a cota e a
--- sondagem).
+-- sondagem). Acrescenta uma fonte e quatro tabelas e recria uma só tabela,
+-- lapides, para aceitar o motivo so_pos (decisão 26 de 15/11/2026: quem tem
+-- só pós é descartado e fica a lápide). lapides não é referenciada por chave
+-- estrangeira nem referencia ninguém, então as chaves seguem ligadas; o único
+-- objeto que a lê é o gatilho identificadores_barra_lapide, que sai antes e
+-- volta igual, palavra por palavra, depois.
 --
--- Motivo novo não entra: no teto de tentativas, a pessoa vai para a_confirmar
--- com um motivo transitório que já existe no CHECK (falta_curso), por isso
--- pessoas e pessoa_lista não precisam ser recriadas.
+-- pessoas e pessoa_lista não precisam ser recriadas: os dois motivos que o
+-- enriquecimento grava já estão no CHECK. No teto de tentativas, a pessoa vai
+-- para a_confirmar com falta_curso (transitório); quem tem só pós vai para
+-- descartado com so_pos (permanente, da 0005).
 
 -- 1. Fonte nova: a página do resultado fora do LinkedIn, por GET simples
 -- (decisão 11 de 13/11/2026). Nasce conservadora, com força fraca, e
@@ -27,12 +31,14 @@ INSERT INTO fontes (codigo, nome, tipo, prova, forca, validade_dias, ia_permitid
 --   tentativas: avaliações abaixo do critério (erro de infraestrutura não
 --               conta, porque falha de fonte não vira veto);
 --   desfecho:   em_analise (atingiu o critério), abaixo_do_criterio (continua
---               candidato), teto_de_tentativas (foi para a_confirmar) ou erro
---               (fonte ou IA falharam; a pessoa não mudou).
+--               candidato), teto_de_tentativas (foi para a_confirmar),
+--               descartado_so_pos (só pós provada, sem dúvida pendente: foi para descartado,
+--               com lápide) ou erro (fonte ou IA falharam; a pessoa não mudou).
 CREATE TABLE enriquecimentos (
     pessoa_id INTEGER PRIMARY KEY REFERENCES pessoas (id) ON DELETE RESTRICT,
     tentativas INTEGER NOT NULL DEFAULT 0 CHECK (tentativas >= 0),
-    desfecho TEXT NOT NULL CHECK (desfecho IN ('em_analise', 'abaixo_do_criterio', 'teto_de_tentativas', 'erro')),
+    desfecho TEXT NOT NULL CHECK (desfecho IN ('em_analise', 'abaixo_do_criterio', 'teto_de_tentativas',
+                                              'descartado_so_pos', 'erro')),
     rodada_id INTEGER NOT NULL REFERENCES rodadas (id) ON DELETE RESTRICT,
     avaliado_em TEXT NOT NULL CHECK (avaliado_em GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
     CHECK (desfecho <> 'teto_de_tentativas' OR tentativas > 0)
@@ -122,3 +128,43 @@ CREATE TABLE respostas_ia (
 ) STRICT;
 
 CREATE INDEX respostas_ia_pessoa ON respostas_ia (pessoa_id);
+
+-- 6. lapides aceita so_pos (decisão 26): quem tem só pós na Faculdade de
+-- Direito da USP é descartado e a lápide das chaves dele fica, para não ser
+-- redescoberto. Recriada pelo roteiro do SQLite, com a sequência guardada.
+DROP TRIGGER identificadores_barra_lapide;
+
+CREATE TEMP TABLE _seq_0007 AS SELECT name, seq FROM sqlite_sequence WHERE name = 'lapides';
+
+CREATE TABLE lapides_nova (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chave_hash TEXT NOT NULL UNIQUE CHECK (length(chave_hash) = 64 AND chave_hash NOT GLOB '*[^0-9a-f]*'),
+    versao_hash INTEGER NOT NULL CHECK (versao_hash > 0),
+    motivo TEXT NOT NULL CHECK (motivo IN ('pediu_nao_abordar', 'eliminacao_lgpd', 'so_pos')),
+    criada_em TEXT NOT NULL CHECK (criada_em GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')
+) STRICT;
+
+INSERT INTO lapides_nova (id, chave_hash, versao_hash, motivo, criada_em)
+SELECT id, chave_hash, versao_hash, motivo, criada_em FROM lapides;
+
+DROP TABLE lapides;
+ALTER TABLE lapides_nova RENAME TO lapides;
+
+INSERT INTO sqlite_sequence (name, seq)
+    SELECT name, seq FROM _seq_0007 WHERE name NOT IN (SELECT name FROM sqlite_sequence);
+UPDATE sqlite_sequence
+   SET seq = (SELECT s.seq FROM _seq_0007 s WHERE s.name = sqlite_sequence.name)
+ WHERE name IN (SELECT name FROM _seq_0007)
+   AND seq < (SELECT s.seq FROM _seq_0007 s WHERE s.name = sqlite_sequence.name);
+DROP TABLE _seq_0007;
+
+-- O gatilho volta igual ao da 0001: chave com lápide não entra.
+CREATE TRIGGER identificadores_barra_lapide
+BEFORE INSERT ON identificadores
+WHEN EXISTS (
+    SELECT 1 FROM lapides l
+    WHERE l.chave_hash = motim_lapide_hash(l.versao_hash, NEW.tipo, NEW.valor)
+)
+BEGIN
+    SELECT RAISE(ABORT, 'chave com lápide');
+END;

@@ -118,7 +118,8 @@ def test_professor_titular_da_usp_nao_prova_formacao(conn, relogio):
 def test_so_pos_vira_formacao_que_nao_qualifica_com_motivo_proprio(conn, relogio):
     pid = candidato(conn, "Mestre em Direito pela USP · Bacharel em Administração pela FGV")
     rodar(conn, relogio, ia=IAProibida())
-    assert status(conn, pid) == ("candidato", None)
+    # Decisão 26: só pós provada, sem dúvida, é descarte com o motivo próprio.
+    assert status(conn, pid) == ("descartado", Motivo.SO_POS.value)
     f = conn.execute("SELECT nivel, nivel_termo, qualifica, motivo FROM formacoes WHERE pessoa_id = ?", (pid,)).fetchone()
     assert tuple(f) == ("mestrado", "mestre", 0, Motivo.SO_POS.value)
     c = campos(conn, pid)
@@ -597,3 +598,118 @@ def test_config_das_paginas_fora_do_formato_e_erro(tmp_path, conteudo, trecho):
     caminho.write_text(conteudo, encoding="utf-8")
     with pytest.raises(ErroConfigPaginas, match=trecho):
         carregar_config(caminho)
+
+
+# decisão 26: só pós é descartado com motivo próprio, e fica a lápide
+
+POS = "LL.M. em Direito pela Universidade de São Paulo"
+
+
+def com_chave(conn, pid, slug="ana-exemplo"):
+    conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
+                 "VALUES (?, 'linkedin_slug', ?, 1, 'brave_search', ?)", (pid, slug, AGORA))
+    return pid
+
+
+def test_so_pos_e_descartado_com_motivo_e_lapide(conn, relogio):
+    pid = com_chave(conn, candidato(conn, POS))
+    conn.execute("UPDATE fontes SET enabled = 1 WHERE codigo = 'apollo'")
+    apollo = ApolloFalso()
+    r = rodar(conn, relogio, ia=IAProibida(), apollo=apollo)
+    assert r.status == motor.StatusRodada.OK
+    assert status(conn, pid) == ("descartado", "so_pos")
+    motivo_valor = conn.execute("SELECT motivo_valor FROM pessoas WHERE id = ?", (pid,)).fetchone()[0]
+    assert "só pós" in motivo_valor and NOME not in motivo_valor
+    # Não é estacionado nem segue adiante: descartado, sem tentativa gasta.
+    assert tentativas(conn, pid) == (0, "descartado_so_pos")
+    assert (r.contadores.descartados, dict(r.contadores.descartes_por_motivo)) == (1, {Motivo.SO_POS: 1})
+    assert r.contadores.buscados == r.contadores.descartados
+    assert conn.execute("SELECT de, para, motivo FROM transicoes WHERE pessoa_id = ? ORDER BY id DESC",
+                        (pid,)).fetchone()[:] == ("candidato", "descartado", "so_pos")
+    # A lápide da chave fica, com o motivo próprio, e barra a redescoberta.
+    assert conn.execute("SELECT motivo FROM lapides").fetchall()[0][0] == "so_pos"
+    assert banco.tem_lapide(conn, "linkedin_slug", "ana-exemplo", SEGREDO_TESTE)
+    assert resultado(conn, r.rodada_id)["lapides_so_pos"] == 1
+    # A formação que não qualifica fica gravada; quem vai ser descartado não vai ao Apollo.
+    f = conn.execute("SELECT nivel, qualifica, motivo FROM formacoes WHERE pessoa_id = ?", (pid,)).fetchone()
+    assert tuple(f) == ("llm", 0, "so_pos")
+    assert apollo.buscas == []
+    # Descartado não volta a ser candidato: a rodada seguinte não o avalia.
+    assert rodar(conn, relogio, ia=IAProibida()).contadores.buscados == 0
+
+
+def test_so_pos_com_lapide_ja_existente_nao_duplica(conn, relogio):
+    pid = com_chave(conn, candidato(conn, POS))
+    banco.gravar_lapide(conn, "linkedin_slug", "ana-exemplo", "pediu_nao_abordar", AGORA, SEGREDO_TESTE)
+    r = rodar(conn, relogio, ia=IAProibida())
+    assert status(conn, pid) == ("descartado", "so_pos")
+    assert [tuple(x) for x in conn.execute("SELECT motivo FROM lapides")] == [("pediu_nao_abordar",)]
+    assert "lapides_so_pos" not in resultado(conn, r.rodada_id)
+    assert "so_pos_sem_chave_para_lapide" not in resultado(conn, r.rodada_id)
+
+
+def test_so_pos_sem_chave_e_descartado_e_a_falta_da_lapide_fica_contada(conn, relogio):
+    pid = candidato(conn, POS)
+    r = rodar(conn, relogio, ia=IAProibida())
+    assert status(conn, pid) == ("descartado", "so_pos")
+    assert resultado(conn, r.rodada_id)["so_pos_sem_chave_para_lapide"] == 1
+
+
+def test_so_pos_sem_o_segredo_da_lapide_nao_descarta(conn, relogio):
+    pid = com_chave(conn, candidato(conn, POS))
+    ctx = motor.Contexto(conn, relogio, {"lista": "direito_usp"}, {"ia": IAProibida()}, None)
+    r = motor.executar(ctx, Enriquecimento())
+    assert r.status == motor.StatusRodada.PARCIAL
+    assert status(conn, pid) == ("candidato", None)
+    assert tentativas(conn, pid) == (0, "erro")
+    assert resultado(conn, r.rodada_id)["so_pos_sem_segredo_da_lapide"] == 1
+    assert conn.execute("SELECT count(*) FROM lapides").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("trechos, motivo_esperado", [
+    # Ambíguo sem IA: a graduação ainda pode estar ali.
+    ((POS, AMBIGUO), "ambíguo"),
+    # Escola e curso em cláusulas diferentes noutro trecho: dúvida.
+    ((POS, "Universidade de São Paulo. Sócio na área de Direito Empresarial"), "separadas"),
+    # Pós com escola e curso soltos (sem o par ligado): não está provada.
+    (("Mestrado em Economia pela USP e Direito",), "solta"),
+])
+def test_so_pos_com_duvida_continua_candidato(conn, relogio, trechos, motivo_esperado):
+    pid = com_chave(conn, candidato(conn, *trechos))
+    r = rodar(conn, relogio)
+    assert status(conn, pid) == ("candidato", None), motivo_esperado
+    assert r.contadores.descartados == 0 and conn.execute("SELECT count(*) FROM lapides").fetchone()[0] == 0
+
+
+def test_so_pos_com_o_ambiguo_resolvido_pela_ia_e_descartado(conn, relogio):
+    pid = com_chave(conn, candidato(conn, POS, AMBIGUO))
+    ia = IAFalsa(resposta_json(escola=("outra", "USP"), curso=("outro", "Direito"), nivel=("nao_coberto", None)))
+    rodar(conn, relogio, ia=ia)
+    assert len(ia.pedidos) == 1
+    assert status(conn, pid) == ("descartado", "so_pos")
+
+
+def test_so_pos_com_erro_da_ia_nao_descarta(conn, relogio):
+    pid = com_chave(conn, candidato(conn, POS, AMBIGUO))
+    rodar(conn, relogio, ia=IAFalsa(RespostaCliente(DesfechoTransporte.TRANSITORIO)))
+    assert status(conn, pid) == ("candidato", None)
+    assert tentativas(conn, pid) == (0, "erro")
+
+
+def test_so_pos_provada_e_pura():
+    from motim_crawler.enriquecimento import Trecho, avaliar_trechos, so_pos_provada
+
+    def avaliar(*textos):
+        return avaliar_trechos([Trecho(t, "brave_search", None, True) for t in textos], ano_atual=2026)
+
+    assert so_pos_provada(avaliar(POS), ambiguas_respondidas=0)
+    assert not so_pos_provada(avaliar(POS, "Bacharel em Direito pela USP"), ambiguas_respondidas=0)
+    assert not so_pos_provada(avaliar(POS, AMBIGUO), ambiguas_respondidas=0)
+    assert so_pos_provada(avaliar(POS, AMBIGUO), ambiguas_respondidas=1)
+    assert not so_pos_provada(avaliar("Bacharel em Administração pela FGV"), ambiguas_respondidas=0)
+
+
+def test_simulacao_conta_quem_seria_descartado_por_so_pos(conn, caminho_banco, relogio, saida):
+    candidato(conn, POS)
+    assert _cli(caminho_banco, relogio, saida) == 0
+    assert "1 com só pós provada, sem dúvida: seriam descartados" in saida.getvalue()

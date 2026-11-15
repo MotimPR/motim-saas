@@ -22,7 +22,16 @@ Regras primeiro, o caro só depois, e só para quem precisa:
 O critério de saída é ``CRITERIO_EM_ANALISE``. Abaixo dele a pessoa continua
 candidato e soma uma tentativa; no teto (``TETO_TENTATIVAS_ENRIQUECIMENTO``)
 vai para a_confirmar com ``MOTIVO_NO_TETO``. Erro de fonte ou de IA não soma
-tentativa: falha de infraestrutura não vira veto. Nada aqui descarta ninguém.
+tentativa: falha de infraestrutura não vira veto.
+
+Só pós (decisão 26 de 15/11/2026): quem tem pós, mestrado, doutorado ou LL.M.
+na Faculdade de Direito da USP provada (cláusula ligada pela regra, ou
+conferida da IA), sem a graduação, é descartado com ``so_pos`` e fica a
+lápide das chaves dele, para não ser redescoberto. É o único descarte daqui,
+e só sem dúvida pendente (``so_pos_provada``): cláusula ambígua sem resposta
+válida da IA, escola e curso em cláusulas diferentes, erro de fonte ou de IA
+e teto de chamadas deixam a pessoa como candidato, porque a graduação ainda
+pode aparecer. Sem o segredo da lápide, o descarte não acontece (erro).
 
 Os serviços (cliente de páginas, de IA e do Apollo) chegam pelo mapa de
 adaptadores do contexto, nas chaves ``pagina_web``, ``ia`` e ``apollo``.
@@ -50,7 +59,7 @@ from motim_crawler.apollo import (
     ErroApolloTransitorio,
     setor_e_porte,
 )
-from motim_crawler.banco import tem_lapide
+from motim_crawler.banco import gravar_lapides_da_pessoa, tem_lapide
 from motim_crawler.formacao import Formacao, Nivel, avaliar_formacao, epoca
 from motim_crawler.ia import ClienteIA, Desfecho as DesfechoIA, avaliar_com_ia, parece_injecao
 from motim_crawler.motivos import Motivo
@@ -75,6 +84,10 @@ TETO_TENTATIVAS_ENRIQUECIMENTO = 3
 
 # No teto, falta a graduação em Direito provada: é o "falta curso" do gate.
 MOTIVO_NO_TETO = Motivo.FALTA_CURSO
+
+# Só pós provada, sem graduação (decisão 26): descarte com lápide.
+MOTIVO_SO_POS = Motivo.SO_POS
+DESFECHO_SO_POS = "descartado_" + MOTIVO_SO_POS.value
 
 # Cláusulas ambíguas de uma pessoa que podem ir à IA numa rodada.
 MAX_TRECHOS_IA_POR_PESSOA = 2
@@ -221,6 +234,25 @@ def campos_da_formacao(a: AvaliacaoPessoa, *, erro_ia: str | None, ambiguo_sem_i
     campos["epoca"] = (_coberto(epoca(int(ano.valor)), ano.valor, "derivado") if ano.valor
                        else _nao_coberto("sem ano", "derivado"))
     return campos
+
+
+def pos_provada(achada: FormacaoAchada) -> bool:
+    """Pós (ou mestrado, doutorado, LL.M.) na USP em Direito, com o par ligado ou conferida da IA."""
+    return not achada.formacao.qualifica and (achada.formacao.ligada or achada.origem == "ia")
+
+
+def so_pos_provada(a: AvaliacaoPessoa, *, ambiguas_respondidas: int) -> bool:
+    """Só pós provada e nenhuma dúvida sobre a graduação (decisão 26). Pura.
+
+    Dúvida: cláusula ambígua sem resposta válida da IA (inclusive sem IA, ou
+    além do limite por pessoa) e escola e curso em cláusulas diferentes. Erro
+    de fonte, de IA e o teto de chamadas são conferidos por quem chama.
+    """
+    if any(f.formacao.qualifica for f in a.formacoes):
+        return False
+    if a.separadas or len(a.ambiguas) > ambiguas_respondidas:
+        return False
+    return any(pos_provada(f) for f in a.formacoes)
 
 
 def campo_papel(cargo: str | None) -> CampoAvaliado:
@@ -376,12 +408,14 @@ class Enriquecimento:
         servicos = _servicos(ctx)
         ano = ctx.relogio().year
         candidatos = _candidatos(ctx.conn, lista)
-        pelas_regras = ambiguos = urls = 0
+        pelas_regras = ambiguos = urls = so_pos = 0
         for pessoa in candidatos:
             trechos = _trechos_guardados(ctx.conn, pessoa.id)
             a = avaliar_trechos(trechos, ano_atual=ano)
             if any(f.formacao.qualifica for f in a.formacoes):
                 pelas_regras += 1
+            elif so_pos_provada(a, ambiguas_respondidas=0):
+                so_pos += 1
             elif any(f.trecho.ia_permitida for f in a.ambiguas):
                 ambiguos += 1
             urls += len(_urls_para_abrir(ctx.conn, pessoa.id, trechos))
@@ -391,6 +425,7 @@ class Enriquecimento:
             f"{len(candidatos)} candidato(s) na lista {lista}; critério de saída: graduação em Direito na USP "
             f"provada no trecho; teto de {TETO_TENTATIVAS_ENRIQUECIMENTO} tentativa(s).",
             f"{pelas_regras} atingiriam o critério só pelas regras guardadas.",
+            f"{so_pos} com só pós provada, sem dúvida: seriam descartados com so_pos e lápide (decisão 26).",
             f"{ambiguos} com trecho ambíguo: " + ("iriam à IA." if servicos.ia else "sem cliente de IA, ficariam abaixo."),
             f"{urls} URL(s) fora do LinkedIn por abrir: " + _situacao_paginas(ctx, servicos),
             f"Apollo (setor e porte): {'ligado' if servicos.apollo else 'desligado'}.",
@@ -502,15 +537,20 @@ class Enriquecimento:
         return novos, erro, adiada
 
     def _perguntar_ia(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, a: AvaliacaoPessoa, cliente: ClienteIA,
-                      c: Contadores, m: Counter[str], teto: int) -> tuple[str | None, bool]:
-        """Manda as cláusulas ambíguas à IA. Devolve o motivo do erro, se houve, e se o teto cortou."""
+                      c: Contadores, m: Counter[str], teto: int) -> tuple[str | None, bool, int]:
+        """Manda as cláusulas ambíguas à IA.
+
+        Devolve o motivo do erro, se houve, se o teto cortou e quantas
+        cláusulas tiveram resposta válida.
+        """
         conn = ctx.conn
         candidatas = [f for f in a.ambiguas if f.trecho.ia_permitida][:MAX_TRECHOS_IA_POR_PESSOA]
         if not candidatas:
             m["ambiguo_de_fonte_sem_ia"] += 1
-            return None, False
+            return None, False, 0
         erro: str | None = None
         adiada = False
+        respondidas = 0
         for indice, achada in enumerate(candidatas):
             if c.chamadas >= teto:
                 m["ia_adiada_por_teto"] += 1
@@ -541,6 +581,7 @@ class Enriquecimento:
                 continue
             if resultado.desfecho != DesfechoIA.VALIDA:
                 continue
+            respondidas += 1
             m["ia_invencoes"] += len(resultado.invencoes)
             campos = resultado.campos
             if campos["escola"].valor is None:
@@ -558,7 +599,7 @@ class Enriquecimento:
                 a.formacoes.append(FormacaoAchada(nova, achada.trecho, "ia", termos))
                 if nova.qualifica:
                     break
-        return erro, adiada
+        return erro, adiada, respondidas
 
     def _enriquecer(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, servicos: Servicos, c: Contadores,
                     m: Counter[str], teto: int) -> str:
@@ -579,19 +620,24 @@ class Enriquecimento:
         a = avaliar_trechos(trechos, ano_atual=ano)
         m["clausulas_com_cara_de_injecao"] += a.injecoes
         erro_ia: str | None = None
+        respondidas = 0
         tem_graduacao = any(f.formacao.qualifica for f in a.formacoes)
         sem_ia = servicos.ia is None or not caro_permitido
         if not tem_graduacao and a.ambiguas and not sem_ia:
             assert servicos.ia is not None
-            erro_ia, adiada_ia = self._perguntar_ia(ctx, rodada_id, pessoa, a, servicos.ia, c, m, teto)
+            erro_ia, adiada_ia, respondidas = self._perguntar_ia(ctx, rodada_id, pessoa, a, servicos.ia, c, m, teto)
             adiada = adiada or adiada_ia
         tem_graduacao = any(f.formacao.qualifica for f in a.formacoes)
+        # Só pós sem dúvida pendente (decisão 26): nem Apollo, vai ser descartado.
+        so_pos = (not erro_ia and not erro_fonte and not adiada
+                  and so_pos_provada(a, ambiguas_respondidas=respondidas))
 
         campos = campos_da_formacao(a, erro_ia=None if tem_graduacao else erro_ia, ambiguo_sem_ia=sem_ia)
         campos["papel"] = campo_papel(pessoa.cargo)
         campos["pais"] = campo_pais(a)
 
-        if caro_permitido and servicos.apollo is not None and not servicos.apollo_parado and c.chamadas < teto:
+        if (caro_permitido and not so_pos and servicos.apollo is not None and not servicos.apollo_parado
+                and c.chamadas < teto):
             c.chamadas += 1
             m["apollo_buscas"] += 1
             try:
@@ -621,12 +667,23 @@ class Enriquecimento:
             desfecho = "em_analise"
         elif erro_ia or erro_fonte:
             desfecho = "erro"
+        elif so_pos and ctx.segredo is None and self._tem_chave(conn, pessoa.id):
+            # Sem o segredo, a lápide não se calcula: o descarte espera (erro).
+            m["so_pos_sem_segredo_da_lapide"] += 1
+            desfecho = "erro"
+        elif so_pos:
+            desfecho = DESFECHO_SO_POS
         else:
             desfecho = None
-        return self._gravar(ctx, rodada_id, pessoa, a, campos, desfecho, c)
+        return self._gravar(ctx, rodada_id, pessoa, a, campos, desfecho, c, m)
+
+    @staticmethod
+    def _tem_chave(conn: sqlite3.Connection, pessoa_id: int) -> bool:
+        return conn.execute("SELECT 1 FROM identificadores WHERE pessoa_id = ? LIMIT 1", (pessoa_id,)).fetchone() is not None
 
     def _gravar(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, a: AvaliacaoPessoa,
-                campos: Mapping[str, CampoAvaliado], desfecho: str | None, c: Contadores) -> str:
+                campos: Mapping[str, CampoAvaliado], desfecho: str | None, c: Contadores,
+                m: Counter[str]) -> str:
         conn = ctx.conn
         agora = agora_iso(ctx.relogio)
         lista = str(ctx.parametros.get("lista", "direito_usp"))
@@ -664,6 +721,16 @@ class Enriquecimento:
             c.alterados += 1
         elif desfecho == "erro":
             c.erros += 1
+        elif desfecho == DESFECHO_SO_POS:
+            novo_status, motivo = "descartado", MOTIVO_SO_POS
+            # A lápide primeiro, na mesma transação do descarte.
+            if self._tem_chave(conn, pessoa.id):
+                lapides = gravar_lapides_da_pessoa(conn, pessoa.id, MOTIVO_SO_POS.value, agora, ctx.segredo)
+                if lapides:
+                    m["lapides_so_pos"] += lapides
+            else:
+                m["so_pos_sem_chave_para_lapide"] += 1
+            c.descartar(MOTIVO_SO_POS)
         else:
             tentativas += 1
             if tentativas >= TETO_TENTATIVAS_ENRIQUECIMENTO:
@@ -680,8 +747,12 @@ class Enriquecimento:
                 rodada_id = excluded.rodada_id, avaliado_em = excluded.avaliado_em
             """, (pessoa.id, tentativas, desfecho, rodada_id, agora))
         if novo_status is not None:
-            motivo_valor = (f"{tentativas} tentativa(s) de enriquecimento sem a graduação provada"
-                            if motivo is not None else None)
+            if motivo == MOTIVO_SO_POS:
+                motivo_valor = "só pós-graduação na USP provada no trecho, sem a graduação"
+            elif motivo is not None:
+                motivo_valor = f"{tentativas} tentativa(s) de enriquecimento sem a graduação provada"
+            else:
+                motivo_valor = None
             valor_motivo = motivo.value if motivo is not None else None
             conn.execute(
                 "UPDATE pessoas SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ? "
