@@ -38,6 +38,11 @@ from motim_crawler.agenda_config import (
 )
 from motim_crawler.alerta import Alerta, Canais, FabricaSmtp, TransporteSlack, caminho_estado, entregar
 from motim_crawler.arquivos import escrever_atomico
+from motim_crawler.brave.cliente import AdaptadorBrave, ClienteBrave, ErroConfiguracaoBrave, token_do_ambiente
+from motim_crawler.brave.config import ConfigBrave, ErroConfigBrave
+from motim_crawler.brave.config import carregar_config as carregar_config_brave
+from motim_crawler.brave.cota import ControleCota
+from motim_crawler.brave.sondagem import ErroSelecao, Sondagem, relatorio_markdown, selecionar
 from motim_crawler.banco import (
     ErroBanco,
     abrir,
@@ -62,7 +67,8 @@ from motim_crawler.fila import (
     ultima_sincronizacao_exclusoes,
 )
 from motim_crawler.hubspot.abordagem import abordar_no_hubspot, planejar_abordagem
-from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroHubSpot, Transporte, transporte_urllib
+from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroHubSpot
+from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.hubspot.config import ConfigHubSpot, ErroConfigHubSpot, carregar_config
 from motim_crawler.hubspot.exclusoes import ErroSincronizacao, sincronizar_exclusoes
 from motim_crawler.importadores.config import ErroConfigImportadores, carregar_config as carregar_config_importadores
@@ -71,6 +77,7 @@ from motim_crawler.importadores.cvm import AdaptadorCvm, ImportarCvm
 from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
 from motim_crawler import relacoes
 from motim_crawler.motivos import Status
+from motim_crawler.registro import ErroRegistro, carregar_registro, pendentes_no_banco
 from motim_crawler.relogio import Relogio, iso, ler_iso, relogio_sistema
 from motim_crawler import rodada as motor
 from motim_crawler.saude import com_aviso_de_config, diagnosticar, diagnostico_sem_banco
@@ -120,6 +127,18 @@ def _parser() -> argparse.ArgumentParser:
     origem.add_argument("--criar-no-hubspot", action="store_true",
                         help="cria (ou reaproveita) o contato e o negócio no HubSpot pela API")
     abo.add_argument("--apply", action="store_true", help="grava e chama o HubSpot (sem isto, só simula)")
+
+    son = sub.add_parser("sondar", help="F0: mede uma amostra de consultas da Brave (sem gravar pessoa)")
+    son.add_argument("--lista", default="direito_usp", help="código da lista do registro (padrão: direito_usp)")
+    son.add_argument("--consulta", action="append", default=[], metavar="ID",
+                     help="id do registro; repetível. Sem ele, entra a amostra (pendentes primeiro)")
+    son.add_argument("--amostra", type=int, help="consultas na amostra (padrão: config/brave.toml)")
+    son.add_argument("--teto-chamadas", type=int, help="teto de chamadas da sondagem (padrão: config/brave.toml)")
+    son.add_argument("--forcar", action="store_true",
+                     help="roda também as consultas desligadas nomeadas em --consulta (fica gravado na rodada)")
+    son.add_argument("--config-brave", help="config da Brave (padrão: MOTIM_BRAVE_CONFIG ou config/brave.toml)")
+    son.add_argument("--registro", help="registro de consultas (padrão: MOTIM_REGISTRO_CONSULTAS ou config/consultas.toml)")
+    son.add_argument("--apply", action="store_true", help="chama a Brave e grava a rodada (sem isto, só simula)")
 
     hub = sub.add_parser("hubspot", help="integração com o HubSpot")
     hub_sub = hub.add_subparsers(dest="acao_hubspot", required=True)
@@ -187,6 +206,7 @@ def main(
     adaptadores: Mapping[str, AdaptadorFonte] | None = None,
     saida: TextIO | None = None,
     transporte_hubspot: Transporte | None = None,
+    transporte_brave: Transporte | None = None,
     dormir: Callable[[float], None] = time.sleep,
     monotonico: Callable[[], float] = time.monotonic,
     ambiente: Mapping[str, str] | None = None,
@@ -219,6 +239,8 @@ def main(
             return _abordado(banco, args.pessoa, args.lista, args.hubspot_id, args.apply, relogio, dizer, config())
         if args.comando == "hubspot":
             return _sincronizar_exclusoes(banco, args.apply, relogio, dizer, config(), cliente)
+        if args.comando == "sondar":
+            return _sondar(banco, args, relogio, dizer, transporte_brave or transporte_urllib, dormir, monotonico)
         if args.comando == "importar":
             return _importar(banco, args, relogio, dizer)
         if args.comando == "cowork" and args.acao_cowork == "gerar":
@@ -253,6 +275,15 @@ def main(
         # A mensagem do cliente não tem token nem dado pessoal.
         dizer(f"ERRO do HubSpot ({type(exc).__name__}): {exc}")
         return SAIDA_FALHA
+    except (ErroConfigBrave, ErroRegistro) as exc:
+        dizer(f"ERRO de configuração ({type(exc).__name__}): {exc}")
+        return SAIDA_FALHA
+    except ErroConfiguracaoBrave as exc:
+        dizer(f"ERRO: {exc}")
+        return SAIDA_FALHA
+    except ErroSelecao as exc:
+        dizer(f"RECUSADO: {exc}")
+        return SAIDA_ARGUMENTO
     except ErroConfigImportadores as exc:
         dizer(f"ERRO de configuração dos importadores: {exc}")
         return SAIDA_FALHA
@@ -646,6 +677,84 @@ def _linhas_importacao(rotulo: str, c: motor.Contadores, resultado: Mapping[str,
     if resultado:
         linhas.append("resultado: " + ", ".join(f"{k}={v}" for k, v in sorted(resultado.items())))
     return linhas
+
+
+def _sondar(banco: Path, args, relogio: Relogio, dizer, transporte: Transporte,
+            dormir: Callable[[float], None], monotonico: Callable[[], float]) -> int:
+    """F0. Simula por padrão (sem chamada); com --apply chama a Brave dentro da cota e grava a rodada."""
+    config = carregar_config_brave(args.config_brave)
+    registro = carregar_registro(args.registro)
+    amostra = config.sondagem.amostra if args.amostra is None else args.amostra
+    teto = config.sondagem.teto_chamadas if args.teto_chamadas is None else args.teto_chamadas
+    if teto < 1:
+        raise ErroSelecao("o teto de chamadas precisa ser de pelo menos 1")
+    segredo = segredo_do_ambiente()
+
+    def montar(conn: sqlite3.Connection, fabrica=None) -> tuple[Sondagem, dict]:
+        selecao = selecionar(registro, lista=args.lista, nomeadas=args.consulta, amostra=amostra,
+                             forcar=args.forcar, pendentes=pendentes_no_banco(conn))
+        etapa = Sondagem(registro, selecao, config, teto, fabrica)
+        return etapa, etapa.parametros(args.lista, args.forcar)
+
+    if not args.apply:
+        # Simulação: banco só leitura, nenhuma chave lida e nenhuma chamada.
+        conn = abrir(banco, somente_leitura=True, segredo=segredo)
+        try:
+            etapa, parametros = montar(conn)
+            plano = motor.simular(motor.Contexto(conn, relogio, parametros, {}, segredo), etapa)
+        finally:
+            conn.close()
+        dizer("[simulação] sondagem da F0 (Brave)")
+        for linha in plano.linhas:
+            dizer(f"[simulação] {linha}")
+        dizer("[simulação] nada gravado. Use --apply para chamar a Brave.")
+        return SAIDA_OK
+
+    # A chave é lida antes da trava: sem ela, nada é aberto nem gravado.
+    token = token_do_ambiente()
+
+    def fabrica(cota: ControleCota) -> AdaptadorBrave:
+        cliente = ClienteBrave(token, api=config.api, teto_chamadas=teto, transporte=transporte, dormir=dormir,
+                               monotonico=monotonico, reservar_chamada=cota.reservar)
+        return AdaptadorBrave(cliente)
+
+    with TravaBanco(banco):
+        conn = abrir(banco, segredo=segredo)
+        try:
+            orfas = motor.reconciliar_orfas(conn, relogio)
+            if orfas:
+                dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
+            etapa, parametros = montar(conn, fabrica)
+            ctx = motor.Contexto(conn, relogio, parametros, {}, segredo)
+            try:
+                resultado = motor.executar(ctx, etapa)
+            except motor.RodadaInterrompida as exc:
+                _relatorio_sondagem(conn, banco, exc.rodada_id, config, etapa, dizer)
+                dizer(f"sondagem {exc.rodada_id} interrompida (Ctrl+C); gravada como interrompida.")
+                return SAIDA_INTERROMPIDA
+            except motor.RodadaAbortada as exc:
+                _relatorio_sondagem(conn, banco, exc.rodada_id, config, etapa, dizer)
+                dizer(f"sondagem {exc.rodada_id} abortada: {exc.erro}")
+                return SAIDA_FALHA
+            _relatorio_sondagem(conn, banco, resultado.rodada_id, config, etapa, dizer)
+        finally:
+            conn.close()
+    c = resultado.contadores
+    dizer(f"sondagem {resultado.rodada_id}: {resultado.status.value}; chamadas={c.chamadas} resultados={c.buscados} "
+          f"novos_unicos={c.novos} ja_no_banco={c.duplicados} erros={c.erros} pendentes={c.pendentes}")
+    return {
+        motor.StatusRodada.OK: SAIDA_OK,
+        motor.StatusRodada.PARCIAL: SAIDA_PARCIAL,
+    }.get(resultado.status, SAIDA_FALHA)
+
+
+def _relatorio_sondagem(conn, banco: Path, rodada_id: int, config: ConfigBrave, etapa: Sondagem, dizer) -> None:
+    # Ao lado do banco (data/, fora do git e do vault), só com números agregados.
+    destino = banco.resolve().parent / "sondagens" / f"sondagem-{rodada_id:05d}.md"
+    texto = relatorio_markdown(conn, rodada_id, motor.resumo_markdown(conn, rodada_id),
+                               cota_mensal=config.cota_mensal, limite_restante=etapa.limite_restante)
+    escrever_atomico(destino, texto)
+    dizer(f"relatório da sondagem em {destino}")
 
 
 def _caminho_relatorio(banco: Path, rodada_id: int, etapa: str) -> Path:

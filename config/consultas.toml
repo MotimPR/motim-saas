@@ -1,0 +1,217 @@
+# Registro versionado de consultas (lido por motim_crawler/registro.py).
+#
+# Só a definição, sem nomes: o estado e as estatísticas ficam no banco local.
+# Toda chave é obrigatória (fonte e motivo_desligada à parte) e chave
+# desconhecida é erro. Regras:
+# - id estável, em minúsculas, dígitos e hífen. Consulta alterada é consulta
+#   nova: texto mudado ganha id novo, e a antiga fica desligada com motivo;
+# - toda consulta declara a lista de afinidade (código da tabela listas);
+# - caso_esperado descreve o perfil que a consulta deve trazer por padrão,
+#   NUNCA por nome real;
+# - desligada (enabled = false) diz o motivo e só roda com --forcar;
+# - critica = true: a consulta de que a lista depende (zero nela é alerta);
+# - fixa_por_estrategia = true: recorte escasso e valioso, que não desliga
+#   por "zero novo único";
+# - hipotese = true até a F0 medir a consulta numa sondagem datada.
+#
+# fonte é opcional e vale brave_search quando ausente.
+#
+# Todas as consultas abaixo são hipótese até a F0 (sondagem).
+
+versao = 1
+
+# Direito + USP
+
+[[consulta]]
+id = "dusp-diretor"
+texto = 'site:linkedin.com/in "Direito" "USP" diretor'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = true
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretor no título e Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-diretora"
+texto = 'site:linkedin.com/in "Direito" "USP" diretora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = true
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretora no título e Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-ceo"
+texto = 'site:linkedin.com/in "Direito" "USP" CEO'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com CEO no título e Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-socio-fundador"
+texto = 'site:linkedin.com/in "Direito" "USP" "sócio-fundador"'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de sócio-fundador de empresa com Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-socia-fundadora"
+texto = 'site:linkedin.com/in "Direito" "USP" "sócia-fundadora"'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de sócia-fundadora de empresa com Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-conselheiro"
+texto = 'site:linkedin.com/in "Direito" "USP" conselheiro'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de conselheiro de administração com Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-conselheira"
+texto = 'site:linkedin.com/in "Direito" "USP" conselheira'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de conselheira de administração com Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-presidente"
+texto = 'site:linkedin.com/in "Direito" "USP" presidente'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com presidente no título e Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-presidenta"
+texto = 'site:linkedin.com/in "Direito" "USP" presidenta'
+lista = "direito_usp"
+tier = 3
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com presidenta no título e Direito com USP no trecho"
+hipotese = true
+
+[[consulta]]
+id = "dusp-general-counsel"
+texto = 'site:linkedin.com/in "Direito" "USP" "general counsel"'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de general counsel (ponte) com Direito com USP no trecho, em português ou inglês"
+hipotese = true
+
+# Direito + Universidade de São Paulo
+
+[[consulta]]
+id = "duniv-diretor"
+texto = 'site:linkedin.com/in "Direito" "Universidade de São Paulo" diretor'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretor no título e Direito pela Universidade de São Paulo no trecho"
+hipotese = true
+
+[[consulta]]
+id = "duniv-diretora"
+texto = 'site:linkedin.com/in "Direito" "Universidade de São Paulo" diretora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretora no título e Direito pela Universidade de São Paulo no trecho"
+hipotese = true
+
+# Largo São Francisco (o par já liga escola e curso)
+
+[[consulta]]
+id = "largo-diretor"
+texto = 'site:linkedin.com/in "Largo São Francisco" diretor'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretor no título e Largo São Francisco no trecho"
+hipotese = true
+
+[[consulta]]
+id = "largo-diretora"
+texto = 'site:linkedin.com/in "Largo São Francisco" diretora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretora no título e Largo São Francisco no trecho"
+hipotese = true
+
+[[consulta]]
+id = "largo-socio"
+texto = 'site:linkedin.com/in "Largo São Francisco" sócio'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de sócio de empresa com Largo São Francisco no trecho"
+hipotese = true
+
+[[consulta]]
+id = "largo-socia"
+texto = 'site:linkedin.com/in "Largo São Francisco" sócia'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de sócia de empresa com Largo São Francisco no trecho"
+hipotese = true
+
+# Desligada de exemplo: só roda nomeada e com --forcar.
+
+[[consulta]]
+id = "largo-de-diretor"
+texto = 'site:linkedin.com/in "Largo de São Francisco" diretor'
+lista = "direito_usp"
+tier = 3
+enabled = false
+motivo_desligada = "variante da grafia de largo-diretor; liga só se a F0 mostrar rendimento próprio"
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretor no título e Largo de São Francisco no trecho"
+hipotese = true

@@ -38,7 +38,7 @@ def sem_credencial_nem_rede(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "create_connection", _sem_rede)
     monkeypatch.setattr(socket.socket, "connect", _sem_rede)
 
-    # O urllib real (o transporte de produção do cliente do HubSpot) nunca
+    # O urllib real (o transporte de produção dos clientes do HubSpot e da Brave) nunca
     # roda em teste: os testes usam transporte falso.
     def _sem_urllib(*args, **kwargs):
         raise AssertionError("teste tentou usar o urllib real")

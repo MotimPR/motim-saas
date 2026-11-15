@@ -305,3 +305,29 @@ def test_trava_do_ciclo_nao_e_a_do_banco(caminho_banco):
         with TravaBanco(caminho_banco):
             pass
     assert sqlite3.connect(caminho_banco).execute("SELECT 1").fetchone() == (1,)
+
+
+def test_sondagem_fica_fora_do_ciclo_e_nao_muda_a_decisao_dele(caminho_banco, conn, relogio, saida):
+    # A etapa 'sondagem' (F0, migração 0006) é manual: não entra no ciclo diário,
+    # e as linhas dela em rodadas não confundem as guardas nem a leitura do filho.
+    assert "sondagem" not in [e.nome for e in ETAPAS_CICLO]
+    with pytest.raises(ValueError):
+        novo_ciclo(caminho_banco, relogio, io.StringIO(), etapas=(etapa_script("sondagem", "pass"),))
+    for status in ("ok", "abortada"):
+        conn.execute(
+            "INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, terminada_em)"
+            " VALUES ('sondagem', ?, 'f0', '{}', 'teste', 1, '2026-11-14T10:00:00Z', '2026-11-14T10:05:00Z')",
+            (status,))
+    conn.commit()
+    resultado = novo_ciclo(caminho_banco, relogio, saida).executar()
+    assert situacoes(resultado) == [
+        ("descoberta", Situacao.PULADA_GUARDA),
+        ("enriquecimento", Situacao.PULADA_GUARDA),
+        ("repontuar", Situacao.OK),
+        ("gate", Situacao.PULADA_GUARDA),
+        ("confirmacao", Situacao.PULADA_GUARDA),
+    ]
+    assert resultado.codigo_saida() == 0
+    gravadas = linhas(conn)
+    assert [(r["etapa"], r["status"]) for r in gravadas[:2]] == [("sondagem", "ok"), ("sondagem", "abortada")]
+    assert all(r["etapa"] != "sondagem" for r in gravadas[2:])
