@@ -4,15 +4,20 @@ Agendado à parte do ciclo, como uma segunda tarefa do Agendador de Tarefas,
 para alertar mesmo quando o ciclo nem começa (máquina desligada na hora,
 tarefa desabilitada, ambiente virtual quebrado). Só lê o banco:
 
-- o sinal de vida é o ``terminada_em`` da última rodada ``ok``; qualquer outro
-  status (parcial, abortada, interrompida, em andamento) não conta;
-- passou do prazo (36 horas por padrão) sem rodada ok: alerta;
-- nenhuma rodada ok registrada: alerta;
-- rodada em falha (abortada ou interrompida) que terminou depois da última ok:
-  alerta. Assim a falha de uma etapa não fica escondida pela etapa seguinte do
-  mesmo ciclo que terminou ok antes dela, nem por uma etapa pulada;
-- rodada em andamento há mais que o teto: alerta (processo travado ou morto
-  sem ninguém fechar a linha);
+- o sinal de vida é o ``terminada_em`` da última rodada ``ok`` aberta pelo
+  ``ciclo`` agendado, a que leva a marca ``"ciclo"`` em ``parametros`` (ver
+  ``ciclo.py``). Rodada manual (sondagem, importação, Cowork, comando avulso)
+  continua gravada, mas não conta: senão ela reiniciaria o prazo e esconderia
+  um agendador parado. Qualquer outro status (parcial, abortada, interrompida,
+  em andamento) também não conta;
+- passou do prazo (36 horas por padrão) sem rodada ok do ciclo: alerta;
+- nenhuma rodada ok do ciclo registrada: alerta;
+- rodada em falha (abortada ou interrompida), do ciclo ou manual, que terminou
+  depois da última ok do ciclo: alerta. Assim a falha de uma etapa não fica
+  escondida pela etapa seguinte do mesmo ciclo que terminou ok antes dela, nem
+  por uma etapa pulada, nem por uma rodada manual ok;
+- rodada em andamento há mais que o teto, do ciclo ou manual: alerta (processo
+  travado ou morto sem ninguém fechar a linha);
 - banco que não abre: alerta.
 
 A mensagem leva só contagens, etapa, status e data. O texto livre da coluna
@@ -27,9 +32,12 @@ from datetime import datetime, timedelta
 
 from motim_crawler.agenda_config import ConfigSaude
 from motim_crawler.alerta import Alerta
+from motim_crawler.ciclo import CHAVE_CICLO
 from motim_crawler.relogio import Relogio, iso, ler_iso
 
 STATUS_DE_FALHA = ("abortada", "interrompida")
+# Rodada aberta pelo ciclo agendado: o filho grava o id do ciclo em ``parametros``.
+DO_CICLO = f"json_extract(parametros, '$.{CHAVE_CICLO}') IS NOT NULL"
 
 
 @dataclass(frozen=True)
@@ -75,12 +83,14 @@ def diagnosticar(conn: sqlite3.Connection, relogio: Relogio, config: ConfigSaude
     total = conn.execute("SELECT count(*) FROM rodadas").fetchone()[0]
 
     ok = conn.execute(
-        "SELECT id, etapa, terminada_em FROM rodadas WHERE status = 'ok' ORDER BY terminada_em DESC, id DESC LIMIT 1"
+        f"SELECT id, etapa, terminada_em FROM rodadas WHERE status = 'ok' AND {DO_CICLO} "
+        "ORDER BY terminada_em DESC, id DESC LIMIT 1"
     ).fetchone()
     if ok is None:
         problemas.append(Problema(
-            "sem_rodada_ok", "nenhuma rodada ok",
-            f"Nenhuma rodada terminou ok até agora ({total} rodada(s) registrada(s)).",
+            "sem_rodada_ok", "nenhum ciclo ok",
+            f"Nenhuma rodada do ciclo agendado terminou ok até agora ({total} rodada(s) registrada(s), "
+            "contando as manuais).",
         ))
         ultima_ok = None
     else:
@@ -89,7 +99,7 @@ def diagnosticar(conn: sqlite3.Connection, relogio: Relogio, config: ConfigSaude
         if idade > timedelta(hours=config.prazo_horas):
             problemas.append(Problema(
                 "atrasada", "rodada parada",
-                f"A última rodada ok ({ok['etapa']}, rodada {ok['id']}) terminou em {_data(ultima_ok)}, há "
+                f"A última rodada ok do ciclo ({ok['etapa']}, rodada {ok['id']}) terminou em {_data(ultima_ok)}, há "
                 f"{_horas(idade)} h; o prazo é {config.prazo_horas} h.",
             ))
 
@@ -105,7 +115,7 @@ def diagnosticar(conn: sqlite3.Connection, relogio: Relogio, config: ConfigSaude
             (*STATUS_DE_FALHA, ok["terminada_em"], ok["terminada_em"], ok["id"])).fetchall()
     if falhas:
         recente = falhas[0]
-        depois = "depois da última ok" if ok is not None else "e nenhuma terminou ok"
+        depois = "depois da última ok do ciclo" if ok is not None else "e nenhuma do ciclo terminou ok"
         problemas.append(Problema(
             f"falha:{recente['id']}", "rodada em falha",
             f"{len(falhas)} rodada(s) terminaram em falha {depois}; a mais recente: etapa {recente['etapa']}, "
@@ -126,8 +136,9 @@ def diagnosticar(conn: sqlite3.Connection, relogio: Relogio, config: ConfigSaude
 
     abertas = conn.execute("SELECT count(*) FROM rodadas WHERE status = 'em_andamento'").fetchone()[0]
     linhas = [
-        f"Última rodada ok: {_data(ultima_ok) if ultima_ok else 'nenhuma'}.",
-        f"Rodadas registradas: {total}; em andamento: {abertas}; em falha depois da última ok: {len(falhas)}.",
+        f"Última rodada ok do ciclo: {_data(ultima_ok) if ultima_ok else 'nenhuma'}.",
+        f"Rodadas registradas: {total}; em andamento: {abertas}; em falha depois da última ok do ciclo: "
+        f"{len(falhas)}.",
     ]
     return Diagnostico(agora, tuple(problemas), tuple(linhas))
 

@@ -15,14 +15,29 @@ AMBIENTE = {"MOTIM_SLACK_WEBHOOK": "https://hooks.slack.com/services/T0/B0/sinte
             "MOTIM_SLACK_MENCAO": "U0SINTETICO"}
 
 
-def rodada(conn, status, horas_atras, etapa="repontuar", erro=None, duracao_min=5):
+def rodada(conn, status, horas_atras, etapa="repontuar", erro=None, duracao_min=5, ciclo=True, parametros=None):
+    """Por padrão, rodada aberta pelo ciclo agendado (com a marca); ``ciclo=False`` é a manual."""
     fim = MOMENTO - timedelta(hours=horas_atras)
     inicio = fim - timedelta(minutes=duracao_min)
+    dados = dict(parametros or {})
+    if ciclo:
+        dados["ciclo"] = iso(inicio)
     cursor = conn.execute(
         "INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, terminada_em, "
-        "erro) VALUES (?, ?, 'teste', '{}', '0', 1, ?, ?, ?)",
-        (etapa, status, iso(inicio), None if status == "em_andamento" else iso(fim), erro))
+        "erro) VALUES (?, ?, 'teste', ?, '0', 1, ?, ?, ?)",
+        (etapa, status, json.dumps(dados), iso(inicio), None if status == "em_andamento" else iso(fim), erro))
     return int(cursor.lastrowid)
+
+
+def sondagem(conn, horas_atras, status="ok"):
+    """Sondagem manual da Brave: descoberta avulsa, sem a marca do ciclo."""
+    return rodada(conn, status, horas_atras, etapa="descoberta", ciclo=False,
+                  parametros={"fonte": "brave", "lista": "direito_usp", "teto_chamadas": 1})
+
+
+def importacao(conn, horas_atras, status="ok"):
+    return rodada(conn, status, horas_atras, etapa="importacao", ciclo=False,
+                  parametros={"fonte": "linkedin_export", "arquivo": "Connections.csv"})
 
 
 class SlackFalso:
@@ -91,6 +106,51 @@ def test_falha_antiga_coberta_por_ok_mais_nova_nao_alerta(conn):
     rodada(conn, "abortada", 5, etapa="descoberta")
     rodada(conn, "ok", 2)
     assert chaves(conn) == []
+
+
+def test_sondagem_ok_recente_nao_esconde_ciclo_velho(conn):
+    rodada(conn, "ok", 40, etapa="descoberta")
+    sondagem(conn, 1)
+    assert chaves(conn) == ["atrasada"]
+    descricao = diagnosticar(conn, relogio_fixo(MOMENTO), SAUDE_RESERVA).problemas[0].descricao
+    assert "há 40 h" in descricao
+
+
+def test_importacao_ok_recente_nao_esconde_ciclo_velho(conn):
+    rodada(conn, "ok", 37)
+    importacao(conn, 0.5)
+    rodada(conn, "ok", 2, etapa="repontuar", ciclo=False)
+    assert chaves(conn) == ["atrasada"]
+
+
+def test_ciclo_ok_recente_nao_alerta(conn):
+    sondagem(conn, 50)
+    importacao(conn, 45)
+    rodada(conn, "ok", 3, etapa="descoberta")
+    rodada(conn, "parcial", 2.9, etapa="enriquecimento")
+    rodada(conn, "ok", 2.8, etapa="repontuar")
+    assert chaves(conn) == []
+
+
+def test_nenhum_ciclo_alerta_mesmo_com_manuais_ok(conn):
+    sondagem(conn, 1)
+    importacao(conn, 0.5)
+    assert chaves(conn) == ["sem_rodada_ok"]
+    descricao = diagnosticar(conn, relogio_fixo(MOMENTO), SAUDE_RESERVA).problemas[0].descricao
+    assert "ciclo agendado" in descricao and "2 rodada(s)" in descricao
+
+
+def test_falha_manual_depois_do_ciclo_ok_alerta_e_ok_manual_nao_cobre(conn):
+    rodada(conn, "ok", 5)
+    falha = sondagem(conn, 3, status="abortada")
+    sondagem(conn, 1)
+    assert chaves(conn) == [f"falha:{falha}"]
+
+
+def test_manual_travada_tambem_alerta(conn):
+    rodada(conn, "ok", 2)
+    parada = rodada(conn, "em_andamento", 0, etapa="importacao", duracao_min=7 * 60, ciclo=False)
+    assert chaves(conn) == [f"em_andamento:{parada}"]
 
 
 def test_rodada_em_andamento_alem_do_teto_alerta(conn):

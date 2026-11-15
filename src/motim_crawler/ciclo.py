@@ -16,6 +16,12 @@ Felipe pelo Agendador de Tarefas do Windows, com trava contra duas rodadas.
   ``parametros``. Etapa pulada (pela guarda ou por falta de implementação) e
   etapa que não rodou ficam ``parcial``, nunca ``ok``: só uma rodada que fez o
   trabalho conta como sinal de vida para o verificador.
+- Marca do ciclo: o filho recebe o id do ciclo na variável ``MOTIM_CICLO`` e
+  grava ``"ciclo": <id>`` nos ``parametros`` da própria rodada, como as linhas
+  que o ciclo grava. O verificador (``saude verificar``) só conta como sinal de
+  vida a rodada ``ok`` com essa marca: rodada manual (sondagem, importação,
+  Cowork, comando avulso) é gravada do mesmo jeito, mas sem a marca, e não
+  esconde um agendador parado.
 - Guarda por pré-condição de dado: sem consulta ativa, a descoberta não roda;
   sem exclusões frescas do HubSpot, a fila não é montada; sem o gate ok neste
   ciclo, a confirmação não roda.
@@ -64,6 +70,10 @@ CODIGO_INTERROMPIDA = 130
 # Tempo para o filho fechar a própria linha depois do pedido de término.
 SEGUNDOS_PARA_TERMINAR = 10
 VARIAVEL_TOKEN_HUBSPOT = "MOTIM_HUBSPOT_TOKEN"
+# O ciclo passa o seu id ao filho por esta variável; o filho grava o id em
+# ``parametros`` com a chave CHAVE_CICLO, e o verificador conta só essas rodadas.
+VARIAVEL_CICLO = "MOTIM_CICLO"
+CHAVE_CICLO = "ciclo"
 
 
 class Situacao(StrEnum):
@@ -190,9 +200,12 @@ def argv_base_padrao(banco: Path, *, config_hubspot: str | None = None) -> list[
     return argv
 
 
-def ambiente_do_filho(ambiente: Mapping[str, str]) -> dict[str, str]:
-    """O filho importa o mesmo código do pai e escreve em UTF-8."""
+def ambiente_do_filho(ambiente: Mapping[str, str], id_ciclo: str = "") -> dict[str, str]:
+    """O filho importa o mesmo código do pai, escreve em UTF-8 e leva a marca do ciclo."""
     filho = dict(ambiente)
+    filho.pop(VARIAVEL_CICLO, None)
+    if id_ciclo:
+        filho[VARIAVEL_CICLO] = id_ciclo
     raiz = str(Path(__file__).resolve().parents[1])
     atual = filho.get("PYTHONPATH", "")
     filho["PYTHONPATH"] = raiz + (os.pathsep + atual if atual else "")
@@ -348,7 +361,7 @@ class Ciclo:
 
     def _inserir(self, conn: sqlite3.Connection, nome: str, status: StatusRodada, situacao: Situacao,
                  motivo: str, iniciada_em: str) -> int:
-        parametros = {"ciclo": self.id_ciclo, "situacao": situacao.value}
+        parametros = {CHAVE_CICLO: self.id_ciclo, "situacao": situacao.value}
         cursor = conn.execute(
             """
             INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em,
@@ -404,7 +417,7 @@ class Ciclo:
 
     def _rodar_filho(self, argumentos: Sequence[str], teto: float) -> FimDoFilho:
         argv = [*self.argv_base, *argumentos]
-        processo = self.lancar(argv, ambiente_do_filho(self.ambiente))
+        processo = self.lancar(argv, ambiente_do_filho(self.ambiente, self.id_ciclo))
         return _esperar(processo, teto)
 
     def _descrever_fim(self, fim: FimDoFilho, teto_etapa: int, pelo_total: bool,
