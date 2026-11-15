@@ -9,9 +9,11 @@ O gate é a etapa 3 do pipeline da proposta e também a reconfirmação de cargo
 - confirmado é o fim da linha: só sai pela reconfirmação de cargo, para
   a_confirmar (cargo conferido há mais de ``DIAS_VALIDADE_CARGO`` dias, que é
   o que manda a pessoa para a lista de reconfirmação do Cowork) ou pausado;
+- pausado não volta pelo gate: volta pela lista de reconfirmação do Cowork,
+  depois do prazo (``fila.pausado_volta_a_reconfirmar``);
 - a confirmar com motivo inconclusivo (a conferência não concluiu, erro de
   fonte) fica como está: só evidência nova, pela conferência, o tira dali;
-- candidato é do enriquecimento, e descartado e pausado não voltam pelo gate.
+- candidato é do enriquecimento, e descartado não volta.
 
 A decisão é sempre ``fila.elegivel_para_abordar`` (status pela
 ``status_a_gravar``, terceira camada pela ``situacao_na_fila``): a mesma
@@ -34,6 +36,7 @@ from dataclasses import dataclass, replace
 
 from motim_crawler.fila import (
     HORAS_VALIDADE_EXCLUSOES,
+    MOTIVO_VALOR_GATE,
     Lista,
     bloqueio_por_exclusoes,
     carregar_para_fila,
@@ -58,7 +61,9 @@ STATUS_DO_GATE: frozenset[Status] = frozenset({
     Status.EM_ANALISE, Status.QUALIFICADO, Status.A_CONFIRMAR, Status.ESTACIONADO,
 })
 
-MOTIVO_VALOR_GATE = "gate da lista"
+# MOTIVO_VALOR_GATE mora em fila.py, com quem pausa (PAUSAS_DA_AUTOMACAO); o
+# import acima o deixa disponível daqui para quem já o usava.
+_REEXPORTADAS = (MOTIVO_VALOR_GATE,)
 
 
 class ExclusoesNaoFrescas(RuntimeError):

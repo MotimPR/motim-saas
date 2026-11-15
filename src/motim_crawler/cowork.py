@@ -36,6 +36,12 @@ Regras da importação:
 - reconfirmação com o cargo igual atualiza a data da última conferência; com o
   cargo mudado, reabre o gate (``a_confirmar``) ou pausa, pela regra que já
   existe em ``fila.status_a_gravar``;
+- pausado volta à lista como reconfirmação depois do prazo
+  (``fila.pausado_volta_a_reconfirmar``: motivo, quem pausou e
+  ``DIAS_PARA_REVER_PAUSADO``), atrás das reconfirmações de quem vai receber
+  mensagem. Na importação, a mesma ``status_a_gravar`` decide: cargo igual e
+  ainda fora do perfil segue pausado (e o prazo recomeça), cargo que serve
+  volta a confirmado, cargo mudado reabre o gate ou pausa de novo;
 - inconclusivo ou perfil que não abriu somam tentativa, não mudam data,
   nunca descartam, e tiram a pessoa da lista diária até chegar evidência
   nova de outra fonte.
@@ -50,7 +56,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import quote
@@ -61,6 +67,7 @@ from motim_crawler.chave import TIPO_CHAVE_FORTE
 from motim_crawler.etapas import nota_a_partir_do_banco
 from motim_crawler.fila import (
     CAPACIDADE_DIARIA,
+    MOTIVO_VALOR_RECONFIRMACAO,
     CandidatoLeva,
     CapacidadeDiaria,
     Lista,
@@ -73,13 +80,14 @@ from motim_crawler.fila import (
     montar_leva,
     montar_lista_do_dia,
     mudar_status_na_lista,
+    pausado_volta_a_reconfirmar,
     status_a_gravar,
 )
 from motim_crawler.motivos import CATEGORIA, Categoria, Motivo, Status
 from motim_crawler.normalizacao import normalizar_chave, normalizar_empresa, normalizar_regra
 from motim_crawler.papel import classificar_papel
 from motim_crawler.prefiltro import marcar
-from motim_crawler.relogio import Relogio, agora_iso
+from motim_crawler.relogio import Relogio, agora_iso, ler_iso
 from motim_crawler.rodada import Contadores, Contexto, Plano, StatusRodada
 from motim_crawler.titulo import TituloLinkedIn
 
@@ -168,6 +176,9 @@ STATUS_A_CONFIRMAR = (Status.CANDIDATO, Status.EM_ANALISE, Status.QUALIFICADO, S
 CATEGORIAS_FORA_DA_CONFIRMACAO = frozenset({
     Categoria.PERMANENTE, Categoria.ANCORA, Categoria.CARGO_ATUAL, Categoria.CRM, Categoria.REABORDAGEM,
 })
+# O pausado volta justamente para conferir o cargo: o cargo fora do recorte
+# não o segura. Os outros vetos seguram, como na confirmação.
+CATEGORIAS_FORA_DA_VOLTA_DO_PAUSADO = CATEGORIAS_FORA_DA_CONFIRMACAO - {Categoria.CARGO_ATUAL}
 
 
 # ---------------------------------------------------------------------------
@@ -265,12 +276,15 @@ def _disponivel(conn: sqlite3.Connection, pessoa_id: int, confirmada: bool) -> b
 
 
 def candidatos_reconfirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
-    """Quem vai receber mensagem e precisa do cargo reconfirmado, na ordem da leva.
+    """Quem precisa do cargo reconfirmado: primeiro quem vai receber mensagem, depois os pausados de volta.
 
-    Já confirmado na lista (ou de volta a ``a_confirmar`` por cargo
-    desatualizado), e elegível para a abordagem em tudo, menos na validade do
-    cargo. A sincronia das exclusões não pesa aqui: a abordagem confere de
-    novo. A ordem é a da leva (nota e teto por empresa).
+    Quem vai receber mensagem: já confirmado na lista (ou de volta a
+    ``a_confirmar`` por cargo desatualizado), e elegível para a abordagem em
+    tudo, menos na validade do cargo, na ordem da leva (nota e teto por
+    empresa). A sincronia das exclusões não pesa aqui: a abordagem confere de
+    novo. Depois vêm os pausados cujo prazo venceu
+    (``candidatos_pausados_de_volta``), na ordem única da fila: eles não vão
+    receber mensagem, então só ocupam vaga de reconfirmação que sobrar.
     """
     agora = relogio()
     linhas = conn.execute(
@@ -297,7 +311,57 @@ def candidatos_reconfirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: R
         candidatos.append(candidato_do_banco(conn, linha["id"]))
     leva = montar_leva(candidatos, _abordados_recentes(conn, agora), exclusoes_sincronizadas_em=agora, agora=agora)
     por_id = {c.pessoa_id: c for c in candidatos}
-    return [por_id[i] for i in leva.entram]
+    return [por_id[i] for i in leva.entram] + candidatos_pausados_de_volta(conn, lista, relogio=relogio)
+
+
+def _quando(texto: str | None) -> datetime | None:
+    return ler_iso(texto) if texto else None
+
+
+def candidatos_pausados_de_volta(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
+    """Pausados que voltam à reconfirmação, na ordem única da fila (``chave_de_ordem``).
+
+    A regra é ``fila.pausado_volta_a_reconfirmar``. A data da pausa é a da
+    última transição para pausado (gravada pelo gatilho), ou a última
+    atualização da linha se a transição não existir; a reconfirmação conta só
+    se concluída (conferida). Ficam de fora, como na confirmação, quem
+    dispara um veto que a conferência não resolve, menos o cargo fora do
+    recorte, que é o que a reconfirmação vem conferir.
+    """
+    agora = relogio()
+    linhas = conn.execute(
+        """
+        SELECT pl.pessoa_id, pl.motivo, pl.motivo_valor,
+               coalesce((SELECT max(t.em) FROM transicoes_lista t
+                          WHERE t.pessoa_id = pl.pessoa_id AND t.lista_id = pl.lista_id
+                            AND t.evento = 'status' AND t.para = ?), pl.atualizado_em) AS pausado_em,
+               (SELECT max(c.conferida_em) FROM conferencias c
+                 WHERE c.pessoa_id = pl.pessoa_id AND c.lista_id = pl.lista_id
+                   AND c.tipo = ? AND c.estado = ?) AS reconferido_em
+          FROM pessoa_lista pl
+          JOIN listas l ON l.id = pl.lista_id AND l.codigo = ?
+          JOIN pessoas p ON p.id = pl.pessoa_id
+         WHERE pl.status = ? AND p.confirmado_em IS NOT NULL
+         ORDER BY pl.pessoa_id
+        """,
+        (Status.PAUSADO.value, Tipo.RECONFIRMAR.value, Estado.CONFERIDA.value, lista.codigo,
+         Status.PAUSADO.value),
+    ).fetchall()
+    escolhidos: list[CandidatoLeva] = []
+    for linha in linhas:
+        motivo = Motivo(linha["motivo"]) if linha["motivo"] else None
+        if not pausado_volta_a_reconfirmar(motivo, linha["motivo_valor"], _quando(linha["pausado_em"]),
+                                           _quando(linha["reconferido_em"]), agora):
+            continue
+        if not _disponivel(conn, linha["pessoa_id"], confirmada=True):
+            continue
+        pessoa = replace(carregar_para_fila(conn, linha["pessoa_id"], lista), status_lista=Status.CONFIRMADO,
+                         exclusoes_sincronizadas_em=agora)
+        elegibilidade = elegivel_para_abordar(pessoa, lista, relogio=relogio)
+        if any(CATEGORIA[m] in CATEGORIAS_FORA_DA_VOLTA_DO_PAUSADO for m in elegibilidade.disparados):
+            continue
+        escolhidos.append(candidato_do_banco(conn, linha["pessoa_id"]))
+    return sorted(escolhidos, key=chave_de_ordem)
 
 
 def candidatos_confirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
@@ -816,6 +880,18 @@ def _aplicar_reconfirmar(conn: sqlite3.Connection, linha: LinhaResultado, confer
             # O gate reaberto por cargo desatualizado fecha com o cargo conferido.
             mudar_status_na_lista(conn, pessoa_id, lista_id, Status.CONFIRMADO, None, None, agora)
             balanco("reconfirmados_de_volta_a_confirmado")
+        elif status == Status.PAUSADO:
+            # Pausado de volta, com o mesmo cargo: a mesma regra decide. Ainda
+            # fora do perfil, segue pausado e o prazo recomeça desta
+            # conferência; se o cargo agora serve, volta a confirmado.
+            pessoa = replace(carregar_para_fila(conn, pessoa_id, lista), status_lista=Status.CONFIRMADO,
+                             ja_confirmada=True)
+            novo, motivo = status_a_gravar(Status.CONFIRMADO, elegivel_para_abordar(pessoa, lista, relogio=relogio)) \
+                or (Status.CONFIRMADO, None)
+            if (novo.value, motivo.value if motivo else None) != (atual["status"], atual["motivo"]):
+                mudar_status_na_lista(conn, pessoa_id, lista_id, novo, motivo,
+                                      MOTIVO_VALOR_RECONFIRMACAO if motivo else None, agora)
+            balanco("pausados_de_volta_a_confirmado" if novo == Status.CONFIRMADO else "pausados_seguem_pausados")
         else:
             balanco("reconfirmados")
         c.alterados += 1
@@ -827,7 +903,7 @@ def _aplicar_reconfirmar(conn: sqlite3.Connection, linha: LinhaResultado, confer
     evidencia("cargo", linha.cargo_atual)
     evidencia("empresa", linha.empresa_atual)
     _atualizar_cargo(conn, pessoa_id, linha.cargo_atual, linha.empresa_atual, agora)
-    if status not in (Status.CONFIRMADO, Status.A_CONFIRMAR):
+    if status not in (Status.CONFIRMADO, Status.A_CONFIRMAR, Status.PAUSADO):
         balanco("status_mudou_desde_a_geracao")
         c.duplicados += 1
         return
@@ -838,7 +914,7 @@ def _aplicar_reconfirmar(conn: sqlite3.Connection, linha: LinhaResultado, confer
         raise RuntimeError("cargo mudado sem decisão de status")
     novo, motivo = decisao
     if (novo.value, motivo.value if motivo else None) != (atual["status"], atual["motivo"]):
-        mudar_status_na_lista(conn, pessoa_id, lista_id, novo, motivo, "reconfirmação do Cowork: cargo mudou", agora)
+        mudar_status_na_lista(conn, pessoa_id, lista_id, novo, motivo, MOTIVO_VALOR_RECONFIRMACAO, agora)
     balanco("cargo_mudou_pausado" if novo == Status.PAUSADO else "cargo_mudou_a_confirmar")
     c.alterados += 1
 
