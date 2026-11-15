@@ -46,6 +46,7 @@ from motim_crawler.banco import (
     listar_migracoes,
     pendentes,
 )
+from motim_crawler.ciclo import Ciclo, Lancar, argv_base_padrao, caminho_trava_ciclo, lancar_sem_janela
 from motim_crawler.config import caminho_banco
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
 from motim_crawler.fila import (
@@ -136,6 +137,10 @@ def _parser() -> argparse.ArgumentParser:
     cvm.add_argument("--ano", required=True, type=int, help="ano do formulário, AAAA")
     cvm.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
 
+    cic = sub.add_parser("ciclo", help="roda as etapas do dia em ordem, cada uma atrás da sua guarda")
+    cic.add_argument("--apply", action="store_true",
+                     help="roda as etapas e grava (sem isto, só avalia as guardas e mostra o plano)")
+
     sau = sub.add_parser("saude", help="verificador independente da rodada diária e alerta")
     sau_sub = sau.add_subparsers(dest="acao_saude", required=True)
     ver = sau_sub.add_parser("verificar", help="confere a última rodada ok e alerta se passou do prazo ou falhou")
@@ -166,6 +171,7 @@ def main(
     ambiente: Mapping[str, str] | None = None,
     transporte_slack: TransporteSlack | None = None,
     fabrica_smtp: FabricaSmtp | None = None,
+    lancar_processo: Lancar | None = None,
 ) -> int:
     saida = saida or sys.stdout
     args = _parser().parse_args(argv)
@@ -194,6 +200,9 @@ def main(
             return _sincronizar_exclusoes(banco, args.apply, relogio, dizer, config(), cliente)
         if args.comando == "importar":
             return _importar(banco, args, relogio, dizer)
+        if args.comando == "ciclo":
+            return _ciclo(banco, args, relogio, dizer, ambiente=os.environ if ambiente is None else ambiente,
+                          monotonico=monotonico, dormir=dormir, lancar=lancar_processo or lancar_sem_janela)
         if args.comando == "saude":
             return _saude(banco, args, relogio, dizer, ambiente=os.environ if ambiente is None else ambiente,
                           monotonico=monotonico, transporte_slack=transporte_slack, fabrica_smtp=fabrica_smtp)
@@ -648,3 +657,36 @@ def _saude(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer, *, am
         return SAIDA_OK
     codigo = entregar_alerta(diagnostico.alerta())
     return SAIDA_ALERTA if codigo == SAIDA_OK else codigo
+
+
+def _ciclo(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer, *, ambiente: Mapping[str, str],
+           monotonico: Callable[[], float], dormir: Callable[[float], None], lancar: Lancar) -> int:
+    """Ciclo diário. Simula por padrão; com --apply, roda as etapas e grava cada uma em rodadas."""
+    agenda = carregar_config_agenda(args.config_agenda)
+    horas = carregar_config(args.config_hubspot).exclusoes.horas_validade
+    # Confere o banco antes de tudo: caminho errado falha com código 3, sem criar trava nem arquivo.
+    abrir(banco, somente_leitura=True).close()
+    ciclo = Ciclo(banco, agenda.ciclo, horas_validade_exclusoes=horas, relogio=relogio, monotonico=monotonico,
+                  dormir=dormir, ambiente=ambiente,
+                  argv_base=argv_base_padrao(banco.resolve(), config_hubspot=args.config_hubspot),
+                  lancar=lancar, dizer=dizer)
+    if not args.apply:
+        ciclo.simular()
+        dizer("[simulação] nada gravado e nenhum processo aberto. Use --apply para rodar o ciclo.")
+        return SAIDA_OK
+    try:
+        with TravaBanco(caminho_trava_ciclo(banco)):
+            resultado = ciclo.executar()
+    except TravaOcupada as exc:
+        if "ciclo.lock" in str(exc):
+            dizer("RECUSADO: outro ciclo está em andamento neste banco. Espere ele terminar; "
+                  "não apague o arquivo de trava.")
+            return SAIDA_TRAVA
+        raise
+    except KeyboardInterrupt:
+        dizer("ciclo interrompido (Ctrl+C) fora de uma etapa.")
+        return SAIDA_INTERROMPIDA
+    if resultado.orfas:
+        dizer(f"{len(resultado.orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {resultado.orfas}")
+    dizer(resultado.resumo())
+    return resultado.codigo_saida()
