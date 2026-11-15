@@ -16,6 +16,8 @@ Decisão 11 de 13/11/2026 e a seção "Páginas fora do LinkedIn" da proposta:
 - Redirecionamento para outro domínio ou para a página inicial é
   inconclusivo. 404 e 410 dizem "cargo a reverificar", nunca descarte.
 - Sem navegador e sem fallback: nenhuma URL de resgate, nenhuma troca de UA.
+- O User-Agent leva a URL da página da Motim sobre o crawler (decisão 28 de
+  15/11/2026): sem ela, o cliente nem nasce.
 - Timeout explícito, teto de páginas e de bytes por rodada, teto de páginas
   e intervalo mínimo por host.
 """
@@ -31,15 +33,16 @@ from urllib.robotparser import RobotFileParser
 
 from motim_crawler import __version__
 from motim_crawler.normalizacao import normalizar_regra
+from motim_crawler.paginas.config import validar_url_sobre
 from motim_crawler.paginas.extrator import ConteudoPagina, extrair
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 
 FONTE_PAGINA = "pagina_web"
 
-# O nome que o robots.txt enxerga, e o User-Agent inteiro. Identifica o
-# crawler e a Motim, sem disfarce de navegador e sem e-mail pessoal.
+# O nome que o robots.txt enxerga. O User-Agent inteiro sai de user_agent():
+# identifica o crawler e a Motim, com a URL da página que explica o crawler e
+# como pedir para sair, sem disfarce de navegador e sem e-mail pessoal.
 NOME_ROBO = "MotimCrawler"
-USER_AGENT = f"{NOME_ROBO}/{__version__} (crawler de pesquisa da Motim; respeita robots.txt)"
 
 TIMEOUT_SEGUNDOS = 10.0
 # Tetos por rodada (hipótese até medir): cada página é um pedido; o robots.txt
@@ -93,6 +96,11 @@ class ResultadoPagina:
     @property
     def confia_jsonld(self) -> bool:
         return self.conteudo is not None and not self.redirecionada and not self.conteudo.jsonld_invalido
+
+
+def user_agent(url_sobre: str) -> str:
+    """O User-Agent, com a URL da página da Motim sobre o crawler (decisão 28)."""
+    return f"{NOME_ROBO}/{__version__} (+{validar_url_sobre(url_sobre)}; crawler de pesquisa da Motim; respeita robots.txt)"
 
 
 def host_e_linkedin(host: str) -> bool:
@@ -156,6 +164,7 @@ class ClientePaginas:
         self,
         transporte: Transporte,
         *,
+        url_sobre: str,
         teto_paginas: int = TETO_PAGINAS_POR_RODADA,
         teto_bytes: int = TETO_BYTES_POR_RODADA,
         teto_bytes_pagina: int = TETO_BYTES_POR_PAGINA,
@@ -168,6 +177,7 @@ class ClientePaginas:
         if timeout <= 0:
             raise ValueError("o timeout precisa ser positivo")
         self._transporte = transporte
+        self.user_agent = user_agent(url_sobre)
         self.teto_paginas = teto_paginas
         self.teto_bytes = teto_bytes
         self.teto_bytes_pagina = teto_bytes_pagina
@@ -197,7 +207,7 @@ class ClientePaginas:
         self.pedidos += 1
         try:
             resposta = self._transporte(Requisicao(
-                url, {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
+                url, {"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml"},
                 self.timeout, self.teto_bytes_pagina))
         finally:
             self._ultimo[host] = self._agora()

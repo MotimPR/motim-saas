@@ -63,6 +63,7 @@ from motim_crawler.ciclo import (
 )
 from motim_crawler.config import caminho_banco
 from motim_crawler import cowork
+from motim_crawler.enriquecimento import PAGINAS_DESLIGADAS
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
 from motim_crawler.fila import (
     LISTA_DIREITO_USP,
@@ -86,6 +87,8 @@ from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
 from motim_crawler import relacoes
 from motim_crawler.motivos import Status
 from motim_crawler.paginas.cliente import FONTE_PAGINA, ClientePaginas
+from motim_crawler.paginas.config import ErroConfigPaginas
+from motim_crawler.paginas.config import carregar_config as carregar_config_paginas
 from motim_crawler.paginas.transporte import Transporte as TransportePaginas, transporte_urllib as transporte_paginas_urllib
 from motim_crawler.registro import ErroRegistro, carregar_registro, pendentes_no_banco
 from motim_crawler.relogio import Relogio, iso, ler_iso, relogio_sistema
@@ -125,6 +128,8 @@ def _parser() -> argparse.ArgumentParser:
     rod.add_argument("--fonte", help="só esta fonte (fonte desligada só roda quando nomeada)")
     rod.add_argument("--lista", default="direito_usp")
     rod.add_argument("--teto-chamadas", type=int, default=TETO_CHAMADAS_PADRAO)
+    rod.add_argument("--config-paginas",
+                     help="config das páginas fora do LinkedIn (padrão: MOTIM_PAGINAS_CONFIG ou config/paginas.toml)")
 
     rep = sub.add_parser("repontuar", help="recalcula a nota de todos do zero")
     rep.add_argument("--apply", action="store_true", help="grava (sem isto, só simula)")
@@ -271,10 +276,22 @@ def main(
             return _rodada(banco, "repontuar", args.apply, {**marca}, relogio, adaptadores or {}, dizer)
         parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas, **marca}
         servicos = dict(adaptadores or {})
-        if args.etapa == "enriquecimento" and FONTE_PAGINA not in servicos:
-            # Criar o cliente não faz pedido nenhum: a etapa só o usa com a
-            # fonte ligada ou nomeada (--fonte pagina_web), e a simulação nunca.
-            servicos[FONTE_PAGINA] = ClientePaginas(transporte_paginas or transporte_paginas_urllib, dormir=dormir)
+        if args.etapa == "enriquecimento":
+            config_paginas = carregar_config_paginas(args.config_paginas)
+            if not config_paginas.ligada:
+                # Decisão 27: desligada até a F0. Sem cliente, nenhuma página
+                # é pedida, nem com --fonte pagina_web; a etapa roda igual.
+                servicos.pop(FONTE_PAGINA, None)
+                parametros["paginas"] = PAGINAS_DESLIGADAS
+                if args.fonte == FONTE_PAGINA:
+                    dizer(f"aviso: --fonte {FONTE_PAGINA} sem efeito: a busca de páginas está desligada na "
+                          "configuração (decisão 27, até a F0)")
+            elif FONTE_PAGINA not in servicos:
+                # Criar o cliente não faz pedido nenhum: a etapa só o usa com a
+                # fonte ligada ou nomeada (--fonte pagina_web), e a simulação nunca.
+                assert config_paginas.url_sobre is not None
+                servicos[FONTE_PAGINA] = ClientePaginas(transporte_paginas or transporte_paginas_urllib,
+                                                        url_sobre=config_paginas.url_sobre, dormir=dormir)
         return _rodada(banco, args.etapa, args.apply, parametros, relogio, servicos, dizer)
     except ErroBanco as exc:
         dizer(f"ERRO de banco: {exc}")
@@ -284,6 +301,9 @@ def main(
         return SAIDA_TRAVA
     except SegredoAusente as exc:
         dizer(f"ERRO: {exc}")
+        return SAIDA_FALHA
+    except ErroConfigPaginas as exc:
+        dizer(f"ERRO de configuração das páginas: {exc}")
         return SAIDA_FALHA
     except ErroConfigHubSpot as exc:
         dizer(f"ERRO de configuração do HubSpot: {exc}")

@@ -8,6 +8,9 @@ from __future__ import annotations
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina
 
 HTML = {"Content-Type": "text/html; charset=utf-8"}
+# URL sintética (domínio reservado .example) no lugar da página da Motim sobre o
+# crawler, que ainda está "a definir" (decisão 28).
+URL_SOBRE = "https://motim.example/crawler"
 ROBOTS_LIVRE = "User-agent: *\nAllow: /\n"
 
 
@@ -40,4 +43,4 @@ class TransporteFalso:
         return [r.url for r in self.pedidos]
 
 
-__all__ = ["TransporteFalso", "FalhaRede", "HTML", "ROBOTS_LIVRE"]
+__all__ = ["TransporteFalso", "FalhaRede", "HTML", "ROBOTS_LIVRE", "URL_SOBRE"]

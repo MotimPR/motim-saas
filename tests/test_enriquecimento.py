@@ -24,7 +24,7 @@ from motim_crawler.enriquecimento import (
 from motim_crawler.ia import DesfechoTransporte, RespostaCliente
 from motim_crawler.motivos import Motivo
 from motim_crawler.paginas.cliente import ClientePaginas
-from paginas_falsas import TransporteFalso
+from paginas_falsas import URL_SOBRE, TransporteFalso
 
 NOME = "Ana Exemplo"
 URL_BIO = "https://alfa.example.com.br/equipe/ana-exemplo"
@@ -277,7 +277,7 @@ BIO = ("<html><body><h1>Ana Exemplo</h1><p>Diretora Financeira da Alfa.</p>"
 
 
 def paginas(transporte, **kw):
-    return ClientePaginas(transporte, intervalo_host=0, dormir=lambda s: None, agora=lambda: 0.0, **kw)
+    return ClientePaginas(transporte, url_sobre=URL_SOBRE, intervalo_host=0, dormir=lambda s: None, agora=lambda: 0.0, **kw)
 
 
 def transporte_bio(html=BIO, **kw):
@@ -477,21 +477,28 @@ def _cli(caminho, relogio, saida, *extra, adaptadores=None, transporte_paginas=N
                 adaptadores=adaptadores or {}, saida=saida, transporte_paginas=transporte_paginas)
 
 
+def config_paginas(tmp_path, ligada=True, url=URL_SOBRE):
+    caminho = tmp_path / "paginas.toml"
+    caminho.write_text(f'[busca]\nligada = {"true" if ligada else "false"}\n\n[user_agent]\nurl_sobre = "{url}"\n',
+                       encoding="utf-8")
+    return ["--config-paginas", str(caminho)]
+
+
 def _foto(conn):
     return [list(map(tuple, conn.execute(f"SELECT * FROM {t} ORDER BY 1"))) for t in
             ("pessoas", "pessoa_lista", "evidencias", "rodadas", "campos_enriquecimento", "enriquecimentos",
              "formacoes", "respostas_ia")]
 
 
-def test_cli_simula_por_padrao_com_zero_chamadas(conn, caminho_banco, relogio, saida):
+def test_cli_simula_por_padrao_com_zero_chamadas(conn, caminho_banco, relogio, saida, tmp_path):
     candidato(conn, AMBIGUO, url=URL_BIO)
     candidato(conn, "Direito pela USP", nome="Bia Exemplo")
     conn.execute("UPDATE fontes SET enabled = 1 WHERE codigo IN ('pagina_web', 'apollo')")
     antes = _foto(conn)
     t = TransporteFalso()
     apollo = ApolloFalso()
-    codigo = _cli(caminho_banco, relogio, saida, adaptadores={"ia": IAProibida(), "apollo": apollo},
-                  transporte_paginas=t)
+    codigo = _cli(caminho_banco, relogio, saida, *config_paginas(tmp_path),
+                  adaptadores={"ia": IAProibida(), "apollo": apollo}, transporte_paginas=t)
     assert codigo == 0
     assert t.pedidos == [] and apollo.buscas == []
     assert _foto(conn) == antes
@@ -512,15 +519,81 @@ def test_cli_grava_so_com_apply(conn, caminho_banco, relogio, saida):
     assert NOME not in relatorio.read_text(encoding="utf-8")
 
 
-def test_cli_com_fonte_pagina_usa_o_transporte_e_nunca_o_linkedin(conn, caminho_banco, relogio, saida):
+def test_cli_com_fonte_pagina_usa_o_transporte_e_nunca_o_linkedin(conn, caminho_banco, relogio, saida, tmp_path):
     candidato(conn, "Diretora na Alfa · USP", url=URL_BIO)
     t = transporte_bio()
-    assert _cli(caminho_banco, relogio, saida, "--fonte", "pagina_web", "--apply", transporte_paginas=t) == 0
+    assert _cli(caminho_banco, relogio, saida, *config_paginas(tmp_path), "--fonte", "pagina_web", "--apply",
+                transporte_paginas=t) == 0
     assert t.urls == ["https://alfa.example.com.br/robots.txt", URL_BIO]
+    # Decisão 28: o User-Agent leva a URL da página da Motim sobre o crawler.
+    assert all(f"(+{URL_SOBRE};" in p.cabecalhos["User-Agent"] for p in t.pedidos)
 
 
-def test_cli_sem_transporte_injetado_usaria_o_urllib_que_os_testes_barram(conn, caminho_banco, relogio, saida):
+def test_cli_sem_transporte_injetado_usaria_o_urllib_que_os_testes_barram(conn, caminho_banco, relogio, saida,
+                                                                         tmp_path):
     # Prova que o caminho de produção é o urllib (e que a fixture o barra).
     candidato(conn, "Diretora na Alfa · USP", url=URL_BIO)
-    assert _cli(caminho_banco, relogio, saida, "--fonte", "pagina_web", "--apply") == 1
+    assert _cli(caminho_banco, relogio, saida, *config_paginas(tmp_path), "--fonte", "pagina_web", "--apply") == 1
     assert "urllib real" in saida.getvalue()
+
+
+# decisões 27 e 28: páginas desligadas até a F0, User-Agent com a página da Motim
+
+def test_config_versionada_deixa_as_paginas_desligadas_e_a_url_a_definir():
+    from motim_crawler.paginas.config import CAMINHO_PADRAO, carregar_config
+
+    config = carregar_config(CAMINHO_PADRAO)
+    assert (config.ligada, config.url_sobre) == (False, None)
+    assert 'url_sobre = "a definir"' in CAMINHO_PADRAO.read_text(encoding="utf-8")
+
+
+def test_paginas_desligadas_nao_fazem_chamada_nem_quebram_a_etapa(conn, caminho_banco, relogio, saida):
+    # A fonte ligada no banco e nomeada em --fonte: a configuração vence.
+    pid = candidato(conn, "Diretora na Alfa · USP", url=URL_BIO)
+    bia = candidato(conn, "Bacharel em Direito pela USP", nome="Bia Exemplo")
+    conn.execute("UPDATE fontes SET enabled = 1 WHERE codigo = 'pagina_web'")
+    t = TransporteFalso()
+    assert _cli(caminho_banco, relogio, saida, "--fonte", "pagina_web", transporte_paginas=t) == 0
+    assert "busca de páginas desligada na configuração" in saida.getvalue()
+    assert _cli(caminho_banco, relogio, saida, "--fonte", "pagina_web", "--apply", transporte_paginas=t) == 0
+    assert t.pedidos == []
+    assert "sem efeito" in saida.getvalue()
+    rodada = conn.execute("SELECT id, status, chamadas, parametros FROM rodadas").fetchone()
+    assert (rodada["status"], rodada["chamadas"]) == ("ok", 0)
+    assert json.loads(rodada["parametros"])["paginas"] == "desligada_na_configuracao"
+    assert resultado(conn, rodada["id"])["paginas"] == "desligada_na_configuracao"
+    assert status(conn, bia) == ("em_analise", None) and status(conn, pid) == ("candidato", None)
+
+
+def test_cliente_injetado_nao_e_usado_com_as_paginas_desligadas(conn, relogio):
+    candidato(conn, "Diretora na Alfa · USP", url=URL_BIO)
+    t = TransporteFalso()
+    ctx = motor.Contexto(conn, relogio, {"lista": "direito_usp", "fonte": "pagina_web",
+                                         "paginas": "desligada_na_configuracao"}, {"pagina_web": paginas(t)},
+                         SEGREDO_TESTE)
+    assert motor.executar(ctx, Enriquecimento()).status == motor.StatusRodada.OK
+    assert t.pedidos == []
+
+
+def test_ligar_as_paginas_sem_a_url_da_motim_e_recusado(conn, caminho_banco, relogio, saida, tmp_path):
+    candidato(conn, "Diretora na Alfa · USP", url=URL_BIO)
+    t = TransporteFalso()
+    extra = config_paginas(tmp_path, ligada=True, url="a definir")
+    assert _cli(caminho_banco, relogio, saida, *extra, "--fonte", "pagina_web", "--apply", transporte_paginas=t) == 1
+    assert "decisão 28" in saida.getvalue()
+    assert t.pedidos == [] and conn.execute("SELECT count(*) FROM rodadas").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("conteudo, trecho", [
+    ('[busca]\nligada = "sim"\n[user_agent]\nurl_sobre = "a definir"\n', "true ou false"),
+    ('[busca]\nligada = false\n[user_agent]\nurl_sobre = "a definir"\nemail = "x"\n', "desconhecidas"),
+    ('[busca]\nligada = false\n', "user_agent"),
+    ('[busca]\nligada = false\n[user_agent]\nurl_sobre = "http://motim.example/crawler"\n', "https"),
+])
+def test_config_das_paginas_fora_do_formato_e_erro(tmp_path, conteudo, trecho):
+    from motim_crawler.paginas.config import ErroConfigPaginas, carregar_config
+
+    caminho = tmp_path / "paginas.toml"
+    caminho.write_text(conteudo, encoding="utf-8")
+    with pytest.raises(ErroConfigPaginas, match=trecho):
+        carregar_config(caminho)

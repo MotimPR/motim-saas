@@ -8,6 +8,8 @@ Regras primeiro, o caro só depois, e só para quem precisa:
 2. Página fora do LinkedIn, por GET simples (``paginas``), só para as URLs
    que já estão nas evidências da pessoa. O que a página prova vira evidência
    com o trecho literal, a URL e a data, da fonte ``pagina_web`` (força fraca).
+   Desligada na configuração até a F0 (decisão 27 de 15/11/2026): a CLI não
+   cria o cliente e marca ``"paginas": PAGINAS_DESLIGADAS`` nos parâmetros.
 3. Regras sobre todos os trechos (``formacao``, ``pais``, ``papel``): escola,
    curso, unidade e ano só com o termo literal; papel e época derivados; país
    como rótulo ISO; nível por regra, com a pós gravada como formação que não
@@ -80,6 +82,10 @@ MAX_TRECHOS_IA_POR_PESSOA = 2
 TETO_CHAMADAS_PADRAO = 100
 
 FORCA_PAGINA = "fraca"
+
+# Marca nos parâmetros da rodada quando a busca de páginas está desligada na
+# configuração (config/paginas.toml, decisão 27).
+PAGINAS_DESLIGADAS = "desligada_na_configuracao"
 _PROVAS_LIDAS = ("escola_curso", "escola", "curso", "unidade", "ano", "cargo", "empresa")
 
 
@@ -336,13 +342,22 @@ class Servicos:
 
 def _servicos(ctx: Contexto) -> Servicos:
     fonte = ctx.parametros.get("fonte")
-    paginas = ctx.adaptadores.get(FONTE_PAGINA)
+    # Desligada na configuração (decisão 27): nem um cliente injetado é usado.
+    paginas = None if ctx.parametros.get("paginas") == PAGINAS_DESLIGADAS else ctx.adaptadores.get(FONTE_PAGINA)
     apollo = ctx.adaptadores.get(FONTE_APOLLO)
     return Servicos(
         paginas=paginas if paginas is not None and _fonte_ligada(ctx.conn, FONTE_PAGINA, fonte) else None,  # type: ignore[arg-type]
         ia=ctx.adaptadores.get("ia"),  # type: ignore[arg-type]
         apollo=apollo if apollo is not None and _fonte_ligada(ctx.conn, FONTE_APOLLO, fonte) else None,  # type: ignore[arg-type]
     )
+
+
+def _situacao_paginas(ctx: Contexto, servicos: Servicos) -> str:
+    if ctx.parametros.get("paginas") == PAGINAS_DESLIGADAS:
+        return "busca de páginas desligada na configuração (decisão 27, até a F0)."
+    if servicos.paginas:
+        return "seriam pedidas (GET simples, robots.txt antes)."
+    return "fonte pagina_web desligada."
 
 
 class Enriquecimento:
@@ -377,8 +392,7 @@ class Enriquecimento:
             f"provada no trecho; teto de {TETO_TENTATIVAS_ENRIQUECIMENTO} tentativa(s).",
             f"{pelas_regras} atingiriam o critério só pelas regras guardadas.",
             f"{ambiguos} com trecho ambíguo: " + ("iriam à IA." if servicos.ia else "sem cliente de IA, ficariam abaixo."),
-            f"{urls} URL(s) fora do LinkedIn por abrir: "
-            + ("seriam pedidas (GET simples, robots.txt antes)." if servicos.paginas else "fonte pagina_web desligada."),
+            f"{urls} URL(s) fora do LinkedIn por abrir: " + _situacao_paginas(ctx, servicos),
             f"Apollo (setor e porte): {'ligado' if servicos.apollo else 'desligado'}.",
             f"Chamadas estimadas: {min(estimadas, teto)} de teto {teto} (simulado, nenhuma chamada feita).",
         ]
@@ -403,7 +417,8 @@ class Enriquecimento:
             erro_de_conta = str(exc)
             status = StatusRodada.ABORTADA
         finally:
-            self._registrar(conn, rodada_id, c, m, servicos, erro_de_conta)
+            self._registrar(conn, rodada_id, c, m, servicos, erro_de_conta,
+                            ctx.parametros.get("paginas") == PAGINAS_DESLIGADAS)
         if status == StatusRodada.ABORTADA:
             return status
         if c.erros or c.pendentes or (servicos.paginas and servicos.paginas.desligada) or servicos.apollo_parado:
@@ -411,13 +426,15 @@ class Enriquecimento:
         return StatusRodada.OK
 
     def _registrar(self, conn: sqlite3.Connection, rodada_id: int, c: Contadores, m: Counter[str],
-                   servicos: Servicos, erro_de_conta: str | None) -> None:
+                   servicos: Servicos, erro_de_conta: str | None, paginas_desligadas: bool = False) -> None:
         avaliadas = c.buscados
         foram = m["foram_a_ia"]
         resultado: dict[str, object] = {k: v for k, v in sorted(m.items())}
         resultado["pessoas_avaliadas"] = avaliadas
         resultado["foram_a_ia"] = foram
         resultado["fracao_ia"] = f"{foram}/{avaliadas}" + (f" ({100 * foram / avaliadas:.1f}%)" if avaliadas else "")
+        if paginas_desligadas:
+            resultado["paginas"] = PAGINAS_DESLIGADAS
         if servicos.paginas is not None:
             resultado["paginas_pedidas"] = servicos.paginas.paginas
             resultado["paginas_bytes"] = servicos.paginas.bytes_lidos

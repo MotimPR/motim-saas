@@ -6,14 +6,15 @@ import pytest
 
 from motim_crawler.paginas.cliente import (
     NOME_ROBO,
-    USER_AGENT,
     ClientePaginas,
     Desfecho,
     host_e_linkedin,
+    user_agent,
 )
+from motim_crawler.paginas.config import ErroConfigPaginas
 from motim_crawler.paginas.extrator import bloco_do_nome, extrair, pessoa_do_nome
 from motim_crawler.paginas.transporte import FalhaRede
-from paginas_falsas import TransporteFalso
+from paginas_falsas import URL_SOBRE, TransporteFalso
 
 URL = "https://alfa.example.com.br/equipe/ana-exemplo"
 NOME = "Ana Exemplo"
@@ -21,6 +22,7 @@ NOME = "Ana Exemplo"
 
 def cliente(transporte, **kw):
     kw.setdefault("intervalo_host", 0)
+    kw.setdefault("url_sobre", URL_SOBRE)
     return ClientePaginas(transporte, dormir=lambda s: None, agora=lambda: 0.0, **kw)
 
 
@@ -77,9 +79,12 @@ def test_le_a_pagina_com_user_agent_timeout_e_teto_de_bytes():
     assert r.desfecho == Desfecho.LIDA
     assert t.urls == ["https://alfa.example.com.br/robots.txt", URL]
     for pedido in t.pedidos:
-        assert pedido.cabecalhos["User-Agent"] == USER_AGENT
+        assert pedido.cabecalhos["User-Agent"] == c.user_agent == user_agent(URL_SOBRE)
         assert pedido.timeout == 7.5 and pedido.max_bytes == 12345
-    assert NOME_ROBO in USER_AGENT and "Motim" in USER_AGENT and "Mozilla" not in USER_AGENT and "@" not in USER_AGENT
+    ua = c.user_agent
+    assert NOME_ROBO in ua and "Motim" in ua and "Mozilla" not in ua and "@" not in ua
+    # Decisão 28: o User-Agent leva a URL da página da Motim sobre o crawler.
+    assert f"(+{URL_SOBRE};" in ua
     assert (c.pedidos, c.paginas) == (2, 1) and c.bytes_lidos > 0
 
 
@@ -126,7 +131,7 @@ def test_crawl_delay_do_robots_vira_intervalo_do_host():
     t.robots("alfa.example.com.br", "User-agent: *\nCrawl-delay: 5\nAllow: /\n")
     t.pagina("https://alfa.example.com.br/b", "<p>x</p>")
     esperas = []
-    c = ClientePaginas(t, intervalo_host=1, dormir=esperas.append, agora=lambda: 100.0)
+    c = ClientePaginas(t, url_sobre=URL_SOBRE, intervalo_host=1, dormir=esperas.append, agora=lambda: 100.0)
     c.ler(URL)
     c.ler("https://alfa.example.com.br/b")
     assert esperas == [5.0, 5.0]
@@ -305,3 +310,10 @@ def test_nome_so_num_paragrafo_pega_so_o_paragrafo():
 def test_nome_ausente_nao_tem_bloco():
     assert bloco_do_nome(extrair(EQUIPE), "Diana Ausente") is None
 
+
+
+@pytest.mark.parametrize("url", ["a definir", "", "http://motim.example/crawler", "https://", "mailto:x@motim.example",
+                                 "https://alguem@motim.example/crawler", "https://motim.example/crawler sobre"])
+def test_sem_url_https_valida_o_cliente_nem_nasce(url):
+    with pytest.raises(ErroConfigPaginas):
+        ClientePaginas(TransporteFalso(), url_sobre=url)
