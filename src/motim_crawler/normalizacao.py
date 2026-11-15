@@ -128,3 +128,18 @@ def chave_canonica(nome: str | None, empresa: str | None) -> str | None:
     if empresa_chave is None:
         return None
     return f"{nome_normalizado}|{empresa_chave}"
+
+
+def dobrar(texto: str) -> str:
+    """Sem acento e minúsculo, caractere a caractere, com o MESMO comprimento.
+
+    Serve para achar um termo e devolver o trecho original na mesma posição
+    (cortar cláusulas, mascarar o nome). Não colapsa espaços, ao contrário de
+    ``normalizar_regra``; quem usa casa com ``\\s+`` no padrão.
+    """
+    saida = []
+    for c in texto.translate(_TRACOS):
+        base = sem_acento(c)[:1] or c
+        minuscula = base.lower()
+        saida.append(minuscula if len(minuscula) == 1 else base)
+    return "".join(saida)

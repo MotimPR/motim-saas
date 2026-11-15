@@ -207,6 +207,25 @@ def gravar_lapide(conn: sqlite3.Connection, tipo: str, valor: str, motivo: str, 
     )
 
 
+def gravar_lapides_da_pessoa(conn: sqlite3.Connection, pessoa_id: int, motivo: str, criada_em: str,
+                             segredo: bytes | None) -> int:
+    """Lápide de cada chave da pessoa (identificadores). A que já existe fica como está.
+
+    Devolve quantas lápides novas entraram. Sem segredo, falha (SegredoAusente).
+    """
+    from motim_crawler.lapide import VERSAO_HASH_LAPIDE
+
+    novas = 0
+    for tipo, valor in conn.execute("SELECT tipo, valor FROM identificadores WHERE pessoa_id = ? ORDER BY id",
+                                    (pessoa_id,)).fetchall():
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, ?, ?, ?)",
+            (hash_chave(tipo, valor, segredo), VERSAO_HASH_LAPIDE, motivo, criada_em),
+        )
+        novas += cursor.rowcount
+    return novas
+
+
 def tem_lapide(conn: sqlite3.Connection, tipo: str, valor: str, segredo: bytes | None) -> bool:
     """Confere a chave contra todas as lápides, cada uma na sua versão de hash."""
     versoes = [r[0] for r in conn.execute("SELECT DISTINCT versao_hash FROM lapides")]

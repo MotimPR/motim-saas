@@ -1,0 +1,18 @@
+# Páginas fora do LinkedIn, por GET simples (decisão 11 de 13/11/2026),
+# com as decisões 27 e 28 de 15/11/2026.
+#
+# Lido por motim_crawler/paginas/config.py com tomllib. Toda chave é
+# obrigatória e chave desconhecida é erro.
+
+[busca]
+# Decisão 27: desligada até a F0 mostrar que o trecho da busca não basta para
+# provar a formação. Desligada, nenhuma página é pedida, nem com
+# --fonte pagina_web, e a etapa de enriquecimento roda só com o resto.
+ligada = false
+
+[user_agent]
+# Decisão 28: o User-Agent leva a URL de uma página do site da Motim que
+# explica o crawler e como pedir para sair, sem e-mail pessoal. A página
+# ainda não existe: enquanto o valor for "a definir", ligar a busca é
+# recusado. Quando a página existir, troque pela URL https dela.
+url_sobre = "a definir"

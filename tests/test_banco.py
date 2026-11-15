@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -461,10 +462,18 @@ def _esquema(conn, excluir=()):
         "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'") if r[1] not in excluir}
 
 
-def test_migracao_0006_preserva_o_que_a_0005_criou(tmp_path):
+def _so_ate(monkeypatch, numero):
+    """O mundo em que a migração ``numero`` era a última: as seguintes ficam de fora."""
+    todas = banco.listar_migracoes()
+    monkeypatch.setattr(banco, "listar_migracoes", lambda: todas[:numero])
+
+
+def test_migracao_0006_preserva_o_que_a_0005_criou(tmp_path, monkeypatch):
     numero_cowork = _numero_da_migracao("_cowork.sql")
     numero_brave = _numero_da_migracao("_brave_f0.sql")
     assert numero_brave == numero_cowork + 1
+    # Só a 0006: o que vem depois dela (a 0007 refaz lapides) tem o próprio teste.
+    _so_ate(monkeypatch, numero_brave)
     caminho = tmp_path / "v5.db"
     antigo = _banco_na_versao(caminho, numero_cowork)
     for nome in ("Pessoa Um", "Pessoa Dois", "Pessoa Três"):
@@ -547,4 +556,84 @@ def test_migracao_0006_preserva_o_que_a_0005_criou(tmp_path):
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
         conn.execute("INSERT INTO conferencias (pessoa_id, lista_id, data, tipo, ordem, criada_em) "
                      "VALUES (1, 1, '2026-11-15', 'confirmar', 1, ?)", (AGORA,))
+    conn.close()
+
+
+# Migração 0007: enriquecimento, logo depois da 0006 da Brave
+
+def test_0007_vem_logo_depois_da_0006():
+    numero_brave = _numero_da_migracao("_brave_f0.sql")
+    numero_enriq = _numero_da_migracao("_enriquecimento.sql")
+    assert (numero_brave, numero_enriq) == (6, 7)
+    assert banco.versao_esperada() == numero_enriq
+
+
+def test_migracao_0007_sobre_a_0006_nao_perde_nada(tmp_path):
+    numero = _numero_da_migracao("_enriquecimento.sql")
+    caminho = tmp_path / "v6.db"
+    antigo = _banco_na_versao(caminho, numero - 1)
+    antigo.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Pessoa Sintética', ?, ?)", (AGORA, AGORA))
+    antigo.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (1, 1, 'candidato', ?)",
+                   (AGORA,))
+    antigo.execute("INSERT INTO consultas (fonte, texto, registro_id, lista, criada_em) "
+                   "VALUES ('brave_search', 'consulta sintética', 'c-1', 'direito_usp', ?)", (AGORA,))
+    for etapa in ("sondagem", "descoberta"):
+        antigo.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, "
+                       "terminada_em) VALUES (?, 'ok', 'x', '{\"ciclo\": \"c1\"}', 'v', 1, ?, ?)", (etapa, AGORA, AGORA))
+    antigo.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status, chamadas) VALUES (1, 1, 'ok', 2)")
+    antigo.execute("INSERT INTO cota_uso (fonte, mes, chamadas, atualizada_em) VALUES ('brave_search', '2026-11', 2, ?)",
+                   (AGORA,))
+    # Duas lápides; a de id mais alto some: o id dela não pode voltar.
+    for letra, motivo in (("a", "pediu_nao_abordar"), ("b", "eliminacao_lgpd"), ("c", "pediu_nao_abordar")):
+        antigo.execute("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, 1, ?, ?)",
+                       (letra * 64, motivo, AGORA))
+    antigo.execute("DELETE FROM lapides WHERE id = 3")
+    # A 0007 recria só lapides (e devolve o gatilho que a lê, igual).
+    refeitas = ("lapides",)
+    esquema_antes = _esquema(antigo, excluir=refeitas)
+    colunas_lapides = [r[1] for r in antigo.execute("PRAGMA table_info(lapides)")]
+    dados_antes = {t: [tuple(r) for r in antigo.execute(f"SELECT * FROM {t} ORDER BY rowid")]
+                   for t in ("pessoas", "pessoa_lista", "consultas", "rodadas", "rodada_consulta", "cota_uso",
+                             "fontes", "transicoes", "lapides")}
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (numero - 1, banco.versao_esperada())
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    esquema = _esquema(conn, excluir=refeitas)
+    # Nada do que a 0006 (e as anteriores) criou mudou de texto, nem o gatilho
+    # da lápide, que saiu e voltou.
+    for chave, sql in esquema_antes.items():
+        assert esquema.get(chave) == sql, chave
+    assert ("trigger", "identificadores_barra_lapide") in esquema_antes
+    assert {nome for tipo, nome in set(esquema) - set(esquema_antes) if tipo == "table"} == {
+        "enriquecimentos", "campos_enriquecimento", "formacoes", "respostas_ia"}
+    assert [r[1] for r in conn.execute("PRAGMA table_info(lapides)")] == colunas_lapides
+    # Os dados passam inteiros; fontes só ganha a pagina_web.
+    for tabela, linhas in dados_antes.items():
+        depois_linhas = [tuple(r) for r in conn.execute(f"SELECT * FROM {tabela} ORDER BY rowid")]
+        if tabela == "fontes":
+            assert depois_linhas[:len(linhas)] == linhas and len(depois_linhas) == len(linhas) + 1
+        else:
+            assert depois_linhas == linhas, tabela
+    fonte = conn.execute("SELECT * FROM fontes WHERE codigo = 'pagina_web'").fetchone()
+    assert (fonte["forca"], fonte["enabled"], fonte["ia_permitida"]) == ("fraca", 0, 1)
+    # A sequência de rodadas e a de lápides não voltam; a etapa da 0006 segue aceita.
+    sql = ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
+           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?)")
+    assert conn.execute(sql, ("sondagem", AGORA)).lastrowid == 3
+    conn.execute("INSERT INTO enriquecimentos (pessoa_id, tentativas, desfecho, rodada_id, avaliado_em) "
+                 "VALUES (1, 1, 'descartado_so_pos', 3, ?)", (AGORA,))
+    # lapides aceita so_pos (decisão 26) e nada fora do vocabulário.
+    banco.gravar_lapide(conn, "linkedin_slug", "slug-so-pos", "so_pos", AGORA, SEGREDO_TESTE)
+    assert conn.execute("SELECT max(id) FROM lapides").fetchone()[0] == 4
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        conn.execute("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, 1, 'outro', ?)",
+                     ("d" * 64, AGORA))
+    # O gatilho continua barrando a chave com lápide.
+    with pytest.raises(sqlite3.IntegrityError, match="chave com lápide"):
+        conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
+                     "VALUES (1, 'linkedin_slug', 'slug-so-pos', 1, 'manual', ?)", (AGORA,))
     conn.close()
