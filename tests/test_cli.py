@@ -289,19 +289,8 @@ def test_orfa_so_e_fechada_depois_da_trava(caminho_banco, conn, relogio, saida):
 
 # trava entre processos
 
-# O processo filho roda a CLI com a lacuna da 0006 preenchida (ver conftest).
-# Quando a 0006 entrar na main, volta a ser [sys.executable, "-m", "motim_crawler"].
-CLI_EM_PROCESSO = [sys.executable, "-c", (
-    "import sys; from motim_crawler import banco, cli; "
-    "from conftest import listar_migracoes_com_lacuna as listar; "
-    "banco.listar_migracoes = listar; cli.listar_migracoes = listar; "
-    "sys.exit(cli.main(sys.argv[1:]))")]
-
-
-@pytest.mark.aguarda_0006
 def test_segunda_rodada_em_outro_processo_recusa(caminho_banco):
-    ambiente = {**os.environ, "PYTHONPATH": os.pathsep.join([str(RAIZ / "src"), str(RAIZ / "tests")]),
-                "PYTHONUTF8": "1"}
+    ambiente = {**os.environ, "PYTHONPATH": str(RAIZ / "src"), "PYTHONUTF8": "1"}
     segurar = textwrap.dedent(f"""
         import sys, time
         from pathlib import Path
@@ -315,7 +304,7 @@ def test_segunda_rodada_em_outro_processo_recusa(caminho_banco):
     try:
         assert dono.stdout.readline().strip() == "travado"
         segunda = subprocess.run(
-            [*CLI_EM_PROCESSO, "--db", str(caminho_banco), "rodada", "--etapa", "descoberta", "--apply"],
+            [sys.executable, "-m", "motim_crawler", "--db", str(caminho_banco), "rodada", "--etapa", "descoberta", "--apply"],
             capture_output=True, text=True, env=ambiente, timeout=60)
         assert segunda.returncode == 4
         assert "RECUSADO" in segunda.stdout and "outra rodada" in segunda.stdout
@@ -325,7 +314,7 @@ def test_segunda_rodada_em_outro_processo_recusa(caminho_banco):
         dono.wait(timeout=30)
     # Trava solta: agora passa.
     terceira = subprocess.run(
-        [*CLI_EM_PROCESSO, "--db", str(caminho_banco), "rodada", "--etapa", "descoberta", "--apply"],
+        [sys.executable, "-m", "motim_crawler", "--db", str(caminho_banco), "rodada", "--etapa", "descoberta", "--apply"],
         capture_output=True, text=True, env=ambiente, timeout=60)
     assert terceira.returncode == 0, terceira.stdout + terceira.stderr
 

@@ -30,6 +30,3 @@ motim_crawler = ["migracoes/*.sql"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
-markers = [
-    "aguarda_0006: depende da lacuna da migração 0006 (PR da Brave). Rever quando a 0006 entrar na main.",
-]

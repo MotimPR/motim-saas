@@ -1,14 +1,11 @@
 -- Migração 0007: enriquecimento (passo 3 do crawler), que move pessoas de
 -- candidato para em_analise.
 --
--- O número é 0007 porque a 0006 é do PR da Brave, ainda aberto quando esta foi
--- escrita. Esta migração só ACRESCENTA (uma fonte e quatro tabelas): não
--- recria tabela nenhuma, então não pede as chaves estrangeiras desligadas e
--- não depende do que a 0006 muda (a etapa 'sondagem' em rodadas, as colunas
--- do registro em consultas, a cota e a sondagem). Enquanto a 0006 não estiver
--- na main, os testes preenchem a lacuna com uma 0006 vazia (tests/conftest.py,
--- marcador aguarda_0006); o código de produção continua recusando buraco na
--- numeração.
+-- Vem logo depois da 0006 (Brave e F0). Esta migração só ACRESCENTA (uma
+-- fonte e quatro tabelas): não recria tabela nenhuma, então não pede as
+-- chaves estrangeiras desligadas e não toca o que a 0006 mudou (a etapa
+-- 'sondagem' em rodadas, as colunas do registro em consultas, a cota e a
+-- sondagem).
 --
 -- Motivo novo não entra: no teto de tentativas, a pessoa vai para a_confirmar
 -- com um motivo transitório que já existe no CHECK (falta_curso), por isso

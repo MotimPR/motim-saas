@@ -54,41 +54,6 @@ def sem_credencial_nem_rede(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(smtplib, "SMTP_SSL", _sem_smtp)
 
 
-# Lacuna da migração 0006, TEMPORÁRIA. A 0006 é do PR da Brave, ainda aberto,
-# e este PR trouxe a 0007 (enriquecimento). O banco.py recusa buraco na
-# numeração, de propósito, então só os testes preenchem a lacuna com uma 0006
-# vazia. Quando a 0006 de verdade entrar na main, a lacuna some, este bloco
-# para de agir sozinho e pode ser apagado junto com o marcador aguarda_0006.
-NUMERO_LACUNA = 6
-
-
-def listar_migracoes_com_lacuna() -> list[banco.Migracao]:
-    """As migrações do pacote, com uma 0006 vazia se só ela faltar."""
-    try:
-        return _LISTAR_ORIGINAL()
-    except banco.ErroBanco:
-        pasta = Path(banco.__file__).parent / "migracoes"
-        migracoes = [banco.Migracao(int(p.name[:4]), p.name, p.read_text(encoding="utf-8"))
-                     for p in pasta.glob("[0-9][0-9][0-9][0-9]_*.sql")]
-        numeros = sorted(m.numero for m in migracoes)
-        if numeros != [n for n in range(1, numeros[-1] + 1) if n != NUMERO_LACUNA]:
-            raise
-        vazia = banco.Migracao(NUMERO_LACUNA, "0006_lacuna_so_nos_testes.sql",
-                               "-- lacuna da 0006 (PR da Brave), só nos testes\n")
-        return sorted(migracoes + [vazia], key=lambda m: m.numero)
-
-
-_LISTAR_ORIGINAL = banco.listar_migracoes
-
-
-@pytest.fixture(autouse=True)
-def lacuna_0006(monkeypatch: pytest.MonkeyPatch) -> None:
-    from motim_crawler import cli
-
-    monkeypatch.setattr(banco, "listar_migracoes", listar_migracoes_com_lacuna)
-    monkeypatch.setattr(cli, "listar_migracoes", listar_migracoes_com_lacuna)
-
-
 @pytest.fixture
 def relogio():
     return relogio_fixo(MOMENTO)
