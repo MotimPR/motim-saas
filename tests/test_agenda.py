@@ -191,3 +191,15 @@ def test_cli_recusa_python_com_janela(caminho_banco, relogio, saida, tmp_path):
     codigo = main(["--db", str(caminho_banco), "agenda", "instalar", "--pythonw", r"C:\x\python.exe", "--saida",
                    str(tmp_path / "agenda"), "--apply"], relogio=relogio, saida=saida, ambiente={})
     assert codigo == 2 and not (tmp_path / "agenda").exists()
+
+
+def test_lancador_tem_o_teste_do_canal(tmp_path, monkeypatch):
+    instalacao = Instalacao(str(tmp_path / "pythonw.exe"), str(tmp_path), str(tmp_path / "data" / "motim.db"),
+                            str(tmp_path))
+    destino = tmp_path / NOME_LANCADOR
+    destino.write_text(lancador(instalacao, CONFIG, HOJE), encoding="utf-8")
+    vistos = []
+    monkeypatch.setattr(subprocess, "run", lambda comando, **o: vistos.append(comando) or
+                        subprocess.CompletedProcess(comando, 0))
+    assert runpy.run_path(str(destino))["main"](["lancador", "teste"]) == 0
+    assert vistos[0][-3:] == ["saude", "testar-alerta", "--apply"]

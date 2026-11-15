@@ -4,7 +4,6 @@ import io
 import json
 from datetime import timedelta
 
-
 from conftest import MOMENTO, inserir_pessoa
 from motim_crawler.agenda_config import SAUDE_RESERVA
 from motim_crawler.alerta import RespostaSlack

@@ -31,7 +31,9 @@ from motim_crawler.agenda_config import ConfigAgenda
 NOME_LANCADOR = "motim_lancador.pyw"
 NOME_XML = {"ciclo": "motim-ciclo.xml", "saude": "motim-saude.xml"}
 NOME_TAREFA = {"ciclo": "Ciclo diario", "saude": "Verificador"}
-COMANDOS = {"ciclo": ("ciclo", "--apply"), "saude": ("saude", "verificar", "--apply")}
+# "teste" não vira tarefa: serve para conferir o canal do alerta à mão, com o .env lido pelo lançador.
+COMANDOS = {"ciclo": ("ciclo", "--apply"), "saude": ("saude", "verificar", "--apply"),
+            "teste": ("saude", "testar-alerta", "--apply")}
 
 # Folgas sobre os tetos do próprio código. O código se corta primeiro; o
 # lançador mata o processo se o código não se cortou; o Agendador encerra a
@@ -97,8 +99,8 @@ def _duracao(segundos: int) -> str:
 
 
 def tetos_do_lancador(config: ConfigAgenda) -> dict[str, int]:
-    return {"ciclo": config.ciclo.teto_total_segundos + FOLGA_LANCADOR_CICLO,
-            "saude": config.saude.teto_segundos + FOLGA_LANCADOR_SAUDE}
+    saude = config.saude.teto_segundos + FOLGA_LANCADOR_SAUDE
+    return {"ciclo": config.ciclo.teto_total_segundos + FOLGA_LANCADOR_CICLO, "saude": saude, "teste": saude}
 
 
 def limites_do_agendador(config: ConfigAgenda) -> dict[str, int]:
@@ -119,7 +121,7 @@ _LANCADOR = '''# Lançador da Motim para o Agendador de Tarefas do Windows.
 # aparece na frente de quem usa a máquina. Ele não atualiza o código nem
 # baixa nada: roda o que está no disco. A saída vai para um log por mês.
 #
-# Uso: pythonw.exe motim_lancador.pyw ciclo|saude
+# Uso: pythonw.exe motim_lancador.pyw ciclo|saude|teste
 
 import os
 import subprocess
