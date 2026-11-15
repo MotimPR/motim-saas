@@ -11,7 +11,7 @@ Felipe pelo Agendador de Tarefas do Windows, com trava contra duas rodadas.
   e fecha a linha dele como ``interrompida``.
 - Toda etapa do ciclo deixa uma linha em ``rodadas``, inclusive a pulada e a
   que não rodou. As etapas do ciclo são justamente as do vocabulário da
-  tabela, então nenhuma migração é preciso. A linha que o próprio ciclo grava
+  tabela, então nenhuma migração é necessária. A linha que o próprio ciclo grava
   leva ``escopo = 'ciclo'``, o motivo em ``erro`` e a situação em
   ``parametros``. Etapa pulada (pela guarda ou por falta de implementação) e
   etapa que não rodou ficam ``parcial``, nunca ``ok``: só uma rodada que fez o
@@ -459,12 +459,13 @@ class Ciclo:
         if guarda:
             motivo = f"{detalhe_preparo}pulada pela guarda: {guarda}"
             rodada = self._gravar(etapa.nome, StatusRodada.PARCIAL, Situacao.PULADA_GUARDA, motivo, iniciada_em)
-            return ResultadoEtapa(etapa.nome, Situacao.PULADA_GUARDA, motivo, [rodada])
+            return ResultadoEtapa(etapa.nome, Situacao.PULADA_GUARDA, f"{detalhe_preparo}{guarda}", [rodada])
         if etapa.comando is None:
             motivo = f"{detalhe_preparo}pulada, sem implementação"
             rodada = self._gravar(etapa.nome, StatusRodada.PARCIAL, Situacao.PULADA_SEM_IMPLEMENTACAO, motivo,
                                   iniciada_em)
-            return ResultadoEtapa(etapa.nome, Situacao.PULADA_SEM_IMPLEMENTACAO, motivo, [rodada])
+            return ResultadoEtapa(etapa.nome, Situacao.PULADA_SEM_IMPLEMENTACAO, detalhe_preparo.rstrip("; "),
+                                  [rodada])
 
         teto, pelo_total = teto_agora()
         fim = self._rodar_filho(etapa.comando, teto)
