@@ -215,6 +215,10 @@ def resumo_markdown(conn: sqlite3.Connection, rodada_id: int) -> str:
             f"- Pendentes: {r['pendentes']}",
         ]
         titulo_motivos = "Descartes por motivo:"
+        resultado = json.loads(r["parametros"]).get("resultado", {})
+        if resultado:
+            linhas += ["", "Resultado:", ""]
+            linhas += [f"- {chave}: {valor}" for chave, valor in sorted(resultado.items())]
     if motivos:
         linhas += ["", titulo_motivos, ""]
         linhas += [f"- {motivo}: {n}" for motivo, n in motivos.items()]

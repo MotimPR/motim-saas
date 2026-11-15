@@ -2,8 +2,14 @@
 -- Migração 0006: cliente da Brave e sondagem da F0.
 --
 -- Roda depois da 0004 (importadores), que já refez rodadas com a etapa
--- 'importacao'; o CHECK abaixo leva as etapas das duas. A 0005 é de outro
--- branch (Cowork) e não toca o CHECK de etapas.
+-- 'importacao', e da 0005 (Cowork); o CHECK abaixo leva todas as etapas que
+-- valiam antes, mais 'sondagem'. A 0005 não mexe em rodadas (o Cowork grava
+-- como etapa 'confirmacao', que já estava no CHECK), mas criou conferencias
+-- com chave estrangeira para rodadas: com as chaves desligadas, apagar e
+-- renomear mantém essa referência no texto de conferencias, e o
+-- foreign_key_check do banco.py confere as linhas antes do COMMIT. Esta
+-- migração não toca pessoas, pessoa_lista nem conferencias, que a 0005 refez
+-- ou criou com motivos, índices e gatilhos próprios.
 --
 -- A primeira linha pede ao banco.py que aplique esta migração com as chaves
 -- estrangeiras desligadas, porque ela refaz a tabela rodadas (o SQLite não
