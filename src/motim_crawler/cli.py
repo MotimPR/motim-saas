@@ -49,6 +49,7 @@ from motim_crawler.banco import (
 )
 from motim_crawler.ciclo import Ciclo, Lancar, argv_base_padrao, caminho_trava_ciclo, lancar_sem_janela
 from motim_crawler.config import caminho_banco
+from motim_crawler import cowork
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
 from motim_crawler.fila import (
     LISTA_DIREITO_USP,
@@ -158,6 +159,15 @@ def _parser() -> argparse.ArgumentParser:
     ins.add_argument("--pythonw", help="pythonw.exe do ambiente virtual (padrão: o do ambiente atual, no Windows)")
     ins.add_argument("--repo", help="raiz do repositório (padrão: esta cópia)")
     ins.add_argument("--usuario", help="DOMINIO\\usuario dono das tarefas (padrão: o usuário atual, no Windows)")
+    cow = sub.add_parser("cowork", help="conferência perfil a perfil pelo Cowork, na conta do Gaba")
+    cow_sub = cow.add_subparsers(dest="acao_cowork", required=True)
+    ger = cow_sub.add_parser("gerar", help="gera a lista do dia (reconfirmações primeiro, depois novos)")
+    ger.add_argument("--data", required=True, type=_data_iso, help="data da conferência, AAAA-MM-DD")
+    ger.add_argument("--lista", default="direito_usp")
+    ger.add_argument("--apply", action="store_true", help="grava a lista e o CSV em data/cowork/ (sem isto, só simula)")
+    cim = cow_sub.add_parser("importar", help="importa o resultado da lista do dia, tudo ou nada")
+    cim.add_argument("--arquivo", required=True, help="o CSV do dia preenchido pelo Cowork e revisado pelo Gaba")
+    cim.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
     return p
 
 
@@ -211,6 +221,10 @@ def main(
             return _sincronizar_exclusoes(banco, args.apply, relogio, dizer, config(), cliente)
         if args.comando == "importar":
             return _importar(banco, args, relogio, dizer)
+        if args.comando == "cowork" and args.acao_cowork == "gerar":
+            return _cowork_gerar(banco, args.data, args.lista, args.apply, relogio, dizer)
+        if args.comando == "cowork":
+            return _cowork_importar(banco, Path(args.arquivo), args.apply, relogio, dizer)
         if args.comando == "agenda":
             return _agenda(banco, args, relogio, dizer, os.environ if ambiente is None else ambiente)
         if args.comando == "ciclo":
@@ -515,6 +529,112 @@ def _importar(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) ->
                                     etapa.resultado):
         dizer(linha)
     return SAIDA_OK
+
+
+def _cowork_gerar(banco: Path, data: date, codigo_lista: str, aplicar: bool, relogio: Relogio, dizer) -> int:
+    """Lista do dia do Cowork. Simula por padrão; com --apply grava a lista e o CSV."""
+    lista = Lista(codigo_lista)
+    if not aplicar:
+        conn = abrir(banco, somente_leitura=True)
+        try:
+            lista_do_dia = cowork.planejar_lista(conn, lista, data, relogio=relogio)
+        except (LookupError, ValueError) as exc:
+            dizer(f"RECUSADO: {exc}")
+            return SAIDA_ARGUMENTO
+        finally:
+            conn.close()
+        for linha in cowork.descricao_da_lista(lista_do_dia):
+            dizer(f"[simulação] {linha}")
+        dizer(f"[simulação] escreveria {cowork.caminho_do_arquivo(banco, lista_do_dia)}")
+        dizer("[simulação] nada gravado. Use --apply para gravar a lista e o arquivo.")
+        return SAIDA_OK
+
+    with TravaBanco(banco):
+        conn = abrir(banco)
+        try:
+            orfas = motor.reconciliar_orfas(conn, relogio)
+            if orfas:
+                dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
+            try:
+                lista_do_dia = cowork.planejar_lista(conn, lista, data, relogio=relogio)
+            except (LookupError, ValueError) as exc:
+                dizer(f"RECUSADO: {exc}")
+                return SAIDA_ARGUMENTO
+            cowork.gravar_lista(conn, lista_do_dia, relogio=relogio)
+            # Depois do banco: se a escrita falhar, gerar de novo a mesma data
+            # reescreve o mesmo arquivo a partir da lista gravada.
+            destino = cowork.caminho_do_arquivo(banco, lista_do_dia)
+            escrever_atomico(destino, cowork.csv_da_lista(lista_do_dia))
+        finally:
+            conn.close()
+    for linha in cowork.descricao_da_lista(lista_do_dia):
+        dizer(linha)
+    dizer(f"arquivo em {destino}")
+    aceitos = cowork.valores_aceitos()
+    dizer("valores aceitos no resultado: " + "; ".join(f"{campo}: {' | '.join(v)}" for campo, v in aceitos.items()))
+    return SAIDA_OK
+
+
+def _cowork_importar(banco: Path, arquivo: Path, aplicar: bool, relogio: Relogio, dizer) -> int:
+    """Resultado do Cowork. Simula numa cópia em memória; grava só com --apply, tudo ou nada."""
+    if not arquivo.is_file():
+        dizer(f"ERRO: arquivo não encontrado: {arquivo}")
+        return SAIDA_ARGUMENTO
+    etapa = cowork.ImportarCowork(arquivo)
+    parametros = {"fonte": cowork.FONTE_COWORK, "arquivo": arquivo.name}
+
+    def recusado(prefixo: str, erro: str) -> int:
+        dizer(f"{prefixo}RECUSADO, nada gravado: {erro}")
+        for linha in etapa.erros:
+            dizer(f"{prefixo}  {linha}")
+        return SAIDA_FALHA
+
+    segredo = segredo_do_ambiente()
+    if not aplicar:
+        conn = abrir(banco, somente_leitura=True, segredo=segredo)
+        try:
+            memoria = copiar_para_memoria(conn, segredo=segredo)
+        finally:
+            conn.close()
+        try:
+            try:
+                resultado = motor.executar(motor.Contexto(memoria, relogio, parametros, {}, segredo), etapa)
+            except motor.RodadaAbortada as exc:
+                return recusado("[simulação] ", exc.erro)
+        finally:
+            memoria.close()
+        dizer(f"[simulação] {_linha_cowork(etapa, resultado.contadores)}")
+        dizer("[simulação] nada gravado. Use --apply para gravar.")
+        return SAIDA_OK
+
+    with TravaBanco(banco):
+        conn = abrir(banco, segredo=segredo)
+        try:
+            orfas = motor.reconciliar_orfas(conn, relogio)
+            if orfas:
+                dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
+            try:
+                resultado = motor.executar(motor.Contexto(conn, relogio, parametros, {}, segredo), etapa)
+            except motor.RodadaInterrompida as exc:
+                _relatorio(conn, banco, exc.rodada_id, etapa.nome, dizer)
+                dizer(f"rodada {exc.rodada_id} interrompida (Ctrl+C); nada do arquivo foi gravado.")
+                return SAIDA_INTERROMPIDA
+            except motor.RodadaAbortada as exc:
+                _relatorio(conn, banco, exc.rodada_id, etapa.nome, dizer)
+                return recusado(f"rodada {exc.rodada_id}: ", exc.erro)
+            _relatorio(conn, banco, resultado.rodada_id, etapa.nome, dizer)
+        finally:
+            conn.close()
+    dizer(f"rodada {resultado.rodada_id} (cowork): {_linha_cowork(etapa, resultado.contadores)}")
+    return SAIDA_OK
+
+
+def _linha_cowork(etapa: cowork.ImportarCowork, c: motor.Contadores) -> str:
+    texto = (f"lista de {etapa.data}: linhas={c.buscados} alteradas={c.alterados} descartadas={c.descartados} "
+             f"sem_mudanca={c.duplicados}")
+    if etapa.resultado:
+        texto += "; " + ", ".join(f"{k}={v}" for k, v in etapa.resultado.items())
+    return texto
 
 
 def _linhas_importacao(rotulo: str, c: motor.Contadores, resultado: Mapping[str, int]) -> list[str]:
