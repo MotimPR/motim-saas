@@ -34,7 +34,11 @@ e teto de chamadas deixam a pessoa como candidato, porque a graduação ainda
 pode aparecer. Sem o segredo da lápide, o descarte não acontece (erro).
 
 Os serviços (cliente de páginas, de IA e do Apollo) chegam pelo mapa de
-adaptadores do contexto, nas chaves ``pagina_web``, ``ia`` e ``apollo``.
+adaptadores do contexto, nas chaves ``pagina_web``, ``ia`` e ``apollo``. A
+CLI monta o cliente da IA (``ia.ClienteAnthropic``, com o modelo de
+``config/ia.toml``) quando ``MOTIM_ANTHROPIC_TOKEN`` está definido; sem a
+chave, a etapa roda sem IA, o ambíguo fica pendente e a rodada grava
+``"ia": IA_SEM_CHAVE``.
 Página e Apollo são fontes: desligadas, só rodam quando nomeadas em
 ``--fonte``. A simulação (``planejar``) nunca chama nenhum deles.
 """
@@ -99,6 +103,11 @@ FORCA_PAGINA = "fraca"
 # Marca nos parâmetros da rodada quando a busca de páginas está desligada na
 # configuração (config/paginas.toml, decisão 27).
 PAGINAS_DESLIGADAS = "desligada_na_configuracao"
+
+# Marca nos parâmetros e no resultado da rodada quando a CLI não montou o
+# cliente da IA porque MOTIM_ANTHROPIC_TOKEN não está definido: a etapa roda
+# sem IA e o caso ambíguo fica pendente, sem erro.
+IA_SEM_CHAVE = "sem_chave"
 _PROVAS_LIDAS = ("escola_curso", "escola", "curso", "unidade", "ano", "cargo", "empresa")
 
 
@@ -392,6 +401,14 @@ def _situacao_paginas(ctx: Contexto, servicos: Servicos) -> str:
     return "fonte pagina_web desligada."
 
 
+def _situacao_ia(ctx: Contexto, servicos: Servicos) -> str:
+    if servicos.ia:
+        return f"iriam à IA ({getattr(servicos.ia, 'modelo', None)})."
+    if ctx.parametros.get("ia") == IA_SEM_CHAVE:
+        return "sem a chave da IA (MOTIM_ANTHROPIC_TOKEN), ficariam pendentes, abaixo do critério."
+    return "sem cliente de IA, ficariam abaixo."
+
+
 class Enriquecimento:
     nome = "enriquecimento"
 
@@ -426,7 +443,7 @@ class Enriquecimento:
             f"provada no trecho; teto de {TETO_TENTATIVAS_ENRIQUECIMENTO} tentativa(s).",
             f"{pelas_regras} atingiriam o critério só pelas regras guardadas.",
             f"{so_pos} com só pós provada, sem dúvida: seriam descartados com so_pos e lápide (decisão 26).",
-            f"{ambiguos} com trecho ambíguo: " + ("iriam à IA." if servicos.ia else "sem cliente de IA, ficariam abaixo."),
+            f"{ambiguos} com trecho ambíguo: " + _situacao_ia(ctx, servicos),
             f"{urls} URL(s) fora do LinkedIn por abrir: " + _situacao_paginas(ctx, servicos),
             f"Apollo (setor e porte): {'ligado' if servicos.apollo else 'desligado'}.",
             f"Chamadas estimadas: {min(estimadas, teto)} de teto {teto} (simulado, nenhuma chamada feita).",
@@ -453,7 +470,7 @@ class Enriquecimento:
             status = StatusRodada.ABORTADA
         finally:
             self._registrar(conn, rodada_id, c, m, servicos, erro_de_conta,
-                            ctx.parametros.get("paginas") == PAGINAS_DESLIGADAS)
+                            ctx.parametros.get("paginas") == PAGINAS_DESLIGADAS, ctx.parametros)
         if status == StatusRodada.ABORTADA:
             return status
         if c.erros or c.pendentes or (servicos.paginas and servicos.paginas.desligada) or servicos.apollo_parado:
@@ -461,16 +478,23 @@ class Enriquecimento:
         return StatusRodada.OK
 
     def _registrar(self, conn: sqlite3.Connection, rodada_id: int, c: Contadores, m: Counter[str],
-                   servicos: Servicos, erro_de_conta: str | None, paginas_desligadas: bool = False) -> None:
+                   servicos: Servicos, erro_de_conta: str | None, paginas_desligadas: bool = False,
+                   parametros: Mapping[str, object] | None = None) -> None:
         avaliadas = c.buscados
         foram = m["foram_a_ia"]
         resultado: dict[str, object] = {k: v for k, v in sorted(m.items())}
         resultado["pessoas_avaliadas"] = avaliadas
         resultado["foram_a_ia"] = foram
+        parametros = parametros or {}
         if servicos.ia is not None:
             resultado["ia_modelo"] = getattr(servicos.ia, "modelo", None)
+            if parametros.get("ia_modelo_selo"):
+                resultado["ia_modelo_selo"] = parametros["ia_modelo_selo"]
             resultado["ia_tokens_entrada"] = m["ia_tokens_entrada"]
             resultado["ia_tokens_saida"] = m["ia_tokens_saida"]
+        elif parametros.get("ia"):
+            # Por que a rodada rodou sem IA (sem a chave): fica gravado.
+            resultado["ia"] = parametros["ia"]
         resultado["fracao_ia"] = f"{foram}/{avaliadas}" + (f" ({100 * foram / avaliadas:.1f}%)" if avaliadas else "")
         if paginas_desligadas:
             resultado["paginas"] = PAGINAS_DESLIGADAS

@@ -63,7 +63,7 @@ from motim_crawler.ciclo import (
 )
 from motim_crawler.config import caminho_banco
 from motim_crawler import cowork
-from motim_crawler.enriquecimento import PAGINAS_DESLIGADAS
+from motim_crawler.enriquecimento import IA_SEM_CHAVE, PAGINAS_DESLIGADAS
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
 from motim_crawler.fila import (
     LISTA_DIREITO_USP,
@@ -80,6 +80,9 @@ from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroHubSpot
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.hubspot.config import ConfigHubSpot, ErroConfigHubSpot, carregar_config
 from motim_crawler.hubspot.exclusoes import ErroSincronizacao, sincronizar_exclusoes
+from motim_crawler.ia import VARIAVEL_TOKEN as VARIAVEL_TOKEN_IA, ClienteAnthropic, ErroConfiguracaoIA
+from motim_crawler.ia_config import ErroConfigIA
+from motim_crawler.ia_config import carregar_config as carregar_config_ia
 from motim_crawler.importadores.config import ErroConfigImportadores, carregar_config as carregar_config_importadores
 from motim_crawler.importadores.connections import AdaptadorConnections, ImportarConnections
 from motim_crawler.importadores.cvm import AdaptadorCvm, ImportarCvm
@@ -130,6 +133,7 @@ def _parser() -> argparse.ArgumentParser:
     rod.add_argument("--teto-chamadas", type=int, default=TETO_CHAMADAS_PADRAO)
     rod.add_argument("--config-paginas",
                      help="config das páginas fora do LinkedIn (padrão: MOTIM_PAGINAS_CONFIG ou config/paginas.toml)")
+    rod.add_argument("--config-ia", help="config da IA, com o modelo (padrão: MOTIM_IA_CONFIG ou config/ia.toml)")
 
     rep = sub.add_parser("repontuar", help="recalcula a nota de todos do zero")
     rep.add_argument("--apply", action="store_true", help="grava (sem isto, só simula)")
@@ -229,6 +233,7 @@ def main(
     transporte_slack: TransporteSlack | None = None,
     fabrica_smtp: FabricaSmtp | None = None,
     lancar_processo: Lancar | None = None,
+    transporte_ia: Transporte | None = None,
 ) -> int:
     saida = saida or sys.stdout
     args = _parser().parse_args(argv)
@@ -296,6 +301,9 @@ def main(
                 assert config_paginas.url_sobre is not None
                 servicos[FONTE_PAGINA] = ClientePaginas(transporte_paginas or transporte_paginas_urllib,
                                                         url_sobre=config_paginas.url_sobre, dormir=dormir)
+            if "ia" not in servicos:
+                _montar_ia(servicos, parametros, args.config_ia, os.environ if ambiente is None else ambiente,
+                           transporte_ia, dizer)
         return _rodada(banco, args.etapa, args.apply, parametros, relogio, servicos, dizer)
     except ErroBanco as exc:
         dizer(f"ERRO de banco: {exc}")
@@ -308,6 +316,13 @@ def main(
         return SAIDA_FALHA
     except ErroConfigPaginas as exc:
         dizer(f"ERRO de configuração das páginas: {exc}")
+        return SAIDA_FALHA
+    except ErroConfigIA as exc:
+        dizer(f"ERRO de configuração da IA: {exc}")
+        return SAIDA_FALHA
+    except ErroConfiguracaoIA as exc:
+        # A mensagem nunca traz a chave.
+        dizer(f"ERRO: {exc}")
         return SAIDA_FALHA
     except ErroConfigHubSpot as exc:
         dizer(f"ERRO de configuração do HubSpot: {exc}")
@@ -331,6 +346,25 @@ def main(
     except ErroConfigAgenda as exc:
         dizer(f"ERRO de configuração da agenda: {exc}")
         return SAIDA_FALHA
+
+
+def _montar_ia(servicos: dict, parametros: dict, config_ia: str | None, ambiente: Mapping[str, str],
+               transporte: Transporte | None, dizer) -> None:
+    """Monta o cliente da IA da etapa de enriquecimento (decisão 25), com o modelo da configuração.
+
+    Montar não chama nada: a etapa só chama a IA com ``--apply``, no caso
+    ambíguo e dentro do teto de chamadas; a simulação nunca. Sem a chave, a
+    etapa segue sem IA, o ambíguo fica pendente e a rodada grava o motivo
+    (``"ia": IA_SEM_CHAVE``). Chave presente e mal formada é erro.
+    """
+    config = carregar_config_ia(config_ia)
+    token = ambiente.get(VARIAVEL_TOKEN_IA, "").strip()
+    if not token:
+        parametros["ia"] = IA_SEM_CHAVE
+        dizer(f"aviso: {VARIAVEL_TOKEN_IA} não definido: a etapa segue sem IA e o caso ambíguo fica pendente")
+        return
+    servicos["ia"] = ClienteAnthropic(token, modelo=config.modelo, transporte=transporte or transporte_urllib)
+    parametros["ia_modelo_selo"] = config.selo
 
 
 def _init(banco: Path, aplicar: bool, relogio: Relogio, dizer) -> int:

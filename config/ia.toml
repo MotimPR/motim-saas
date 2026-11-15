@@ -1,0 +1,16 @@
+# IA só nos casos ambíguos (decisão 6 de 13/11/2026), pela API paga da
+# Anthropic (decisão 25 de 15/11/2026).
+#
+# Lido por motim_crawler/ia_config.py com tomllib. Toda chave é obrigatória e
+# chave desconhecida é erro. A chave da API não mora aqui: vem de
+# MOTIM_ANTHROPIC_TOKEN, no .env. Sem ela, a etapa de enriquecimento roda sem
+# IA e o caso ambíguo fica pendente.
+
+[modelo]
+# Decisão 25: o modelo mais barato que der conta, com o custo medido por
+# rodada. Que este modelo dá conta é HIPÓTESE: a fração de inválidas, as
+# invenções e os tokens de cada rodada é que medem. Trocar o modelo é trocar
+# este valor.
+nome = "claude-haiku-5-5"
+# Selo do número, como no GTM: "hipótese" até a medição, "medido" depois.
+selo = "hipótese"
