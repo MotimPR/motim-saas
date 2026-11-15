@@ -392,16 +392,10 @@ class Enriquecimento:
         servicos = _servicos(ctx)
         teto = self._teto(ctx)
         m: Counter[str] = Counter()
-        parcial = False
         status = StatusRodada.OK
         erro_de_conta: str | None = None
         try:
             for pessoa in _candidatos(conn, lista):
-                if c.chamadas >= teto and (servicos.paginas or servicos.ia or servicos.apollo):
-                    # Sem tentativa: quem não coube fica para a próxima rodada.
-                    c.pendentes += 1
-                    parcial = True
-                    continue
                 c.buscados += 1
                 desfecho = self._enriquecer(ctx, rodada_id, pessoa, servicos, c, m, teto)
                 m[f"desfecho_{desfecho}"] += 1
@@ -412,7 +406,7 @@ class Enriquecimento:
             self._registrar(conn, rodada_id, c, m, servicos, erro_de_conta)
         if status == StatusRodada.ABORTADA:
             return status
-        if c.erros or parcial or (servicos.paginas and servicos.paginas.desligada) or servicos.apollo_parado:
+        if c.erros or c.pendentes or (servicos.paginas and servicos.paginas.desligada) or servicos.apollo_parado:
             return StatusRodada.PARCIAL
         return StatusRodada.OK
 
@@ -437,17 +431,17 @@ class Enriquecimento:
                      (json.dumps(resultado, ensure_ascii=False, sort_keys=True), rodada_id))
 
     def _ler_paginas(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, urls: list[str], servicos: Servicos,
-                     c: Contadores, m: Counter[str], teto: int) -> tuple[list[Trecho], bool]:
-        """Abre as páginas, grava o que provam e devolve os blocos como trechos novos."""
+                     c: Contadores, m: Counter[str], teto: int) -> tuple[list[Trecho], bool, bool]:
+        """Abre as páginas, grava o que provam e devolve os blocos, se houve erro e se o teto cortou."""
         cliente = servicos.paginas
         assert cliente is not None
         conn = ctx.conn
         novos: list[Trecho] = []
-        erro = False
+        erro = adiada = False
         for url in urls:
             if c.chamadas >= teto:
                 m["paginas_adiadas_por_teto"] += 1
-                erro = True
+                adiada = True
                 break
             antes = cliente.pedidos
             resultado = cliente.ler(url)
@@ -488,22 +482,25 @@ class Enriquecimento:
                         _gravar_evidencia(conn, pessoa.id, rodada_id, url, f.clausula, "escola_curso",
                                           f.escola_termo, _ref("texto", f.clausula), agora)
             conn.execute("COMMIT")
-        return novos, erro
+        return novos, erro, adiada
 
     def _perguntar_ia(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, a: AvaliacaoPessoa, cliente: ClienteIA,
-                      c: Contadores, m: Counter[str], teto: int) -> str | None:
-        """Manda as cláusulas ambíguas à IA. Devolve o motivo do erro, se houve."""
+                      c: Contadores, m: Counter[str], teto: int) -> tuple[str | None, bool]:
+        """Manda as cláusulas ambíguas à IA. Devolve o motivo do erro, se houve, e se o teto cortou."""
         conn = ctx.conn
         candidatas = [f for f in a.ambiguas if f.trecho.ia_permitida][:MAX_TRECHOS_IA_POR_PESSOA]
         if not candidatas:
             m["ambiguo_de_fonte_sem_ia"] += 1
-            return None
-        m["foram_a_ia"] += 1
+            return None, False
         erro: str | None = None
-        for achada in candidatas:
+        adiada = False
+        for indice, achada in enumerate(candidatas):
             if c.chamadas >= teto:
                 m["ia_adiada_por_teto"] += 1
+                adiada = True
                 break
+            if indice == 0:
+                m["foram_a_ia"] += 1
             clausula = achada.formacao.clausula
             c.chamadas += 1
             resposta, _pedido, resultado = avaliar_com_ia(cliente, clausula, pessoa.nome,
@@ -544,7 +541,7 @@ class Enriquecimento:
                 a.formacoes.append(FormacaoAchada(nova, achada.trecho, "ia", termos))
                 if nova.qualifica:
                     break
-        return erro
+        return erro, adiada
 
     def _enriquecer(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, servicos: Servicos, c: Contadores,
                     m: Counter[str], teto: int) -> str:
@@ -554,14 +551,13 @@ class Enriquecimento:
         caro_permitido = not _excluida_ou_lapide(conn, pessoa, ctx.segredo)
         if not caro_permitido:
             m["sem_caro_por_exclusao_ou_lapide"] += 1
-        erro_fonte = False
+        erro_fonte = adiada = False
 
         if caro_permitido and servicos.paginas is not None:
             urls = _urls_para_abrir(conn, pessoa.id, trechos)
             if urls:
-                novos, erro_pagina = self._ler_paginas(ctx, rodada_id, pessoa, urls, servicos, c, m, teto)
+                novos, erro_fonte, adiada = self._ler_paginas(ctx, rodada_id, pessoa, urls, servicos, c, m, teto)
                 trechos += novos
-                erro_fonte = erro_fonte or erro_pagina
 
         a = avaliar_trechos(trechos, ano_atual=ano)
         m["clausulas_com_cara_de_injecao"] += a.injecoes
@@ -570,7 +566,8 @@ class Enriquecimento:
         sem_ia = servicos.ia is None or not caro_permitido
         if not tem_graduacao and a.ambiguas and not sem_ia:
             assert servicos.ia is not None
-            erro_ia = self._perguntar_ia(ctx, rodada_id, pessoa, a, servicos.ia, c, m, teto)
+            erro_ia, adiada_ia = self._perguntar_ia(ctx, rodada_id, pessoa, a, servicos.ia, c, m, teto)
+            adiada = adiada or adiada_ia
         tem_graduacao = any(f.formacao.qualifica for f in a.formacoes)
 
         campos = campos_da_formacao(a, erro_ia=None if tem_graduacao else erro_ia, ambiguo_sem_ia=sem_ia)
@@ -598,6 +595,11 @@ class Enriquecimento:
                     sp.motivo or "sem porte no Apollo", "apollo")
 
         atingido = criterio_atingido(campos)
+        if not atingido and adiada:
+            # O teto de chamadas cortou o caro: nada gravado, nenhuma tentativa;
+            # a pessoa volta na próxima rodada.
+            c.pendentes += 1
+            return "adiada_por_teto"
         if atingido:
             desfecho = "em_analise"
         elif erro_ia or erro_fonte:

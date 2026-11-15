@@ -11,6 +11,7 @@ import pytest
 from apollo_falso import ApolloFalso
 from conftest import AGORA, SEGREDO_TESTE, inserir_consulta, inserir_pessoa
 from ia_falsa import IAFalsa, IAProibida, resposta_json
+from motim_crawler import banco
 from motim_crawler import rodada as motor
 from motim_crawler.cli import main
 from motim_crawler.apollo import EmpresaApollo, ErroApolloConta, ErroApolloTransitorio
@@ -163,7 +164,7 @@ def test_contadores_fecham(conn, relogio):
     candidato(conn, "Direito pela USP", nome="Ana Exemplo")
     candidato(conn, "Direito pela PUC", nome="Bia Exemplo")
     r = rodar(conn, relogio).contadores
-    assert r.buscados == r.alterados + r.duplicados + r.erros == 2 and r.descartados == 0
+    assert r.buscados == r.alterados + r.duplicados + r.erros + r.pendentes == 2 and r.descartados == 0
 
 
 # IA só no ambíguo
@@ -394,6 +395,15 @@ def test_exclusao_impede_pagina_ia_e_apollo(conn, relogio):
     assert status(conn, pid) == ("candidato", None)
 
 
+def test_lapide_impede_o_caro(conn, relogio):
+    pid = candidato(conn, AMBIGUO)
+    conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
+                 "VALUES (?, 'linkedin_slug', 'ana-exemplo', 1, 'brave_search', ?)", (pid, AGORA))
+    banco.gravar_lapide(conn, "linkedin_slug", "ana-exemplo", "pediu_nao_abordar", AGORA, SEGREDO_TESTE)
+    rodar(conn, relogio, ia=IAProibida())
+    assert status(conn, pid) == ("candidato", None)
+
+
 def test_empresa_excluida_pela_chave_tambem_impede_o_caro(conn, relogio):
     candidato(conn, AMBIGUO, empresa="Alfa S.A.")
     conn.execute("INSERT INTO exclusoes (tipo, empresa, empresa_chave, motivo, fonte, sincronizada_em, criada_em) "
@@ -436,10 +446,15 @@ def test_apollo_erro_de_conta_aborta(conn, relogio):
 def test_teto_de_chamadas_deixa_pendente_sem_gastar_tentativa(conn, relogio):
     a = candidato(conn, AMBIGUO, nome="Ana Exemplo")
     b = candidato(conn, AMBIGUO, nome="Bia Exemplo")
+    c = candidato(conn, "Direito pela USP", nome="Caio Exemplo")
     r = rodar(conn, relogio, ia=IAFalsa(resposta_json()), teto=1)
     assert status(conn, a) == ("em_analise", None)
     assert tentativas(conn, b) is None and r.contadores.pendentes == 1
+    assert "setor" not in campos(conn, b) and campos(conn, b) == {}
+    # Quem não precisa do caro segue pelas regras mesmo depois do teto.
+    assert status(conn, c) == ("em_analise", None)
     assert r.status == motor.StatusRodada.PARCIAL
+    assert resultado(conn, r.rodada_id)["foram_a_ia"] == 1
 
 
 @pytest.mark.parametrize("trecho", [None, "Diretor"])
