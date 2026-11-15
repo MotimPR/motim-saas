@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) e os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)). Os clientes de descoberta (Brave, Apollo, IA) entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)) e os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). Os clientes de descoberta (Brave, Apollo, IA) entram nos próximos PRs, atrás do protocolo `AdaptadorFonte`.
 
 Princípios que o código já segue:
 
@@ -38,7 +38,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[teste]"
 ```
 
-Copie `.env.example` para `.env` (fora do git e fora do vault). A única chave de API usada hoje é `MOTIM_HUBSPOT_TOKEN`, e só pelos comandos do HubSpot com `--apply` (e pela simulação da sincronização, que lê). `MOTIM_LAPIDE_SEGREDO` só é exigido quando houver lápide no banco.
+Copie `.env.example` para `.env` (fora do git e fora do vault). A única chave de API usada hoje é `MOTIM_HUBSPOT_TOKEN`, e só pelos comandos do HubSpot com `--apply` (e pela simulação da sincronização, que lê). `MOTIM_LAPIDE_SEGREDO` só é exigido quando houver lápide no banco. Os canais do alerta (`MOTIM_SLACK_WEBHOOK` e o SMTP de reserva) só valem para `saude verificar --apply`. A CLI lê as variáveis do ambiente; quem lê o `.env` sozinho é o lançador das tarefas agendadas.
 
 ```bash
 python -m motim_crawler init                  # simula: mostra onde criaria e que migrações aplicaria
@@ -58,11 +58,18 @@ python -m motim_crawler importar connections --arquivo data/importacoes/Connecti
 python -m motim_crawler importar connections --arquivo data/importacoes/Connections.csv --data-export 2026-11-14 --apply    # grava, tudo ou nada
 python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026            # simula
 python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026 --apply    # grava, tudo ou nada
+python -m motim_crawler ciclo                 # simula: avalia as guardas e mostra o que rodaria
+python -m motim_crawler ciclo --apply         # roda as etapas do dia e grava cada uma em rodadas
+python -m motim_crawler saude verificar       # mostra o diagnóstico, sem alertar
+python -m motim_crawler saude verificar --apply        # alerta no Slack (e-mail de reserva) se a rodada parou ou falhou
+python -m motim_crawler saude testar-alerta --apply    # manda uma mensagem de teste pelos canais
+python -m motim_crawler agenda instalar       # simula: mostra os arquivos que escreveria
+python -m motim_crawler agenda instalar --apply        # escreve o lançador e o XML das duas tarefas, sem registrar
 ```
 
 O `abordado` só aceita quem está `confirmado` e elegível na lista. O id do contato vem de fora (`--hubspot-id`, para quem já foi criado à mão) ou da API (`--criar-no-hubspot`). Com `--apply`, grava a data e o id na linha da lista, o id em `identificadores` e a transição em `transicoes_lista`, numa transação só.
 
-Opções úteis: `--db <caminho>` (ou `MOTIM_DB`), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--config-importadores <caminho>` (ou `MOTIM_IMPORTADORES_CONFIG`; padrão `config/importadores.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente).
+Opções úteis: `--db <caminho>` (ou `MOTIM_DB`), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--config-importadores <caminho>` (ou `MOTIM_IMPORTADORES_CONFIG`; padrão `config/importadores.toml`), `--config-agenda <caminho>` (ou `MOTIM_AGENDA_CONFIG`; padrão `config/agenda.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente).
 
 Só o `init --apply` cria o arquivo do banco. Os outros comandos abrem com `mode=rw` (ou `mode=ro` em simulação) e falham com aviso se o caminho estiver errado, em vez de criar um banco vazio.
 
@@ -78,6 +85,7 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 | 3 | banco ausente ou em versão errada |
 | 4 | trava ocupada: outra rodada usa o mesmo banco |
 | 5 | rodada parcial (consulta com erro, pendente ou pulada) |
+| 6 | `saude verificar`: problema achado e avisado (alerta entregue ou já enviado dentro da janela) |
 | 130 | interrompida (Ctrl+C) |
 
 ### Testes
@@ -86,7 +94,7 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 python -m pytest -q
 ```
 
-Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` real for chamado. O HubSpot dos testes é um transporte falso em memória (`tests/hubspot_falso.py`) com respostas no formato da API de CRM v3. Os arquivos do Connections.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`). As fixtures são sintéticas, sem nome real.
+Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` ou o `smtplib` reais forem chamados. O Slack e o SMTP dos testes são falsos em memória; o ciclo abre processos filhos de verdade (o próprio `python -m motim_crawler` e scripts curtos que falham, morrem por sinal ou passam do teto), e nenhum teste chama o `schtasks`. O HubSpot dos testes é um transporte falso em memória (`tests/hubspot_falso.py`) com respostas no formato da API de CRM v3. Os arquivos do Connections.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`). As fixtures são sintéticas, sem nome real.
 
 ## Integração com o HubSpot
 
@@ -175,15 +183,114 @@ As duas fontes de "conjunto inteiro com filtro local". Cada uma tem um adaptador
 - Sem âncora: ignorado com motivo (`sem_ancora`), sem gravar nada; se a pessoa já existe pela chave da CVM ou pela canônica, só ganha evidência de cargo e empresa.
 - Vale a última versão do formulário de cada companhia (`versao_superada` para as anteriores). O mesmo nome em companhias diferentes é contado (`nomes_em_mais_de_uma_companhia`), nunca fundido.
 
+## Rodada diária agendada e alerta
+
+Decisões de 14/11/2026: a descoberta roda todo dia na máquina do Felipe (Windows), pelo Agendador de Tarefas, com trava contra duas rodadas; o alerta de rodada parada ou de falha vai para o Slack da Motim, com menção ao Felipe, e o e-mail é a reserva; o alerta de "dias desde a última rodada ok" funciona mesmo quando a rodada nem começa, por um verificador independente; e nada abre janela de terminal na frente do Felipe. Os tetos, o prazo, a janela do alerta e os horários ficam no `config/agenda.toml`, com toda chave obrigatória.
+
+### O ciclo (`ciclo`)
+
+Roda as etapas do dia em ordem, cada uma atrás da sua guarda por pré-condição de dado:
+
+| Etapa | Guarda | Hoje |
+|---|---|---|
+| `descoberta` | há consulta ativa no registro | roda `rodada --etapa descoberta --apply` |
+| `enriquecimento` | há pessoa candidata | pulada, sem implementação |
+| `repontuar` | nenhuma (com o banco vazio, termina ok com zero alterações) | roda `repontuar --apply` |
+| `gate` | exclusões frescas do HubSpot: sem elas, a fila não é montada. Com `MOTIM_HUBSPOT_TOKEN`, sincroniza as exclusões antes de conferir | pulada, sem implementação |
+| `confirmacao` | o gate deste ciclo terminou ok | pulada, sem implementação |
+
+- **Simula por padrão:** avalia as guardas lendo o banco e mostra o que rodaria, sem gravar e sem abrir processo. Com `--apply`, roda.
+- **Cada etapa deixa uma linha em `rodadas`**, inclusive a pulada e a que não rodou. A etapa implementada grava a própria rodada; a linha que o ciclo grava leva `escopo = 'ciclo'`, o motivo em `erro` e a situação em `parametros`. Pulada (pela guarda ou por falta de implementação) e "não rodou" ficam `parcial`, **nunca `ok`**. As etapas do ciclo são as do vocabulário da tabela, então não houve migração.
+- **Teto de tempo:** a etapa implementada roda num processo filho, com teto por etapa e teto total do ciclo. Passou do teto, o filho é morto e a linha dele vira `interrompida`, com o motivo.
+- **Falha para o ciclo:** código diferente de 0 e de 5, código negativo, morte por sinal e teto estourado são falha. As etapas seguintes ficam gravadas como "não rodou" e o ciclo sai com 1 (5 se alguma etapa terminou parcial, 0 se tudo o que rodou terminou ok). Etapa que termina com 0 sem gravar a rodada também é falha.
+- **Ctrl+C** grava a etapa em curso como `interrompida` e sai com 130.
+- **Trava:** o ciclo segura `<banco>.ciclo.lock` do começo ao fim (um segundo ciclo sai com 4) e pega a trava do banco só por instantes, para gravar; ela fica livre para o filho.
+
+### O verificador (`saude verificar`)
+
+Agendado à parte, como uma segunda tarefa, para alertar mesmo quando o ciclo nem começa. Só lê o banco e alerta quando:
+
+- a última rodada `ok` (pelo `terminada_em`) passou do prazo, 36 horas por padrão; qualquer outro status não conta como sinal de vida;
+- não há nenhuma rodada `ok`;
+- alguma rodada terminou `abortada` ou `interrompida` depois da última ok (a falha não fica escondida por uma etapa pulada ou por uma ok anterior do mesmo ciclo);
+- há rodada `em_andamento` há mais que o teto (6 horas por padrão, maior que o teto total do ciclo);
+- o banco não abre.
+
+Tem limite de tempo próprio (120 s, somando leitura e envio), que corta as tentativas de envio. Com o `config/agenda.toml` quebrado, usa os valores de reserva e avisa disso no alerta. Sem `--apply`, só mostra o diagnóstico. Com `--apply` e sem nenhum canal configurado, sai com 1 mesmo saudável: um verificador que não consegue alertar tem de aparecer já.
+
+### O alerta
+
+- **Slack:** webhook de entrada (`MOTIM_SLACK_WEBHOOK`, só `https://hooks.slack.com/`), com menção pelo ID de membro (`MOTIM_SLACK_MENCAO`). Só conta como entregue com HTTP 200 e corpo `ok`.
+- **E-mail de reserva:** `smtplib`, com `starttls` por padrão. Só conta como entregue sem destinatário recusado.
+- **Nunca em silêncio:** falha no Slack tenta o e-mail; falha nos dois fica gravada em `data/alerta-estado.json` (as 50 mais novas) e o comando sai com 1.
+- **Sem repetição:** o mesmo alerta não sai de novo dentro de 12 horas (`janela_repeticao_horas`). Uma falha nova (outra rodada) sai na hora. O estado fica em `data/alerta-estado.json`, escrito de forma atômica; ilegível, recomeça (repetir é melhor que calar).
+- **Conteúdo:** só contagens, etapa, status, motivo e data. O texto livre da coluna `erro`, que pode trazer dado de pessoa, não vai na mensagem; a URL do webhook e a senha nunca aparecem em mensagem nem em log.
+
+### Criar o webhook no Slack
+
+1. Em `api.slack.com/apps`, com a conta da Motim: Create New App, From scratch. Nome sugerido: "Motim alertas"; workspace: o da Motim. Se o workspace exigir aprovação de app, um admin aprova.
+2. No app, Incoming Webhooks: ligue "Activate Incoming Webhooks" e clique em "Add New Webhook to Workspace". Escolha o canal do alerta (um canal de operação, que o Felipe acompanhe) e autorize.
+3. Copie a URL (`https://hooks.slack.com/services/...`) para `MOTIM_SLACK_WEBHOOK` no `.env`. Ela é segredo: quem tem a URL posta no canal. Se vazar, apague o webhook no app e crie outro.
+4. O ID do Felipe: no Slack, abra o perfil dele, menu de três pontos, "Copiar ID de membro" (formato `U0123ABCD`). Grave em `MOTIM_SLACK_MENCAO`.
+5. E-mail de reserva: preencha `MOTIM_SMTP_SERVIDOR`, `MOTIM_ALERTA_REMETENTE` e `MOTIM_ALERTA_DESTINATARIO` (e, se o servidor pedir, `MOTIM_SMTP_USUARIO` e `MOTIM_SMTP_SENHA`; no Google Workspace, uma senha de app).
+
+### Variáveis de ambiente do alerta
+
+| Variável | Para quê | Obrigatória |
+|---|---|---|
+| `MOTIM_SLACK_WEBHOOK` | URL do webhook de entrada (segredo) | para o Slack |
+| `MOTIM_SLACK_MENCAO` | ID de membro do Felipe | não; sem ela, o alerta sai sem menção e o comando avisa |
+| `MOTIM_SMTP_SERVIDOR` | servidor SMTP | para o e-mail |
+| `MOTIM_SMTP_PORTA` | porta; padrão 587 (`starttls`), 465 (`ssl`) ou 25 (`nenhuma`) | não |
+| `MOTIM_SMTP_SEGURANCA` | `starttls` (padrão), `ssl` ou `nenhuma` (só sem senha) | não |
+| `MOTIM_SMTP_USUARIO` e `MOTIM_SMTP_SENHA` | login no SMTP (a senha é segredo); vão juntos | se o servidor pedir |
+| `MOTIM_ALERTA_REMETENTE` e `MOTIM_ALERTA_DESTINATARIO` | endereços do e-mail | para o e-mail |
+
+Valor malformado desliga o canal com aviso, sem mostrar o valor.
+
+### Instalar as duas tarefas no Windows
+
+1. Com o ambiente virtual criado e o `.env` preenchido, na raiz do repositório:
+
+   ```
+   .venv\Scripts\python -m motim_crawler agenda instalar           # mostra o que escreveria
+   .venv\Scripts\python -m motim_crawler agenda instalar --apply   # escreve em data\agenda\
+   ```
+
+   O comando só escreve três arquivos, sem executar nenhum: `motim_lancador.pyw` (o lançador), `motim-ciclo.xml` (o ciclo, todo dia às 06:47) e `motim-saude.xml` (o verificador, às 07:43 e a cada 6 horas). Ele usa o `pythonw.exe` do ambiente virtual atual (ou `--pythonw`) e recusa o `python.exe`, que abre janela.
+2. Confira o canal do alerta antes de agendar: `.venv\Scripts\pythonw.exe data\agenda\motim_lancador.pyw teste` manda uma mensagem de teste, com o `.env` lido pelo lançador; o resultado fica em `data\logs\motim-teste-AAAA-MM.log`.
+3. Registre as duas tarefas, num Prompt de Comando aberto por você (o `agenda instalar --apply` imprime os caminhos certos):
+
+   ```
+   schtasks /Create /TN "Motim\Ciclo diario" /XML "C:\...\motim-saas\data\agenda\motim-ciclo.xml"
+   schtasks /Create /TN "Motim\Verificador" /XML "C:\...\motim-saas\data\agenda\motim-saude.xml"
+   ```
+
+   Alternativa sem linha de comando: no Agendador de Tarefas, Ação, Importar tarefa, um XML de cada vez.
+4. Para testar na hora: `schtasks /Run /TN "Motim\Verificador"` e `schtasks /Query /TN "Motim\Verificador" /V /FO LIST` (o "Último resultado" é o código de saída da tabela acima). A saída de cada execução vai para `data\logs\motim-<tarefa>-AAAA-MM.log`.
+
+Como ficam as tarefas e o lançador:
+
+- A tarefa chama o `pythonw.exe` do ambiente virtual, que não tem console, e o lançador abre o comando com `CREATE_NO_WINDOW`. Nada de `powershell`, `-WindowStyle Hidden` ou arquivo `.cmd`: nenhuma janela abre na frente de quem usa a máquina.
+- Roda com o usuário logado, sem senha guardada e sem privilégio elevado. Máquina desligada na hora: roda assim que der (`StartWhenAvailable`). Nunca duas instâncias da mesma tarefa (`IgnoreNew`).
+- O lançador lê o `.env` do repositório (o que já está no ambiente vence), não atualiza o código nem baixa nada: roda o que está no disco. Depois de atualizar o repositório, rode `agenda instalar --apply` de novo só se o caminho, os tetos ou os horários mudaram.
+- Três tetos em camadas: o código se corta pelo `config/agenda.toml`, o lançador mata o processo 15 minutos depois (1 minuto no verificador) e o Agendador encerra a tarefa 30 minutos depois (5 no verificador).
+- Para tirar: `schtasks /Delete /TN "Motim\Ciclo diario"` e `schtasks /Delete /TN "Motim\Verificador"`.
+
 ## Estrutura
 
 ```
 src/motim_crawler/
   __main__.py      python -m motim_crawler
-  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar
+  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar, ciclo, saude, agenda
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
   migracoes/       0001_inicial.sql a 0004_importadores.sql (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
+  ciclo.py         ciclo diário: etapas em ordem, guardas, processo filho com teto, uma linha por etapa
+  saude.py         verificador independente: prazo da última rodada ok, falha, rodada travada
+  alerta.py        Slack com prova de entrega, e-mail de reserva, janela sem repetição
+  agenda.py        lançador sem janela e XML das tarefas do Agendador de Tarefas do Windows
+  agenda_config.py leitura do config/agenda.toml
   etapas.py        descoberta (gate de entrada no banco) e repontuar
   fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar e a leva com teto por empresa
   abordagem.py     marcar_abordado (pura) e a gravação da abordagem com o id do HubSpot
@@ -206,6 +313,7 @@ src/motim_crawler/
   relogio.py       relógio injetável
 config/hubspot.toml  critérios de exclusão, propriedades, pipeline e estágio do HubSpot (versionado, sem chave)
 config/importadores.toml  pisos, limites e o layout da CVM, a conferir (versionado, sem dado de pessoa)
+config/agenda.toml   tetos do ciclo, prazo do verificador, janela do alerta e horários das tarefas (versionado, sem segredo)
 tests/             suíte pytest
 ```
 
@@ -243,5 +351,6 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - Importadores: conferir o layout da CVM num arquivo real (colunas, encoding, separador, vocabulário de cargos, data de referência) e o formato do Connections.csv num export real do Gaba; ajustar os pisos ao volume real; ler o zip da CVM direto, conferindo a integridade; casamento aproximado de nome (o nome civil da CVM difere do nome curto do LinkedIn) e fusão; lápide também pela chave da CVM; a relação com o Gaba na nota (o componente `relacao` ainda está sem insumo); importador do Sales Navigator.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
 - Etapas de enriquecimento, gate (grava pelo `status_a_gravar` o que `elegivel_para_abordar` decidir) e confirmação.
+- Ciclo diário: quando essas etapas existirem, ligar o comando de cada uma em `ETAPAS_CICLO` (`ciclo.py`), que hoje as grava como "pulada, sem implementação".
 - Exclusão por empresa pela chave canônica também nas exclusões manuais (as do HubSpot já casam pela chave).
 - Fusão de pessoas, conflitos de valor e histórico de cargos.
