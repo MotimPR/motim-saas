@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A Brave segue desligada na descoberta até a F0 medir, e a sondagem é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O **gate** grava o status da lista e a terceira camada (a abordagem naquela lista), manda o confirmado com o cargo vencido de volta para a reconfirmação e roda no ciclo; a leva e a lista diária do Cowork saem de uma regra só (ver [Gate e fila](#gate-e-fila)). O cliente da IA (Claude pela API da Anthropic) está pronto, mas a CLI ainda não o monta; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Nenhum deles faz chamada real neste repositório.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A **descoberta** usa a Brave todo dia, no ciclo, quando a fonte `brave_search` está ligada e há `MOTIM_BRAVE_TOKEN` (ver [A Brave na descoberta](#a-brave-na-descoberta)); a fonte nasce desligada e o Felipe a liga depois da F0. A sondagem da F0 é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O **gate** grava o status da lista e a terceira camada (a abordagem naquela lista), manda o confirmado com o cargo vencido de volta para a reconfirmação e roda no ciclo; a leva e a lista diária do Cowork saem de uma regra só (ver [Gate e fila](#gate-e-fila)). A CLI monta o cliente da IA (Claude pela API da Anthropic) no enriquecimento quando há `MOTIM_ANTHROPIC_TOKEN`, e só o chama com `--apply`; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Os testes não fazem chamada real a nenhum deles.
 
 Princípios que o código já segue:
 
@@ -41,14 +41,17 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[teste]"
 ```
 
-Copie `.env.example` para `.env` (fora do git e fora do vault). As chaves de API usadas hoje são `MOTIM_HUBSPOT_TOKEN`, só pelos comandos do HubSpot com `--apply` (e pela simulação da sincronização, que lê), e `MOTIM_BRAVE_TOKEN`, só pelo `sondar --apply`. `MOTIM_ANTHROPIC_TOKEN` é opcional: com ele, a etapa de enriquecimento monta o cliente da IA e só o chama com `--apply`; sem ele, a etapa roda sem IA. `MOTIM_LAPIDE_SEGREDO` só é exigido quando houver lápide no banco. Os canais do alerta (`MOTIM_SLACK_WEBHOOK` e o SMTP de reserva) só valem para `saude verificar --apply`. A CLI lê as variáveis do ambiente; quem lê o `.env` sozinho é o lançador das tarefas agendadas.
+Copie `.env.example` para `.env` (fora do git e fora do vault). As chaves de API usadas hoje são `MOTIM_HUBSPOT_TOKEN`, só pelos comandos do HubSpot com `--apply` (e pela simulação da sincronização, que lê), e `MOTIM_BRAVE_TOKEN`, só pelo `sondar --apply` e pela descoberta com `--apply` e a fonte `brave_search` ligada (sem a chave, a descoberta pula as consultas da Brave com o motivo). `MOTIM_ANTHROPIC_TOKEN` é opcional: com ele, a etapa de enriquecimento monta o cliente da IA e só o chama com `--apply`; sem ele, a etapa roda sem IA. `MOTIM_LAPIDE_SEGREDO` só é exigido quando houver lápide no banco. Os canais do alerta (`MOTIM_SLACK_WEBHOOK` e o SMTP de reserva) só valem para `saude verificar --apply`. A CLI lê as variáveis do ambiente; quem lê o `.env` sozinho é o lançador das tarefas agendadas.
 
 ```bash
 python -m motim_crawler init                  # simula: mostra onde criaria e que migrações aplicaria
 python -m motim_crawler init --apply          # cria data/motim.db e aplica as migrações
 python -m motim_crawler status                # contagem por status, fila de abordagem, rodadas abertas
-python -m motim_crawler rodada --etapa descoberta              # simula: consultas e chamadas estimadas
-python -m motim_crawler rodada --etapa descoberta --apply      # grava (sem adaptador, as consultas ficam puladas)
+python -m motim_crawler rodada --etapa descoberta              # simula: consultas, chamadas estimadas e cota da Brave, sem chamar
+python -m motim_crawler rodada --etapa descoberta --apply      # chama a Brave (fonte ligada e chave presente) e grava
+python -m motim_crawler fonte ligar brave_search               # simula: mostra o estado da fonte e o registro que sincronizaria
+python -m motim_crawler fonte ligar brave_search --apply       # liga a Brave na descoberta e sincroniza o registro de consultas
+python -m motim_crawler fonte desligar brave_search --motivo "pausa da F0" --apply   # desliga, com o motivo gravado
 python -m motim_crawler rodada --etapa enriquecimento          # simula: quantos atingiriam o critério, quantos iriam à IA, zero chamadas
 python -m motim_crawler rodada --etapa enriquecimento --apply  # grava; a IA só no ambíguo e com MOTIM_ANTHROPIC_TOKEN (página e Apollo desligados)
 python -m motim_crawler rodada --etapa enriquecimento --fonte pagina_web --apply   # páginas fora do LinkedIn: sem efeito até ligar config/paginas.toml (depois da F0)
@@ -83,7 +86,9 @@ python -m motim_crawler sondar --apply                           # F0: chama a B
 
 O `abordado` só aceita quem está `confirmado` e elegível na lista. O id do contato vem de fora (`--hubspot-id`, para quem já foi criado à mão) ou da API (`--criar-no-hubspot`). Com `--apply`, grava a data e o id na linha da lista, o id em `identificadores` e a transição em `transicoes_lista`, numa transação só.
 
-Opções úteis: `--db <caminho>` (ou `MOTIM_DB`), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--config-importadores <caminho>` (ou `MOTIM_IMPORTADORES_CONFIG`; padrão `config/importadores.toml`), `--config-agenda <caminho>` (ou `MOTIM_AGENDA_CONFIG`; padrão `config/agenda.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente).
+Opções úteis: `--db <caminho>` (ou `MOTIM_DB`; sem os dois, `data/motim.db` na raiz do clone), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--config-importadores <caminho>` (ou `MOTIM_IMPORTADORES_CONFIG`; padrão `config/importadores.toml`), `--config-agenda <caminho>` (ou `MOTIM_AGENDA_CONFIG`; padrão `config/agenda.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente), e, na descoberta, `--config-brave` e `--registro` (os mesmos padrões do `sondar`).
+
+**O banco padrão é ancorado na raiz do clone** (`<clone>/data/motim.db`, ao lado do `.env` que o lançador lê), e não na pasta de onde o comando roda: o terminal, o Agendador e o lançador acham o mesmo banco de qualquer pasta (seção "Onde roda" da proposta). `--db` e `MOTIM_DB` continuam vencendo, nessa ordem; o `ciclo` passa aos filhos o caminho absoluto, e o `agenda instalar` grava esse mesmo caminho no lançador.
 
 Só o `init --apply` cria o arquivo do banco. Os outros comandos abrem com `mode=rw` (ou `mode=ro` em simulação) e falham com aviso se o caminho estiver errado, em vez de criar um banco vazio.
 
@@ -212,7 +217,7 @@ Decisões de 13 e 14/11/2026: a conferência perfil a perfil é feita pelo **Cow
 - **10 perfis por dia, sempre nesta ordem:** primeiro até 3 reconfirmações de cargo de quem vai receber mensagem, depois as confirmações novas. A divisão e o total ficam em `fila.CAPACIDADE_DIARIA` (decisão 13/11/2026; reexportada por `cowork`). Sem reconfirmação pendente, as vagas vão para os novos; a sobra dos novos não vai para as reconfirmações, porque a leva leva no máximo uma pessoa por reconfirmação do dia.
 - **Uma regra só com a leva** (`fila.montar_lista_do_dia` e `fila.chave_de_ordem`): Brasil antes do exterior (sem país conhecido no meio, pelo país do enriquecimento), depois a nota (maior primeiro, sem nota no fim) e o id; no máximo 2 pessoas da mesma empresa no dia (`TETO_POR_EMPRESA_NO_DIA`), somando reconfirmações e confirmações, pela chave canônica ("Confidencial" e "Autônomo" não contam como empresa).
 - **Reconfirmar:** quem já foi confirmado na lista e passaria na fila de abordagem em tudo, menos na validade do cargo (60 dias), na ordem da leva (teto de um decisor e uma ponte por empresa, contando os abordados na janela de 180 dias). Quem o gate tirou de `confirmado` por cargo vencido (`a_confirmar` com `cargo_desatualizado`) entra aqui. A sincronia das exclusões não pesa na escolha: a abordagem confere de novo.
-- **Pausado de volta:** depois de quem vai receber mensagem, e só nas vagas de reconfirmação que sobrarem, entra o `pausado` cujo prazo venceu, na ordem única da fila (`fila.pausado_volta_a_reconfirmar` e `cowork.candidatos_pausados_de_volta`). A regra segue a proposta: o motivo é `posicao_nova_fora_do_perfil`; só volta sozinho o que a automação pausou (o gate ou a regra aplicada à reconfirmação do Cowork, pelo `motivo_valor`), e a pausa marcada por uma pessoa fica; o prazo, `DIAS_PARA_REVER_PAUSADO`, conta da pausa (a última transição para `pausado`, gravada pelo gatilho) ou da última reconfirmação concluída, a mais nova. **O prazo é hipótese:** a proposta não o dá, e os 365 dias seguem a revisão anual do confirmado não abordado (decisão 8 da segunda rodada) até o Felipe decidir. Fica de fora, como na confirmação, quem dispara um veto que a conferência não resolve, menos o cargo fora do recorte, que é o que a reconfirmação vem conferir.
+- **Pausado de volta:** depois de quem vai receber mensagem, e só nas vagas de reconfirmação que sobrarem, entra o `pausado` cujo prazo venceu, na ordem única da fila (`fila.pausado_volta_a_reconfirmar` e `cowork.candidatos_pausados_de_volta`). A regra segue a proposta: o motivo é `posicao_nova_fora_do_perfil`; só volta sozinho o que a automação pausou (o gate ou a regra aplicada à reconfirmação do Cowork, pelo `motivo_valor`), e a pausa marcada por uma pessoa fica; o prazo, `DIAS_PARA_REVER_PAUSADO`, conta da pausa (a última transição para `pausado`, gravada pelo gatilho) ou da última reconfirmação concluída, a mais nova. **O prazo é de 365 dias** (decisão 31 da proposta), seguindo a revisão anual do confirmado não abordado. Fica de fora, como na confirmação, quem dispara um veto que a conferência não resolve, menos o cargo fora do recorte, que é o que a reconfirmação vem conferir.
 - **Confirmar:** quem ainda não foi confirmado. Fica de fora quem dispara um veto que a conferência não resolve: exclusão, veto permanente, âncora contrariada, cargo fora do recorte, negociação aberta ou abordagem dentro da janela.
 - Só entra quem tem perfil do LinkedIn conhecido. Quem já está numa lista em aberto não entra de novo, e quem teve conferência sem efeito (inconclusivo, perfil que não abriu, ou confirmação sem cargo e empresa) fica fora até chegar evidência nova de outra fonte.
 - **Idempotente:** gerar de novo a mesma data devolve a mesma lista e reescreve o mesmo arquivo, sem acrescentar ninguém. Não se gera lista para uma data que já passou.
@@ -312,6 +317,26 @@ python -m motim_crawler sondar --consulta largo-de-diretor --forcar --apply     
 - Consulta que não coube na cota ou no teto fica pendente, nunca zero, e a sondagem seguinte começa por ela. Saída 5 quando a rodada fica parcial.
 - A F0 deve rodar com as exclusões do HubSpot, o export do Gaba e as chaves de dedup carregados; sem eles, "novos únicos" sai inflado.
 
+### A Brave na descoberta
+
+Decisão 18: a descoberta roda todo dia, no ciclo. Com a fonte `brave_search` ligada e `MOTIM_BRAVE_TOKEN` no `.env`, a etapa `descoberta` monta o adaptador da Brave (`brave/descoberta.py`) com o mesmo cliente da sondagem:
+
+- **Registro sincronizado** na largada da rodada com `--apply` (`registro.sincronizar_registro`, o mesmo da F0), antes de ler as consultas; a consulta pendente da rodada anterior (descoberta ou sondagem) vem primeiro.
+- **Cota do mês no banco** (`cota_uso`), conferida antes de cada requisição. Cota esgotada, teto de chamadas da rodada (`--teto-chamadas`, 100 por padrão) ou disjuntor aberto deixam a consulta em curso e as restantes pendentes, pela mesma regra da sondagem (`cliente.motivo_da_parada`), e a rodada sai parcial (código 5).
+- **Gate 1:** cada resultado passa por `regua.avaliar_item`; só entra no banco quem tem a âncora (escola e curso no título ou no trecho). Perfil com lápide é descartado com `lapide`.
+- **Sem `--apply`, nenhuma chamada sai**, e o adaptador nem é montado: a simulação mostra as consultas, a cota do mês e as consultas do registro ainda fora do banco.
+- **Ligada e sem a chave**, a etapa pula as consultas da Brave com o motivo (`MOTIM_BRAVE_TOKEN não definido`), sem erro fatal, e a rodada fica parcial; no ciclo, a guarda pula a etapa com o mesmo motivo. Chave presente e malformada é erro (código 1).
+
+**Como ligar.** A fonte nasce desligada (migrações 0001 e 0006) e o Felipe a liga depois da F0, com a ficha de sondagem datada:
+
+```bash
+python -m motim_crawler fonte ligar brave_search             # simula: estado atual e o registro que sincronizaria
+python -m motim_crawler fonte ligar brave_search --apply     # liga e leva o registro de consultas para o banco
+python -m motim_crawler fonte desligar brave_search --motivo "motivo da pausa" --apply   # desliga de novo
+```
+
+O comando muda a linha da fonte na tabela `fontes` (o mesmo `enabled` que a descoberta e a guarda do ciclo já leem) e, ao ligar, sincroniza o registro, porque é dele que a guarda lê as consultas ativas. Desligar exige motivo, que fica gravado. Com a fonte desligada, `rodada --etapa descoberta --fonte brave_search` ainda roda à mão, como antes.
+
 ## Rodada diária agendada e alerta
 
 Decisões de 14/11/2026: a descoberta roda todo dia na máquina do Felipe (Windows), pelo Agendador de Tarefas, com trava contra duas rodadas; o alerta de rodada parada ou de falha vai para o Slack da Motim, com menção ao Felipe, e o e-mail é a reserva; o alerta de "dias desde a última rodada ok" funciona mesmo quando a rodada nem começa, por um verificador independente; e nada abre janela de terminal na frente do Felipe. Os tetos, o prazo, a janela do alerta e os horários ficam no `config/agenda.toml`, com toda chave obrigatória.
@@ -322,7 +347,7 @@ Roda as etapas do dia em ordem, cada uma atrás da sua guarda por pré-condiçã
 
 | Etapa | Guarda | Hoje |
 |---|---|---|
-| `descoberta` | há consulta ativa no registro | roda `rodada --etapa descoberta --apply` |
+| `descoberta` | há consulta ativa no registro (a Brave nasce desligada: liga com `fonte ligar brave_search --apply`); com a Brave ligada, exige `MOTIM_BRAVE_TOKEN` | roda `rodada --etapa descoberta --apply`, que chama a Brave dentro do teto e da cota |
 | `enriquecimento` | há pessoa candidata | roda `rodada --etapa enriquecimento --apply` (só regras: páginas desligadas, sem IA nem Apollo) |
 | `repontuar` | nenhuma (com o banco vazio, termina ok com zero alterações) | roda `repontuar --apply` |
 | `gate` | exclusões frescas do HubSpot: sem elas, a fila não é montada. Com `MOTIM_HUBSPOT_TOKEN`, sincroniza as exclusões antes de conferir | roda `rodada --etapa gate --apply` |
@@ -508,7 +533,7 @@ Passo 4 da proposta (decisão 30: antes da fusão de pessoas e do histórico de 
 ```
 src/motim_crawler/
   __main__.py      python -m motim_crawler
-  cli.py           comandos init, status, rodada, repontuar, abordado, hubspot, importar, cowork, sondar, ciclo, saude, agenda
+  cli.py           comandos init, status, rodada, repontuar, abordado, fonte, hubspot, importar, cowork, sondar, ciclo, saude, agenda
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
   migracoes/       0001_inicial.sql a 0008_gate_e_fila.sql (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
@@ -517,7 +542,7 @@ src/motim_crawler/
   alerta.py        Slack com prova de entrega, e-mail de reserva, janela sem repetição
   agenda.py        lançador sem janela e XML das tarefas do Agendador de Tarefas do Windows
   agenda_config.py leitura do config/agenda.toml
-  etapas.py        descoberta (gate de entrada no banco) e repontuar
+  etapas.py        descoberta (gate de entrada no banco, com a Brave quando ligada) e repontuar
   gate.py          etapa gate: status da lista e terceira camada, pela função única de elegibilidade
   regua.py         as regras puras de um resultado de busca (avaliar_item), usadas pela descoberta e pela F0
   enriquecimento.py  etapa 2: de candidato para em_analise, com o critério e o teto de tentativas
@@ -534,7 +559,7 @@ src/motim_crawler/
   adaptadores.py   protocolos de adaptador (termo e conjunto inteiro) e erros com tipo
   importadores/    Connections.csv (connections.py), CVM (cvm.py), leitura estrita (leitura.py), peças comuns (comum.py), config (config.py)
   relacoes.py      relações conhecidas: o 1º grau do Gaba por presença no export
-  brave/           cliente e adaptador (cliente.py), config (config.py), cota do mês (cota.py), F0 (sondagem.py)
+  brave/           cliente e adaptador (cliente.py), config (config.py), cota do mês (cota.py), F0 (sondagem.py), a fonte da descoberta (descoberta.py)
   registro.py      registro versionado de consultas: carga validada e sincronização com o banco
   http.py          transporte urllib comum aos clientes (timeout, sem redirecionamento)
   localidade.py    Brasil, exterior ou sem localidade, pelo campo de localidade do trecho
@@ -603,7 +628,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 
 ## Próximos passos
 
-- Conferir os limites da Brave (tabela acima), criar a chave e rodar a F0; com a ficha de sondagem datada e o caso conhecido, ligar a Brave na descoberta (o `rodada --etapa descoberta` ainda não monta o adaptador da Brave nem sincroniza o registro).
+- Conferir os limites da Brave (tabela acima), criar a chave e rodar a F0; com a ficha de sondagem datada e o caso conhecido, ligar a Brave na descoberta (`fonte ligar brave_search --apply`).
 - Parcial retomado da página onde parou (hoje a consulta pendente recomeça da página 0) e disjuntor gravado no banco.
 - Importadores: conferir o layout da CVM num arquivo real (colunas, encoding, separador, vocabulário de cargos, data de referência) e o formato do Connections.csv num export real do Gaba; ajustar os pisos ao volume real; ler o zip da CVM direto, conferindo a integridade; casamento aproximado de nome (o nome civil da CVM difere do nome curto do LinkedIn) e fusão; lápide também pela chave da CVM; a relação com o Gaba na nota (o componente `relacao` ainda está sem insumo); importador do Sales Navigator.
 - HubSpot: importar as abordagens já feitas (com data, ou sem data, que conta como dentro da janela); preencher `propriedade_origem` quando o admin criar a propriedade.
