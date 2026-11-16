@@ -28,11 +28,16 @@ CHAVES_AMBIENTE: tuple[str, ...] = (
     "MOTIM_ALERTA_DESTINATARIO",
 )
 
-CAMINHO_PADRAO_BANCO = Path("data") / "motim.db"
+# src/motim_crawler/config.py -> raiz do clone. O banco padrão é ancorado
+# nela, nunca na pasta de onde o comando roda ("Onde roda", na proposta): o
+# Agendador, o terminal e o lançador partem de pastas diferentes, e um caminho
+# relativo criaria um segundo banco vazio. O lançador lê o .env da mesma raiz.
+RAIZ_REPOSITORIO = Path(__file__).resolve().parents[2]
+CAMINHO_PADRAO_BANCO = RAIZ_REPOSITORIO / "data" / "motim.db"
 
 
 def caminho_banco(argumento: str | None) -> Path:
-    """O argumento da CLI vence; depois MOTIM_DB; depois o padrão."""
+    """O argumento da CLI vence; depois MOTIM_DB; depois o padrão, ancorado na raiz do clone."""
     if argumento:
         return Path(argumento)
     do_ambiente = os.environ.get("MOTIM_DB", "").strip()

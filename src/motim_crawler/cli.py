@@ -64,7 +64,7 @@ from motim_crawler.ciclo import (
     caminho_trava_ciclo,
     lancar_sem_janela,
 )
-from motim_crawler.config import caminho_banco
+from motim_crawler.config import RAIZ_REPOSITORIO, caminho_banco
 from motim_crawler import cowork
 from motim_crawler.enriquecimento import IA_SEM_CHAVE, PAGINAS_DESLIGADAS
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO, fonte_ativa
@@ -114,7 +114,7 @@ SAIDA_INTERROMPIDA = 130
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="motim_crawler", description="Crawler do banco de relacionamento da Motim.")
-    p.add_argument("--db", help="caminho do banco SQLite (padrão: MOTIM_DB ou data/motim.db)")
+    p.add_argument("--db", help="caminho do banco SQLite (padrão: MOTIM_DB ou data/motim.db na raiz do clone)")
     p.add_argument("--config-hubspot", help="config do HubSpot (padrão: MOTIM_HUBSPOT_CONFIG ou config/hubspot.toml)")
     p.add_argument("--config-importadores",
                    help="config dos importadores (padrão: MOTIM_IMPORTADORES_CONFIG ou config/importadores.toml)")
@@ -1148,7 +1148,7 @@ def _agenda(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer, ambi
     if sys.platform == "win32" and not Path(pythonw).exists():
         dizer(f"ERRO: {pythonw} não existe. Rode de dentro do ambiente virtual ou informe --pythonw.")
         return SAIDA_ARGUMENTO
-    repo = args.repo or str(Path(__file__).resolve().parents[2])
+    repo = args.repo or str(RAIZ_REPOSITORIO)
     usuario = args.usuario
     if not usuario and ambiente.get("USERNAME"):
         dominio = ambiente.get("USERDOMAIN", "")
