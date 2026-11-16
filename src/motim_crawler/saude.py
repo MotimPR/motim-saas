@@ -26,18 +26,18 @@ A mensagem leva só contagens, etapa, status e data. O texto livre da coluna
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from motim_crawler.agenda_config import ConfigSaude
 from motim_crawler.alerta import Alerta
+from motim_crawler.banco import Conexao
 from motim_crawler.ciclo import CHAVE_CICLO
 from motim_crawler.relogio import Relogio, iso, ler_iso
 
 STATUS_DE_FALHA = ("abortada", "interrompida")
 # Rodada aberta pelo ciclo agendado: o filho grava o id do ciclo em ``parametros``.
-DO_CICLO = f"json_extract(parametros, '$.{CHAVE_CICLO}') IS NOT NULL"
+DO_CICLO = f"parametros ->> '{CHAVE_CICLO}' IS NOT NULL"
 
 
 @dataclass(frozen=True)
@@ -77,14 +77,14 @@ def _horas(delta: timedelta) -> int:
     return int(delta.total_seconds() // 3600)
 
 
-def diagnosticar(conn: sqlite3.Connection, relogio: Relogio, config: ConfigSaude) -> Diagnostico:
+def diagnosticar(conn: Conexao, relogio: Relogio, config: ConfigSaude) -> Diagnostico:
     agora = relogio()
     problemas: list[Problema] = []
     total = conn.execute("SELECT count(*) FROM rodadas").fetchone()[0]
 
     ok = conn.execute(
         f"SELECT id, etapa, terminada_em FROM rodadas WHERE status = 'ok' AND {DO_CICLO} "
-        "ORDER BY terminada_em DESC, id DESC LIMIT 1"
+        "ORDER BY terminada_em DESC NULLS LAST, id DESC LIMIT 1"
     ).fetchone()
     if ok is None:
         problemas.append(Problema(
@@ -107,11 +107,11 @@ def diagnosticar(conn: sqlite3.Connection, relogio: Relogio, config: ConfigSaude
     if ok is None:
         falhas = conn.execute(
             f"SELECT id, etapa, status, terminada_em FROM rodadas WHERE status IN ({marcadores}) "
-            "ORDER BY terminada_em DESC, id DESC", STATUS_DE_FALHA).fetchall()
+            "ORDER BY terminada_em DESC NULLS LAST, id DESC", STATUS_DE_FALHA).fetchall()
     else:
         falhas = conn.execute(
             f"SELECT id, etapa, status, terminada_em FROM rodadas WHERE status IN ({marcadores}) "
-            "AND (terminada_em > ? OR (terminada_em = ? AND id > ?)) ORDER BY terminada_em DESC, id DESC",
+            "AND (terminada_em > ? OR (terminada_em = ? AND id > ?)) ORDER BY terminada_em DESC NULLS LAST, id DESC",
             (*STATUS_DE_FALHA, ok["terminada_em"], ok["terminada_em"], ok["id"])).fetchall()
     if falhas:
         recente = falhas[0]

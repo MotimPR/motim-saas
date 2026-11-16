@@ -48,7 +48,6 @@ automação só desfaz o que ela mesma fez.
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -56,6 +55,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
 
+from motim_crawler.banco import Conexao
 from motim_crawler.evidencia import Forca
 from motim_crawler.motivos import (
     CATEGORIA,
@@ -309,7 +309,7 @@ def pausado_volta_a_reconfirmar(motivo: Motivo | None, motivo_valor: str | None,
     return agora - max(datas) > timedelta(days=dias)
 
 
-def mudar_status_na_lista(conn: sqlite3.Connection, pessoa_id: int, lista_id: int, novo: Status, motivo: Motivo | None,
+def mudar_status_na_lista(conn: Conexao, pessoa_id: int, lista_id: int, novo: Status, motivo: Motivo | None,
                   motivo_valor: str | None, agora: str) -> None:
     """Grava o status na lista (o gatilho registra a transição) e no status geral, se andavam juntos.
 
@@ -359,7 +359,7 @@ def _com_primeiro(motivo: Motivo, disparados: tuple[Motivo, ...]) -> tuple[Motiv
     return (motivo, *(m for m in disparados if m != motivo))
 
 
-def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -> PessoaParaFila:
+def carregar_para_fila(conn: Conexao, pessoa_id: int, lista: Lista) -> PessoaParaFila:
     linha = conn.execute(
         """
         SELECT p.*, pl.status AS status_lista
@@ -404,7 +404,7 @@ def carregar_para_fila(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -
     )
 
 
-def _forca_da_graduacao(conn: sqlite3.Connection, pessoa_id: int) -> Forca | None:
+def _forca_da_graduacao(conn: Conexao, pessoa_id: int) -> Forca | None:
     """Força da evidência de escola e curso que vale para o gate.
 
     Depois que o enriquecimento avaliou a pessoa, o trecho de busca sozinho
@@ -430,7 +430,7 @@ def _forca_da_graduacao(conn: sqlite3.Connection, pessoa_id: int) -> Forca | Non
     return forca if provada is not None else None
 
 
-def _unidade_do_enriquecimento(conn: sqlite3.Connection, pessoa_id: int) -> str | None:
+def _unidade_do_enriquecimento(conn: Conexao, pessoa_id: int) -> str | None:
     """O Largo provado no trecho pelo enriquecimento conta como unidade.
 
     Ribeirão Preto não: o descarte pela âncora pede a conferência humana (na
@@ -442,7 +442,7 @@ def _unidade_do_enriquecimento(conn: sqlite3.Connection, pessoa_id: int) -> str 
     return "largo" if linha is not None and linha[0] == "largo" else None
 
 
-def pais_da_pessoa(conn: sqlite3.Connection, pessoa_id: int) -> str | None:
+def pais_da_pessoa(conn: Conexao, pessoa_id: int) -> str | None:
     """País de residência como rótulo (ISO de duas letras), pelo enriquecimento; None se não se sabe."""
     linha = conn.execute(
         "SELECT valor FROM campos_enriquecimento WHERE pessoa_id = ? AND campo = 'pais' AND estado = 'coberto'",
@@ -450,14 +450,14 @@ def pais_da_pessoa(conn: sqlite3.Connection, pessoa_id: int) -> str | None:
     return linha[0] if linha is not None else None
 
 
-def ultima_sincronizacao_exclusoes(conn: sqlite3.Connection) -> datetime | None:
+def ultima_sincronizacao_exclusoes(conn: Conexao) -> datetime | None:
     """Data da última sincronização das exclusões do HubSpot que deu certo, ou None."""
     texto = conn.execute("SELECT max(sincronizada_em) FROM sincronizacoes_exclusoes WHERE fonte = ?",
                          (FONTE_EXCLUSOES,)).fetchone()[0]
     return ler_iso(texto) if texto else None
 
 
-def _abordagens(conn: sqlite3.Connection, pessoa_id: int) -> tuple[datetime | None, ...]:
+def _abordagens(conn: Conexao, pessoa_id: int) -> tuple[datetime | None, ...]:
     """Datas de abordagem da pessoa em todas as listas.
 
     Id do HubSpot que não está em nenhuma linha de abordagem (veio por outra
@@ -478,7 +478,7 @@ def _abordagens(conn: sqlite3.Connection, pessoa_id: int) -> tuple[datetime | No
     return tuple(datas)
 
 
-def fila_de_abordagem(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio,
+def fila_de_abordagem(conn: Conexao, lista: Lista, *, relogio: Relogio,
                       horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> list[int]:
     """Ids elegíveis, sempre pela mesma função de elegibilidade."""
     ids = [r[0] for r in conn.execute(
@@ -575,7 +575,7 @@ def montar_leva(candidatos: Iterable[CandidatoLeva], abordados_recentes: Iterabl
     return Leva(tuple(entram), tuple(ficam))
 
 
-def _abordados_recentes(conn: sqlite3.Connection, agora: datetime) -> list[AbordadoRecente]:
+def _abordados_recentes(conn: Conexao, agora: datetime) -> list[AbordadoRecente]:
     """Quem foi abordado, em qualquer lista, dentro da janela. Uma entrada por pessoa.
 
     Id do HubSpot sem linha de abordagem conta como abordado sem data, dentro
@@ -602,7 +602,7 @@ def _abordados_recentes(conn: sqlite3.Connection, agora: datetime) -> list[Abord
     return list(recentes.values())
 
 
-def montar_leva_do_banco(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio,
+def montar_leva_do_banco(conn: Conexao, lista: Lista, *, relogio: Relogio,
                          horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> Leva:
     """A leva de abordagem: elegíveis, pela nota, com o teto por empresa."""
     ids = fila_de_abordagem(conn, lista, relogio=relogio, horas_validade_exclusoes=horas_validade_exclusoes)
@@ -613,7 +613,7 @@ def montar_leva_do_banco(conn: sqlite3.Connection, lista: Lista, *, relogio: Rel
                        horas_validade_exclusoes=horas_validade_exclusoes)
 
 
-def candidato_do_banco(conn: sqlite3.Connection, pessoa_id: int) -> CandidatoLeva:
+def candidato_do_banco(conn: Conexao, pessoa_id: int) -> CandidatoLeva:
     """O que a ordem e o teto por empresa precisam saber de uma pessoa."""
     linha = conn.execute("SELECT empresa, papel, nota FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
     papel = Papel(linha["papel"]) if linha["papel"] else None

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from conftest import AGORA, inserir_pessoa
+from conftest import AGORA, despejar, inserir_pessoa
 from dados_importadores import (
     COLUNAS_CVM,
     CPF_SENTINELA,
@@ -148,7 +148,7 @@ def test_com_ancora_vira_candidato_com_evidencia_localizada(caminho_banco, conn,
     assert escola["url"].endswith("fre_cia_aberta_2026.zip") and escola["dominio"] == "dados.cvm.gov.br"
     assert evidencias["cargo"]["forca"] == "forte"
     assert evidencias["cargo"]["trecho"] == "Conselho de Administração: Conselho de Administração (Efetivo), eleito em 2026-04-30"
-    despejo = "\n".join(conn.iterdump())
+    despejo = despejar(conn)
     assert CPF_SENTINELA not in despejo and NASCIMENTO_SENTINELA not in despejo and "Insper" not in despejo
 
 

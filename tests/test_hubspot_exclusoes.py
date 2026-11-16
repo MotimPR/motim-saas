@@ -155,7 +155,7 @@ def test_sincronizacao_e_tudo_ou_nada_falha_na_pagina_2(conn, relogio):
     assert [tuple(r) for r in conn.execute("SELECT * FROM exclusoes ORDER BY id")] == [tuple(r) for r in antes]
     assert conn.execute("SELECT count(*) FROM sincronizacoes_exclusoes").fetchone()[0] == 1
     assert ultima_sincronizacao_exclusoes(conn) == MOMENTO
-    assert not conn.in_transaction
+    assert not conn.em_transacao
 
 
 def test_falha_nos_negocios_nao_grava_nada(conn, relogio):

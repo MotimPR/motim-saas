@@ -25,14 +25,13 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from motim_crawler.adaptadores import CargaConjunto, CargaLayout
-from motim_crawler.banco import tem_lapide
+from motim_crawler.banco import Conexao, tem_lapide, transacao
 from motim_crawler.evidencia import AncoraConjunto, Forca, avaliar_ancora_conjunto
 from motim_crawler.importadores import comum, leitura
 from motim_crawler.importadores.config import ConfigCvm
@@ -225,18 +224,17 @@ class ImportarCvm:
         }
 
         c.buscados = carga.linhas_lidas
-        conn.execute("BEGIN")
-        for r in carga.registros:
-            motivo = self._linha(conn, ctx, rodada_id, fonte, id_lista, carga.arquivos[0].nome, versao_max, r, c,
-                                 agora)
-            if motivo is not None:
-                c.descartar(motivo)
-        comum.conferir_soma(c)
-        comum.registrar_na_rodada(conn, rodada_id, "resultado", self.resultado)
-        conn.execute("COMMIT")
+        with transacao(conn):
+            for r in carga.registros:
+                motivo = self._linha(conn, ctx, rodada_id, fonte, id_lista, carga.arquivos[0].nome, versao_max, r, c,
+                                     agora)
+                if motivo is not None:
+                    c.descartar(motivo)
+            comum.conferir_soma(c)
+            comum.registrar_na_rodada(conn, rodada_id, "resultado", self.resultado)
         return StatusRodada.OK
 
-    def _linha(self, conn: sqlite3.Connection, ctx: Contexto, rodada_id: int, fonte: comum.Fonte, id_lista: int,
+    def _linha(self, conn: Conexao, ctx: Contexto, rodada_id: int, fonte: comum.Fonte, id_lista: int,
                nome_arquivo: str, versao_max: dict[str, int], r: AdministradorCvm, c: Contadores,
                agora: str) -> Motivo | None:
         """Leva a linha a um destino: nova, atualizada, sem mudança ou ignorada (o motivo devolvido)."""
@@ -290,7 +288,7 @@ class ImportarCvm:
             c.duplicados += 1
         return None
 
-    def _evidencias(self, conn: sqlite3.Connection, fonte: comum.Fonte, pessoa_id: int, r: AdministradorCvm,
+    def _evidencias(self, conn: Conexao, fonte: comum.Fonte, pessoa_id: int, r: AdministradorCvm,
                     ancora: AncoraConjunto | None, rodada_id: int, nome_arquivo: str, agora: str) -> bool:
         """Evidências da linha, com o localizador exato e a data de referência do formulário."""
         cfg = self.adaptador.config
@@ -324,7 +322,7 @@ class ImportarCvm:
         return mudou
 
 
-def _criar_pessoa(conn: sqlite3.Connection, r: AdministradorCvm, papel: Papel, ancora: AncoraConjunto | None,
+def _criar_pessoa(conn: Conexao, r: AdministradorCvm, papel: Papel, ancora: AncoraConjunto | None,
                   chave: str, id_lista: int, agora: str) -> int:
     """Pessoa nova pela âncora da CVM: candidata na lista, com a chave da CVM."""
     if ancora is None:
@@ -341,12 +339,13 @@ def _criar_pessoa(conn: sqlite3.Connection, r: AdministradorCvm, papel: Papel, a
         INSERT INTO pessoas (nome, nome_canonico, cargo, cargo_fonte, empresa, papel, funcoes, marcas,
                              status, nota, nota_detalhe, nota_versao, criado_em, atualizado_em)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'candidato', ?, ?, ?, ?, ?)
+        RETURNING id
         """,
         (r.nome, normalizar_nome(r.nome or ""), r.cargo, CARGO_FONTE, r.empresa, papel.value,
          json.dumps(sorted(classificacao.funcoes)), marcas_json, nota.total, nota.detalhe_json(), VERSAO_NOTA,
          agora, agora),
     )
-    pessoa_id = int(cursor.lastrowid)
+    pessoa_id = int(cursor.fetchone()[0])
     comum.adicionar_identificador(conn, pessoa_id, TIPO_CHAVE_CVM, chave, VERSAO_CHAVE_CVM, FONTE, agora)
     conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, ?, 'candidato', ?)",
                  (pessoa_id, id_lista, agora))

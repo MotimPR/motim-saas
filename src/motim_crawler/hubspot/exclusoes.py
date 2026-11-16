@@ -20,12 +20,12 @@ sincronização anterior, que envelhece até bloquear.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from motim_crawler.banco import Conexao, transacao
 from motim_crawler.fila import FONTE_EXCLUSOES
 from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroRespostaInvalida
 from motim_crawler.hubspot.config import ConfigExclusoes
@@ -206,18 +206,17 @@ def carregar_exclusoes(cliente: ClienteHubSpot, config: ConfigExclusoes,
     return carga
 
 
-def contatos_locais(conn: sqlite3.Connection) -> dict[str, int]:
+def contatos_locais(conn: Conexao) -> dict[str, int]:
     """Id de contato do HubSpot para a pessoa do banco (tabela identificadores)."""
     return {r[0]: r[1] for r in conn.execute("SELECT valor, pessoa_id FROM identificadores WHERE tipo = 'hubspot'")}
 
 
-def gravar_exclusoes(conn: sqlite3.Connection, carga: CargaExclusoes, quando: datetime) -> None:
+def gravar_exclusoes(conn: Conexao, carga: CargaExclusoes, quando: datetime) -> None:
     """Troca o conjunto anterior pelo novo e grava a sincronização, numa transação só."""
     agora = iso(quando)
     motivos = [m.value for m in MOTIVOS_SINCRONIZADOS]
     marcadores = ", ".join("?" for _ in motivos)
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    with transacao(conn, imediata=True):
         conn.execute(f"DELETE FROM exclusoes WHERE fonte = ? AND motivo IN ({marcadores})",
                      (FONTE_EXCLUSOES, *motivos))
         conn.executemany(
@@ -232,14 +231,9 @@ def gravar_exclusoes(conn: sqlite3.Connection, carga: CargaExclusoes, quando: da
             (FONTE_EXCLUSOES, agora, carga.empresas_lidas, carga.negocios_lidos, len(carga.exclusoes),
              carga.chamadas),
         )
-        conn.execute("COMMIT")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise
 
 
-def sincronizar_exclusoes(conn: sqlite3.Connection, cliente: ClienteHubSpot, config: ConfigExclusoes, *,
+def sincronizar_exclusoes(conn: Conexao, cliente: ClienteHubSpot, config: ConfigExclusoes, *,
                           relogio: Relogio, gravar: bool) -> CargaExclusoes:
     """Lê a carga inteira e, com ``gravar``, troca o conjunto. Sem ``gravar``, só lê.
 

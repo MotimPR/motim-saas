@@ -8,9 +8,9 @@ de reservar conta a chamada (a conta erra para o lado seguro).
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 
+from motim_crawler.banco import Conexao
 from motim_crawler.relogio import Relogio, agora_iso
 
 
@@ -19,7 +19,7 @@ def mes_de(relogio: Relogio) -> str:
     return agora_iso(relogio)[:7]
 
 
-def usadas_no_mes(conn: sqlite3.Connection, fonte: str, mes: str) -> int:
+def usadas_no_mes(conn: Conexao, fonte: str, mes: str) -> int:
     """Chamadas já gastas no mês. Só lê (serve à simulação, com o banco em mode=ro)."""
     linha = conn.execute("SELECT chamadas FROM cota_uso WHERE fonte = ? AND mes = ?", (fonte, mes)).fetchone()
     return int(linha[0]) if linha else 0
@@ -27,7 +27,7 @@ def usadas_no_mes(conn: sqlite3.Connection, fonte: str, mes: str) -> int:
 
 @dataclass
 class ControleCota:
-    conn: sqlite3.Connection
+    conn: Conexao
     fonte: str
     cota_mensal: int
     relogio: Relogio

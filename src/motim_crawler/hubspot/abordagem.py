@@ -32,12 +32,12 @@ e, se configurada, a propriedade de origem. Nunca e-mail ou telefone.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from motim_crawler.abordagem import Abordagem, AbordagemRecusada, conferir_abordavel, gravar_abordagem
+from motim_crawler.banco import Conexao, transacao
 from motim_crawler.chave import TIPO_CHAVE_FORTE, chave_forte
 from motim_crawler.fila import Lista, carregar_para_fila
 from motim_crawler.hubspot.cliente import ClienteHubSpot
@@ -109,7 +109,7 @@ class ResultadoAbordagem:
 
 # Dados locais
 
-def dados_do_contato(conn: sqlite3.Connection, pessoa_id: int) -> DadosContato:
+def dados_do_contato(conn: Conexao, pessoa_id: int) -> DadosContato:
     linha = conn.execute("SELECT nome, empresa, cargo FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
     if linha is None:
         raise LookupError(f"pessoa {pessoa_id} não existe")
@@ -144,14 +144,14 @@ def nome_do_negocio(dados: DadosContato, config: ConfigHubSpot) -> str:
     return f"{config.abordagem.valor_origem} - {dados.empresa}"
 
 
-def _lista_id(conn: sqlite3.Connection, lista: Lista) -> int:
+def _lista_id(conn: Conexao, lista: Lista) -> int:
     linha = conn.execute("SELECT id FROM listas WHERE codigo = ?", (lista.codigo,)).fetchone()
     if linha is None:
         raise LookupError(f"lista {lista.codigo} não existe")
     return int(linha[0])
 
 
-def intencao_aberta(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -> Intencao | None:
+def intencao_aberta(conn: Conexao, pessoa_id: int, lista: Lista) -> Intencao | None:
     linha = conn.execute(
         "SELECT * FROM hubspot_abordagens WHERE pessoa_id = ? AND lista_id = ? "
         "AND estado NOT IN (?, ?)", (pessoa_id, _lista_id(conn, lista), ESTADO_CONCLUIDA, ESTADO_CANCELADA),
@@ -166,31 +166,31 @@ def intencao_aberta(conn: sqlite3.Connection, pessoa_id: int, lista: Lista) -> I
                     linha["negocio_id"], _bool(linha["negocio_criado"]), linha["iniciada_em"])
 
 
-def _executar(conn: sqlite3.Connection, sql: str, parametros: tuple) -> None:
+# O maior entre o agora (passado duas vezes) e o início: o relógio que volta
+# nunca grava atualização antes do início. CASE em vez do max() de dois
+# argumentos, que só o SQLite tem.
+_MAIOR_QUE_INICIO = "CASE WHEN ? > iniciada_em THEN ? ELSE iniciada_em END"
+
+
+def _executar(conn: Conexao, sql: str, parametros: tuple) -> None:
     """Uma escrita curta e confirmada na hora (a intenção sobrevive à queda)."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    with transacao(conn, imediata=True):
         conn.execute(sql, parametros)
-        conn.execute("COMMIT")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise
 
 
-def _abrir_intencao(conn: sqlite3.Connection, pessoa_id: int, lista: Lista, agora: str) -> None:
+def _abrir_intencao(conn: Conexao, pessoa_id: int, lista: Lista, agora: str) -> None:
     _executar(conn, "INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, iniciada_em, atualizada_em) "
                     "VALUES (?, ?, ?, ?, ?)", (pessoa_id, _lista_id(conn, lista), ESTADO_INICIADA, agora, agora))
 
 
-def _cancelar(conn: sqlite3.Connection, intencao: Intencao, agora: str) -> None:
-    _executar(conn, "UPDATE hubspot_abordagens SET estado = ?, atualizada_em = max(?, iniciada_em) WHERE id = ?",
-              (ESTADO_CANCELADA, agora, intencao.id))
+def _cancelar(conn: Conexao, intencao: Intencao, agora: str) -> None:
+    _executar(conn, f"UPDATE hubspot_abordagens SET estado = ?, atualizada_em = {_MAIOR_QUE_INICIO} WHERE id = ?",
+              (ESTADO_CANCELADA, agora, agora, intencao.id))
 
 
 # Planejamento (simulação: nenhuma chamada)
 
-def planejar_abordagem(conn: sqlite3.Connection, pessoa_id: int, lista: Lista, config: ConfigHubSpot, *,
+def planejar_abordagem(conn: Conexao, pessoa_id: int, lista: Lista, config: ConfigHubSpot, *,
                        relogio: Relogio) -> PlanoAbordagem:
     """O que ``abordar_no_hubspot`` faria. Só lê o banco; não chama a API."""
     intencao = intencao_aberta(conn, pessoa_id, lista)
@@ -288,7 +288,7 @@ def _resolver_negocio(cliente: ClienteHubSpot, contato_id: str, dados: DadosCont
     return criado["id"], True
 
 
-def abordar_no_hubspot(pessoa_id: int, lista: Lista, *, conn: sqlite3.Connection, cliente: ClienteHubSpot,
+def abordar_no_hubspot(pessoa_id: int, lista: Lista, *, conn: Conexao, cliente: ClienteHubSpot,
                        config: ConfigHubSpot, relogio: Relogio) -> ResultadoAbordagem:
     """Cria (ou reaproveita) contato e negócio e grava a abordagem. Idempotente; retoma depois de queda."""
     intencao = intencao_aberta(conn, pessoa_id, lista)
@@ -328,8 +328,8 @@ def abordar_no_hubspot(pessoa_id: int, lista: Lista, *, conn: sqlite3.Connection
             _cancelar(conn, intencao, agora)
             raise AbordagemRecusada(f"o contato do HubSpot achado já está ligado à pessoa {dono[0]}")
         _executar(conn, "UPDATE hubspot_abordagens SET estado = ?, contato_id = ?, contato_criado = ?, "
-                        "atualizada_em = max(?, iniciada_em) WHERE id = ?",
-                  (ESTADO_CONTATO, contato_id, int(bool(contato_criado)), agora, intencao.id))
+                        f"atualizada_em = {_MAIOR_QUE_INICIO} WHERE id = ?",
+                  (ESTADO_CONTATO, contato_id, int(bool(contato_criado)), agora, agora, intencao.id))
         log.info("abordagem da pessoa %d: contato %s (%s)", pessoa_id, contato_id,
                  "criado" if contato_criado else "reaproveitado")
 
@@ -337,14 +337,14 @@ def abordar_no_hubspot(pessoa_id: int, lista: Lista, *, conn: sqlite3.Connection
     if negocio_id is None:
         negocio_id, negocio_criado = _resolver_negocio(cliente, contato_id, dados, config)
         _executar(conn, "UPDATE hubspot_abordagens SET estado = ?, negocio_id = ?, negocio_criado = ?, "
-                        "atualizada_em = max(?, iniciada_em) WHERE id = ?",
-                  (ESTADO_NEGOCIO, negocio_id, int(bool(negocio_criado)), agora, intencao.id))
+                        f"atualizada_em = {_MAIOR_QUE_INICIO} WHERE id = ?",
+                  (ESTADO_NEGOCIO, negocio_id, int(bool(negocio_criado)), agora, agora, intencao.id))
         log.info("abordagem da pessoa %d: negócio %s (%s)", pessoa_id, negocio_id,
                  "criado" if negocio_criado else "reaproveitado")
 
-    def _concluir(c: sqlite3.Connection) -> None:
-        c.execute("UPDATE hubspot_abordagens SET estado = ?, atualizada_em = max(?, iniciada_em) WHERE id = ?",
-                  (ESTADO_CONCLUIDA, agora, intencao.id))
+    def _concluir(c: Conexao) -> None:
+        c.execute(f"UPDATE hubspot_abordagens SET estado = ?, atualizada_em = {_MAIOR_QUE_INICIO} WHERE id = ?",
+                  (ESTADO_CONCLUIDA, agora, agora, intencao.id))
 
     gravar_abordagem(conn, pessoa_id, Abordagem(lista.codigo, contato_id, agora), antes_do_commit=_concluir)
     return ResultadoAbordagem(pessoa_id, lista.codigo, contato_id, bool(contato_criado), negocio_id,

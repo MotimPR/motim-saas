@@ -15,7 +15,7 @@ def test_migracoes_numeradas_e_versao(conn):
 
 def test_foreign_keys_ligadas(conn):
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
                      "VALUES (999, 'apollo', 'x', 1, 'apollo', ?)", (AGORA,))
 
@@ -42,7 +42,7 @@ def test_abrir_recusa_versao_diferente(tmp_path):
 
 def test_somente_leitura_nao_grava(caminho_banco):
     conn = banco.abrir(caminho_banco, somente_leitura=True)
-    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+    with pytest.raises(banco.ErroOperacional, match="readonly"):
         inserir_pessoa(conn)
     conn.close()
 
@@ -84,11 +84,11 @@ def test_transicoes_por_gatilho(conn):
 
 def test_datas_protegidas(conn):
     pid = inserir_pessoa(conn, status="confirmado", confirmado_em=AGORA)
-    with pytest.raises(sqlite3.IntegrityError, match="criado_em"):
+    with pytest.raises(banco.ErroIntegridade, match="criado_em"):
         conn.execute("UPDATE pessoas SET criado_em = '2020-01-01T00:00:00Z' WHERE id = ?", (pid,))
-    with pytest.raises(sqlite3.IntegrityError, match="confirmado_em"):
+    with pytest.raises(banco.ErroIntegridade, match="confirmado_em"):
         conn.execute("UPDATE pessoas SET confirmado_em = '2027-01-01T00:00:00Z' WHERE id = ?", (pid,))
-    with pytest.raises(sqlite3.IntegrityError, match="confirmado_em"):
+    with pytest.raises(banco.ErroIntegridade, match="confirmado_em"):
         conn.execute("UPDATE pessoas SET confirmado_em = NULL, status = 'candidato' WHERE id = ?", (pid,))
     # Primeira escrita de confirmado_em é permitida.
     outra = inserir_pessoa(conn)
@@ -99,7 +99,7 @@ def test_identificador_unico_por_tipo_e_valor(conn):
     a, b = inserir_pessoa(conn), inserir_pessoa(conn)
     sql = "INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) VALUES (?, 'linkedin_slug', 'slug-x', 1, 'manual', ?)"
     conn.execute(sql, (a, AGORA))
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
         conn.execute(sql, (b, AGORA))
 
 
@@ -108,7 +108,7 @@ def test_dedup_de_evidencia_nao_depende_de_coluna_nula(conn):
     sql = ("INSERT INTO evidencias (pessoa_id, fonte, consulta_id, url, trecho, prova, forca, coletada_em, versao_regras) "
            "VALUES (?, 'manual', NULL, NULL, 'Direito pela USP', 'escola_curso', 'forte', ?, 1)")
     conn.execute(sql, (pid, AGORA))
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
         conn.execute(sql, (pid, AGORA))
     assert conn.execute("SELECT chave_dedup FROM evidencias").fetchone()[0] == f"{pid}|manual|||escola_curso"
 
@@ -116,7 +116,7 @@ def test_dedup_de_evidencia_nao_depende_de_coluna_nula(conn):
 def test_lapide_barra_identificador_por_gatilho(conn):
     banco.gravar_lapide(conn, "linkedin_slug", "slug-com-lapide", "pediu_nao_abordar", AGORA, SEGREDO_TESTE)
     pid = inserir_pessoa(conn)
-    with pytest.raises(sqlite3.IntegrityError, match="lápide"):
+    with pytest.raises(banco.ErroIntegridade, match="lápide"):
         conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
                      "VALUES (?, 'linkedin_slug', 'slug-com-lapide', 1, 'manual', ?)", (pid, AGORA))
     conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
@@ -127,7 +127,7 @@ def test_lapide_sem_segredo_falha_fechado(caminho_banco, conn):
     banco.gravar_lapide(conn, "linkedin_slug", "slug-com-lapide", "eliminacao_lgpd", AGORA, SEGREDO_TESTE)
     sem_segredo = banco.abrir(caminho_banco, segredo=None)
     pid = inserir_pessoa(sem_segredo)
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(banco.ErroDados):
         sem_segredo.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
                             "VALUES (?, 'linkedin_slug', 'qualquer', 1, 'manual', ?)", (pid, AGORA))
     sem_segredo.close()
@@ -138,13 +138,13 @@ def test_rodada_contadores_sempre_escritos(conn):
                  "VALUES ('descoberta', 'em_andamento', 'x', '{}', '0.1.0', 1, ?)", (AGORA,))
     linha = conn.execute("SELECT chamadas, buscados, novos, duplicados, descartados, erros, pendentes FROM rodadas").fetchone()
     assert tuple(linha) == (0, 0, 0, 0, 0, 0, 0)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("UPDATE rodadas SET chamadas = NULL")
 
 
 def test_consulta_desligada_exige_motivo(conn):
     cid = inserir_consulta(conn)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("UPDATE consultas SET enabled = 0 WHERE id = ?", (cid,))
     conn.execute("UPDATE consultas SET enabled = 0, motivo_desligada = 'zero novo único em 3 rodadas' WHERE id = ?", (cid,))
 
@@ -184,7 +184,7 @@ def test_identificador_hubspot_aceito(conn):
     pid = inserir_pessoa(conn)
     conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
                  "VALUES (?, 'hubspot', 'hs-123', 1, 'hubspot', ?)", (pid, AGORA))
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
         conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
                      "VALUES (?, 'hubspot', 'hs-123', 1, 'hubspot', ?)", (inserir_pessoa(conn), AGORA))
 
@@ -197,9 +197,9 @@ def test_abordagem_vira_transicao_e_so_anda_para_a_frente(conn):
     linhas = conn.execute("SELECT evento, de, para, hubspot_id, em FROM transicoes_lista WHERE pessoa_id = ?",
                           (pid,)).fetchall()
     assert [tuple(l) for l in linhas] == [("abordagem", "confirmado", "confirmado", "hs-1", AGORA)]
-    with pytest.raises(sqlite3.IntegrityError, match="só anda para a frente"):
+    with pytest.raises(banco.ErroIntegridade, match="só anda para a frente"):
         conn.execute("UPDATE pessoa_lista SET abordado_em = NULL, hubspot_id = NULL WHERE pessoa_id = ?", (pid,))
-    with pytest.raises(sqlite3.IntegrityError, match="só anda para a frente"):
+    with pytest.raises(banco.ErroIntegridade, match="só anda para a frente"):
         conn.execute("UPDATE pessoa_lista SET abordado_em = '2026-01-01T00:00:00Z' WHERE pessoa_id = ?", (pid,))
     # Reabordagem: data mais nova, nova transição.
     conn.execute("UPDATE pessoa_lista SET abordado_em = '2027-06-01T00:00:00Z' WHERE pessoa_id = ?", (pid,))
@@ -246,7 +246,7 @@ def test_uma_abordagem_aberta_por_pessoa_e_lista(conn):
     sql = ("INSERT INTO hubspot_abordagens (pessoa_id, lista_id, estado, iniciada_em, atualizada_em) "
            "VALUES (?, 1, ?, ?, ?)")
     conn.execute(sql, (pid, "iniciada", AGORA, AGORA))
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
         conn.execute(sql, (pid, "iniciada", AGORA, AGORA))
     # Fechada a primeira, uma nova pode abrir (reabordagem depois da janela).
     conn.execute("UPDATE hubspot_abordagens SET estado = 'cancelada' WHERE pessoa_id = ?", (pid,))
@@ -290,14 +290,15 @@ def test_migracao_0004_preserva_rodadas_evidencias_e_sequencia(tmp_path):
     assert conn.execute("SELECT rodada_id FROM rodada_consulta").fetchone()[0] == 2
     assert conn.execute("SELECT chave_dedup FROM evidencias").fetchone()[0] == chave_antes
     # A chave estrangeira segue valendo nas tabelas recriadas.
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("DELETE FROM rodadas WHERE id = 2")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("INSERT INTO evidencias (pessoa_id, fonte, trecho, prova, forca, coletada_em, versao_regras) "
                      "VALUES (999, 'manual', 't', 'cargo', 'forte', ?, 1)", (AGORA,))
     # A sequência não andou para trás.
     nova = conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
-                        "VALUES ('importacao', 'em_andamento', 'x', '{}', 'v', 1, ?)", (AGORA,)).lastrowid
+                        "VALUES ('importacao', 'em_andamento', 'x', '{}', 'v', 1, ?) RETURNING id",
+                        (AGORA,)).fetchone()[0]
     assert nova == 4
     fontes = {r["codigo"]: r for r in conn.execute("SELECT * FROM fontes WHERE codigo IN ('cvm', 'linkedin_export')")}
     assert fontes["cvm"]["prova"] == '["escola_curso","cargo","empresa"]' and fontes["cvm"]["forca"] == "forte"
@@ -311,7 +312,7 @@ def test_evidencia_com_ref_origem_dedup_pela_referencia(conn):
            "localizador) VALUES (?, 'cvm', 'Conselheiro', 'cargo', 'forte', ?, 1, ?, ?)")
     conn.execute(sql, (pid, AGORA, "2026|1", "linha 2"))
     # A mesma referência em outra linha (arquivo reordenado) é a mesma evidência.
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
         conn.execute(sql, (pid, AGORA, "2026|1", "linha 9"))
     conn.execute(sql, (pid, AGORA, "2027|1", "linha 2"))
     assert conn.execute("SELECT count(*) FROM evidencias").fetchone()[0] == 2
@@ -365,16 +366,16 @@ def test_migracao_0005_preserva_pessoas_listas_gatilhos_e_sequencia(tmp_path):
     assert [tuple(r) for r in conn.execute("SELECT * FROM pessoa_lista ORDER BY pessoa_id")] == lista_antes
     assert conn.execute("SELECT count(*) FROM transicoes").fetchone()[0] == transicoes_antes
     # A sequência não andou para trás: o id 3 não volta.
-    novo = conn.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Nova', ?, ?)",
-                        (AGORA, AGORA)).lastrowid
+    novo = conn.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Nova', ?, ?) RETURNING id",
+                        (AGORA, AGORA)).fetchone()[0]
     assert novo == 4
     # Os gatilhos voltaram: transição na inserção e na mudança, datas protegidas.
     assert conn.execute("SELECT count(*) FROM transicoes WHERE pessoa_id = 4").fetchone()[0] == 1
-    with pytest.raises(sqlite3.IntegrityError, match="criado_em"):
+    with pytest.raises(banco.ErroIntegridade, match="criado_em"):
         conn.execute("UPDATE pessoas SET criado_em = '2020-01-01T00:00:00Z' WHERE id = 1")
-    with pytest.raises(sqlite3.IntegrityError, match="confirmado_em"):
+    with pytest.raises(banco.ErroIntegridade, match="confirmado_em"):
         conn.execute("UPDATE pessoas SET confirmado_em = '2027-01-01T00:00:00Z' WHERE id = 1")
-    with pytest.raises(sqlite3.IntegrityError, match="só anda para a frente"):
+    with pytest.raises(banco.ErroIntegridade, match="só anda para a frente"):
         conn.execute("UPDATE pessoa_lista SET abordado_em = '2020-01-01T00:00:00Z' WHERE pessoa_id = 1")
     conn.execute("UPDATE pessoa_lista SET status = 'descartado', motivo = 'so_pos', atualizado_em = ? "
                  "WHERE pessoa_id = 2", (AGORA,))
@@ -384,9 +385,9 @@ def test_migracao_0005_preserva_pessoas_listas_gatilhos_e_sequencia(tmp_path):
                  (AGORA,))
     assert conn.execute("SELECT para FROM transicoes WHERE pessoa_id = 2 ORDER BY id DESC").fetchone()[0] == "descartado"
     # As chaves estrangeiras seguem valendo nas tabelas recriadas.
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("DELETE FROM pessoas WHERE id = 2")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, atualizado_em) VALUES (999, 1, ?)", (AGORA,))
     nomes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger')")}
     assert {"pessoas_status", "pessoas_nome_canonico", "pessoa_lista_abordado", "pessoas_protege_criado_em",
@@ -403,12 +404,12 @@ def test_conferencia_uma_pendente_por_pessoa(conn):
     pid = inserir_pessoa(conn)
     sql = "INSERT INTO conferencias (pessoa_id, lista_id, data, tipo, ordem, criada_em) VALUES (?, 1, ?, 'confirmar', ?, ?)"
     conn.execute(sql, (pid, "2026-11-13", 1, AGORA))
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
         conn.execute(sql, (pid, "2026-11-14", 1, AGORA))
     conn.execute("UPDATE conferencias SET estado = 'inconclusiva', resultado = 'inconclusivo', conferida_em = ?",
                  (AGORA,))
     conn.execute(sql, (pid, "2026-11-14", 1, AGORA))
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
         conn.execute(sql.replace("'confirmar'", "'reconfirmar'"), (pid, "2026-11-14", 2, AGORA))
 
 
@@ -440,15 +441,15 @@ def test_migracao_brave_f0_preserva_rodadas_chaves_e_sequencia(tmp_path):
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     # As chaves estrangeiras seguem apontando para a tabela refeita.
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (99, 1, 'ok')")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("DELETE FROM rodadas WHERE id = 1")
     # As etapas das duas migrações valem; a sequência não anda para trás.
     sql = ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
-           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?)")
-    assert conn.execute(sql, ("sondagem", AGORA)).lastrowid == 4
-    assert conn.execute(sql, ("importacao", AGORA)).lastrowid == 5
+           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?) RETURNING id")
+    assert conn.execute(sql, ("sondagem", AGORA)).fetchone()[0] == 4
+    assert conn.execute(sql, ("importacao", AGORA)).fetchone()[0] == 5
     fonte = conn.execute("SELECT enabled, motivo_desligada FROM fontes WHERE codigo = 'brave_search'").fetchone()
     assert fonte[0] == 0 and "F0" in fonte[1]
     conn.close()
@@ -530,30 +531,30 @@ def test_migracao_0006_preserva_o_que_a_0005_criou(tmp_path, monkeypatch):
     etapas = ("descoberta", "enriquecimento", "gate", "confirmacao", "repontuar", "importacao")
     assert all(f"'{e}'" in etapas_antes for e in etapas)
     sql = ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
-           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?)")
+           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?) RETURNING id")
     for etapa in etapas + ("sondagem",):
         conn.execute("SAVEPOINT s")
         conn.execute(sql, (etapa, AGORA))
         conn.execute("ROLLBACK TO s")
         conn.execute("RELEASE s")
-    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+    with pytest.raises(banco.ErroIntegridade, match="CHECK"):
         conn.execute(sql, ("etapa_inventada", AGORA))
     # A referência de conferencias a rodadas segue valendo na tabela refeita.
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("DELETE FROM rodadas WHERE id = 1")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("UPDATE conferencias SET rodada_id = 99 WHERE pessoa_id = 2")
     # A sequência de rodadas não volta.
-    assert conn.execute(sql, ("sondagem", AGORA)).lastrowid == 2
+    assert conn.execute(sql, ("sondagem", AGORA)).fetchone()[0] == 2
     # Os motivos da 0005 continuam aceitos; motivo fora do vocabulário, não.
     conn.execute("UPDATE pessoas SET status = 'descartado', motivo = 'outro_curso', atualizado_em = ? WHERE id = 2",
                  (AGORA,))
-    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+    with pytest.raises(banco.ErroIntegridade, match="CHECK"):
         conn.execute("UPDATE pessoas SET motivo = 'motivo_inventado' WHERE id = 2")
     assert conn.execute("SELECT para, motivo FROM transicoes WHERE pessoa_id = 2 ORDER BY id DESC").fetchone()[:] == (
         "descartado", "outro_curso")
     # Uma pendente por pessoa, como na 0005.
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
         conn.execute("INSERT INTO conferencias (pessoa_id, lista_id, data, tipo, ordem, criada_em) "
                      "VALUES (1, 1, '2026-11-15', 'confirmar', 1, ?)", (AGORA,))
     conn.close()
@@ -623,18 +624,18 @@ def test_migracao_0007_sobre_a_0006_nao_perde_nada(tmp_path, monkeypatch):
     assert (fonte["forca"], fonte["enabled"], fonte["ia_permitida"]) == ("fraca", 0, 1)
     # A sequência de rodadas e a de lápides não voltam; a etapa da 0006 segue aceita.
     sql = ("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
-           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?)")
-    assert conn.execute(sql, ("sondagem", AGORA)).lastrowid == 3
+           "VALUES (?, 'em_andamento', 'x', '{}', 'v', 1, ?) RETURNING id")
+    assert conn.execute(sql, ("sondagem", AGORA)).fetchone()[0] == 3
     conn.execute("INSERT INTO enriquecimentos (pessoa_id, tentativas, desfecho, rodada_id, avaliado_em) "
                  "VALUES (1, 1, 'descartado_so_pos', 3, ?)", (AGORA,))
     # lapides aceita so_pos (decisão 26) e nada fora do vocabulário.
     banco.gravar_lapide(conn, "linkedin_slug", "slug-so-pos", "so_pos", AGORA, SEGREDO_TESTE)
     assert conn.execute("SELECT max(id) FROM lapides").fetchone()[0] == 4
-    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+    with pytest.raises(banco.ErroIntegridade, match="CHECK"):
         conn.execute("INSERT INTO lapides (chave_hash, versao_hash, motivo, criada_em) VALUES (?, 1, 'outro', ?)",
                      ("d" * 64, AGORA))
     # O gatilho continua barrando a chave com lápide.
-    with pytest.raises(sqlite3.IntegrityError, match="chave com lápide"):
+    with pytest.raises(banco.ErroIntegridade, match="chave com lápide"):
         conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
                      "VALUES (1, 'linkedin_slug', 'slug-so-pos', 1, 'manual', ?)", (AGORA,))
     conn.close()
@@ -690,18 +691,18 @@ def test_migracao_0008_converte_veto_em_estacionado_e_preserva_o_resto(tmp_path)
     assert conn.execute("SELECT de, para, motivo FROM transicoes_lista WHERE evento = 'status'").fetchone()[:] == (
         "descartado", "estacionado", "academia")
     # Só a âncora descarta daqui em diante; o veto estaciona.
-    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+    with pytest.raises(banco.ErroIntegridade, match="CHECK"):
         conn.execute("UPDATE pessoas SET status = 'descartado', motivo = 'cliente' WHERE id = 1")
     conn.execute("UPDATE pessoa_lista SET status = 'a_confirmar', motivo = 'falta_empresa' WHERE pessoa_id = 1")
     conn.execute("UPDATE pessoa_lista SET status = 'a_confirmar', motivo = 'conferencia_inconclusiva' "
                  "WHERE pessoa_id = 1")
     # A sequência não volta, e os gatilhos e índices voltaram.
-    novo = conn.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Nova', ?, ?)",
-                        (AGORA, AGORA)).lastrowid
+    novo = conn.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Nova', ?, ?) RETURNING id",
+                        (AGORA, AGORA)).fetchone()[0]
     assert novo == 5
-    with pytest.raises(sqlite3.IntegrityError, match="confirmado_em"):
+    with pytest.raises(banco.ErroIntegridade, match="confirmado_em"):
         conn.execute("UPDATE pessoas SET confirmado_em = '2027-01-01T00:00:00Z' WHERE id = 3")
-    with pytest.raises(sqlite3.IntegrityError, match="só anda para a frente"):
+    with pytest.raises(banco.ErroIntegridade, match="só anda para a frente"):
         conn.execute("UPDATE pessoa_lista SET abordado_em = '2020-01-01T00:00:00Z' WHERE pessoa_id = 3")
     nomes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger', 'table')")}
     assert {"pessoas_status", "pessoas_nome_canonico", "pessoa_lista_abordado", "pessoas_protege_criado_em",
@@ -712,6 +713,6 @@ def test_migracao_0008_converte_veto_em_estacionado_e_preserva_o_resto(tmp_path)
             "elegibilidade_lista_transicao_update"} <= nomes
     assert not {n for n in nomes if n.startswith("_")}
     # As referências a pessoas seguem valendo.
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(banco.ErroIntegridade):
         conn.execute("DELETE FROM pessoas WHERE id = 2")
     conn.close()

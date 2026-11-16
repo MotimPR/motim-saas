@@ -7,7 +7,6 @@ Cowork (``cowork gerar`` e ``cowork importar``, em cowork.py).
 from __future__ import annotations
 
 import json
-import sqlite3
 from urllib.parse import urlsplit
 
 from motim_crawler import VERSAO_REGRAS, regua
@@ -21,7 +20,7 @@ from motim_crawler.adaptadores import (
     ItemBusca,
     conferir_estrutura,
 )
-from motim_crawler.banco import tem_lapide
+from motim_crawler.banco import Conexao, ErroIntegridade, tem_lapide, transacao
 from motim_crawler.brave.cliente import ErroDisjuntor, ErroTetoRodada, motivo_da_parada
 from motim_crawler.chave import TIPO_CHAVE_FORTE, VERSAO_CHAVE
 from motim_crawler.evidencia import Forca
@@ -54,7 +53,7 @@ class Descoberta:
         fonte = ctx.parametros.get("fonte")
         return f"lista={ctx.parametros.get('lista', 'direito_usp')};fonte={fonte or 'ativas'}"
 
-    def _consultas(self, conn: sqlite3.Connection, fonte: str | None) -> list[Consulta]:
+    def _consultas(self, conn: Conexao, fonte: str | None) -> list[Consulta]:
         # Fonte desligada só roda quando nomeada (para teste). Consulta
         # pendente da última rodada vem primeiro.
         sql = """
@@ -179,7 +178,7 @@ class Descoberta:
         return StatusRodada.PARCIAL if parcial else StatusRodada.OK
 
 
-def fonte_ativa(conn: sqlite3.Connection, codigo: str, nomeada: str | None) -> bool:
+def fonte_ativa(conn: Conexao, codigo: str, nomeada: str | None) -> bool:
     """Ligada na tabela ``fontes`` ou nomeada em ``--fonte``; com ``--fonte``, só a nomeada."""
     if nomeada is not None and codigo != nomeada:
         return False
@@ -187,7 +186,7 @@ def fonte_ativa(conn: sqlite3.Connection, codigo: str, nomeada: str | None) -> b
     return linha is not None and (bool(linha[0]) or codigo == nomeada)
 
 
-def _serie(conn: sqlite3.Connection, rodada_id: int, consulta_id: int, status: str, motivo: Motivo | None,
+def _serie(conn: Conexao, rodada_id: int, consulta_id: int, status: str, motivo: Motivo | None,
            detalhe: str | None, http_status: int | None = None, chamadas: int = 0, resultados: int = 0,
            novos: int = 0, duplicados: int = 0, descartados: int = 0) -> None:
     conn.execute(
@@ -201,15 +200,16 @@ def _serie(conn: sqlite3.Connection, rodada_id: int, consulta_id: int, status: s
     )
 
 
-def _gravar_evidencia(conn: sqlite3.Connection, pessoa_id: int, consulta: Consulta, rodada_id: int,
+def _gravar_evidencia(conn: Conexao, pessoa_id: int, consulta: Consulta, rodada_id: int,
                       item: ItemBusca, texto: str, forca: Forca, termo: str | None, agora: str) -> None:
     dominio = (urlsplit(item.url).hostname or "").lower() or None
     conn.execute(
         """
-        INSERT OR IGNORE INTO evidencias
+        INSERT INTO evidencias
             (pessoa_id, fonte, consulta_id, rodada_id, url, dominio, trecho, prova, forca, termo,
              coletada_em, versao_regras)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'escola_curso', ?, ?, ?, ?)
+        ON CONFLICT (chave_dedup) DO NOTHING
         """,
         (pessoa_id, consulta.fonte, consulta.id, rodada_id, item.url, dominio, texto, forca.value, termo,
          agora, VERSAO_REGRAS),
@@ -241,9 +241,9 @@ def _processar_item(ctx: Contexto, rodada_id: int, lista_id: int, consulta: Cons
     if existente is not None:
         c.duplicados += 1
         if melhor.forca is not None:
-            conn.execute("BEGIN")
-            _gravar_evidencia(conn, existente[0], consulta, rodada_id, item, melhor_texto, melhor.forca, melhor.termo, agora)
-            conn.execute("COMMIT")
+            with transacao(conn):
+                _gravar_evidencia(conn, existente[0], consulta, rodada_id, item, melhor_texto, melhor.forca,
+                                  melhor.termo, agora)
         return
 
     if av.descarte_admissao is not None:
@@ -259,36 +259,37 @@ def _processar_item(ctx: Contexto, rodada_id: int, lista_id: int, consulta: Cons
         ensure_ascii=False,
     )
     try:
-        conn.execute("BEGIN")
-        cursor = conn.execute(
-            """
-            INSERT INTO pessoas (nome, nome_canonico, cargo, cargo_fonte, empresa, papel, funcoes, marcas,
-                                 status, nota, nota_detalhe, nota_versao, criado_em, atualizado_em)
-            VALUES (?, ?, ?, 'titulo_busca', ?, ?, ?, ?, 'candidato', ?, ?, ?, ?, ?)
-            """,
-            (titulo.nome, normalizar_nome(titulo.nome), titulo.cargo, titulo.empresa, papel.papel.value,
-             json.dumps(sorted(papel.funcoes)), marcas_json, nota.total, nota.detalhe_json(), VERSAO_NOTA,
-             agora, agora),
-        )
-        pessoa_id = int(cursor.lastrowid)
-        conn.execute(
-            "INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) VALUES (?, ?, ?, ?, ?, ?)",
-            (pessoa_id, TIPO_CHAVE_FORTE, slug, VERSAO_CHAVE, consulta.fonte, agora),
-        )
-        _gravar_evidencia(conn, pessoa_id, consulta, rodada_id, item, melhor_texto, melhor.forca, melhor.termo, agora)
-        # O 1º grau do Gaba guardado pelo export vira evidência da pessoa nova.
-        relacao = relacao_presente(conn, slug)
-        if relacao is not None:
-            gravar_evidencia_relacao(conn, pessoa_id, conectado_em=relacao["conectado_em"],
-                                     localizador=f"relação conhecida do export de {relacao['visto_em']}",
-                                     rodada_id=rodada_id, agora=agora)
-        conn.execute(
-            "INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, ?, 'candidato', ?)",
-            (pessoa_id, lista_id, agora),
-        )
-        conn.execute("COMMIT")
-    except sqlite3.IntegrityError as exc:
-        conn.execute("ROLLBACK")
+        with transacao(conn):
+            cursor = conn.execute(
+                """
+                INSERT INTO pessoas (nome, nome_canonico, cargo, cargo_fonte, empresa, papel, funcoes, marcas,
+                                     status, nota, nota_detalhe, nota_versao, criado_em, atualizado_em)
+                VALUES (?, ?, ?, 'titulo_busca', ?, ?, ?, ?, 'candidato', ?, ?, ?, ?, ?)
+                RETURNING id
+                """,
+                (titulo.nome, normalizar_nome(titulo.nome), titulo.cargo, titulo.empresa, papel.papel.value,
+                 json.dumps(sorted(papel.funcoes)), marcas_json, nota.total, nota.detalhe_json(), VERSAO_NOTA,
+                 agora, agora),
+            )
+            pessoa_id = int(cursor.fetchone()[0])
+            conn.execute(
+                "INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (pessoa_id, TIPO_CHAVE_FORTE, slug, VERSAO_CHAVE, consulta.fonte, agora),
+            )
+            _gravar_evidencia(conn, pessoa_id, consulta, rodada_id, item, melhor_texto, melhor.forca, melhor.termo,
+                              agora)
+            # O 1º grau do Gaba guardado pelo export vira evidência da pessoa nova.
+            relacao = relacao_presente(conn, slug)
+            if relacao is not None:
+                gravar_evidencia_relacao(conn, pessoa_id, conectado_em=relacao["conectado_em"],
+                                         localizador=f"relação conhecida do export de {relacao['visto_em']}",
+                                         rodada_id=rodada_id, agora=agora)
+            conn.execute(
+                "INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, ?, 'candidato', ?)",
+                (pessoa_id, lista_id, agora),
+            )
+    except ErroIntegridade as exc:
         if "lápide" in str(exc):
             c.descartar(Motivo.LAPIDE)
             return
@@ -296,7 +297,7 @@ def _processar_item(ctx: Contexto, rodada_id: int, lista_id: int, consulta: Cons
     c.novos += 1
 
 
-def _forca_da_pessoa(conn: sqlite3.Connection, pessoa_id: int) -> Forca | None:
+def _forca_da_pessoa(conn: Conexao, pessoa_id: int) -> Forca | None:
     forcas = {r[0] for r in conn.execute(
         "SELECT forca FROM evidencias WHERE pessoa_id = ? AND prova = 'escola_curso'", (pessoa_id,))}
     for forca in (Forca.FORTE, Forca.MEDIA, Forca.FRACA):
@@ -305,7 +306,7 @@ def _forca_da_pessoa(conn: sqlite3.Connection, pessoa_id: int) -> Forca | None:
     return None
 
 
-def nota_a_partir_do_banco(conn: sqlite3.Connection, pessoa_id: int):
+def nota_a_partir_do_banco(conn: Conexao, pessoa_id: int):
     """Recalcula a nota do zero, só com o que está no banco."""
     linha = conn.execute("SELECT papel FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
     papel = Papel(linha["papel"]) if linha["papel"] and linha["papel"] != Papel.INDEFINIDO else None
@@ -320,7 +321,7 @@ class Repontuar:
     def escopo(self, ctx: Contexto) -> str:
         return f"todas;versao_nota={VERSAO_NOTA}"
 
-    def _mudancas(self, conn: sqlite3.Connection):
+    def _mudancas(self, conn: Conexao):
         for linha in conn.execute("SELECT id, nota, nota_detalhe, nota_versao FROM pessoas ORDER BY id").fetchall():
             nova = nota_a_partir_do_banco(conn, linha["id"])
             if (linha["nota"], linha["nota_detalhe"], linha["nota_versao"]) != (nova.total, nova.detalhe_json(), nova.versao):
@@ -334,12 +335,11 @@ class Repontuar:
     def executar(self, ctx: Contexto, rodada_id: int, c: Contadores) -> StatusRodada:
         agora = agora_iso(ctx.relogio)
         for pessoa_id, nova in list(self._mudancas(ctx.conn)):
-            ctx.conn.execute("BEGIN")
-            ctx.conn.execute(
-                "UPDATE pessoas SET nota = ?, nota_detalhe = ?, nota_versao = ?, atualizado_em = ? WHERE id = ?",
-                (nova.total, nova.detalhe_json(), nova.versao, agora, pessoa_id),
-            )
-            ctx.conn.execute("COMMIT")
+            with transacao(ctx.conn):
+                ctx.conn.execute(
+                    "UPDATE pessoas SET nota = ?, nota_detalhe = ?, nota_versao = ?, atualizado_em = ? WHERE id = ?",
+                    (nova.total, nova.detalhe_json(), nova.versao, agora, pessoa_id),
+                )
             c.alterados += 1
         return StatusRodada.OK
 

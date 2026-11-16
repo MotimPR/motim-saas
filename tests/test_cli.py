@@ -288,8 +288,9 @@ def test_ctrl_c_grava_interrompida_e_guarda_o_que_ja_entrou(caminho_banco, conn,
 
 def _orfa(conn) -> int:
     cursor = conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em) "
-                          "VALUES ('descoberta', 'em_andamento', 'x', '{}', 'v', 1, '2026-11-12T10:00:00Z')")
-    return cursor.lastrowid
+                          "VALUES ('descoberta', 'em_andamento', 'x', '{}', 'v', 1, '2026-11-12T10:00:00Z') "
+                          "RETURNING id")
+    return cursor.fetchone()[0]
 
 
 @pytest.mark.parametrize("comando", [

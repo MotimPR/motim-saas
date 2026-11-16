@@ -41,7 +41,6 @@ from __future__ import annotations
 import json
 import os
 import signal
-import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -53,7 +52,7 @@ from typing import Protocol
 
 from motim_crawler import VERSAO_REGRAS, __version__
 from motim_crawler.agenda_config import ETAPAS_DO_CICLO, ConfigCiclo
-from motim_crawler.banco import abrir
+from motim_crawler.banco import Conexao, Linha, abrir
 from motim_crawler.brave.cliente import FONTE as FONTE_BRAVE
 from motim_crawler.brave.cliente import VARIAVEL_TOKEN as VARIAVEL_TOKEN_BRAVE
 from motim_crawler.fila import bloqueio_por_exclusoes, ultima_sincronizacao_exclusoes
@@ -107,7 +106,7 @@ SITUACOES_DE_FALHA = (Situacao.FALHA, Situacao.INTERROMPIDA)
 
 @dataclass(frozen=True)
 class ContextoGuarda:
-    conn: sqlite3.Connection
+    conn: Conexao
     agora: datetime
     horas_validade_exclusoes: int
     ambiente: Mapping[str, str]
@@ -364,7 +363,7 @@ class Ciclo:
         finally:
             conn.close()
 
-    def _com_trava(self, funcao: Callable[[sqlite3.Connection], object]) -> object:
+    def _com_trava(self, funcao: Callable[[Conexao], object]) -> object:
         """Pega a trava do banco por instantes (esperando outro comando terminar) e grava."""
         limite = self.monotonico() + self.config.espera_trava_segundos
         while True:
@@ -380,19 +379,22 @@ class Ciclo:
                     raise
                 self.dormir(1.0)
 
-    def _inserir(self, conn: sqlite3.Connection, nome: str, status: StatusRodada, situacao: Situacao,
+    def _inserir(self, conn: Conexao, nome: str, status: StatusRodada, situacao: Situacao,
                  motivo: str, iniciada_em: str) -> int:
         parametros = {CHAVE_CICLO: self.id_ciclo, "situacao": situacao.value}
+        # O fim nunca antes do início, mesmo com o relógio voltando (textos ISO comparam como datas).
+        terminada_em = max(agora_iso(self.relogio), iniciada_em)
         cursor = conn.execute(
             """
             INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em,
                                  terminada_em, erro)
-            VALUES (?, ?, 'ciclo', ?, ?, ?, ?, max(?, ?), ?)
+            VALUES (?, ?, 'ciclo', ?, ?, ?, ?, ?, ?)
+            RETURNING id
             """,
             (nome, status.value, json.dumps(parametros, sort_keys=True), __version__, VERSAO_REGRAS, iniciada_em,
-             agora_iso(self.relogio), iniciada_em, motivo),
+             terminada_em, motivo),
         )
-        return int(cursor.lastrowid)
+        return int(cursor.fetchone()[0])
 
     def _gravar(self, nome: str, status: StatusRodada, situacao: Situacao, motivo: str, iniciada_em: str) -> int:
         return int(self._com_trava(lambda conn: self._inserir(conn, nome, status, situacao, motivo, iniciada_em)))
@@ -400,18 +402,20 @@ class Ciclo:
     def _fechar_ou_gravar(self, nome: str, antes: int, status: StatusRodada, situacao: Situacao, motivo: str,
                           iniciada_em: str) -> list[int]:
         """Fecha a linha que o filho deixou aberta; se ele não gravou nenhuma, grava uma."""
-        def _fazer(conn: sqlite3.Connection) -> list[int]:
+        def _fazer(conn: Conexao) -> list[int]:
             # Com a trava do banco na mão, nenhuma outra rodada está viva: linha aberta é do filho morto.
             abertas = [r[0] for r in conn.execute(
                 "SELECT id FROM rodadas WHERE id > ? AND etapa = ? AND status = 'em_andamento' ORDER BY id",
                 (antes, nome))]
             if abertas:
+                agora = agora_iso(self.relogio)
                 conn.execute(
                     f"""
-                    UPDATE rodadas SET status = ?, terminada_em = max(?, iniciada_em), erro = ?
+                    UPDATE rodadas
+                       SET status = ?, terminada_em = CASE WHEN ? > iniciada_em THEN ? ELSE iniciada_em END, erro = ?
                      WHERE id IN ({','.join('?' for _ in abertas)})
                     """,
-                    (status.value, agora_iso(self.relogio), motivo, *abertas),
+                    (status.value, agora, agora, motivo, *abertas),
                 )
                 return abertas
             existentes = [r[0] for r in conn.execute(
@@ -423,7 +427,7 @@ class Ciclo:
 
         return list(self._com_trava(_fazer))  # type: ignore[arg-type]
 
-    def _linhas_do_filho(self, nome: str, antes: int) -> list[sqlite3.Row]:
+    def _linhas_do_filho(self, nome: str, antes: int) -> list[Linha]:
         conn = abrir(self.banco, somente_leitura=True)
         try:
             return conn.execute("SELECT id, status FROM rodadas WHERE id > ? AND etapa = ? ORDER BY id",

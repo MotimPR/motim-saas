@@ -31,7 +31,7 @@ Princípios que o código já segue:
 
 ## Como rodar
 
-Requer Python 3.12 ou mais novo. No Windows, rode com `PYTHONUTF8=1`.
+Requer Python 3.12 ou mais novo, com SQLite 3.38 ou mais novo (o do instalador oficial do Python 3.12 já serve; versão mais velha é recusada na abertura do banco, com aviso). No Windows, rode com `PYTHONUTF8=1`.
 
 ```bash
 python -m venv .venv

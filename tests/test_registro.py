@@ -159,7 +159,7 @@ def test_texto_mudado_com_o_mesmo_id_e_recusado(conn):
     mudado = ler_registro(_registro(_uma(texto='site:linkedin.com/in "Direito" "USP" diretora')))
     with pytest.raises(ErroRegistro, match="consulta alterada é consulta nova"):
         sincronizar_registro(conn, mudado, AGORA)
-    assert not conn.in_transaction
+    assert not conn.em_transacao
     assert conn.execute("SELECT texto FROM consultas WHERE registro_id = 'c-1'").fetchone()[0].endswith("diretor")
 
 

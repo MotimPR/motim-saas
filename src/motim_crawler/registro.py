@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import os
 import re
-import sqlite3
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from motim_crawler.banco import Conexao, transacao
 
 VARIAVEL_REGISTRO = "MOTIM_REGISTRO_CONSULTAS"
 # src/motim_crawler/registro.py -> raiz do repositório.
@@ -167,13 +168,13 @@ def carregar_registro(caminho: Path | str | None = None) -> Registro:
 
 # Banco
 
-def ids_no_banco(conn: sqlite3.Connection) -> dict[str, int]:
+def ids_no_banco(conn: Conexao) -> dict[str, int]:
     """registro_id -> id da linha em consultas. Só lê."""
     return {r[0]: int(r[1]) for r in conn.execute(
         "SELECT registro_id, id FROM consultas WHERE registro_id IS NOT NULL")}
 
 
-def pendentes_no_banco(conn: sqlite3.Connection) -> set[str]:
+def pendentes_no_banco(conn: Conexao) -> set[str]:
     """Consultas do registro cuja última linha na série ficou pendente. Só lê."""
     return {r[0] for r in conn.execute(
         """
@@ -185,7 +186,7 @@ def pendentes_no_banco(conn: sqlite3.Connection) -> set[str]:
         """)}
 
 
-def sincronizar_registro(conn: sqlite3.Connection, registro: Registro, agora: str) -> dict[str, int]:
+def sincronizar_registro(conn: Conexao, registro: Registro, agora: str) -> dict[str, int]:
     """Leva o registro para a tabela consultas, numa transação. Devolve registro_id -> id.
 
     Texto mudado com o mesmo id é recusado (consulta alterada é consulta
@@ -193,8 +194,7 @@ def sincronizar_registro(conn: sqlite3.Connection, registro: Registro, agora: st
     """
     listas = {r[0] for r in conn.execute("SELECT codigo FROM listas")}
     fontes = {r[0] for r in conn.execute("SELECT codigo FROM fontes")}
-    conn.execute("BEGIN")
-    try:
+    with transacao(conn):
         for c in registro.consultas:
             if c.lista not in listas:
                 raise ErroRegistro(f"consulta {c.id!r}: lista desconhecida no banco ({c.lista!r})")
@@ -216,9 +216,10 @@ def sincronizar_registro(conn: sqlite3.Connection, registro: Registro, agora: st
                                        f"{mesma['registro_id']!r}")
                 if mesma is None:
                     cursor = conn.execute(
-                        "INSERT INTO consultas (fonte, texto, registro_id, criada_em) VALUES (?, ?, ?, ?)",
+                        "INSERT INTO consultas (fonte, texto, registro_id, criada_em) VALUES (?, ?, ?, ?) "
+                        "RETURNING id",
                         (c.fonte, c.texto, c.id, agora))
-                    alvo = int(cursor.lastrowid)
+                    alvo = int(cursor.fetchone()[0])
                 else:
                     alvo = mesma["id"]
                     conn.execute("UPDATE consultas SET registro_id = ? WHERE id = ?", (c.id, alvo))
@@ -236,9 +237,4 @@ def sincronizar_registro(conn: sqlite3.Connection, registro: Registro, agora: st
                 conn.execute(
                     "UPDATE consultas SET enabled = 0, motivo_desligada = ? WHERE id = ? AND enabled = 1",
                     (MOTIVO_FORA_DO_REGISTRO, consulta_id))
-        conn.execute("COMMIT")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise
     return ids_no_banco(conn)

@@ -78,8 +78,15 @@ def inserir_pessoa(conn, **campos) -> int:
     base.update(campos)
     colunas = ", ".join(base)
     marcadores = ", ".join("?" for _ in base)
-    cursor = conn.execute(f"INSERT INTO pessoas ({colunas}) VALUES ({marcadores})", tuple(base.values()))
-    return int(cursor.lastrowid)
+    cursor = conn.execute(f"INSERT INTO pessoas ({colunas}) VALUES ({marcadores}) RETURNING id", tuple(base.values()))
+    return int(cursor.fetchone()[0])
+
+
+def despejar(conn) -> str:
+    """Todo o conteúdo das tabelas, como texto: para conferir o que nunca pode chegar ao banco."""
+    tabelas = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+    return "\n".join(f"{tabela}: " + " | ".join(str(valor) for valor in linha)
+                     for tabela in tabelas for linha in conn.execute(f'SELECT * FROM "{tabela}"'))
 
 
 def registrar_sincronizacao(conn, quando: str = AGORA, empresas: int = 50) -> None:
@@ -91,8 +98,9 @@ def registrar_sincronizacao(conn, quando: str = AGORA, empresas: int = 50) -> No
 
 def inserir_consulta(conn, fonte: str = "brave_search", texto: str = "consulta sintética", tier: int = 1) -> int:
     cursor = conn.execute(
-        "INSERT INTO consultas (fonte, texto, tier, criada_em) VALUES (?, ?, ?, ?)", (fonte, texto, tier, AGORA))
-    return int(cursor.lastrowid)
+        "INSERT INTO consultas (fonte, texto, tier, criada_em) VALUES (?, ?, ?, ?) RETURNING id",
+        (fonte, texto, tier, AGORA))
+    return int(cursor.fetchone()[0])
 
 
 class AdaptadorFalso:

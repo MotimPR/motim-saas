@@ -21,10 +21,10 @@ Montar não chama nada. A simulação usa só ``plano``, que lê o banco.
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from motim_crawler.banco import Conexao
 from motim_crawler.brave.cliente import FONTE, AdaptadorBrave, ClienteBrave
 from motim_crawler.brave.config import ConfigBrave
 from motim_crawler.brave.cota import ControleCota, mes_de, usadas_no_mes
@@ -48,7 +48,7 @@ class FonteBrave:
     # O adaptador da execução, guardado para o relatório (X-RateLimit-Remaining).
     adaptador: AdaptadorBrave | None = field(default=None, init=False, repr=False)
 
-    def plano(self, conn: sqlite3.Connection, relogio: Relogio) -> list[str]:
+    def plano(self, conn: Conexao, relogio: Relogio) -> list[str]:
         """Só lê: a cota do mês e as consultas do registro que ainda não estão no banco."""
         mes = mes_de(relogio)
         usadas = usadas_no_mes(conn, FONTE, mes)
@@ -62,7 +62,7 @@ class FonteBrave:
                           "ainda fora do banco; entram na rodada com --apply.")
         return linhas
 
-    def preparar(self, conn: sqlite3.Connection, relogio: Relogio) -> AdaptadorBrave:
+    def preparar(self, conn: Conexao, relogio: Relogio) -> AdaptadorBrave:
         """Sincroniza o registro e monta o adaptador com a cota do banco. Não chama a API."""
         sincronizar_registro(conn, self.registro, agora_iso(relogio))
         cota = ControleCota(conn, FONTE, self.config.cota_mensal, relogio)
