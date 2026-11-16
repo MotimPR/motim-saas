@@ -22,7 +22,6 @@ consumiria, sem chamar a API. Só chama com ``--apply``.
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -36,7 +35,7 @@ from motim_crawler.adaptadores import (
     ErroFonte,
     conferir_estrutura,
 )
-from motim_crawler.banco import tem_lapide
+from motim_crawler.banco import Conexao, tem_lapide, transacao
 from motim_crawler.brave.cliente import FONTE, ErroDisjuntor, ErroTetoRodada, ResultadoBrave, motivo_da_parada
 from motim_crawler.brave.config import ConfigBrave
 from motim_crawler.brave.cota import ControleCota, mes_de, usadas_no_mes
@@ -311,11 +310,10 @@ class Sondagem:
         return m
 
 
-def _gravar_medida(conn: sqlite3.Connection, rodada_id: int, consulta_id: int, resultado: object,
+def _gravar_medida(conn: Conexao, rodada_id: int, consulta_id: int, resultado: object,
                    m: Medida) -> None:
     parada = getattr(resultado, "parada", "fim")
-    conn.execute("BEGIN")
-    try:
+    with transacao(conn):
         _serie(conn, rodada_id, consulta_id, "ok", None, None, getattr(resultado, "http_status", 200),
                getattr(resultado, "chamadas", 0), m.resultados, m.novos_unicos, m.ja_no_banco, m.descartados)
         conn.execute(
@@ -331,26 +329,20 @@ def _gravar_medida(conn: sqlite3.Connection, rodada_id: int, consulta_id: int, r
              m.sem_localidade, m.lapide, int(parada == "teto"), parada,
              json.dumps(dict(sorted(m.descartes.items()))), getattr(resultado, "consulta_enviada", "") or "-"),
         )
-        conn.execute("COMMIT")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise
 
 
-def _gravar_exclusivos(conn: sqlite3.Connection, rodada_id: int, achados: dict[str, set[int]]) -> None:
+def _gravar_exclusivos(conn: Conexao, rodada_id: int, achados: dict[str, set[int]]) -> None:
     """Deixa um de fora: quantos novos admissíveis só esta consulta trouxe na rodada."""
     por_consulta = Counter(next(iter(ids)) for ids in achados.values() if len(ids) == 1)
-    conn.execute("BEGIN")
-    for consulta_id, n in por_consulta.items():
-        conn.execute("UPDATE sondagem_consulta SET exclusivos = ? WHERE rodada_id = ? AND consulta_id = ?",
-                     (n, rodada_id, consulta_id))
-    conn.execute("COMMIT")
+    with transacao(conn):
+        for consulta_id, n in por_consulta.items():
+            conn.execute("UPDATE sondagem_consulta SET exclusivos = ? WHERE rodada_id = ? AND consulta_id = ?",
+                         (n, rodada_id, consulta_id))
 
 
 # Relatório agregado (sem nomes)
 
-def relatorio_markdown(conn: sqlite3.Connection, rodada_id: int, resumo: str, *, cota_mensal: int,
+def relatorio_markdown(conn: Conexao, rodada_id: int, resumo: str, *, cota_mensal: int,
                        limite_restante: str | None) -> str:
     rodada = conn.execute("SELECT iniciada_em, parametros FROM rodadas WHERE id = ?", (rodada_id,)).fetchone()
     parametros = json.loads(rodada["parametros"])

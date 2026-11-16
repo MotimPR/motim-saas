@@ -17,11 +17,11 @@ o negócio e grava por aqui.
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from motim_crawler.banco import Conexao, transacao
 from motim_crawler.chave import VERSAO_CHAVE
 from motim_crawler.fila import HORAS_VALIDADE_EXCLUSOES, Lista, PessoaParaFila, elegivel_para_abordar
 from motim_crawler.motivos import Motivo, Status
@@ -74,15 +74,14 @@ def marcar_abordado(pessoa: PessoaParaFila, lista: Lista, hubspot_id: str, quand
     return Abordagem(lista.codigo, hubspot_id, iso(quando))
 
 
-def gravar_abordagem(conn: sqlite3.Connection, pessoa_id: int, abordagem: Abordagem, *,
-                     antes_do_commit: Callable[[sqlite3.Connection], None] | None = None) -> None:
+def gravar_abordagem(conn: Conexao, pessoa_id: int, abordagem: Abordagem, *,
+                     antes_do_commit: Callable[[Conexao], None] | None = None) -> None:
     """Grava a abordagem numa transação só. Falha inteira se algo não bater.
 
     ``antes_do_commit`` roda dentro da mesma transação (o cliente do HubSpot
     fecha ali a intenção de abordagem, para as duas coisas irem juntas).
     """
-    conn.execute("BEGIN")
-    try:
+    with transacao(conn):
         cursor = conn.execute(
             """
             UPDATE pessoa_lista
@@ -106,8 +105,3 @@ def gravar_abordagem(conn: sqlite3.Connection, pessoa_id: int, abordagem: Aborda
             raise AbordagemRecusada(f"o id do HubSpot já está ligado à pessoa {dono[0]}")
         if antes_do_commit is not None:
             antes_do_commit(conn)
-        conn.execute("COMMIT")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise

@@ -2,12 +2,12 @@
 
 import ast
 import re
-import sqlite3
 from pathlib import Path
 
 import pytest
 
 from conftest import AGORA
+from motim_crawler.banco import ErroIntegridade
 from motim_crawler.motivos import (
     CATEGORIA,
     CATEGORIAS_FORA_DO_BANCO,
@@ -102,7 +102,7 @@ def test_banco_e_codigo_concordam_status_por_motivo(conn, tabela):
                     conn.execute("INSERT INTO pessoa_lista (pessoa_id, lista_id, status, motivo, atualizado_em) "
                                  "VALUES (1, 1, ?, ?, ?)", (status.value, motivo and motivo.value, AGORA))
                 aceitou = True
-            except sqlite3.IntegrityError:
+            except ErroIntegridade:
                 aceitou = False
             conn.execute("ROLLBACK TO s")
             conn.execute("RELEASE s")
@@ -146,7 +146,7 @@ def test_banco_e_codigo_concordam_situacao_por_motivo(conn):
                 conn.execute("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, motivo, rodada_id, "
                              "avaliada_em) VALUES (1, 1, ?, ?, 1, ?)", (situacao.value, motivo and motivo.value, AGORA))
                 aceitou = True
-            except sqlite3.IntegrityError:
+            except ErroIntegridade:
                 aceitou = False
             conn.execute("ROLLBACK TO s")
             conn.execute("RELEASE s")

@@ -179,8 +179,8 @@ def test_leva_do_banco_brasil_primeiro_pelo_pais_do_enriquecimento(conn, relogio
     exterior = _no_banco(conn, empresa="Empresa Um", nota=90)
     brasil = _no_banco(conn, empresa="Empresa Dois", nota=10)
     rodada = conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, "
-                          "terminada_em) VALUES ('enriquecimento', 'ok', 'x', '{}', 'v', 1, ?, ?)",
-                          (AGORA, AGORA)).lastrowid
+                          "terminada_em) VALUES ('enriquecimento', 'ok', 'x', '{}', 'v', 1, ?, ?) RETURNING id",
+                          (AGORA, AGORA)).fetchone()[0]
     for pid, pais in ((exterior, "PT"), (brasil, "BR")):
         conn.execute("INSERT INTO campos_enriquecimento (pessoa_id, campo, estado, valor, origem, rodada_id, "
                      "avaliado_em) VALUES (?, 'pais', 'coberto', ?, 'regra', ?, ?)", (pid, pais, rodada, AGORA))

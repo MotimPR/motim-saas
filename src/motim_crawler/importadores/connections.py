@@ -23,7 +23,7 @@ from datetime import date
 from pathlib import Path
 
 from motim_crawler.adaptadores import CargaConjunto, CargaLayout
-from motim_crawler.banco import tem_lapide
+from motim_crawler.banco import tem_lapide, transacao
 from motim_crawler.chave import TIPO_CHAVE_FORTE, VERSAO_CHAVE, chave_forte
 from motim_crawler.evidencia import Forca
 from motim_crawler.importadores import comum, leitura
@@ -156,74 +156,73 @@ class ImportarConnections:
                      "sem_data_de_conexao": 0, "chaves_ligadas_pela_canonica": 0}
         vistos: set[str] = set()
         c.buscados = carga.linhas_lidas
-        conn.execute("BEGIN")
-        for r in carga.registros:
-            slug = chave_forte(r.url) if r.url else None
-            if r.sujo:
-                c.descartar(Motivo.ENCODING_SUSPEITO)
-                continue
-            if slug is None:
-                c.descartar(Motivo.URL_NAO_PERFIL)
-                continue
-            if slug in vistos:
-                c.descartar(Motivo.REPETIDA_NO_ARQUIVO)
-                continue
-            vistos.add(slug)
-            if tem_lapide(conn, TIPO_CHAVE_FORTE, slug, ctx.segredo):
-                # Opt-out: nem a relação fica guardada.
-                c.descartar(Motivo.LAPIDE)
-                continue
-            conectado = r.conectado_em.isoformat() if r.conectado_em else None
-            if conectado is None:
-                resultado["sem_data_de_conexao"] += 1
-            registrar_presenca(conn, slug, conectado, dia)
-            resultado["relacoes_registradas"] += 1
-
-            pessoa_id = comum.pessoa_pela_chave(conn, TIPO_CHAVE_FORTE, slug)
-            ligar_chave = False
-            if pessoa_id is None:
-                candidatas = comum.pessoas_pela_canonica(conn, r.nome, r.empresa)
-                if len(candidatas) > 1:
-                    c.descartar(Motivo.CANONICA_AMBIGUA)
+        with transacao(conn):
+            for r in carga.registros:
+                slug = chave_forte(r.url) if r.url else None
+                if r.sujo:
+                    c.descartar(Motivo.ENCODING_SUSPEITO)
                     continue
-                if candidatas:
-                    if comum.chaves_da_pessoa(conn, candidatas[0], TIPO_CHAVE_FORTE):
-                        # Canônica igual com chave forte diferente: revisão humana.
-                        c.descartar(Motivo.CONFLITO_DE_CHAVE)
-                        continue
-                    pessoa_id, ligar_chave = candidatas[0], True
-            if pessoa_id is None:
-                c.descartar(Motivo.RELACAO_CONHECIDA)
-                continue
+                if slug is None:
+                    c.descartar(Motivo.URL_NAO_PERFIL)
+                    continue
+                if slug in vistos:
+                    c.descartar(Motivo.REPETIDA_NO_ARQUIVO)
+                    continue
+                vistos.add(slug)
+                if tem_lapide(conn, TIPO_CHAVE_FORTE, slug, ctx.segredo):
+                    # Opt-out: nem a relação fica guardada.
+                    c.descartar(Motivo.LAPIDE)
+                    continue
+                conectado = r.conectado_em.isoformat() if r.conectado_em else None
+                if conectado is None:
+                    resultado["sem_data_de_conexao"] += 1
+                registrar_presenca(conn, slug, conectado, dia)
+                resultado["relacoes_registradas"] += 1
 
-            localizador = f"{nome_arquivo} (export de {dia}), linha {r.linha}"
-            mudou = False
-            if ligar_chave:
-                comum.adicionar_identificador(conn, pessoa_id, TIPO_CHAVE_FORTE, slug, VERSAO_CHAVE, FONTE, agora)
-                resultado["chaves_ligadas_pela_canonica"] += 1
-                mudou = True
-            mudou |= gravar_evidencia_relacao(conn, pessoa_id, conectado_em=conectado, localizador=localizador,
-                                              rodada_id=rodada_id, agora=agora)
-            for prova, valor in (("cargo", r.cargo), ("empresa", r.empresa)):
-                if valor:
-                    mudou |= comum.gravar_evidencia(
-                        conn, pessoa_id, fonte, rodada_id=rodada_id, prova=prova, teto=TETO_FORCA[prova],
-                        trecho=valor, termo=None, fato_em=dia, localizador=localizador, ref_origem=f"export:{dia}",
-                        url=None, agora=agora)
-            preenchido = comum.preencher_vazios(conn, pessoa_id, nome=r.nome, cargo=r.cargo, empresa=r.empresa,
-                                                cargo_fonte=CARGO_FONTE, agora=agora)
-            mudou |= preenchido.mudou
-            resultado["cargos_divergentes"] += preenchido.cargo_divergente
-            if mudou:
-                c.alterados += 1
-            else:
-                c.duplicados += 1
-        # A carga é o conjunto inteiro: quem estava no export anterior e não
-        # está neste perde a relação, com a data deste export.
-        resultado["relacoes_encerradas"] = marcar_ausencias(conn, dia)
-        comum.conferir_soma(c)
-        comum.registrar_na_rodada(conn, rodada_id, "resultado", resultado)
-        conn.execute("COMMIT")
+                pessoa_id = comum.pessoa_pela_chave(conn, TIPO_CHAVE_FORTE, slug)
+                ligar_chave = False
+                if pessoa_id is None:
+                    candidatas = comum.pessoas_pela_canonica(conn, r.nome, r.empresa)
+                    if len(candidatas) > 1:
+                        c.descartar(Motivo.CANONICA_AMBIGUA)
+                        continue
+                    if candidatas:
+                        if comum.chaves_da_pessoa(conn, candidatas[0], TIPO_CHAVE_FORTE):
+                            # Canônica igual com chave forte diferente: revisão humana.
+                            c.descartar(Motivo.CONFLITO_DE_CHAVE)
+                            continue
+                        pessoa_id, ligar_chave = candidatas[0], True
+                if pessoa_id is None:
+                    c.descartar(Motivo.RELACAO_CONHECIDA)
+                    continue
+
+                localizador = f"{nome_arquivo} (export de {dia}), linha {r.linha}"
+                mudou = False
+                if ligar_chave:
+                    comum.adicionar_identificador(conn, pessoa_id, TIPO_CHAVE_FORTE, slug, VERSAO_CHAVE, FONTE, agora)
+                    resultado["chaves_ligadas_pela_canonica"] += 1
+                    mudou = True
+                mudou |= gravar_evidencia_relacao(conn, pessoa_id, conectado_em=conectado, localizador=localizador,
+                                                  rodada_id=rodada_id, agora=agora)
+                for prova, valor in (("cargo", r.cargo), ("empresa", r.empresa)):
+                    if valor:
+                        mudou |= comum.gravar_evidencia(
+                            conn, pessoa_id, fonte, rodada_id=rodada_id, prova=prova, teto=TETO_FORCA[prova],
+                            trecho=valor, termo=None, fato_em=dia, localizador=localizador, ref_origem=f"export:{dia}",
+                            url=None, agora=agora)
+                preenchido = comum.preencher_vazios(conn, pessoa_id, nome=r.nome, cargo=r.cargo, empresa=r.empresa,
+                                                    cargo_fonte=CARGO_FONTE, agora=agora)
+                mudou |= preenchido.mudou
+                resultado["cargos_divergentes"] += preenchido.cargo_divergente
+                if mudou:
+                    c.alterados += 1
+                else:
+                    c.duplicados += 1
+            # A carga é o conjunto inteiro: quem estava no export anterior e não
+            # está neste perde a relação, com a data deste export.
+            resultado["relacoes_encerradas"] = marcar_ausencias(conn, dia)
+            comum.conferir_soma(c)
+            comum.registrar_na_rodada(conn, rodada_id, "resultado", resultado)
         self.resultado = resultado
         return StatusRodada.OK
 

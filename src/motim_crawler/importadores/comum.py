@@ -19,12 +19,12 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from motim_crawler import VERSAO_REGRAS
 from motim_crawler.adaptadores import CargaConjunto, CargaIndisponivel
+from motim_crawler.banco import Conexao, Linha, mesclar_na_rodada
 from motim_crawler.etapas import nota_a_partir_do_banco
 from motim_crawler.evidencia import Forca
 from motim_crawler.normalizacao import chave_canonica, empresa_para_chave, normalizar_chave, normalizar_nome
@@ -50,7 +50,7 @@ class Fonte:
         return teto if _ORDEM_FORCA[teto] <= _ORDEM_FORCA[self.forca] else self.forca
 
 
-def carregar_fonte(conn: sqlite3.Connection, codigo: str) -> Fonte:
+def carregar_fonte(conn: Conexao, codigo: str) -> Fonte:
     linha = conn.execute("SELECT codigo, tipo, prova, forca FROM fontes WHERE codigo = ?", (codigo,)).fetchone()
     if linha is None:
         raise LookupError(f"fonte desconhecida: {codigo}")
@@ -59,19 +59,19 @@ def carregar_fonte(conn: sqlite3.Connection, codigo: str) -> Fonte:
     return Fonte(linha["codigo"], frozenset(json.loads(linha["prova"])), Forca(linha["forca"]))
 
 
-def lista_id(conn: sqlite3.Connection, codigo: str) -> int:
+def lista_id(conn: Conexao, codigo: str) -> int:
     linha = conn.execute("SELECT id FROM listas WHERE codigo = ?", (codigo,)).fetchone()
     if linha is None:
         raise ValueError(f"lista desconhecida: {codigo}")
     return int(linha[0])
 
 
-def pessoa_pela_chave(conn: sqlite3.Connection, tipo: str, valor: str) -> int | None:
+def pessoa_pela_chave(conn: Conexao, tipo: str, valor: str) -> int | None:
     linha = conn.execute("SELECT pessoa_id FROM identificadores WHERE tipo = ? AND valor = ?", (tipo, valor)).fetchone()
     return int(linha[0]) if linha else None
 
 
-def pessoas_pela_canonica(conn: sqlite3.Connection, nome: str | None, empresa: str | None) -> list[int]:
+def pessoas_pela_canonica(conn: Conexao, nome: str | None, empresa: str | None) -> list[int]:
     """Pessoas cuja canônica casa: mesmo nome normalizado e uma das empresas já vistas.
 
     As empresas vistas são a atual e as das evidências de empresa. A ordem é
@@ -93,12 +93,12 @@ def pessoas_pela_canonica(conn: sqlite3.Connection, nome: str | None, empresa: s
     return achadas
 
 
-def chaves_da_pessoa(conn: sqlite3.Connection, pessoa_id: int, tipo: str) -> set[str]:
+def chaves_da_pessoa(conn: Conexao, pessoa_id: int, tipo: str) -> set[str]:
     return {r[0] for r in conn.execute(
         "SELECT valor FROM identificadores WHERE pessoa_id = ? AND tipo = ?", (pessoa_id, tipo))}
 
 
-def adicionar_identificador(conn: sqlite3.Connection, pessoa_id: int, tipo: str, valor: str, versao: int,
+def adicionar_identificador(conn: Conexao, pessoa_id: int, tipo: str, valor: str, versao: int,
                             fonte: str, agora: str) -> None:
     # O gatilho da lápide é a segunda barreira: quem chama já conferiu a lápide.
     conn.execute(
@@ -107,7 +107,7 @@ def adicionar_identificador(conn: sqlite3.Connection, pessoa_id: int, tipo: str,
     )
 
 
-def gravar_evidencia(conn: sqlite3.Connection, pessoa_id: int, fonte: Fonte, *, rodada_id: int, prova: str,
+def gravar_evidencia(conn: Conexao, pessoa_id: int, fonte: Fonte, *, rodada_id: int, prova: str,
                      teto: Forca, trecho: str, termo: str | None, fato_em: str | None, localizador: str,
                      ref_origem: str | None, url: str | None, agora: str) -> bool:
     """Grava uma evidência; True se é nova. Repetida (mesma chave de dedup) é ignorada."""
@@ -132,7 +132,7 @@ class Preenchimento:
     cargo_divergente: bool
 
 
-def preencher_vazios(conn: sqlite3.Connection, pessoa_id: int, *, nome: str | None, cargo: str | None,
+def preencher_vazios(conn: Conexao, pessoa_id: int, *, nome: str | None, cargo: str | None,
                      empresa: str | None, cargo_fonte: str, agora: str, papel: Papel | None = None) -> Preenchimento:
     """Preenche só os campos vazios. Cargo novo recalcula papel, funções e nota.
 
@@ -164,7 +164,7 @@ def preencher_vazios(conn: sqlite3.Connection, pessoa_id: int, *, nome: str | No
     return Preenchimento(True, divergente)
 
 
-def garantir_na_lista(conn: sqlite3.Connection, pessoa_id: int, id_lista: int, agora: str) -> bool:
+def garantir_na_lista(conn: Conexao, pessoa_id: int, id_lista: int, agora: str) -> bool:
     """Põe na lista como candidato quem tem a âncora e ainda não está nela. True se pôs."""
     cursor = conn.execute(
         "INSERT INTO pessoa_lista (pessoa_id, lista_id, status, atualizado_em) VALUES (?, ?, 'candidato', ?) "
@@ -172,16 +172,16 @@ def garantir_na_lista(conn: sqlite3.Connection, pessoa_id: int, id_lista: int, a
     return cursor.rowcount == 1
 
 
-def carga_anterior(conn: sqlite3.Connection, fonte: str) -> sqlite3.Row | None:
+def carga_anterior(conn: Conexao, fonte: str) -> Linha | None:
     """A última importação ok da mesma fonte: linhas lidas e parâmetros."""
     return conn.execute(
         "SELECT buscados, parametros FROM rodadas WHERE etapa = ? AND status = 'ok' "
-        "AND json_extract(parametros, '$.fonte') = ? ORDER BY id DESC LIMIT 1",
+        "AND parametros ->> 'fonte' = ? ORDER BY id DESC LIMIT 1",
         (ETAPA_IMPORTACAO, fonte),
     ).fetchone()
 
 
-def conferir_contra_anterior(conn: sqlite3.Connection, fonte: str, linhas: int, fracao: float) -> None:
+def conferir_contra_anterior(conn: Conexao, fonte: str, linhas: int, fracao: float) -> None:
     """Carga muito menor que a anterior da mesma fonte é indisponível, não "menos gente"."""
     anterior = carga_anterior(conn, fonte)
     if anterior is None or not anterior["buscados"]:
@@ -200,10 +200,9 @@ def conferir_soma(c: Contadores) -> None:
         raise RuntimeError(f"contadores não fecham: {destinos} destinos para {c.buscados} linhas")
 
 
-def registrar_na_rodada(conn: sqlite3.Connection, rodada_id: int, chave: str, valor: object) -> None:
+def registrar_na_rodada(conn: Conexao, rodada_id: int, chave: str, valor: object) -> None:
     """Guarda nos parâmetros da rodada o que a carga leu e o resultado (só números e hashes)."""
-    conn.execute("UPDATE rodadas SET parametros = json_set(parametros, ?, json(?)) WHERE id = ?",
-                 (f"$.{chave}", json.dumps(valor, ensure_ascii=False, sort_keys=True), rodada_id))
+    mesclar_na_rodada(conn, rodada_id, {chave: json.dumps(valor, ensure_ascii=False, sort_keys=True)})
 
 
 def arquivos_da_carga(carga: CargaConjunto) -> list[dict[str, object]]:

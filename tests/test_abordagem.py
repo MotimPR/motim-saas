@@ -68,7 +68,7 @@ def test_gravar_recusa_id_de_outra_pessoa_sem_gravar_nada(conn):
     with pytest.raises(AbordagemRecusada, match="outra|pessoa"):
         gravar_abordagem(conn, b, abordagem_b)
     assert conn.execute("SELECT abordado_em FROM pessoa_lista WHERE pessoa_id = ?", (b,)).fetchone()[0] is None
-    assert not conn.in_transaction
+    assert not conn.em_transacao
 
 
 def test_gravar_recusa_quem_nao_esta_confirmado_no_banco(conn):

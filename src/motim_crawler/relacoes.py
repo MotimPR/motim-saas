@@ -15,9 +15,9 @@ atributo da pessoa. O export prova a relação, não a escola. Por isso:
 
 from __future__ import annotations
 
-import sqlite3
 
 from motim_crawler import VERSAO_REGRAS
+from motim_crawler.banco import Conexao, Linha
 from motim_crawler.chave import TIPO_CHAVE_FORTE
 
 FONTE_RELACAO = "linkedin_export"
@@ -26,7 +26,7 @@ COM_GABA = "gaba"
 TRECHO_RELACAO = "1º grau com o Gaba no export oficial do LinkedIn"
 
 
-def registrar_presenca(conn: sqlite3.Connection, slug: str, conectado_em: str | None, visto_em: str) -> None:
+def registrar_presenca(conn: Conexao, slug: str, conectado_em: str | None, visto_em: str) -> None:
     """Grava que o perfil está no export de ``visto_em``. Export velho nunca recua datas.
 
     Visto de novo num export mais novo que o fim gravado, a relação volta a
@@ -42,13 +42,14 @@ def registrar_presenca(conn: sqlite3.Connection, slug: str, conectado_em: str | 
                 WHEN relacoes_conhecidas.ausente_desde IS NOT NULL
                  AND excluded.visto_em >= relacoes_conhecidas.ausente_desde THEN NULL
                 ELSE relacoes_conhecidas.ausente_desde END,
-            visto_em = max(relacoes_conhecidas.visto_em, excluded.visto_em)
+            visto_em = CASE WHEN excluded.visto_em > relacoes_conhecidas.visto_em
+                            THEN excluded.visto_em ELSE relacoes_conhecidas.visto_em END
         """,
         (TIPO_CHAVE_FORTE, slug, RELACAO_PRIMEIRO_GRAU, COM_GABA, FONTE_RELACAO, conectado_em, visto_em),
     )
 
 
-def marcar_ausencias(conn: sqlite3.Connection, data_export: str) -> int:
+def marcar_ausencias(conn: Conexao, data_export: str) -> int:
     """Fim da relação de quem não estava no export completo de ``data_export``.
 
     Chamar depois de registrar a presença de todos do export: quem estava tem
@@ -63,7 +64,7 @@ def marcar_ausencias(conn: sqlite3.Connection, data_export: str) -> int:
     return cursor.rowcount
 
 
-def relacao_presente(conn: sqlite3.Connection, slug: str) -> sqlite3.Row | None:
+def relacao_presente(conn: Conexao, slug: str) -> Linha | None:
     return conn.execute(
         "SELECT conectado_em, visto_em FROM relacoes_conhecidas "
         "WHERE tipo_chave = ? AND chave = ? AND relacao = ? AND com = ? AND ausente_desde IS NULL",
@@ -71,14 +72,14 @@ def relacao_presente(conn: sqlite3.Connection, slug: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def forca_da_fonte(conn: sqlite3.Connection, codigo: str) -> str:
+def forca_da_fonte(conn: Conexao, codigo: str) -> str:
     linha = conn.execute("SELECT forca FROM fontes WHERE codigo = ?", (codigo,)).fetchone()
     if linha is None:
         raise LookupError(f"fonte desconhecida: {codigo}")
     return linha[0]
 
 
-def gravar_evidencia_relacao(conn: sqlite3.Connection, pessoa_id: int, *, conectado_em: str | None,
+def gravar_evidencia_relacao(conn: Conexao, pessoa_id: int, *, conectado_em: str | None,
                              localizador: str, rodada_id: int | None, agora: str) -> bool:
     """Evidência de relação da pessoa (uma por pessoa e fonte). True se gravou agora."""
     cursor = conn.execute(
@@ -94,7 +95,7 @@ def gravar_evidencia_relacao(conn: sqlite3.Connection, pessoa_id: int, *, conect
     return cursor.rowcount == 1
 
 
-def contar(conn: sqlite3.Connection) -> tuple[int, int]:
+def contar(conn: Conexao) -> tuple[int, int]:
     """(relações presentes, relações encerradas por ausência)."""
     linha = conn.execute(
         "SELECT count(*) FILTER (WHERE ausente_desde IS NULL), count(*) FILTER (WHERE ausente_desde IS NOT NULL) "

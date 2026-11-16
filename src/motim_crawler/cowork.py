@@ -52,7 +52,6 @@ from __future__ import annotations
 import csv
 import io
 import json
-import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
@@ -62,7 +61,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from motim_crawler import VERSAO_REGRAS
-from motim_crawler.banco import gravar_lapides_da_pessoa
+from motim_crawler.banco import Conexao, Linha, gravar_lapides_da_pessoa, mesclar_na_rodada, transacao
 from motim_crawler.chave import TIPO_CHAVE_FORTE
 from motim_crawler.etapas import nota_a_partir_do_banco
 from motim_crawler.fila import (
@@ -228,21 +227,21 @@ def url_do_perfil(slug: str) -> str:
     return f"https://www.linkedin.com/in/{quote(slug, safe='-_.~')}/"
 
 
-def _slug(conn: sqlite3.Connection, pessoa_id: int) -> str | None:
+def _slug(conn: Conexao, pessoa_id: int) -> str | None:
     linha = conn.execute(
         "SELECT valor FROM identificadores WHERE pessoa_id = ? AND tipo = ? AND ate IS NULL "
         "ORDER BY desde DESC, id DESC LIMIT 1", (pessoa_id, TIPO_CHAVE_FORTE)).fetchone()
     return linha[0] if linha else None
 
 
-def _id_lista(conn: sqlite3.Connection, lista: Lista) -> int:
+def _id_lista(conn: Conexao, lista: Lista) -> int:
     linha = conn.execute("SELECT id FROM listas WHERE codigo = ?", (lista.codigo,)).fetchone()
     if linha is None:
         raise LookupError(f"lista desconhecida: {lista.codigo}")
     return int(linha[0])
 
 
-def _fora_ate_evidencia_nova(conn: sqlite3.Connection, pessoa_id: int, confirmada: bool) -> bool:
+def _fora_ate_evidencia_nova(conn: Conexao, pessoa_id: int, confirmada: bool) -> bool:
     """A última conferência concluída não deu em nada e não chegou evidência nova depois.
 
     Vale para inconclusivo e perfil que não abriu, e para a confirmação que
@@ -251,7 +250,7 @@ def _fora_ate_evidencia_nova(conn: sqlite3.Connection, pessoa_id: int, confirmad
     """
     ultima = conn.execute(
         "SELECT tipo, estado, conferida_em FROM conferencias WHERE pessoa_id = ? AND estado <> ? "
-        "ORDER BY conferida_em DESC, id DESC LIMIT 1", (pessoa_id, Estado.PENDENTE.value)).fetchone()
+        "ORDER BY conferida_em DESC NULLS LAST, id DESC LIMIT 1", (pessoa_id, Estado.PENDENTE.value)).fetchone()
     if ultima is None:
         return False
     sem_efeito = ultima["estado"] in (Estado.INCONCLUSIVA.value, Estado.NAO_ABERTA.value) or (
@@ -264,7 +263,7 @@ def _fora_ate_evidencia_nova(conn: sqlite3.Connection, pessoa_id: int, confirmad
     return nova is None
 
 
-def _disponivel(conn: sqlite3.Connection, pessoa_id: int, confirmada: bool) -> bool:
+def _disponivel(conn: Conexao, pessoa_id: int, confirmada: bool) -> bool:
     """Tem perfil para abrir, não está numa lista em aberto e não espera evidência nova."""
     if _slug(conn, pessoa_id) is None:
         return False
@@ -275,7 +274,7 @@ def _disponivel(conn: sqlite3.Connection, pessoa_id: int, confirmada: bool) -> b
     return not _fora_ate_evidencia_nova(conn, pessoa_id, confirmada)
 
 
-def candidatos_reconfirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
+def candidatos_reconfirmar(conn: Conexao, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
     """Quem precisa do cargo reconfirmado: primeiro quem vai receber mensagem, depois os pausados de volta.
 
     Quem vai receber mensagem: já confirmado na lista (ou de volta a
@@ -318,7 +317,7 @@ def _quando(texto: str | None) -> datetime | None:
     return ler_iso(texto) if texto else None
 
 
-def candidatos_pausados_de_volta(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
+def candidatos_pausados_de_volta(conn: Conexao, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
     """Pausados que voltam à reconfirmação, na ordem única da fila (``chave_de_ordem``).
 
     A regra é ``fila.pausado_volta_a_reconfirmar``. A data da pausa é a da
@@ -364,7 +363,7 @@ def candidatos_pausados_de_volta(conn: sqlite3.Connection, lista: Lista, *, relo
     return sorted(escolhidos, key=chave_de_ordem)
 
 
-def candidatos_confirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
+def candidatos_confirmar(conn: Conexao, lista: Lista, *, relogio: Relogio) -> list[CandidatoLeva]:
     """Quem ainda não foi confirmado, na ordem única da fila (Brasil primeiro, depois a nota e o id).
 
     Fica de fora quem dispara um veto que a conferência não resolve (exclusão,
@@ -398,7 +397,7 @@ def candidatos_confirmar(conn: sqlite3.Connection, lista: Lista, *, relogio: Rel
 selecionar = montar_lista_do_dia
 
 
-def _declarado(conn: sqlite3.Connection, pessoa_id: int) -> tuple[str, str, str]:
+def _declarado(conn: Conexao, pessoa_id: int) -> tuple[str, str, str]:
     linha = conn.execute("SELECT cargo, empresa, cargo_conferido_em, criado_em FROM pessoas WHERE id = ?",
                          (pessoa_id,)).fetchone()
     quando = linha["cargo_conferido_em"]
@@ -413,7 +412,7 @@ def _declarado(conn: sqlite3.Connection, pessoa_id: int) -> tuple[str, str, str]
             quando[:10])
 
 
-def _linha_do_dia(conn: sqlite3.Connection, data: str, pessoa_id: int, tipo: Tipo) -> LinhaDoDia:
+def _linha_do_dia(conn: Conexao, data: str, pessoa_id: int, tipo: Tipo) -> LinhaDoDia:
     slug = _slug(conn, pessoa_id)
     if slug is None:
         raise LookupError(f"pessoa {pessoa_id} sem perfil do LinkedIn")
@@ -421,7 +420,7 @@ def _linha_do_dia(conn: sqlite3.Connection, data: str, pessoa_id: int, tipo: Tip
     return LinhaDoDia(data, pessoa_id, tipo, url_do_perfil(slug), cargo, empresa, quando)
 
 
-def lista_existente(conn: sqlite3.Connection, lista: Lista, data: str) -> ListaDoDia | None:
+def lista_existente(conn: Conexao, lista: Lista, data: str) -> ListaDoDia | None:
     linhas = conn.execute(
         "SELECT c.pessoa_id, c.tipo FROM conferencias c JOIN listas l ON l.id = c.lista_id "
         "WHERE l.codigo = ? AND c.data = ? ORDER BY c.ordem", (lista.codigo, data)).fetchall()
@@ -431,7 +430,7 @@ def lista_existente(conn: sqlite3.Connection, lista: Lista, data: str) -> ListaD
         _linha_do_dia(conn, data, r["pessoa_id"], Tipo(r["tipo"])) for r in linhas), True)
 
 
-def planejar_lista(conn: sqlite3.Connection, lista: Lista, data: date, *, relogio: Relogio,
+def planejar_lista(conn: Conexao, lista: Lista, data: date, *, relogio: Relogio,
                    capacidade: CapacidadeDiaria = CAPACIDADE_DIARIA) -> ListaDoDia:
     """A lista do dia sem gravar nada: a existente, ou a que seria criada."""
     existente = lista_existente(conn, lista, data.isoformat())
@@ -448,14 +447,13 @@ def planejar_lista(conn: sqlite3.Connection, lista: Lista, data: date, *, relogi
     return ListaDoDia(texto, lista.codigo, tuple(linhas), False)
 
 
-def gravar_lista(conn: sqlite3.Connection, lista_do_dia: ListaDoDia, *, relogio: Relogio) -> None:
+def gravar_lista(conn: Conexao, lista_do_dia: ListaDoDia, *, relogio: Relogio) -> None:
     """Grava as conferências pendentes da lista nova, numa transação só."""
     if lista_do_dia.existente:
         return
     agora = agora_iso(relogio)
     id_lista = _id_lista(conn, Lista(lista_do_dia.lista))
-    conn.execute("BEGIN")
-    try:
+    with transacao(conn):
         for ordem, linha in enumerate(lista_do_dia.linhas, start=1):
             tentativas = conn.execute("SELECT coalesce(max(tentativas), 0) FROM conferencias WHERE pessoa_id = ?",
                                       (linha.pessoa_id,)).fetchone()[0]
@@ -463,11 +461,6 @@ def gravar_lista(conn: sqlite3.Connection, lista_do_dia: ListaDoDia, *, relogio:
                 "INSERT INTO conferencias (pessoa_id, lista_id, data, tipo, ordem, tentativas, criada_em) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (linha.pessoa_id, id_lista, linha.data, linha.tipo.value, ordem, tentativas, agora))
-        conn.execute("COMMIT")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise
 
 
 def csv_da_lista(lista_do_dia: ListaDoDia) -> str:
@@ -664,8 +657,8 @@ class Balanco:
         self.contagem[chave] += 1
 
 
-def validar_arquivo(conn: sqlite3.Connection, brutas: Sequence[dict[str, str]], *,
-                    relogio: Relogio) -> tuple[list[LinhaResultado], dict[int, sqlite3.Row]]:
+def validar_arquivo(conn: Conexao, brutas: Sequence[dict[str, str]], *,
+                    relogio: Relogio) -> tuple[list[LinhaResultado], dict[int, Linha]]:
     """Valida o arquivo inteiro contra a lista do dia. Recusa tudo se algo não bater."""
     validas: list[LinhaResultado] = []
     erros: list[str] = []
@@ -707,7 +700,7 @@ def validar_arquivo(conn: sqlite3.Connection, brutas: Sequence[dict[str, str]], 
     return validas, pendentes
 
 
-def _confere_com_o_banco(conn: sqlite3.Connection, linha: LinhaResultado) -> list[str]:
+def _confere_com_o_banco(conn: Conexao, linha: LinhaResultado) -> list[str]:
     """Reconfirmação 'confere' com cargo ou empresa preenchidos tem de repetir o que o banco sabe.
 
     A comparação ignora caixa, acento e pontuação (e a forma jurídica, na
@@ -723,7 +716,7 @@ def _confere_com_o_banco(conn: sqlite3.Connection, linha: LinhaResultado) -> lis
     return erros
 
 
-def _gravar_evidencia(conn: sqlite3.Connection, pessoa_id: int, conferencia: sqlite3.Row, *, prova: str,
+def _gravar_evidencia(conn: Conexao, pessoa_id: int, conferencia: Linha, *, prova: str,
                       trecho: str, url: str | None, rodada_id: int, agora: str) -> None:
     conn.execute(
         """
@@ -739,7 +732,7 @@ def _gravar_evidencia(conn: sqlite3.Connection, pessoa_id: int, conferencia: sql
     )
 
 
-def _atualizar_cargo(conn: sqlite3.Connection, pessoa_id: int, cargo: str, empresa: str, agora: str) -> bool:
+def _atualizar_cargo(conn: Conexao, pessoa_id: int, cargo: str, empresa: str, agora: str) -> bool:
     """Grava o cargo e a empresa vistos pelo Cowork, com papel, funções, marcas e nota recalculados.
 
     As marcas que vieram de outro campo (o trecho da busca) ficam; as do cargo
@@ -765,7 +758,7 @@ def _atualizar_cargo(conn: sqlite3.Connection, pessoa_id: int, cargo: str, empre
     return True
 
 
-def _aplicar_confirmar(conn: sqlite3.Connection, linha: LinhaResultado, conferencia: sqlite3.Row, url: str | None,
+def _aplicar_confirmar(conn: Conexao, linha: LinhaResultado, conferencia: Linha, url: str | None,
                        rodada_id: int, agora: str, c: Contadores, balanco: Balanco,
                        segredo: bytes | None = None) -> None:
     pessoa_id, lista_id = linha.pessoa_id, conferencia["lista_id"]
@@ -829,7 +822,7 @@ def _aplicar_confirmar(conn: sqlite3.Connection, linha: LinhaResultado, conferen
     c.alterados += 1
 
 
-def _aplicar_inconclusivo(conn: sqlite3.Connection, linha: LinhaResultado, conferencia: sqlite3.Row, agora: str,
+def _aplicar_inconclusivo(conn: Conexao, linha: LinhaResultado, conferencia: Linha, agora: str,
                           c: Contadores, balanco: Balanco) -> None:
     """Conferência sem conclusão: soma tentativa e nunca descarta.
 
@@ -852,7 +845,7 @@ def _aplicar_inconclusivo(conn: sqlite3.Connection, linha: LinhaResultado, confe
     c.duplicados += 1
 
 
-def _aplicar_reconfirmar(conn: sqlite3.Connection, linha: LinhaResultado, conferencia: sqlite3.Row,
+def _aplicar_reconfirmar(conn: Conexao, linha: LinhaResultado, conferencia: Linha,
                          url: str | None, rodada_id: int, agora: str, relogio: Relogio, c: Contadores,
                          balanco: Balanco) -> None:
     pessoa_id, lista_id = linha.pessoa_id, conferencia["lista_id"]
@@ -919,7 +912,7 @@ def _aplicar_reconfirmar(conn: sqlite3.Connection, linha: LinhaResultado, confer
     c.alterados += 1
 
 
-def _fechar_conferencia(conn: sqlite3.Connection, conferencia: sqlite3.Row, linha: LinhaResultado, rodada_id: int,
+def _fechar_conferencia(conn: Conexao, conferencia: Linha, linha: LinhaResultado, rodada_id: int,
                         agora: str) -> None:
     estado = ESTADO_POR_RESULTADO[linha.resultado]
     tentativas = conferencia["tentativas"] + (0 if estado == Estado.CONFERIDA else 1)
@@ -957,26 +950,25 @@ class ImportarCowork:
             raise
         self.data = linhas[0].data
         balanco = Balanco()
-        conn.execute("BEGIN")
-        for linha in linhas:
-            c.buscados += 1
-            conferencia = pendentes[linha.pessoa_id]
-            slug = _slug(conn, linha.pessoa_id)
-            url = url_do_perfil(slug) if slug else None
-            if linha.resultado in (Resultado.INCONCLUSIVO, Resultado.NAO_ABRIU):
-                _aplicar_inconclusivo(conn, linha, conferencia, agora, c, balanco)
-            elif linha.tipo == Tipo.CONFIRMAR:
-                _aplicar_confirmar(conn, linha, conferencia, url, rodada_id, agora, c, balanco, ctx.segredo)
-            else:
-                _aplicar_reconfirmar(conn, linha, conferencia, url, rodada_id, agora, ctx.relogio, c, balanco)
-            _fechar_conferencia(conn, conferencia, linha, rodada_id, agora)
-        destinos = c.novos + c.alterados + c.duplicados + c.descartados
-        if destinos != c.buscados:
-            raise RuntimeError(f"contadores não fecham: {destinos} destinos para {c.buscados} linhas")
-        self.resultado = dict(sorted(balanco.contagem.items()))
-        conn.execute("UPDATE rodadas SET parametros = json_set(parametros, '$.data', ?, '$.resultado', json(?)) "
-                     "WHERE id = ?", (self.data, json.dumps(self.resultado, sort_keys=True), rodada_id))
-        conn.execute("COMMIT")
+        with transacao(conn):
+            for linha in linhas:
+                c.buscados += 1
+                conferencia = pendentes[linha.pessoa_id]
+                slug = _slug(conn, linha.pessoa_id)
+                url = url_do_perfil(slug) if slug else None
+                if linha.resultado in (Resultado.INCONCLUSIVO, Resultado.NAO_ABRIU):
+                    _aplicar_inconclusivo(conn, linha, conferencia, agora, c, balanco)
+                elif linha.tipo == Tipo.CONFIRMAR:
+                    _aplicar_confirmar(conn, linha, conferencia, url, rodada_id, agora, c, balanco, ctx.segredo)
+                else:
+                    _aplicar_reconfirmar(conn, linha, conferencia, url, rodada_id, agora, ctx.relogio, c, balanco)
+                _fechar_conferencia(conn, conferencia, linha, rodada_id, agora)
+            destinos = c.novos + c.alterados + c.duplicados + c.descartados
+            if destinos != c.buscados:
+                raise RuntimeError(f"contadores não fecham: {destinos} destinos para {c.buscados} linhas")
+            self.resultado = dict(sorted(balanco.contagem.items()))
+            mesclar_na_rodada(conn, rodada_id, {"data": json.dumps(self.data, ensure_ascii=False),
+                                                "resultado": json.dumps(self.resultado, sort_keys=True)})
         return StatusRodada.OK
 
 

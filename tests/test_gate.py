@@ -201,8 +201,8 @@ def test_teto_do_enriquecimento_nao_vira_qualificado(sincronizado, relogio):
     conn = sincronizado
     pid = _pessoa(conn, "teto", status="a_confirmar", motivo="falta_curso")
     rodada = conn.execute("INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, "
-                          "terminada_em) VALUES ('enriquecimento', 'ok', 'x', '{}', 'v', 1, ?, ?)",
-                          (AGORA, AGORA)).lastrowid
+                          "terminada_em) VALUES ('enriquecimento', 'ok', 'x', '{}', 'v', 1, ?, ?) RETURNING id",
+                          (AGORA, AGORA)).fetchone()[0]
     conn.execute("INSERT INTO enriquecimentos (pessoa_id, tentativas, desfecho, rodada_id, avaliado_em) "
                  "VALUES (?, 3, 'teto_de_tentativas', ?, ?)", (pid, rodada, AGORA))
     _rodar_gate(conn, relogio)

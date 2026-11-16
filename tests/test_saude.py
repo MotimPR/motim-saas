@@ -24,9 +24,9 @@ def rodada(conn, status, horas_atras, etapa="repontuar", erro=None, duracao_min=
         dados["ciclo"] = iso(inicio)
     cursor = conn.execute(
         "INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, terminada_em, "
-        "erro) VALUES (?, ?, 'teste', ?, '0', 1, ?, ?, ?)",
+        "erro) VALUES (?, ?, 'teste', ?, '0', 1, ?, ?, ?) RETURNING id",
         (etapa, status, json.dumps(dados), iso(inicio), None if status == "em_andamento" else iso(fim), erro))
-    return int(cursor.lastrowid)
+    return int(cursor.fetchone()[0])
 
 
 def sondagem(conn, horas_atras, status="ok"):

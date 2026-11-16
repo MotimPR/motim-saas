@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -63,7 +62,7 @@ from motim_crawler.apollo import (
     ErroApolloTransitorio,
     setor_e_porte,
 )
-from motim_crawler.banco import gravar_lapides_da_pessoa, tem_lapide
+from motim_crawler.banco import Conexao, gravar_lapides_da_pessoa, mesclar_na_rodada, tem_lapide, transacao
 from motim_crawler.formacao import Formacao, Nivel, avaliar_formacao, epoca
 from motim_crawler.ia import ClienteIA, Desfecho as DesfechoIA, avaliar_com_ia, parece_injecao
 from motim_crawler.motivos import Motivo
@@ -290,7 +289,7 @@ class Pessoa:
     empresa: str | None
 
 
-def _candidatos(conn: sqlite3.Connection, lista: str) -> list[Pessoa]:
+def _candidatos(conn: Conexao, lista: str) -> list[Pessoa]:
     linhas = conn.execute(
         """
         SELECT p.id, p.nome, p.cargo, p.empresa
@@ -303,7 +302,7 @@ def _candidatos(conn: sqlite3.Connection, lista: str) -> list[Pessoa]:
     return [Pessoa(r["id"], r["nome"], r["cargo"], r["empresa"]) for r in linhas]
 
 
-def _trechos_guardados(conn: sqlite3.Connection, pessoa_id: int) -> list[Trecho]:
+def _trechos_guardados(conn: Conexao, pessoa_id: int) -> list[Trecho]:
     marcadores = ", ".join("?" for _ in _PROVAS_LIDAS)
     linhas = conn.execute(
         f"""
@@ -315,7 +314,7 @@ def _trechos_guardados(conn: sqlite3.Connection, pessoa_id: int) -> list[Trecho]
     return [Trecho(r["trecho"], r["fonte"], r["url"], bool(r["ia_permitida"]), r["id"]) for r in linhas]
 
 
-def _urls_para_abrir(conn: sqlite3.Connection, pessoa_id: int, trechos: list[Trecho]) -> list[str]:
+def _urls_para_abrir(conn: Conexao, pessoa_id: int, trechos: list[Trecho]) -> list[str]:
     ja_lidas = {r[0] for r in conn.execute(
         "SELECT DISTINCT url FROM evidencias WHERE pessoa_id = ? AND fonte = ? AND url IS NOT NULL",
         (pessoa_id, FONTE_PAGINA))}
@@ -329,7 +328,7 @@ def _urls_para_abrir(conn: sqlite3.Connection, pessoa_id: int, trechos: list[Tre
     return urls
 
 
-def _excluida_ou_lapide(conn: sqlite3.Connection, pessoa: Pessoa, segredo: bytes | None) -> bool:
+def _excluida_ou_lapide(conn: Conexao, pessoa: Pessoa, segredo: bytes | None) -> bool:
     chave_empresa = normalizar_empresa(pessoa.empresa)
     excluida = conn.execute(
         """
@@ -348,7 +347,7 @@ def _excluida_ou_lapide(conn: sqlite3.Connection, pessoa: Pessoa, segredo: bytes
     return False
 
 
-def _fonte_ligada(conn: sqlite3.Connection, codigo: str, nomeada: object) -> bool:
+def _fonte_ligada(conn: Conexao, codigo: str, nomeada: object) -> bool:
     linha = conn.execute("SELECT enabled FROM fontes WHERE codigo = ?", (codigo,)).fetchone()
     return bool(linha and linha[0]) or nomeada == codigo
 
@@ -357,19 +356,22 @@ def _ref(prefixo: str, texto: str) -> str:
     return f"{prefixo}:{hashlib.sha256(texto.encode('utf-8')).hexdigest()[:16]}"
 
 
-def _gravar_evidencia(conn: sqlite3.Connection, pessoa_id: int, rodada_id: int, url: str, trecho: str, prova: str,
+def _gravar_evidencia(conn: Conexao, pessoa_id: int, rodada_id: int, url: str, trecho: str, prova: str,
                       termo: str | None, ref: str, agora: str) -> int | None:
     cursor = conn.execute(
         """
-        INSERT OR IGNORE INTO evidencias
+        INSERT INTO evidencias
             (pessoa_id, fonte, rodada_id, url, dominio, trecho, prova, forca, termo, coletada_em, versao_regras,
              ref_origem)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (chave_dedup) DO NOTHING
+        RETURNING id
         """,
         (pessoa_id, FONTE_PAGINA, rodada_id, url, (urlsplit(url).hostname or "").lower() or None, trecho, prova,
          FORCA_PAGINA, termo, agora, VERSAO_REGRAS, ref),
     )
-    return int(cursor.lastrowid) if cursor.rowcount else None
+    linha = cursor.fetchone()
+    return int(linha[0]) if linha is not None else None
 
 
 @dataclass
@@ -477,7 +479,7 @@ class Enriquecimento:
             return StatusRodada.PARCIAL
         return StatusRodada.OK
 
-    def _registrar(self, conn: sqlite3.Connection, rodada_id: int, c: Contadores, m: Counter[str],
+    def _registrar(self, conn: Conexao, rodada_id: int, c: Contadores, m: Counter[str],
                    servicos: Servicos, erro_de_conta: str | None, paginas_desligadas: bool = False,
                    parametros: Mapping[str, object] | None = None) -> None:
         avaliadas = c.buscados
@@ -507,8 +509,7 @@ class Enriquecimento:
             resultado["fonte_apollo_parada"] = servicos.apollo_parado
         if erro_de_conta:
             resultado["erro_de_conta"] = erro_de_conta
-        conn.execute("UPDATE rodadas SET parametros = json_set(parametros, '$.resultado', json(?)) WHERE id = ?",
-                     (json.dumps(resultado, ensure_ascii=False, sort_keys=True), rodada_id))
+        mesclar_na_rodada(conn, rodada_id, {"resultado": json.dumps(resultado, ensure_ascii=False, sort_keys=True)})
 
     def _ler_paginas(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, urls: list[str], servicos: Servicos,
                      c: Contadores, m: Counter[str], teto: int) -> tuple[list[Trecho], bool, bool]:
@@ -535,33 +536,32 @@ class Enriquecimento:
             if resultado.desfecho != DesfechoPagina.LIDA or resultado.conteudo is None:
                 continue
             agora = agora_iso(ctx.relogio)
-            conn.execute("BEGIN")
-            if resultado.confia_jsonld and pessoa.nome:
-                pessoa_ld = pessoa_do_nome(resultado.conteudo, pessoa.nome)
-                if pessoa_ld is not None:
-                    m["pagina_jsonld_person"] += 1
-                    for alumni in pessoa_ld.alumni:
-                        trecho = f"alumniOf: {alumni}"
-                        novos.append(Trecho(trecho, FONTE_PAGINA, url, True))
-                        if avaliar_formacao(alumni, ano_atual=ctx.relogio().year).graduacao is not None:
-                            _gravar_evidencia(conn, pessoa.id, rodada_id, url, trecho, "escola_curso", alumni,
-                                              _ref("jsonld", trecho), agora)
-                    for cargo in pessoa_ld.cargos:
-                        _gravar_evidencia(conn, pessoa.id, rodada_id, url, f"jobTitle: {cargo}", "cargo", cargo,
-                                          _ref("jsonld", cargo), agora)
-                    for empresa in pessoa_ld.empregadores:
-                        _gravar_evidencia(conn, pessoa.id, rodada_id, url, f"worksFor: {empresa}", "empresa",
-                                          empresa, _ref("jsonld", empresa), agora)
-            bloco = bloco_do_nome(resultado.conteudo, pessoa.nome) if pessoa.nome else None
-            if bloco is None:
-                m["pagina_sem_o_nome"] += 1
-            else:
-                novos.append(Trecho(bloco, FONTE_PAGINA, url, True))
-                for f in avaliar_formacao(bloco, ano_atual=ctx.relogio().year).formacoes:
-                    if f.qualifica and not parece_injecao(f.clausula):
-                        _gravar_evidencia(conn, pessoa.id, rodada_id, url, f.clausula, "escola_curso",
-                                          f.escola_termo, _ref("texto", f.clausula), agora)
-            conn.execute("COMMIT")
+            with transacao(conn):
+                if resultado.confia_jsonld and pessoa.nome:
+                    pessoa_ld = pessoa_do_nome(resultado.conteudo, pessoa.nome)
+                    if pessoa_ld is not None:
+                        m["pagina_jsonld_person"] += 1
+                        for alumni in pessoa_ld.alumni:
+                            trecho = f"alumniOf: {alumni}"
+                            novos.append(Trecho(trecho, FONTE_PAGINA, url, True))
+                            if avaliar_formacao(alumni, ano_atual=ctx.relogio().year).graduacao is not None:
+                                _gravar_evidencia(conn, pessoa.id, rodada_id, url, trecho, "escola_curso", alumni,
+                                                  _ref("jsonld", trecho), agora)
+                        for cargo in pessoa_ld.cargos:
+                            _gravar_evidencia(conn, pessoa.id, rodada_id, url, f"jobTitle: {cargo}", "cargo", cargo,
+                                              _ref("jsonld", cargo), agora)
+                        for empresa in pessoa_ld.empregadores:
+                            _gravar_evidencia(conn, pessoa.id, rodada_id, url, f"worksFor: {empresa}", "empresa",
+                                              empresa, _ref("jsonld", empresa), agora)
+                bloco = bloco_do_nome(resultado.conteudo, pessoa.nome) if pessoa.nome else None
+                if bloco is None:
+                    m["pagina_sem_o_nome"] += 1
+                else:
+                    novos.append(Trecho(bloco, FONTE_PAGINA, url, True))
+                    for f in avaliar_formacao(bloco, ano_atual=ctx.relogio().year).formacoes:
+                        if f.qualifica and not parece_injecao(f.clausula):
+                            _gravar_evidencia(conn, pessoa.id, rodada_id, url, f.clausula, "escola_curso",
+                                              f.escola_termo, _ref("texto", f.clausula), agora)
         return novos, erro, adiada
 
     def _perguntar_ia(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, a: AvaliacaoPessoa, cliente: ClienteIA,
@@ -591,15 +591,13 @@ class Enriquecimento:
             resposta, _pedido, resultado = avaliar_com_ia(cliente, clausula, pessoa.nome,
                                                           ano_atual=ctx.relogio().year)
             # A resposta crua é gravada ANTES de qualquer campo derivado.
-            conn.execute("BEGIN")
-            cursor = conn.execute(
-                "INSERT INTO respostas_ia (pessoa_id, rodada_id, evidencia_id, desfecho, resposta_bruta, modelo, "
-                "tokens_entrada, tokens_saida, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (pessoa.id, rodada_id, achada.trecho.evidencia_id, resposta.desfecho.value, resposta.corpo,
-                 getattr(cliente, "modelo", None), resposta.tokens_entrada, resposta.tokens_saida,
-                 agora_iso(ctx.relogio)))
-            conn.execute("COMMIT")
-            resposta_id = int(cursor.lastrowid)
+            with transacao(conn):
+                resposta_id = int(conn.execute(
+                    "INSERT INTO respostas_ia (pessoa_id, rodada_id, evidencia_id, desfecho, resposta_bruta, modelo, "
+                    "tokens_entrada, tokens_saida, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                    (pessoa.id, rodada_id, achada.trecho.evidencia_id, resposta.desfecho.value, resposta.corpo,
+                     getattr(cliente, "modelo", None), resposta.tokens_entrada, resposta.tokens_saida,
+                     agora_iso(ctx.relogio))).fetchone()[0])
             # Custo por rodada (decisão 25): os tokens que o provedor informou.
             for chave, valor in (("ia_tokens_entrada", resposta.tokens_entrada),
                                  ("ia_tokens_saida", resposta.tokens_saida)):
@@ -712,7 +710,7 @@ class Enriquecimento:
         return self._gravar(ctx, rodada_id, pessoa, a, campos, desfecho, c, m)
 
     @staticmethod
-    def _tem_chave(conn: sqlite3.Connection, pessoa_id: int) -> bool:
+    def _tem_chave(conn: Conexao, pessoa_id: int) -> bool:
         return conn.execute("SELECT 1 FROM identificadores WHERE pessoa_id = ? LIMIT 1", (pessoa_id,)).fetchone() is not None
 
     def _gravar(self, ctx: Contexto, rodada_id: int, pessoa: Pessoa, a: AvaliacaoPessoa,
@@ -721,83 +719,84 @@ class Enriquecimento:
         conn = ctx.conn
         agora = agora_iso(ctx.relogio)
         lista = str(ctx.parametros.get("lista", "direito_usp"))
-        conn.execute("BEGIN")
-        for achada in a.formacoes:
-            f = achada.formacao
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO formacoes (pessoa_id, evidencia_id, rodada_id, trecho, url, nivel, nivel_termo,
-                                                 unidade, ano, origem, qualifica, motivo, coletada_em)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (pessoa.id, achada.trecho.evidencia_id, rodada_id, f.clausula, achada.trecho.url, f.nivel.value,
-                 f.nivel_termo, f.unidade, f.ano, achada.origem, int(f.qualifica),
-                 None if f.qualifica else Motivo.SO_POS.value, agora))
-        for campo, valor in campos.items():
-            conn.execute(
-                """
-                INSERT INTO campos_enriquecimento (pessoa_id, campo, estado, valor, termo, origem, motivo, rodada_id,
-                                                   avaliado_em)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (pessoa_id, campo) DO UPDATE SET
-                    estado = excluded.estado, valor = excluded.valor, termo = excluded.termo,
-                    origem = excluded.origem, motivo = excluded.motivo, rodada_id = excluded.rodada_id,
-                    avaliado_em = excluded.avaliado_em
-                """,
-                (pessoa.id, campo, valor.estado, valor.valor, valor.termo, valor.origem, valor.motivo, rodada_id,
-                 agora))
-        anterior = conn.execute("SELECT tentativas FROM enriquecimentos WHERE pessoa_id = ?", (pessoa.id,)).fetchone()
-        tentativas = anterior[0] if anterior else 0
-        novo_status: str | None = None
-        motivo: Motivo | None = None
-        if desfecho == "em_analise":
-            novo_status = "em_analise"
-            c.alterados += 1
-        elif desfecho == "erro":
-            c.erros += 1
-        elif desfecho == DESFECHO_SO_POS:
-            novo_status, motivo = "descartado", MOTIVO_SO_POS
-            # A lápide primeiro, na mesma transação do descarte.
-            if self._tem_chave(conn, pessoa.id):
-                lapides = gravar_lapides_da_pessoa(conn, pessoa.id, MOTIVO_SO_POS.value, agora, ctx.segredo)
-                if lapides:
-                    m["lapides_so_pos"] += lapides
-            else:
-                m["so_pos_sem_chave_para_lapide"] += 1
-            c.descartar(MOTIVO_SO_POS)
-        else:
-            tentativas += 1
-            if tentativas >= TETO_TENTATIVAS_ENRIQUECIMENTO:
-                desfecho, novo_status, motivo = "teto_de_tentativas", "a_confirmar", MOTIVO_NO_TETO
+        with transacao(conn):
+            for achada in a.formacoes:
+                f = achada.formacao
+                conn.execute(
+                    """
+                    INSERT INTO formacoes (pessoa_id, evidencia_id, rodada_id, trecho, url, nivel, nivel_termo,
+                                           unidade, ano, origem, qualifica, motivo, coletada_em)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (pessoa_id, trecho, nivel) DO NOTHING
+                    """,
+                    (pessoa.id, achada.trecho.evidencia_id, rodada_id, f.clausula, achada.trecho.url, f.nivel.value,
+                     f.nivel_termo, f.unidade, f.ano, achada.origem, int(f.qualifica),
+                     None if f.qualifica else Motivo.SO_POS.value, agora))
+            for campo, valor in campos.items():
+                conn.execute(
+                    """
+                    INSERT INTO campos_enriquecimento (pessoa_id, campo, estado, valor, termo, origem, motivo,
+                                                       rodada_id, avaliado_em)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (pessoa_id, campo) DO UPDATE SET
+                        estado = excluded.estado, valor = excluded.valor, termo = excluded.termo,
+                        origem = excluded.origem, motivo = excluded.motivo, rodada_id = excluded.rodada_id,
+                        avaliado_em = excluded.avaliado_em
+                    """,
+                    (pessoa.id, campo, valor.estado, valor.valor, valor.termo, valor.origem, valor.motivo, rodada_id,
+                     agora))
+            anterior = conn.execute("SELECT tentativas FROM enriquecimentos WHERE pessoa_id = ?",
+                                    (pessoa.id,)).fetchone()
+            tentativas = anterior[0] if anterior else 0
+            novo_status: str | None = None
+            motivo: Motivo | None = None
+            if desfecho == "em_analise":
+                novo_status = "em_analise"
                 c.alterados += 1
+            elif desfecho == "erro":
+                c.erros += 1
+            elif desfecho == DESFECHO_SO_POS:
+                novo_status, motivo = "descartado", MOTIVO_SO_POS
+                # A lápide primeiro, na mesma transação do descarte.
+                if self._tem_chave(conn, pessoa.id):
+                    lapides = gravar_lapides_da_pessoa(conn, pessoa.id, MOTIVO_SO_POS.value, agora, ctx.segredo)
+                    if lapides:
+                        m["lapides_so_pos"] += lapides
+                else:
+                    m["so_pos_sem_chave_para_lapide"] += 1
+                c.descartar(MOTIVO_SO_POS)
             else:
-                desfecho = "abaixo_do_criterio"
-                c.duplicados += 1
-        conn.execute(
-            """
-            INSERT INTO enriquecimentos (pessoa_id, tentativas, desfecho, rodada_id, avaliado_em)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (pessoa_id) DO UPDATE SET tentativas = excluded.tentativas, desfecho = excluded.desfecho,
-                rodada_id = excluded.rodada_id, avaliado_em = excluded.avaliado_em
-            """, (pessoa.id, tentativas, desfecho, rodada_id, agora))
-        if novo_status is not None:
-            if motivo == MOTIVO_SO_POS:
-                motivo_valor = "só pós-graduação na USP provada no trecho, sem a graduação"
-            elif motivo is not None:
-                motivo_valor = f"{tentativas} tentativa(s) de enriquecimento sem a graduação provada"
-            else:
-                motivo_valor = None
-            valor_motivo = motivo.value if motivo is not None else None
-            conn.execute(
-                "UPDATE pessoas SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ? "
-                "WHERE id = ? AND status = 'candidato'",
-                (novo_status, valor_motivo, motivo_valor, agora, pessoa.id))
+                tentativas += 1
+                if tentativas >= TETO_TENTATIVAS_ENRIQUECIMENTO:
+                    desfecho, novo_status, motivo = "teto_de_tentativas", "a_confirmar", MOTIVO_NO_TETO
+                    c.alterados += 1
+                else:
+                    desfecho = "abaixo_do_criterio"
+                    c.duplicados += 1
             conn.execute(
                 """
-                UPDATE pessoa_lista SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ?
-                 WHERE pessoa_id = ? AND status = 'candidato'
-                   AND lista_id = (SELECT id FROM listas WHERE codigo = ?)
-                """, (novo_status, valor_motivo, motivo_valor, agora, pessoa.id, lista))
-        conn.execute("COMMIT")
+                INSERT INTO enriquecimentos (pessoa_id, tentativas, desfecho, rodada_id, avaliado_em)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (pessoa_id) DO UPDATE SET tentativas = excluded.tentativas, desfecho = excluded.desfecho,
+                    rodada_id = excluded.rodada_id, avaliado_em = excluded.avaliado_em
+                """, (pessoa.id, tentativas, desfecho, rodada_id, agora))
+            if novo_status is not None:
+                if motivo == MOTIVO_SO_POS:
+                    motivo_valor = "só pós-graduação na USP provada no trecho, sem a graduação"
+                elif motivo is not None:
+                    motivo_valor = f"{tentativas} tentativa(s) de enriquecimento sem a graduação provada"
+                else:
+                    motivo_valor = None
+                valor_motivo = motivo.value if motivo is not None else None
+                conn.execute(
+                    "UPDATE pessoas SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ? "
+                    "WHERE id = ? AND status = 'candidato'",
+                    (novo_status, valor_motivo, motivo_valor, agora, pessoa.id))
+                conn.execute(
+                    """
+                    UPDATE pessoa_lista SET status = ?, motivo = ?, motivo_valor = ?, atualizado_em = ?
+                     WHERE pessoa_id = ? AND status = 'candidato'
+                       AND lista_id = (SELECT id FROM listas WHERE codigo = ?)
+                    """, (novo_status, valor_motivo, motivo_valor, agora, pessoa.id, lista))
         assert desfecho is not None
         return desfecho

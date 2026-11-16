@@ -1,14 +1,14 @@
 """Teste negativo para cada CHECK do esquema.
 
 Cada caso parte de um banco válido (uma pessoa, uma consulta, uma rodada) e
-tenta gravar um valor proibido. Todos têm que falhar com IntegrityError.
+tenta gravar um valor proibido. Todos têm que falhar com ErroIntegridade.
 """
 
-import sqlite3
 
 import pytest
 
 from conftest import AGORA, inserir_consulta, inserir_pessoa
+from motim_crawler.banco import ErroIntegridade
 
 PESSOA = "INSERT INTO pessoas (nome, status, motivo, criado_em, atualizado_em) VALUES ('X', ?, ?, '{a}', '{a}')".format(a=AGORA)
 
@@ -218,7 +218,7 @@ def base(conn):
 @pytest.mark.parametrize("nome", sorted(CASOS))
 def test_check_recusa(base, nome):
     sql, parametros = CASOS[nome]
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(ErroIntegridade):
         base.execute(sql, parametros)
 
 

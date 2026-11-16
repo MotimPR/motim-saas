@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -21,6 +20,7 @@ from typing import Protocol
 
 from motim_crawler import VERSAO_REGRAS, __version__
 from motim_crawler.adaptadores import AdaptadorFonte
+from motim_crawler.banco import Conexao, desfazer_se_aberta
 from motim_crawler.motivos import Motivo
 from motim_crawler.relogio import Relogio, agora_iso
 
@@ -55,7 +55,7 @@ class Contadores:
 
 @dataclass
 class Contexto:
-    conn: sqlite3.Connection
+    conn: Conexao
     relogio: Relogio
     parametros: dict[str, object]
     adaptadores: Mapping[str, AdaptadorFonte] = field(default_factory=dict)
@@ -98,7 +98,7 @@ class ResultadoRodada:
     contadores: Contadores
 
 
-def reconciliar_orfas(conn: sqlite3.Connection, relogio: Relogio) -> list[int]:
+def reconciliar_orfas(conn: Conexao, relogio: Relogio) -> list[int]:
     """Fecha como ``interrompida`` toda rodada que ficou aberta. Chamar depois da trava."""
     agora = agora_iso(relogio)
     ids = [r[0] for r in conn.execute("SELECT id FROM rodadas WHERE status = 'em_andamento' ORDER BY id")]
@@ -107,11 +107,11 @@ def reconciliar_orfas(conn: sqlite3.Connection, relogio: Relogio) -> list[int]:
             """
             UPDATE rodadas
                SET status = 'interrompida',
-                   terminada_em = max(?, iniciada_em),
+                   terminada_em = CASE WHEN ? > iniciada_em THEN ? ELSE iniciada_em END,
                    erro = coalesce(erro, 'rodada órfã: o processo terminou sem fechar a linha; fechada na largada seguinte')
              WHERE status = 'em_andamento'
             """,
-            (agora,),
+            (agora, agora),
         )
     return ids
 
@@ -121,23 +121,27 @@ def _abrir_linha(ctx: Contexto, etapa: Etapa) -> int:
         """
         INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em)
         VALUES (?, 'em_andamento', ?, ?, ?, ?, ?)
+        RETURNING id
         """,
         (etapa.nome, etapa.escopo(ctx), json.dumps(ctx.parametros, sort_keys=True, default=str),
          __version__, VERSAO_REGRAS, agora_iso(ctx.relogio)),
     )
-    return int(cursor.lastrowid)
+    return int(cursor.fetchone()[0])
 
 
 def _fechar_linha(ctx: Contexto, rodada_id: int, status: StatusRodada, c: Contadores, erro: str | None) -> None:
+    # terminada_em é o maior entre o agora e o início: relógio que volta não grava fim antes do início.
+    agora = agora_iso(ctx.relogio)
     ctx.conn.execute(
         """
         UPDATE rodadas
-           SET status = ?, terminada_em = max(?, iniciada_em), chamadas = ?, buscados = ?, novos = ?,
+           SET status = ?, terminada_em = CASE WHEN ? > iniciada_em THEN ? ELSE iniciada_em END,
+               chamadas = ?, buscados = ?, novos = ?,
                duplicados = ?, descartados = ?, alterados = ?, erros = ?, pendentes = ?,
                descartes_por_motivo = ?, erro = ?
          WHERE id = ?
         """,
-        (status.value, agora_iso(ctx.relogio), c.chamadas, c.buscados, c.novos, c.duplicados,
+        (status.value, agora, agora, c.chamadas, c.buscados, c.novos, c.duplicados,
          c.descartados, c.alterados, c.erros, c.pendentes,
          json.dumps({m.value: n for m, n in sorted(c.descartes_por_motivo.items())}),
          erro, rodada_id),
@@ -165,13 +169,12 @@ def executar(ctx: Contexto, etapa: Etapa) -> ResultadoRodada:
         raise RodadaAbortada(rodada_id, erro) from exc
     finally:
         # O que estava no meio de uma pessoa volta; o que já foi gravado fica.
-        if ctx.conn.in_transaction:
-            ctx.conn.execute("ROLLBACK")
+        desfazer_se_aberta(ctx.conn)
         _fechar_linha(ctx, rodada_id, status, contadores, erro)
     return ResultadoRodada(rodada_id, status, contadores)
 
 
-def resumo_markdown(conn: sqlite3.Connection, rodada_id: int) -> str:
+def resumo_markdown(conn: Conexao, rodada_id: int) -> str:
     """Resumo da rodada, lido só da tabela de rodadas. Números agregados, sem nomes."""
     r = conn.execute("SELECT * FROM rodadas WHERE id = ?", (rodada_id,)).fetchone()
     motivos = json.loads(r["descartes_por_motivo"])

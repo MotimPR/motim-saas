@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from conftest import AGORA, SEGREDO_TESTE, inserir_pessoa
+from conftest import AGORA, SEGREDO_TESTE, despejar, inserir_pessoa
 from dados_importadores import (
     CABECALHO_CONNECTIONS,
     config_teste,
@@ -309,7 +309,7 @@ def test_email_nunca_chega_ao_banco(caminho_banco, conn, relogio, saida, tmp_pat
     linhas = [linha_conexao("Fulana", "Exemplo", "fulana-exemplo", email="fulana.secreta@exemplo.invalid"),
               *conexoes_sinteticas(3)]
     assert _importar(caminho_banco, relogio, saida, tmp_path, csv_connections(linhas)) == 0
-    despejo = "\n".join(conn.iterdump())
+    despejo = despejar(conn)
     assert "fulana-exemplo" in despejo
     assert "@exemplo.invalid" not in despejo and "secreta" not in despejo
 

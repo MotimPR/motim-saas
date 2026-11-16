@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import sqlite3
 import sys
 import time
 from collections.abc import Callable, Mapping
@@ -47,13 +46,17 @@ from motim_crawler.brave.config import carregar_config as carregar_config_brave
 from motim_crawler.brave.cota import ControleCota
 from motim_crawler.brave.sondagem import ErroSelecao, Sondagem, relatorio_markdown, selecionar
 from motim_crawler.banco import (
+    Conexao,
     ErroBanco,
+    ErroDados,
     abrir,
+    abrir_sem_conferir,
     contar_por_status,
-    copiar_para_memoria,
     criar_ou_migrar,
     listar_migracoes,
     pendentes,
+    simulacao,
+    transacao,
 )
 from motim_crawler.ciclo import (
     CHAVE_CICLO,
@@ -421,7 +424,7 @@ def _fonte(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) -> in
         dizer("RECUSADO: --motivo não pode ficar vazio")
         return SAIDA_ARGUMENTO
 
-    def ler(conn: sqlite3.Connection):
+    def ler(conn: Conexao):
         return conn.execute("SELECT enabled, motivo_desligada FROM fontes WHERE codigo = ?", (args.codigo,)).fetchone()
 
     if not args.apply:
@@ -450,10 +453,9 @@ def _fonte(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) -> in
             if das_consultas:
                 # Antes de ligar: se o registro não sincroniza, a fonte fica como estava.
                 sincronizar_registro(conn, registro, agora_iso(relogio))  # type: ignore[arg-type]
-            conn.execute("BEGIN")
-            conn.execute("UPDATE fontes SET enabled = ?, motivo_desligada = ? WHERE codigo = ?",
-                         (int(ligar), motivo, args.codigo))
-            conn.execute("COMMIT")
+            with transacao(conn):
+                conn.execute("UPDATE fontes SET enabled = ?, motivo_desligada = ? WHERE codigo = ?",
+                             (int(ligar), motivo, args.codigo))
         finally:
             conn.close()
     if das_consultas:
@@ -508,11 +510,6 @@ def _init(banco: Path, aplicar: bool, relogio: Relogio, dizer) -> int:
     if orfas:
         dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
     return SAIDA_OK
-
-
-def abrir_sem_conferir(banco: Path) -> sqlite3.Connection:
-    """Leitura da versão para o init em simulação, sem exigir esquema atual."""
-    return sqlite3.connect(f"{banco.resolve().as_uri()}?mode=ro", uri=True)
 
 
 def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
@@ -712,20 +709,13 @@ def _importar(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) ->
         # Simulação: o banco abre só para leitura e a carga roda inteira numa
         # cópia em memória, pelo mesmo caminho do --apply. O arquivo da fonte é
         # lido (é local, sem rede); o banco não é tocado.
-        conn = abrir(banco, somente_leitura=True, segredo=segredo)
-        try:
-            memoria = copiar_para_memoria(conn, segredo=segredo)
-        finally:
-            conn.close()
-        try:
+        with simulacao(banco, segredo=segredo) as memoria:
             ctx = motor.Contexto(memoria, relogio, parametros, {}, segredo)
             try:
                 resultado = motor.executar(ctx, etapa)
             except motor.RodadaAbortada as exc:
                 dizer(f"[simulação] {rotulo}: ERRO, a carga seria recusada inteira: {exc.erro}")
                 return SAIDA_FALHA
-        finally:
-            memoria.close()
         for linha in _linhas_importacao(rotulo, resultado.contadores, etapa.resultado):
             dizer(f"[simulação] {linha}")
         dizer("[simulação] nada gravado. Use --apply para gravar.")
@@ -817,18 +807,11 @@ def _cowork_importar(banco: Path, arquivo: Path, aplicar: bool, relogio: Relogio
 
     segredo = segredo_do_ambiente()
     if not aplicar:
-        conn = abrir(banco, somente_leitura=True, segredo=segredo)
-        try:
-            memoria = copiar_para_memoria(conn, segredo=segredo)
-        finally:
-            conn.close()
-        try:
+        with simulacao(banco, segredo=segredo) as memoria:
             try:
                 resultado = motor.executar(motor.Contexto(memoria, relogio, parametros, {}, segredo), etapa)
             except motor.RodadaAbortada as exc:
                 return recusado("[simulação] ", exc.erro)
-        finally:
-            memoria.close()
         dizer(f"[simulação] {_linha_cowork(etapa, resultado.contadores)}")
         dizer("[simulação] nada gravado. Use --apply para gravar.")
         return SAIDA_OK
@@ -885,7 +868,7 @@ def _sondar(banco: Path, args, relogio: Relogio, dizer, transporte: Transporte,
         raise ErroSelecao("o teto de chamadas precisa ser de pelo menos 1")
     segredo = segredo_do_ambiente()
 
-    def montar(conn: sqlite3.Connection, fabrica=None) -> tuple[Sondagem, dict]:
+    def montar(conn: Conexao, fabrica=None) -> tuple[Sondagem, dict]:
         selecao = selecionar(registro, lista=args.lista, nomeadas=args.consulta, amostra=amostra,
                              forcar=args.forcar, pendentes=pendentes_no_banco(conn))
         etapa = Sondagem(registro, selecao, config, teto, fabrica)
@@ -1076,9 +1059,11 @@ def _saude(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer, *, am
             diagnostico = diagnosticar(conn, relogio, config_saude)
         finally:
             conn.close()
-    except (ErroBanco, sqlite3.Error) as exc:
+    except (ErroBanco, ErroDados) as exc:
         dizer(f"ERRO de banco: {exc}")
-        diagnostico = diagnostico_sem_banco(relogio, type(exc).__name__)
+        # O nome do erro no alerta é o do driver (o ErroDados embrulha o original).
+        original = exc.__cause__ if isinstance(exc, ErroDados) and exc.__cause__ is not None else exc
+        diagnostico = diagnostico_sem_banco(relogio, type(original).__name__)
     if erro_config:
         diagnostico = com_aviso_de_config(diagnostico, erro_config)
     for linha in diagnostico.linhas:

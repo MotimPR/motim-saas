@@ -369,7 +369,6 @@ def test_sondagem_fica_fora_do_ciclo_e_nao_muda_a_decisao_dele(caminho_banco, co
             "INSERT INTO rodadas (etapa, status, escopo, parametros, versao, versao_regras, iniciada_em, terminada_em)"
             " VALUES ('sondagem', ?, 'f0', '{}', 'teste', 1, '2026-11-14T10:00:00Z', '2026-11-14T10:05:00Z')",
             (status,))
-    conn.commit()
     resultado = novo_ciclo(caminho_banco, relogio, saida).executar()
     assert situacoes(resultado) == [
         ("descoberta", Situacao.PULADA_GUARDA),

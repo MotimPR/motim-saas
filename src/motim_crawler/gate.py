@@ -30,10 +30,10 @@ erro sem parar o laço.
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import Counter
 from dataclasses import dataclass, replace
 
+from motim_crawler.banco import Conexao, mesclar_na_rodada, transacao
 from motim_crawler.fila import (
     HORAS_VALIDADE_EXCLUSOES,
     MOTIVO_VALOR_GATE,
@@ -87,7 +87,7 @@ def _espera_evidencia_nova(status: Status, motivo: Motivo | None) -> bool:
         and CATEGORIA[motivo] == Categoria.INCONCLUSIVO
 
 
-def decidir(conn: sqlite3.Connection, pessoa_id: int, lista: Lista, *, relogio: Relogio,
+def decidir(conn: Conexao, pessoa_id: int, lista: Lista, *, relogio: Relogio,
             horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> DecisaoGate:
     """O que o gate gravaria para uma pessoa numa lista, sem gravar nada."""
     linha = conn.execute(
@@ -112,7 +112,7 @@ def decidir(conn: sqlite3.Connection, pessoa_id: int, lista: Lista, *, relogio: 
     return DecisaoGate(pessoa_id, status, motivo, novo, situacao, motivo_situacao, disparados)
 
 
-def _pessoas_da_lista(conn: sqlite3.Connection, lista: Lista) -> list[int]:
+def _pessoas_da_lista(conn: Conexao, lista: Lista) -> list[int]:
     return [r[0] for r in conn.execute(
         "SELECT pl.pessoa_id FROM pessoa_lista pl JOIN listas l ON l.id = pl.lista_id "
         "JOIN pessoas p ON p.id = pl.pessoa_id "
@@ -120,14 +120,14 @@ def _pessoas_da_lista(conn: sqlite3.Connection, lista: Lista) -> list[int]:
         (lista.codigo, Status.CANDIDATO.value))]
 
 
-def _id_lista(conn: sqlite3.Connection, lista: Lista) -> int:
+def _id_lista(conn: Conexao, lista: Lista) -> int:
     linha = conn.execute("SELECT id FROM listas WHERE codigo = ?", (lista.codigo,)).fetchone()
     if linha is None:
         raise ValueError(f"lista desconhecida: {lista.codigo}")
     return int(linha[0])
 
 
-def _gravar_situacao(conn: sqlite3.Connection, decisao: DecisaoGate, lista_id: int, rodada_id: int,
+def _gravar_situacao(conn: Conexao, decisao: DecisaoGate, lista_id: int, rodada_id: int,
                      agora: str) -> bool:
     """Grava a terceira camada. Devolve True se a situação ou o motivo mudaram."""
     antes = conn.execute("SELECT situacao, motivo FROM elegibilidade_lista WHERE pessoa_id = ? AND lista_id = ?",
@@ -200,20 +200,17 @@ class Gate:
         for pessoa_id in _pessoas_da_lista(conn, lista):
             c.buscados += 1
             try:
-                conn.execute("BEGIN")
-                d = decidir(conn, pessoa_id, lista, relogio=ctx.relogio, horas_validade_exclusoes=horas)
-                if d.novo is not None:
-                    novo, motivo = d.novo
-                    mudar_status_na_lista(conn, pessoa_id, lista_id, novo, motivo,
-                                          MOTIVO_VALOR_GATE if motivo else None, agora)
-                    resultado[f"status_{d.status.value}_para_{novo.value}"] += 1
-                if _gravar_situacao(conn, d, lista_id, rodada_id, agora):
-                    resultado["situacoes_mudadas"] += 1
-                conn.execute("COMMIT")
+                with transacao(conn):
+                    d = decidir(conn, pessoa_id, lista, relogio=ctx.relogio, horas_validade_exclusoes=horas)
+                    if d.novo is not None:
+                        novo, motivo = d.novo
+                        mudar_status_na_lista(conn, pessoa_id, lista_id, novo, motivo,
+                                              MOTIVO_VALOR_GATE if motivo else None, agora)
+                        resultado[f"status_{d.status.value}_para_{novo.value}"] += 1
+                    if _gravar_situacao(conn, d, lista_id, rodada_id, agora):
+                        resultado["situacoes_mudadas"] += 1
             except Exception:
                 # Falha numa pessoa é erro da rodada, nunca veto: o laço segue.
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
                 c.erros += 1
                 continue
             resultado[f"situacao_{d.situacao.value}"] += 1
@@ -228,6 +225,5 @@ class Gate:
         resultado["fila"] = len(fila_de_abordagem(conn, lista, relogio=ctx.relogio, horas_validade_exclusoes=horas))
         resultado["leva"] = len(montar_leva_do_banco(conn, lista, relogio=ctx.relogio,
                                                      horas_validade_exclusoes=horas).entram)
-        conn.execute("UPDATE rodadas SET parametros = json_set(parametros, '$.resultado', json(?)) WHERE id = ?",
-                     (json.dumps(dict(sorted(resultado.items()))), rodada_id))
+        mesclar_na_rodada(conn, rodada_id, {"resultado": json.dumps(dict(sorted(resultado.items())))})
         return StatusRodada.PARCIAL if c.erros else StatusRodada.OK
