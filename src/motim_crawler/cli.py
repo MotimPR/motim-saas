@@ -27,7 +27,7 @@ from typing import TextIO
 
 from motim_crawler import __version__
 from motim_crawler.abordagem import AbordagemRecusada, gravar_abordagem, marcar_abordado
-from motim_crawler.adaptadores import AdaptadorFonte
+from motim_crawler.adaptadores import AdaptadorFonte, CargaEncoding, CargaIndisponivel, CargaLayout, CargaTruncada
 from motim_crawler.agenda import ErroAgenda, Instalacao, comandos_de_registro, gerar as gerar_agenda
 from motim_crawler.agenda_config import (
     ALERTA_RESERVA,
@@ -67,7 +67,9 @@ from motim_crawler.ciclo import (
     caminho_trava_ciclo,
     lancar_sem_janela,
 )
+from motim_crawler.chave import chave_forte
 from motim_crawler.config import RAIZ_REPOSITORIO, caminho_banco
+from motim_crawler import contatos
 from motim_crawler import cowork
 from motim_crawler.enriquecimento import IA_SEM_CHAVE, PAGINAS_DESLIGADAS
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO, fonte_ativa
@@ -81,6 +83,7 @@ from motim_crawler.fila import (
     montar_leva_do_banco,
     ultima_sincronizacao_exclusoes,
 )
+from motim_crawler.higiene import higienizar
 from motim_crawler.hubspot.abordagem import abordar_no_hubspot, planejar_abordagem
 from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroHubSpot
 from motim_crawler.http import Transporte, chave_bem_formada, transporte_urllib
@@ -92,6 +95,7 @@ from motim_crawler.ia_config import carregar_config as carregar_config_ia
 from motim_crawler.importadores.config import ErroConfigImportadores, carregar_config as carregar_config_importadores
 from motim_crawler.importadores.connections import AdaptadorConnections, ImportarConnections
 from motim_crawler.importadores.cvm import AdaptadorCvm, ImportarCvm
+from motim_crawler.importadores.mensagens import AdaptadorMensagens, dono_do_perfil
 from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
 from motim_crawler import relacoes
 from motim_crawler.motivos import Status
@@ -192,6 +196,12 @@ def _parser() -> argparse.ArgumentParser:
     con = imp_sub.add_parser("connections", help="Connections.csv do export do LinkedIn do Gaba")
     con.add_argument("--arquivo", required=True, help="caminho do Connections.csv (guarde em data/, fora do git)")
     con.add_argument("--data-export", required=True, type=_data_iso, help="data do export, AAAA-MM-DD")
+    con.add_argument("--mensagens", help="messages.csv do arquivo completo (opcional): só o telefone que a conexão "
+                                         "mandou ao Gaba é guardado, nunca o texto (decisão 34)")
+    dono = con.add_mutually_exclusive_group()
+    dono.add_argument("--dono-url", help="URL do perfil do LinkedIn do dono do export (o Gaba), para ignorar as "
+                                         "mensagens dele")
+    dono.add_argument("--perfil", help="Profile.csv do mesmo arquivo, de onde sai a URL do dono (só a URL é lida)")
     con.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
     cvm = imp_sub.add_parser("cvm", help="administradores e conselheiros do formulário de referência da CVM")
     cvm.add_argument("--pasta", required=True, help="pasta com o CSV extraído do zip da CVM (em data/)")
@@ -261,7 +271,9 @@ def main(
     banco = caminho_banco(args.db)
 
     def dizer(texto: str) -> None:
-        print(texto, file=saida)
+        # Toda saída da CLI passa pelo higienizador: e-mail e telefone nunca
+        # saem por aqui (decisão 34).
+        print(higienizar(texto), file=saida)
 
     def config() -> ConfigHubSpot:
         return carregar_config(args.config_hubspot)
@@ -542,6 +554,9 @@ def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
               f"por empresa, {fora[ForaDaLeva.SEM_EMPRESA]} sem empresa)")
         presentes, encerradas = relacoes.contar(conn)
         dizer(f"relações conhecidas (1º grau do Gaba, pelo export): {presentes} valendo, {encerradas} encerradas")
+        guardados = contatos.contar(conn)
+        dizer(f"contatos guardados (decisão 34, só contagem): {guardados[contatos.TIPO_EMAIL]} e-mail(s), "
+              f"{guardados[contatos.TIPO_TELEFONE]} telefone(s)")
         abertas = conn.execute("SELECT count(*) FROM rodadas WHERE status = 'em_andamento'").fetchone()[0]
         dizer(f"rodadas em andamento: {abertas}")
         ultima_ok = conn.execute(
@@ -642,6 +657,8 @@ def _abordado_no_hubspot(banco: Path, pessoa_id: int, codigo_lista: str, aplicar
           f"({'criado' if resultado.contato_criado else 'reaproveitado'}), negócio {resultado.negocio_id} "
           f"({'criado' if resultado.negocio_criado else 'reaproveitado'}), em {resultado.abordado_em}"
           + (" (retomada)." if resultado.retomada else "."))
+    if resultado.email_divergente:
+        dizer("o contato já existia no HubSpot com outro e-mail: o e-mail guardado não foi gravado (decisão 34).")
     dizer(f"chamadas ao HubSpot: {cliente.chamadas}")
     return SAIDA_OK
 
@@ -684,6 +701,23 @@ def _sincronizar_exclusoes(banco: Path, aplicar: bool, relogio: Relogio, dizer, 
     return SAIDA_OK
 
 
+def _dono_do_export(args: argparse.Namespace, dizer) -> str | None:
+    """A chave forte do dono do export, pela URL passada ou pelo Profile.csv. None se não deu."""
+    if args.dono_url:
+        dono = chave_forte(args.dono_url)
+        if dono is None:
+            dizer("ERRO: --dono-url precisa ser a URL de um perfil do LinkedIn (linkedin.com/in/...).")
+        return dono
+    if args.perfil:
+        try:
+            return dono_do_perfil(Path(args.perfil))
+        except (CargaLayout, CargaIndisponivel, CargaEncoding, CargaTruncada) as exc:
+            dizer(f"ERRO: {exc}")
+            return None
+    dizer("ERRO: com --mensagens, diga quem é o dono do export: --dono-url ou --perfil (Profile.csv).")
+    return None
+
+
 def _importar(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) -> int:
     """Importação de conjunto inteiro. Simula numa cópia em memória; grava só com --apply, tudo ou nada."""
     config = carregar_config_importadores(args.config_importadores)
@@ -692,9 +726,21 @@ def _importar(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) ->
         if args.data_export > hoje:
             dizer(f"ERRO: a data do export ({args.data_export.isoformat()}) está no futuro.")
             return SAIDA_ARGUMENTO
-        etapa = ImportarConnections(AdaptadorConnections(Path(args.arquivo), config.connections), args.data_export)
+        mensagens = None
+        if args.mensagens:
+            dono = _dono_do_export(args, dizer)
+            if dono is None:
+                return SAIDA_ARGUMENTO
+            mensagens = AdaptadorMensagens(Path(args.mensagens), dono)
+        elif args.dono_url or args.perfil:
+            dizer("ERRO: --dono-url e --perfil só valem com --mensagens.")
+            return SAIDA_ARGUMENTO
+        etapa = ImportarConnections(AdaptadorConnections(Path(args.arquivo), config.connections), args.data_export,
+                                    mensagens)
         parametros = {"fonte": "linkedin_export", "arquivo": Path(args.arquivo).name,
                       "data_referencia": args.data_export.isoformat()}
+        if mensagens is not None:
+            parametros["mensagens"] = mensagens.caminho.name
     else:
         if not 2000 <= args.ano <= hoje.year:
             dizer(f"ERRO: ano fora do intervalo aceito (2000 a {hoje.year}): {args.ano}.")
@@ -931,7 +977,7 @@ def _relatorio_sondagem(conn, banco: Path, rodada_id: int, config: ConfigBrave, 
     destino = banco.resolve().parent / "sondagens" / f"sondagem-{rodada_id:05d}.md"
     texto = relatorio_markdown(conn, rodada_id, motor.resumo_markdown(conn, rodada_id),
                                cota_mensal=config.cota_mensal, limite_restante=etapa.limite_restante)
-    escrever_atomico(destino, texto)
+    escrever_atomico(destino, higienizar(texto))
     dizer(f"relatório da sondagem em {destino}")
 
 
@@ -998,7 +1044,7 @@ def _rodada(banco: Path, nome_etapa: str, aplicar: bool, parametros: dict, relog
 
 def _relatorio(conn, banco: Path, rodada_id: int, etapa: str, dizer) -> None:
     destino = _caminho_relatorio(banco, rodada_id, etapa)
-    escrever_atomico(destino, motor.resumo_markdown(conn, rodada_id))
+    escrever_atomico(destino, higienizar(motor.resumo_markdown(conn, rodada_id)))
     dizer(f"resumo em {destino}")
 
 

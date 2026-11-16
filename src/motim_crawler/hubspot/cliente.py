@@ -31,7 +31,6 @@ Regras deste cliente:
 from __future__ import annotations
 
 import json
-import logging
 import os
 import time
 import urllib.parse
@@ -39,6 +38,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from motim_crawler.higiene import registrador
 from motim_crawler.http import (  # noqa: F401 (reexportados)
     FalhaRede,
     Requisicao,
@@ -71,7 +71,7 @@ TETO_CHAMADAS_POR_RODADA = 300
 # Itens por página na listagem (máximo da API de CRM v3).
 ITENS_POR_PAGINA = 100
 
-log = logging.getLogger("motim_crawler.hubspot")
+log = registrador("motim_crawler.hubspot")
 
 
 # Transporte: o comum a todo cliente mora em motim_crawler/http.py e é

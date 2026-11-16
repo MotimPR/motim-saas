@@ -82,6 +82,7 @@ from motim_crawler.fila import (
     pausado_volta_a_reconfirmar,
     status_a_gravar,
 )
+from motim_crawler.higiene import higienizar
 from motim_crawler.motivos import CATEGORIA, Categoria, Motivo, Status
 from motim_crawler.normalizacao import normalizar_chave, normalizar_empresa, normalizar_regra
 from motim_crawler.papel import classificar_papel
@@ -203,8 +204,10 @@ class LinhaDoDia:
             "tipo": self.tipo.value,
             "url_perfil": self.url_perfil,
             "conferir": CONFERIR[self.tipo],
-            "cargo_declarado": self.cargo_declarado,
-            "empresa_declarada": self.empresa_declarada,
+            # Texto livre da fonte passa pelo higienizador: e-mail ou telefone
+            # que alguém pôs no cargo não vai à planilha (decisão 34).
+            "cargo_declarado": higienizar(self.cargo_declarado),
+            "empresa_declarada": higienizar(self.empresa_declarada),
             "declarado_em": self.declarado_em,
         }
         base.update({coluna: "" for coluna in COLUNAS_RESULTADO})

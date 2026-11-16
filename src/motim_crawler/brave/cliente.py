@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import html
 import json
-import logging
 import os
 import re
 import time
@@ -57,6 +56,7 @@ from motim_crawler.adaptadores import (
 )
 from motim_crawler.brave.config import ConfigApi
 from motim_crawler.chave import chave_forte
+from motim_crawler.higiene import registrador
 from motim_crawler.http import (
     FalhaRede,
     Requisicao,
@@ -84,7 +84,7 @@ DESCARTE_HOST = "host_fora_do_linkedin"
 DESCARTE_URL_INVALIDA = "url_invalida"
 DESCARTE_NAO_PERFIL = Motivo.URL_NAO_PERFIL.value
 
-log = logging.getLogger("motim_crawler.brave")
+log = registrador("motim_crawler.brave")
 
 
 # Erros próprios (os demais vêm do protocolo de adaptador)

@@ -83,3 +83,46 @@ def config_teste(destino: Path, *, piso: int = 3, limite_sujas: float | None = N
         texto = texto.replace("limite_linhas_sujas = 0.005", f"limite_linhas_sujas = {limite_sujas}")
     destino.write_text(texto, encoding="utf-8")
     return destino
+
+
+# messages.csv do arquivo completo do LinkedIn (decisão 34). Conversas, nomes,
+# URLs e números fictícios; o dono do export é "dono-sintetico".
+COLUNAS_MENSAGENS = ["CONVERSATION ID", "CONVERSATION TITLE", "FROM", "SENDER PROFILE URL", "TO",
+                     "RECIPIENT PROFILE URLS", "DATE", "SUBJECT", "CONTENT", "FOLDER"]
+DONO = "dono-sintetico"
+
+
+def url_perfil(slug: str) -> str:
+    return f"https://www.linkedin.com/in/{slug}"
+
+
+def mensagem(conversa: str, de: str, para: list[str] | str, conteudo: str, *, data: str = "2026-11-09 14:32:11 UTC",
+             titulo: str = "", assunto: str = "", pasta: str = "INBOX") -> dict[str, str]:
+    """Uma linha do messages.csv: ``de`` e ``para`` são slugs (``""`` = sem URL)."""
+    destinos = [para] if isinstance(para, str) else para
+    return {
+        "CONVERSATION ID": conversa,
+        "CONVERSATION TITLE": titulo,
+        "FROM": f"Nome de {de}" if de else "Membro do LinkedIn",
+        "SENDER PROFILE URL": url_perfil(de) if de else "",
+        "TO": ", ".join(f"Nome de {d}" for d in destinos),
+        "RECIPIENT PROFILE URLS": ",".join(url_perfil(d) for d in destinos if d),
+        "DATE": data,
+        "SUBJECT": assunto,
+        "CONTENT": conteudo,
+        "FOLDER": pasta,
+    }
+
+
+def csv_mensagens(linhas: list[dict[str, str]], *, colunas: list[str] | None = None, bom: bool = False) -> bytes:
+    import csv
+    import io
+
+    colunas = colunas or COLUNAS_MENSAGENS
+    buffer = io.StringIO()
+    escritor = csv.DictWriter(buffer, fieldnames=colunas, extrasaction="ignore", lineterminator="\n")
+    escritor.writeheader()
+    for linha in linhas:
+        escritor.writerow(linha)
+    dados = buffer.getvalue().encode("utf-8")
+    return (b"\xef\xbb\xbf" + dados) if bom else dados

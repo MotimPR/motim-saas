@@ -78,14 +78,15 @@ def test_cria_contato_e_negocio_e_grava_o_id(conn, relogio):
                         (CONTATOS, NEGOCIOS, CONTATOS + "/search")}
 
 
-def test_minimizacao_sem_email_nem_telefone_e_sem_campo_vazio(conn, relogio):
+def test_minimizacao_sem_contato_guardado_nao_manda_email_nem_telefone(conn, relogio):
     pid = _pessoa(conn, slug=None, cargo=None)
     hs = HubSpotFalso()
     _abordar(conn, hs, pid, relogio)
     propriedades = _corpo(hs.chamadas("POST", CONTATOS)[0])["properties"]
     assert set(propriedades) == {"firstname", "lastname", "company"}
+    # Sem contato guardado, nada de e-mail: nem na criação, nem como filtro de busca (só se lê a propriedade).
     texto = json.dumps([_corpo(q) for q in hs.requisicoes if q.corpo])
-    assert "email" not in texto and "phone" not in texto
+    assert "@" not in texto and "phone" not in texto and '"propertyName": "email"' not in texto
 
 
 def test_origem_vai_no_contato_quando_configurada(conn, relogio):
@@ -301,3 +302,106 @@ def test_planejar_nao_chama_nada_e_so_mostra_nomes(conn, relogio):
     assert plano.busca_linkedin == CONFIG.abordagem.propriedades_linkedin
     assert (plano.pipeline, plano.estagio, plano.nome_negocio) == ("930425192", "1427905126",
                                                                     "Direito USP - Empresa Zeta")
+
+
+# Decisão 34: e-mail e telefone guardados vão ao HubSpot na abordagem
+
+EMAIL = "fulana.sintetica@exemplo.invalid"
+TELEFONE = "+5511987654321"
+
+
+def _com_contato(conn, slug="fulana-sintetica", email=EMAIL, telefone=TELEFONE):
+    from motim_crawler import contatos
+    if email:
+        contatos.gravar(conn, slug, "email", email, "export_gaba_conexoes", "2026-11-10", None)
+    if telefone:
+        contatos.gravar(conn, slug, "telefone", telefone, "export_gaba_mensagens", "2026-11-11", None)
+
+
+def test_email_e_telefone_guardados_vao_nas_propriedades_padrao(conn, relogio, caplog):
+    pid = _pessoa(conn)
+    _com_contato(conn)
+    hs = HubSpotFalso()
+    with caplog.at_level("INFO", logger="motim_crawler.hubspot"):
+        r = _abordar(conn, hs, pid, relogio)
+    assert r.contato_criado and not r.email_divergente
+    propriedades = _corpo(hs.chamadas("POST", CONTATOS)[0])["properties"]
+    assert propriedades["email"] == EMAIL and propriedades["phone"] == TELEFONE
+    # O e-mail e o telefone vão só no corpo da criação, nunca ao log.
+    assert EMAIL not in caplog.text and TELEFONE not in caplog.text and "98765" not in caplog.text
+
+
+def test_so_o_que_existe_vai(conn, relogio):
+    pid = _pessoa(conn)
+    _com_contato(conn, email=None)
+    hs = HubSpotFalso()
+    _abordar(conn, hs, pid, relogio)
+    propriedades = _corpo(hs.chamadas("POST", CONTATOS)[0])["properties"]
+    assert "email" not in propriedades and propriedades["phone"] == TELEFONE
+
+
+def test_contato_pela_chave_antiga_da_pessoa_e_o_mais_recente(conn, relogio):
+    from motim_crawler import contatos
+    pid = _pessoa(conn)
+    conn.execute("INSERT INTO identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde, ate) "
+                 "VALUES (?, 'linkedin_slug', 'fulana-antiga', 1, 'manual', ?, ?)", (pid, AGORA, AGORA))
+    contatos.gravar(conn, "fulana-antiga", "telefone", "+5521987654321", "export_gaba_mensagens", "2026-01-01", None)
+    contatos.gravar(conn, "fulana-sintetica", "telefone", TELEFONE, "export_gaba_mensagens", "2026-11-01", None)
+    assert contatos.da_pessoa(conn, pid).telefone == TELEFONE
+    assert "98765" not in repr(contatos.da_pessoa(conn, pid))
+
+
+def test_contato_existente_com_outro_email_nao_e_sobrescrito(conn, relogio, caplog, saida):
+    pid = _pessoa(conn)
+    _com_contato(conn)
+    hs = HubSpotFalso(contatos=[
+        {"id": "601", "properties": {"hs_linkedin_url": "https://www.linkedin.com/in/fulana-sintetica",
+                                     "email": "outro.endereco@exemplo.invalid"}}])
+    with caplog.at_level("INFO", logger="motim_crawler.hubspot"):
+        r = _abordar(conn, hs, pid, relogio)
+    assert (r.contato_id, r.contato_criado, r.email_divergente) == ("601", False, True)
+    # Nenhuma escrita no contato existente: só a busca e o negócio.
+    escritas = {(q.metodo, q.url.split("?")[0]) for q in hs.requisicoes if q.metodo != "GET"}
+    assert escritas == {("POST", "https://api.hubapi.com" + p) for p in (NEGOCIOS, CONTATOS + "/search")}
+    assert hs.contatos[0]["properties"]["email"] == "outro.endereco@exemplo.invalid"
+    assert "já tem outro e-mail" in caplog.text
+    assert EMAIL not in caplog.text and "outro.endereco" not in caplog.text
+
+
+def test_mesmo_email_no_contato_existente_nao_diverge(conn, relogio):
+    pid = _pessoa(conn)
+    _com_contato(conn)
+    hs = HubSpotFalso(contatos=[
+        {"id": "602", "properties": {"firstname": "Fulana", "lastname": "Sintética Exemplo", "company": "Empresa Zeta",
+                                     "email": EMAIL.upper()}}])
+    r = _abordar(conn, hs, pid, relogio)
+    assert (r.contato_id, r.contato_criado, r.email_divergente) == ("602", False, False)
+
+
+def test_reaproveita_contato_pelo_email_em_vez_de_tomar_409(conn, relogio):
+    pid = _pessoa(conn)
+    _com_contato(conn)
+    hs = HubSpotFalso(contatos=[{"id": "603", "properties": {"firstname": "Outro", "company": "Outra",
+                                                             "email": EMAIL}}])
+    r = _abordar(conn, hs, pid, relogio)
+    assert (r.contato_id, r.contato_criado) == ("603", False)
+    assert hs.chamadas("POST", CONTATOS) == []
+
+
+def test_email_em_contato_de_outro_perfil_recusa_sem_criar(conn, relogio):
+    pid = _pessoa(conn)
+    _com_contato(conn)
+    hs = HubSpotFalso(contatos=[{"id": "604", "properties": {
+        "email": EMAIL, "hs_linkedin_url": "https://www.linkedin.com/in/outra-pessoa"}}])
+    with pytest.raises(AbordagemRecusada, match="outro perfil"):
+        _abordar(conn, hs, pid, relogio)
+    assert hs.chamadas("POST", CONTATOS) == []
+    assert _intencoes(conn) == [("cancelada", None, None, None, None)]
+
+
+def test_planejar_mostra_so_os_nomes_de_email_e_phone(conn, relogio):
+    pid = _pessoa(conn)
+    _com_contato(conn)
+    plano = planejar_abordagem(conn, pid, LISTA_DIREITO_USP, CONFIG, relogio=relogio)
+    assert plano.propriedades_contato[-2:] == ("email", "phone")
+    assert EMAIL not in repr(plano) and TELEFONE not in repr(plano)
