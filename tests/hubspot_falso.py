@@ -147,6 +147,11 @@ class HubSpotFalso:
         return resposta(200, {"total": len(achados), "results": resultados})
 
     def _criar(self, objetos: list[dict], corpo: dict) -> RespostaHttp:
+        # Como o HubSpot: o e-mail do contato é único na conta.
+        email = (corpo["properties"].get("email") or "").lower()
+        if email and objetos is self.contatos and any(
+                (c["properties"].get("email") or "").lower() == email for c in self.contatos):
+            return erro_hubspot(409, "CONFLICT", "Contact already exists")
         self._proximo_id += 1
         novo = {"id": str(self._proximo_id), "properties": dict(corpo["properties"])}
         for assoc in corpo.get("associations", []):

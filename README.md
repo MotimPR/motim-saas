@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A **descoberta** usa a Brave todo dia, no ciclo, quando a fonte `brave_search` está ligada e há `MOTIM_BRAVE_TOKEN` (ver [A Brave na descoberta](#a-brave-na-descoberta)); a fonte nasce desligada e o Felipe a liga depois da F0. A sondagem da F0 é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O **gate** grava o status da lista e a terceira camada (a abordagem naquela lista), manda o confirmado com o cargo vencido de volta para a reconfirmação e roda no ciclo; a leva e a lista diária do Cowork saem de uma regra só (ver [Gate e fila](#gate-e-fila)). A CLI monta o cliente da IA (Claude pela API da Anthropic) no enriquecimento quando há `MOTIM_ANTHROPIC_TOKEN`, e só o chama com `--apply`; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Os testes não fazem chamada real a nenhum deles.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba (com o e-mail das conexões e, opcional, o telefone que elas mandaram ao Gaba pelo messages.csv, decisão 34) e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A **descoberta** usa a Brave todo dia, no ciclo, quando a fonte `brave_search` está ligada e há `MOTIM_BRAVE_TOKEN` (ver [A Brave na descoberta](#a-brave-na-descoberta)); a fonte nasce desligada e o Felipe a liga depois da F0. A sondagem da F0 é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O **gate** grava o status da lista e a terceira camada (a abordagem naquela lista), manda o confirmado com o cargo vencido de volta para a reconfirmação e roda no ciclo; a leva e a lista diária do Cowork saem de uma regra só (ver [Gate e fila](#gate-e-fila)). A CLI monta o cliente da IA (Claude pela API da Anthropic) no enriquecimento quando há `MOTIM_ANTHROPIC_TOKEN`, e só o chama com `--apply`; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Os testes não fazem chamada real a nenhum deles.
 
 Princípios que o código já segue:
 
@@ -67,6 +67,7 @@ python -m motim_crawler abordado --pessoa 12 --lista direito_usp --criar-no-hubs
 python -m motim_crawler abordado --pessoa 12 --lista direito_usp --criar-no-hubspot --apply   # cria contato e negócio
 python -m motim_crawler importar connections --arquivo data/importacoes/Connections.csv --data-export 2026-11-14            # simula
 python -m motim_crawler importar connections --arquivo data/importacoes/Connections.csv --data-export 2026-11-14 --apply    # grava, tudo ou nada
+python -m motim_crawler importar connections --arquivo data/importacoes/Connections.csv --data-export 2026-11-14 --mensagens data/importacoes/messages.csv --perfil data/importacoes/Profile.csv   # simula, com os telefones das mensagens
 python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026            # simula
 python -m motim_crawler importar cvm --pasta data/importacoes/cvm --ano 2026 --apply    # grava, tudo ou nada
 python -m motim_crawler ciclo                 # simula: avalia as guardas e mostra o que rodaria
@@ -113,7 +114,7 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 python -m pytest -q
 ```
 
-Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` ou o `smtplib` reais forem chamados. O Slack e o SMTP dos testes são falsos em memória; o ciclo abre processos filhos de verdade (o próprio `python -m motim_crawler` e scripts curtos que falham, morrem por sinal ou passam do teto), e nenhum teste chama o `schtasks`. O HubSpot e a Brave dos testes são transportes falsos em memória (`tests/hubspot_falso.py`, `tests/brave_falso.py`) com respostas no formato das APIs (CRM v3; busca web da Brave). O enriquecimento usa um transporte de páginas falso (`tests/paginas_falsas.py`), uma IA falsa e uma que falha se for chamada (`tests/ia_falsa.py`), um transporte falso da API da Anthropic e uma busca do Apollo falsa (`tests/apollo_falso.py`). Os arquivos do Connections.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`). As fixtures são sintéticas, sem nome real.
+Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` ou o `smtplib` reais forem chamados. O Slack e o SMTP dos testes são falsos em memória; o ciclo abre processos filhos de verdade (o próprio `python -m motim_crawler` e scripts curtos que falham, morrem por sinal ou passam do teto), e nenhum teste chama o `schtasks`. O HubSpot e a Brave dos testes são transportes falsos em memória (`tests/hubspot_falso.py`, `tests/brave_falso.py`) com respostas no formato das APIs (CRM v3; busca web da Brave). O enriquecimento usa um transporte de páginas falso (`tests/paginas_falsas.py`), uma IA falsa e uma que falha se for chamada (`tests/ia_falsa.py`), um transporte falso da API da Anthropic e uma busca do Apollo falsa (`tests/apollo_falso.py`). Os arquivos do Connections.csv, do messages.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`), com e-mails no domínio reservado `.invalid` e telefones fictícios. As fixtures são sintéticas, sem nome real.
 
 ## Integração com o HubSpot
 
@@ -142,7 +143,7 @@ Lê todas as empresas e todos os negócios (com as associações a empresas e co
 
 ### Abordagem (`abordado --criar-no-hubspot`)
 
-Confere a elegibilidade, confere as propriedades no esquema, grava a intenção em `hubspot_abordagens` antes de chamar a API, procura o contato pelo perfil do LinkedIn e depois pelo nome com a empresa, cria só se não achar, procura um negócio aberto do contato no pipeline configurado, cria só se não houver, e grava a abordagem. Achado ambíguo recusa. Se cair no meio, o mesmo comando retoma do passo seguinte sem duplicar. O contato leva só nome, sobrenome, empresa, cargo e URL do perfil; nunca e-mail ou telefone.
+Confere a elegibilidade, confere as propriedades no esquema, grava a intenção em `hubspot_abordagens` antes de chamar a API, procura o contato pelo perfil do LinkedIn, depois pelo e-mail guardado (o HubSpot não aceita dois contatos com o mesmo e-mail) e depois pelo nome com a empresa, cria só se não achar, procura um negócio aberto do contato no pipeline configurado, cria só se não houver, e grava a abordagem. Achado ambíguo recusa, e e-mail que já está num contato com outro perfil do LinkedIn também. Se cair no meio, o mesmo comando retoma do passo seguinte sem duplicar. O contato leva nome, sobrenome, empresa, cargo, URL do perfil e, pela decisão 34, o e-mail e o telefone guardados em `contatos_pessoa` (o mais recente de cada tipo, por todas as chaves fortes da pessoa), nas propriedades padrão `email` e `phone`; o que não está guardado não vai. Contato que já existia no HubSpot não é alterado: se ele tem outro e-mail, o nosso não sobrescreve, a abordagem registra no log (sem os valores) e na saída do comando, e segue.
 
 ### O que conferir no HubSpot da Motim
 
@@ -180,7 +181,9 @@ As duas fontes de "conjunto inteiro com filtro local". Cada uma tem um adaptador
 
 **Como baixar:** na conta do Gaba, LinkedIn, Configurações e privacidade, Privacidade de dados, Obter uma cópia dos seus dados, marcar só "Conexões" e pedir o arquivo. O LinkedIn manda o link por e-mail em alguns minutos; o zip traz o `Connections.csv`. Guarde em `data/importacoes/` (fora do git e do vault; `data/` e `*.csv` estão no `.gitignore`) e anote a data do export, que vai em `--data-export`.
 
-**Formato lido:** linhas de aviso antes do cabeçalho (a primeira começa por "Notes:"), colunas `First Name`, `Last Name`, `URL`, `Email Address`, `Company`, `Position`, `Connected On`, data como `14 Nov 2026`, UTF-8 com ou sem BOM. A coluna `Email Address` é descartada na borda: o parser nem guarda o índice dela, e um teste prova que nenhum e-mail chega ao banco.
+**Formato lido:** linhas de aviso antes do cabeçalho (a primeira começa por "Notes:"), colunas `First Name`, `Last Name`, `URL`, `Email Address`, `Company`, `Position`, `Connected On`, data como `14 Nov 2026`, UTF-8 com ou sem BOM. A coluna `Email Address` é opcional no cabeçalho.
+
+**E-mail (decisão 34, 16/11/2026):** a coluna `Email Address` vem preenchida só para quem liberou o e-mail às conexões. Antes (PR #6) ela era descartada na leitura; agora o e-mail é normalizado em minúsculas, conferido por forma simples e guardado em `contatos_pessoa`, pela chave forte do perfil, com a origem `export_gaba_conexoes`, a data do export e a rodada. Como a relação, ele não abre pessoa: liga à mesma chave, com ou sem pessoa no banco, e a pessoa que a descoberta criar depois acha o e-mail pela chave dela. O export é o conjunto inteiro: e-mail que some num export mais novo (a pessoa tirou a permissão, trocou de e-mail ou deixou de ser conexão) sai do banco; export mais velho que o último lido não mexe nos e-mails. Perfil com lápide não tem o e-mail guardado.
 
 **O que prova:** a relação de 1º grau com o Gaba (evidência `relacao`, força forte, com a data da conexão), a chave forte pela URL e o nome, a empresa e o cargo declarados (evidências `cargo` e `empresa`, força média, com a data do export como data de referência e origem "export do Gaba"). **Não prova escola nem curso.**
 
@@ -188,6 +191,30 @@ As duas fontes de "conjunto inteiro com filtro local". Cada uma tem um adaptador
 - Quem já existe pela chave forte (ou pela canônica, sem outra chave forte) ganha a relação e as evidências.
 - Quem não existe entra como **relação conhecida**, na tabela `relacoes_conhecidas`: só a chave do perfil, a data da conexão e a data do export, sem nome, empresa ou cargo. Não é pessoa, não está em lista nenhuma e por isso não chega a nenhum dos dois gates. Quando a descoberta cria a pessoa pela âncora, a relação guardada vira evidência dela na mesma transação.
 - A relação vale por presença: quem estava num export e não está num export completo mais novo ganha `ausente_desde` (fim da relação com data). Export mais velho que o último não encerra ninguém nem recua datas. Perfil com lápide não fica guardado nem como relação.
+
+### Telefone pelas mensagens (`--mensagens`, decisão 34)
+
+O Felipe decidiu (16/11/2026) guardar o telefone que a própria conexão escreveu numa mensagem que mandou ao Gaba. O Claude registrou que não recomendava ler as mensagens (conversa privada, risco maior na LGPD e na relação do Gaba com essas pessoas). **O relatório de impacto do legítimo interesse precisa citar o export de conexões e as mensagens antes de rodar com `--apply`.**
+
+**Como baixar:** na conta do Gaba, Obter uma cópia dos seus dados, pedir o **arquivo completo** (não só "Conexões"); o LinkedIn pode levar até 24 horas. O zip traz o `messages.csv` e o `Profile.csv`. Guarde os dois em `data/importacoes/`, ao lado do `Connections.csv` do mesmo pedido, e apague o zip e o `messages.csv` depois da importação: o arquivo tem as conversas inteiras.
+
+**Uso:** o `messages.csv` é opcional e entra na mesma carga do `Connections.csv`, tudo ou nada. É preciso dizer quem é o dono do export, para as mensagens dele serem ignoradas: `--dono-url https://www.linkedin.com/in/<perfil-do-gaba>` ou `--perfil data/importacoes/Profile.csv` (do Profile.csv só a URL do perfil é lida, nas colunas `Profile URL`, `Public Profile Url`, `URL` ou `Websites`; sem URL lá, o comando pede `--dono-url`). Simula por padrão; `--apply` grava.
+
+**Formato lido:** colunas `CONVERSATION ID`, `CONVERSATION TITLE`, `FROM`, `SENDER PROFILE URL`, `TO`, `RECIPIENT PROFILE URLS`, `DATE`, `SUBJECT`, `CONTENT` e `FOLDER`; data como `2026-11-10 14:32:11 UTC`; UTF-8 com ou sem BOM; o conteúdo pode ter quebra de linha entre aspas. Faltando qualquer uma dessas colunas, o formato é desconhecido e a importação inteira para, com o nome das colunas que faltam e mais nada. Se o dono não aparece em conversa nenhuma, a importação também para (a URL do dono está errada).
+
+**O que entra:**
+- só mensagem cujo remetente **não** é o dono; a do Gaba nem tem o texto lido;
+- o telefone é ligado ao remetente pela chave forte da `SENDER PROFILE URL`, a mesma `/in/` do resto, com a origem `export_gaba_mensagens` e a data da mensagem;
+- remetente sem URL, com lápide, ou fora das conexões valendo e do banco é descartado;
+- conversa com mais de 2 participantes (todos os remetentes e destinatários da conversa) é pulada inteira: o número pode ser de outra pessoa.
+
+**O que conta como telefone** (`telefones.py`): brasileiro com DDD válido, celular de 11 dígitos (com o 9) ou fixo de 10, com ou sem +55 e o 0 de longa distância; internacional só com o DDI explícito (`+` ou `00`), de 8 a 15 dígitos; tudo em E.164 (`+5511987654321`). Antes de procurar telefone, CPF, CNPJ, CEP, datas e valores em dinheiro são mascarados. Número depois de palavra que diz o que ele é (CPF, CNPJ, CEP, pedido, protocolo, processo, nota, boleto, conta, agência, matrícula, PIX...) não entra, nem 11 dígitos colados que fecham como CPF, nem fixo de 10 dígitos colados (parece código). Número depois de palavra que diz que é de outra pessoa, na mesma frase (dele, dela, sócio, secretária, assistente, esposa...), não entra.
+
+**Salvaguardas:**
+- **Nada da mensagem é guardado:** nem `CONTENT`, nem `SUBJECT`, nem o título, nem trecho. O texto é lido no adaptador, passa pelo extrator na mesma linha e o registro só leva os números. Nada da mensagem vai a log, relatório, exceção ou saída do comando; um teste procura o texto da mensagem de teste no banco inteiro, na saída, no relatório e no log, inclusive quando a importação aborta.
+- **Só contagens no relatório:** e-mails achados, novos, inválidos, removidos e descartados pela lápide; mensagens lidas e do dono ignoradas; conversas lidas e em grupo puladas; telefones achados, novos e já guardados; descartes por motivo (`telefones_descartados_<motivo>` e `numeros_descartados_<motivo>`).
+- **Lápide e opt-out:** contato de chave com lápide é recusado na importação, e o gatilho `contatos_pessoa_barra_lapide` é a segunda barreira. A lápide nova apaga os contatos da chave (gatilho `lapides_apagam_contatos`), então opt-out, eliminação e só pós apagam e-mail e telefone. `banco.gravar_lapides_da_pessoa` também apaga, e `banco.apagar_contatos_da_pessoa` é o caminho do expurgo de quem não ganha lápide (retenção).
+- **Higienizador da saída** (`higiene.py`, os mesmos padrões da máscara da IA): toda saída da CLI, o `status` (que mostra só quantos e-mails e telefones estão guardados), o resumo e o relatório de cada rodada, os campos de texto livre do CSV do Cowork e o log do HubSpot e da Brave passam por ele, e e-mail ou telefone que escape sai como `[EMAIL]` ou `[TELEFONE]`. O CSV do Cowork não tem coluna de contato. E-mail e telefone saem do banco só para o HubSpot, na abordagem.
 
 ### CVM (formulário de referência)
 
@@ -224,7 +251,7 @@ Decisões de 13 e 14/11/2026: a conferência perfil a perfil é feita pelo **Cow
 
 ### O arquivo
 
-Uma linha por pessoa, só com o necessário: `data`, `pessoa_id` (o id interno), `tipo` (`reconfirmar` ou `confirmar`), `url_perfil`, `conferir` (o que olhar), `cargo_declarado`, `empresa_declarada` e `declarado_em` (o que o banco já sabe, para comparar), e as colunas vazias de resultado. Nada de nome, e-mail, telefone ou trecho longo. UTF-8 com BOM, para a planilha do Windows ler os acentos.
+Uma linha por pessoa, só com o necessário: `data`, `pessoa_id` (o id interno), `tipo` (`reconfirmar` ou `confirmar`), `url_perfil`, `conferir` (o que olhar), `cargo_declarado`, `empresa_declarada` e `declarado_em` (o que o banco já sabe, para comparar), e as colunas vazias de resultado. Nada de nome, e-mail, telefone ou trecho longo; o cargo e a empresa passam pelo higienizador, para e-mail ou telefone digitado no cargo não chegar à planilha. UTF-8 com BOM, para a planilha do Windows ler os acentos.
 
 | Coluna | Valores aceitos |
 |---|---|
@@ -535,7 +562,7 @@ src/motim_crawler/
   __main__.py      python -m motim_crawler
   cli.py           comandos init, status, rodada, repontuar, abordado, fonte, hubspot, importar, cowork, sondar, ciclo, saude, agenda
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
-  migracoes/       0001_inicial.sql a 0008_gate_e_fila.sql (migração aplicada não se edita)
+  migracoes/       0001_inicial.sql a 0009_contatos_pessoa.sql (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
   ciclo.py         ciclo diário: etapas em ordem, guardas, processo filho com teto, uma linha por etapa
   saude.py         verificador independente: prazo da última rodada ok, falha, rodada travada
@@ -557,8 +584,11 @@ src/motim_crawler/
   abordagem.py     marcar_abordado (pura) e a gravação da abordagem com o id do HubSpot
   hubspot/         cliente HTTP (cliente.py), config (config.py), exclusões (exclusoes.py), criação na abordagem (abordagem.py)
   adaptadores.py   protocolos de adaptador (termo e conjunto inteiro) e erros com tipo
-  importadores/    Connections.csv (connections.py), CVM (cvm.py), leitura estrita (leitura.py), peças comuns (comum.py), config (config.py)
+  importadores/    Connections.csv (connections.py), telefones do messages.csv (mensagens.py), CVM (cvm.py), leitura estrita (leitura.py), peças comuns (comum.py), config (config.py)
   relacoes.py      relações conhecidas: o 1º grau do Gaba por presença no export
+  contatos.py      e-mail e telefone das conexões do Gaba (decisão 34): forma, gravação pela chave forte, leitura para o HubSpot
+  telefones.py     telefone com forma de telefone no texto da mensagem, em E.164, sem CPF, CNPJ, CEP, data nem valor
+  higiene.py       higienizador da saída: e-mail e telefone mascarados na CLI, no relatório, no CSV do Cowork e no log
   brave/           cliente e adaptador (cliente.py), config (config.py), cota do mês (cota.py), F0 (sondagem.py), a fonte da descoberta (descoberta.py)
   registro.py      registro versionado de consultas: carga validada e sincronização com o banco
   http.py          transporte urllib comum aos clientes (timeout, sem redirecionamento)
@@ -588,7 +618,7 @@ tests/             suíte pytest
 
 ## Banco
 
-SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 8 (`PRAGMA user_version`, conferido na largada de todo comando):
+SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 9 (`PRAGMA user_version`, conferido na largada de todo comando):
 
 - `0001_inicial.sql`: o esquema inicial.
 - `0002_hubspot_crm.sql`: `abordado_em` e `hubspot_id` em `pessoa_lista` (só se preenchem juntos, e a data só anda para a frente) e a tabela `transicoes_lista`. O tipo `hubspot` já estava no CHECK de `identificadores` desde a 0001.
@@ -598,6 +628,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - `0006_brave_f0.sql` (depois da 0005): `rodadas` refeita de novo, com as etapas `importacao` e `sondagem` (mesmo roteiro, com as chaves estrangeiras desligadas e a sequência preservada; a referência de `conferencias` a `rodadas`, da 0005, continua valendo), `registro_id`, `lista`, `critica` e `caso_esperado` em `consultas`, e as tabelas `cota_uso` e `sondagem_consulta`. Não toca `pessoas`, `pessoa_lista` nem `conferencias`.
 - `0007_enriquecimento.sql` (logo depois da 0006): a fonte `pagina_web` (força fraca, desligada) e as tabelas `enriquecimentos` (com o desfecho `descartado_so_pos`), `campos_enriquecimento`, `formacoes` e `respostas_ia` (com os tokens de entrada e de saída). Recria só `lapides`, para aceitar o motivo `so_pos` (decisão 26), com a sequência guardada e o gatilho `identificadores_barra_lapide` devolvido igual; `lapides` não tem chave estrangeira, então as chaves seguem ligadas. Não toca o que a 0006 mudou. Motivo novo de pessoa não entra: o teto usa `falta_curso` e o descarte, `so_pos`, que já estavam no CHECK.
 - `0008_gate_e_fila.sql` (logo depois da 0007): só a âncora descarta. Recria `pessoas` e `pessoa_lista` pelo roteiro da 0005 (chaves estrangeiras desligadas, gatilhos, índices e sequência preservados, colunas iguais): `descartado` aceita só a âncora contrariada, `estacionado` passa a aceitar veto e cargo fora do recorte, e entram os motivos `falta_empresa` e `conferencia_inconclusiva`. Linha que estivesse descartada por veto ou recorte vira `estacionado` com o mesmo motivo, e a mudança fica nas transições. Cria `elegibilidade_lista` (a terceira camada) e `transicoes_elegibilidade`, com os gatilhos.
+- `0009_contatos_pessoa.sql` (logo depois da 0008): a tabela `contatos_pessoa` (decisão 34), com CHECK no tipo (`email`, `telefone`), na origem (`export_gaba_conexoes`, `export_gaba_mensagens`, `fonte_publica`), na forma do valor e na data, e `UNIQUE` em chave, tipo e valor; o gatilho que recusa contato de chave com lápide e o que apaga os contatos da chave quando entra lápide nova (os dois usam `motim_lapide_hash`, como o de `identificadores`, e entram no inventário do que é específico do SQLite para a troca). Só cria; não recria tabela nenhuma.
 
 | Tabela | Uma linha por |
 |---|---|
@@ -625,6 +656,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `sondagem_consulta` | os números da F0 por rodada e consulta, sem nome |
 | `elegibilidade_lista` | pessoa e lista: a situação da abordagem (terceira camada), o motivo decisivo e os disparados, da última rodada do gate |
 | `transicoes_elegibilidade` | mudança de situação na terceira camada, gravada por gatilho |
+| `contatos_pessoa` | e-mail ou telefone de um perfil, pela chave forte (com ou sem pessoa no banco): valor normalizado, origem, data em que foi visto e rodada; sai do banco só para o HubSpot |
 
 ## Próximos passos
 

@@ -19,7 +19,6 @@ sincronização anterior, que envelhece até bloquear.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,13 +26,14 @@ from typing import Any
 
 from motim_crawler.banco import Conexao, transacao
 from motim_crawler.fila import FONTE_EXCLUSOES
+from motim_crawler.higiene import registrador
 from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroRespostaInvalida
 from motim_crawler.hubspot.config import ConfigExclusoes
 from motim_crawler.motivos import Motivo
 from motim_crawler.normalizacao import normalizar_empresa
 from motim_crawler.relogio import Relogio, iso
 
-log = logging.getLogger("motim_crawler.hubspot")
+log = registrador("motim_crawler.hubspot")
 
 # Motivos que esta sincronização produz e, portanto, substitui a cada carga.
 # Exclusão de outro motivo com fonte hubspot (pedido de saída lançado à mão)

@@ -53,13 +53,26 @@ def test_aceita_bom_e_arquivo_sem_aviso(tmp_path):
     assert com_bom.registros[0].nome == "Pessoa0 Sintética"
 
 
-def test_coluna_de_email_descartada_na_borda(tmp_path):
-    linhas = [linha_conexao("Fulana", "Exemplo", "fulana-exemplo", email="fulana.secreta@exemplo.invalid"),
-              *conexoes_sinteticas(3)]
+def test_email_lido_normalizado_e_fora_do_repr(tmp_path):
+    # Decisão 34: o e-mail é lido (antes era descartado na borda), em minúsculas.
+    linhas = [linha_conexao("Fulana", "Exemplo", "fulana-exemplo", email="  Fulana.Secreta@Exemplo.INVALID "),
+              linha_conexao("Beltrano", "Exemplo", "beltrano-exemplo", email="sem-arroba.exemplo.invalid"),
+              linha_conexao("Ciclana", "Exemplo", "ciclana-exemplo", email=""),
+              *conexoes_sinteticas(2)]
     carga = _carregar(tmp_path, csv_connections(linhas))
+    fulana, beltrano, ciclana = carga.registros[:3]
+    assert fulana.email == "fulana.secreta@exemplo.invalid" and not fulana.email_invalido
+    assert beltrano.email is None and beltrano.email_invalido
+    assert ciclana.email is None and not ciclana.email_invalido
     for registro in carga.registros:
-        assert not any("email" in campo for campo in vars(registro))
         assert "@exemplo.invalid" not in repr(registro)
+
+
+def test_cabecalho_sem_a_coluna_de_email_continua_aceito(tmp_path):
+    cabecalho = "First Name,Last Name,URL,Company,Position,Connected On"
+    linhas = [f"Pessoa{i},Sintética,https://www.linkedin.com/in/p-{i},Empresa,Cargo,10 Nov 2026" for i in range(3)]
+    carga = _carregar(tmp_path, csv_connections(linhas, cabecalho=cabecalho))
+    assert carga.linhas_lidas == 3 and all(r.email is None for r in carga.registros)
 
 
 def test_virgula_dentro_do_cargo_nao_parte_a_linha(tmp_path):
@@ -304,14 +317,94 @@ def test_lapide_nao_guarda_nem_a_relacao(caminho_banco, conn, relogio, saida, tm
     assert "lapide=1" in saida.getvalue()
 
 
-def test_email_nunca_chega_ao_banco(caminho_banco, conn, relogio, saida, tmp_path):
+def _contatos(conn):
+    return {(r["chave"], r["tipo"], r["valor"], r["origem"], r["visto_em"]) for r in conn.execute(
+        "SELECT chave, tipo, valor, origem, visto_em FROM contatos_pessoa")}
+
+
+def test_email_vai_so_para_contatos_pela_chave_sem_abrir_pessoa(caminho_banco, conn, relogio, saida, tmp_path):
+    # Decisão 34: o e-mail fica em contatos_pessoa, ligado à chave forte (como a
+    # relação), com ou sem pessoa no banco. Ninguém vira pessoa por ter e-mail.
     _pessoa_com_slug(conn, "fulana-exemplo")
-    linhas = [linha_conexao("Fulana", "Exemplo", "fulana-exemplo", email="fulana.secreta@exemplo.invalid"),
-              *conexoes_sinteticas(3)]
+    linhas = [linha_conexao("Fulana", "Exemplo", "fulana-exemplo", email="Fulana.Secreta@exemplo.invalid"),
+              linha_conexao("Sem", "Email", "sem-email", email=""),
+              linha_conexao("Email", "Ruim", "email-ruim", email="email ruim@exemplo"),
+              *conexoes_sinteticas(2)]
     assert _importar(caminho_banco, relogio, saida, tmp_path, csv_connections(linhas)) == 0
-    despejo = despejar(conn)
-    assert "fulana-exemplo" in despejo
+    assert conn.execute("SELECT count(*) FROM pessoas").fetchone()[0] == 1
+    assert _contatos(conn) == {
+        ("fulana-exemplo", "email", "fulana.secreta@exemplo.invalid", "export_gaba_conexoes", "2026-11-12"),
+        ("pessoa-sintetica-0", "email", "pessoa-sintetica-0@exemplo.invalid", "export_gaba_conexoes", "2026-11-12"),
+        ("pessoa-sintetica-1", "email", "pessoa-sintetica-1@exemplo.invalid", "export_gaba_conexoes", "2026-11-12"),
+    }
+    rodada = conn.execute("SELECT id, parametros FROM rodadas ORDER BY id DESC LIMIT 1").fetchone()
+    assert conn.execute("SELECT DISTINCT rodada_id FROM contatos_pessoa").fetchone()[0] == rodada["id"]
+    # Fora de contatos_pessoa, nenhum e-mail em tabela nenhuma.
+    despejo = "\n".join(l for l in despejar(conn).splitlines() if not l.startswith("contatos_pessoa:"))
     assert "@exemplo.invalid" not in despejo and "secreta" not in despejo
+    # O relatório e a saída levam só contagens.
+    resultado = json.loads(rodada["parametros"])["resultado"]
+    assert (resultado["emails_achados"], resultado["emails_novos"], resultado["emails_invalidos"]) == (3, 3, 1)
+    relatorio = (caminho_banco.parent / "relatorios" / f"rodada-{rodada['id']:05d}-importacao.md").read_text()
+    assert "emails_achados: 3" in relatorio
+    for texto in (relatorio, saida.getvalue()):
+        assert "@" not in texto and "secreta" not in texto
+    assert "emails_achados=3" in saida.getvalue()
+
+
+def test_email_que_some_no_export_novo_sai_e_export_velho_nao_mexe(caminho_banco, conn, relogio, saida, tmp_path):
+    linhas = conexoes_sinteticas(4)
+    assert _importar(caminho_banco, relogio, saida, tmp_path, csv_connections(linhas), data="2026-10-01") == 0
+    # No export novo, a pessoa 1 tirou a permissão e a 2 trocou de e-mail.
+    novas = conexoes_sinteticas(4)
+    novas[1] = linha_conexao("Pessoa1", "Sintética", "pessoa-sintetica-1", email="")
+    novas[2] = linha_conexao("Pessoa2", "Sintética", "pessoa-sintetica-2", email="novo-2@exemplo.invalid")
+    assert _importar(caminho_banco, relogio, saida, tmp_path, csv_connections(novas), data="2026-11-01") == 0
+    esperado = {
+        ("pessoa-sintetica-0", "email", "pessoa-sintetica-0@exemplo.invalid", "export_gaba_conexoes", "2026-11-01"),
+        ("pessoa-sintetica-2", "email", "novo-2@exemplo.invalid", "export_gaba_conexoes", "2026-11-01"),
+        ("pessoa-sintetica-3", "email", "pessoa-sintetica-3@exemplo.invalid", "export_gaba_conexoes", "2026-11-01"),
+    }
+    assert _contatos(conn) == esperado
+    resultado = json.loads(conn.execute("SELECT parametros FROM rodadas ORDER BY id DESC LIMIT 1").fetchone()[0])
+    assert resultado["resultado"]["emails_removidos"] == 2
+    # Export mais velho que o último: não volta o e-mail retirado nem apaga nada.
+    assert _importar(caminho_banco, relogio, saida, tmp_path, csv_connections(linhas), data="2026-09-01") == 0
+    assert _contatos(conn) == esperado
+    resultado = json.loads(conn.execute("SELECT parametros FROM rodadas ORDER BY id DESC LIMIT 1").fetchone()[0])
+    assert resultado["resultado"]["emails_ignorados_export_antigo"] == 4
+
+
+def test_lapide_recusa_o_email_e_opt_out_depois_apaga(caminho_banco, conn, relogio, saida, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOTIM_LAPIDE_SEGREDO", SEGREDO_TESTE.decode())
+    banco.gravar_lapide(conn, "linkedin_slug", "pessoa-sintetica-2", "pediu_nao_abordar", AGORA, SEGREDO_TESTE)
+    pid = _pessoa_com_slug(conn, "pessoa-sintetica-1")
+    assert _importar(caminho_banco, relogio, saida, tmp_path, csv_connections(conexoes_sinteticas(4))) == 0
+    chaves = {c[0] for c in _contatos(conn)}
+    assert chaves == {"pessoa-sintetica-0", "pessoa-sintetica-1", "pessoa-sintetica-3"}
+    assert "emails_descartados_lapide=1" in saida.getvalue()
+    # Opt-out de quem é conexão sem ser pessoa: a lápide apaga o contato da chave.
+    banco.gravar_lapide(conn, "linkedin_slug", "pessoa-sintetica-0", "pediu_nao_abordar", AGORA, SEGREDO_TESTE)
+    # Opt-out e expurgo de quem é pessoa: as lápides das chaves dela apagam o contato.
+    banco.gravar_lapides_da_pessoa(conn, pid, "eliminacao_lgpd", AGORA, SEGREDO_TESTE)
+    assert {c[0] for c in _contatos(conn)} == {"pessoa-sintetica-3"}
+    # Expurgo sem lápide (retenção): o caminho explícito apaga pelas chaves da pessoa.
+    outra = _pessoa_com_slug(conn, "pessoa-sintetica-3")
+    assert banco.apagar_contatos_da_pessoa(conn, outra) == 1
+    assert _contatos(conn) == set()
+    # E o banco recusa contato de chave com lápide, mesmo por fora do importador.
+    with pytest.raises(banco.ErroIntegridade, match="lápide"):
+        conn.execute("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) "
+                     "VALUES ('linkedin_slug', 'pessoa-sintetica-2', 'email', 'x@exemplo.invalid', "
+                     "'export_gaba_conexoes', '2026-11-12')")
+
+
+def test_status_mostra_so_a_contagem_dos_contatos(caminho_banco, relogio, saida, tmp_path):
+    assert _importar(caminho_banco, relogio, saida, tmp_path, csv_connections(conexoes_sinteticas(4))) == 0
+    assert main(["--db", str(caminho_banco), "status"], relogio=relogio, saida=saida) == 0
+    texto = saida.getvalue()
+    assert "contatos guardados (decisão 34, só contagem): 4 e-mail(s), 0 telefone(s)" in texto
+    assert "@" not in texto
 
 
 def test_descoberta_transforma_relacao_guardada_em_evidencia(caminho_banco, conn, relogio, saida, tmp_path):

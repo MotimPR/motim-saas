@@ -10,8 +10,10 @@ Passos de ``abordar_no_hubspot``:
    propriedade inexistente não pode voltar vazia e virar duplicata);
 3. grava a intenção em ``hubspot_abordagens`` ANTES de chamar a API;
 4. procura um contato existente pelo perfil do LinkedIn (nas propriedades
-   configuradas, nesta ordem, comparadas pela chave forte) e depois pelo nome
-   com a empresa; só cria se não achar. Achado ambíguo recusa;
+   configuradas, nesta ordem, comparadas pela chave forte), depois pelo
+   e-mail guardado (o HubSpot não aceita dois contatos com o mesmo e-mail) e
+   depois pelo nome com a empresa; só cria se não achar. Achado ambíguo
+   recusa;
 5. procura um negócio aberto do contato no pipeline configurado; só cria se
    não houver, associado ao contato;
 6. grava ``hubspot_id`` (o id do contato) e ``abordado_em`` por
@@ -25,26 +27,31 @@ repetida no mesmo processo, e a retomada procura antes de criar; como a busca
 do HubSpot leva alguns segundos para enxergar um objeto novo, a retomada
 imediata ainda pode duplicar. Por isso o comando não repete sozinho.
 
-Minimização: o contato leva só nome, sobrenome, empresa, cargo, URL do perfil
-e, se configurada, a propriedade de origem. Nunca e-mail ou telefone.
+Minimização: o contato leva só nome, sobrenome, empresa, cargo, URL do perfil,
+se configurada a propriedade de origem e, pela decisão 34 (16/11/2026), o
+e-mail e o telefone guardados em ``contatos_pessoa``, nas propriedades padrão
+``email`` e ``phone``. Contato que já existe no HubSpot não é alterado: se ele
+tem outro e-mail, o nosso não sobrescreve; a abordagem registra (no log, sem
+os valores, e em ``ResultadoAbordagem.email_divergente``) e segue.
 """
 
 from __future__ import annotations
 
-import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from motim_crawler import contatos
 from motim_crawler.abordagem import Abordagem, AbordagemRecusada, conferir_abordavel, gravar_abordagem
 from motim_crawler.banco import Conexao, transacao
 from motim_crawler.chave import TIPO_CHAVE_FORTE, chave_forte
 from motim_crawler.fila import Lista, carregar_para_fila
+from motim_crawler.higiene import registrador
 from motim_crawler.hubspot.cliente import ClienteHubSpot
 from motim_crawler.hubspot.config import ConfigHubSpot, ErroConfigHubSpot
 from motim_crawler.relogio import Relogio, iso
 
-log = logging.getLogger("motim_crawler.hubspot")
+log = registrador("motim_crawler.hubspot")
 
 # Associação padrão do HubSpot de negócio para contato.
 ASSOCIACAO_NEGOCIO_CONTATO = 3
@@ -64,6 +71,9 @@ class DadosContato:
     empresa: str
     cargo: str
     slug: str | None
+    # Decisão 34: o contato guardado da pessoa, fora do repr.
+    email: str | None = field(default=None, repr=False)
+    telefone: str | None = field(default=None, repr=False)
 
     @property
     def url_perfil(self) -> str | None:
@@ -105,6 +115,8 @@ class ResultadoAbordagem:
     negocio_criado: bool
     abordado_em: str
     retomada: bool
+    # O contato já existia no HubSpot com outro e-mail: o nosso não foi gravado.
+    email_divergente: bool = False
 
 
 # Dados locais
@@ -120,12 +132,13 @@ def dados_do_contato(conn: Conexao, pessoa_id: int) -> DadosContato:
     slug = conn.execute(
         "SELECT valor FROM identificadores WHERE pessoa_id = ? AND tipo = ? AND ate IS NULL "
         "ORDER BY desde DESC, id DESC LIMIT 1", (pessoa_id, TIPO_CHAVE_FORTE)).fetchone()
+    contato = contatos.da_pessoa(conn, pessoa_id)
     return DadosContato(pessoa_id, partes[0], " ".join(partes[1:]), empresa, (linha["cargo"] or "").strip(),
-                        slug[0] if slug else None)
+                        slug[0] if slug else None, contato.email, contato.telefone)
 
 
 def propriedades_do_contato(dados: DadosContato, config: ConfigHubSpot) -> dict[str, str]:
-    """Só o mínimo. Campo vazio não vai; e-mail e telefone nunca (não os temos)."""
+    """Só o mínimo. Campo vazio não vai; e-mail e telefone só se guardados (decisão 34)."""
     a = config.abordagem
     propriedades = {
         "firstname": dados.nome,
@@ -133,6 +146,8 @@ def propriedades_do_contato(dados: DadosContato, config: ConfigHubSpot) -> dict[
         "company": dados.empresa,
         "jobtitle": dados.cargo,
         a.propriedade_linkedin_gravar: dados.url_perfil or "",
+        "email": dados.email or "",
+        "phone": dados.telefone or "",
     }
     if a.propriedade_origem:
         propriedades[a.propriedade_origem] = a.valor_origem
@@ -234,21 +249,53 @@ def _perfis(contato: dict[str, Any], config: ConfigHubSpot) -> list[str]:
     return chaves
 
 
-def _resolver_contato(cliente: ClienteHubSpot, dados: DadosContato, config: ConfigHubSpot) -> tuple[str, bool]:
-    """Id do contato existente (False) ou do criado agora (True)."""
+def _email_divergente(contato: dict[str, Any], dados: DadosContato) -> bool:
+    """O contato existente tem um e-mail diferente do nosso (o nosso não sobrescreve)."""
+    deles = contato["properties"].get("email")
+    if not dados.email or not isinstance(deles, str) or not deles.strip():
+        return False
+    return deles.strip().lower() != dados.email
+
+
+def _reaproveitar(contato: dict[str, Any], dados: DadosContato) -> tuple[str, bool, bool]:
+    divergente = _email_divergente(contato, dados)
+    if divergente:
+        # Sem os valores: só que diverge.
+        log.info("abordagem da pessoa %d: o contato %s já tem outro e-mail no HubSpot; não sobrescrito",
+                 dados.pessoa_id, contato["id"])
+    return contato["id"], False, divergente
+
+
+def _resolver_contato(cliente: ClienteHubSpot, dados: DadosContato,
+                      config: ConfigHubSpot) -> tuple[str, bool, bool]:
+    """(id, criado agora, e-mail divergente). Existente: (id, False, ...); criado: (id, True, False)."""
     a = config.abordagem
-    lidas = ["firstname", "lastname", "company", *a.propriedades_linkedin]
+    lidas = ["firstname", "lastname", "company", "email", *a.propriedades_linkedin]
     if dados.slug:
         # A busca só estreita; quem decide é a chave forte, comparada aqui.
         grupos = [[{"propertyName": p, "operator": "CONTAINS_TOKEN", "value": f"*{dados.slug}*"}]
                   for p in a.propriedades_linkedin]
-        achados = [c["id"] for c in cliente.buscar("contacts", grupos, lidas) if dados.slug in _perfis(c, config)]
-        achados = list(dict.fromkeys(achados))
+        achados = list({c["id"]: c for c in cliente.buscar("contacts", grupos, lidas)
+                        if dados.slug in _perfis(c, config)}.values())
         if len(achados) > 1:
             raise AbordagemRecusada(f"pessoa {dados.pessoa_id}: {len(achados)} contatos no HubSpot com o mesmo "
                                     "perfil do LinkedIn; resolva a duplicata no HubSpot antes")
         if achados:
-            return achados[0], False
+            return _reaproveitar(achados[0], dados)
+
+    if dados.email:
+        # O HubSpot recusa criar um segundo contato com o mesmo e-mail: quem já
+        # tem o e-mail é a pessoa, salvo se o perfil do LinkedIn dele for outro.
+        com_email = cliente.buscar("contacts", [[{"propertyName": "email", "operator": "EQ", "value": dados.email}]],
+                                   lidas)
+        if dados.slug and any(_perfis(c, config) and dados.slug not in _perfis(c, config) for c in com_email):
+            raise AbordagemRecusada(f"pessoa {dados.pessoa_id}: o e-mail guardado já está num contato do HubSpot "
+                                    "com outro perfil do LinkedIn; resolva no HubSpot antes")
+        if len(com_email) > 1:
+            raise AbordagemRecusada(f"pessoa {dados.pessoa_id}: {len(com_email)} contatos no HubSpot com o mesmo "
+                                    "e-mail; resolva no HubSpot antes")
+        if com_email:
+            return com_email[0]["id"], False, False
 
     filtros = [{"propertyName": "firstname", "operator": "EQ", "value": dados.nome},
                {"propertyName": "company", "operator": "EQ", "value": dados.empresa}]
@@ -262,10 +309,10 @@ def _resolver_contato(cliente: ClienteHubSpot, dados: DadosContato, config: Conf
         raise AbordagemRecusada(f"pessoa {dados.pessoa_id}: {len(candidatos)} contatos no HubSpot com o mesmo "
                                 "nome e empresa; resolva no HubSpot antes")
     if candidatos:
-        return candidatos[0]["id"], False
+        return _reaproveitar(candidatos[0], dados)
 
     criado = cliente.criar("contacts", propriedades_do_contato(dados, config))
-    return criado["id"], True
+    return criado["id"], True, False
 
 
 def _resolver_negocio(cliente: ClienteHubSpot, contato_id: str, dados: DadosContato,
@@ -315,9 +362,10 @@ def abordar_no_hubspot(pessoa_id: int, lista: Lista, *, conn: Conexao, cliente: 
         assert intencao is not None
 
     contato_id, contato_criado = intencao.contato_id, intencao.contato_criado
+    email_divergente = False
     if contato_id is None:
         try:
-            contato_id, contato_criado = _resolver_contato(cliente, dados, config)
+            contato_id, contato_criado, email_divergente = _resolver_contato(cliente, dados, config)
         except AbordagemRecusada:
             # Ambiguidade achada antes de qualquer criação: nada a retomar.
             _cancelar(conn, intencao, agora)
@@ -348,4 +396,4 @@ def abordar_no_hubspot(pessoa_id: int, lista: Lista, *, conn: Conexao, cliente: 
 
     gravar_abordagem(conn, pessoa_id, Abordagem(lista.codigo, contato_id, agora), antes_do_commit=_concluir)
     return ResultadoAbordagem(pessoa_id, lista.codigo, contato_id, bool(contato_criado), negocio_id,
-                              bool(negocio_criado), agora, retomada)
+                              bool(negocio_criado), agora, retomada, email_divergente)

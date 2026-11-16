@@ -196,6 +196,20 @@ CASOS = {
     "elegibilidade_fora_do_recorte_com_veto": ("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, motivo, rodada_id, avaliada_em) VALUES (1, 1, 'fora_do_recorte', 'cliente', 1, ?)", (AGORA,)),
     "elegibilidade_disparados_objeto": ("INSERT INTO elegibilidade_lista (pessoa_id, lista_id, situacao, disparados, rodada_id, avaliada_em) VALUES (1, 1, 'elegivel', '{}', 1, ?)", (AGORA,)),
     "transicao_elegibilidade_para": ("INSERT INTO transicoes_elegibilidade (pessoa_id, lista_id, para, rodada_id, em) VALUES (1, 1, 'sumida', 1, ?)", (AGORA,)),
+    # contatos_pessoa (0009)
+    "contato_tipo_fora": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'fax', '+5511987654321', 'fonte_publica', '2026-11-12')", ()),
+    "contato_tipo_chave_fora": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('cvm', 'p', 'email', 'a@exemplo.invalid', 'fonte_publica', '2026-11-12')", ()),
+    "contato_origem_fora": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'email', 'a@exemplo.invalid', 'apollo', '2026-11-12')", ()),
+    "contato_email_maiusculo": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'email', 'A@exemplo.invalid', 'fonte_publica', '2026-11-12')", ()),
+    "contato_email_sem_arroba": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'email', 'exemplo.invalid', 'fonte_publica', '2026-11-12')", ()),
+    "contato_email_com_espaco": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'email', 'a b@exemplo.invalid', 'fonte_publica', '2026-11-12')", ()),
+    "contato_telefone_sem_mais": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'telefone', '5511987654321', 'fonte_publica', '2026-11-12')", ()),
+    "contato_telefone_formatado": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'telefone', '+55 11 98765-4321', 'fonte_publica', '2026-11-12')", ()),
+    "contato_telefone_curto": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'telefone', '+551234', 'fonte_publica', '2026-11-12')", ()),
+    "contato_conexoes_com_telefone": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'telefone', '+5511987654321', 'export_gaba_conexoes', '2026-11-12')", ()),
+    "contato_mensagens_com_email": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'email', 'a@exemplo.invalid', 'export_gaba_mensagens', '2026-11-12')", ()),
+    "contato_data_fora": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'email', 'a@exemplo.invalid', 'fonte_publica', '12/11/2026')", ()),
+    "contato_chave_vazia": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', '', 'email', 'a@exemplo.invalid', 'fonte_publica', '2026-11-12')", ()),
     # transicoes_lista (0002)
     "transicao_lista_evento": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'mudou', 'confirmado', ?)", (AGORA,)),
     "transicao_lista_para": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'status', 'sumido', ?)", (AGORA,)),
@@ -234,3 +248,13 @@ def test_todo_check_tem_caso_negativo(conn):
 def test_sondagem_valida_e_aceita(base):
     # Controle positivo: a mesma linha com valores coerentes grava.
     base.execute(SONDAGEM.format(perfis=2, saturada=1, parada="'teto'"))
+
+
+def test_contato_valido_e_aceito(base):
+    # Controle positivo dos casos de contatos_pessoa: as formas normalizadas gravam.
+    for tipo, valor, origem in (("email", "fulana.exemplo+crm@exemplo.invalid", "export_gaba_conexoes"),
+                                ("telefone", "+5511987654321", "export_gaba_mensagens"),
+                                ("telefone", "+442079460958", "fonte_publica")):
+        base.execute("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em, rodada_id) "
+                     "VALUES ('linkedin_slug', 'perfil-sintetico', ?, ?, ?, '2026-11-12', 1)", (tipo, valor, origem))
+    assert base.execute("SELECT count(*) FROM contatos_pessoa").fetchone()[0] == 3
