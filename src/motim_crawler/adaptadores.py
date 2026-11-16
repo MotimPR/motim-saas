@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -146,3 +146,20 @@ class AdaptadorConjunto(Protocol):
     def carregar(self) -> CargaConjunto:
         """Lê o conjunto inteiro. Única operação que toca o arquivo da fonte."""
         ...
+
+
+@runtime_checkable
+class FonteComPreparo(Protocol):
+    """Fonte de termo que monta o adaptador só na execução, com o banco da rodada.
+
+    A Brave precisa do banco para a cota do mês e para sincronizar o registro
+    de consultas; por isso a CLI entrega à etapa a fonte, e não o adaptador.
+    ``plano`` só lê (serve à simulação); ``preparar`` grava e só roda com
+    ``--apply``. Nenhum dos dois faz chamada externa.
+    """
+
+    codigo: str
+
+    def plano(self, conn: Any, relogio: Any) -> list[str]: ...
+
+    def preparar(self, conn: Any, relogio: Any) -> AdaptadorFonte: ...

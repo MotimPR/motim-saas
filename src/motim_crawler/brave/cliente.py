@@ -109,6 +109,19 @@ class ErroRequisicao(ErroFonte):
     """Outro 4xx (400, 404, 422): a API recusou o pedido. Não se repete."""
 
 
+def motivo_da_parada(exc: ErroFonte) -> tuple[Motivo, str]:
+    """Cota, teto ou disjuntor param a fonte na rodada: o motivo da consulta e o das que ficaram para trás.
+
+    A descoberta e a sondagem da F0 usam a mesma regra: a consulta em curso e as
+    restantes ficam pendentes, e a rodada seguinte começa por elas.
+    """
+    if isinstance(exc, ErroTetoRodada):
+        return Motivo.ADIADO_POR_TETO, "teto de chamadas da rodada atingido antes desta consulta"
+    if isinstance(exc, ErroDisjuntor):
+        return Motivo.ERRO_API, "disjuntor aberto antes desta consulta"
+    return Motivo.COTA, "cota esgotada antes desta consulta"
+
+
 def token_do_ambiente() -> str:
     token = os.environ.get(VARIAVEL_TOKEN, "").strip()
     if not token:

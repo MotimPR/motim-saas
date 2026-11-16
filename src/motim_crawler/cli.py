@@ -38,7 +38,10 @@ from motim_crawler.agenda_config import (
 )
 from motim_crawler.alerta import Alerta, Canais, FabricaSmtp, TransporteSlack, caminho_estado, entregar
 from motim_crawler.arquivos import escrever_atomico
+from motim_crawler.brave.cliente import FONTE as FONTE_BRAVE
+from motim_crawler.brave.cliente import VARIAVEL_TOKEN as VARIAVEL_TOKEN_BRAVE
 from motim_crawler.brave.cliente import AdaptadorBrave, ClienteBrave, ErroConfiguracaoBrave, token_do_ambiente
+from motim_crawler.brave.descoberta import FonteBrave
 from motim_crawler.brave.config import ConfigBrave, ErroConfigBrave
 from motim_crawler.brave.config import carregar_config as carregar_config_brave
 from motim_crawler.brave.cota import ControleCota
@@ -64,7 +67,7 @@ from motim_crawler.ciclo import (
 from motim_crawler.config import caminho_banco
 from motim_crawler import cowork
 from motim_crawler.enriquecimento import IA_SEM_CHAVE, PAGINAS_DESLIGADAS
-from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO
+from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO, fonte_ativa
 from motim_crawler.fila import (
     LISTA_DIREITO_USP,
     ForaDaLeva,
@@ -77,7 +80,7 @@ from motim_crawler.fila import (
 )
 from motim_crawler.hubspot.abordagem import abordar_no_hubspot, planejar_abordagem
 from motim_crawler.hubspot.cliente import ClienteHubSpot, ErroHubSpot
-from motim_crawler.http import Transporte, transporte_urllib
+from motim_crawler.http import Transporte, chave_bem_formada, transporte_urllib
 from motim_crawler.hubspot.config import ConfigHubSpot, ErroConfigHubSpot, carregar_config
 from motim_crawler.hubspot.exclusoes import ErroSincronizacao, sincronizar_exclusoes
 from motim_crawler.ia import VARIAVEL_TOKEN as VARIAVEL_TOKEN_IA, ClienteAnthropic, ErroConfiguracaoIA
@@ -93,8 +96,8 @@ from motim_crawler.paginas.cliente import FONTE_PAGINA, ClientePaginas
 from motim_crawler.paginas.config import ErroConfigPaginas
 from motim_crawler.paginas.config import carregar_config as carregar_config_paginas
 from motim_crawler.paginas.transporte import Transporte as TransportePaginas, transporte_urllib as transporte_paginas_urllib
-from motim_crawler.registro import ErroRegistro, carregar_registro, pendentes_no_banco
-from motim_crawler.relogio import Relogio, iso, ler_iso, relogio_sistema
+from motim_crawler.registro import ErroRegistro, carregar_registro, pendentes_no_banco, sincronizar_registro
+from motim_crawler.relogio import Relogio, agora_iso, iso, ler_iso, relogio_sistema
 from motim_crawler import rodada as motor
 from motim_crawler.saude import com_aviso_de_config, diagnosticar, diagnostico_sem_banco
 from motim_crawler.trava import TravaBanco, TravaOcupada
@@ -134,6 +137,10 @@ def _parser() -> argparse.ArgumentParser:
     rod.add_argument("--config-paginas",
                      help="config das páginas fora do LinkedIn (padrão: MOTIM_PAGINAS_CONFIG ou config/paginas.toml)")
     rod.add_argument("--config-ia", help="config da IA, com o modelo (padrão: MOTIM_IA_CONFIG ou config/ia.toml)")
+    rod.add_argument("--config-brave",
+                     help="descoberta: config da Brave, com a cota do mês (padrão: MOTIM_BRAVE_CONFIG ou config/brave.toml)")
+    rod.add_argument("--registro",
+                     help="descoberta: registro de consultas (padrão: MOTIM_REGISTRO_CONSULTAS ou config/consultas.toml)")
 
     rep = sub.add_parser("repontuar", help="recalcula a nota de todos do zero")
     rep.add_argument("--apply", action="store_true", help="grava (sem isto, só simula)")
@@ -158,6 +165,17 @@ def _parser() -> argparse.ArgumentParser:
     son.add_argument("--config-brave", help="config da Brave (padrão: MOTIM_BRAVE_CONFIG ou config/brave.toml)")
     son.add_argument("--registro", help="registro de consultas (padrão: MOTIM_REGISTRO_CONSULTAS ou config/consultas.toml)")
     son.add_argument("--apply", action="store_true", help="chama a Brave e grava a rodada (sem isto, só simula)")
+
+    fon = sub.add_parser("fonte", help="liga ou desliga uma fonte (tabela fontes)")
+    fon_sub = fon.add_subparsers(dest="acao_fonte", required=True)
+    lig = fon_sub.add_parser("ligar", help="liga a fonte; a Brave também sincroniza o registro de consultas")
+    lig.add_argument("codigo", help="código da fonte (ex.: brave_search)")
+    lig.add_argument("--registro", help="registro de consultas (padrão: MOTIM_REGISTRO_CONSULTAS ou config/consultas.toml)")
+    lig.add_argument("--apply", action="store_true", help="grava (sem isto, só mostra o que mudaria)")
+    des = fon_sub.add_parser("desligar", help="desliga a fonte, com motivo")
+    des.add_argument("codigo", help="código da fonte (ex.: brave_search)")
+    des.add_argument("--motivo", required=True, help="por que a fonte fica desligada (gravado na tabela fontes)")
+    des.add_argument("--apply", action="store_true", help="grava (sem isto, só mostra o que mudaria)")
 
     hub = sub.add_parser("hubspot", help="integração com o HubSpot")
     hub_sub = hub.add_subparsers(dest="acao_hubspot", required=True)
@@ -264,6 +282,8 @@ def main(
             return _sondar(banco, args, relogio, dizer, transporte_brave or transporte_urllib, dormir, monotonico)
         if args.comando == "importar":
             return _importar(banco, args, relogio, dizer)
+        if args.comando == "fonte":
+            return _fonte(banco, args, relogio, dizer)
         if args.comando == "cowork" and args.acao_cowork == "gerar":
             return _cowork_gerar(banco, args.data, args.lista, args.apply, relogio, dizer)
         if args.comando == "cowork":
@@ -285,6 +305,9 @@ def main(
             parametros = {"lista": args.lista, "horas_validade_exclusoes": config().exclusoes.horas_validade,
                           **marca}
         servicos = dict(adaptadores or {})
+        if args.etapa == "descoberta" and FONTE_BRAVE not in servicos:
+            _montar_brave(banco, servicos, parametros, args, os.environ if ambiente is None else ambiente,
+                          transporte_brave, dormir, monotonico, dizer)
         if args.etapa == "enriquecimento":
             config_paginas = carregar_config_paginas(args.config_paginas)
             if not config_paginas.ligada:
@@ -346,6 +369,98 @@ def main(
     except ErroConfigAgenda as exc:
         dizer(f"ERRO de configuração da agenda: {exc}")
         return SAIDA_FALHA
+
+
+def _montar_brave(banco: Path, servicos: dict, parametros: dict, args: argparse.Namespace,
+                  ambiente: Mapping[str, str], transporte: Transporte | None, dormir: Callable[[float], None],
+                  monotonico: Callable[[], float], dizer) -> None:
+    """Monta a fonte da Brave da etapa de descoberta (decisões 18 e 21).
+
+    Só quando a fonte está ligada na tabela ``fontes`` (ou nomeada em
+    ``--fonte``). Montar não chama nada: o adaptador nasce na execução, com o
+    registro sincronizado e a cota do banco, e a simulação nunca o monta. Sem a
+    chave, a descoberta pula as consultas da Brave com o motivo, sem erro
+    fatal (``parametros["sem_adaptador"]``). Chave presente e mal formada é erro.
+    """
+    conn = abrir(banco, somente_leitura=True)
+    try:
+        ativa = fonte_ativa(conn, FONTE_BRAVE, args.fonte)
+    finally:
+        conn.close()
+    if not ativa:
+        return
+    token = ambiente.get(VARIAVEL_TOKEN_BRAVE, "").strip()
+    if not token:
+        parametros["sem_adaptador"] = {FONTE_BRAVE: f"{VARIAVEL_TOKEN_BRAVE} não definido"}
+        dizer(f"aviso: a fonte {FONTE_BRAVE} está ligada, mas {VARIAVEL_TOKEN_BRAVE} não está definido: "
+              "a descoberta pula as consultas da Brave")
+        return
+    if not chave_bem_formada(token):
+        raise ErroConfiguracaoBrave(f"{VARIAVEL_TOKEN_BRAVE} malformado (tem espaço ou caractere de controle)")
+    config = carregar_config_brave(args.config_brave)
+    registro = carregar_registro(args.registro)
+    servicos[FONTE_BRAVE] = FonteBrave(token, config, registro, args.teto_chamadas,
+                                       transporte=transporte or transporte_urllib, dormir=dormir,
+                                       monotonico=monotonico)
+    parametros["registro_versao"] = registro.versao
+    parametros["cota_mensal_brave"] = config.cota_mensal
+
+
+def _fonte(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) -> int:
+    """Liga ou desliga uma fonte. Simula por padrão; com --apply, grava.
+
+    Ligar a Brave também leva o registro de consultas para o banco, pelo mesmo
+    ``sincronizar_registro`` da descoberta e da sondagem: é dele que a guarda
+    do ciclo lê as consultas ativas.
+    """
+    ligar = args.acao_fonte == "ligar"
+    registro = carregar_registro(args.registro) if ligar else None
+    das_consultas = [c for c in registro.consultas if c.fonte == args.codigo] if registro else []
+    motivo = None if ligar else args.motivo.strip()
+    if not ligar and not motivo:
+        dizer("RECUSADO: --motivo não pode ficar vazio")
+        return SAIDA_ARGUMENTO
+
+    def ler(conn: sqlite3.Connection):
+        return conn.execute("SELECT enabled, motivo_desligada FROM fontes WHERE codigo = ?", (args.codigo,)).fetchone()
+
+    if not args.apply:
+        conn = abrir(banco, somente_leitura=True)
+        try:
+            linha = ler(conn)
+        finally:
+            conn.close()
+        if linha is None:
+            dizer(f"RECUSADO: fonte desconhecida: {args.codigo!r}")
+            return SAIDA_ARGUMENTO
+        agora = "ligada" if linha["enabled"] else f"desligada ({linha['motivo_desligada']})"
+        dizer(f"[simulação] fonte {args.codigo}: hoje {agora}; ficaria {'ligada' if ligar else 'desligada'}.")
+        if das_consultas:
+            dizer(f"[simulação] sincronizaria o registro versão {registro.versao}: "  # type: ignore[union-attr]
+                  f"{len(das_consultas)} consulta(s) desta fonte, {sum(c.enabled for c in das_consultas)} ligada(s).")
+        dizer("[simulação] nada gravado. Use --apply para gravar.")
+        return SAIDA_OK
+
+    with TravaBanco(banco):
+        conn = abrir(banco)
+        try:
+            if ler(conn) is None:
+                dizer(f"RECUSADO: fonte desconhecida: {args.codigo!r}")
+                return SAIDA_ARGUMENTO
+            if das_consultas:
+                # Antes de ligar: se o registro não sincroniza, a fonte fica como estava.
+                sincronizar_registro(conn, registro, agora_iso(relogio))  # type: ignore[arg-type]
+            conn.execute("BEGIN")
+            conn.execute("UPDATE fontes SET enabled = ?, motivo_desligada = ? WHERE codigo = ?",
+                         (int(ligar), motivo, args.codigo))
+            conn.execute("COMMIT")
+        finally:
+            conn.close()
+    if das_consultas:
+        dizer(f"registro versão {registro.versao} sincronizado: {len(das_consultas)} consulta(s) "  # type: ignore[union-attr]
+              f"de {args.codigo}.")
+    dizer(f"fonte {args.codigo} {'ligada' if ligar else 'desligada'}.")
+    return SAIDA_OK
 
 
 def _montar_ia(servicos: dict, parametros: dict, config_ia: str | None, ambiente: Mapping[str, str],
