@@ -37,7 +37,7 @@ from motim_crawler.adaptadores import (
     conferir_estrutura,
 )
 from motim_crawler.banco import tem_lapide
-from motim_crawler.brave.cliente import FONTE, ErroDisjuntor, ErroTetoRodada, ResultadoBrave
+from motim_crawler.brave.cliente import FONTE, ErroDisjuntor, ErroTetoRodada, ResultadoBrave, motivo_da_parada
 from motim_crawler.brave.config import ConfigBrave
 from motim_crawler.brave.cota import ControleCota, mes_de, usadas_no_mes
 from motim_crawler.chave import TIPO_CHAVE_FORTE
@@ -229,7 +229,7 @@ class Sondagem:
                 _serie(conn, rodada_id, consulta.id, "erro", Motivo.ERRO_API, str(exc), exc.http_status, exc.chamadas)
                 return StatusRodada.ABORTADA
             except (ErroCota, ErroTetoRodada, ErroDisjuntor) as exc:
-                motivo, porque = _motivo_da_parada(exc)
+                motivo, porque = motivo_da_parada(exc)
                 c.chamadas += exc.chamadas
                 _serie(conn, rodada_id, consulta.id, "pendente", motivo, str(exc), exc.http_status, exc.chamadas)
                 c.pendentes += 1
@@ -309,14 +309,6 @@ class Sondagem:
                 m.novos_unicos += 1
                 c.novos += 1
         return m
-
-
-def _motivo_da_parada(exc: ErroFonte) -> tuple[Motivo, str]:
-    if isinstance(exc, ErroTetoRodada):
-        return Motivo.ADIADO_POR_TETO, "teto de chamadas da sondagem atingido antes desta consulta"
-    if isinstance(exc, ErroDisjuntor):
-        return Motivo.ERRO_API, "disjuntor aberto antes desta consulta"
-    return Motivo.COTA, "cota esgotada antes desta consulta"
 
 
 def _gravar_medida(conn: sqlite3.Connection, rodada_id: int, consulta_id: int, resultado: object,

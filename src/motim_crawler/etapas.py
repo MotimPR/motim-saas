@@ -12,14 +12,17 @@ from urllib.parse import urlsplit
 
 from motim_crawler import VERSAO_REGRAS, regua
 from motim_crawler.adaptadores import (
+    AdaptadorFonte,
     Consulta,
     ErroConta,
     ErroCota,
     ErroFonte,
+    FonteComPreparo,
     ItemBusca,
     conferir_estrutura,
 )
 from motim_crawler.banco import tem_lapide
+from motim_crawler.brave.cliente import ErroDisjuntor, ErroTetoRodada, motivo_da_parada
 from motim_crawler.chave import TIPO_CHAVE_FORTE, VERSAO_CHAVE
 from motim_crawler.evidencia import Forca
 from motim_crawler.motivos import Motivo
@@ -34,7 +37,16 @@ TETO_CHAMADAS_PADRAO = 100
 
 
 class Descoberta:
-    """Etapa 1. Gate de entrada no BANCO: só a âncora de ex-aluno descarta."""
+    """Etapa 1. Gate de entrada no BANCO: só a âncora de ex-aluno descarta.
+
+    As fontes chegam em ``ctx.adaptadores``: um adaptador pronto (o protocolo
+    ``AdaptadorFonte``) ou uma fonte que monta o adaptador na execução, com o
+    banco da rodada (``FonteComPreparo``, como a Brave, que sincroniza o
+    registro e confere a cota no banco). A fonte desligada não é preparada,
+    salvo quando nomeada em ``--fonte``. A fonte ativa sem adaptador (a CLI
+    diz o porquê em ``parametros["sem_adaptador"]``, como a Brave sem chave)
+    deixa as consultas puladas e a rodada parcial, sem erro fatal.
+    """
 
     nome = "descoberta"
 
@@ -63,10 +75,40 @@ class Descoberta:
     def _teto(self, ctx: Contexto) -> int:
         return int(ctx.parametros.get("teto_chamadas") or TETO_CHAMADAS_PADRAO)
 
+    def _sem_adaptador(self, ctx: Contexto, fonte: str) -> str:
+        motivos = ctx.parametros.get("sem_adaptador") or {}
+        motivo = motivos.get(fonte) if isinstance(motivos, dict) else None
+        return f"sem adaptador: {motivo}" if motivo else "sem adaptador"
+
+    def _ativas_sem_adaptador(self, ctx: Contexto) -> list[str]:
+        motivos = ctx.parametros.get("sem_adaptador") or {}
+        nomeada = ctx.parametros.get("fonte")
+        return [f for f in (motivos if isinstance(motivos, dict) else {})
+                if fonte_ativa(ctx.conn, f, nomeada)]  # type: ignore[arg-type]
+
+    def _adaptadores(self, ctx: Contexto) -> dict[str, AdaptadorFonte]:
+        """Prepara, com o banco da rodada, as fontes ativas que montam o adaptador na execução."""
+        nomeada = ctx.parametros.get("fonte")
+        prontos: dict[str, AdaptadorFonte] = {}
+        for codigo, servico in ctx.adaptadores.items():
+            if isinstance(servico, FonteComPreparo):
+                if fonte_ativa(ctx.conn, codigo, nomeada):  # type: ignore[arg-type]
+                    prontos[codigo] = servico.preparar(ctx.conn, ctx.relogio)
+            else:
+                prontos[codigo] = servico
+        return prontos
+
     def planejar(self, ctx: Contexto) -> Plano:
         consultas = self._consultas(ctx.conn, ctx.parametros.get("fonte"))  # type: ignore[arg-type]
         teto = self._teto(ctx)
         linhas = [f"{len(consultas)} consulta(s) ativas; teto de {teto} chamada(s) por rodada."]
+        nomeada = ctx.parametros.get("fonte")
+        for codigo, servico in ctx.adaptadores.items():
+            # Só lê: a simulação nunca prepara a fonte nem chama o adaptador.
+            if isinstance(servico, FonteComPreparo) and fonte_ativa(ctx.conn, codigo, nomeada):  # type: ignore[arg-type]
+                linhas.extend(servico.plano(ctx.conn, ctx.relogio))
+        for fonte in self._ativas_sem_adaptador(ctx):
+            linhas.append(f"[{fonte}] fonte ligada, mas pulada ({self._sem_adaptador(ctx, fonte)}).")
         estimadas = 0
         for consulta in consultas:
             tem = consulta.fonte in ctx.adaptadores
@@ -76,24 +118,27 @@ class Descoberta:
             elif tem:
                 situacao = "ficaria pendente (teto)"
             else:
-                situacao = "pulada (sem adaptador)"
+                situacao = f"pulada ({self._sem_adaptador(ctx, consulta.fonte)})"
             linhas.append(f"  [{consulta.fonte}] consulta {consulta.id}, tier {consulta.tier}: {situacao}")
         linhas.append(f"Chamadas estimadas: {estimadas} (simulado, nenhuma chamada feita).")
         return Plano(linhas, estimadas)
 
     def executar(self, ctx: Contexto, rodada_id: int, c: Contadores) -> StatusRodada:
         conn = ctx.conn
+        # Antes de ler as consultas: a Brave sincroniza o registro aqui.
+        adaptadores = self._adaptadores(ctx)
         consultas = self._consultas(conn, ctx.parametros.get("fonte"))  # type: ignore[arg-type]
         teto = self._teto(ctx)
         lista = str(ctx.parametros.get("lista", "direito_usp"))
         lista_id = conn.execute("SELECT id FROM listas WHERE codigo = ?", (lista,)).fetchone()
         if lista_id is None:
             raise ValueError(f"lista desconhecida: {lista}")
-        parcial = False
+        # A fonte ativa sem adaptador (a Brave sem chave) pula com motivo: parcial, nunca ok.
+        parcial = bool(self._ativas_sem_adaptador(ctx))
         for indice, consulta in enumerate(consultas):
-            adaptador = ctx.adaptadores.get(consulta.fonte)
+            adaptador = adaptadores.get(consulta.fonte)
             if adaptador is None:
-                _serie(conn, rodada_id, consulta.id, "pulada", None, "sem adaptador")
+                _serie(conn, rodada_id, consulta.id, "pulada", None, self._sem_adaptador(ctx, consulta.fonte))
                 parcial = True
                 continue
             if c.chamadas >= teto:
@@ -108,12 +153,15 @@ class Descoberta:
                 c.erros += 1
                 _serie(conn, rodada_id, consulta.id, "erro", Motivo.ERRO_API, str(exc), exc.http_status, exc.chamadas)
                 return StatusRodada.ABORTADA
-            except ErroCota as exc:
+            except (ErroCota, ErroTetoRodada, ErroDisjuntor) as exc:
+                # Cota do mês, teto da rodada ou disjuntor: a consulta e as
+                # restantes ficam pendentes, pela mesma regra da sondagem.
+                motivo, porque = motivo_da_parada(exc)
                 c.chamadas += exc.chamadas
-                _serie(conn, rodada_id, consulta.id, "pendente", Motivo.COTA, str(exc), exc.http_status, exc.chamadas)
+                _serie(conn, rodada_id, consulta.id, "pendente", motivo, str(exc), exc.http_status, exc.chamadas)
                 c.pendentes += 1
                 for resto in consultas[indice + 1:]:
-                    _serie(conn, rodada_id, resto.id, "pendente", Motivo.COTA, "cota esgotada antes desta consulta")
+                    _serie(conn, rodada_id, resto.id, "pendente", motivo, porque)
                     c.pendentes += 1
                 return StatusRodada.PARCIAL
             except ErroFonte as exc:
@@ -129,6 +177,14 @@ class Descoberta:
             _serie(conn, rodada_id, consulta.id, "ok", None, None, resultado.http_status, resultado.chamadas,
                    len(resultado.itens), c.novos - antes[0], c.duplicados - antes[1], c.descartados - antes[2])
         return StatusRodada.PARCIAL if parcial else StatusRodada.OK
+
+
+def fonte_ativa(conn: sqlite3.Connection, codigo: str, nomeada: str | None) -> bool:
+    """Ligada na tabela ``fontes`` ou nomeada em ``--fonte``; com ``--fonte``, só a nomeada."""
+    if nomeada is not None and codigo != nomeada:
+        return False
+    linha = conn.execute("SELECT enabled FROM fontes WHERE codigo = ?", (codigo,)).fetchone()
+    return linha is not None and (bool(linha[0]) or codigo == nomeada)
 
 
 def _serie(conn: sqlite3.Connection, rodada_id: int, consulta_id: int, status: str, motivo: Motivo | None,

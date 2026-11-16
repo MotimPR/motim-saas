@@ -40,9 +40,9 @@ máximo ``TETO_POR_EMPRESA_NO_DIA`` pessoas da mesma empresa.
 Pausado volta para a reconfirmação do Cowork (``pausado_volta_a_reconfirmar``)
 pela regra da proposta: o motivo é a posição nova fora do perfil, quem pausou
 foi a automação (o gate ou a regra aplicada à reconfirmação do Cowork) e o
-prazo, ``DIAS_PARA_REVER_PAUSADO``, conta da pausa ou da última reconfirmação
-concluída. A pausa marcada por uma pessoa fica: a automação só desfaz o que
-ela mesma fez.
+prazo, ``DIAS_PARA_REVER_PAUSADO`` (365 dias, decisão 31), conta da pausa ou
+da última reconfirmação concluída. A pausa marcada por uma pessoa fica: a
+automação só desfaz o que ela mesma fez.
 """
 
 from __future__ import annotations
@@ -109,12 +109,11 @@ MOTIVO_VALOR_GATE = "gate da lista"
 MOTIVO_VALOR_RECONFIRMACAO = "reconfirmação do Cowork: cargo mudou"
 PAUSAS_DA_AUTOMACAO: frozenset[str] = frozenset({MOTIVO_VALOR_GATE, MOTIVO_VALOR_RECONFIRMACAO})
 
-# Prazo para o pausado voltar à reconfirmação do Cowork. HIPÓTESE: a proposta
-# não dá um prazo para a volta do pausado. O valor segue a revisão anual do
-# confirmado não abordado (decisão 8 da segunda rodada, 13/11/2026), que é o
-# caso do pausado, até o Felipe decidir. Como nas outras validades, o último
-# dia ainda conta como dentro da pausa: no dia 365 a pessoa segue pausada; no
-# 366, volta.
+# Prazo para o pausado voltar à reconfirmação do Cowork: 365 dias depois da
+# pausa ou da última reconfirmação, a mais nova das duas (decisão 31 da
+# proposta, seguindo a revisão anual do confirmado não abordado). Como nas
+# outras validades, o último dia ainda conta como dentro da pausa: no dia 365
+# a pessoa segue pausada; no 366, volta.
 DIAS_PARA_REVER_PAUSADO = 365
 
 # Ordem das exclusões: pedido de saída antes de tudo.

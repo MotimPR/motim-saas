@@ -22,7 +22,9 @@ Felipe pelo Agendador de Tarefas do Windows, com trava contra duas rodadas.
   vida a rodada ``ok`` com essa marca: rodada manual (sondagem, importação,
   Cowork, comando avulso) é gravada do mesmo jeito, mas sem a marca, e não
   esconde um agendador parado.
-- Guarda por pré-condição de dado: sem consulta ativa, a descoberta não roda;
+- Guarda por pré-condição de dado: sem consulta ativa (a Brave nasce
+  desligada e liga com ``fonte ligar brave_search``), ou com a Brave ligada e
+  sem ``MOTIM_BRAVE_TOKEN``, a descoberta não roda;
   sem exclusões frescas do HubSpot, a fila não é montada; sem o gate ok neste
   ciclo, a confirmação não roda.
 - Falha (código diferente de 0 e de 5, código negativo, morte por sinal, teto
@@ -52,6 +54,8 @@ from typing import Protocol
 from motim_crawler import VERSAO_REGRAS, __version__
 from motim_crawler.agenda_config import ETAPAS_DO_CICLO, ConfigCiclo
 from motim_crawler.banco import abrir
+from motim_crawler.brave.cliente import FONTE as FONTE_BRAVE
+from motim_crawler.brave.cliente import VARIAVEL_TOKEN as VARIAVEL_TOKEN_BRAVE
 from motim_crawler.fila import bloqueio_por_exclusoes, ultima_sincronizacao_exclusoes
 from motim_crawler.relogio import Relogio, agora_iso
 from motim_crawler.rodada import StatusRodada, reconciliar_orfas
@@ -111,11 +115,27 @@ class ContextoGuarda:
     anteriores: Mapping[str, Situacao]
 
 
+# Fonte de termo que só busca com chave: ligada e sem a chave, a descoberta
+# não teria como chamar, e a guarda pula a etapa com o motivo.
+CHAVES_DAS_FONTES = {FONTE_BRAVE: VARIAVEL_TOKEN_BRAVE}
+
+
 def guarda_descoberta(g: ContextoGuarda) -> str | None:
-    ativas = g.conn.execute(
-        "SELECT count(*) FROM consultas c JOIN fontes f ON f.codigo = c.fonte WHERE c.enabled = 1 AND f.enabled = 1"
-    ).fetchone()[0]
-    return None if ativas else "nenhuma consulta ativa no registro"
+    def fontes(ligada: int) -> list[str]:
+        return [r[0] for r in g.conn.execute(
+            "SELECT DISTINCT c.fonte FROM consultas c JOIN fontes f ON f.codigo = c.fonte "
+            "WHERE c.enabled = 1 AND f.enabled = ? ORDER BY c.fonte", (ligada,))]
+
+    ativas = fontes(1)
+    if not ativas:
+        desligadas = fontes(0)
+        extra = f" (fonte desligada: {', '.join(desligadas)})" if desligadas else ""
+        return f"nenhuma consulta ativa no registro{extra}"
+    sem_chave = [f"{fonte} sem {CHAVES_DAS_FONTES[fonte]}" for fonte in ativas
+                 if fonte in CHAVES_DAS_FONTES and not (g.ambiente.get(CHAVES_DAS_FONTES[fonte]) or "").strip()]
+    if len(sem_chave) == len(ativas):
+        return f"fonte ligada sem chave ({'; '.join(sem_chave)}): a descoberta não tem como buscar"
+    return None
 
 
 def guarda_enriquecimento(g: ContextoGuarda) -> str | None:

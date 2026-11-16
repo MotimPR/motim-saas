@@ -38,6 +38,37 @@ def _descoberta(caminho, relogio, saida, adaptador, *extra, apply=True):
     return _rodar(caminho, relogio, saida, *args, adaptadores={adaptador.codigo: adaptador})
 
 
+# caminho do banco
+
+def test_banco_padrao_e_ancorado_na_raiz_do_clone(tmp_path, monkeypatch, relogio, saida):
+    from motim_crawler.ciclo import argv_base_padrao
+    from motim_crawler.config import CAMINHO_PADRAO_BANCO, caminho_banco
+
+    vistos = []
+    for pasta in ("uma", "outra/mais/funda"):
+        (tmp_path / pasta).mkdir(parents=True)
+        monkeypatch.chdir(tmp_path / pasta)
+        vistos.append(caminho_banco(None))
+    # De qualquer pasta, o mesmo banco: <clone>/data/motim.db, ao lado do .env que o lançador lê.
+    assert vistos[0] == vistos[1] == CAMINHO_PADRAO_BANCO == RAIZ / "data" / "motim.db"
+    assert vistos[0].is_absolute()
+    # O ciclo passa aos filhos o mesmo caminho.
+    assert argv_base_padrao(vistos[0].resolve())[3:5] == ["--db", str(RAIZ / "data" / "motim.db")]
+
+    # O lançador do agendador grava o mesmo caminho, sem --db, rodado de outra pasta.
+    pasta = tmp_path / "agenda"
+    assert main(["agenda", "instalar", "--pythonw", r"C:\x\.venv\Scripts\pythonw.exe", "--saida", str(pasta),
+                 "--apply"], relogio=relogio, saida=saida, ambiente={}) == 0
+    lancador = (pasta / "motim_lancador.pyw").read_text(encoding="utf-8")
+    assert f"BANCO = {str(RAIZ / 'data' / 'motim.db')!r}" in lancador
+    assert f"REPO = {str(RAIZ)!r}" in lancador
+
+    # MOTIM_DB continua vencendo o padrão, e --db vence os dois.
+    monkeypatch.setenv("MOTIM_DB", str(tmp_path / "outro.db"))
+    assert caminho_banco(None) == tmp_path / "outro.db"
+    assert caminho_banco(str(tmp_path / "argumento.db")) == tmp_path / "argumento.db"
+
+
 # init e status
 
 def test_init_simulacao_nao_cria(tmp_path, relogio, saida):
