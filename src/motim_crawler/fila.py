@@ -36,6 +36,13 @@ janela de reabordagem. Quem sobra fica para a leva seguinte, sem mudar de
 status. A lista diária de conferência (``montar_lista_do_dia``) leva no
 máximo ``CAPACIDADE_DIARIA.total`` perfis, as reconfirmações primeiro, e no
 máximo ``TETO_POR_EMPRESA_NO_DIA`` pessoas da mesma empresa.
+
+Pausado volta para a reconfirmação do Cowork (``pausado_volta_a_reconfirmar``)
+pela regra da proposta: o motivo é a posição nova fora do perfil, quem pausou
+foi a automação (o gate ou a regra aplicada à reconfirmação do Cowork) e o
+prazo, ``DIAS_PARA_REVER_PAUSADO``, conta da pausa ou da última reconfirmação
+concluída. A pausa marcada por uma pessoa fica: a automação só desfaz o que
+ela mesma fez.
 """
 
 from __future__ import annotations
@@ -94,6 +101,21 @@ PAIS_BRASIL = "BR"
 HORAS_VALIDADE_EXCLUSOES = 24
 
 FONTE_EXCLUSOES = "hubspot"
+
+# Quem pausa, gravado em motivo_valor. As duas são a automação: o gate da
+# lista e a regra de status_a_gravar aplicada ao cargo que o Cowork viu na
+# reconfirmação (o Cowork informa o cargo; quem decide a pausa é a regra).
+MOTIVO_VALOR_GATE = "gate da lista"
+MOTIVO_VALOR_RECONFIRMACAO = "reconfirmação do Cowork: cargo mudou"
+PAUSAS_DA_AUTOMACAO: frozenset[str] = frozenset({MOTIVO_VALOR_GATE, MOTIVO_VALOR_RECONFIRMACAO})
+
+# Prazo para o pausado voltar à reconfirmação do Cowork. HIPÓTESE: a proposta
+# não dá um prazo para a volta do pausado. O valor segue a revisão anual do
+# confirmado não abordado (decisão 8 da segunda rodada, 13/11/2026), que é o
+# caso do pausado, até o Felipe decidir. Como nas outras validades, o último
+# dia ainda conta como dentro da pausa: no dia 365 a pessoa segue pausada; no
+# 366, volta.
+DIAS_PARA_REVER_PAUSADO = 365
 
 # Ordem das exclusões: pedido de saída antes de tudo.
 ORDEM_EXCLUSOES: tuple[Motivo, ...] = (
@@ -266,6 +288,26 @@ def status_a_gravar(atual: Status, elegibilidade: Elegibilidade) -> tuple[Status
         return None
     novo = (elegibilidade.status_sugerido, elegibilidade.motivo_status)
     return None if novo == (atual, None) else novo
+
+
+def pausado_volta_a_reconfirmar(motivo: Motivo | None, motivo_valor: str | None, pausado_em: datetime | None,
+                                reconferido_em: datetime | None, agora: datetime, *,
+                                dias: int = DIAS_PARA_REVER_PAUSADO) -> bool:
+    """O pausado volta para a lista de reconfirmação do Cowork? Regra pura, sem banco.
+
+    Pela proposta: só a posição nova fora do perfil pausa; só volta sozinho o
+    que a automação pausou (``PAUSAS_DA_AUTOMACAO``); e o prazo conta da
+    pausa ou da última reconfirmação concluída, a mais nova das duas. Sem
+    nenhuma das datas, não volta: nenhuma data nasce sintética.
+    """
+    if dias <= 0:
+        raise ValueError("o prazo do pausado precisa ser positivo")
+    if motivo != Motivo.POSICAO_NOVA_FORA_DO_PERFIL or motivo_valor not in PAUSAS_DA_AUTOMACAO:
+        return False
+    datas = [d for d in (pausado_em, reconferido_em) if d is not None]
+    if not datas:
+        return False
+    return agora - max(datas) > timedelta(days=dias)
 
 
 def mudar_status_na_lista(conn: sqlite3.Connection, pessoa_id: int, lista_id: int, novo: Status, motivo: Motivo | None,
