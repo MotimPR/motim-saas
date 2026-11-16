@@ -645,7 +645,6 @@ def test_migracao_0007_sobre_a_0006_nao_perde_nada(tmp_path, monkeypatch):
 
 def test_0008_vem_logo_depois_da_0007():
     assert _numero_da_migracao("_gate_e_fila.sql") == _numero_da_migracao("_enriquecimento.sql") + 1 == 8
-    assert banco.versao_esperada() == 8
 
 
 def test_migracao_0008_converte_veto_em_estacionado_e_preserva_o_resto(tmp_path):
@@ -672,7 +671,7 @@ def test_migracao_0008_converte_veto_em_estacionado_e_preserva_o_resto(tmp_path)
     antigo.close()
 
     antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
-    assert (antes, depois) == (numero - 1, numero)
+    assert (antes, depois) == (numero - 1, banco.versao_esperada())
     conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -715,4 +714,43 @@ def test_migracao_0008_converte_veto_em_estacionado_e_preserva_o_resto(tmp_path)
     # As referências a pessoas seguem valendo.
     with pytest.raises(banco.ErroIntegridade):
         conn.execute("DELETE FROM pessoas WHERE id = 2")
+    conn.close()
+
+
+# Migração 0009: contatos das conexões do Gaba (decisão 34)
+
+def test_0009_vem_logo_depois_da_0008():
+    assert _numero_da_migracao("_contatos_pessoa.sql") == _numero_da_migracao("_gate_e_fila.sql") + 1 == 9
+
+
+def test_migracao_0009_cria_contatos_e_os_gatilhos_da_lapide(tmp_path):
+    numero = _numero_da_migracao("_contatos_pessoa.sql")
+    caminho = tmp_path / "v8.db"
+    antigo = _banco_na_versao(caminho, numero - 1)
+    antigo.execute("INSERT INTO pessoas (nome, criado_em, atualizado_em) VALUES ('Pessoa Sintética', ?, ?)",
+                   (AGORA, AGORA))
+    pessoas_antes = [tuple(r) for r in antigo.execute("SELECT * FROM pessoas ORDER BY id")]
+    antigo.close()
+
+    antes, depois = banco.criar_ou_migrar(caminho, segredo=SEGREDO_TESTE)
+    assert (antes, depois) == (numero - 1, banco.versao_esperada())
+    conn = banco.abrir(caminho, segredo=SEGREDO_TESTE)
+    assert [tuple(r) for r in conn.execute("SELECT * FROM pessoas ORDER BY id")] == pessoas_antes
+    nomes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger', 'table')")}
+    assert {"contatos_pessoa", "contatos_pessoa_origem", "contatos_pessoa_barra_lapide",
+            "lapides_apagam_contatos"} <= nomes
+    inserir = ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) "
+               "VALUES ('linkedin_slug', ?, ?, ?, ?, '2026-11-12')")
+    conn.execute(inserir, ("perfil-sintetico", "email", "perfil@exemplo.invalid", "export_gaba_conexoes"))
+    conn.execute(inserir, ("perfil-sintetico", "telefone", "+5511987654321", "export_gaba_mensagens"))
+    conn.execute(inserir, ("outro-perfil", "telefone", "+5521987654321", "export_gaba_mensagens"))
+    # Unicidade por chave, tipo e valor.
+    with pytest.raises(banco.ErroIntegridade, match="UNIQUE"):
+        conn.execute(inserir, ("perfil-sintetico", "email", "perfil@exemplo.invalid", "fonte_publica"))
+    # A lápide nova apaga os contatos da chave, e só dela.
+    banco.gravar_lapide(conn, "linkedin_slug", "perfil-sintetico", "pediu_nao_abordar", AGORA, SEGREDO_TESTE)
+    assert [r[0] for r in conn.execute("SELECT chave FROM contatos_pessoa")] == ["outro-perfil"]
+    # E a chave com lápide não recebe contato de novo.
+    with pytest.raises(banco.ErroIntegridade, match="lápide"):
+        conn.execute(inserir, ("perfil-sintetico", "email", "perfil@exemplo.invalid", "export_gaba_conexoes"))
     conn.close()

@@ -47,6 +47,7 @@ from motim_crawler.formacao import (
     Nivel,
     clausulas,
 )
+from motim_crawler.higiene import MARCA_EMAIL, MARCA_TELEFONE, PADRAO_EMAIL, PADRAO_TELEFONE
 from motim_crawler.http import FalhaRede, Requisicao, Transporte, chave_bem_formada, transporte_urllib
 from motim_crawler.normalizacao import dobrar, normalizar_nome, normalizar_regra
 from motim_crawler.termos import casa, primeiro_que_casa
@@ -101,21 +102,19 @@ class ClienteIA(Protocol):
 # Máscara
 
 MARCA_NOME = "[NOME]"
-MARCA_EMAIL = "[EMAIL]"
 MARCA_CPF = "[CPF]"
 MARCA_OAB = "[OAB]"
-MARCA_TELEFONE = "[TELEFONE]"
 
+# Os padrões de e-mail e telefone são os do higienizador da saída (higiene.py).
 # Ordem testada: o e-mail antes do telefone (tem dígitos), a OAB e o CPF antes
 # do telefone (dígitos que pareceriam número de telefone).
 _PADROES_VALOR: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (MARCA_EMAIL, re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
+    (MARCA_EMAIL, PADRAO_EMAIL),
     (MARCA_OAB, re.compile(
         r"\bOAB\s*[/\-]?\s*(?:[A-Za-z]{2}\b)?\s*,?\s*(?:sob\s+o\s+)?(?:n[º°o]?\.?\s*)?[:\-]?\s*"
         r"\d{1,3}(?:[.\s]?\d{3})?(?:\s*[/\-]\s*[A-Za-z]{2}\b)?", re.IGNORECASE)),
     (MARCA_CPF, re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")),
-    (MARCA_TELEFONE, re.compile(
-        r"(?<![\w])(?:\+\d{1,3}[\s.\-]?)?\(?\d{2}\)?[\s.\-]?9?\s?\d{4}[\s.\-]?\d{4}(?!\d)")),
+    (MARCA_TELEFONE, PADRAO_TELEFONE),
 )
 
 PARTICULAS = frozenset({"de", "da", "do", "dos", "das", "e", "del", "della", "di", "van", "von", "y"})

@@ -531,6 +531,7 @@ def gravar_lapides_da_pessoa(conn: Conexao, pessoa_id: int, motivo: str, criada_
                              segredo: bytes | None) -> int:
     """Lápide de cada chave da pessoa (identificadores). A que já existe fica como está.
 
+    Apaga também o e-mail e o telefone guardados da pessoa (decisão 34).
     Devolve quantas lápides novas entraram. Sem segredo, falha (SegredoAusente).
     """
     from motim_crawler.lapide import VERSAO_HASH_LAPIDE
@@ -544,7 +545,22 @@ def gravar_lapides_da_pessoa(conn: Conexao, pessoa_id: int, motivo: str, criada_
             (hash_chave(tipo, valor, segredo), VERSAO_HASH_LAPIDE, motivo, criada_em),
         )
         novas += cursor.rowcount
+    # O gatilho da 0009 já apaga o contato de cada chave que ganhou lápide; a
+    # chamada explícita cobre a chave que já tinha lápide antes.
+    apagar_contatos_da_pessoa(conn, pessoa_id)
     return novas
+
+
+def apagar_contatos_da_pessoa(conn: Conexao, pessoa_id: int) -> int:
+    """Apaga e-mail e telefone guardados pelas chaves fortes da pessoa (decisão 34).
+
+    Opt-out, eliminação e expurgo passam por aqui ou pela lápide (o gatilho da
+    0009 apaga os contatos da chave que ganha lápide). Devolve quantos saíram.
+    """
+    return conn.execute(
+        "DELETE FROM contatos_pessoa WHERE EXISTS (SELECT 1 FROM identificadores i WHERE i.pessoa_id = ? "
+        "AND i.tipo = contatos_pessoa.tipo_chave AND i.valor = contatos_pessoa.chave)",
+        (pessoa_id,)).rowcount
 
 
 def tem_lapide(conn: Conexao, tipo: str, valor: str, segredo: bytes | None) -> bool:
