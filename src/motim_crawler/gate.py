@@ -38,10 +38,12 @@ from collections import Counter
 from dataclasses import dataclass, replace
 
 from motim_crawler.banco import Conexao, mesclar_na_rodada, transacao
+from motim_crawler.contexto import Contexto as ContextoVinculo, classificar_contexto
 from motim_crawler.fila import (
     HORAS_VALIDADE_EXCLUSOES,
     LISTAS_EM_ORDEM,
     MOTIVO_VALOR_GATE,
+    MOTIVOS_DE_CONTEXTO,
     Lista,
     bloqueio_por_exclusoes,
     carregar_para_fila,
@@ -85,6 +87,9 @@ class DecisaoGate:
     situacao: SituacaoFila
     motivo_situacao: Motivo | None
     disparados: tuple[Motivo, ...]
+    # O escritório de advocacia que a decisão 37 deixa na regra normal, porque
+    # a empresa já é alvo de venda nos warm leads (só para o relatório).
+    escritorio_alvo_de_venda: bool = False
 
 
 def _espera_evidencia_nova(status: Status, motivo: Motivo | None) -> bool:
@@ -114,7 +119,9 @@ def decidir(conn: Conexao, pessoa_id: int, lista: Lista, *, relogio: Relogio,
         elegibilidade = elegivel_para_abordar(replace(pessoa, status_lista=final_status), lista, relogio=relogio,
                                               horas_validade_exclusoes=horas_validade_exclusoes)
     situacao, motivo_situacao, disparados = situacao_na_fila(final_status, final_motivo, elegibilidade)
-    return DecisaoGate(pessoa_id, status, motivo, novo, situacao, motivo_situacao, disparados)
+    escritorio_alvo = (not lista.guiada_por_empresa and pessoa.empresa_alvo_de_venda
+                       and classificar_contexto(pessoa.cargo, pessoa.empresa).contexto == ContextoVinculo.ESCRITORIO)
+    return DecisaoGate(pessoa_id, status, motivo, novo, situacao, motivo_situacao, disparados, escritorio_alvo)
 
 
 def _pessoas_da_lista(conn: Conexao, lista: Lista) -> list[int]:
@@ -242,6 +249,12 @@ class Gate:
             resultado[f"situacao_{d.situacao.value}"] += 1
             if d.motivo_situacao is not None:
                 resultado[f"saida_{d.motivo_situacao.value}"] += 1
+            # Decisão 37: quantos o contexto do vínculo tira da fila de venda,
+            # decisivo ou não, e quantos escritórios ficam pela exceção dos warm leads.
+            for m in MOTIVOS_DE_CONTEXTO & set(d.disparados):
+                resultado[f"contexto_{m.value}"] += 1
+            if d.escritorio_alvo_de_venda:
+                resultado["contexto_escritorio_alvo_de_venda"] += 1
             if d.novo is None:
                 c.duplicados += 1
             elif d.novo[0] == Status.DESCARTADO and d.novo[1] is not None:

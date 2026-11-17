@@ -17,18 +17,279 @@
 # fonte é opcional e vale brave_search quando ausente.
 #
 # Todas as consultas abaixo são hipótese até a F0 (sondagem).
+#
+# Decisão 37 (17/11/2026), depois da F0 no Sales Navigator: o recorte bruto
+# veio quase todo de academia e advocacia. As consultas passam a mirar o
+# decisor de mercado: ganham os termos de mercado (head, C-level, VP, gerente,
+# fundador e fundadora, além dos que já existiam) e as exclusões com "-"
+# (escritório, advogados, tribunal, universidade, professor, juiz, promotor, e
+# as formas femininas). A Brave aceita o "-" antes do termo para excluir; o
+# cliente manda o texto como está, sem tratar operador. A exclusão de
+# "universidade" ficou de fora de todas: o nome da escola da lista é
+# "Universidade de São Paulo", que aparece na formação do próprio ex-aluno, e
+# excluí-lo cortaria a âncora junto (a academia sai pelo gate e pelas
+# exclusões de professor). Como consulta alterada é consulta
+# nova, as versões antigas ficam desligadas com o motivo, e as novas levam o
+# sufixo -v2. O gate tira esses grupos da fila de venda de qualquer jeito:
+# a exclusão na consulta só poupa a cota.
 
 versao = 1
 
-# Direito + USP
+# Decisão 37: decisor de mercado, com exclusões
+
+[[consulta]]
+id = "dusp-diretor-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" diretor -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = true
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretor no título e Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-diretora-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" diretora -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = true
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretora no título e Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-ceo-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" CEO -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com CEO no título e Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-socio-fundador-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" "sócio-fundador" -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de sócio-fundador de empresa com Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-socia-fundadora-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" "sócia-fundadora" -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de sócia-fundadora de empresa com Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-conselheiro-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" conselheiro -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de conselheiro de administração com Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-conselheira-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" conselheira -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de conselheira de administração com Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-presidente-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" presidente -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com presidente no título e Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-presidenta-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" presidenta -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 3
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com presidenta no título e Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-general-counsel-v2"
+texto = 'site:linkedin.com/in "Direito" "USP" "general counsel" -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de general counsel (ponte) com Direito com USP no trecho, em português ou inglês, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "duniv-diretor-v2"
+texto = 'site:linkedin.com/in "Direito" "Universidade de São Paulo" diretor -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretor no título e Direito pela Universidade de São Paulo no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "duniv-diretora-v2"
+texto = 'site:linkedin.com/in "Direito" "Universidade de São Paulo" diretora -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretora no título e Direito pela Universidade de São Paulo no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "largo-diretor-v2"
+texto = 'site:linkedin.com/in "Largo São Francisco" diretor -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretor no título e Largo São Francisco no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "largo-diretora-v2"
+texto = 'site:linkedin.com/in "Largo São Francisco" diretora -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de diretora no título e Largo São Francisco no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "largo-socio-v2"
+texto = 'site:linkedin.com/in "Largo São Francisco" sócio -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de sócio de empresa com Largo São Francisco no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "largo-socia-v2"
+texto = 'site:linkedin.com/in "Largo São Francisco" sócia -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de sócia de empresa com Largo São Francisco no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-head"
+texto = 'site:linkedin.com/in "Direito" "USP" head -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 1
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com head no título (head de área de empresa) e Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-c-level"
+texto = 'site:linkedin.com/in "Direito" "USP" "C-level" -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil que se apresenta como C-level de empresa, com Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-vp"
+texto = 'site:linkedin.com/in "Direito" "USP" VP -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com VP no título e Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-gerente"
+texto = 'site:linkedin.com/in "Direito" "USP" gerente -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil com cargo de gerente de empresa no título e Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-fundador"
+texto = 'site:linkedin.com/in "Direito" "USP" fundador -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de fundador de empresa com Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+[[consulta]]
+id = "dusp-fundadora"
+texto = 'site:linkedin.com/in "Direito" "USP" fundadora -escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora'
+lista = "direito_usp"
+tier = 2
+enabled = true
+critica = false
+fixa_por_estrategia = false
+caso_esperado = "perfil de fundadora de empresa com Direito com USP no trecho, fora de escritório, tribunal e academia"
+hipotese = true
+
+# Desligadas: as versões sem exclusões (trocadas pelas -v2) e a variante de grafia.
+# Só rodam nomeadas e com --forcar.
 
 [[consulta]]
 id = "dusp-diretor"
 texto = 'site:linkedin.com/in "Direito" "USP" diretor'
 lista = "direito_usp"
 tier = 1
-enabled = true
-critica = true
+enabled = false
+motivo_desligada = "trocada por dusp-diretor-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
+critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com cargo de diretor no título e Direito com USP no trecho"
 hipotese = true
@@ -38,8 +299,9 @@ id = "dusp-diretora"
 texto = 'site:linkedin.com/in "Direito" "USP" diretora'
 lista = "direito_usp"
 tier = 1
-enabled = true
-critica = true
+enabled = false
+motivo_desligada = "trocada por dusp-diretora-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
+critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com cargo de diretora no título e Direito com USP no trecho"
 hipotese = true
@@ -49,7 +311,8 @@ id = "dusp-ceo"
 texto = 'site:linkedin.com/in "Direito" "USP" CEO'
 lista = "direito_usp"
 tier = 1
-enabled = true
+enabled = false
+motivo_desligada = "trocada por dusp-ceo-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com CEO no título e Direito com USP no trecho"
@@ -60,7 +323,8 @@ id = "dusp-socio-fundador"
 texto = 'site:linkedin.com/in "Direito" "USP" "sócio-fundador"'
 lista = "direito_usp"
 tier = 2
-enabled = true
+enabled = false
+motivo_desligada = "trocada por dusp-socio-fundador-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil de sócio-fundador de empresa com Direito com USP no trecho"
@@ -71,7 +335,8 @@ id = "dusp-socia-fundadora"
 texto = 'site:linkedin.com/in "Direito" "USP" "sócia-fundadora"'
 lista = "direito_usp"
 tier = 2
-enabled = true
+enabled = false
+motivo_desligada = "trocada por dusp-socia-fundadora-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil de sócia-fundadora de empresa com Direito com USP no trecho"
@@ -82,7 +347,8 @@ id = "dusp-conselheiro"
 texto = 'site:linkedin.com/in "Direito" "USP" conselheiro'
 lista = "direito_usp"
 tier = 2
-enabled = true
+enabled = false
+motivo_desligada = "trocada por dusp-conselheiro-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil de conselheiro de administração com Direito com USP no trecho"
@@ -93,7 +359,8 @@ id = "dusp-conselheira"
 texto = 'site:linkedin.com/in "Direito" "USP" conselheira'
 lista = "direito_usp"
 tier = 2
-enabled = true
+enabled = false
+motivo_desligada = "trocada por dusp-conselheira-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil de conselheira de administração com Direito com USP no trecho"
@@ -104,7 +371,8 @@ id = "dusp-presidente"
 texto = 'site:linkedin.com/in "Direito" "USP" presidente'
 lista = "direito_usp"
 tier = 2
-enabled = true
+enabled = false
+motivo_desligada = "trocada por dusp-presidente-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com presidente no título e Direito com USP no trecho"
@@ -115,7 +383,8 @@ id = "dusp-presidenta"
 texto = 'site:linkedin.com/in "Direito" "USP" presidenta'
 lista = "direito_usp"
 tier = 3
-enabled = true
+enabled = false
+motivo_desligada = "trocada por dusp-presidenta-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com presidenta no título e Direito com USP no trecho"
@@ -126,20 +395,20 @@ id = "dusp-general-counsel"
 texto = 'site:linkedin.com/in "Direito" "USP" "general counsel"'
 lista = "direito_usp"
 tier = 2
-enabled = true
+enabled = false
+motivo_desligada = "trocada por dusp-general-counsel-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil de general counsel (ponte) com Direito com USP no trecho, em português ou inglês"
 hipotese = true
-
-# Direito + Universidade de São Paulo
 
 [[consulta]]
 id = "duniv-diretor"
 texto = 'site:linkedin.com/in "Direito" "Universidade de São Paulo" diretor'
 lista = "direito_usp"
 tier = 1
-enabled = true
+enabled = false
+motivo_desligada = "trocada por duniv-diretor-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com cargo de diretor no título e Direito pela Universidade de São Paulo no trecho"
@@ -150,20 +419,20 @@ id = "duniv-diretora"
 texto = 'site:linkedin.com/in "Direito" "Universidade de São Paulo" diretora'
 lista = "direito_usp"
 tier = 1
-enabled = true
+enabled = false
+motivo_desligada = "trocada por duniv-diretora-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com cargo de diretora no título e Direito pela Universidade de São Paulo no trecho"
 hipotese = true
-
-# Largo São Francisco (o par já liga escola e curso)
 
 [[consulta]]
 id = "largo-diretor"
 texto = 'site:linkedin.com/in "Largo São Francisco" diretor'
 lista = "direito_usp"
 tier = 1
-enabled = true
+enabled = false
+motivo_desligada = "trocada por largo-diretor-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com cargo de diretor no título e Largo São Francisco no trecho"
@@ -174,7 +443,8 @@ id = "largo-diretora"
 texto = 'site:linkedin.com/in "Largo São Francisco" diretora'
 lista = "direito_usp"
 tier = 1
-enabled = true
+enabled = false
+motivo_desligada = "trocada por largo-diretora-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil com cargo de diretora no título e Largo São Francisco no trecho"
@@ -185,7 +455,8 @@ id = "largo-socio"
 texto = 'site:linkedin.com/in "Largo São Francisco" sócio'
 lista = "direito_usp"
 tier = 2
-enabled = true
+enabled = false
+motivo_desligada = "trocada por largo-socio-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil de sócio de empresa com Largo São Francisco no trecho"
@@ -196,13 +467,12 @@ id = "largo-socia"
 texto = 'site:linkedin.com/in "Largo São Francisco" sócia'
 lista = "direito_usp"
 tier = 2
-enabled = true
+enabled = false
+motivo_desligada = "trocada por largo-socia-v2, com as exclusões de escritório, tribunal e academia da decisão 37"
 critica = false
 fixa_por_estrategia = false
 caso_esperado = "perfil de sócia de empresa com Largo São Francisco no trecho"
 hipotese = true
-
-# Desligada de exemplo: só roda nomeada e com --forcar.
 
 [[consulta]]
 id = "largo-de-diretor"

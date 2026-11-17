@@ -116,8 +116,13 @@ def test_toda_chave_do_registro_tem_leitor():
 ESCOLAS = ('"Direito"', '"USP"', '"Universidade de São Paulo"', '"Largo São Francisco"', '"Largo de São Francisco"')
 
 
+def _positivo(texto: str) -> str:
+    """O texto sem as exclusões com "-" (decisão 37): elas não são cargo nem escola."""
+    return re.sub(r"(?<!\S)-\S+", "", texto).strip()
+
+
 def _cargo(texto: str) -> str:
-    resto = texto.replace("site:linkedin.com/in", "")
+    resto = _positivo(texto).replace("site:linkedin.com/in", "")
     for escola in ESCOLAS:
         resto = resto.replace(escola, "")
     return resto.replace('"', "").strip()
@@ -132,7 +137,7 @@ def test_espelho_cargo_da_consulta_e_reconhecido_pelo_classificador():
 def test_consulta_que_o_filtro_da_propria_lista_reprova_e_erro_de_configuracao():
     # Toda consulta da lista direito_usp traz termos que a régua de escola e curso reconhece.
     for c in carregar_registro(VERSIONADO).consultas:
-        assert avaliar_escola_curso(c.texto).forca is not None, c.id
+        assert avaliar_escola_curso(_positivo(c.texto)).forca is not None, c.id
 
 
 def test_caso_esperado_descrito_por_padrao_sem_nome():
@@ -151,7 +156,10 @@ def test_sincroniza_insere_e_e_idempotente(conn):
     linha = conn.execute("SELECT enabled, motivo_desligada, lista, critica, caso_esperado FROM consultas "
                          "WHERE registro_id = 'largo-de-diretor'").fetchone()
     assert linha["enabled"] == 0 and "F0" in linha["motivo_desligada"] and linha["lista"] == "direito_usp"
-    assert conn.execute("SELECT critica FROM consultas WHERE registro_id = 'dusp-diretor'").fetchone()[0] == 1
+    assert conn.execute("SELECT critica FROM consultas WHERE registro_id = 'dusp-diretor-v2'").fetchone()[0] == 1
+    # A versão sem exclusões ficou desligada, com o motivo (decisão 37).
+    antiga = conn.execute("SELECT enabled, motivo_desligada FROM consultas WHERE registro_id = 'dusp-diretor'").fetchone()
+    assert antiga["enabled"] == 0 and "dusp-diretor-v2" in antiga["motivo_desligada"]
 
 
 def test_texto_mudado_com_o_mesmo_id_e_recusado(conn):
@@ -203,3 +211,42 @@ def test_pendentes_pela_ultima_linha_da_serie(conn):
                  (ids["c-2"],))
     conn.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (2, ?, 'ok')", (ids["c-2"],))
     assert pendentes_no_banco(conn) == {"c-1"}
+
+
+# Decisão 37: as consultas miram o decisor de mercado.
+
+EXCLUSOES_DECISAO_37 = ("-escritório", "-advogados", "-tribunal", "-professor", "-professora", "-juiz", "-juíza",
+                        "-promotor", "-promotora")
+
+
+def test_consultas_ligadas_excluem_escritorio_tribunal_e_academia():
+    ligadas = [c for c in carregar_registro(VERSIONADO).consultas if c.enabled]
+    assert ligadas
+    for c in ligadas:
+        assert c.id.endswith("-v2") or c.id in {"dusp-head", "dusp-c-level", "dusp-vp", "dusp-gerente",
+                                                "dusp-fundador", "dusp-fundadora"}, c.id
+        for exclusao in EXCLUSOES_DECISAO_37:
+            assert f" {exclusao}" in c.texto, (c.id, exclusao)
+        # "universidade" não entra: o nome da escola da lista o contém.
+        assert "-universidade" not in c.texto
+        # Só o que o cliente já aceita: site:, aspas, termo solto e o "-" de exclusão.
+        assert " OR " not in c.texto and c.texto.startswith("site:linkedin.com/in ")
+
+
+def test_consultas_ligadas_tem_termos_de_mercado_e_formas_femininas():
+    textos = " ".join(c.texto for c in carregar_registro(VERSIONADO).consultas if c.enabled)
+    for termo in ("diretor", "diretora", "head", '"C-level"', "VP", "gerente", "conselheiro", "conselheira",
+                  "fundador", "fundadora", "presidenta", '"sócia-fundadora"', "sócia"):
+        assert f" {termo} " in textos, termo
+
+
+def test_cada_consulta_trocada_fica_desligada_com_o_motivo():
+    registro = carregar_registro(VERSIONADO)
+    por_id = {c.id: c for c in registro.consultas}
+    trocadas = [c for c in registro.consultas if c.id.endswith("-v2")]
+    assert len(trocadas) == 16
+    for nova in trocadas:
+        antiga = por_id[nova.id.removesuffix("-v2")]
+        assert not antiga.enabled and nova.id in antiga.motivo_desligada
+        assert nova.texto.startswith(antiga.texto + " -")
+        assert nova.critica == (antiga.id in {"dusp-diretor", "dusp-diretora"}) and not antiga.critica
