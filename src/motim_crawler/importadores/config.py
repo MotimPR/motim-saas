@@ -85,6 +85,8 @@ class ConfigCvm:
 class ConfigImportadores:
     connections: ConfigCarga
     cvm: ConfigCvm
+    # Empresas dos warm leads (decisão 35): os levantamentos do Sales Navigator.
+    warm_leads: ConfigCarga
 
 
 def caminho_config(argumento: str | None = None) -> Path:
@@ -173,10 +175,11 @@ def carregar_config(argumento: str | None = None) -> ConfigImportadores:
         raise ErroConfigImportadores(f"config dos importadores não encontrado em {caminho}") from None
     except tomllib.TOMLDecodeError as exc:
         raise ErroConfigImportadores(f"config dos importadores ilegível ({caminho}): {exc}") from None
-    sobram = set(dados) - {"connections", "cvm"}
+    sobram = set(dados) - {"connections", "cvm", "warm_leads"}
     if sobram:
         raise ErroConfigImportadores(f"seções desconhecidas: {', '.join(sorted(sobram))}")
     connections = _carga(_secao(dados, "connections", _CHAVES_CARGA))
+    warm_leads = _carga(_secao(dados, "warm_leads", _CHAVES_CARGA))
     cvm = _secao(dados, "cvm", _CHAVES_CARGA | {"encoding", "separador", "arquivo", "url_conjunto", "colunas",
                                                 "papel_por_cargo"})
     encoding = _texto(cvm, "encoding")
@@ -197,4 +200,5 @@ def carregar_config(argumento: str | None = None) -> ConfigImportadores:
     return ConfigImportadores(
         connections=connections,
         cvm=ConfigCvm(_carga(cvm), encoding, separador, arquivo, url, colunas, _papel_por_cargo(cvm["papel_por_cargo"])),
+        warm_leads=warm_leads,
     )

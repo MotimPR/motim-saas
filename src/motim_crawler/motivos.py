@@ -41,6 +41,10 @@ class Categoria(StrEnum):
     INCONCLUSIVO = "inconclusivo"
     # Mudou de emprego e a posição nova não serve.
     PAUSA = "pausa"
+    # O rótulo da empresa na lista guiada pela empresa (warm leads, decisão 35)
+    # tira a pessoa da fila de venda: a empresa saiu da lista ou é parceira.
+    # Revalidado a cada carga das empresas; reversível, como o cargo.
+    EMPRESA = "empresa"
     # Abordado há pouco: espera a janela de reabordagem sem mudar de status.
     # Só recusa a fila; nunca vira motivo gravado na pessoa.
     REABORDAGEM = "reabordagem"
@@ -79,6 +83,14 @@ class Motivo(StrEnum):
     SETOR_PUBLICO = "setor_publico"
     ACADEMIA = "academia"
     ABAIXO_NIVEL_DECISAO = "abaixo_nivel_decisao"
+    # Lista guiada pela empresa (warm leads, decisão 35, migração 0010): a
+    # pessoa não está mais numa empresa-alvo da lista.
+    FORA_DA_EMPRESA_ALVO = "fora_da_empresa_alvo"
+    # Rótulo da empresa na lista guiada pela empresa (migração 0010).
+    # A empresa saiu da lista ("FORA DA LISTA:" ou sumiu da carga).
+    EMPRESA_FORA_DA_LISTA = "empresa_fora_da_lista"
+    # Possível parceira: vai para a fila de parceria, nunca para a de venda.
+    EMPRESA_PARCEIRA = "empresa_parceira"
     # Estado do CRM
     NEGOCIACAO_ABERTA = "negociacao_aberta"
     # Admissão no banco (resultado que nem vira pessoa)
@@ -115,6 +127,9 @@ class Motivo(StrEnum):
     # Campo mínimo da fila (decisão 15 de 13/11/2026): sem empresa atual
     # conhecida (migração 0008).
     FALTA_EMPRESA = "falta_empresa"
+    # A relação da empresa com a Motim está "A CONFIRMAR:" no levantamento
+    # dos warm leads: espera a conferência antes da fila (migração 0010).
+    EMPRESA_A_CONFIRMAR = "empresa_a_confirmar"
     # Inconclusivos
     ERRO_API = "erro_api"
     COTA = "cota"
@@ -148,6 +163,9 @@ CATEGORIA: dict[Motivo, Categoria] = {
     Motivo.SETOR_PUBLICO: Categoria.CARGO_ATUAL,
     Motivo.ACADEMIA: Categoria.CARGO_ATUAL,
     Motivo.ABAIXO_NIVEL_DECISAO: Categoria.CARGO_ATUAL,
+    Motivo.FORA_DA_EMPRESA_ALVO: Categoria.CARGO_ATUAL,
+    Motivo.EMPRESA_FORA_DA_LISTA: Categoria.EMPRESA,
+    Motivo.EMPRESA_PARCEIRA: Categoria.EMPRESA,
     Motivo.NEGOCIACAO_ABERTA: Categoria.CRM,
     Motivo.URL_NAO_PERFIL: Categoria.ADMISSAO,
     Motivo.TITULO_ILEGIVEL: Categoria.ADMISSAO,
@@ -168,6 +186,7 @@ CATEGORIA: dict[Motivo, Categoria] = {
     Motivo.CARGO_DESATUALIZADO: Categoria.TRANSITORIO,
     Motivo.PAPEL_A_CLASSIFICAR: Categoria.TRANSITORIO,
     Motivo.FALTA_EMPRESA: Categoria.TRANSITORIO,
+    Motivo.EMPRESA_A_CONFIRMAR: Categoria.TRANSITORIO,
     Motivo.ERRO_API: Categoria.INCONCLUSIVO,
     Motivo.COTA: Categoria.INCONCLUSIVO,
     Motivo.ADIADO_POR_TETO: Categoria.INCONCLUSIVO,
@@ -198,6 +217,7 @@ STATUS_POR_CATEGORIA: dict[Categoria, Status] = {
     Categoria.PERMANENTE: Status.ESTACIONADO,
     Categoria.CARGO_ATUAL: Status.ESTACIONADO,
     Categoria.CRM: Status.ESTACIONADO,
+    Categoria.EMPRESA: Status.ESTACIONADO,
     Categoria.TRANSITORIO: Status.A_CONFIRMAR,
     Categoria.INCONCLUSIVO: Status.A_CONFIRMAR,
     Categoria.PAUSA: Status.PAUSADO,
@@ -209,7 +229,7 @@ CATEGORIAS_POR_STATUS: dict[Status, frozenset[Categoria]] = {
     Status.DESCARTADO: frozenset({Categoria.ANCORA}),
     Status.A_CONFIRMAR: frozenset({Categoria.TRANSITORIO, Categoria.INCONCLUSIVO}),
     Status.ESTACIONADO: frozenset({Categoria.PERMANENTE, Categoria.CARGO_ATUAL, Categoria.CRM,
-                                   Categoria.INCONCLUSIVO}),
+                                   Categoria.INCONCLUSIVO, Categoria.EMPRESA}),
     Status.PAUSADO: frozenset({Categoria.PAUSA}),
 }
 
@@ -229,7 +249,8 @@ class SituacaoFila(StrEnum):
     PENDENTE = "pendente"
     # Exclusão, veto permanente, estado do CRM ou âncora contrariada.
     VETADA = "vetada"
-    # Cargo atual fora do recorte da lista.
+    # Cargo atual fora do recorte da lista (ou, na lista guiada pela empresa,
+    # a empresa fora da fila de venda).
     FORA_DO_RECORTE = "fora_do_recorte"
     # Posição nova fora do perfil, depois da confirmação.
     PAUSADA = "pausada"
@@ -245,6 +266,7 @@ SITUACAO_POR_CATEGORIA: dict[Categoria, SituacaoFila] = {
     Categoria.ANCORA: SituacaoFila.VETADA,
     Categoria.CRM: SituacaoFila.VETADA,
     Categoria.CARGO_ATUAL: SituacaoFila.FORA_DO_RECORTE,
+    Categoria.EMPRESA: SituacaoFila.FORA_DO_RECORTE,
     Categoria.PAUSA: SituacaoFila.PAUSADA,
     Categoria.REABORDAGEM: SituacaoFila.JA_ABORDADA,
     Categoria.TRANSITORIO: SituacaoFila.PENDENTE,
