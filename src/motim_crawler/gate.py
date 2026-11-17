@@ -21,6 +21,10 @@ função que decide a fila, a leva, a lista do Cowork e a abordagem. A terceira
 camada vai para ``elegibilidade_lista``, uma linha por pessoa e lista, e toda
 saída da fila leva motivo do vocabulário fechado (CHECK no banco).
 
+Sem lista nos parâmetros, o gate roda todas as listas, na ordem de vazão
+(``fila.LISTAS_EM_ORDEM``: a direito_usp e depois a warm_leads, que é guiada
+pela empresa); é assim que o ciclo diário o chama.
+
 Sem exclusões frescas do HubSpot, o gate não grava nada: a rodada é abortada
 antes de olhar qualquer pessoa (falha fechado, como a fila). Simulação por
 padrão; ``--apply`` grava, pessoa a pessoa, e falha numa pessoa conta como
@@ -36,6 +40,7 @@ from dataclasses import dataclass, replace
 from motim_crawler.banco import Conexao, mesclar_na_rodada, transacao
 from motim_crawler.fila import (
     HORAS_VALIDADE_EXCLUSOES,
+    LISTAS_EM_ORDEM,
     MOTIVO_VALOR_GATE,
     Lista,
     bloqueio_por_exclusoes,
@@ -152,11 +157,15 @@ class Gate:
     nome = ETAPA_GATE
 
     def escopo(self, ctx: Contexto) -> str:
-        return f"lista={ctx.parametros.get('lista', 'direito_usp')}"
+        return f"lista={ctx.parametros.get('lista') or 'todas'}"
 
     @staticmethod
-    def _lista(ctx: Contexto) -> Lista:
-        return Lista(str(ctx.parametros.get("lista") or "direito_usp"))
+    def _listas(ctx: Contexto) -> list[Lista]:
+        codigo = ctx.parametros.get("lista")
+        if codigo:
+            return [Lista(str(codigo))]
+        existentes = {r[0] for r in ctx.conn.execute("SELECT codigo FROM listas")}
+        return [lista for lista in LISTAS_EM_ORDEM if lista.codigo in existentes]
 
     @staticmethod
     def _horas(ctx: Contexto) -> int:
@@ -167,12 +176,19 @@ class Gate:
 
     def planejar(self, ctx: Contexto) -> Plano:
         """Simulação: lê o banco e decide, sem gravar nada."""
-        lista = self._lista(ctx)
-        _id_lista(ctx.conn, lista)
+        listas = self._listas(ctx)
+        for lista in listas:
+            _id_lista(ctx.conn, lista)
         bloqueio = self._bloqueio(ctx)
         if bloqueio is not None:
             return Plano([f"sem exclusões frescas do HubSpot ({bloqueio.value}): o gate não gravaria nada "
                           "(rode antes hubspot sincronizar-exclusoes --apply)."])
+        linhas: list[str] = []
+        for lista in listas:
+            linhas += self._planejar_lista(ctx, lista)
+        return Plano(linhas)
+
+    def _planejar_lista(self, ctx: Contexto, lista: Lista) -> list[str]:
         transicoes: Counter[str] = Counter()
         situacoes: Counter[str] = Counter()
         for pessoa_id in _pessoas_da_lista(ctx.conn, lista):
@@ -185,15 +201,25 @@ class Gate:
                   "o enriquecimento)."]
         linhas += [f"mudaria: {chave}: {n}" for chave, n in sorted(transicoes.items())] or ["nenhum status mudaria."]
         linhas.append("terceira camada: " + (", ".join(f"{s}={n}" for s, n in sorted(situacoes.items())) or "vazia"))
-        return Plano(linhas)
+        return linhas
 
     def executar(self, ctx: Contexto, rodada_id: int, c: Contadores) -> StatusRodada:
         conn = ctx.conn
-        lista = self._lista(ctx)
-        lista_id = _id_lista(conn, lista)
+        listas = self._listas(ctx)
+        ids = {lista.codigo: _id_lista(conn, lista) for lista in listas}
         bloqueio = self._bloqueio(ctx)
         if bloqueio is not None:
             raise ExclusoesNaoFrescas(f"sem exclusões frescas do HubSpot ({bloqueio.value}): o gate não grava status")
+        por_lista = {lista.codigo: self._executar_lista(ctx, lista, ids[lista.codigo], rodada_id, c)
+                     for lista in listas}
+        # Uma lista nomeada grava o resultado como sempre; todas, um resultado por lista.
+        resultado = next(iter(por_lista.values())) if ctx.parametros.get("lista") else por_lista
+        mesclar_na_rodada(conn, rodada_id, {"resultado": json.dumps(resultado, sort_keys=True)})
+        return StatusRodada.PARCIAL if c.erros else StatusRodada.OK
+
+    def _executar_lista(self, ctx: Contexto, lista: Lista, lista_id: int, rodada_id: int,
+                        c: Contadores) -> dict[str, int]:
+        conn = ctx.conn
         agora = agora_iso(ctx.relogio)
         horas = self._horas(ctx)
         resultado: Counter[str] = Counter()
@@ -225,5 +251,4 @@ class Gate:
         resultado["fila"] = len(fila_de_abordagem(conn, lista, relogio=ctx.relogio, horas_validade_exclusoes=horas))
         resultado["leva"] = len(montar_leva_do_banco(conn, lista, relogio=ctx.relogio,
                                                      horas_validade_exclusoes=horas).entram)
-        mesclar_na_rodada(conn, rodada_id, {"resultado": json.dumps(dict(sorted(resultado.items())))})
-        return StatusRodada.PARCIAL if c.erros else StatusRodada.OK
+        return dict(sorted(resultado.items()))

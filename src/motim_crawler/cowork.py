@@ -82,6 +82,7 @@ from motim_crawler.fila import (
     pausado_volta_a_reconfirmar,
     status_a_gravar,
 )
+from motim_crawler.empresas import reconciliar_vinculos
 from motim_crawler.higiene import higienizar
 from motim_crawler.motivos import CATEGORIA, Categoria, Motivo, Status
 from motim_crawler.normalizacao import normalizar_chave, normalizar_empresa, normalizar_regra
@@ -175,6 +176,7 @@ STATUS_A_CONFIRMAR = (Status.CANDIDATO, Status.EM_ANALISE, Status.QUALIFICADO, S
 # do dia enquanto disparar uma delas.
 CATEGORIAS_FORA_DA_CONFIRMACAO = frozenset({
     Categoria.PERMANENTE, Categoria.ANCORA, Categoria.CARGO_ATUAL, Categoria.CRM, Categoria.REABORDAGEM,
+    Categoria.EMPRESA,
 })
 # O pausado volta justamente para conferir o cargo: o cargo fora do recorte
 # não o segura. Os outros vetos seguram, como na confirmação.
@@ -196,6 +198,9 @@ class LinhaDoDia:
     cargo_declarado: str
     empresa_declarada: str
     declarado_em: str
+    # A lista da conferência. Não vai ao arquivo: o que se confere já está
+    # na coluna "conferir", e a importação acha a lista pela conferência.
+    lista: str = "direito_usp"
 
     def como_dict(self) -> dict[str, str]:
         base = {
@@ -310,7 +315,7 @@ def candidatos_reconfirmar(conn: Conexao, lista: Lista, *, relogio: Relogio) -> 
         elegibilidade = elegivel_para_abordar(pessoa, lista, relogio=relogio)
         if elegibilidade.disparados != (Motivo.CARGO_DESATUALIZADO,):
             continue
-        candidatos.append(candidato_do_banco(conn, linha["id"]))
+        candidatos.append(candidato_do_banco(conn, linha["id"], lista))
     leva = montar_leva(candidatos, _abordados_recentes(conn, agora), exclusoes_sincronizadas_em=agora, agora=agora)
     por_id = {c.pessoa_id: c for c in candidatos}
     return [por_id[i] for i in leva.entram] + candidatos_pausados_de_volta(conn, lista, relogio=relogio)
@@ -362,7 +367,7 @@ def candidatos_pausados_de_volta(conn: Conexao, lista: Lista, *, relogio: Relogi
         elegibilidade = elegivel_para_abordar(pessoa, lista, relogio=relogio)
         if any(CATEGORIA[m] in CATEGORIAS_FORA_DA_VOLTA_DO_PAUSADO for m in elegibilidade.disparados):
             continue
-        escolhidos.append(candidato_do_banco(conn, linha["pessoa_id"]))
+        escolhidos.append(candidato_do_banco(conn, linha["pessoa_id"], lista))
     return sorted(escolhidos, key=chave_de_ordem)
 
 
@@ -392,7 +397,7 @@ def candidatos_confirmar(conn: Conexao, lista: Lista, *, relogio: Relogio) -> li
         elegibilidade = elegivel_para_abordar(carregar_para_fila(conn, linha["id"], lista), lista, relogio=relogio)
         if any(CATEGORIA[m] in CATEGORIAS_FORA_DA_CONFIRMACAO for m in elegibilidade.disparados):
             continue
-        escolhidos.append(candidato_do_banco(conn, linha["id"]))
+        escolhidos.append(candidato_do_banco(conn, linha["id"], lista))
     return sorted(escolhidos, key=chave_de_ordem)
 
 
@@ -415,12 +420,12 @@ def _declarado(conn: Conexao, pessoa_id: int) -> tuple[str, str, str]:
             quando[:10])
 
 
-def _linha_do_dia(conn: Conexao, data: str, pessoa_id: int, tipo: Tipo) -> LinhaDoDia:
+def _linha_do_dia(conn: Conexao, data: str, pessoa_id: int, tipo: Tipo, lista: str = "direito_usp") -> LinhaDoDia:
     slug = _slug(conn, pessoa_id)
     if slug is None:
         raise LookupError(f"pessoa {pessoa_id} sem perfil do LinkedIn")
     cargo, empresa, quando = _declarado(conn, pessoa_id)
-    return LinhaDoDia(data, pessoa_id, tipo, url_do_perfil(slug), cargo, empresa, quando)
+    return LinhaDoDia(data, pessoa_id, tipo, url_do_perfil(slug), cargo, empresa, quando, lista)
 
 
 def lista_existente(conn: Conexao, lista: Lista, data: str) -> ListaDoDia | None:
@@ -430,7 +435,7 @@ def lista_existente(conn: Conexao, lista: Lista, data: str) -> ListaDoDia | None
     if not linhas:
         return None
     return ListaDoDia(data, lista.codigo, tuple(
-        _linha_do_dia(conn, data, r["pessoa_id"], Tipo(r["tipo"])) for r in linhas), True)
+        _linha_do_dia(conn, data, r["pessoa_id"], Tipo(r["tipo"]), lista.codigo) for r in linhas), True)
 
 
 def planejar_lista(conn: Conexao, lista: Lista, data: date, *, relogio: Relogio,
@@ -445,8 +450,8 @@ def planejar_lista(conn: Conexao, lista: Lista, data: date, *, relogio: Relogio,
     selecao = selecionar(candidatos_reconfirmar(conn, lista, relogio=relogio),
                          candidatos_confirmar(conn, lista, relogio=relogio), capacidade)
     texto = data.isoformat()
-    linhas = [_linha_do_dia(conn, texto, i, Tipo.RECONFIRMAR) for i in selecao.reconfirmar]
-    linhas += [_linha_do_dia(conn, texto, i, Tipo.CONFIRMAR) for i in selecao.confirmar]
+    linhas = [_linha_do_dia(conn, texto, i, Tipo.RECONFIRMAR, lista.codigo) for i in selecao.reconfirmar]
+    linhas += [_linha_do_dia(conn, texto, i, Tipo.CONFIRMAR, lista.codigo) for i in selecao.confirmar]
     return ListaDoDia(texto, lista.codigo, tuple(linhas), False)
 
 
@@ -455,7 +460,7 @@ def gravar_lista(conn: Conexao, lista_do_dia: ListaDoDia, *, relogio: Relogio) -
     if lista_do_dia.existente:
         return
     agora = agora_iso(relogio)
-    id_lista = _id_lista(conn, Lista(lista_do_dia.lista))
+    ids_lista = {codigo: _id_lista(conn, Lista(codigo)) for codigo in {linha.lista for linha in lista_do_dia.linhas}}
     with transacao(conn):
         for ordem, linha in enumerate(lista_do_dia.linhas, start=1):
             tentativas = conn.execute("SELECT coalesce(max(tentativas), 0) FROM conferencias WHERE pessoa_id = ?",
@@ -463,7 +468,7 @@ def gravar_lista(conn: Conexao, lista_do_dia: ListaDoDia, *, relogio: Relogio) -
             conn.execute(
                 "INSERT INTO conferencias (pessoa_id, lista_id, data, tipo, ordem, tentativas, criada_em) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (linha.pessoa_id, id_lista, linha.data, linha.tipo.value, ordem, tentativas, agora))
+                (linha.pessoa_id, ids_lista[linha.lista], linha.data, linha.tipo.value, ordem, tentativas, agora))
 
 
 def csv_da_lista(lista_do_dia: ListaDoDia) -> str:
@@ -476,9 +481,15 @@ def csv_da_lista(lista_do_dia: ListaDoDia) -> str:
     return "﻿" + buffer.getvalue()
 
 
+# O dia com as duas listas (dia_cowork.planejar_dia) tem o arquivo sem o nome da lista.
+DIA_COM_AS_LISTAS = "dia"
+
+
 def caminho_do_arquivo(banco: Path, lista_do_dia: ListaDoDia) -> Path:
     # Ao lado do banco (data/, fora do git e do vault).
-    return banco.resolve().parent / PASTA_COWORK / f"cowork-{lista_do_dia.lista}-{lista_do_dia.data}.csv"
+    nome = (f"cowork-{lista_do_dia.data}.csv" if lista_do_dia.lista == DIA_COM_AS_LISTAS
+            else f"cowork-{lista_do_dia.lista}-{lista_do_dia.data}.csv")
+    return banco.resolve().parent / PASTA_COWORK / nome
 
 
 # ---------------------------------------------------------------------------
@@ -758,6 +769,8 @@ def _atualizar_cargo(conn: Conexao, pessoa_id: int, cargo: str, empresa: str, ag
     nota = nota_a_partir_do_banco(conn, pessoa_id)
     conn.execute("UPDATE pessoas SET nota = ?, nota_detalhe = ?, nota_versao = ? WHERE id = ?",
                  (nota.total, nota.detalhe_json(), nota.versao, pessoa_id))
+    # O vínculo com a empresa acompanha: mesma empresa ganha o cargo, outra fecha.
+    reconciliar_vinculos(conn, pessoa_id, cargo=cargo, empresa_texto=empresa, agora=agora)
     return True
 
 

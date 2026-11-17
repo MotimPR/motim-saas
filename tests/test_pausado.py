@@ -102,7 +102,7 @@ def _rodar(caminho, *args, quando=MOMENTO):
 def _gerar(caminho, quando=MOMENTO):
     codigo, texto = _rodar(caminho, "cowork", "gerar", "--data", quando.date().isoformat(), "--apply", quando=quando)
     assert codigo == 0, texto
-    return caminho.parent / "cowork" / f"cowork-direito_usp-{quando.date().isoformat()}.csv"
+    return caminho.parent / "cowork" / f"cowork-{quando.date().isoformat()}.csv"
 
 
 def _importar(caminho, arquivo_gerado, destino, resultados, quando=MOMENTO):
