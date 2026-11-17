@@ -96,6 +96,8 @@ FRASES: tuple[tuple[str, Papel], ...] = (
     ("managing director", Papel.DECISOR),
     ("country manager", Papel.DECISOR),
     ("chief executive officer", Papel.DECISOR),
+    # "C-level" como cargo (consulta dusp-c-level, decisão 37).
+    ("c-level", Papel.DECISOR),
     ("ceo", Papel.DECISOR),
     ("coo", Papel.DECISOR),
     ("cfo", Papel.DECISOR),

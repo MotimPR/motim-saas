@@ -23,8 +23,9 @@ CARGO_VELHO = "2026-01-02T00:00:00Z"
 
 
 def _pessoa(conn, slug, *, status="em_analise", motivo=None, papel="decisor", empresa=None, nota=50,
-            confirmada=False, cargo_conferido_em=None, marcas=(), unidade="largo", forca="forte"):
-    pid = inserir_pessoa(conn, nome=f"Pessoa {slug}", cargo="Diretora Financeira",
+            confirmada=False, cargo_conferido_em=None, marcas=(), unidade="largo", forca="forte",
+            cargo="Diretora Financeira"):
+    pid = inserir_pessoa(conn, nome=f"Pessoa {slug}", cargo=cargo,
                          empresa=f"Empresa {slug}" if empresa is None else (empresa or None),
                          papel=papel, nota=nota, unidade=unidade, marcas=json.dumps(list(marcas)),
                          status=status, motivo=motivo, confirmado_em=AGORA if confirmada else None,
@@ -59,7 +60,9 @@ def _camada(conn, pid):
     return None if linha is None else (linha["situacao"], linha["motivo"], json.loads(linha["disparados"]))
 
 
-ADVOGADO = [{"categoria": "advocacia", "termo": "advogado", "campo": "cargo", "atual": True}]
+# O contexto do vínculo sai da empresa e do cargo (decisão 37).
+ESCRITORIO = {"cargo": "Sócio", "empresa": "Sintético Advogados Associados"}
+JUIZ = {"cargo": "Juiz de Direito", "empresa": "Tribunal de Justiça de São Paulo"}
 
 
 @pytest.fixture
@@ -74,7 +77,7 @@ def test_gate_grava_status_e_terceira_camada(sincronizado, relogio):
     cliente = _pessoa(conn, "cliente")
     conn.execute("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) "
                  "VALUES ('pessoa', ?, 'cliente', 'hubspot', ?, ?)", (cliente, AGORA, AGORA))
-    advogado = _pessoa(conn, "advogado", marcas=ADVOGADO)
+    advogado = _pessoa(conn, "advogado", **ESCRITORIO)
     ribeirao = _pessoa(conn, "ribeirao", unidade="ribeirao_preto")
     sem_empresa = _pessoa(conn, "sem-empresa", empresa="")
     confirmada = _confirmada(conn, "confirmada")
@@ -124,7 +127,7 @@ def test_gate_grava_status_e_terceira_camada(sincronizado, relogio):
 def test_toda_saida_da_fila_leva_motivo(sincronizado, relogio):
     conn = sincronizado
     _pessoa(conn, "a")
-    _pessoa(conn, "b", marcas=ADVOGADO)
+    _pessoa(conn, "b", **ESCRITORIO)
     _pessoa(conn, "c", papel="nao_decisor")
     _pessoa(conn, "d", status="descartado", motivo="so_pos")
     _confirmada(conn, "e", cargo_conferido_em=CARGO_VELHO)
@@ -157,7 +160,7 @@ def test_veto_que_some_devolve_a_pessoa(sincronizado, relogio):
 def test_rodar_de_novo_nao_muda_nada(sincronizado, relogio):
     conn = sincronizado
     _pessoa(conn, "a")
-    _pessoa(conn, "b", marcas=ADVOGADO)
+    _pessoa(conn, "b", **ESCRITORIO)
     _confirmada(conn, "c")
     _rodar_gate(conn, relogio)
     transicoes = conn.execute("SELECT count(*) FROM transicoes_lista").fetchone()[0]
@@ -259,14 +262,14 @@ def test_alargar_o_banco_nao_alarga_a_fila_nem_a_leva_nem_o_dia(sincronizado, re
 
     # O banco é largo: advogados, juízes, professores, não decisores, clientes,
     # descartados pela âncora, gente sem empresa e muita gente em análise.
-    juiz = [{"categoria": "magistratura_mp", "termo": "juiz", "campo": "cargo", "atual": True}]
     for i in range(30):
-        _pessoa(conn, f"advogado-{i}", marcas=ADVOGADO, nota=99)
-        _pessoa(conn, f"juiz-{i}", marcas=juiz, nota=99)
+        _pessoa(conn, f"advogado-{i}", **ESCRITORIO, nota=99)
+        _pessoa(conn, f"juiz-{i}", **JUIZ, nota=99)
+        _pessoa(conn, f"professor-{i}", cargo="Professora Doutora", empresa="Universidade Sintética", nota=99)
         _pessoa(conn, f"nao-decisor-{i}", papel="nao_decisor", nota=99)
         _pessoa(conn, f"sem-empresa-{i}", empresa="", nota=99)
         _pessoa(conn, f"so-pos-{i}", status="descartado", motivo="so_pos", nota=99)
-        _confirmada(conn, f"advogada-confirmada-{i}", marcas=ADVOGADO, nota=99)
+        _confirmada(conn, f"advogada-confirmada-{i}", **ESCRITORIO, nota=99)
         cliente = _confirmada(conn, f"cliente-{i}", nota=99)
         conn.execute("INSERT INTO exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) "
                      "VALUES ('pessoa', ?, 'cliente', 'hubspot', ?, ?)", (cliente, AGORA, AGORA))

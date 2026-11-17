@@ -16,10 +16,12 @@ Códigos de saída:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from pathlib import Path
@@ -80,6 +82,7 @@ from motim_crawler.fila import (
     LISTA_DIREITO_USP,
     LISTAS_EM_ORDEM,
     ForaDaLeva,
+    MOTIVOS_DE_CONTEXTO,
     Lista,
     lista_pelo_codigo,
     bloqueio_por_exclusoes,
@@ -586,6 +589,8 @@ def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
                 "WHERE l.codigo = ? GROUP BY e.situacao ORDER BY e.situacao", (lista.codigo,)).fetchall()
             dizer(f"terceira camada ({lista.codigo}, último gate): "
                   + (", ".join(f"{r[0]}={r[1]}" for r in camada) or "o gate ainda não rodou"))
+            if not lista.guiada_por_empresa:
+                dizer(_linha_contexto(conn, lista.codigo))
             fila = fila_de_abordagem(conn, lista, relogio=relogio, horas_validade_exclusoes=horas)
             dizer(f"fila de abordagem ({lista.codigo}): {len(fila)}")
             leva = montar_leva_do_banco(conn, lista, relogio=relogio, horas_validade_exclusoes=horas)
@@ -612,6 +617,17 @@ def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
     finally:
         conn.close()
     return SAIDA_OK if soma == total else SAIDA_FALHA
+
+
+def _linha_contexto(conn: Conexao, codigo_lista: str) -> str:
+    """Decisão 37: quantos o contexto do vínculo tira da fila de venda, pelo último gate (decisivo ou não)."""
+    contagem: Counter[str] = Counter()
+    for (disparados,) in conn.execute(
+            "SELECT e.disparados FROM elegibilidade_lista e JOIN listas l ON l.id = e.lista_id WHERE l.codigo = ?",
+            (codigo_lista,)):
+        contagem.update(set(json.loads(disparados)))
+    partes = ", ".join(f"{m.value}={contagem.get(m.value, 0)}" for m in sorted(MOTIVOS_DE_CONTEXTO))
+    return f"fora da fila de venda pelo contexto do vínculo ({codigo_lista}, último gate, decisão 37): {partes}"
 
 
 def _linhas_empresas(conn: Conexao) -> list[str]:

@@ -56,7 +56,14 @@ from enum import StrEnum
 from types import MappingProxyType
 
 from motim_crawler.banco import Conexao
-from motim_crawler.empresas import ROTULOS_CLIENTE, EmpresaAlvo, Rotulo, empresa_alvo_da_pessoa
+from motim_crawler.contexto import Contexto, classificar_contexto
+from motim_crawler.empresas import (
+    ROTULOS_CLIENTE,
+    EmpresaAlvo,
+    Rotulo,
+    empresa_alvo_da_pessoa,
+    empresa_alvo_de_venda,
+)
 from motim_crawler.evidencia import Forca
 from motim_crawler.motivos import (
     CATEGORIA,
@@ -178,10 +185,15 @@ class PessoaParaFila:
     # Empresa atual, campo mínimo (decisão 15 de 13/11/2026). Sem ela, a
     # pessoa espera em a_confirmar com falta_empresa.
     empresa: str | None = None
-    # Só na lista guiada pela empresa: o cargo atual (a régua é a do guia) e a
-    # empresa-alvo em que a pessoa está (None: não está em nenhuma).
+    # O cargo atual. Na lista guiada pela empresa, a régua é a do guia; na
+    # Direito USP, ele e a empresa dão o contexto do vínculo (decisão 37).
     cargo: str | None = None
+    # Só na lista guiada pela empresa: a empresa-alvo em que a pessoa está
+    # (None: não está em nenhuma).
     empresa_alvo: EmpresaAlvo | None = None
+    # Só na Direito USP: a empresa atual já é alvo de venda nos warm leads, o
+    # que tira o escritório de advocacia do estacionamento (decisão 37).
+    empresa_alvo_de_venda: bool = False
 
 
 @dataclass(frozen=True)
@@ -196,17 +208,42 @@ class Elegibilidade:
     motivo_status: Motivo | None = None
 
 
+# Motivo de cada contexto do vínculo que tira da fila de venda da Direito USP
+# (decisão 37). Os três são de cargo atual: estacionam, reversível, e a
+# pessoa fica no banco e na lista. Ninguém é descartado por isso.
+MOTIVO_POR_CONTEXTO: Mapping[Contexto, Motivo] = MappingProxyType({
+    Contexto.SETOR_PUBLICO: Motivo.SETOR_PUBLICO,
+    Contexto.ESCRITORIO: Motivo.ESCRITORIO_ADVOCACIA,
+    Contexto.ACADEMIA: Motivo.ACADEMIA,
+})
+MOTIVOS_DE_CONTEXTO: frozenset[Motivo] = frozenset(MOTIVO_POR_CONTEXTO.values())
+
+
+def contexto_na_lista(pessoa: PessoaParaFila, lista: Lista) -> Contexto:
+    """O contexto do vínculo atual que vale na lista (decisão 37).
+
+    Só a Direito USP (lista guiada pela formação) usa o contexto; na lista
+    guiada pela empresa, a âncora é a empresa-alvo e o contexto é sempre
+    mercado. O escritório que já é alvo de venda nos warm leads segue a regra
+    normal, e por isso conta como mercado.
+    """
+    if lista.guiada_por_empresa:
+        return Contexto.MERCADO
+    contexto = classificar_contexto(pessoa.cargo, pessoa.empresa).contexto
+    if contexto == Contexto.ESCRITORIO and pessoa.empresa_alvo_de_venda:
+        return Contexto.MERCADO
+    return contexto
+
+
 def _vetos_de_cargo(pessoa: PessoaParaFila, lista: Lista) -> list[Motivo]:
     vetos: list[Motivo] = []
-    rotulos = pessoa.marcas_atuais | pessoa.funcoes
-    if "magistratura_mp" in rotulos:
-        vetos.append(Motivo.SETOR_PUBLICO)
-    if "advocacia" in pessoa.marcas_atuais or "escritorio" in pessoa.funcoes:
-        vetos.append(Motivo.ESCRITORIO_ADVOCACIA)
-    # Academia só veta quem não tem papel de decisão: o CEO que dá aula fica.
-    if "academia" in rotulos and pessoa.papel not in lista.papeis_aceitos:
-        vetos.append(Motivo.ACADEMIA)
-    if pessoa.papel == Papel.NAO_DECISOR:
+    contexto = contexto_na_lista(pessoa, lista)
+    if contexto in MOTIVO_POR_CONTEXTO:
+        vetos.append(MOTIVO_POR_CONTEXTO[contexto])
+    papel = papel_na_lista(pessoa, lista)
+    # Abaixo do nível de decisão, ou um papel que a lista não aceita (a lista
+    # só de decisores não leva a ponte).
+    if papel == Papel.NAO_DECISOR or (papel in (Papel.DECISOR, Papel.PONTE) and papel not in lista.papeis_aceitos):
         vetos.append(Motivo.ABAIXO_NIVEL_DECISAO)
     return vetos
 
@@ -239,8 +276,15 @@ def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relo
 
 
 def papel_na_lista(pessoa: PessoaParaFila, lista: Lista) -> Papel | None:
-    """O papel que vale na lista: o gravado, ou, na lista guiada pela empresa, o da régua do guia."""
+    """O papel que vale na lista: o gravado, ou, na lista guiada pela empresa, o da régua do guia.
+
+    Na Direito USP, quem está num escritório de advocacia (que não é alvo de
+    venda nos warm leads) fica com papel de ponte (decisão 37): o sócio
+    apresenta, não compra. Quem está abaixo do nível de decisão continua abaixo.
+    """
     if not lista.guiada_por_empresa:
+        if pessoa.papel != Papel.NAO_DECISOR and contexto_na_lista(pessoa, lista) == Contexto.ESCRITORIO:
+            return Papel.PONTE
         return pessoa.papel
     marketing = pessoa.empresa_alvo is not None and pessoa.empresa_alvo.sinais.marketing_acima_de_analista
     return classificar_papel_por_area(pessoa.cargo, marketing).papel if pessoa.cargo else None
@@ -349,7 +393,7 @@ def _elegivel_por_formacao(pessoa: PessoaParaFila, lista: Lista, *, relogio: Rel
     # "Autônomo", "Confidencial" e o nome da plataforma contam como sem empresa.
     if empresa_para_chave(pessoa.empresa) is None:
         disparados.append(Motivo.FALTA_EMPRESA)
-    if pessoa.papel in (None, Papel.A_CLASSIFICAR, Papel.INDEFINIDO):
+    if papel_na_lista(pessoa, lista) in (None, Papel.A_CLASSIFICAR, Papel.INDEFINIDO):
         disparados.append(Motivo.PAPEL_A_CLASSIFICAR)
     agora = relogio()
     _cargo_desatualizado(pessoa, agora, disparados)
@@ -484,8 +528,10 @@ def carregar_para_fila(conn: Conexao, pessoa_id: int, lista: Lista) -> PessoaPar
                 "WHERE x.tipo = 'empresa' AND (x.empresa = e.nome OR x.empresa_chave = e.nome_canonico)",
                 (alvo.empresa_id,)))
     return PessoaParaFila(
-        cargo=linha["cargo"] if lista.guiada_por_empresa else None,
+        cargo=linha["cargo"],
         empresa_alvo=alvo,
+        empresa_alvo_de_venda=(not lista.guiada_por_empresa
+                               and empresa_alvo_de_venda(conn, linha["empresa"])),
         exclusoes_sincronizadas_em=ultima_sincronizacao_exclusoes(conn),
         abordagens=_abordagens(conn, pessoa_id),
         status_lista=Status(linha["status_lista"]),

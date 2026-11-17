@@ -291,6 +291,29 @@ def empresa_alvo_da_pessoa(conn: Conexao, pessoa_id: int, codigo_lista: str,
     return None
 
 
+def empresa_alvo_de_venda(conn: Conexao, empresa_atual: str | None, *, codigo_lista: str = ORIGEM_WARM_LEADS) -> bool:
+    """A empresa atual da pessoa já é alvo de venda por outra via (decisão 37)?
+
+    É a exceção do escritório de advocacia na fila da Direito USP: o escritório
+    que está nos warm leads como empresa-alvo, na fila de venda (sem rótulo ou
+    ex-cliente) e presente na última carga, segue a regra normal. Casa pela
+    chave canônica, como o resto da lista guiada pela empresa.
+    """
+    chave = empresa_para_chave(empresa_atual)
+    if chave is None:
+        return False
+    rotulos = sorted(r.value for r, fila in FILA_POR_ROTULO.items() if fila == Fila.VENDA)
+    marcas = ", ".join("?" for _ in rotulos)
+    return conn.execute(
+        f"""
+        SELECT 1 FROM empresas e
+          JOIN empresa_lista el ON el.empresa_id = e.id
+          JOIN listas l ON l.id = el.lista_id AND l.codigo = ?
+         WHERE e.nome_canonico = ? AND el.ausente_desde IS NULL AND el.rotulo IN ({marcas})
+         LIMIT 1
+        """, (codigo_lista, chave, *rotulos)).fetchone() is not None
+
+
 def chaves_da_empresa(conn: Conexao, empresa_id: int) -> tuple[str, str]:
     """(nome, nome canônico) da empresa, para casar com as exclusões do HubSpot."""
     linha = conn.execute("SELECT nome, nome_canonico FROM empresas WHERE id = ?", (empresa_id,)).fetchone()

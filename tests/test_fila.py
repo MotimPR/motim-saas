@@ -50,9 +50,10 @@ def test_sem_confirmacao_nao_entra_mas_sem_motivo(relogio):
     ({"unidade": "ribeirao_preto"}, Motivo.RIBEIRAO_PRETO_CONFIRMADA, Status.DESCARTADO),
     ({"evidencia_contraria": True}, Motivo.EVIDENCIA_CONTRARIA, Status.DESCARTADO),
     ({"obituario": True}, Motivo.OBITUARIO, Status.DESCARTADO),
-    ({"marcas_atuais": frozenset({"magistratura_mp"})}, Motivo.SETOR_PUBLICO, Status.ESTACIONADO),
-    ({"marcas_atuais": frozenset({"advocacia"})}, Motivo.ESCRITORIO_ADVOCACIA, Status.ESTACIONADO),
-    ({"funcoes": frozenset({"academia"}), "papel": Papel.INDEFINIDO}, Motivo.ACADEMIA, Status.ESTACIONADO),
+    ({"cargo": "Juiz de Direito", "empresa": "TJSP"}, Motivo.SETOR_PUBLICO, Status.ESTACIONADO),
+    ({"cargo": "Sócio", "empresa": "Sintético Advogados"}, Motivo.ESCRITORIO_ADVOCACIA, Status.ESTACIONADO),
+    ({"cargo": "Professor Doutor", "empresa": "Universidade Sintética", "papel": Papel.INDEFINIDO},
+     Motivo.ACADEMIA, Status.ESTACIONADO),
     ({"papel": Papel.NAO_DECISOR}, Motivo.ABAIXO_NIVEL_DECISAO, Status.ESTACIONADO),
     ({"forca_escola": None}, Motivo.FALTA_CURSO, Status.A_CONFIRMAR),
     ({"forca_escola": Forca.FRACA, "unidade": None}, Motivo.FALTA_UNIDADE, Status.A_CONFIRMAR),
@@ -89,7 +90,8 @@ def test_ordem_fixa_grava_decisivo_e_todos(relogio):
 
 
 def test_academia_nao_veta_decisor(relogio):
-    r = elegivel_para_abordar(_com(funcoes=frozenset({"academia"})), LISTA_DIREITO_USP, relogio=relogio)
+    # O CEO que dá aula fica: academia só pelo cargo vale para quem não decide.
+    r = elegivel_para_abordar(_com(cargo="CEO | Professor"), LISTA_DIREITO_USP, relogio=relogio)
     assert r.elegivel
 
 
@@ -127,9 +129,9 @@ def test_alargar_o_banco_nao_alarga_a_fila(conn, relogio):
     assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == [boa]
     # O gate do banco é largo: entram advogados, juízes, professores, não
     # confirmados e sem papel de decisão. Nenhum deles chega à fila.
-    _no_banco(conn, marcas=[{"categoria": "advocacia", "termo": "advogado", "campo": "cargo", "atual": True}])
-    _no_banco(conn, marcas=[{"categoria": "magistratura_mp", "termo": "juiz", "campo": "cargo", "atual": True}])
-    _no_banco(conn, papel="indefinido", funcoes='["academia"]')
+    _no_banco(conn, cargo="Sócio", empresa="Sintético Advogados")
+    _no_banco(conn, cargo="Juiz de Direito", empresa="TJSP")
+    _no_banco(conn, papel="indefinido", cargo="Professor", empresa="Faculdade Sintética")
     _no_banco(conn, status_lista="candidato")
     _no_banco(conn, papel="nao_decisor")
     _no_banco(conn, forca="fraca", unidade=None)
@@ -146,8 +148,8 @@ def test_exclusao_por_empresa(conn, relogio):
     assert pid not in fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio)
 
 
-def test_marca_com_ex_nao_veta(conn, relogio):
-    pid = _no_banco(conn, marcas=[{"categoria": "magistratura_mp", "termo": "juiz", "campo": "cargo", "atual": False}])
+def test_cargo_com_ex_nao_veta(conn, relogio):
+    pid = _no_banco(conn, cargo="Ex-juiz de direito | Diretor Executivo")
     assert fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio) == [pid]
 
 

@@ -332,7 +332,9 @@ Contagem: cada requisição conta uma chamada na cota local, inclusive a nova te
 
 ### Registro de consultas (`config/consultas.toml`)
 
-Versionado, sem nomes. Cada consulta tem id estável, texto, lista de afinidade, tier, `enabled` (com motivo quando desligada), `critica`, `fixa_por_estrategia`, o caso conhecido esperado (descrito por padrão, nunca por nome real) e `hipotese`. As consultas iniciais da lista `direito_usp` combinam "Direito" com "USP", "Universidade de São Paulo" ou "Largo São Francisco" e cargos de decisão nas duas formas de gênero, com `site:linkedin.com/in`; todas são hipótese até a F0.
+Versionado, sem nomes. Cada consulta tem id estável, texto, lista de afinidade, tier, `enabled` (com motivo quando desligada), `critica`, `fixa_por_estrategia`, o caso conhecido esperado (descrito por padrão, nunca por nome real) e `hipotese`. As consultas da lista `direito_usp` combinam "Direito" com "USP", "Universidade de São Paulo" ou "Largo São Francisco" e cargos de decisão nas duas formas de gênero, com `site:linkedin.com/in`; todas são hipótese até a F0 da Brave.
+
+**Decisão 37 (17/11/2026):** a F0 no Sales Navigator mostrou que o recorte bruto é quase todo academia e advocacia, e as consultas passaram a mirar o decisor de mercado. As 16 ligadas viraram versões `-v2` com as exclusões `-escritório -advogados -tribunal -professor -professora -juiz -juíza -promotor -promotora` (a Brave aceita o `-` antes do termo; o cliente manda o texto como está, sem tratar operador), e as antigas ficaram desligadas com o motivo, porque consulta alterada é consulta nova. Entraram 6 consultas de termos de mercado: head, "C-level", VP, gerente, fundador e fundadora (o classificador de papel passou a reconhecer "C-level" como decisor). A exclusão de "universidade" ficou de fora de propósito: "Universidade de São Paulo" é o nome da escola e aparece na formação do próprio ex-aluno, e excluí-la cortaria a âncora. A exclusão só poupa a cota; quem tira esses grupos da fila de venda é o gate (ver [Contexto do vínculo](#contexto-do-vínculo-decisão-37)).
 
 A carga recusa chave desconhecida, chave ausente, id repetido e texto repetido. Texto mudado com o mesmo id é recusado ao sincronizar com o banco: consulta alterada é consulta nova. Consulta que sai do arquivo fica desligada no banco, com motivo. Testes de espelho conferem que o cargo de cada consulta é reconhecido pelo classificador de papel e que a régua de escola e curso reconhece os termos dela.
 
@@ -585,7 +587,7 @@ Passo 4 da proposta (decisão 30: antes da fusão de pessoas e do histórico de 
 - **Sem exclusões frescas do HubSpot, a rodada é abortada** antes de olhar qualquer pessoa (a validade é a do `config/hubspot.toml`). Pessoa a pessoa, cada uma na própria transação; falha numa pessoa conta como erro e a rodada fica parcial.
 - **Campos mínimos** (decisão 15): curso (a graduação provada; depois que o enriquecimento avaliou a pessoa, o trecho da busca sozinho não basta, vale a formação que qualifica ou a conferência do Cowork), unidade (a do banco ou o Largo provado no trecho; Ribeirão Preto só pela conferência), empresa atual (`falta_empresa`, novo; "Confidencial" e "Autônomo" contam como sem empresa) e cargo atual (papel classificável; validade de 60 dias para quem já foi confirmado, porque antes disso quem confere o cargo é a própria confirmação).
 - **A âncora descarta mesmo atrás de um veto:** o decisivo da fila segue a ordem fixa, mas o status da lista é o da âncora.
-- **O resultado da rodada** traz as mudanças de status (`status_<de>_para_<para>`), a contagem por situação, as saídas da fila por motivo, e o tamanho da fila e da leva depois do gate. `status` mostra a terceira camada da última rodada.
+- **O resultado da rodada** traz as mudanças de status (`status_<de>_para_<para>`), a contagem por situação, as saídas da fila por motivo, a contagem por motivo de contexto do vínculo (`contexto_escritorio_advocacia`, `contexto_academia`, `contexto_setor_publico`, decisivo ou não, e `contexto_escritorio_alvo_de_venda`, os escritórios que ficaram na regra normal) e o tamanho da fila e da leva depois do gate. `status` mostra a terceira camada da última rodada e, para a Direito USP, a contagem por motivo de contexto do vínculo.
 
 **A terceira camada (`elegibilidade_lista`).** Uma linha por pessoa e lista, com a situação, o motivo decisivo e todos os que dispararam, na ordem fixa. CHECK no banco, conferido contra `motivos.situacao_aceita` por teste de contrato; as mudanças ficam em `transicoes_elegibilidade`, por gatilho.
 
@@ -595,9 +597,27 @@ Passo 4 da proposta (decisão 30: antes da fusão de pessoas e do histórico de 
 | `aguarda_confirmacao` | nenhum: passou em tudo, falta a conferência humana |
 | `pendente` | transitório ou inconclusivo (falta campo mínimo, cargo vencido, conferência inconclusiva) |
 | `vetada` | exclusão, veto permanente, negociação aberta ou âncora contrariada |
-| `fora_do_recorte` | cargo atual: escritório, setor público, academia sem decisão, abaixo do nível de decisão |
+| `fora_do_recorte` | cargo atual: contexto do vínculo (escritório, academia, setor público) ou abaixo do nível de decisão |
 | `pausada` | posição nova fora do perfil |
 | `ja_abordada` | abordada nos últimos 180 dias, em qualquer lista |
+
+### Contexto do vínculo (decisão 37)
+
+Só na fila de venda da Direito USP. `contexto.classificar_contexto(cargo, empresa)` diz se o vínculo atual é de escritório de advocacia, academia, Judiciário e setor público, ou mercado, por fronteira de palavra sobre o texto normalizado e sem o trecho "ex-". A empresa decide primeiro, porque é o vínculo, e depois o cargo, sempre na ordem setor público, escritório, academia (a "Advocacia-Geral da União" é setor público).
+
+| Contexto | Pela empresa | Pelo cargo |
+|---|---|---|
+| Setor público | tribunal, Ministério Público, Defensoria, procuradoria, prefeitura, secretaria, ministério, governo, OAB e as siglas (TJ e TJSP, TRF3, TRT2, STJ, STF, MPF, AGU, PGFN, TCE-SP...) | juiz, desembargador, promotor, procurador, defensor público, servidor, as instituições e as siglas; "secretaria" e "governo" não contam no cargo |
+| Escritório de advocacia | advogados, advocacia, sociedade de advogados, Advogados Associados, law firm | o cargo que nomeia o escritório ("Sócio do X Advogados", "advocacia", "advogada autônoma"); o cargo de advogado, sócio ou associate conta quando a empresa é escritório |
+| Academia | universidade, faculdade, centro universitário, law school, quando o cargo não é de decisão nem de ponte ou é acadêmico (o último campo do título às vezes é a escola, não o empregador) | professor, docente, pesquisador, reitor, para quem não tem papel de decisão nem de ponte (o CEO que dá aula fica) |
+
+Falsos positivos cobertos por teste: "Diretor Jurídico", "Head of Legal" e "Advogado interno" de empresa, "Procurement", "Secretária Executiva", "Relações com Governo", "Gerente do escritório regional", "OAB/SP 123" no cargo, associação "dos Advogados" e "Diretor Financeiro" com a USP no lugar da empresa.
+
+**Efeito no gate** (`fila._vetos_de_cargo`, que antes lia as marcas do pré-filtro e as funções do papel):
+
+- **Escritório de advocacia:** a pessoa fica na lista com papel de ponte (`fila.papel_na_lista`), estacionada com `escritorio_advocacia`. A exceção é o escritório que já é alvo de venda nos warm leads (`empresas.empresa_alvo_de_venda`: empresa da lista `warm_leads` na fila de venda, sem rótulo ou ex-cliente, presente na última carga, pela chave canônica); aí vale a regra normal.
+- **Academia, Judiciário e setor público:** estacionada com `academia` ou `setor_publico`, fora de qualquer fila de venda, sem exceção.
+- Os três motivos já estavam no vocabulário fechado, na categoria de cargo atual: estacionam, reversível, e a pessoa volta quando o vínculo muda. Não houve migração. A âncora não muda e ninguém é descartado por isso; quem já foi confirmado e muda para um desses contextos vai para `pausado`, como em qualquer posição nova fora do perfil.
 
 **A leva e a lista do dia** usam a mesma ordem (`fila.chave_de_ordem`: Brasil, sem país, exterior; depois a nota e o id). A leva (`montar_leva`) aplica um decisor e uma ponte por empresa, contando os abordados na janela; a lista diária do Cowork (`montar_lista_do_dia`) leva 10 perfis, as 3 reconfirmações primeiro, e no máximo 2 pessoas da mesma empresa no dia (ver [Conferência pelo Cowork](#conferência-pelo-cowork)).
 
@@ -648,6 +668,7 @@ src/motim_crawler/
   chave.py         chave forte a partir da URL do perfil
   termos.py        casamento por fronteira de palavra; "ex-"
   papel.py         classificação de papel em ordem fixa
+  contexto.py      contexto do vínculo atual (escritório, academia, setor público ou mercado), decisão 37
   prefiltro.py     pré-filtro que só marca
   evidencia.py     evidência literal de escola e curso
   nota.py          nota de prioridade com versão
