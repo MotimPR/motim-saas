@@ -71,12 +71,17 @@ from motim_crawler.chave import chave_forte
 from motim_crawler.config import RAIZ_REPOSITORIO, caminho_banco
 from motim_crawler import contatos
 from motim_crawler import cowork
+from motim_crawler import dia_cowork
+from motim_crawler import empresas
+from motim_crawler.empresas import Fila
 from motim_crawler.enriquecimento import IA_SEM_CHAVE, PAGINAS_DESLIGADAS
 from motim_crawler.etapas import ETAPAS, TETO_CHAMADAS_PADRAO, fonte_ativa
 from motim_crawler.fila import (
     LISTA_DIREITO_USP,
+    LISTAS_EM_ORDEM,
     ForaDaLeva,
     Lista,
+    lista_pelo_codigo,
     bloqueio_por_exclusoes,
     carregar_para_fila,
     fila_de_abordagem,
@@ -96,6 +101,8 @@ from motim_crawler.importadores.config import ErroConfigImportadores, carregar_c
 from motim_crawler.importadores.connections import AdaptadorConnections, ImportarConnections
 from motim_crawler.importadores.cvm import AdaptadorCvm, ImportarCvm
 from motim_crawler.importadores.mensagens import AdaptadorMensagens, dono_do_perfil
+from motim_crawler.importadores.warm_leads import FONTE as FONTE_WARM_LEADS
+from motim_crawler.importadores.warm_leads import AdaptadorWarmLeads, ImportarWarmLeads
 from motim_crawler.lapide import SegredoAusente, segredo_do_ambiente
 from motim_crawler import relacoes
 from motim_crawler.motivos import Status
@@ -139,7 +146,8 @@ def _parser() -> argparse.ArgumentParser:
     rod.add_argument("--etapa", required=True, choices=sorted(ETAPAS))
     rod.add_argument("--apply", action="store_true", help="grava e chama as fontes (sem isto, só simula)")
     rod.add_argument("--fonte", help="só esta fonte (fonte desligada só roda quando nomeada)")
-    rod.add_argument("--lista", default="direito_usp")
+    rod.add_argument("--lista", type=_codigo_lista,
+                     help="código da lista (padrão: direito_usp; no gate, sem --lista, todas as listas)")
     rod.add_argument("--teto-chamadas", type=int, default=TETO_CHAMADAS_PADRAO)
     rod.add_argument("--config-paginas",
                      help="config das páginas fora do LinkedIn (padrão: MOTIM_PAGINAS_CONFIG ou config/paginas.toml)")
@@ -154,7 +162,7 @@ def _parser() -> argparse.ArgumentParser:
 
     abo = sub.add_parser("abordado", help="registra a abordagem de quem está confirmado")
     abo.add_argument("--pessoa", type=int, required=True, help="id da pessoa no banco local")
-    abo.add_argument("--lista", required=True, help="código da lista (ex.: direito_usp)")
+    abo.add_argument("--lista", required=True, type=_codigo_lista, help="código da lista (ex.: direito_usp, warm_leads)")
     origem = abo.add_mutually_exclusive_group(required=True)
     origem.add_argument("--hubspot-id", help="id do contato no HubSpot, criado fora do crawler")
     origem.add_argument("--criar-no-hubspot", action="store_true",
@@ -208,6 +216,12 @@ def _parser() -> argparse.ArgumentParser:
     cvm.add_argument("--ano", required=True, type=int, help="ano do formulário, AAAA")
     cvm.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
 
+    wl = imp_sub.add_parser("warm-leads", help="empresas-alvo dos warm leads (CSVs do guia do Sales Navigator)")
+    wl.add_argument("--arquivo", required=True, action="append",
+                    help="CSV do guia (repita para cada arquivo; os arquivos juntos são a base inteira da lista). "
+                         "Guarde em data/, fora do git")
+    wl.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
+
     cic = sub.add_parser("ciclo", help="roda as etapas do dia em ordem, cada uma atrás da sua guarda")
     cic.add_argument("--apply", action="store_true",
                      help="roda as etapas e grava (sem isto, só avalia as guardas e mostra o plano)")
@@ -232,12 +246,26 @@ def _parser() -> argparse.ArgumentParser:
     cow_sub = cow.add_subparsers(dest="acao_cowork", required=True)
     ger = cow_sub.add_parser("gerar", help="gera a lista do dia (reconfirmações primeiro, depois novos)")
     ger.add_argument("--data", required=True, type=_data_iso, help="data da conferência, AAAA-MM-DD")
-    ger.add_argument("--lista", default="direito_usp")
+    ger.add_argument("--lista", type=_codigo_lista,
+                     help="só esta lista (padrão: o dia com as duas listas, a direito_usp primeiro e a warm_leads "
+                          "nas vagas que sobrarem)")
     ger.add_argument("--apply", action="store_true", help="grava a lista e o CSV em data/cowork/ (sem isto, só simula)")
-    cim = cow_sub.add_parser("importar", help="importa o resultado da lista do dia, tudo ou nada")
-    cim.add_argument("--arquivo", required=True, help="o CSV do dia preenchido pelo Cowork e revisado pelo Gaba")
+    cim = cow_sub.add_parser("importar", help="importa o resultado do dia (perfis ou levantamento), tudo ou nada")
+    cim.add_argument("--arquivo", required=True,
+                     help="o CSV do dia (perfis ou levantamento, reconhecido pelo cabeçalho) preenchido pelo Cowork "
+                          "e revisado pelo Gaba")
     cim.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
+    emp = sub.add_parser("empresas", help="empresas das listas guiadas pela empresa (só leitura)")
+    emp_sub = emp.add_subparsers(dest="acao_empresas", required=True)
+    efila = emp_sub.add_parser("fila", help="a fila de venda, de parceria ou de espera de uma lista, na ordem")
+    efila.add_argument("--lista", type=_codigo_lista, default="warm_leads")
+    efila.add_argument("--fila", choices=[f.value for f in Fila if f != Fila.NENHUMA], default=Fila.PARCERIA.value)
     return p
+
+
+def _codigo_lista(texto: str) -> str:
+    """Código da lista; aceita o traço ("warm-leads" vira "warm_leads")."""
+    return lista_pelo_codigo(texto).codigo
 
 
 def _data_iso(texto: str) -> date:
@@ -287,6 +315,8 @@ def main(
             return _init(banco, args.apply, relogio, dizer)
         if args.comando == "status":
             return _status(banco, relogio, dizer, config())
+        if args.comando == "empresas":
+            return _empresas_fila(banco, args.lista, Fila(args.fila), dizer)
         if args.comando == "abordado" and args.criar_no_hubspot:
             return _abordado_no_hubspot(banco, args.pessoa, args.lista, args.apply, relogio, dizer, config(), cliente)
         if args.comando == "abordado":
@@ -314,9 +344,11 @@ def main(
         marca = _marca_do_ciclo(os.environ if ambiente is None else ambiente)
         if args.comando == "repontuar":
             return _rodada(banco, "repontuar", args.apply, {**marca}, relogio, adaptadores or {}, dizer)
-        parametros = {"fonte": args.fonte, "lista": args.lista, "teto_chamadas": args.teto_chamadas, **marca}
+        parametros = {"fonte": args.fonte, "lista": args.lista or LISTA_DIREITO_USP.codigo,
+                      "teto_chamadas": args.teto_chamadas, **marca}
         if args.etapa == "gate":
             # O gate só grava com exclusões frescas, pela mesma validade da fila.
+            # Sem --lista, roda todas as listas (o ciclo diário roda assim).
             parametros = {"lista": args.lista, "horas_validade_exclusoes": config().exclusoes.horas_validade,
                           **marca}
         servicos = dict(adaptadores or {})
@@ -541,17 +573,28 @@ def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
         dizer(f"exclusões do HubSpot: última sincronização "
               f"{iso(sincronizada) if sincronizada else 'nenhuma'} (validade {horas} h)"
               + (f"; FILA BLOQUEADA: {bloqueio.value}" if bloqueio else ""))
-        camada = conn.execute(
-            "SELECT e.situacao, count(*) FROM elegibilidade_lista e JOIN listas l ON l.id = e.lista_id "
-            "WHERE l.codigo = ? GROUP BY e.situacao ORDER BY e.situacao", (LISTA_DIREITO_USP.codigo,)).fetchall()
-        dizer(f"terceira camada ({LISTA_DIREITO_USP.codigo}, último gate): "
-              + (", ".join(f"{r[0]}={r[1]}" for r in camada) or "o gate ainda não rodou"))
-        fila = fila_de_abordagem(conn, LISTA_DIREITO_USP, relogio=relogio, horas_validade_exclusoes=horas)
-        dizer(f"fila de abordagem ({LISTA_DIREITO_USP.codigo}): {len(fila)}")
-        leva = montar_leva_do_banco(conn, LISTA_DIREITO_USP, relogio=relogio, horas_validade_exclusoes=horas)
-        fora = {razao: sum(1 for _, r in leva.ficam if r == razao) for razao in ForaDaLeva}
-        dizer(f"próxima leva: {len(leva.entram)} (ficam para depois: {fora[ForaDaLeva.TETO_EMPRESA]} pelo teto "
-              f"por empresa, {fora[ForaDaLeva.SEM_EMPRESA]} sem empresa)")
+        for lista in LISTAS_EM_ORDEM:
+            if conn.execute("SELECT 1 FROM listas WHERE codigo = ?", (lista.codigo,)).fetchone() is None:
+                continue
+            na_lista = conn.execute(
+                "SELECT pl.status, count(*) FROM pessoa_lista pl JOIN listas l ON l.id = pl.lista_id "
+                "WHERE l.codigo = ? GROUP BY pl.status ORDER BY pl.status", (lista.codigo,)).fetchall()
+            dizer(f"pessoas na lista {lista.codigo}: {sum(r[1] for r in na_lista)}"
+                  + (" (" + ", ".join(f"{r[0]}={r[1]}" for r in na_lista) + ")" if na_lista else ""))
+            camada = conn.execute(
+                "SELECT e.situacao, count(*) FROM elegibilidade_lista e JOIN listas l ON l.id = e.lista_id "
+                "WHERE l.codigo = ? GROUP BY e.situacao ORDER BY e.situacao", (lista.codigo,)).fetchall()
+            dizer(f"terceira camada ({lista.codigo}, último gate): "
+                  + (", ".join(f"{r[0]}={r[1]}" for r in camada) or "o gate ainda não rodou"))
+            fila = fila_de_abordagem(conn, lista, relogio=relogio, horas_validade_exclusoes=horas)
+            dizer(f"fila de abordagem ({lista.codigo}): {len(fila)}")
+            leva = montar_leva_do_banco(conn, lista, relogio=relogio, horas_validade_exclusoes=horas)
+            fora = {razao: sum(1 for _, r in leva.ficam if r == razao) for razao in ForaDaLeva}
+            rotulo_leva = "próxima leva" if lista == LISTA_DIREITO_USP else f"próxima leva ({lista.codigo})"
+            dizer(f"{rotulo_leva}: {len(leva.entram)} (ficam para depois: "
+                  f"{fora[ForaDaLeva.TETO_EMPRESA]} pelo teto por empresa, {fora[ForaDaLeva.SEM_EMPRESA]} sem empresa)")
+        for linha in _linhas_empresas(conn):
+            dizer(linha)
         presentes, encerradas = relacoes.contar(conn)
         dizer(f"relações conhecidas (1º grau do Gaba, pelo export): {presentes} valendo, {encerradas} encerradas")
         guardados = contatos.contar(conn)
@@ -569,6 +612,49 @@ def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
     finally:
         conn.close()
     return SAIDA_OK if soma == total else SAIDA_FALHA
+
+
+def _linhas_empresas(conn: Conexao) -> list[str]:
+    """A visão por empresa do status: só contagens, sem nome."""
+    contagem = empresas.contar(conn)
+    linhas = [f"empresas no banco: {contagem.total}"]
+    for lista, n in contagem.por_lista.items():
+        linhas.append(f"empresas na lista {lista}: {n} (com pessoa achada: {contagem.com_pessoa.get(lista, 0)}, "
+                      f"sem pessoa: {contagem.sem_pessoa.get(lista, 0)}, ausentes da última carga: "
+                      f"{contagem.ausentes.get(lista, 0)})")
+        linhas.append("  por rótulo: " + ", ".join(f"{k}={v}" for k, v in sorted(contagem.por_rotulo[lista].items())))
+        linhas.append("  por prioridade: "
+                      + ", ".join(f"{k}={v}" for k, v in sorted(contagem.por_prioridade[lista].items())))
+        linhas.append("  por fila: " + ", ".join(f"{k}={v}" for k, v in sorted(contagem.por_fila[lista].items())))
+        pendentes = conn.execute(
+            "SELECT count(*) FROM levantamentos lv JOIN listas l ON l.id = lv.lista_id "
+            "WHERE l.codigo = ? AND lv.estado = 'pendente'", (lista,)).fetchone()[0]
+        linhas.append(f"  levantamentos do Cowork em aberto: {pendentes}")
+    return linhas
+
+
+def _empresas_fila(banco: Path, codigo_lista: str, fila: Fila, dizer) -> int:
+    """Uma fila de empresas, na ordem dos warm leads. Só empresa: nenhum nome de pessoa."""
+    conn = abrir(banco, somente_leitura=True)
+    try:
+        if conn.execute("SELECT 1 FROM listas WHERE codigo = ?", (codigo_lista,)).fetchone() is None:
+            dizer(f"RECUSADO: lista desconhecida: {codigo_lista}")
+            return SAIDA_ARGUMENTO
+        na_fila = empresas.empresas_da_fila(conn, codigo_lista, fila)
+    finally:
+        conn.close()
+    dizer(f"fila de {fila.value} ({codigo_lista}): {len(na_fila)} empresa(s), na ordem (prioridade, sinais, "
+          "grau do decisor)")
+    for posicao, empresa in enumerate(na_fila, start=1):
+        s = empresa.sinais
+        sinais = ", ".join(nome for nome, ligado in (("viu o perfil do CEO", s.viu_perfil_ceo),
+                                                     ("histórico na caixa", s.historico_caixa),
+                                                     ("gatilho", s.gatilho), ("decisor ativo", s.decisor_ativo))
+                           if ligado) or "sem sinal"
+        grau = f"{s.grau_decisor}º grau" if s.grau_decisor else "sem decisor visível"
+        dizer(f"{posicao}. [{empresa.empresa_id}] {empresa.nome}: {empresa.prioridade}, {empresa.rotulo.value}, "
+              f"{sinais}, decisor em {grau}")
+    return SAIDA_OK
 
 
 def _abordado(banco: Path, pessoa_id: int, codigo_lista: str, hubspot_id: str, aplicar: bool, relogio: Relogio,
@@ -741,6 +827,10 @@ def _importar(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) ->
                       "data_referencia": args.data_export.isoformat()}
         if mensagens is not None:
             parametros["mensagens"] = mensagens.caminho.name
+    elif args.fonte_importacao == "warm-leads":
+        etapa = ImportarWarmLeads(AdaptadorWarmLeads([Path(a) for a in args.arquivo], config.warm_leads))
+        parametros = {"fonte": FONTE_WARM_LEADS, "lista": etapa.lista,
+                      "arquivos_pedidos": [Path(a).name for a in args.arquivo]}
     else:
         if not 2000 <= args.ano <= hoje.year:
             dizer(f"ERRO: ano fora do intervalo aceito (2000 a {hoje.year}): {args.ano}.")
@@ -793,9 +883,66 @@ def _importar(banco: Path, args: argparse.Namespace, relogio: Relogio, dizer) ->
     return SAIDA_OK
 
 
-def _cowork_gerar(banco: Path, data: date, codigo_lista: str, aplicar: bool, relogio: Relogio, dizer) -> int:
-    """Lista do dia do Cowork. Simula por padrão; com --apply grava a lista e o CSV."""
-    lista = Lista(codigo_lista)
+def _cowork_gerar(banco: Path, data: date, codigo_lista: str | None, aplicar: bool, relogio: Relogio, dizer) -> int:
+    """Lista do dia do Cowork. Simula por padrão; com --apply grava a lista e o CSV.
+
+    Sem --lista, o dia junta as duas listas (decisão 35): a direito_usp
+    primeiro, a warm_leads nas vagas que sobrarem, com o levantamento das
+    empresas sem pessoa num segundo arquivo.
+    """
+    if codigo_lista is not None:
+        return _cowork_gerar_lista(banco, data, Lista(codigo_lista), aplicar, relogio, dizer)
+    if not aplicar:
+        conn = abrir(banco, somente_leitura=True)
+        try:
+            dia = dia_cowork.planejar_dia(conn, data, relogio=relogio)
+        except (LookupError, ValueError) as exc:
+            dizer(f"RECUSADO: {exc}")
+            return SAIDA_ARGUMENTO
+        finally:
+            conn.close()
+        for linha in dia_cowork.descricao_do_dia(dia):
+            dizer(f"[simulação] {linha}")
+        dizer(f"[simulação] escreveria {cowork.caminho_do_arquivo(banco, dia.perfis)}")
+        if dia.levantamentos:
+            dizer(f"[simulação] escreveria {dia_cowork.caminho_do_arquivo_de_levantamento(banco, dia)}")
+        dizer("[simulação] nada gravado. Use --apply para gravar a lista e o arquivo.")
+        return SAIDA_OK
+
+    with TravaBanco(banco):
+        conn = abrir(banco)
+        try:
+            orfas = motor.reconciliar_orfas(conn, relogio)
+            if orfas:
+                dizer(f"{len(orfas)} rodada(s) órfã(s) fechada(s) como interrompida: {orfas}")
+            try:
+                dia = dia_cowork.planejar_dia(conn, data, relogio=relogio)
+            except (LookupError, ValueError) as exc:
+                dizer(f"RECUSADO: {exc}")
+                return SAIDA_ARGUMENTO
+            dia_cowork.gravar_dia(conn, dia, relogio=relogio)
+            # Depois do banco: se a escrita falhar, gerar de novo a mesma data
+            # reescreve os mesmos arquivos a partir do dia gravado.
+            destino = cowork.caminho_do_arquivo(banco, dia.perfis)
+            escrever_atomico(destino, cowork.csv_da_lista(dia.perfis))
+            destino_lev = None
+            if dia.levantamentos:
+                destino_lev = dia_cowork.caminho_do_arquivo_de_levantamento(banco, dia)
+                escrever_atomico(destino_lev, dia_cowork.csv_dos_levantamentos(dia))
+        finally:
+            conn.close()
+    for linha in dia_cowork.descricao_do_dia(dia):
+        dizer(linha)
+    dizer(f"arquivo em {destino}")
+    if destino_lev is not None:
+        dizer(f"levantamento em {destino_lev} (resultado: {' | '.join(dia_cowork.RESULTADOS_LEVANTAMENTO)})")
+    aceitos = cowork.valores_aceitos()
+    dizer("valores aceitos no resultado: " + "; ".join(f"{campo}: {' | '.join(v)}" for campo, v in aceitos.items()))
+    return SAIDA_OK
+
+
+def _cowork_gerar_lista(banco: Path, data: date, lista: Lista, aplicar: bool, relogio: Relogio, dizer) -> int:
+    """A lista do dia de uma lista só (--lista)."""
     if not aplicar:
         conn = abrir(banco, somente_leitura=True)
         try:
@@ -823,8 +970,6 @@ def _cowork_gerar(banco: Path, data: date, codigo_lista: str, aplicar: bool, rel
                 dizer(f"RECUSADO: {exc}")
                 return SAIDA_ARGUMENTO
             cowork.gravar_lista(conn, lista_do_dia, relogio=relogio)
-            # Depois do banco: se a escrita falhar, gerar de novo a mesma data
-            # reescreve o mesmo arquivo a partir da lista gravada.
             destino = cowork.caminho_do_arquivo(banco, lista_do_dia)
             escrever_atomico(destino, cowork.csv_da_lista(lista_do_dia))
         finally:
@@ -842,8 +987,11 @@ def _cowork_importar(banco: Path, arquivo: Path, aplicar: bool, relogio: Relogio
     if not arquivo.is_file():
         dizer(f"ERRO: arquivo não encontrado: {arquivo}")
         return SAIDA_ARGUMENTO
-    etapa = cowork.ImportarCowork(arquivo)
-    parametros = {"fonte": cowork.FONTE_COWORK, "arquivo": arquivo.name}
+    # O arquivo de levantamento (warm leads) se reconhece pelo cabeçalho.
+    levantamento = dia_cowork.cabecalho_do_arquivo(arquivo) == dia_cowork.COLUNAS_LEVANTAMENTO
+    etapa = dia_cowork.ImportarLevantamento(arquivo) if levantamento else cowork.ImportarCowork(arquivo)
+    parametros = {"fonte": cowork.FONTE_COWORK, "arquivo": arquivo.name,
+                  "tipo": "levantamento" if levantamento else "perfis"}
 
     def recusado(prefixo: str, erro: str) -> int:
         dizer(f"{prefixo}RECUSADO, nada gravado: {erro}")
@@ -884,9 +1032,13 @@ def _cowork_importar(banco: Path, arquivo: Path, aplicar: bool, relogio: Relogio
     return SAIDA_OK
 
 
-def _linha_cowork(etapa: cowork.ImportarCowork, c: motor.Contadores) -> str:
-    texto = (f"lista de {etapa.data}: linhas={c.buscados} alteradas={c.alterados} descartadas={c.descartados} "
-             f"sem_mudanca={c.duplicados}")
+def _linha_cowork(etapa: cowork.ImportarCowork | dia_cowork.ImportarLevantamento, c: motor.Contadores) -> str:
+    if isinstance(etapa, dia_cowork.ImportarLevantamento):
+        texto = (f"levantamento de {etapa.data}: vagas={c.buscados} pessoas_novas={c.novos} "
+                 f"ja_no_banco={c.alterados} sem_pessoa={c.duplicados} ignoradas={c.descartados}")
+    else:
+        texto = (f"lista de {etapa.data}: linhas={c.buscados} alteradas={c.alterados} descartadas={c.descartados} "
+                 f"sem_mudanca={c.duplicados}")
     if etapa.resultado:
         texto += "; " + ", ".join(f"{k}={v}" for k, v in etapa.resultado.items())
     return texto

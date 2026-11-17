@@ -37,7 +37,7 @@ os valores, e em ``ResultadoAbordagem.email_divergente``) e segue.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -203,11 +203,25 @@ def _cancelar(conn: Conexao, intencao: Intencao, agora: str) -> None:
               (ESTADO_CANCELADA, agora, agora, intencao.id))
 
 
+def config_da_lista(conn: Conexao, lista: Lista, config: ConfigHubSpot) -> ConfigHubSpot:
+    """A origem é a da lista: a direito_usp usa a do config; as outras, o nome da lista no banco.
+
+    Assim a pessoa achada pelos warm leads não entra no HubSpot como "Direito USP".
+    """
+    if lista.codigo == "direito_usp":
+        return config
+    linha = conn.execute("SELECT nome FROM listas WHERE codigo = ?", (lista.codigo,)).fetchone()
+    if linha is None:
+        raise LookupError(f"lista {lista.codigo} não existe")
+    return replace(config, abordagem=replace(config.abordagem, valor_origem=linha["nome"]))
+
+
 # Planejamento (simulação: nenhuma chamada)
 
 def planejar_abordagem(conn: Conexao, pessoa_id: int, lista: Lista, config: ConfigHubSpot, *,
                        relogio: Relogio) -> PlanoAbordagem:
     """O que ``abordar_no_hubspot`` faria. Só lê o banco; não chama a API."""
+    config = config_da_lista(conn, lista, config)
     intencao = intencao_aberta(conn, pessoa_id, lista)
     if intencao is None or intencao.estado == ESTADO_INICIADA:
         conferir_abordavel(carregar_para_fila(conn, pessoa_id, lista), lista, relogio(),
@@ -338,6 +352,7 @@ def _resolver_negocio(cliente: ClienteHubSpot, contato_id: str, dados: DadosCont
 def abordar_no_hubspot(pessoa_id: int, lista: Lista, *, conn: Conexao, cliente: ClienteHubSpot,
                        config: ConfigHubSpot, relogio: Relogio) -> ResultadoAbordagem:
     """Cria (ou reaproveita) contato e negócio e grava a abordagem. Idempotente; retoma depois de queda."""
+    config = config_da_lista(conn, lista, config)
     intencao = intencao_aberta(conn, pessoa_id, lista)
     retomada = intencao is not None
     quando: datetime = relogio()

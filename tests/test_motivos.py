@@ -22,6 +22,7 @@ from motim_crawler.motivos import (
     motivo_aceito,
     situacao_aceita,
 )
+from motim_crawler.empresas import Rotulo
 from motim_crawler.papel import FUNCOES
 from motim_crawler.prefiltro import TERMOS_MARCA
 from motim_crawler.rodada import Contadores
@@ -57,7 +58,9 @@ def test_codigo_nao_escreve_motivo_como_texto_solto():
     # Motivo só entra como Motivo.X; texto solto escaparia do enum.
     # Rótulos de pré-filtro e de função podem ter o mesmo nome de um motivo
     # ("academia", "obituario"); eles são marcas, não motivos.
-    rotulos = {nome for nome, _ in TERMOS_MARCA} | {nome for nome, _ in FUNCOES}
+    # O rótulo da empresa no levantamento dos warm leads ("ex_cliente") também
+    # é rótulo, não motivo: decide a fila da empresa, nunca o status da pessoa.
+    rotulos = {nome for nome, _ in TERMOS_MARCA} | {nome for nome, _ in FUNCOES} | {r.value for r in Rotulo}
     valores = {m.value for m in Motivo} - rotulos
     for arquivo in SRC.rglob("*.py"):
         if arquivo.name == "motivos.py":

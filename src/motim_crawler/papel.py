@@ -175,3 +175,106 @@ def classificar_papel(cargo: str | None) -> ClassificacaoPapel:
     if funcoes:
         return ClassificacaoPapel(Papel.INDEFINIDO, Passo.FUNCAO, None, funcoes, havia_ex)
     return ClassificacaoPapel(Papel.INDEFINIDO, Passo.NENHUM, None, funcoes, havia_ex)
+
+
+# ---------------------------------------------------------------------------
+# Lista guiada pela empresa (warm leads, decisão 35)
+# ---------------------------------------------------------------------------
+# A régua é a do guia dos warm leads ("Regras de classificação"). O
+# vocabulário daqui só vale para esta classificação: ``classificar_papel``,
+# que a Direito USP usa, não muda (um teste prova).
+#
+# - Decisor: gerente, head, diretor, C-level, VP ou coordenador de marketing,
+#   comunicação, PR ou marca. O coordenador conta sempre.
+# - CEO, fundador, sócio, proprietário ou diretor-geral é decisor só quando a
+#   empresa não tem ninguém de marketing ou comunicação acima de analista;
+#   quando tem, ele é ponte (pode apresentar o decisor).
+# - Não contam como decisor: cargo da área sem nível ("Marketing", "Content
+#   Lead", "Marketing Leader", "Lead", "Líder"), retail media, parcerias e
+#   atendimento de agência. Fora da área, liderança de outra área é ponte.
+
+# Termos da área-alvo (marketing, comunicação, PR, marca). "PR" sozinho é
+# tratado à parte, porque também é a sigla do Paraná.
+AREA_ALVO: tuple[str, ...] = (
+    "marketing", "mkt", "comunicacao", "comunicacoes", "communication", "communications", "comms",
+    "relacoes publicas", "public relations", "imprensa", "assessoria de imprensa",
+    "marca", "marcas", "brand", "branding", "content", "conteudo",
+)
+
+# Cargo da área-alvo que decide sozinho.
+SIGLAS_DA_AREA: tuple[str, ...] = (
+    "cmo", "chief marketing officer", "chief communications officer", "chief communication officer",
+    "chief brand officer",
+)
+
+# Nível que faz decisor na área-alvo.
+NIVEL_NA_AREA: tuple[str, ...] = (
+    "diretor", "diretora", "director", "head", "gerente", "manager", "coordenador", "coordenadora",
+    "coordinator", "vp", "vice-presidente", "vice-presidenta", "vice president", "superintendente", "chief",
+)
+
+# Na área, mas fora do que decide comunicação: vale como outra área.
+FORA_DA_AREA: tuple[str, ...] = (
+    "retail media", "parcerias", "parceria", "partnerships", "partnership", "atendimento", "account",
+)
+
+# Topo da empresa: decisor só sem marketing acima de analista.
+TOPO: tuple[str, ...] = (
+    "ceo", "chief executive officer", "co-ceo", "fundador", "fundadora", "cofundador", "cofundadora",
+    "co-fundador", "co-fundadora", "founder", "co-founder", "cofounder", "socio-fundador", "socia-fundadora",
+    "socio", "socia", "managing partner", "proprietario", "proprietaria", "owner", "diretor geral",
+    "diretora geral", "diretor-geral", "diretora-geral", "diretor executivo", "diretora executiva",
+    "general manager", "managing director", "country manager", "presidente", "presidenta",
+)
+
+# Piso desta régua: o piso geral e os níveis abaixo de coordenador.
+PISO_NA_AREA: tuple[str, ...] = PISO + ("especialista", "specialist", "analyst", "intern", "estagio")
+
+
+def _area_alvo(texto: str) -> bool:
+    if primeiro_que_casa(AREA_ALVO, texto) is not None:
+        return True
+    # "PR" é a área quando não fecha o cargo depois de um separador
+    # ("Gerente Comercial - PR" é o Paraná).
+    if casa("pr", texto):
+        fim = texto.rstrip(" |").split()
+        return not (fim and fim[-1] == "pr" and len(fim) > 1 and fim[-2] in ("-", "|", "/", ","))
+    return False
+
+
+def classificar_papel_por_area(cargo: str | None, marketing_acima_de_analista: bool) -> ClassificacaoPapel:
+    """Papel na lista guiada pela empresa (warm leads), pela régua do guia.
+
+    ``marketing_acima_de_analista`` vem do levantamento da empresa ("sim" no
+    Sales Navigator); "não verificado" conta como não (regra 7 do guia).
+    """
+    if not cargo or not cargo.strip():
+        return ClassificacaoPapel(Papel.INDEFINIDO, Passo.NENHUM, None, frozenset(), False)
+    atual, havia_ex = remover_ex(normalizar_regra(cargo))
+    funcoes = _funcoes(atual)
+
+    piso = primeiro_que_casa(PISO_NA_AREA, atual)
+    if piso is not None:
+        return ClassificacaoPapel(Papel.NAO_DECISOR, Passo.PISO, piso, funcoes, havia_ex)
+
+    sigla = primeiro_que_casa(SIGLAS_DA_AREA, atual)
+    if sigla is not None:
+        return ClassificacaoPapel(Papel.DECISOR, Passo.ANCORA, sigla, funcoes, havia_ex)
+
+    if _area_alvo(atual) and primeiro_que_casa(FORA_DA_AREA, atual) is None:
+        nivel = primeiro_que_casa(NIVEL_NA_AREA, atual)
+        if nivel is not None:
+            return ClassificacaoPapel(Papel.DECISOR, Passo.FRASE, nivel, funcoes, havia_ex)
+        # Cargo da área sem nível ("Marketing", "Content Lead", "Líder"): não conta.
+        return ClassificacaoPapel(Papel.NAO_DECISOR, Passo.FRASE, None, funcoes, havia_ex)
+
+    topo = primeiro_que_casa(TOPO, atual)
+    if topo is not None:
+        papel = Papel.PONTE if marketing_acima_de_analista else Papel.DECISOR
+        return ClassificacaoPapel(papel, Passo.FRASE, topo, funcoes, havia_ex)
+
+    # Outra área: quem tem papel de decisão ou de ponte pode apresentar o decisor.
+    geral = classificar_papel(cargo)
+    if geral.papel in (Papel.DECISOR, Papel.PONTE):
+        return ClassificacaoPapel(Papel.PONTE, geral.passo, geral.termo, funcoes, havia_ex)
+    return geral

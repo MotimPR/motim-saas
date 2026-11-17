@@ -59,7 +59,7 @@ def _gerar(caminho, data=DATA, apply=True, relogio=None):
 
 
 def _arquivo(caminho, data=DATA):
-    return caminho.parent / "cowork" / f"cowork-direito_usp-{data}.csv"
+    return caminho.parent / "cowork" / f"cowork-{data}.csv"
 
 
 def _ler(caminho_csv):

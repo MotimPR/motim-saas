@@ -56,6 +56,7 @@ from enum import StrEnum
 from types import MappingProxyType
 
 from motim_crawler.banco import Conexao
+from motim_crawler.empresas import ROTULOS_CLIENTE, EmpresaAlvo, Rotulo, empresa_alvo_da_pessoa
 from motim_crawler.evidencia import Forca
 from motim_crawler.motivos import (
     CATEGORIA,
@@ -68,7 +69,7 @@ from motim_crawler.motivos import (
     Status,
 )
 from motim_crawler.normalizacao import empresa_para_chave, normalizar_empresa
-from motim_crawler.papel import Papel
+from motim_crawler.papel import Papel, classificar_papel_por_area
 from motim_crawler.relogio import Relogio, ler_iso
 
 # Provisório até a F0, como todo número do GTM.
@@ -128,13 +129,30 @@ ORDEM_EXCLUSOES: tuple[Motivo, ...] = (
 )
 
 
+# Listas guiadas pela empresa: a âncora é a empresa-alvo e o cargo, não a
+# formação (decisão 35).
+LISTAS_POR_EMPRESA: frozenset[str] = frozenset({"warm_leads"})
+
+
 @dataclass(frozen=True)
 class Lista:
     codigo: str
     papeis_aceitos: frozenset[Papel] = frozenset({Papel.DECISOR, Papel.PONTE})
 
+    @property
+    def guiada_por_empresa(self) -> bool:
+        return self.codigo in LISTAS_POR_EMPRESA
+
 
 LISTA_DIREITO_USP = Lista("direito_usp")
+LISTA_WARM_LEADS = Lista("warm_leads")
+# Ordem de vazão: a Direito USP vem primeiro nos perfis do dia (decisão 35).
+LISTAS_EM_ORDEM: tuple[Lista, ...] = (LISTA_DIREITO_USP, LISTA_WARM_LEADS)
+
+
+def lista_pelo_codigo(codigo: str) -> Lista:
+    """Lista pelo código; aceita o traço da linha de comando ("warm-leads")."""
+    return Lista(codigo.strip().replace("-", "_"))
 
 
 @dataclass(frozen=True)
@@ -160,6 +178,10 @@ class PessoaParaFila:
     # Empresa atual, campo mínimo (decisão 15 de 13/11/2026). Sem ela, a
     # pessoa espera em a_confirmar com falta_empresa.
     empresa: str | None = None
+    # Só na lista guiada pela empresa: o cargo atual (a régua é a do guia) e a
+    # empresa-alvo em que a pessoa está (None: não está em nenhuma).
+    cargo: str | None = None
+    empresa_alvo: EmpresaAlvo | None = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +232,99 @@ def bloqueio_por_exclusoes(sincronizadas_em: datetime | None, agora: datetime,
 
 def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relogio,
                           horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> Elegibilidade:
+    if lista.guiada_por_empresa:
+        return _elegivel_por_empresa(pessoa, lista, relogio=relogio,
+                                     horas_validade_exclusoes=horas_validade_exclusoes)
+    return _elegivel_por_formacao(pessoa, lista, relogio=relogio, horas_validade_exclusoes=horas_validade_exclusoes)
+
+
+def papel_na_lista(pessoa: PessoaParaFila, lista: Lista) -> Papel | None:
+    """O papel que vale na lista: o gravado, ou, na lista guiada pela empresa, o da régua do guia."""
+    if not lista.guiada_por_empresa:
+        return pessoa.papel
+    marketing = pessoa.empresa_alvo is not None and pessoa.empresa_alvo.sinais.marketing_acima_de_analista
+    return classificar_papel_por_area(pessoa.cargo, marketing).papel if pessoa.cargo else None
+
+
+def _elegivel_por_empresa(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relogio,
+                          horas_validade_exclusoes: int) -> Elegibilidade:
+    """A mesma ordem fixa, com a âncora da lista guiada pela empresa (decisão 35)."""
+    alvo = pessoa.empresa_alvo
+    exclusoes = set(pessoa.exclusoes)
+    if alvo is not None and alvo.rotulo in ROTULOS_CLIENTE:
+        # Cliente ativo e grupo cliente ficam fora da fila, como o cliente do HubSpot.
+        exclusoes.add(Motivo.CLIENTE)
+    disparados: list[Motivo] = [m for m in ORDEM_EXCLUSOES if m in exclusoes]
+    if pessoa.obituario:
+        disparados.append(Motivo.OBITUARIO)
+
+    # A âncora desta lista: empresa-alvo e cargo de decisor ou de ponte.
+    papel = papel_na_lista(pessoa, lista)
+    vetos_pessoa: list[Motivo] = []
+    if alvo is None:
+        vetos_pessoa.append(Motivo.FORA_DA_EMPRESA_ALVO)
+    if papel == Papel.NAO_DECISOR:
+        vetos_pessoa.append(Motivo.ABAIXO_NIVEL_DECISAO)
+    if vetos_pessoa and pessoa.ja_confirmada:
+        # Como na Direito USP: quem já foi confirmado e mudou para uma posição
+        # que não serve vai para pausado.
+        disparados.append(Motivo.POSICAO_NOVA_FORA_DO_PERFIL)
+    disparados.extend(vetos_pessoa)
+    # O rótulo da empresa tira da fila de venda sem mexer na pessoa (não pausa).
+    if alvo is not None and (alvo.ausente or alvo.rotulo == Rotulo.FORA_DA_LISTA):
+        disparados.append(Motivo.EMPRESA_FORA_DA_LISTA)
+    elif alvo is not None and alvo.rotulo == Rotulo.POSSIVEL_PARCEIRA:
+        disparados.append(Motivo.EMPRESA_PARCEIRA)
+
+    # Campos mínimos desta lista: empresa e cargo atuais, e o rótulo conferido.
+    if empresa_para_chave(pessoa.empresa) is None:
+        disparados.append(Motivo.FALTA_EMPRESA)
+    if papel in (None, Papel.A_CLASSIFICAR, Papel.INDEFINIDO):
+        disparados.append(Motivo.PAPEL_A_CLASSIFICAR)
+    if alvo is not None and alvo.rotulo == Rotulo.A_CONFIRMAR:
+        disparados.append(Motivo.EMPRESA_A_CONFIRMAR)
+    agora = relogio()
+    _cargo_desatualizado(pessoa, agora, disparados)
+    return _decidir(pessoa, disparados, agora, horas_validade_exclusoes)
+
+
+def _cargo_desatualizado(pessoa: PessoaParaFila, agora: datetime, disparados: list[Motivo]) -> None:
+    # Cargo conferido há mais de DIAS_VALIDADE_CARGO dias: vale para quem já foi
+    # confirmado. Antes disso, quem confere o cargo é a própria confirmação.
+    ja_passou_pela_confirmacao = pessoa.ja_confirmada or pessoa.status_lista == Status.CONFIRMADO
+    if ja_passou_pela_confirmacao and (
+            pessoa.cargo_conferido_em is None
+            or agora - pessoa.cargo_conferido_em > timedelta(days=DIAS_VALIDADE_CARGO)):
+        disparados.append(Motivo.CARGO_DESATUALIZADO)
+
+
+def _decidir(pessoa: PessoaParaFila, disparados: list[Motivo], agora: datetime,
+             horas_validade_exclusoes: int) -> Elegibilidade:
+    # Por último: só decide quando nada mais disparou, e não muda o status.
+    if any(abordado_na_janela(quando, agora) for quando in pessoa.abordagens):
+        disparados.append(Motivo.JA_ABORDADO)
+
+    # Também por último e também sem mudar o status: sem exclusões frescas,
+    # ninguém entra na fila.
+    bloqueio = bloqueio_por_exclusoes(pessoa.exclusoes_sincronizadas_em, agora, horas_validade_exclusoes)
+    if bloqueio is not None:
+        disparados.append(bloqueio)
+
+    if disparados:
+        decisivo = disparados[0]
+        # A âncora contrariada é a única que descarta, e descarta mesmo atrás
+        # de um veto: o veto é da abordagem, a âncora é da lista.
+        do_status = next((m for m in disparados if CATEGORIA[m] == Categoria.ANCORA), decisivo)
+        if CATEGORIA[do_status] in CATEGORIAS_FORA_DO_BANCO:
+            # Categoria sem status próprio (reabordagem, sincronia) deixa o status como está.
+            return Elegibilidade(False, decisivo, tuple(disparados), pessoa.status_lista, None)
+        return Elegibilidade(False, decisivo, tuple(disparados), STATUS_POR_CATEGORIA[CATEGORIA[do_status]], do_status)
+    # Passou em tudo: só entra na fila quem já foi confirmado nesta lista.
+    return Elegibilidade(pessoa.status_lista == Status.CONFIRMADO, None, (), Status.QUALIFICADO)
+
+
+def _elegivel_por_formacao(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relogio,
+                           horas_validade_exclusoes: int) -> Elegibilidade:
     disparados: list[Motivo] = [m for m in ORDEM_EXCLUSOES if m in pessoa.exclusoes]
 
     if pessoa.unidade == "ribeirao_preto":
@@ -237,35 +352,8 @@ def elegivel_para_abordar(pessoa: PessoaParaFila, lista: Lista, *, relogio: Relo
     if pessoa.papel in (None, Papel.A_CLASSIFICAR, Papel.INDEFINIDO):
         disparados.append(Motivo.PAPEL_A_CLASSIFICAR)
     agora = relogio()
-    # Cargo conferido há mais de DIAS_VALIDADE_CARGO dias: vale para quem já foi
-    # confirmado. Antes disso, quem confere o cargo é a própria confirmação.
-    ja_passou_pela_confirmacao = pessoa.ja_confirmada or pessoa.status_lista == Status.CONFIRMADO
-    if ja_passou_pela_confirmacao and (
-            pessoa.cargo_conferido_em is None
-            or agora - pessoa.cargo_conferido_em > timedelta(days=DIAS_VALIDADE_CARGO)):
-        disparados.append(Motivo.CARGO_DESATUALIZADO)
-
-    # Por último: só decide quando nada mais disparou, e não muda o status.
-    if any(abordado_na_janela(quando, agora) for quando in pessoa.abordagens):
-        disparados.append(Motivo.JA_ABORDADO)
-
-    # Também por último e também sem mudar o status: sem exclusões frescas,
-    # ninguém entra na fila.
-    bloqueio = bloqueio_por_exclusoes(pessoa.exclusoes_sincronizadas_em, agora, horas_validade_exclusoes)
-    if bloqueio is not None:
-        disparados.append(bloqueio)
-
-    if disparados:
-        decisivo = disparados[0]
-        # A âncora contrariada é a única que descarta, e descarta mesmo atrás
-        # de um veto: o veto é da abordagem, a âncora é da lista.
-        do_status = next((m for m in disparados if CATEGORIA[m] == Categoria.ANCORA), decisivo)
-        if CATEGORIA[do_status] in CATEGORIAS_FORA_DO_BANCO:
-            # Categoria sem status próprio (reabordagem, sincronia) deixa o status como está.
-            return Elegibilidade(False, decisivo, tuple(disparados), pessoa.status_lista, None)
-        return Elegibilidade(False, decisivo, tuple(disparados), STATUS_POR_CATEGORIA[CATEGORIA[do_status]], do_status)
-    # Passou em tudo: só entra na fila quem já foi confirmado nesta lista.
-    return Elegibilidade(pessoa.status_lista == Status.CONFIRMADO, None, (), Status.QUALIFICADO)
+    _cargo_desatualizado(pessoa, agora, disparados)
+    return _decidir(pessoa, disparados, agora, horas_validade_exclusoes)
 
 
 def status_a_gravar(atual: Status, elegibilidade: Elegibilidade) -> tuple[Status, Motivo | None] | None:
@@ -386,7 +474,18 @@ def carregar_para_fila(conn: Conexao, pessoa_id: int, lista: Lista) -> PessoaPar
         """,
         (pessoa_id, linha["empresa"], linha["empresa"], chave_empresa, chave_empresa),
     ))
+    alvo: EmpresaAlvo | None = None
+    if lista.guiada_por_empresa:
+        alvo = empresa_alvo_da_pessoa(conn, pessoa_id, lista.codigo, linha["empresa"])
+        if alvo is not None:
+            # A exclusão do HubSpot vale também pelo nome da empresa-alvo.
+            exclusoes = exclusoes | frozenset(Motivo(r[0]) for r in conn.execute(
+                "SELECT x.motivo FROM exclusoes x JOIN empresas e ON e.id = ? "
+                "WHERE x.tipo = 'empresa' AND (x.empresa = e.nome OR x.empresa_chave = e.nome_canonico)",
+                (alvo.empresa_id,)))
     return PessoaParaFila(
+        cargo=linha["cargo"] if lista.guiada_por_empresa else None,
+        empresa_alvo=alvo,
         exclusoes_sincronizadas_em=ultima_sincronizacao_exclusoes(conn),
         abordagens=_abordagens(conn, pessoa_id),
         status_lista=Status(linha["status_lista"]),
@@ -508,6 +607,9 @@ class CandidatoLeva:
     nota: int | None
     # País de residência (ISO), quando conhecido. Só ordena: Brasil primeiro.
     pais: str | None = None
+    # Só na lista guiada pela empresa: a ordem da empresa-alvo (prioridade,
+    # sinais, grau do decisor), que substitui país e nota.
+    ordem_empresa: tuple[int, ...] | None = None
 
 
 def _ordem_do_pais(pais: str | None) -> int:
@@ -516,8 +618,15 @@ def _ordem_do_pais(pais: str | None) -> int:
     return 1 if pais is None else 2
 
 
-def chave_de_ordem(c: CandidatoLeva) -> tuple[int, bool, int, int]:
-    """A ordem única da fila: Brasil, sem país, exterior; depois a nota (sem nota no fim); depois o id."""
+def chave_de_ordem(c: CandidatoLeva) -> tuple[int, ...]:
+    """A ordem única da fila: Brasil, sem país, exterior; depois a nota (sem nota no fim); depois o id.
+
+    Na lista guiada pela empresa, vale a ordem da empresa-alvo
+    (``empresas.chave_de_ordem_empresa``) e depois o id. Candidatos das duas
+    listas nunca se ordenam juntos: a Direito USP vem antes, inteira.
+    """
+    if c.ordem_empresa is not None:
+        return (*c.ordem_empresa, c.pessoa_id)
     return (_ordem_do_pais(c.pais), c.nota is None, -(c.nota or 0), c.pessoa_id)
 
 
@@ -606,16 +715,25 @@ def montar_leva_do_banco(conn: Conexao, lista: Lista, *, relogio: Relogio,
                          horas_validade_exclusoes: int = HORAS_VALIDADE_EXCLUSOES) -> Leva:
     """A leva de abordagem: elegíveis, pela nota, com o teto por empresa."""
     ids = fila_de_abordagem(conn, lista, relogio=relogio, horas_validade_exclusoes=horas_validade_exclusoes)
-    candidatos = [candidato_do_banco(conn, pessoa_id) for pessoa_id in ids]
+    candidatos = [candidato_do_banco(conn, pessoa_id, lista) for pessoa_id in ids]
     agora = relogio()
     return montar_leva(candidatos, _abordados_recentes(conn, agora),
                        exclusoes_sincronizadas_em=ultima_sincronizacao_exclusoes(conn), agora=agora,
                        horas_validade_exclusoes=horas_validade_exclusoes)
 
 
-def candidato_do_banco(conn: Conexao, pessoa_id: int) -> CandidatoLeva:
-    """O que a ordem e o teto por empresa precisam saber de uma pessoa."""
+def candidato_do_banco(conn: Conexao, pessoa_id: int, lista: Lista | None = None) -> CandidatoLeva:
+    """O que a ordem e o teto por empresa precisam saber de uma pessoa.
+
+    Na lista guiada pela empresa, o papel é o da régua do guia (o teto da leva
+    é um decisor e uma ponte de comunicação) e a ordem é a da empresa-alvo.
+    """
     linha = conn.execute("SELECT empresa, papel, nota FROM pessoas WHERE id = ?", (pessoa_id,)).fetchone()
+    if lista is not None and lista.guiada_por_empresa:
+        pessoa = carregar_para_fila(conn, pessoa_id, lista)
+        alvo = pessoa.empresa_alvo
+        return CandidatoLeva(pessoa_id, linha["empresa"], papel_na_lista(pessoa, lista), None,
+                             pais_da_pessoa(conn, pessoa_id), alvo.ordem if alvo is not None else (99,))
     papel = Papel(linha["papel"]) if linha["papel"] else None
     return CandidatoLeva(pessoa_id, linha["empresa"], papel, linha["nota"], pais_da_pessoa(conn, pessoa_id))
 
@@ -653,7 +771,8 @@ class Selecao:
 
 
 def montar_lista_do_dia(reconfirmar: Sequence[CandidatoLeva | int], confirmar: Sequence[CandidatoLeva | int],
-                        capacidade: CapacidadeDiaria = CAPACIDADE_DIARIA) -> Selecao:
+                        capacidade: CapacidadeDiaria = CAPACIDADE_DIARIA, *,
+                        ja_no_dia: Iterable[CandidatoLeva] = ()) -> Selecao:
     """A lista diária: reconfirmações primeiro, a sobra delas vai para os novos, teto por empresa no dia.
 
     As duas entradas já chegam na ordem única da fila (as reconfirmações já
@@ -664,12 +783,21 @@ def montar_lista_do_dia(reconfirmar: Sequence[CandidatoLeva | int], confirmar: S
     "Confidencial", não conta). A sobra dos novos não vai
     para as reconfirmações: a leva leva no máximo uma pessoa por reconfirmação
     do dia. Id solto (sem empresa conhecida) não conta no teto.
+
+    ``ja_no_dia`` são as pessoas que outra lista já pôs no mesmo dia (a
+    Direito USP, que vem antes dos warm leads): contam no teto por empresa e
+    não se repetem; a capacidade passada já é só a que sobrou.
     """
     def candidato(item: CandidatoLeva | int) -> CandidatoLeva:
         return item if isinstance(item, CandidatoLeva) else CandidatoLeva(item, None, None, None)
 
     por_empresa: Counter[str] = Counter()
     escolhidos: set[int] = set()
+    for c in ja_no_dia:
+        escolhidos.add(c.pessoa_id)
+        chave_dia = empresa_para_chave(c.empresa)
+        if chave_dia is not None:
+            por_empresa[chave_dia] += 1
 
     def cabe(c: CandidatoLeva) -> bool:
         if c.pessoa_id in escolhidos:

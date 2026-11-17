@@ -1,5 +1,5 @@
-# Importadores de conjunto inteiro: Connections.csv do Gaba e formulário de
-# referência da CVM.
+# Importadores de conjunto inteiro: Connections.csv do Gaba, formulário de
+# referência da CVM e as empresas dos warm leads.
 #
 # Lido por motim_crawler/importadores/config.py com tomllib. Toda chave é
 # obrigatória e chave desconhecida é erro, para um erro de digitação não virar
@@ -19,6 +19,21 @@ fracao_minima_anterior = 0.5
 # Fração máxima de linhas com caractere de substituição ou sinal de dupla
 # codificação. Acima disso a carga inteira é erro; abaixo, só as linhas sujas
 # são ignoradas, com motivo.
+limite_linhas_sujas = 0.005
+
+[warm_leads]
+# Empresas-alvo dos warm leads (decisão 35): os CSVs do guia dos dados do
+# Sales Navigator, lidos juntos como a base inteira da lista. Em 17/11/2026
+# eram 247 linhas nos três arquivos atuais; abaixo do piso, a carga é
+# indisponível (nunca "empresas a menos").
+piso_linhas = 100
+
+# Carga com menos linhas que esta fração da última carga ok é indisponível
+# (um arquivo esquecido): a empresa que some da carga é marcada como ausente,
+# e só uma carga inteira pode marcar.
+fracao_minima_anterior = 0.8
+
+# Fração máxima de linhas com caractere de substituição ou dupla codificação.
 limite_linhas_sujas = 0.005
 
 [cvm]

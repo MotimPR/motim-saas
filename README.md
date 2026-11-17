@@ -1,6 +1,6 @@
 # motim-saas
 
-Código da Motim. O primeiro módulo é o crawler do banco de dados de relacionamento: ele começa pelos ex-alunos da Faculdade de Direito da USP com peso de decisão em empresas.
+Código da Motim. O primeiro módulo é o crawler do banco de dados de relacionamento, um banco central de contatos consultável pela empresa e pela pessoa. Ele começa pelos ex-alunos da Faculdade de Direito da USP com peso de decisão em empresas (lista `direito_usp`); a segunda lista é a dos warm leads do LinkedIn Ads (`warm_leads`, decisão 35), guiada pela empresa.
 
 - Toda mudança de código entra por pull request.
 - A documentação, o desenho e as decisões ficam no vault (`MotimPR/vault-motim`), em `Tecnologia/`:
@@ -10,7 +10,7 @@ Código da Motim. O primeiro módulo é o crawler do banco de dados de relaciona
 
 ## O crawler (`src/motim_crawler/`)
 
-Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba (com o e-mail das conexões e, opcional, o telefone que elas mandaram ao Gaba pelo messages.csv, decisão 34) e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A **descoberta** usa a Brave todo dia, no ciclo, quando a fonte `brave_search` está ligada e há `MOTIM_BRAVE_TOKEN` (ver [A Brave na descoberta](#a-brave-na-descoberta)); a fonte nasce desligada e o Felipe a liga depois da F0. A sondagem da F0 é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O **gate** grava o status da lista e a terceira camada (a abordagem naquela lista), manda o confirmado com o cargo vencido de volta para a reconfirmação e roda no ciclo; a leva e a lista diária do Cowork saem de uma regra só (ver [Gate e fila](#gate-e-fila)). A CLI monta o cliente da IA (Claude pela API da Anthropic) no enriquecimento quando há `MOTIM_ANTHROPIC_TOKEN`, e só o chama com `--apply`; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Os testes não fazem chamada real a nenhum deles.
+Estado atual: regras puras, o banco SQLite, a CLI, o protocolo de adaptador de fonte, o **cliente do HubSpot** (exclusões e criação na abordagem, ver [Integração com o HubSpot](#integração-com-o-hubspot)), os **importadores de conjunto inteiro**: o Connections.csv do Gaba (com o e-mail das conexões e, opcional, o telefone que elas mandaram ao Gaba pelo messages.csv, decisão 34) e o formulário de referência da CVM (ver [Importadores](#importadores-connectionscsv-e-cvm)), a **conferência pelo Cowork**: a lista diária de perfis para conferir na conta do Gaba e a importação do resultado (ver [Conferência pelo Cowork](#conferência-pelo-cowork)), e o **cliente da Brave Search API** com o registro versionado de consultas e a **sondagem da F0** (ver [Brave Search API e a F0](#brave-search-api-e-a-f0)). A **rodada diária** roda sozinha na máquina do Felipe, pelo Agendador de Tarefas do Windows, com um verificador à parte que alerta no Slack (ver [Rodada diária agendada e alerta](#rodada-diária-agendada-e-alerta)). A **descoberta** usa a Brave todo dia, no ciclo, quando a fonte `brave_search` está ligada e há `MOTIM_BRAVE_TOKEN` (ver [A Brave na descoberta](#a-brave-na-descoberta)); a fonte nasce desligada e o Felipe a liga depois da F0. A sondagem da F0 é manual: não entra no ciclo diário. O **enriquecimento** move pessoas de `candidato` para `em_analise`, descarta quem tem só pós e roda no ciclo (ver [Enriquecimento](#enriquecimento)). O **gate** grava o status da lista e a terceira camada (a abordagem naquela lista), manda o confirmado com o cargo vencido de volta para a reconfirmação e roda no ciclo; a leva e a lista diária do Cowork saem de uma regra só (ver [Gate e fila](#gate-e-fila)). A **segunda lista, `warm_leads`** (decisão 35), entra pelas empresas-alvo dos levantamentos do Sales Navigator e acha as pessoas pelo Cowork, nas vagas do dia que a Direito USP não usou (ver [Warm leads](#warm-leads-a-segunda-lista)). A CLI monta o cliente da IA (Claude pela API da Anthropic) no enriquecimento quando há `MOTIM_ANTHROPIC_TOKEN`, e só o chama com `--apply`; o do Apollo existe só como interface; a busca de páginas fora do LinkedIn fica desligada até a F0. Os testes não fazem chamada real a nenhum deles.
 
 Princípios que o código já segue:
 
@@ -77,15 +77,21 @@ python -m motim_crawler saude verificar --apply        # alerta no Slack (e-mail
 python -m motim_crawler saude testar-alerta --apply    # manda uma mensagem de teste pelos canais
 python -m motim_crawler agenda instalar       # simula: mostra os arquivos que escreveria
 python -m motim_crawler agenda instalar --apply        # escreve o lançador e o XML das duas tarefas, sem registrar
-python -m motim_crawler cowork gerar --data 2026-11-16            # simula a lista do dia do Cowork
-python -m motim_crawler cowork gerar --data 2026-11-16 --apply    # grava a lista e o CSV em data/cowork/
-python -m motim_crawler cowork importar --arquivo data/cowork/cowork-direito_usp-2026-11-16.csv            # simula
-python -m motim_crawler cowork importar --arquivo data/cowork/cowork-direito_usp-2026-11-16.csv --apply    # grava, tudo ou nada
+python -m motim_crawler importar warm-leads --arquivo "data/importacoes/Warm leads P1.csv" --arquivo "data/importacoes/Warm leads P2 e P3.csv" --arquivo "data/importacoes/Warm leads P2 lote 2.csv"            # simula: empresas por rótulo e por prioridade
+python -m motim_crawler importar warm-leads --arquivo ... --arquivo ... --arquivo ... --apply    # grava as empresas, tudo ou nada
+python -m motim_crawler empresas fila --lista warm-leads --fila parceria   # a fila de parceria, na ordem (só empresas)
+python -m motim_crawler cowork gerar --data 2026-11-16            # simula o dia do Cowork (direito_usp primeiro, warm_leads nas vagas que sobram)
+python -m motim_crawler cowork gerar --data 2026-11-16 --apply    # grava o dia e os CSVs em data/cowork/
+python -m motim_crawler cowork importar --arquivo data/cowork/cowork-2026-11-16.csv            # simula
+python -m motim_crawler cowork importar --arquivo data/cowork/cowork-2026-11-16.csv --apply    # grava, tudo ou nada
+python -m motim_crawler cowork importar --arquivo data/cowork/cowork-levantamento-2026-11-16.csv --apply   # o levantamento das empresas sem pessoa
 python -m motim_crawler sondar                                   # F0 simulada: consultas, chamadas e cota, sem chamar
 python -m motim_crawler sondar --apply                           # F0: chama a Brave dentro do teto e da cota
 ```
 
-O `abordado` só aceita quem está `confirmado` e elegível na lista. O id do contato vem de fora (`--hubspot-id`, para quem já foi criado à mão) ou da API (`--criar-no-hubspot`). Com `--apply`, grava a data e o id na linha da lista, o id em `identificadores` e a transição em `transicoes_lista`, numa transação só.
+A lista aceita o traço na linha de comando (`--lista warm-leads` é `warm_leads`). O `rodada --etapa gate` sem `--lista` roda todas as listas (é assim que o ciclo o chama); com `--lista`, só aquela.
+
+O `abordado` só aceita quem está `confirmado` e elegível na lista. Na abordagem pelo HubSpot, a origem é a da lista: a `direito_usp` usa o `valor_origem` do config, e as outras, o nome da lista no banco ("Warm leads"). O id do contato vem de fora (`--hubspot-id`, para quem já foi criado à mão) ou da API (`--criar-no-hubspot`). Com `--apply`, grava a data e o id na linha da lista, o id em `identificadores` e a transição em `transicoes_lista`, numa transação só.
 
 Opções úteis: `--db <caminho>` (ou `MOTIM_DB`; sem os dois, `data/motim.db` na raiz do clone), `--config-hubspot <caminho>` (ou `MOTIM_HUBSPOT_CONFIG`; padrão `config/hubspot.toml`), `--config-importadores <caminho>` (ou `MOTIM_IMPORTADORES_CONFIG`; padrão `config/importadores.toml`), `--config-agenda <caminho>` (ou `MOTIM_AGENDA_CONFIG`; padrão `config/agenda.toml`), `--fonte <codigo>` (fonte desligada só roda quando nomeada), `--teto-chamadas N` (o que passar do teto fica pendente), e, na descoberta, `--config-brave` e `--registro` (os mesmos padrões do `sondar`).
 
@@ -235,12 +241,13 @@ Decisões de 13 e 14/11/2026: a conferência perfil a perfil é feita pelo **Cow
 
 ### O fluxo diário
 
-1. **Gerar** (`cowork gerar --data AAAA-MM-DD --apply`): grava a lista do dia na tabela `conferencias` e escreve `data/cowork/cowork-<lista>-<data>.csv` (fora do git e do vault), de forma atômica. Sem `--apply`, só mostra quem entraria.
+1. **Gerar** (`cowork gerar --data AAAA-MM-DD --apply`): grava o dia nas tabelas `conferencias` e `levantamentos` e escreve `data/cowork/cowork-<data>.csv` (os perfis das duas listas) e, quando há, `data/cowork/cowork-levantamento-<data>.csv` (as empresas dos warm leads sem pessoa), fora do git e do vault, de forma atômica. Com `--lista <codigo>`, só aquela lista, em `cowork-<lista>-<data>.csv`. Sem `--apply`, só mostra quem entraria.
 2. **Conferir:** o Cowork abre cada URL na conta do Gaba e preenche as colunas de resultado; o Gaba revisa linha a linha antes de devolver o arquivo.
-3. **Importar** (`cowork importar --arquivo <csv> --apply`): grava o resultado numa transação só, como rodada da etapa `confirmacao`, com o resumo em `data/relatorios/`. Sem `--apply`, roda tudo numa cópia do banco em memória e mostra o que faria.
+3. **Importar** (`cowork importar --arquivo <csv> --apply`): reconhece pelo cabeçalho se o arquivo é o dos perfis ou o do levantamento e grava o resultado numa transação só, como rodada da etapa `confirmacao`, com o resumo em `data/relatorios/`. Sem `--apply`, roda tudo numa cópia do banco em memória e mostra o que faria.
 
 ### A lista do dia
 
+- **A Direito USP primeiro** (decisão 35): o dia monta a lista da `direito_usp` como abaixo e só as vagas que sobrarem vão para a `warm_leads` (ver [Warm leads](#warm-leads-a-segunda-lista)).
 - **10 perfis por dia, sempre nesta ordem:** primeiro até 3 reconfirmações de cargo de quem vai receber mensagem, depois as confirmações novas. A divisão e o total ficam em `fila.CAPACIDADE_DIARIA` (decisão 13/11/2026; reexportada por `cowork`). Sem reconfirmação pendente, as vagas vão para os novos; a sobra dos novos não vai para as reconfirmações, porque a leva leva no máximo uma pessoa por reconfirmação do dia.
 - **Uma regra só com a leva** (`fila.montar_lista_do_dia` e `fila.chave_de_ordem`): Brasil antes do exterior (sem país conhecido no meio, pelo país do enriquecimento), depois a nota (maior primeiro, sem nota no fim) e o id; no máximo 2 pessoas da mesma empresa no dia (`TETO_POR_EMPRESA_NO_DIA`), somando reconfirmações e confirmações, pela chave canônica ("Confidencial" e "Autônomo" não contam como empresa).
 - **Reconfirmar:** quem já foi confirmado na lista e passaria na fila de abordagem em tudo, menos na validade do cargo (60 dias), na ordem da leva (teto de um decisor e uma ponte por empresa, contando os abordados na janela de 180 dias). Quem o gate tirou de `confirmado` por cargo vencido (`a_confirmar` com `cargo_desatualizado`) entra aqui. A sincronia das exclusões não pesa na escolha: a abordagem confere de novo.
@@ -522,6 +529,45 @@ Para ligar depois da F0: publicar a página da Motim, trocar `url_sobre` pela UR
 
 **Apollo (`apollo.py`).** Só a interface da busca de empresas, que não gasta crédito, e um falso nos testes. A empresa só vale com a chave canônica igual à da pessoa; nunca a mais parecida. Um teste garante que nenhum método de revelar e-mail ou de enriquecer pessoa existe.
 
+## Warm leads: a segunda lista
+
+Decisão 35 (décima rodada, 17/11/2026): as empresas dos warm leads do LinkedIn Ads (o guia é a nota "Warm leads - guia dos dados do Sales Navigator" no vault) entram como a lista `warm_leads`, ao lado da `direito_usp`. É uma lista **guiada pela empresa**, não pela formação, e a empresa passa a ser entidade de primeira classe no banco.
+
+**A empresa (`empresas.py`, migração 0010).** Uma linha por empresa em `empresas`, com chave estável: a página da empresa no LinkedIn (`/company/`), senão o domínio, senão o nome normalizado (chave fraca, marcada). Guarda a origem e as listas a que pertence (`empresa_lista`, com o rótulo e a prioridade que valem). Os dados de cada levantamento (prioridade, situação no funil, sinais, gatilhos, cargos dos decisores sem nome, caminho de apresentação, fundador ou CEO, por onde entrar) ficam em `dados_empresa`, com a fonte, o arquivo, a linha e a data: um levantamento novo é uma linha nova, e o anterior fica. A pessoa se liga à empresa por vínculo (`vinculos`: cargo, a empresa como a fonte escreveu, desde quando e fonte); vínculo de outra empresa fecha quando o cargo muda (o histórico de cargos completo é o passo 6).
+
+**O importador (`importar warm-leads`).** Lê os CSVs do guia (35 colunas, `;`, UTF-8 com BOM), só no nível da empresa; os arquivos ficam em `data/`, fora do git, e o caminho vem pela linha de comando. Simula por padrão, numa cópia do banco em memória; `--apply` grava, tudo ou nada. Os arquivos passados juntos são a base inteira da lista: recarregar é idempotente (o mesmo conteúdo não vira linha nova), e a empresa que some da carga não é apagada, só ganha `ausente_desde` e sai das filas. Cabeçalho diferente, prioridade fora de P1 a P3, número ilegível ou rótulo em caixa alta desconhecido recusam a carga inteira; carga menor que o piso ou que 80% da anterior é indisponível (`[warm_leads]` no `config/importadores.toml`). Nenhuma pessoa é criada aqui.
+
+| Rótulo em `por_onde_entrar` | Tratamento |
+|---|---|
+| sem rótulo | fila de venda |
+| `EX-CLIENTE:` | fila de venda, marcado como reativação |
+| `POSSÍVEL PARCEIRA:` | fila de parceria, separada da de venda |
+| `A CONFIRMAR:` | entra e espera a conferência antes de qualquer fila (`empresa_a_confirmar`, pendente) |
+| `CLIENTE ATIVO:` e `GRUPO CLIENTE:` | entram marcados e ficam fora da fila (como `cliente`) |
+| `FORA DA LISTA:` | guardada e marcada, fora de qualquer fila |
+
+As exclusões do HubSpot valem por cima: empresa excluída (pelo nome ou pela chave canônica) não entra em fila nem em levantamento, e a pessoa dela é vetada como sempre.
+
+**O gate da lista (`fila._elegivel_por_empresa`).** A mesma função de sempre, `elegivel_para_abordar`, com outra âncora: estar numa empresa-alvo da lista (vínculo aberto e a empresa atual da pessoa igual à do vínculo, pela chave canônica) com cargo de decisor ou de ponte pela régua do guia (`papel.classificar_papel_por_area`):
+
+- decisor: gerente, head, diretor, C-level, VP ou coordenador de marketing, comunicação, PR ou marca (o coordenador conta sempre);
+- CEO, fundador, sócio, proprietário ou diretor-geral: decisor só quando a empresa não tem marketing acima de analista; com marketing, é ponte;
+- não contam: cargo da área sem nível ("Marketing", "Content Lead", "Marketing Leader", "Líder"), analista, especialista e assessor (`abaixo_nivel_decisao`); retail media e parcerias valem como outra área, e a liderança de outra área é ponte.
+
+Fora da empresa-alvo é `fora_da_empresa_alvo`; quem já foi confirmado e saiu da empresa, ou mudou para um cargo fora da régua, vai para `pausado`, como na Direito USP. O rótulo da empresa tira da fila de venda sem pausar (`empresa_parceira`, `empresa_fora_da_lista`; categoria nova `empresa`, que estaciona e é `fora_do_recorte` na terceira camada). Curso e unidade não valem nesta lista. **A regra da Direito USP não muda**: ela continua em `fila._elegivel_por_formacao`, e um teste prova, numa grade de combinações, que os campos dos warm leads não mudam a elegibilidade dela; o classificador geral (`classificar_papel`) também não mudou.
+
+**O dia do Cowork (`dia_cowork.py`).** A `direito_usp` vem primeiro nos 10 perfis do dia; a `warm_leads` só usa as vagas que sobrarem: primeiro as reconfirmações de quem já foi achado (dentro do que sobrou do teto de 3 reconfirmações), depois o levantamento das empresas sem pessoa. O teto de 2 por empresa vale para as duas listas juntas. Dentro dos warm leads, a ordem é a prioridade (P1, P2, P3), depois os sinais (viu o perfil do CEO, histórico na caixa, gatilho, decisor ativo) e depois o grau do decisor; a mesma ordem vale para a leva.
+
+**O levantamento.** Para cada empresa da fila de venda sem pessoa achada, o Cowork recebe uma tarefa: achar no Sales Navigator, pela empresa e pelo cargo, o decisor (vaga 1) e a ponte (vaga 2). Cada vaga é um perfil do dia. O arquivo traz a empresa, a prioridade, os cargos dos decisores, o caminho de apresentação e o fundador ou CEO, e o Cowork preenche `url_perfil`, `nome`, `cargo_atual`, `empresa_atual`, `no_cargo_desde` (AAAA-MM ou MM/AAAA, opcional) e `resultado` (`achado` ou `não achado`). Na volta, a importação, tudo ou nada:
+
+- cria a pessoa (ou acha a que já existe) pela chave forte do perfil (`/in/`), com evidências do Cowork de cargo e empresa, o vínculo com a empresa e a linha na lista `warm_leads`; perfil com lápide é ignorado;
+- confirma pela conferência do próprio Cowork (ele viu o perfil na empresa, com o cargo), salvo veto, cargo fora da régua ou rótulo da empresa, que seguem a regra da lista; quem já está noutra lista sem confirmação fica `qualificado`, para não pular a confirmação da formação;
+- fecha a tarefa como `concluido` ou `sem_resultado`; a empresa sem resultado só volta ao levantamento depois de 90 dias (`DIAS_ENTRE_LEVANTAMENTOS`, provisório).
+
+**A fila de parceria.** São as empresas com `POSSÍVEL PARCEIRA:`, na mesma ordem dos warm leads (`empresas.fila_de_parceria`, `empresas fila --fila parceria`). Ela fica no nível da empresa: não gera levantamento, não ocupa vaga do Cowork nem vaga de venda, e quem trabalha a parceria parte do caminho de apresentação do levantamento. Uma pessoa já achada numa empresa que vira parceira sai da fila de venda (`empresa_parceira`).
+
+**Status.** `status` mostra, por lista, as pessoas por status, a terceira camada, a fila e a leva, e a visão por empresa: empresas no banco, por lista, por rótulo, por prioridade e por fila, com e sem pessoa achada, ausentes da última carga e levantamentos em aberto. Só contagens.
+
 ## Gate e fila
 
 Passo 4 da proposta (decisão 30: antes da fusão de pessoas e do histórico de cargos). Decisões que ele segue, de 13/11/2026: campos mínimos (15), teto de 2 por empresa (7), Brasil primeiro (5), janela de reabordagem de 180 dias (9), 3 mais 7 perfis por dia (10) e "na dúvida, o reversível".
@@ -560,9 +606,9 @@ Passo 4 da proposta (decisão 30: antes da fusão de pessoas e do histórico de 
 ```
 src/motim_crawler/
   __main__.py      python -m motim_crawler
-  cli.py           comandos init, status, rodada, repontuar, abordado, fonte, hubspot, importar, cowork, sondar, ciclo, saude, agenda
+  cli.py           comandos init, status, rodada, repontuar, abordado, fonte, hubspot, importar, cowork, empresas, sondar, ciclo, saude, agenda
   banco.py         abertura (mode=rw), migrações por PRAGMA user_version
-  migracoes/       0001_inicial.sql a 0009_contatos_pessoa.sql (migração aplicada não se edita)
+  migracoes/       0001_inicial.sql a 0010_warm_leads.sql (migração aplicada não se edita)
   rodada.py        motor de rodada, rodadas órfãs, resumo
   ciclo.py         ciclo diário: etapas em ordem, guardas, processo filho com teto, uma linha por etapa
   saude.py         verificador independente: prazo da última rodada ok, falha, rodada travada
@@ -581,10 +627,12 @@ src/motim_crawler/
   apollo.py        interface da busca de empresas do Apollo sem crédito (setor e porte)
   fila.py          gate de entrada na fila (elegivel_para_abordar), status_a_gravar, situacao_na_fila, a ordem única, a leva, a lista do dia e a volta do pausado
   cowork.py        lista do dia do Cowork (reconfirmações e novos) e importação do resultado
+  dia_cowork.py    o dia com as duas listas (direito_usp primeiro), o levantamento das empresas sem pessoa e a importação dele
+  empresas.py      empresa como entidade: chave estável, rótulos e filas, sinais e ordem dos warm leads, vínculos
   abordagem.py     marcar_abordado (pura) e a gravação da abordagem com o id do HubSpot
   hubspot/         cliente HTTP (cliente.py), config (config.py), exclusões (exclusoes.py), criação na abordagem (abordagem.py)
   adaptadores.py   protocolos de adaptador (termo e conjunto inteiro) e erros com tipo
-  importadores/    Connections.csv (connections.py), telefones do messages.csv (mensagens.py), CVM (cvm.py), leitura estrita (leitura.py), peças comuns (comum.py), config (config.py)
+  importadores/    Connections.csv (connections.py), telefones do messages.csv (mensagens.py), CVM (cvm.py), empresas dos warm leads (warm_leads.py), leitura estrita (leitura.py), peças comuns (comum.py), config (config.py)
   relacoes.py      relações conhecidas: o 1º grau do Gaba por presença no export
   contatos.py      e-mail e telefone das conexões do Gaba (decisão 34): forma, gravação pela chave forte, leitura para o HubSpot
   telefones.py     telefone com forma de telefone no texto da mensagem, em E.164, sem CPF, CNPJ, CEP, data nem valor
@@ -618,7 +666,7 @@ tests/             suíte pytest
 
 ## Banco
 
-SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 9 (`PRAGMA user_version`, conferido na largada de todo comando):
+SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo vocabulário fechado. O esquema está na versão 10 (`PRAGMA user_version`, conferido na largada de todo comando):
 
 - `0001_inicial.sql`: o esquema inicial.
 - `0002_hubspot_crm.sql`: `abordado_em` e `hubspot_id` em `pessoa_lista` (só se preenchem juntos, e a data só anda para a frente) e a tabela `transicoes_lista`. O tipo `hubspot` já estava no CHECK de `identificadores` desde a 0001.
@@ -629,6 +677,7 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - `0007_enriquecimento.sql` (logo depois da 0006): a fonte `pagina_web` (força fraca, desligada) e as tabelas `enriquecimentos` (com o desfecho `descartado_so_pos`), `campos_enriquecimento`, `formacoes` e `respostas_ia` (com os tokens de entrada e de saída). Recria só `lapides`, para aceitar o motivo `so_pos` (decisão 26), com a sequência guardada e o gatilho `identificadores_barra_lapide` devolvido igual; `lapides` não tem chave estrangeira, então as chaves seguem ligadas. Não toca o que a 0006 mudou. Motivo novo de pessoa não entra: o teto usa `falta_curso` e o descarte, `so_pos`, que já estavam no CHECK.
 - `0008_gate_e_fila.sql` (logo depois da 0007): só a âncora descarta. Recria `pessoas` e `pessoa_lista` pelo roteiro da 0005 (chaves estrangeiras desligadas, gatilhos, índices e sequência preservados, colunas iguais): `descartado` aceita só a âncora contrariada, `estacionado` passa a aceitar veto e cargo fora do recorte, e entram os motivos `falta_empresa` e `conferencia_inconclusiva`. Linha que estivesse descartada por veto ou recorte vira `estacionado` com o mesmo motivo, e a mudança fica nas transições. Cria `elegibilidade_lista` (a terceira camada) e `transicoes_elegibilidade`, com os gatilhos.
 - `0009_contatos_pessoa.sql` (logo depois da 0008): a tabela `contatos_pessoa` (decisão 34), com CHECK no tipo (`email`, `telefone`), na origem (`export_gaba_conexoes`, `export_gaba_mensagens`, `fonte_publica`), na forma do valor e na data, e `UNIQUE` em chave, tipo e valor; o gatilho que recusa contato de chave com lápide e o que apaga os contatos da chave quando entra lápide nova (os dois usam `motim_lapide_hash`, como o de `identificadores`, e entram no inventário do que é específico do SQLite para a troca). Só cria; não recria tabela nenhuma.
+- `0010_warm_leads.sql` (logo depois da 0009): a lista `warm_leads` (decisão 35), a fonte `sales_navigator` pelo comando `importar warm-leads`, e as tabelas `empresas`, `dados_empresa`, `empresa_lista`, `vinculos` e `levantamentos`. Os motivos novos `fora_da_empresa_alvo`, `empresa_fora_da_lista`, `empresa_parceira` e `empresa_a_confirmar` pedem que `pessoas`, `pessoa_lista` e `elegibilidade_lista` sejam recriadas pelo roteiro da 0008 (chaves estrangeiras desligadas, gatilhos, índices e sequência preservados, colunas iguais).
 
 | Tabela | Uma linha por |
 |---|---|
@@ -656,6 +705,11 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 | `sondagem_consulta` | os números da F0 por rodada e consulta, sem nome |
 | `elegibilidade_lista` | pessoa e lista: a situação da abordagem (terceira camada), o motivo decisivo e os disparados, da última rodada do gate |
 | `transicoes_elegibilidade` | mudança de situação na terceira camada, gravada por gatilho |
+| `empresas` | empresa, pela chave estável (página do LinkedIn, domínio ou nome normalizado, marcado como chave fraca), com a origem |
+| `empresa_lista` | empresa numa lista: o rótulo e a prioridade que valem, o levantamento que vale e `ausente_desde` quando sumiu da carga |
+| `dados_empresa` | levantamento de uma empresa por fonte: prioridade, situação no funil, sinais, gatilhos, cargos sem nome, caminho de apresentação, rótulo, arquivo, linha e data |
+| `vinculos` | pessoa numa empresa: cargo, a empresa como a fonte escreveu, desde quando, fonte, visto em e até quando |
+| `levantamentos` | tarefa do Cowork de achar o decisor e a ponte de uma empresa sem pessoa: data, vagas, estado e quantas achou |
 | `contatos_pessoa` | e-mail ou telefone de um perfil, pela chave forte (com ou sem pessoa no banco): valor normalizado, origem, data em que foi visto e rodada; sai do banco só para o HubSpot |
 
 ## Próximos passos
@@ -668,5 +722,6 @@ SQLite local, com `PRAGMA foreign_keys=ON`, tabelas `STRICT` e CHECK em todo voc
 - Gate: a revisão anual do confirmado não abordado e o expurgo do candidato em 180 dias seguem por fazer. Revisar os campos mínimos depois da F0 (decisão 15).
 - Enriquecimento: criar a chave da API da Anthropic e medir se o `claude-haiku-5-5` dá conta (inválidas, invenções, tokens por rodada), trocando o selo de `config/ia.toml` depois da medição; o cliente HTTP do Apollo atrás de `BuscaEmpresasApollo`, com o endpoint sem crédito conferido; publicar a página da Motim sobre o crawler e trocar o `url_sobre` "a definir" de `config/paginas.toml`; ligar a busca de páginas só se a F0 mostrar que o trecho não basta; levar as respostas cruas da IA e os campos para o expurgo; unificar `pais.py` com o `localidade.py` da Brave; conferir o critério de saída e o teto de tentativas depois da F0.
 - Cowork: cancelar uma lista do dia que não volta (hoje a pendente segura a pessoa até a importação); alerta se o fluxo de conferências ficar em zero por dias.
+- Warm leads: as 219 P3 que faltam levantar (próxima onda); a passada do painel do Sales Navigator; fundir a empresa de chave fraca quando chegar a página do LinkedIn ou o domínio; cancelar o levantamento que não volta; a data de confirmação é da pessoa, não da lista (por isso quem já está na Direito USP sem confirmação fica `qualificado` na `warm_leads`); medir se a vazão das sobras basta, já que os sinais perdem força com o tempo.
 - Exclusão por empresa pela chave canônica também nas exclusões manuais (as do HubSpot já casam pela chave).
 - Fusão de pessoas, conflitos de valor e histórico de cargos (com ele, o cargo novo vindo de outra fonte também pode trazer o `pausado` de volta antes do prazo).

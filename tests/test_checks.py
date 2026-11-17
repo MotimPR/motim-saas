@@ -18,6 +18,15 @@ SONDAGEM = ("INSERT INTO sondagem_consulta (rodada_id, consulta_id, paginas, res
             "sem_localidade, lapide, saturada, parada, consulta_enviada) "
             "VALUES (1, 2, 1, 2, {perfis}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {saturada}, {parada}, 'q')")
 
+# Empresa (0010): a base já tem a empresa 1 com um levantamento e a lista warm_leads (id 2).
+EMPRESA = ("INSERT INTO empresas (tipo_chave, chave, chave_fraca, nome, nome_canonico, origem, criada_em, atualizada_em) "
+           "VALUES ({tipo}, {chave}, {fraca}, 'Beta', 'beta', {origem}, '" + AGORA + "', '" + AGORA + "')")
+DADOS = ("INSERT INTO dados_empresa (empresa_id, lista_id, fonte, rodada_id, arquivo, linha, prioridade, rotulo, sinais, "
+         "conteudo_hash, importado_em) VALUES (1, 2, 'sales_navigator', 1, 'a.csv', 2, {prioridade}, {rotulo}, {sinais}, "
+         "{hash_}, '" + AGORA + "')")
+LEVANTAMENTO = ("INSERT INTO levantamentos (empresa_id, lista_id, data, ordem, vagas, estado, achadas, criado_em, "
+                "concluido_em) VALUES (1, 2, '2026-11-13', 9, {vagas}, {estado}, {achadas}, ?, {concluido})")
+
 CASOS = {
     # pessoas
     "pessoa_status_fora_do_vocabulario": ("INSERT INTO pessoas (status, criado_em, atualizado_em) VALUES ('ativo', ?, ?)", (AGORA, AGORA)),
@@ -210,6 +219,29 @@ CASOS = {
     "contato_mensagens_com_email": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'email', 'a@exemplo.invalid', 'export_gaba_mensagens', '2026-11-12')", ()),
     "contato_data_fora": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', 'p', 'email', 'a@exemplo.invalid', 'fonte_publica', '12/11/2026')", ()),
     "contato_chave_vazia": ("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em) VALUES ('linkedin_slug', '', 'email', 'a@exemplo.invalid', 'fonte_publica', '2026-11-12')", ()),
+    # empresas, dados_empresa, empresa_lista, vinculos e levantamentos (0010)
+    "empresa_tipo_chave_fora": (EMPRESA.format(tipo="'cnpj'", chave="'x'", fraca=0, origem="'warm_leads'"), ()),
+    "empresa_chave_com_maiuscula": (EMPRESA.format(tipo="'dominio'", chave="'Alfa.invalid'", fraca=0, origem="'warm_leads'"), ()),
+    "empresa_chave_vazia": (EMPRESA.format(tipo="'dominio'", chave="' '", fraca=0, origem="'warm_leads'"), ()),
+    "empresa_nome_sem_chave_fraca": (EMPRESA.format(tipo="'nome'", chave="'beta'", fraca=0, origem="'warm_leads'"), ()),
+    "empresa_dominio_como_fraca": (EMPRESA.format(tipo="'dominio'", chave="'beta.invalid'", fraca=1, origem="'warm_leads'"), ()),
+    "empresa_origem_fora": (EMPRESA.format(tipo="'nome'", chave="'beta'", fraca=1, origem="'planilha'"), ()),
+    "dados_empresa_prioridade_fora": (DADOS.format(prioridade="'P4'", rotulo="'sem_rotulo'", sinais="'{}'", hash_="'" + "a" * 64 + "'"), ()),
+    "dados_empresa_rotulo_fora": (DADOS.format(prioridade="'P1'", rotulo="'vip'", sinais="'{}'", hash_="'" + "a" * 64 + "'"), ()),
+    "dados_empresa_sinais_lista": (DADOS.format(prioridade="'P1'", rotulo="'sem_rotulo'", sinais="'[]'", hash_="'" + "a" * 64 + "'"), ()),
+    "dados_empresa_hash_curto": (DADOS.format(prioridade="'P1'", rotulo="'sem_rotulo'", sinais="'{}'", hash_="'abc'"), ()),
+    "dados_empresa_data_fora": ("INSERT INTO dados_empresa (empresa_id, lista_id, fonte, rodada_id, arquivo, linha, levantado_em, prioridade, rotulo, sinais, conteudo_hash, importado_em) VALUES (1, 2, 'sales_navigator', 1, 'a.csv', 2, '13/11/2026', 'P1', 'sem_rotulo', '{}', ?, ?)", ("b" * 64, AGORA)),
+    "empresa_lista_rotulo_fora": ("INSERT INTO empresa_lista (empresa_id, lista_id, rotulo, prioridade, dados_id, entrou_em, atualizada_em) VALUES (1, 1, 'vip', 'P1', 1, ?, ?)", (AGORA, AGORA)),
+    "empresa_lista_prioridade_fora": ("INSERT INTO empresa_lista (empresa_id, lista_id, rotulo, prioridade, dados_id, entrou_em, atualizada_em) VALUES (1, 1, 'sem_rotulo', 'P9', 1, ?, ?)", (AGORA, AGORA)),
+    "empresa_lista_atualizada_antes_de_entrar": ("INSERT INTO empresa_lista (empresa_id, lista_id, rotulo, prioridade, dados_id, entrou_em, atualizada_em) VALUES (1, 1, 'sem_rotulo', 'P1', 1, ?, '2020-01-01T00:00:00Z')", (AGORA,)),
+    "vinculo_inicio_fora": ("INSERT INTO vinculos (pessoa_id, empresa_id, inicio, fonte, visto_em) VALUES (1, 1, 'há 2 anos', 'cowork', ?)", (AGORA,)),
+    "vinculo_ate_antes_de_visto": ("INSERT INTO vinculos (pessoa_id, empresa_id, fonte, visto_em, ate) VALUES (1, 1, 'cowork', ?, '2020-01-01T00:00:00Z')", (AGORA,)),
+    "levantamento_tres_vagas": (LEVANTAMENTO.format(vagas=3, estado="'pendente'", achadas="NULL", concluido="NULL"), (AGORA,)),
+    "levantamento_estado_fora": (LEVANTAMENTO.format(vagas=2, estado="'feito'", achadas=1, concluido="'" + AGORA + "'"), (AGORA,)),
+    "levantamento_pendente_com_resultado": (LEVANTAMENTO.format(vagas=2, estado="'pendente'", achadas=1, concluido="NULL"), (AGORA,)),
+    "levantamento_concluido_sem_achadas": (LEVANTAMENTO.format(vagas=2, estado="'concluido'", achadas=0, concluido="'" + AGORA + "'"), (AGORA,)),
+    "levantamento_sem_resultado_com_achadas": (LEVANTAMENTO.format(vagas=2, estado="'sem_resultado'", achadas=1, concluido="'" + AGORA + "'"), (AGORA,)),
+    "levantamento_achadas_acima_das_vagas": (LEVANTAMENTO.format(vagas=1, estado="'concluido'", achadas=2, concluido="'" + AGORA + "'"), (AGORA,)),
     # transicoes_lista (0002)
     "transicao_lista_evento": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'mudou', 'confirmado', ?)", (AGORA,)),
     "transicao_lista_para": ("INSERT INTO transicoes_lista (pessoa_id, lista_id, evento, para, em) VALUES (1, 1, 'status', 'sumido', ?)", (AGORA,)),
@@ -226,7 +258,20 @@ def base(conn):
     # Série (1, 2), para a sondagem_consulta; os casos da série usam (1, 1) livre.
     inserir_consulta(conn, texto="segunda consulta sintética")
     conn.execute("INSERT INTO rodada_consulta (rodada_id, consulta_id, status) VALUES (1, 2, 'ok')")
+    conn.execute(EMPRESA.format(tipo="'nome'", chave="'alfa'", fraca=1, origem="'warm_leads'").replace("'Beta', 'beta'", "'Alfa', 'alfa'"))
+    conn.execute(DADOS.format(prioridade="'P1'", rotulo="'sem_rotulo'", sinais="'{}'", hash_="'" + "c" * 64 + "'"))
+    conn.execute("INSERT INTO empresa_lista (empresa_id, lista_id, rotulo, prioridade, dados_id, entrou_em, atualizada_em) "
+                 "VALUES (1, 2, 'sem_rotulo', 'P1', 1, ?, ?)", (AGORA, AGORA))
     return conn
+
+
+def test_empresa_valida_e_aceita(base):
+    # Controle positivo dos casos da 0010: as formas coerentes gravam.
+    base.execute(EMPRESA.format(tipo="'dominio'", chave="'beta.invalid'", fraca=0, origem="'warm_leads'"))
+    base.execute("INSERT INTO vinculos (pessoa_id, empresa_id, inicio, fonte, visto_em) VALUES (1, 1, '2024-03', 'cowork', ?)",
+                 (AGORA,))
+    base.execute(LEVANTAMENTO.format(vagas=2, estado="'concluido'", achadas=2, concluido="'" + AGORA + "'"), (AGORA,))
+    assert base.execute("SELECT count(*) FROM empresas").fetchone()[0] == 2
 
 
 @pytest.mark.parametrize("nome", sorted(CASOS))
@@ -258,3 +303,21 @@ def test_contato_valido_e_aceito(base):
         base.execute("INSERT INTO contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em, rodada_id) "
                      "VALUES ('linkedin_slug', 'perfil-sintetico', ?, ?, ?, '2026-11-12', 1)", (tipo, valor, origem))
     assert base.execute("SELECT count(*) FROM contatos_pessoa").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize("nome", sorted(n for n in CASOS if n.startswith(("dados_empresa_", "levantamento_"))))
+def test_casos_da_0010_falham_so_pelo_valor_proibido(base, nome):
+    # O caso troca um valor só: com o valor certo, a mesma linha grava.
+    certo = {
+        "dados_empresa_prioridade_fora": DADOS.format(prioridade="'P2'", rotulo="'sem_rotulo'", sinais="'{}'", hash_="'" + "a" * 64 + "'"),
+        "dados_empresa_rotulo_fora": DADOS.format(prioridade="'P1'", rotulo="'ex_cliente'", sinais="'{}'", hash_="'" + "a" * 64 + "'"),
+        "dados_empresa_sinais_lista": DADOS.format(prioridade="'P1'", rotulo="'sem_rotulo'", sinais="'{}'", hash_="'" + "a" * 64 + "'"),
+        "dados_empresa_hash_curto": DADOS.format(prioridade="'P1'", rotulo="'sem_rotulo'", sinais="'{}'", hash_="'" + "d" * 64 + "'"),
+        "dados_empresa_data_fora": CASOS["dados_empresa_data_fora"][0].replace("'13/11/2026'", "'2026-11-13'"),
+    }
+    if nome == "dados_empresa_data_fora":
+        base.execute(certo[nome], CASOS[nome][1])
+    elif nome in certo:
+        base.execute(certo[nome])
+    else:
+        base.execute(LEVANTAMENTO.format(vagas=2, estado="'pendente'", achadas="NULL", concluido="NULL"), (AGORA,))
