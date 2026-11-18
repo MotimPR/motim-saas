@@ -126,3 +126,43 @@ def item(slug: str, titulo: str, trecho: str) -> ItemBusca:
 @pytest.fixture
 def saida():
     return io.StringIO()
+
+
+# Postgres descartável (tests/pg_descartavel.py), para os testes do esquema
+# banco_central. Pulado sem psycopg ou sem os binários do Postgres.
+
+
+@pytest.fixture(scope="session")
+def pg_servidor():
+    import pg_descartavel
+
+    motivo = pg_descartavel.motivo_para_pular()
+    if motivo:
+        pytest.skip(motivo)
+    servidor = pg_descartavel.PostgresDescartavel()
+    servidor.subir()
+    yield servidor
+    servidor.parar()
+
+
+@pytest.fixture(scope="session")
+def pg_modelo(pg_servidor) -> str:
+    """Banco-modelo com as migrações de migracoes_pg/ aplicadas pelo aplicador, uma vez por sessão."""
+    from motim_crawler import pg_migracoes
+
+    nome = pg_servidor.banco_novo()
+    with pg_servidor.conectar(nome) as conexao:
+        pg_migracoes.aplicar_pendentes(conexao)
+    return nome
+
+
+@pytest.fixture
+def banco_pg(pg_servidor, pg_modelo, monkeypatch: pytest.MonkeyPatch):
+    """Conexão (autocommit) com um banco novo, copiado do modelo: migrações aplicadas, sem dado de teste."""
+    for nome in list(os.environ):
+        if nome.startswith("PG"):
+            monkeypatch.delenv(nome, raising=False)
+    nome = pg_servidor.banco_novo(modelo=pg_modelo)
+    conexao = pg_servidor.conectar(nome)
+    yield conexao
+    conexao.close()

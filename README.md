@@ -122,6 +122,18 @@ python -m pytest -q
 
 Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` ou o `smtplib` reais forem chamados. O Slack e o SMTP dos testes são falsos em memória; o ciclo abre processos filhos de verdade (o próprio `python -m motim_crawler` e scripts curtos que falham, morrem por sinal ou passam do teto), e nenhum teste chama o `schtasks`. O HubSpot e a Brave dos testes são transportes falsos em memória (`tests/hubspot_falso.py`, `tests/brave_falso.py`) com respostas no formato das APIs (CRM v3; busca web da Brave). O enriquecimento usa um transporte de páginas falso (`tests/paginas_falsas.py`), uma IA falsa e uma que falha se for chamada (`tests/ia_falsa.py`), um transporte falso da API da Anthropic e uma busca do Apollo falsa (`tests/apollo_falso.py`). Os arquivos do Connections.csv, do messages.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`), com e-mails no domínio reservado `.invalid` e telefones fictícios. As fixtures são sintéticas, sem nome real.
 
+Os testes do esquema Postgres (`tests/test_pg_*.py`) sobem um Postgres descartável numa pasta temporária (`tests/pg_descartavel.py`: `initdb` e `pg_ctl`, só por socket Unix, sem porta TCP, com `fsync` desligado) e são pulados sem o extra `[postgres]` ou sem os binários (pasta em `MOTIM_PG_BIN`, no PATH ou em `/usr/lib/postgresql/<versão>/bin`). Nenhum fala com o Supabase.
+
+## Esquema Postgres (`migracoes_pg/`)
+
+Pela decisão 43 (18/11/2026), o crawler vai gravar no esquema `banco_central` do Supabase da Motim. Por enquanto ele continua no SQLite; o que existe é o esquema:
+
+- `migracoes_pg/0001_banco_central_v1.sql`: a linha de base, o `banco_central` como foi montado à mão em produção em 18/11/2026 (tabelas, funções de carga, visões, RLS forçada e revokes);
+- `migracoes_pg/0002_crawler_operacao.sql`: o que o crawler (SQLite v10) precisa e o `banco_central` não tem;
+- `design/mapa_sqlite_banco_central.md`: o mapa tabela a tabela e coluna a coluna, com cada conflito e a escolha feita (um teste confere o mapa contra os dois esquemas).
+
+O aplicador (`python -m motim_crawler.pg_migracoes`, com `pip install -e ".[postgres]"`) roda cada arquivo pendente numa transação, grava número, nome e sha256 em `banco_central.versao_esquema` e recusa arquivo aplicado que mudou. `listar` mostra os arquivos com o sha256; `aplicar` lê `MOTIM_PG_URL` e só simula sem `--apply`; num banco onde o esquema já existe, `--adotar-base` registra a 0001 sem rodar. Aplicar em produção é passo à parte, depois da revisão.
+
 ## Integração com o HubSpot
 
 Decisões de 13/11/2026: o HubSpot é o CRM da Motim e o banco local só descobre e qualifica. O crawler lê do HubSpot as exclusões e, na abordagem, cria pela API o contato e o negócio de quem foi abordado, com a origem "Direito USP", e guarda o id de volta. Nada além disso é escrito.

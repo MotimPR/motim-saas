@@ -26,6 +26,8 @@ CHAVES_AMBIENTE: tuple[str, ...] = (
     "MOTIM_SMTP_SENHA",
     "MOTIM_ALERTA_REMETENTE",
     "MOTIM_ALERTA_DESTINATARIO",
+    # URL de conexão do Postgres (aplicador de migracoes_pg/): traz a senha.
+    "MOTIM_PG_URL",
 )
 
 # src/motim_crawler/config.py -> raiz do clone. O banco padrão é ancorado
