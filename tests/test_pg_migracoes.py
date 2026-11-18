@@ -189,3 +189,17 @@ def test_0002_para_se_o_dado_existente_nao_cumpre_a_regra_nova(banco_vazio):
     # A 0001 foi registrada (transação própria); da 0002, nada ficou.
     assert [v[0] for v in _versoes(banco_vazio)] == [1]
     assert banco_vazio.execute("select to_regclass('banco_central.fontes')").fetchone()[0] is None
+
+
+def test_0002_aceita_fonte_antiga_fora_do_catalogo(banco_vazio):
+    # A chave estrangeira de fonte é not valid: a linha antiga fica, e a carga que não muda a fonte dela segue.
+    base = pg_migracoes.listar()[0]
+    banco_vazio.execute(base.sql)
+    banco_vazio.execute("insert into banco_central.pessoas (chave, nome) values ('linkedin:pessoa-ficticia', 'Pessoa Fictícia')")
+    banco_vazio.execute("insert into banco_central.sinais (pessoa_id, tipo, fonte) "
+                        "select id, 'outro', 'planilha_antiga' from banco_central.pessoas")
+    assert pg_migracoes.aplicar_pendentes(banco_vazio, adotar_base=True) == [1, 2]
+    banco_vazio.execute("update banco_central.sinais set valor = 'x'")
+    assert banco_vazio.execute("select status from banco_central.pessoas").fetchall() == [(None,)]
+    with pytest.raises(Exception, match="sinais_fonte_fkey"):
+        banco_vazio.execute("alter table banco_central.sinais validate constraint sinais_fonte_fkey")

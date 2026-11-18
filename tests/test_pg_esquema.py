@@ -52,7 +52,8 @@ def _um(conn, sql: str, parametros=()):
 
 
 def _pessoa(conn, chave: str = "linkedin:pessoa-ficticia-1", **campos) -> int:
-    base = {"chave": chave, "nome": "Pessoa Fictícia"}
+    # Como o crawler grava a pessoa que descobriu: com status candidato, explícito.
+    base = {"chave": chave, "nome": "Pessoa Fictícia", "status": "candidato"}
     base.update(campos)
     colunas = ", ".join(base)
     marcadores = ", ".join(["%s"] * len(base))
@@ -258,6 +259,9 @@ def test_papel_do_crawler_cabe_no_banco_central_com_a_traducao(banco_pg):
         assert _aceita(banco_pg, sql, (papel,)), papel
     assert not _aceita(banco_pg, sql, (Papel.NAO_DECISOR.value,))
     assert not _aceita(banco_pg, sql, ("chefe",))
+    # A mesma tradução vale no campo papel de campos_enriquecimento.
+    assert _vocabulario(banco_pg, "campos_enriquecimento", "campos_enriquecimento_papel_check") - {"papel"} == (
+        traduzidos - {"indefinido"})
 
 
 # Segurança
@@ -567,10 +571,9 @@ def test_carga_export_linkedin_grava_contatos_e_relacao_depois_da_0002(banco_pg)
     # As mesmas origens valem na tabela de contatos por perfil do crawler.
     no_crawler = _vocabulario(banco_pg, "contatos_pessoa", "contatos_pessoa_origem_check")
     assert {o for _, o in origens} <= no_crawler
-    # E a pessoa nova da carga entra no crawler como candidata, com a transição de entrada.
-    assert banco_pg.execute("select status from banco_central.pessoas where id = %s", (pessoa,)).fetchone() == (
-        "candidato",)
-    assert _um(banco_pg, "select count(*) from banco_central.transicoes where pessoa_id = %s", (pessoa,)) == 1
+    # Pessoa de relação real: sem status do crawler e sem transição, fora da retenção de 180 dias.
+    assert banco_pg.execute("select status from banco_central.pessoas where id = %s", (pessoa,)).fetchone() == (None,)
+    assert _um(banco_pg, "select count(*) from banco_central.transicoes") == 0
     # A visão única mostra a pessoa da carga, com o resumo da conversa e os contatos da rede do CEO.
     assert banco_pg.execute("select cargo, cargo_fonte, conversou_com_ceo, mensagens_total, email_trabalho, "
                             "telefone_direto, contato_so_caixa_do_ceo from banco_central.v_pessoas_completo "
@@ -625,10 +628,9 @@ def test_cargas_e_visoes_do_banco_central_continuam_funcionando(banco_pg):
     assert banco_pg.execute("select de, para from banco_central.transicoes_lista where pessoa_id = %s "
                             "and evento = 'status'", (pessoa_b,)).fetchall() == [("candidato", "fora_da_fila")]
 
-    # Toda pessoa nova ganhou status candidato e a transição de entrada.
-    assert banco_pg.execute("select distinct status from banco_central.pessoas").fetchall() == [("candidato",)]
-    assert _um(banco_pg, "select count(*) from banco_central.transicoes") == _um(
-        banco_pg, "select count(*) from banco_central.pessoas") == 2
+    # Pessoa de lista ou de relação real: sem status do crawler e sem transição de pessoa.
+    assert banco_pg.execute("select distinct status from banco_central.pessoas").fetchall() == [(None,)]
+    assert _um(banco_pg, "select count(*) from banco_central.transicoes") == 0
     assert _um(banco_pg, "select count(*) from banco_central.v_contatos") == 2
     completo = banco_pg.execute("select nome, cargo, direito_usp, direito_usp_motivo_saida, email_trabalho, elegivel_direito_usp "
                                 "from banco_central.v_pessoas_completo order by nome").fetchall()
@@ -712,18 +714,18 @@ def _povoar(conn, sufixo: str, empresa_id: int, rodada_id: int) -> tuple[int, st
         "insert into banco_central.contatos (pessoa_id, tipo, valor, origem) values (%(p)s, 'email', "
         "%(s)s || '@exemplo.test', 'teste')",
         "insert into banco_central.formacoes (pessoa_id, instituicao, curso, grau, fonte) "
-        "values (%(p)s, 'Universidade Fictícia', 'Direito', 'graduacao', 'teste')",
+        "values (%(p)s, 'Universidade Fictícia', 'Direito', 'graduacao', 'v0')",
         "insert into banco_central.marcacoes_v0 (pessoa_id, lista, origem) values (%(p)s, 'x', 'teste')",
-        "insert into banco_central.perfil_profissional (pessoa_id, fonte) values (%(p)s, 'teste')",
+        "insert into banco_central.perfil_profissional (pessoa_id, fonte) values (%(p)s, 'v0')",
         "insert into banco_central.pessoa_lista (pessoa_id, lista_id) values (%(p)s, %(l)s)",
         "update banco_central.pessoa_lista set status = 'em_analise' where pessoa_id = %(p)s",
         "insert into banco_central.registros_fonte (fonte, pessoa_id, lote, dados) "
-        "values ('teste', %(p)s, 'lote', '{\"nome\": \"Pessoa Fictícia\"}')",
-        "insert into banco_central.relacao_ceo (pessoa_id, fonte) values (%(p)s, 'teste')",
+        "values ('v0', %(p)s, 'lote', '{\"nome\": \"Pessoa Fictícia\"}')",
+        "insert into banco_central.relacao_ceo (pessoa_id, fonte) values (%(p)s, 'v0')",
         "insert into banco_central.responsaveis_marketing (empresa_id, pessoa_id, nome, fonte) "
-        "values (%(e)s, %(p)s, 'Pessoa Fictícia', 'teste')",
-        "insert into banco_central.sinais (pessoa_id, tipo, fonte) values (%(p)s, 'publicacao', 'teste')",
-        "insert into banco_central.vinculos (pessoa_id, empresa_id, cargo, fonte) values (%(p)s, %(e)s, 'Diretora', 'teste')",
+        "values (%(e)s, %(p)s, 'Pessoa Fictícia', 'v0')",
+        "insert into banco_central.sinais (pessoa_id, tipo, fonte) values (%(p)s, 'publicacao', 'v0')",
+        "insert into banco_central.vinculos (pessoa_id, empresa_id, cargo, fonte) values (%(p)s, %(e)s, 'Diretora', 'v0')",
     ]
     for comando in comandos:
         conn.execute(comando, x)
@@ -796,3 +798,57 @@ def test_expurgo_recusa_hash_invalido_e_pessoa_que_nao_existe(banco_pg, duas_pes
     with pytest.raises(psycopg.errors.NoDataFound):
         banco_pg.execute("select banco_central.expurgar_pessoa(999999, %s, 1, 'eliminacao_lgpd')", (_hash("x"),))
     assert _um(banco_pg, "select count(*) from banco_central.lapides") == 0
+
+
+# Decisões de 18/11/2026: retenção, contatos das mensagens, relação e fontes
+
+
+def test_pessoa_sem_status_nao_tem_motivo_nem_transicao(banco_pg):
+    sql = "insert into banco_central.pessoas (chave, nome, status, motivo) values ('linkedin:x', 'X', %s, %s)"
+    assert _aceita(banco_pg, sql, (None, None))
+    assert not _aceita(banco_pg, sql, (None, Motivo.COTA.value))
+    pessoa_id = _pessoa(banco_pg, status=None)
+    assert _um(banco_pg, "select count(*) from banco_central.transicoes") == 0
+    # O crawler adota a pessoa (primeira vez com status): aí nasce a transição.
+    banco_pg.execute("update banco_central.pessoas set status = 'candidato' where id = %s", (pessoa_id,))
+    assert banco_pg.execute("select de, para from banco_central.transicoes where pessoa_id = %s",
+                            (pessoa_id,)).fetchall() == [(None, "candidato")]
+
+
+def test_contato_da_mensagem_pode_ser_email_ou_telefone(banco_pg):
+    sql = ("insert into banco_central.contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em, chave_hash, "
+           "versao_hash) values ('linkedin_slug', 'perfil-x', %s, %s, %s, current_date, %s, 1)")
+    assert _aceita(banco_pg, sql, ("email", "mandado@exemplo.test", "export_ceo_mensagens", _hash("a")))
+    assert _aceita(banco_pg, sql, ("telefone", "+5511900000001", "export_ceo_mensagens", _hash("b")))
+    assert _aceita(banco_pg, sql, ("email", "conexao@exemplo.test", "export_ceo_conexoes", _hash("c")))
+    assert not _aceita(banco_pg, sql, ("telefone", "+5511900000002", "export_ceo_conexoes", _hash("d")))
+
+
+def test_relacao_ceo_guarda_a_presenca_em_cada_export(banco_pg):
+    pessoa_id = _pessoa(banco_pg)
+    sql = ("insert into banco_central.relacao_ceo (pessoa_id, grau, fonte, visto_em, ausente_desde) "
+           "values (%s, 1, 'export_linkedin_ceo', %s, %s)")
+    assert _aceita(banco_pg, sql, (pessoa_id, "2026-11-14", None))
+    assert _aceita(banco_pg, sql, (pessoa_id, "2026-11-14", "2027-01-10"))
+    assert not _aceita(banco_pg, sql, (pessoa_id, "2026-11-14", "2026-11-01"))
+
+
+def test_fonte_das_tabelas_do_banco_central_aponta_para_o_catalogo(banco_pg):
+    tabelas = ["formacoes", "perfil_profissional", "registros_fonte", "relacao_ceo", "responsaveis_marketing",
+               "sinais", "vinculos"]
+    restricoes = {r for (r,) in banco_pg.execute(
+        "select c.conname from pg_constraint c join pg_class t on t.oid = c.conrelid "
+        "join pg_namespace n on n.oid = t.relnamespace where n.nspname = 'banco_central' and c.contype = 'f' "
+        "and c.confrelid = 'banco_central.fontes'::regclass and t.relname = any(%s)", (tabelas,)).fetchall()}
+    assert restricoes == {f"{t}_fonte_fkey" for t in tabelas}
+    # Toda fonte que as funções de carga e as visões citam está no catálogo.
+    corpo = " ".join(r for (r,) in banco_pg.execute(
+        "select pg_get_functiondef(f.oid) from pg_proc f join pg_namespace n on n.oid = f.pronamespace "
+        "where n.nspname = 'banco_central' and f.proname like 'carga%%'").fetchall())
+    citadas = set(re.findall(r"'(apollo|cowork_sales_navigator|export_linkedin_ceo|hubspot|warm_leads|v0)'", corpo))
+    catalogo = {c for (c,) in banco_pg.execute("select codigo from banco_central.fontes").fetchall()}
+    assert {"apollo", "cowork_sales_navigator", "export_linkedin_ceo"} <= citadas <= catalogo
+    assert {"hubspot", "warm_leads", "v0"} <= catalogo
+    pessoa_id = _pessoa(banco_pg)
+    assert not _aceita(banco_pg, "insert into banco_central.sinais (pessoa_id, tipo, fonte) values (%s, 'outro', "
+                                 "'fonte_inexistente')", (pessoa_id,))

@@ -394,9 +394,10 @@ create table banco_central.contatos_pessoa (
         or
         (tipo = 'telefone' and valor ~ '^\+[1-9][0-9]{7,14}$')
     ),
-    -- O export de conexões só traz e-mail; das mensagens só se lê telefone.
+    -- O export de conexões só traz e-mail. Das mensagens, o telefone e o e-mail
+    -- que a própria pessoa mandou ao CEO (ampliação da decisão 34 em
+    -- 18/11/2026), com o mesmo limite: só para a abordagem pela caixa pessoal.
     constraint contatos_pessoa_conexoes_check check (origem <> 'export_ceo_conexoes' or tipo = 'email'),
-    constraint contatos_pessoa_mensagens_check check (origem <> 'export_ceo_mensagens' or tipo = 'telefone'),
     unique (tipo_chave, chave, tipo, valor)
 );
 
@@ -450,7 +451,7 @@ create table banco_central.campos_enriquecimento (
     constraint campos_enriquecimento_curso_check check (valor is null or campo <> 'curso' or valor in ('direito')),
     constraint campos_enriquecimento_unidade_check check (valor is null or campo <> 'unidade' or valor in ('largo', 'ribeirao_preto')),
     constraint campos_enriquecimento_nivel_check check (valor is null or campo <> 'nivel' or valor in ('graduacao', 'pos', 'mestrado', 'doutorado', 'llm')),
-    constraint campos_enriquecimento_papel_check check (valor is null or campo <> 'papel' or valor in ('decisor', 'ponte', 'nao_decisor', 'a_classificar')),
+    constraint campos_enriquecimento_papel_check check (valor is null or campo <> 'papel' or valor in ('decisor', 'ponte', 'fora', 'a_classificar')),
     constraint campos_enriquecimento_ano_check check (valor is null or campo <> 'ano' or valor ~ '^[0-9]{4}$'),
     constraint campos_enriquecimento_pais_check check (valor is null or campo <> 'pais' or valor ~ '^[A-Z]{2}$')
 );
@@ -560,7 +561,11 @@ create table banco_central.levantamentos (
 
 -- pessoas: status, motivo e nota do crawler. papel ganha indefinido, do
 -- crawler; o nao_decisor do crawler é o fora do banco_central (o backend
--- traduz na escrita e na leitura). As linhas existentes entram como candidato.
+-- traduz na escrita e na leitura). status não tem padrão: só a pessoa que o
+-- crawler descobriu na busca aberta tem status (o crawler grava "candidato"
+-- explicitamente); quem veio de relação real ou de lista (export do LinkedIn
+-- do CEO, HubSpot, Cowork, Apollo, warm leads) fica com status nulo, fora da
+-- retenção de 180 dias. As linhas que já existem ficam com status nulo.
 alter table banco_central.pessoas
     add column nome_canonico text,
     add column cargo_fonte text,
@@ -569,7 +574,7 @@ alter table banco_central.pessoas
     add column marcas jsonb not null default '[]'::jsonb,
     add column unidade text,
     add column evidencia_contraria smallint not null default 0,
-    add column status text not null default 'candidato',
+    add column status text,
     add column motivo text,
     add column motivo_valor text,
     add column motivos_disparados jsonb not null default '[]'::jsonb,
@@ -591,7 +596,7 @@ alter table banco_central.pessoas
     add constraint pessoas_evidencia_contraria_check check (evidencia_contraria in (0, 1)),
     add constraint pessoas_nota_check check (nota is null or nota between 0 and 100),
     add constraint pessoas_nota_versao_check check (nota_versao is null or nota_versao > 0),
-    add constraint pessoas_status_check check (status in (
+    add constraint pessoas_status_check check (status is null or status in (
         'candidato', 'em_analise', 'qualificado', 'a_confirmar',
         'confirmado', 'descartado', 'estacionado', 'pausado')),
     -- Motivo do vocabulário fechado.
@@ -617,7 +622,8 @@ alter table banco_central.pessoas
         'escritorio_advocacia', 'ex_cliente', 'fora_da_empresa_alvo', 'negociacao_aberta',
         'pediu_nao_abordar', 'proximo_demais', 'setor_publico'))),
     add constraint pessoas_pausado_check check (status <> 'pausado' or (motivo is not null and motivo in ('posicao_nova_fora_do_perfil'))),
-    add constraint pessoas_sem_motivo_check check (status in ('descartado', 'a_confirmar', 'estacionado', 'pausado') or motivo is null),
+    -- Sem status (pessoa fora da descoberta do crawler), sem motivo.
+    add constraint pessoas_sem_motivo_check check ((status is not null and status in ('descartado', 'a_confirmar', 'estacionado', 'pausado')) or motivo is null),
     -- Confirmado tem data de confirmação.
     add constraint pessoas_confirmado_check check (status <> 'confirmado' or confirmado_em is not null);
 
@@ -722,6 +728,18 @@ alter table banco_central.lapides
     drop constraint lapides_motivo_check,
     add constraint lapides_motivo_check check (motivo in ('pediu_nao_abordar', 'eliminacao_lgpd', 'so_pos'));
 
+-- relacao_ceo: a presença da conexão em cada export (como em
+-- relacoes_conhecidas), para o backend gravar a relação direto aqui.
+alter table banco_central.relacao_ceo
+    add column visto_em date,
+    add column ausente_desde date;
+
+alter table banco_central.relacao_ceo
+    add constraint relacao_ceo_ausente_desde_check check (ausente_desde is null or visto_em is null or ausente_desde > visto_em);
+
+comment on column banco_central.relacao_ceo.visto_em is 'Data do export mais novo em que a conexão apareceu.';
+comment on column banco_central.relacao_ceo.ausente_desde is 'Data do primeiro export completo, mais novo que visto_em, em que a conexão não apareceu (fim da relação). Nula enquanto vale.';
+
 -- 6. Linhas-semente: o catálogo de fontes da versão 10 do SQLite e as duas
 -- listas de afinidade do crawler (sem efeito se a lista já existe).
 insert into banco_central.fontes (codigo, nome, tipo, prova, forca, validade_dias, ia_permitida, verificavel_por_robo, enabled, motivo_desligada) values
@@ -739,6 +757,33 @@ insert into banco_central.listas (codigo, nome, tipo, descricao, criada_em) valu
     ('direito_usp', 'Direito USP', 'afinidade', 'Ex-alunos da Faculdade de Direito da USP (Largo São Francisco)', '2026-11-13T00:00:00Z'),
     ('warm_leads', 'Warm leads', 'afinidade', 'Empresas aquecidas pelo LinkedIn Ads (decisão 35): a pessoa entra pela empresa e pelo cargo', '2026-11-17T00:00:00Z')
 on conflict (codigo) do nothing;
+
+-- As fontes que as cargas do banco_central gravam na coluna fonte das tabelas
+-- dele. Não são fontes de descoberta do crawler: nascem desligadas.
+insert into banco_central.fontes (codigo, nome, tipo, prova, forca, validade_dias, ia_permitida, verificavel_por_robo, enabled, motivo_desligada) values
+    ('cowork_sales_navigator', 'Sales Navigator pelo Cowork, planilha de coleta (carga_cowork_1o_grau)', 'conjunto', '["escola_curso","cargo","empresa","relacao"]', 'fraca', null, 0, 0, 0, 'carga do banco_central, não é fonte de descoberta do crawler'),
+    ('export_linkedin_ceo', 'Export oficial do LinkedIn do CEO (carga_export_linkedin)', 'conjunto', '["relacao","cargo","empresa"]', 'fraca', null, 0, 0, 0, 'carga do banco_central, não é fonte de descoberta do crawler'),
+    ('warm_leads', 'Warm leads, planilhas do LinkedIn Ads', 'conjunto', '["empresa"]', 'fraca', null, 0, 0, 0, 'carga do banco_central, não é fonte de descoberta do crawler'),
+    ('v0', 'Base v0 do banco central', 'conjunto', '[]', 'fraca', null, 0, 0, 0, 'carga do banco_central, não é fonte de descoberta do crawler');
+
+-- A coluna fonte das tabelas do banco_central passa a apontar para o
+-- catálogo. Restrição not valid: vale para o que entra e para o que muda de
+-- fonte; a linha antiga com valor fora do catálogo fica até ser revista, e
+-- então "validate constraint" (consulta no mapa, conflito 12).
+alter table banco_central.formacoes add constraint formacoes_fonte_fkey
+    foreign key (fonte) references banco_central.fontes (codigo) not valid;
+alter table banco_central.perfil_profissional add constraint perfil_profissional_fonte_fkey
+    foreign key (fonte) references banco_central.fontes (codigo) not valid;
+alter table banco_central.registros_fonte add constraint registros_fonte_fonte_fkey
+    foreign key (fonte) references banco_central.fontes (codigo) not valid;
+alter table banco_central.relacao_ceo add constraint relacao_ceo_fonte_fkey
+    foreign key (fonte) references banco_central.fontes (codigo) not valid;
+alter table banco_central.responsaveis_marketing add constraint responsaveis_marketing_fonte_fkey
+    foreign key (fonte) references banco_central.fontes (codigo) not valid;
+alter table banco_central.sinais add constraint sinais_fonte_fkey
+    foreign key (fonte) references banco_central.fontes (codigo) not valid;
+alter table banco_central.vinculos add constraint vinculos_fonte_fkey
+    foreign key (fonte) references banco_central.fontes (codigo) not valid;
 
 -- 7. Funções e gatilhos. Toda função tem search_path fixo. Os gatilhos que
 -- recusam usam o código 23514 (check_violation), que o driver entrega como
@@ -789,13 +834,17 @@ begin
     return null;
 end $$;
 
+-- Só pessoa com status do crawler tem transição: as cargas do banco_central
+-- gravam pessoa sem status e não geram transição.
 create trigger pessoas_transicao_insert
     after insert on banco_central.pessoas
-    for each row execute function banco_central.registra_transicao();
+    for each row when (new.status is not null)
+    execute function banco_central.registra_transicao();
 
 create trigger pessoas_transicao_update
     after update of status, motivo on banco_central.pessoas
-    for each row when (new.status is distinct from old.status or new.motivo is distinct from old.motivo)
+    for each row when (new.status is not null
+        and (new.status is distinct from old.status or new.motivo is distinct from old.motivo))
     execute function banco_central.registra_transicao();
 
 -- Transições por lista: mudança de status.
@@ -1086,7 +1135,7 @@ comment on table banco_central.respostas_ia is 'Crawler: respostas da IA com des
 comment on table banco_central.conferencias is 'Crawler: conferência perfil a perfil pelo Cowork, na conta do CEO.';
 comment on table banco_central.dados_empresa is 'Crawler: cada levantamento da empresa com fonte e data, sem apagar o anterior.';
 comment on table banco_central.levantamentos is 'Crawler: levantamento de pessoas de uma empresa pelo Cowork.';
-comment on column banco_central.pessoas.status is 'Crawler: status geral da pessoa; status fora da fila exige motivo da categoria certa.';
+comment on column banco_central.pessoas.status is 'Crawler: status geral da pessoa descoberta pelo crawler na busca aberta; status fora da fila exige motivo da categoria certa. Nulo para quem veio de relação real ou de lista, que fica fora da retenção de 180 dias.';
 comment on column banco_central.pessoa_lista.status is 'Dois vocabulários na mesma coluna: o do crawler (candidato a pausado, com motivo) e o do banco_central (na_fila, fora_da_fila, abordado, convertido, com motivo_saida).';
 comment on column banco_central.empresas.tipo_chave is 'Crawler: tipo da chave (linkedin_empresa, dominio, nome). Preenchido, a chave leva o prefixo do tipo e valem as regras do crawler.';
 comment on column banco_central.empresa_lista.dados_id is 'Crawler: o levantamento que pôs a empresa na lista. Preenchido, rotulo e prioridade seguem o vocabulário do crawler.';
