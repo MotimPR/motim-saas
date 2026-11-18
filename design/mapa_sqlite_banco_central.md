@@ -29,7 +29,7 @@ Toda tabela nova tem RLS ligada e forçada, sem política, e nenhum privilégio 
 
 ## 2. Tabela por tabela
 
-Das 31 tabelas do SQLite v10, 7 já existiam no `banco_central` e ganharam colunas, e 24 entraram novas (uma delas, `formacoes`, com outro nome). A `versao_esquema` é só do Postgres. Ficam só no `banco_central`, sem par no crawler: `abordagens`, `contatos`, `formacoes`, `marcacoes_v0`, `perfil_profissional`, `registros_fonte`, `relacao_ceo`, `responsaveis_marketing` e `sinais`.
+Das 31 tabelas do SQLite v10, 7 já existiam no `banco_central` e ganharam colunas, e 24 entraram novas (uma delas, `formacoes`, com outro nome). A `versao_esquema` é só do Postgres. Ficam só no `banco_central`, sem par direto no crawler: `abordagens`, `cargas_temporarias` (o hash de um código de carga, com validade, sem dado de pessoa), `contatos`, `formacoes`, `marcacoes_v0`, `perfil_profissional`, `registros_fonte`, `relacao_ceo`, `responsaveis_marketing` e `sinais`. A linha de base é o dump de 18/11/2026 depois da carga do export do LinkedIn do CEO (17 tabelas), mais a visão `v_pessoas_completo`, criada depois dele. Um teste roda as cargas do banco_central e as três visões, com dados fictícios, depois da 0002.
 
 ### `pessoas` → `banco_central.pessoas`
 
@@ -172,7 +172,7 @@ Nova no banco_central. Vai para uma tabela nova, `formacoes_lidas`: a `formacoes
 
 ### `contatos_pessoa` → `banco_central.contatos_pessoa`
 
-Nova no banco_central. Fica ao lado da `contatos` do banco_central: a do crawler é pela chave do perfil, com ou sem pessoa no banco, e a `contatos` exige `pessoa_id` (conflito 10). Ganha `chave_hash` e `versao_hash` do cliente, para o `barra_lapide` e para a lápide nova apagar o contato.
+Nova no banco_central. Fica ao lado da `contatos` do banco_central: a do crawler é pela chave do perfil, com ou sem pessoa no banco, e a `contatos` exige `pessoa_id`. Desde 18/11/2026 a `carga_export_linkedin` grava na `contatos` os contatos do export do CEO, com as mesmas origens `export_ceo_conexoes` e `export_ceo_mensagens` (conflito 10). Ganha `chave_hash` e `versao_hash` do cliente, para o `barra_lapide` e para a lápide nova apagar o contato.
 
 | SQLite (v10) | banco_central | Tipo no banco_central | Nota |
 |---|---|---|---|
@@ -189,19 +189,19 @@ Nova no banco_central. Fica ao lado da `contatos` do banco_central: a do crawler
 
 ### `relacoes_conhecidas` → `banco_central.relacoes_conhecidas`
 
-Nova no banco_central. Fica ao lado da `relacao_ceo` do banco_central: a do crawler é pela chave do perfil, com ou sem pessoa no banco (o export do LinkedIn inteiro), e a `relacao_ceo` é uma linha por pessoa (conflito 11). O `com` vira `ceo` (conflito 17).
+Nova no banco_central. Fica ao lado da `relacao_ceo` do banco_central, que desde 18/11/2026 guarda, por pessoa, a data da conexão e o resumo das conversas do export do CEO. A do crawler é pela chave do perfil, com ou sem pessoa no banco, e guarda a presença em cada export (conflito 11). O `com` vira `ceo` (conflito 17).
 
 | SQLite (v10) | banco_central | Tipo no banco_central | Nota |
 |---|---|---|---|
 | `id` | `id` | `bigint` |  |
 | `tipo_chave` | `tipo_chave` | `text` |  |
-| `chave` | `chave` | `text` |  |
+| `chave` | `chave` | `text` | slug do perfil; na `relacao_ceo`, a pessoa (`pessoa_id`), achada pela chave `linkedin:<slug>` |
 | `relacao` | `relacao` | `text` |  |
 | `com` | `com` | `text` | `ceo`; o valor do crawler, que leva o nome da pessoa, é traduzido pelo backend (conflito 17) |
 | `fonte` | `fonte` | `text` |  |
-| `conectado_em` | `conectado_em` | `date` | dia, em `date` |
-| `visto_em` | `visto_em` | `date` | dia, em `date` |
-| `ausente_desde` | `ausente_desde` | `date` | dia, em `date` |
+| `conectado_em` | `conectado_em` | `date` | dia, em `date`; na `relacao_ceo`, `conectados_desde` |
+| `visto_em` | `visto_em` | `date` | dia, em `date`; sem par na `relacao_ceo` |
+| `ausente_desde` | `ausente_desde` | `date` | dia, em `date`; sem par na `relacao_ceo` |
 
 ### `fontes` → `banco_central.fontes`
 
@@ -587,11 +587,17 @@ Nova no banco_central.
 4. **`pessoa_lista.status` tem dois vocabulários com o mesmo nome.** banco_central: candidato, na_fila, fora_da_fila, abordado, convertido, com `motivo_saida`. Crawler: candidato, em_analise, qualificado, a_confirmar, confirmado, descartado, estacionado, pausado, com `motivo`. Renomear qualquer um dos dois quebraria as cargas e as visões ou o código do crawler. Escolha: a coluna aceita a união; as regras de motivo do crawler valem para os status dele, e os status do banco_central exigem `motivo` nulo (usam `motivo_saida`). Os dois começam em `candidato`. Decisão do Felipe (18/11/2026): os dois vocabulários ficam juntos por enquanto. A unificação fica para um PR próprio, quando o crawler gravar no banco_central, com a fila calculando o status a partir de `elegibilidade_lista`, que é o que mais se parece com `na_fila` e `fora_da_fila`.
 5. **`empresas.chave`, `criada_em` e `atualizada_em`.** No crawler a chave é o valor puro, com `tipo_chave` ao lado e `unique (tipo_chave, chave)`; no banco_central a chave é única e já leva o tipo no prefixo (`linkedin:`, `nome:`). Escolha: `tipo_chave` entra como coluna nova e, na linha do crawler, a chave tem de começar pelo prefixo do tipo (`linkedin_empresa` vira `linkedin:`, `dominio` vira `dominio:`, `nome` vira `nome:`), o que dá a mesma unicidade. O prefixo `dominio:` é o que as cargas de produção usam para empresa por domínio (36 empresas em 18/11/2026). As linhas antigas ficam com `tipo_chave` nulo, sem as regras do crawler, até alguém conferir os dados e preencher. `criada_em` e `atualizada_em` do crawler viram `criado_em` e `atualizado_em`, que já existiam, em vez de duplicar a data.
 6. **`empresa_lista.rotulo` e `prioridade`.** Texto livre no banco_central, vocabulário fechado e obrigatório no crawler. Escolha: o vocabulário vale só na linha do crawler, marcada por `dados_id`, para não recusar o dado que já está lá.
-7. **`vinculos`: fim, início e um vínculo aberto por empresa.** O crawler fecha o vínculo com `ate` (instante); as cargas do banco_central, com `atual = false` e `fim` (dia). Escolha: `ate` entra, e o gatilho `vinculos_sincroniza_fim` mantém `(ate is null) = atual` e preenche `fim`; as linhas antigas já fechadas ganham `ate` na migração. O início do crawler pode ser só ano e mês: vira o dia 1 em `inicio` (`date`), com `inicio_precisao = 'mes'`. O índice único `vinculos_aberto` (um vínculo aberto por pessoa e empresa) passa a valer para todos: a `carga_apollo` grava vínculo com `on conflict do nothing`, então um segundo vínculo aberto na mesma empresa com outro cargo deixa de entrar em silêncio, e a `carga_cowork_1o_grau` continua igual, porque fecha o vínculo antigo antes de abrir o novo.
+7. **`vinculos`: fim, início e um vínculo aberto por empresa.** O crawler fecha o vínculo com `ate` (instante); as cargas do banco_central, com `atual = false` e `fim` (dia). Escolha: `ate` entra, e o gatilho `vinculos_sincroniza_fim` mantém `(ate is null) = atual` e preenche `fim`; as linhas antigas já fechadas ganham `ate` na migração. O início do crawler pode ser só ano e mês: vira o dia 1 em `inicio` (`date`), com `inicio_precisao = 'mes'`. O índice único `vinculos_aberto` (um vínculo aberto por pessoa e empresa) vale só entre as linhas do crawler, que sempre têm `rodada_id`. Na primeira versão ele valia para todas, e a `carga_apollo`, que grava vínculo com `on conflict do nothing`, deixava de abrir o vínculo do cargo novo; a `v_pessoas_completo`, que mostra o vínculo atual mais novo, ficava com o cargo velho. As cargas do banco_central continuam abrindo um vínculo por cargo (o índice `vinculos_atual_unico`, que já existia), e o backend, ao procurar o vínculo aberto do crawler, prefere a linha com `rodada_id`.
 8. **`lapides` e o hash no cliente.** O banco_central não tem `versao_hash`, e o gatilho do SQLite calcula o HMAC no banco com o segredo da conexão, o que não pode ir ao Postgres. Escolha: `identificadores` e `contatos_pessoa` ganham `chave_hash` e `versao_hash`, obrigatórios, calculados pelo cliente; o gatilho `barra_lapide` recusa a linha cujo `chave_hash` tem lápide, e também recusa qualquer linha enquanto existir lápide de outra versão de hash (ou sem versão), porque aí a comparação não vale (falha fechado). A mensagem dessa segunda recusa não tem a palavra "lápide", para o código não ler como lápide da pessoa. `lapides.versao_hash` entra nula nas linhas antigas e obrigatória nas novas (restrição `not valid`). Produção não tem nenhuma lápide hoje (0 linhas em 18/11/2026), então a falha fechada não dispara na largada. A lápide nova apaga o contato da mesma chave em `contatos_pessoa` pelo `chave_hash`.
 9. **`formacoes` com o mesmo nome e outro desenho.** banco_central: uma linha por pessoa, instituição, curso e grau, com `unique` que a `carga_cowork_1o_grau` usa no `on conflict`. Crawler: uma linha por trecho lido, várias por pessoa e nível. Juntar quebraria o `unique` ou a carga. Escolha: a tabela do crawler vira `formacoes_lidas`. A consolidação do que o crawler leu na `formacoes` do banco_central (que a `v_fila_direito_usp` usa) é pendência do PR do backend.
-10. **`contatos_pessoa` e `contatos`.** O crawler guarda o contato pela chave do perfil, com ou sem pessoa no banco, com lápide e prazo de retenção; a `contatos` exige `pessoa_id`. Escolha: as duas tabelas convivem. Copiar para `contatos` quando a pessoa existir é pendência do PR do backend.
-11. **`relacoes_conhecidas` e `relacao_ceo`.** Mesmo motivo: a do crawler é pelo perfil, com ou sem pessoa no banco, e guarda a presença em cada export; a `relacao_ceo` é uma linha por pessoa, com grau, relação e conversa. Escolha: as duas convivem. `relacao_ceo.grau = 1` e `conectados_desde` correspondem a uma relação presente com `conectado_em`. Alimentar a `relacao_ceo` a partir dela é pendência do PR do backend.
+10. **`contatos_pessoa` e `contatos`.** O crawler guarda o contato pela chave do perfil, com ou sem pessoa no banco, com lápide e prazo de retenção; a `contatos` exige `pessoa_id`. Desde 18/11/2026, a `carga_export_linkedin` de produção cria uma pessoa para cada linha do export do CEO e grava os contatos dela na `contatos`, com as mesmas origens que a 0002 usa em `contatos_pessoa` (`export_ceo_conexoes` e `export_ceo_mensagens`; a `contatos` não tem CHECK de origem, e o de `contatos_pessoa` aceita as duas). Diferença de regra: a carga de produção grava também o e-mail que veio numa mensagem (`export_ceo_mensagens` com tipo e-mail), e o crawler, pela decisão 34, só lê telefone das mensagens; o CHECK de `contatos_pessoa` segue a regra do crawler (pergunta 4). Escolha: as duas tabelas convivem por enquanto, porque o importador do crawler grava em `contatos_pessoa` e a lápide apaga por ela. Recomendação: no PR do backend, o crawler passa a gravar na `contatos` quando a pessoa existe, e `contatos_pessoa` fica só para o perfil sem pessoa no banco (que, com a carga de produção criando pessoa para toda conexão, tende a ficar vazia).
+11. **`relacoes_conhecidas` e `relacao_ceo`.** Desde 18/11/2026 a `relacao_ceo` de produção cobre boa parte do que o crawler guarda em `relacoes_conhecidas`: a `carga_export_linkedin` cria uma pessoa para cada conexão do CEO e grava, por pessoa, o grau (1), a data da conexão (`conectados_desde`, o `conectado_em` do crawler), o resumo das conversas (quantidade, quem iniciou, primeira e última mensagem), convite, endossos e recomendação; o e-mail da conexão vai para a `contatos`. Como se relacionam:
+    - `relacoes_conhecidas.chave` (slug) corresponde à pessoa de chave `linkedin:<slug>`, e uma relação presente (`ausente_desde` nulo) corresponde a `relacao_ceo.grau = 1`;
+    - `conectado_em` corresponde a `conectados_desde`;
+    - só a do crawler guarda `visto_em` e `ausente_desde`, a presença em cada export, que diz quando a conexão acabou;
+    - só a do crawler guarda o perfil sem pessoa no banco, o que a carga de produção já não deixa acontecer.
+
+    Escolha: as duas convivem nesta migração, sem apagar nada, porque o importador de Connections e a evidência de relação do crawler leem e gravam `relacoes_conhecidas`. Recomendação: no PR do backend, o crawler passa a gravar a relação na `relacao_ceo` (pela pessoa) e a `relacao_ceo` ganha `visto_em` e `ausente_desde`; depois disso, `relacoes_conhecidas` pode sair num PR próprio, quando nenhum código a usar (pergunta 5).
 12. **Coluna `fonte` sem chave estrangeira nas tabelas antigas.** No banco_central, `vinculos.fonte` (e as outras) é texto livre, com valores como `cowork_sales_navigator`, que não estão no catálogo `fontes`. Uma chave estrangeira recusaria esses valores e quebraria as cargas. Escolha: as tabelas novas apontam para `fontes`; as antigas, não. Catalogar as fontes do banco_central em `fontes` e então ligar a chave fica para depois (pergunta 3).
 13. **`on delete restrict` contra `on delete cascade`.** As tabelas do banco_central apagam em cascata a partir de `pessoas`; as do crawler recusam, para nenhuma pessoa sumir sem registro. Decisão do Felipe (18/11/2026): sem cascata. As tabelas novas ficam com `restrict`, e apagar uma pessoa passa pela função `banco_central.expurgar_pessoa(p_pessoa_id, p_chave_hash, p_versao_hash, p_motivo)`, numa chamada só:
     - recusa motivo fora de `pediu_nao_abordar` e `eliminacao_lgpd`, hash fora do formato e pessoa que não existe, sem apagar nada;
@@ -599,9 +605,10 @@ Nova no banco_central.
     - apaga a pessoa de toda tabela que aponta para `pessoas`, as do crawler e as do banco_central (inclusive `registros_fonte` e `responsaveis_marketing`, que eram `on delete set null` mas guardam dado dela), e de `contatos_pessoa` e `relacoes_conhecidas` pela chave do perfil;
     - linha de outra pessoa que apontava para algo dela (resposta da IA ou formação lida apontando para uma evidência dela, pessoa mesclada nela) perde só o apontador;
     - apaga por último a linha de `pessoas` e devolve quantas linhas saíram de cada tabela.
-  A função não tem privilégio para `public`, `anon`, `authenticated` e `service_role`. Um teste confere que toda tabela com chave para `pessoas` está na função, para tabela nova não escapar do expurgo.
+
+    A função não tem privilégio para `public`, `anon`, `authenticated` e `service_role`. Um teste confere que toda tabela com chave para `pessoas` está na função e que toda tabela do esquema tem lugar: aponta para `pessoas` e está no expurgo, guarda pela chave do perfil e o expurgo apaga pelo slug, ou não guarda dado de pessoa (a `cargas_temporarias`, que só tem o hash de um código de carga, fica neste grupo e fora do expurgo). Tabela nova obriga a decidir.
 14. **Os gatilhos de transição também veem as cargas do banco_central.** Toda pessoa nova (inclusive pela `carga_apollo`) grava uma linha em `transicoes`, e a mudança de status pela `carga_cowork_1o_grau` grava em `transicoes_lista`, com o `em` igual ao `atualizado_em` da linha, que as cargas não mudam. As pessoas que já estavam no banco_central antes da 0002 não têm transição de entrada.
-15. **Conferências antes de mudar.** A 0002 começa conferindo duas regras novas contra o dado existente: `hubspot_id` preenchido se e só se `abordado_em` está preenchido em `pessoa_lista`, e no máximo um vínculo atual por pessoa e empresa. Se o dado de produção não cumprir, a migração para com o motivo e nada muda. Em 18/11/2026, as duas dão zero problemas em produção.
+15. **Conferência antes de mudar.** A 0002 começa conferindo a regra nova que vale para toda linha antiga: `hubspot_id` preenchido se e só se `abordado_em` está preenchido em `pessoa_lista`. Se o dado de produção não cumprir, a migração para com o motivo e nada muda. Em 18/11/2026, dá zero problemas em produção. A conferência de um vínculo atual por pessoa e empresa saiu junto com a mudança do conflito 7, porque o índice já não vale para as linhas antigas.
 16. **Índice sobre texto longo.** `evidencias_dedup` (a chave de dedup tem a URL) e o `unique (pessoa_id, trecho, nivel)` de `formacoes_lidas` são B-tree sobre texto, que recusa entrada acima de cerca de 2,7 kB. Ficam iguais ao SQLite, porque o código usa esses alvos no `on conflict`; se aparecer URL ou trecho desse tamanho, o índice passa a usar `md5` e o alvo muda junto.
 17. **Valor que leva o nome de uma pessoa.** No crawler, `relacoes_conhecidas.com` e duas origens de `contatos_pessoa.origem` levam o nome do CEO, e a semente de `fontes` cita o nome dele em duas fontes. Nenhum texto deste esquema cita o nome: o `com` vira `ceo`, as origens viram `export_ceo_conexoes` e `export_ceo_mensagens`, e os nomes das fontes citam o papel (CEO). Até o código do crawler ser trocado, o backend traduz esses valores na escrita e na leitura, como no conflito 2. O nome de uma lista do Apollo que tem o nome de uma pessoa continua só como dado em produção (a carga acha a lista por ele), nunca em texto do repositório.
 
@@ -613,16 +620,18 @@ Nova no banco_central.
 - Calcular `chave_hash` e `versao_hash` em todo insert de `identificadores` e `contatos_pessoa`, numa função única do `banco.py` (conflito 8).
 - Converter datas na fronteira do driver (conflito 3) e o mês de `vinculos.inicio` (conflito 7).
 - Gravar `empresas.chave_fraca` como booleano.
-- Fechar vínculo por `ate` continua valendo; o gatilho cuida de `atual` e `fim`.
+- Fechar vínculo por `ate` continua valendo; o gatilho cuida de `atual` e `fim`. Ao procurar o vínculo aberto da pessoa na empresa, preferir a linha com `rodada_id`, porque as cargas do banco_central podem ter outras abertas (conflito 7).
 - Usar `rodada_consulta.ordem` no lugar do `rowid` na sondagem.
 - Apagar pessoa só por `expurgar_pessoa` (conflito 13).
-- Pendência: alimentar `formacoes`, `contatos` e `relacao_ceo` (que a `v_fila_direito_usp` usa) a partir de `formacoes_lidas`, `contatos_pessoa` e `relacoes_conhecidas` (conflitos 9, 10 e 11).
+- Pendência: alimentar `formacoes`, `contatos` e `relacao_ceo` (que a `v_fila_direito_usp` usa) a partir de `formacoes_lidas`, `contatos_pessoa` e `relacoes_conhecidas` (conflitos 9, 10 e 11), de preferência gravando direto nelas, como recomendam os conflitos 10 e 11.
 
 ## 5. Perguntas em aberto
 
 1. O `nao_decisor` de `campos_enriquecimento` (campo `papel`) também vira `fora`, como em `pessoas.papel`?
 2. `identificadores` e as colunas `linkedin_url`, `hubspot_id` e `apollo_id` de `pessoas` devem se sincronizar (por gatilho ou pelo backend)?
 3. Catalogar em `fontes` os valores de `fonte` que as cargas do banco_central usam e ligar a chave estrangeira?
+4. A carga de produção grava o e-mail que veio numa mensagem (`export_ceo_mensagens`, tipo e-mail); a decisão 34 do crawler lê das mensagens só o telefone. Qual regra vale?
+5. Aceita a recomendação do conflito 11: o crawler grava a relação na `relacao_ceo`, que ganha `visto_em` e `ausente_desde`, e `relacoes_conhecidas` sai depois, num PR próprio?
 
 **Respondidas pelo Felipe em 18/11/2026:**
 
@@ -630,6 +639,6 @@ Nova no banco_central.
 - `pessoas.papel`: `nao_decisor` vira `fora` (conflito 2).
 - Prefixo de empresa por domínio: `dominio:`, 36 empresas (conflito 5).
 - Lápides em produção: nenhuma (conflito 8).
-- Conferências da 0002 em produção: zero problemas (conflito 15).
+- Conferências da 0002 em produção: zero problemas (conflito 15; a de vínculos saiu depois, com o conflito 7).
 - Apagar pessoa: sem cascata, pela função `expurgar_pessoa` (conflito 13).
 - Quem alimenta `formacoes`, `contatos` e `relacao_ceo` a partir das tabelas do crawler: pendência do PR do backend.

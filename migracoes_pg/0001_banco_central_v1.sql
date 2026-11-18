@@ -2,13 +2,14 @@
 --
 -- O banco_central (Postgres 17 no Supabase da Motim) foi montado direto em
 -- produção em 18/11/2026, sem migração no repositório. Este arquivo descreve
--- esse estado, sem mudar nada: as 16 tabelas, as restrições, os índices, as
--- funções carga_apollo, carga_cowork_1o_grau, slug_pct e
--- sincroniza_listas_apollo, o gatilho trg_listas_apollo, as visões v_contatos
--- e v_fila_direito_usp, os comentários, a RLS ligada e forçada e os revokes.
--- O texto de cada objeto é o do dump de estrutura de 18/11/2026 (a versão
--- depois de tirar o nome do CEO das funções e dos comentários); só a ordem
--- mudou, para o arquivo aplicar num banco vazio.
+-- esse estado, sem mudar nada: as 17 tabelas, as restrições, os índices, as
+-- funções carga_apollo, carga_cowork_1o_grau, carga_export_linkedin, slug_pct
+-- e sincroniza_listas_apollo, o gatilho trg_listas_apollo, as visões
+-- v_contatos, v_fila_direito_usp e v_pessoas_completo, os comentários, a RLS
+-- ligada e forçada e os revokes. O texto de cada objeto é o do dump de estrutura de 18/11/2026
+-- (a versão depois da carga do export do LinkedIn do CEO), mais a visão
+-- v_pessoas_completo, criada depois do dump, com o texto exato da migração
+-- aplicada; só a ordem mudou, para o arquivo aplicar num banco vazio.
 --
 -- Em produção esta migração NÃO roda: o esquema já existe. O aplicador
 -- (motim_crawler.pg_migracoes, opção de adotar a base) só a registra em
@@ -131,6 +132,15 @@ create table banco_central.abordagens (
   constraint abordagens_lista_id_fkey FOREIGN KEY (lista_id) REFERENCES banco_central.listas(id),
   constraint abordagens_pessoa_id_fkey FOREIGN KEY (pessoa_id) REFERENCES banco_central.pessoas(id) ON DELETE CASCADE,
   constraint abordagens_pkey PRIMARY KEY (id)
+);
+
+create table banco_central.cargas_temporarias (
+  token_sha256 text not null,
+  finalidade text not null,
+  expira_em timestamp with time zone not null,
+  criada_em timestamp with time zone default now() not null,
+  constraint cargas_temporarias_token_sha256_check CHECK ((token_sha256 ~ '^[0-9a-f]{64}$'::text)),
+  constraint cargas_temporarias_pkey PRIMARY KEY (token_sha256)
 );
 
 create table banco_central.contatos (
@@ -261,7 +271,23 @@ create table banco_central.relacao_ceo (
   conexoes_em_comum integer,
   fonte text not null,
   atualizado_em timestamp with time zone default now() not null,
+  conversas integer,
+  mensagens_total integer,
+  mensagens_do_ceo integer,
+  mensagens_do_contato integer,
+  primeira_mensagem_em date,
+  ultima_mensagem_em date,
+  quem_iniciou text,
+  convite_direcao text,
+  convite_em date,
+  convite_com_nota boolean,
+  endossos_do_contato integer,
+  endossos_do_ceo integer,
+  ceo_recomendou boolean,
+  ceo_segue boolean,
+  constraint relacao_ceo_convite_direcao_check CHECK (((convite_direcao IS NULL) OR (convite_direcao = ANY (ARRAY['enviado'::text, 'recebido'::text])))),
   constraint relacao_ceo_grau_check CHECK (((grau IS NULL) OR ((grau >= 1) AND (grau <= 3)))),
+  constraint relacao_ceo_quem_iniciou_check CHECK (((quem_iniciou IS NULL) OR (quem_iniciou = ANY (ARRAY['ceo'::text, 'contato'::text])))),
   constraint relacao_ceo_relacao_check CHECK (((relacao IS NULL) OR (relacao = ANY (ARRAY['conhecido'::text, 'conexao_fria'::text, 'frio'::text, 'proximo_demais'::text])))),
   constraint relacao_ceo_pessoa_id_fkey FOREIGN KEY (pessoa_id) REFERENCES banco_central.pessoas(id) ON DELETE CASCADE,
   constraint relacao_ceo_pkey PRIMARY KEY (pessoa_id)
@@ -418,7 +444,11 @@ begin
     v_slug := slug_pct(substring(o->>'url_perfil' from '/in/([^/?#]+)'));
     continue when v_slug is null;
     v_chave := 'linkedin:' || v_slug;
-    v_motivo_turma := case when lower(coalesce(o->>'turma','')) in ('só pós','so pos','outra universidade','ribeirão preto','ribeirao preto') then o->>'turma' end;
+    v_motivo_turma := case
+      when lower(coalesce(o->>'turma','')) in ('só pós','so pos','outra universidade','ribeirão preto','ribeirao preto') then o->>'turma'
+      when lower(coalesce(o->>'turma','')) like 'outro curso%' then o->>'turma'
+      when o->>'papel_sugerido' = 'fora' and o->>'turma' is not null and o->>'turma' !~ '^\d{4}$' and lower(o->>'turma') not in ('sem ano','sem_ano') then o->>'turma'
+    end;
     v_fora := v_motivo_turma is not null;
     v_papel := case when o->>'papel_sugerido' in ('decisor','ponte','fora') then o->>'papel_sugerido' end;
     v_pais := case when o->>'local' ~* '(brasil|brazil)' then 'Brazil' end;
@@ -551,6 +581,82 @@ begin
     where not exists (select 1 from registros_fonte r where r.fonte = 'cowork_sales_navigator' and r.id_na_fonte = v_slug and r.lote = 'cowork-1o-grau-'||coalesce(left(o->>'sessao',10), to_char(now(),'YYYY-MM-DD')));
   end loop;
   return jsonb_build_object('carregadas', n_ok, 'fora_sem_graduacao', n_fora);
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION banco_central.carga_export_linkedin(p jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO 'banco_central', 'pg_temp'
+AS $function$
+declare
+  r jsonb; v_chave text; v_pid bigint; v_emp bigint; v_novo boolean; n int := 0; n_novas int := 0;
+  l_con bigint; l_conv bigint; l_msg bigint; x text;
+begin
+  select id into l_con from listas where codigo='linkedin_conexoes_ceo';
+  select id into l_conv from listas where codigo='linkedin_convites_ceo';
+  select id into l_msg from listas where codigo='linkedin_conversas_ceo';
+  for r in select * from jsonb_array_elements(p) loop
+    continue when coalesce(r->>'slug','') = '';
+    v_chave := 'linkedin:' || slug_pct(r->>'slug');
+    v_emp := null;
+    if r->>'empresa' is not null then
+      select id into v_emp from empresas where lower(nome) = lower(r->>'empresa') order by chave_fraca, id limit 1;
+      if v_emp is null then
+        insert into empresas (chave, chave_fraca, nome, icp) values ('nome:'||lower(r->>'empresa'), true, r->>'empresa', 'sem_dado')
+        on conflict (chave) do update set atualizado_em = now() returning id into v_emp;
+      end if;
+    end if;
+    select id into v_pid from pessoas where chave = v_chave;
+    v_novo := v_pid is null;
+    if v_novo then
+      insert into pessoas (chave, nome, cargo, empresa_id, linkedin_url, papel, fontes)
+      values (v_chave, r->>'nome', r->>'cargo', v_emp, 'https://www.linkedin.com/in/'||(r->>'slug'), 'a_classificar', array['export_linkedin_ceo'])
+      returning id into v_pid;
+      n_novas := n_novas + 1;
+    else
+      update pessoas set nome = coalesce(nome, r->>'nome'),
+        cargo = case when papel_fonte = 'cowork_sales_navigator' then cargo else coalesce(r->>'cargo', cargo) end,
+        empresa_id = case when papel_fonte = 'cowork_sales_navigator' then empresa_id else coalesce(v_emp, empresa_id) end,
+        fontes = array(select distinct unnest(fontes || array['export_linkedin_ceo'])), atualizado_em = now()
+      where id = v_pid;
+    end if;
+    if r->>'cargo' is not null or v_emp is not null then
+      insert into vinculos (pessoa_id, empresa_id, empresa_texto, cargo, atual, fonte)
+      values (v_pid, v_emp, r->>'empresa', r->>'cargo', true, 'export_linkedin_ceo') on conflict do nothing;
+    end if;
+    if (r->>'conexao')::boolean then insert into pessoa_lista (pessoa_id, lista_id) values (v_pid, l_con) on conflict do nothing; end if;
+    if r ? 'convite' then insert into pessoa_lista (pessoa_id, lista_id) values (v_pid, l_conv) on conflict do nothing; end if;
+    if r ? 'msg' then insert into pessoa_lista (pessoa_id, lista_id) values (v_pid, l_msg) on conflict do nothing; end if;
+    insert into relacao_ceo as rc (pessoa_id, grau, conectados_desde, conversou, conversas, mensagens_total, mensagens_do_ceo, mensagens_do_contato,
+      primeira_mensagem_em, ultima_mensagem_em, quem_iniciou, convite_direcao, convite_em, convite_com_nota, endossos_do_contato, endossos_do_ceo, ceo_recomendou, ceo_segue, fonte)
+    values (v_pid, case when (r->>'conexao')::boolean then 1 end, (r->>'desde')::date,
+      case when r ? 'msg' then true end,
+      (r->'msg'->>'conv')::int, (r->'msg'->>'total')::int, (r->'msg'->>'ceo')::int, (r->'msg'->>'contato')::int,
+      (r->'msg'->>'primeira')::date, (r->'msg'->>'ultima')::date, r->'msg'->>'iniciou',
+      r->'convite'->>'dir', (r->'convite'->>'em')::date, (r->'convite'->>'nota')::boolean,
+      (r->>'end_contato')::int, (r->>'end_ceo')::int, (r->>'recomendou')::boolean, (r->>'segue')::boolean, 'export_linkedin_ceo')
+    on conflict (pessoa_id) do update set
+      grau = coalesce(excluded.grau, rc.grau), conectados_desde = coalesce(excluded.conectados_desde, rc.conectados_desde),
+      conversou = coalesce(excluded.conversou, rc.conversou), conversas = coalesce(excluded.conversas, rc.conversas),
+      mensagens_total = coalesce(excluded.mensagens_total, rc.mensagens_total), mensagens_do_ceo = coalesce(excluded.mensagens_do_ceo, rc.mensagens_do_ceo),
+      mensagens_do_contato = coalesce(excluded.mensagens_do_contato, rc.mensagens_do_contato),
+      primeira_mensagem_em = coalesce(excluded.primeira_mensagem_em, rc.primeira_mensagem_em), ultima_mensagem_em = coalesce(excluded.ultima_mensagem_em, rc.ultima_mensagem_em),
+      quem_iniciou = coalesce(excluded.quem_iniciou, rc.quem_iniciou), convite_direcao = coalesce(excluded.convite_direcao, rc.convite_direcao),
+      convite_em = coalesce(excluded.convite_em, rc.convite_em), convite_com_nota = coalesce(excluded.convite_com_nota, rc.convite_com_nota),
+      endossos_do_contato = coalesce(excluded.endossos_do_contato, rc.endossos_do_contato), endossos_do_ceo = coalesce(excluded.endossos_do_ceo, rc.endossos_do_ceo),
+      ceo_recomendou = coalesce(excluded.ceo_recomendou, rc.ceo_recomendou), ceo_segue = coalesce(excluded.ceo_segue, rc.ceo_segue),
+      fonte = case when rc.fonte = 'cowork_sales_navigator' then rc.fonte else 'export_linkedin_ceo' end, atualizado_em = now();
+    if r->>'email' is not null then insert into contatos (pessoa_id, tipo, valor, origem, status) values (v_pid, 'email', lower(r->>'email'), 'export_ceo_conexoes', 'visto_no_perfil') on conflict do nothing; end if;
+    for x in select jsonb_array_elements_text(coalesce(r->'emails_msg','[]')) loop
+      insert into contatos (pessoa_id, tipo, valor, origem, status) values (v_pid, 'email', lower(x), 'export_ceo_mensagens', 'mandado_pela_pessoa') on conflict do nothing;
+    end loop;
+    for x in select jsonb_array_elements_text(coalesce(r->'tels','[]')) loop
+      insert into contatos (pessoa_id, tipo, valor, origem, status) values (v_pid, 'telefone', x, 'export_ceo_mensagens', 'mandado_pela_pessoa') on conflict do nothing;
+    end loop;
+    n := n + 1;
+  end loop;
+  return jsonb_build_object('processadas', n, 'novas', n_novas);
 end $function$
 ;
 
@@ -879,7 +985,96 @@ create view banco_central.v_fila_direito_usp with (security_invoker = true) as
     ((motivo_saida IS NULL) AND (NOT ja_abordado)) AS elegivel
    FROM regras r;
 
+-- Acréscimo de 18/11/2026, depois do dump: a visão v_pessoas_completo, com o
+-- texto exato da migração aplicada em produção. Depende da v_fila_direito_usp.
+
+create or replace view banco_central.v_pessoas_completo with (security_invoker = true) as
+with vin as (
+  select distinct on (v.pessoa_id) v.pessoa_id, v.cargo, v.empresa_id, v.empresa_texto, v.inicio, v.fonte
+  from banco_central.vinculos v
+  where v.atual
+  order by v.pessoa_id,
+    case v.fonte when 'cowork_sales_navigator' then 1 when 'export_linkedin_ceo' then 2 when 'hubspot' then 3 when 'apollo' then 4 else 5 end,
+    v.visto_em desc
+), ct as (
+  select c.pessoa_id,
+    (array_agg(c.valor order by
+       case when c.origem = 'apollo' and c.status = 'verified' then 1 when c.origem like 'linkedin_contato%' then 2 when c.origem = 'export_ceo_conexoes' then 3 else 4 end)
+       filter (where c.tipo = 'email' and split_part(c.valor, '@', 2) !~* '^(gmail|hotmail|yahoo|outlook|live|icloud|me|uol|bol|terra|ig|globo|msn|aol|protonmail)\.'))[1] as email_trabalho,
+    (array_agg(c.origem order by
+       case when c.origem = 'apollo' and c.status = 'verified' then 1 when c.origem like 'linkedin_contato%' then 2 when c.origem = 'export_ceo_conexoes' then 3 else 4 end)
+       filter (where c.tipo = 'email' and split_part(c.valor, '@', 2) !~* '^(gmail|hotmail|yahoo|outlook|live|icloud|me|uol|bol|terra|ig|globo|msn|aol|protonmail)\.'))[1] as email_trabalho_origem,
+    (array_agg(c.valor order by case c.origem when 'export_ceo_mensagens' then 1 when 'linkedin_contato_1o_grau' then 2 when 'export_ceo_conexoes' then 3 else 4 end)
+       filter (where c.tipo = 'email' and split_part(c.valor, '@', 2) ~* '^(gmail|hotmail|yahoo|outlook|live|icloud|me|uol|bol|terra|ig|globo|msn|aol|protonmail)\.'))[1] as email_pessoal,
+    (array_agg(c.valor order by case c.origem when 'export_ceo_mensagens' then 1 when 'linkedin_contato_1o_grau' then 2 else 3 end)
+       filter (where c.tipo = 'telefone' and coalesce(c.status, '') <> 'work_hq'))[1] as telefone_direto,
+    (array_agg(c.valor) filter (where c.tipo = 'telefone' and c.status = 'work_hq'))[1] as telefone_empresa,
+    string_agg(distinct c.valor, ', ') filter (where c.tipo = 'email') as emails_todos,
+    string_agg(distinct c.valor, ', ') filter (where c.tipo = 'telefone') as telefones_todos,
+    bool_or(c.origem in ('export_ceo_conexoes', 'export_ceo_mensagens', 'linkedin_contato_1o_grau')) as contato_so_caixa_do_ceo
+  from banco_central.contatos c group by c.pessoa_id
+), ls as (
+  select pl.pessoa_id,
+    string_agg(l.codigo, ', ' order by l.codigo) as listas,
+    bool_or(l.codigo = 'direito_usp' and pl.status <> 'fora_da_fila') as direito_usp,
+    max(pl.motivo_saida) filter (where l.codigo = 'direito_usp') as direito_usp_motivo_saida,
+    bool_or(l.codigo = 'usp_novembro_2026') as candidato_teste_novembro,
+    bool_or(l.codigo = 'linkedin_conversas_ceo') as conversou_linkedin
+  from banco_central.pessoa_lista pl join banco_central.listas l on l.id = pl.lista_id
+  group by pl.pessoa_id
+), sg as (
+  select s.pessoa_id,
+    bool_or(s.tipo = 'viu_perfil_ceo') as viu_perfil_ceo,
+    bool_or(s.tipo = 'interagiu_ceo_motim') as interagiu_ceo_motim,
+    bool_or(s.tipo = 'segue_motim') as segue_motim,
+    bool_or(s.tipo = 'troca_cargo' and (s.data is null or s.data >= current_date - 365)) as troca_cargo_recente,
+    max(s.data) filter (where s.tipo = 'troca_cargo') as troca_cargo_em
+  from banco_central.sinais s where s.pessoa_id is not null group by s.pessoa_id
+)
+select
+  p.id, p.nome,
+  coalesce(vin.cargo, p.cargo) as cargo,
+  coalesce(vin.fonte, case when p.cargo is not null then 'pessoas' end) as cargo_fonte,
+  e.nome as empresa, vin.inicio as no_cargo_desde,
+  p.papel, p.papel_fonte, p.area, p.contexto, p.cidade, p.pais,
+  e.setor, e.porte_faixa, e.icp, e.crescimento_12m, e.situacao_hubspot, e.warm_leads_prioridade, e.warm_leads_rotulo,
+  exists (select 1 from banco_central.empresa_lista el join banco_central.listas l2 on l2.id = el.lista_id
+          where el.empresa_id = e.id and l2.codigo = 'linkedin_empresas_seguidas_ceo') as empresa_seguida_pelo_ceo,
+  coalesce(ls.direito_usp, false) as direito_usp, ls.direito_usp_motivo_saida,
+  f.ano_inicio, f.ano_conclusao, f.turma,
+  case
+    when f.ano_inicio is not null then case when f.ano_inicio <= 2000 then 'antes' when f.ano_inicio <= 2015 then 'contemporaneo' else 'depois' end
+    when f.ano_conclusao is not null then case when f.ano_conclusao <= 2005 then 'antes' when f.ano_conclusao <= 2020 then 'contemporaneo' else 'depois' end
+  end as epoca,
+  (f.turma = 179) as mesma_turma_ceo,
+  fila.microcluster, fila.nota, fila.elegivel as elegivel_direito_usp,
+  coalesce(ls.candidato_teste_novembro, false) as candidato_teste_novembro,
+  r.grau as grau_ceo, r.relacao as relacao_ceo, r.conectados_desde,
+  coalesce(r.conversou, false) as conversou_com_ceo, r.conversas, r.mensagens_total, r.primeira_mensagem_em, r.ultima_mensagem_em, r.quem_iniciou,
+  r.convite_direcao, r.convite_em, r.endossos_do_contato, r.endossos_do_ceo, r.ceo_recomendou, r.ceo_segue, r.conexoes_em_comum,
+  coalesce(sg.viu_perfil_ceo, false) as viu_perfil_ceo, coalesce(sg.interagiu_ceo_motim, false) as interagiu_ceo_motim,
+  coalesce(sg.segue_motim, false) as segue_motim, coalesce(sg.troca_cargo_recente, false) as troca_cargo_recente, sg.troca_cargo_em,
+  pp.resumo_sobre, pp.seguidores, array_to_string(pp.ganchos, '; ') as ganchos,
+  ct.email_trabalho, ct.email_trabalho_origem, ct.email_pessoal, ct.telefone_direto, ct.telefone_empresa, ct.emails_todos, ct.telefones_todos,
+  coalesce(ct.contato_so_caixa_do_ceo, false) as contato_so_caixa_do_ceo,
+  ls.listas, array_to_string(p.listas_apollo, ', ') as listas_apollo, array_to_string(p.fontes, ', ') as fontes,
+  p.linkedin_url, p.hubspot_id, p.apollo_id, p.opt_out, p.criado_em, p.atualizado_em
+from banco_central.pessoas p
+left join vin on vin.pessoa_id = p.id
+left join banco_central.empresas e on e.id = coalesce(vin.empresa_id, p.empresa_id)
+left join banco_central.formacoes f on f.pessoa_id = p.id and f.instituicao = 'Universidade de São Paulo' and f.curso = 'Direito' and f.grau = 'graduacao'
+left join banco_central.relacao_ceo r on r.pessoa_id = p.id
+left join banco_central.perfil_profissional pp on pp.pessoa_id = p.id
+left join ct on ct.pessoa_id = p.id
+left join ls on ls.pessoa_id = p.id
+left join sg on sg.pessoa_id = p.id
+left join banco_central.v_fila_direito_usp fila on fila.id = p.id;
+comment on view banco_central.v_pessoas_completo is 'Visão única: uma linha por pessoa com todas as fontes (Apollo, Cowork, export do LinkedIn do CEO, HubSpot, warm leads). Cargo e empresa pela ordem Cowork, export do LinkedIn, HubSpot, Apollo; cargo_fonte diz a origem. contato_so_caixa_do_ceo = verdadeiro quando há contato vindo da rede do CEO, que só pode ser usado pela caixa pessoal dele (decisão 34).';
+revoke all on banco_central.v_pessoas_completo from public, anon, authenticated, service_role;
+
 -- Comentários.
+
+comment on table banco_central.cargas_temporarias is 'Autorização de cargas pontuais por função temporária: guarda só o hash do código, com validade curta. Apagar a linha revoga.';
 
 comment on column banco_central.formacoes.turma is 'Turma do Largo São Francisco: ano de início menos 1827.';
 
@@ -895,6 +1090,10 @@ comment on column banco_central.pessoas.empresa_id is 'Empresa atual. O históri
 
 comment on column banco_central.pessoas.listas_apollo is 'Listas do Apollo de onde a pessoa veio (o nome de cada lista, como está no Apollo). Mantida pelo gatilho a partir de banco_central.pessoa_lista.';
 
+comment on column banco_central.relacao_ceo.mensagens_total is 'Resumo das conversas no LinkedIn do CEO (export oficial). O texto das mensagens não é guardado.';
+
+comment on column banco_central.relacao_ceo.quem_iniciou is 'Quem mandou a primeira mensagem da conversa mais antiga.';
+
 comment on column banco_central.relacao_ceo.relacao is 'Só o CEO marca conhecido ou próximo demais.';
 
 comment on view banco_central.v_fila_direito_usp is 'Fila da Direito USP. Época contemporânea = esteve na faculdade entre 2006 e 2015, a janela de convivência do CEO. Nota v2.2 (18/11/2026), de 0 a 100, pesos pelo Estudo Revenue; os de hipótese são relidos depois do report de 07/12.';
@@ -905,6 +1104,8 @@ comment on view banco_central.v_fila_direito_usp is 'Fila da Direito USP. Época
 
 alter table banco_central.abordagens enable row level security;
 alter table banco_central.abordagens force row level security;
+alter table banco_central.cargas_temporarias enable row level security;
+alter table banco_central.cargas_temporarias force row level security;
 alter table banco_central.contatos enable row level security;
 alter table banco_central.contatos force row level security;
 alter table banco_central.empresa_lista enable row level security;

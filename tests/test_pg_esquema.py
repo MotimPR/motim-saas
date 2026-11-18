@@ -131,8 +131,8 @@ def tabelas_da_base() -> set[str]:
     return set(re.findall(r"^create table banco_central\.(\w+)", pg_migracoes.listar()[0].sql, re.M))
 
 
-def test_a_base_tem_as_16_tabelas_do_dump():
-    assert len(tabelas_da_base()) == 16
+def test_a_base_tem_as_17_tabelas_do_dump():
+    assert len(tabelas_da_base()) == 17
 
 
 def test_mapa_cobre_toda_tabela_e_coluna_do_sqlite_v10(tmp_path, banco_pg):
@@ -269,7 +269,7 @@ def test_rls_ligada_e_forcada_em_toda_tabela(banco_pg):
           from pg_class c join pg_namespace n on n.oid = c.relnamespace
          where n.nspname = 'banco_central' and c.relkind in ('r', 'p')
     """).fetchall()
-    assert len(linhas) == 41
+    assert len(linhas) == 42
     assert [t for t, ligada, forcada in linhas if not (ligada and forcada)] == []
 
 
@@ -320,7 +320,7 @@ def test_papeis_da_api_nao_alcancam_nada_do_esquema(banco_pg):
     assert _um(banco_pg, "select count(*) from pg_proc f join pg_namespace n on n.oid = f.pronamespace "
                          "where n.nspname = 'banco_central'") >= 15
     assert _um(banco_pg, "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace "
-                         "where n.nspname = 'banco_central' and c.relkind = 'v'") == 2
+                         "where n.nspname = 'banco_central' and c.relkind = 'v'") == 3
 
 
 def test_nenhuma_politica_de_rls(banco_pg):
@@ -484,12 +484,13 @@ def test_vinculo_ate_e_atual_andam_juntos(banco_pg):
     pessoa_id = _pessoa(banco_pg)
     empresa_id = _um(banco_pg, "insert into banco_central.empresas (chave, nome) values ('nome:empresa ficticia', "
                                "'Empresa Fictícia') returning id")
-    # Pelo crawler: abre e fecha com ate.
-    vinculo = _um(banco_pg, "insert into banco_central.vinculos (pessoa_id, empresa_id, cargo, fonte) "
-                            "values (%s, %s, 'Diretora', 'manual') returning id", (pessoa_id, empresa_id))
+    rodada_id = _rodada(banco_pg)
+    # Pelo crawler (sempre com rodada): um vínculo aberto por empresa; abre e fecha com ate.
+    vinculo = _um(banco_pg, "insert into banco_central.vinculos (pessoa_id, empresa_id, cargo, fonte, rodada_id) "
+                            "values (%s, %s, 'Diretora', 'manual', %s) returning id", (pessoa_id, empresa_id, rodada_id))
     with pytest.raises(UniqueViolation):
-        banco_pg.execute("insert into banco_central.vinculos (pessoa_id, empresa_id, cargo, fonte) "
-                         "values (%s, %s, 'Outra', 'manual')", (pessoa_id, empresa_id))
+        banco_pg.execute("insert into banco_central.vinculos (pessoa_id, empresa_id, cargo, fonte, rodada_id) "
+                         "values (%s, %s, 'Outra', 'manual', %s)", (pessoa_id, empresa_id, rodada_id))
     banco_pg.execute("update banco_central.vinculos set ate = now() + interval '1 hour' where id = %s", (vinculo,))
     assert banco_pg.execute("select atual, fim is not null from banco_central.vinculos where id = %s",
                             (vinculo,)).fetchone() == (False, True)
@@ -545,6 +546,38 @@ def test_chave_dedup_igual_a_do_sqlite(conn, banco_pg):
         assert normal_pg == normal_sq, (url, com_consulta, ref)
 
 
+def test_carga_export_linkedin_grava_contatos_e_relacao_depois_da_0002(banco_pg):
+    for codigo in ("linkedin_conexoes_ceo", "linkedin_convites_ceo", "linkedin_conversas_ceo"):
+        banco_pg.execute("insert into banco_central.listas (codigo, nome, tipo) values (%s, %s, 'origem')", (codigo, codigo))
+    linha = {"slug": "pessoa-ficticia-c", "nome": "Pessoa Fictícia C", "cargo": "Gerente", "empresa": "Empresa Fictícia C",
+             "conexao": True, "desde": "2020-05-01", "email": "Ficticia-C@exemplo.test",
+             "msg": {"conv": 1, "total": 4, "ceo": 2, "contato": 2, "primeira": "2021-01-01", "ultima": "2022-01-01",
+                     "iniciou": "ceo"},
+             "emails_msg": ["outra-c@exemplo.test"], "tels": ["+5511900000000"]}
+    assert _um(banco_pg, "select banco_central.carga_export_linkedin(%s::jsonb)", (json.dumps([linha]),)) == {
+        "processadas": 1, "novas": 1}
+    pessoa = _um(banco_pg, "select id from banco_central.pessoas where chave = 'linkedin:pessoa-ficticia-c'")
+    origens = banco_pg.execute("select tipo, origem from banco_central.contatos where pessoa_id = %s order by 1, 2",
+                               (pessoa,)).fetchall()
+    assert origens == [("email", "export_ceo_conexoes"), ("email", "export_ceo_mensagens"),
+                       ("telefone", "export_ceo_mensagens")]
+    assert banco_pg.execute("select grau, conectados_desde::text, mensagens_total, quem_iniciou from "
+                            "banco_central.relacao_ceo where pessoa_id = %s", (pessoa,)).fetchone() == (
+        1, "2020-05-01", 4, "ceo")
+    # As mesmas origens valem na tabela de contatos por perfil do crawler.
+    no_crawler = _vocabulario(banco_pg, "contatos_pessoa", "contatos_pessoa_origem_check")
+    assert {o for _, o in origens} <= no_crawler
+    # E a pessoa nova da carga entra no crawler como candidata, com a transição de entrada.
+    assert banco_pg.execute("select status from banco_central.pessoas where id = %s", (pessoa,)).fetchone() == (
+        "candidato",)
+    assert _um(banco_pg, "select count(*) from banco_central.transicoes where pessoa_id = %s", (pessoa,)) == 1
+    # A visão única mostra a pessoa da carga, com o resumo da conversa e os contatos da rede do CEO.
+    assert banco_pg.execute("select cargo, cargo_fonte, conversou_com_ceo, mensagens_total, email_trabalho, "
+                            "telefone_direto, contato_so_caixa_do_ceo from banco_central.v_pessoas_completo "
+                            "where id = %s", (pessoa,)).fetchone() == (
+        "Gerente", "export_linkedin_ceo", True, 4, "ficticia-c@exemplo.test", "+5511900000000", True)
+
+
 # As cargas do banco_central continuam funcionando depois da 0002
 
 
@@ -565,9 +598,11 @@ def _cowork(*linhas: list[str]) -> str:
 
 def test_cargas_e_visoes_do_banco_central_continuam_funcionando(banco_pg):
     assert _um(banco_pg, "select banco_central.carga_apollo(%s::jsonb)", (_apollo("Diretora Jurídica"),)) == 1
-    # De novo, com outro cargo: não duplica, e o vínculo aberto na mesma empresa fica um só.
+    # De novo, com outro cargo: não duplica a pessoa, e a carga abre um vínculo por cargo, como antes da 0002
+    # (o índice de um vínculo aberto por empresa vale só para as linhas do crawler).
     assert _um(banco_pg, "select banco_central.carga_apollo(%s::jsonb)", (_apollo("Diretora Executiva"),)) == 1
-    assert _um(banco_pg, "select count(*) from banco_central.vinculos where ate is null") == 1
+    assert _um(banco_pg, "select count(*) from banco_central.pessoas") == 1
+    assert _um(banco_pg, "select count(*) from banco_central.vinculos where ate is null") == 2
 
     banco_pg.execute("insert into banco_central.listas (codigo, nome, tipo) values "
                      "('sales_navigator_1o_grau', 'Sales Navigator 1º grau', 'origem')")
@@ -595,12 +630,24 @@ def test_cargas_e_visoes_do_banco_central_continuam_funcionando(banco_pg):
     assert _um(banco_pg, "select count(*) from banco_central.transicoes") == _um(
         banco_pg, "select count(*) from banco_central.pessoas") == 2
     assert _um(banco_pg, "select count(*) from banco_central.v_contatos") == 2
+    completo = banco_pg.execute("select nome, cargo, direito_usp, direito_usp_motivo_saida, email_trabalho, elegivel_direito_usp "
+                                "from banco_central.v_pessoas_completo order by nome").fetchall()
+    assert completo == [("Pessoa Fictícia A", "Diretora Executiva", True, None, "ficticia-a@exemplo.test", True),
+                        ("Pessoa Fictícia B", "Diretora de Marketing", False, "sem_graduacao", None, False)]
     fila = banco_pg.execute("select nome, status_lista, motivo_saida from banco_central.v_fila_direito_usp "
                             "order by nome").fetchall()
     assert fila == [("Pessoa Fictícia A", "candidato", None), ("Pessoa Fictícia B", "fora_da_fila", "sem_graduacao")]
 
 
 # Expurgo
+
+
+PELA_CHAVE_DO_PERFIL = {"banco_central.contatos_pessoa", "banco_central.relacoes_conhecidas"}
+# cargas_temporarias guarda só o hash de um código de carga, com validade: não é dado de pessoa.
+SEM_DADO_DE_PESSOA = {f"banco_central.{t}" for t in (
+    "cargas_temporarias", "empresas", "listas", "empresa_lista", "lapides", "versao_esquema", "fontes", "consultas",
+    "rodadas", "rodada_consulta", "sondagem_consulta", "cota_uso", "sincronizacoes_exclusoes", "dados_empresa",
+    "levantamentos")}
 
 
 def _tabelas_que_apontam_para_pessoas(conn) -> set[str]:
@@ -618,6 +665,13 @@ def test_o_expurgo_alcanca_toda_tabela_que_aponta_para_pessoas(banco_pg):
     apagadas = set(re.findall(r"delete from (banco_central\.\w+) where pessoa_id = p_pessoa_id", corpo))
     apontam = _tabelas_que_apontam_para_pessoas(banco_pg) - {"banco_central.pessoas"}
     assert apontam == apagadas
+    # Toda tabela do esquema tem lugar: ou aponta para pessoas (e está no
+    # expurgo), ou guarda pela chave do perfil (o expurgo apaga pelo slug), ou
+    # não guarda dado de pessoa. Tabela nova obriga a decidir.
+    for tabela in PELA_CHAVE_DO_PERFIL:
+        assert f"delete from {tabela}" in corpo
+    todas = {f"banco_central.{t}" for t in colunas_pg(banco_pg)}
+    assert todas == apontam | {"banco_central.pessoas"} | PELA_CHAVE_DO_PERFIL | SEM_DADO_DE_PESSOA
     assert "update banco_central.pessoas set mesclada_em = null where mesclada_em = p_pessoa_id" in corpo
 
 

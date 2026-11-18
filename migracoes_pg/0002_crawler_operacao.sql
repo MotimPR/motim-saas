@@ -44,13 +44,6 @@ begin
     if n > 0 then
         raise exception 'pessoa_lista: % linha(s) com abordado_em sem hubspot_id ou o contrário; acerte antes da 0002', n;
     end if;
-    select count(*) into n from (
-        select 1 from banco_central.vinculos
-         where atual and empresa_id is not null
-         group by pessoa_id, empresa_id having count(*) > 1) d;
-    if n > 0 then
-        raise exception 'vinculos: % par(es) de pessoa e empresa com mais de um vínculo atual; acerte antes da 0002', n;
-    end if;
 end $$;
 
 -- 2. Domínios.
@@ -360,8 +353,10 @@ create table banco_central.hubspot_abordagens (
 );
 
 -- Relações conhecidas: o 1º grau do CEO pelo export do LinkedIn, uma linha por
--- perfil, com ou sem pessoa no banco. Por isso não é a relacao_ceo, que é por
--- pessoa (ver o mapa).
+-- perfil, com ou sem pessoa no banco, com a presença em cada export (visto_em,
+-- ausente_desde). A relacao_ceo (por pessoa) já guarda a data da conexão e o
+-- resumo das conversas, pela carga_export_linkedin; esta fica enquanto o
+-- código do crawler a usa (ver o mapa, conflito 11).
 create table banco_central.relacoes_conhecidas (
     id bigint generated always as identity primary key,
     tipo_chave text not null check (tipo_chave = 'linkedin_slug'),
@@ -376,8 +371,10 @@ create table banco_central.relacoes_conhecidas (
 );
 
 -- Contatos por perfil (decisão 34): e-mail e telefone pela chave do perfil,
--- com ou sem pessoa no banco. Por isso não é a tabela contatos, que é por
--- pessoa (ver o mapa). chave_hash é o HMAC de "tipo_chave:chave", do cliente.
+-- com ou sem pessoa no banco. A tabela contatos (por pessoa) recebe os mesmos
+-- contatos pela carga_export_linkedin, com as mesmas origens export_ceo_*;
+-- esta fica enquanto o código do crawler a usa (ver o mapa, conflito 10).
+-- chave_hash é o HMAC de "tipo_chave:chave", do cliente.
 create table banco_central.contatos_pessoa (
     id bigint generated always as identity primary key,
     tipo_chave text not null check (tipo_chave = 'linkedin_slug'),
@@ -1058,7 +1055,10 @@ create index sincronizacoes_exclusoes_em on banco_central.sincronizacoes_excluso
 create index transicoes_elegibilidade_pessoa on banco_central.transicoes_elegibilidade (pessoa_id);
 create index transicoes_lista_pessoa on banco_central.transicoes_lista (pessoa_id);
 create index transicoes_pessoa on banco_central.transicoes (pessoa_id);
-create unique index vinculos_aberto on banco_central.vinculos (pessoa_id, empresa_id) where ate is null;
+-- Um vínculo aberto por pessoa e empresa, como no crawler, mas só entre as
+-- linhas do crawler (que sempre têm rodada_id): as cargas do banco_central
+-- abrem um vínculo por cargo, e a v_pessoas_completo mostra o mais novo.
+create unique index vinculos_aberto on banco_central.vinculos (pessoa_id, empresa_id) where ate is null and rodada_id is not null;
 create index vinculos_empresa on banco_central.vinculos (empresa_id);
 
 -- 9. Comentários.
