@@ -6,7 +6,8 @@
 -- funções carga_apollo, carga_cowork_1o_grau, slug_pct e
 -- sincroniza_listas_apollo, o gatilho trg_listas_apollo, as visões v_contatos
 -- e v_fila_direito_usp, os comentários, a RLS ligada e forçada e os revokes.
--- O texto de cada objeto é o do dump de estrutura de 18/11/2026; só a ordem
+-- O texto de cada objeto é o do dump de estrutura de 18/11/2026 (a versão
+-- depois de tirar o nome do CEO das funções e dos comentários); só a ordem
 -- mudou, para o arquivo aplicar num banco vazio.
 --
 -- Em produção esta migração NÃO roda: o esquema já existe. O aplicador
@@ -413,7 +414,7 @@ begin
   select id into v_lista_sn from listas where codigo='sales_navigator_1o_grau';
   for i in 1..jsonb_array_length(p)-1 loop
     row_ := p->i;
-    select jsonb_object_agg(hdr->>k, nullif(trim(coalesce(row_->>k,'')),'')) into o from generate_series(0, jsonb_array_length(hdr)-1) k;
+    select jsonb_object_agg(regexp_replace(regexp_replace(hdr->>k, '^viu_perfil_[a-z]+$', 'viu_perfil_ceo'), '^interagiu_[a-z]+_motim$', 'interagiu_ceo_motim'), nullif(trim(coalesce(row_->>k,'')),'')) into o from generate_series(0, jsonb_array_length(hdr)-1) k;
     v_slug := slug_pct(substring(o->>'url_perfil' from '/in/([^/?#]+)'));
     continue when v_slug is null;
     v_chave := 'linkedin:' || v_slug;
@@ -511,8 +512,8 @@ begin
 
     -- sinais (substitui os desta fonte para a pessoa)
     delete from sinais where pessoa_id = v_pid and fonte = 'cowork_sales_navigator';
-    if lower(coalesce(o->>'viu_perfil_gabriel','')) like 'sim%' then insert into sinais (pessoa_id, tipo, fonte) values (v_pid, 'viu_perfil_ceo', 'cowork_sales_navigator'); end if;
-    if lower(coalesce(o->>'interagiu_gabriel_motim','')) like 'sim%' then insert into sinais (pessoa_id, tipo, valor, fonte) values (v_pid, 'interagiu_ceo_motim', o->>'interagiu_gabriel_motim', 'cowork_sales_navigator'); end if;
+    if lower(coalesce(o->>'viu_perfil_ceo','')) like 'sim%' then insert into sinais (pessoa_id, tipo, fonte) values (v_pid, 'viu_perfil_ceo', 'cowork_sales_navigator'); end if;
+    if lower(coalesce(o->>'interagiu_ceo_motim','')) like 'sim%' then insert into sinais (pessoa_id, tipo, valor, fonte) values (v_pid, 'interagiu_ceo_motim', o->>'interagiu_ceo_motim', 'cowork_sales_navigator'); end if;
     if lower(coalesce(o->>'segue_motim','')) = 'sim' then insert into sinais (pessoa_id, tipo, fonte) values (v_pid, 'segue_motim', 'cowork_sales_navigator'); end if;
     if lower(coalesce(o->>'mudou_cargo_recente','')) like 'sim%' then
       v_troca := case when o->>'mudou_cargo_recente' ~ '\d{2}/\d{4}' then to_date('01/'||substring(o->>'mudou_cargo_recente' from '(\d{2}/\d{4})'),'DD/MM/YYYY') end;
@@ -892,11 +893,11 @@ comment on column banco_central.pessoas.direito_usp_epoca is 'v0, sem uso: a ép
 
 comment on column banco_central.pessoas.empresa_id is 'Empresa atual. O histórico está em vinculos.';
 
-comment on column banco_central.pessoas.listas_apollo is 'Listas do Apollo de onde a pessoa veio (USP - Direito, USP DIREITO DECISORES FELIPE). Mantida pelo gatilho a partir de banco_central.listas.';
+comment on column banco_central.pessoas.listas_apollo is 'Listas do Apollo de onde a pessoa veio (o nome de cada lista, como está no Apollo). Mantida pelo gatilho a partir de banco_central.pessoa_lista.';
 
 comment on column banco_central.relacao_ceo.relacao is 'Só o CEO marca conhecido ou próximo demais.';
 
-comment on view banco_central.v_fila_direito_usp is 'Fila da Direito USP. Época contemporânea = esteve na faculdade entre 2006 e 2015, quando o CEO estudou (2006 a 2011) e frequentou a faculdade (vôlei, até 2015). Nota v2.2 (18/11/2026), de 0 a 100, pesos pelo Estudo Revenue; os de hipótese são relidos depois do report de 07/12.';
+comment on view banco_central.v_fila_direito_usp is 'Fila da Direito USP. Época contemporânea = esteve na faculdade entre 2006 e 2015, a janela de convivência do CEO. Nota v2.2 (18/11/2026), de 0 a 100, pesos pelo Estudo Revenue; os de hipótese são relidos depois do report de 07/12.';
 
 -- Segurança, como em produção: RLS ligada e forçada em toda tabela, sem
 -- política nenhuma, e nenhum privilégio para public, anon, authenticated e

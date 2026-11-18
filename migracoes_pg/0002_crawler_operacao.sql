@@ -12,8 +12,12 @@
 -- - Nada do que já existe quebra: nenhuma coluna existente muda de nome ou de
 --   tipo, e as visões e as funções de carga continuam valendo (um teste roda
 --   carga_apollo e carga_cowork_1o_grau depois dela).
--- - Vocabulário que existe nos dois lados é a união dos dois (pessoas.papel,
---   pessoa_lista.status, lapides.motivo).
+-- - Vocabulário que existe nos dois lados é a união dos dois (pessoa_lista.status,
+--   lapides.motivo); em pessoas.papel, o nao_decisor do crawler é o fora do
+--   banco_central, e o backend traduz.
+-- - Valor que no crawler leva o nome de uma pessoa leva o papel dela aqui
+--   ("ceo" em relacoes_conhecidas.com, "export_ceo_*" em contatos_pessoa.origem);
+--   o backend traduz até o código do crawler ser trocado.
 -- - Restrição do crawler sobre tabela que já tem dado vale só para a linha do
 --   crawler quando o dado antigo pode não cumpri-la (empresas e empresa_lista,
 --   marcadas por tipo_chave e por dados_id).
@@ -363,7 +367,7 @@ create table banco_central.relacoes_conhecidas (
     tipo_chave text not null check (tipo_chave = 'linkedin_slug'),
     chave text not null check (length(chave) > 0),
     relacao text not null check (relacao = 'primeiro_grau'),
-    com text not null check (com = 'gaba'),
+    com text not null check (com = 'ceo'),
     fonte text not null references banco_central.fontes (codigo) on delete restrict,
     conectado_em date,
     visto_em date not null,
@@ -380,7 +384,7 @@ create table banco_central.contatos_pessoa (
     chave text not null check (length(chave) > 0),
     tipo text not null check (tipo in ('email', 'telefone')),
     valor text not null check (length(valor) > 0),
-    origem text not null check (origem in ('export_gaba_conexoes', 'export_gaba_mensagens', 'fonte_publica')),
+    origem text not null check (origem in ('export_ceo_conexoes', 'export_ceo_mensagens', 'fonte_publica')),
     visto_em date not null,
     rodada_id bigint references banco_central.rodadas (id) on delete restrict,
     chave_hash banco_central.hash_hex64 not null,
@@ -394,8 +398,8 @@ create table banco_central.contatos_pessoa (
         (tipo = 'telefone' and valor ~ '^\+[1-9][0-9]{7,14}$')
     ),
     -- O export de conexões só traz e-mail; das mensagens só se lê telefone.
-    constraint contatos_pessoa_conexoes_check check (origem <> 'export_gaba_conexoes' or tipo = 'email'),
-    constraint contatos_pessoa_mensagens_check check (origem <> 'export_gaba_mensagens' or tipo = 'telefone'),
+    constraint contatos_pessoa_conexoes_check check (origem <> 'export_ceo_conexoes' or tipo = 'email'),
+    constraint contatos_pessoa_mensagens_check check (origem <> 'export_ceo_mensagens' or tipo = 'telefone'),
     unique (tipo_chave, chave, tipo, valor)
 );
 
@@ -557,8 +561,9 @@ create table banco_central.levantamentos (
 -- 5. Tabelas que já existiam: as colunas que faltam ao crawler. Nenhuma coluna
 -- existente muda de nome ou de tipo.
 
--- pessoas: status, motivo e nota do crawler. papel passa a aceitar os dois
--- vocabulários. As linhas existentes entram como candidato.
+-- pessoas: status, motivo e nota do crawler. papel ganha indefinido, do
+-- crawler; o nao_decisor do crawler é o fora do banco_central (o backend
+-- traduz na escrita e na leitura). As linhas existentes entram como candidato.
 alter table banco_central.pessoas
     add column nome_canonico text,
     add column cargo_fonte text,
@@ -581,7 +586,7 @@ alter table banco_central.pessoas
 alter table banco_central.pessoas
     drop constraint pessoas_papel_check,
     add constraint pessoas_papel_check check (papel is null or papel in (
-        'decisor', 'ponte', 'fora', 'nao_decisor', 'a_classificar', 'indefinido')),
+        'decisor', 'ponte', 'fora', 'a_classificar', 'indefinido')),
     add constraint pessoas_funcoes_check check (jsonb_typeof(funcoes) = 'array'),
     add constraint pessoas_marcas_check check (jsonb_typeof(marcas) = 'array'),
     add constraint pessoas_motivos_disparados_check check (jsonb_typeof(motivos_disparados) = 'array'),
@@ -726,11 +731,11 @@ insert into banco_central.fontes (codigo, nome, tipo, prova, forca, validade_dia
     ('brave_search', 'Brave Search API', 'termo', '["escola","curso","cargo","empresa"]', 'fraca', 60, 1, 1, 0, 'cliente pronto; liga depois da F0, com sondagem datada e caso conhecido'),
     ('cvm', 'CVM, formulário de referência', 'conjunto', '["escola_curso","cargo","empresa"]', 'forte', 365, 1, 1, 0, 'conjunto inteiro: entra pelo comando importar cvm, não pela descoberta'),
     ('apollo', 'Apollo, busca sem crédito', 'termo', '["cargo","empresa"]', 'fraca', 90, 0, 1, 0, 'sem cliente: entra depois da F0'),
-    ('linkedin_export', 'Export oficial do LinkedIn do Gaba', 'conjunto', '["relacao","cargo","empresa"]', 'forte', null, 0, 0, 0, 'conjunto inteiro: entra pelo comando importar connections, não pela descoberta'),
+    ('linkedin_export', 'Export oficial do LinkedIn do CEO', 'conjunto', '["relacao","cargo","empresa"]', 'forte', null, 0, 0, 0, 'conjunto inteiro: entra pelo comando importar connections, não pela descoberta'),
     ('sales_navigator', 'Sales Navigator, export em baixo volume', 'conjunto', '["cargo","empresa","relacao"]', 'fraca', 90, 0, 0, 0, 'conjunto inteiro: entra pelo comando importar warm-leads, não pela descoberta'),
     ('hubspot', 'HubSpot (CRM)', 'conjunto', '["exclusao"]', 'fraca', 1, 0, 1, 0, 'não é fonte de descoberta: sincroniza exclusões e cria a abordagem pelo comando hubspot'),
     ('manual', 'Indicação manual (entra pela descoberta)', 'manual', '[]', 'fraca', null, 0, 0, 1, null),
-    ('cowork', 'Cowork na conta do Gaba, com o Gaba revisando', 'manual', '["escola_curso","escola","curso","unidade","ano","cargo","empresa"]', 'forte', null, 0, 0, 0, 'não é fonte de descoberta: entra pelo comando cowork importar'),
+    ('cowork', 'Cowork na conta do CEO, com o CEO revisando', 'manual', '["escola_curso","escola","curso","unidade","ano","cargo","empresa"]', 'forte', null, 0, 0, 0, 'não é fonte de descoberta: entra pelo comando cowork importar'),
     ('pagina_web', 'Página do resultado fora do LinkedIn, por GET simples', 'termo', '["escola_curso","cargo","empresa"]', 'fraca', null, 1, 1, 0, 'nasce desligada: roda só quando nomeada, até a precisão ser medida');
 
 insert into banco_central.listas (codigo, nome, tipo, descricao, criada_em) values
@@ -912,6 +917,117 @@ create trigger vinculos_sincroniza_fim
     before insert or update on banco_central.vinculos
     for each row execute function banco_central.vinculos_sincroniza_fim();
 
+-- Expurgo de uma pessoa (pedido para não ser abordada ou eliminação pela LGPD),
+-- numa chamada só: grava a lápide e apaga a pessoa de toda tabela que guarda
+-- dado dela, na ordem das chaves estrangeiras, e por fim a linha de pessoas.
+-- As tabelas do crawler continuam com on delete restrict: apagar uma pessoa
+-- passa por aqui. O hash vem do cliente (o segredo nunca vem ao banco); as
+-- chaves que a pessoa já tem em identificadores também viram lápide, porque o
+-- hash delas já está gravado. Devolve quantas linhas saíram de cada tabela.
+create function banco_central.expurgar_pessoa(
+    p_pessoa_id bigint, p_chave_hash text, p_versao_hash integer, p_motivo text
+) returns jsonb
+    language plpgsql set search_path = banco_central, pg_temp as $$
+declare
+    v_slugs text[];
+    v_contagem jsonb := '{}'::jsonb;
+    n bigint;
+begin
+    if p_motivo is null or p_motivo not in ('pediu_nao_abordar', 'eliminacao_lgpd') then
+        raise exception 'motivo de expurgo inválido: %', p_motivo using errcode = 'check_violation';
+    end if;
+    if p_chave_hash is null or p_chave_hash !~ '^[0-9a-f]{64}$' or p_versao_hash is null or p_versao_hash <= 0 then
+        raise exception 'hash da lápide inválido' using errcode = 'check_violation';
+    end if;
+    perform 1 from banco_central.pessoas where id = p_pessoa_id for update;
+    if not found then
+        raise exception 'pessoa % não existe', p_pessoa_id using errcode = 'no_data_found';
+    end if;
+
+    -- Lápides: a chave que veio e as que a pessoa já tem.
+    insert into banco_central.lapides (chave_hash, versao_hash, motivo)
+    select h, v, p_motivo
+      from (select p_chave_hash as h, p_versao_hash as v
+            union
+            select chave_hash, versao_hash from banco_central.identificadores where pessoa_id = p_pessoa_id) k
+    on conflict (chave_hash) do nothing;
+    get diagnostics n = row_count;
+    v_contagem := v_contagem || jsonb_build_object('lapides_gravadas', n);
+
+    -- Perfis da pessoa, para as tabelas que guardam pela chave do perfil.
+    select coalesce(array_agg(valor), '{}') into v_slugs
+      from banco_central.identificadores where pessoa_id = p_pessoa_id and tipo = 'linkedin_slug';
+
+    -- Crawler. Linha de outra pessoa que aponta para evidência desta perde só o apontador.
+    update banco_central.respostas_ia set evidencia_id = null
+     where pessoa_id <> p_pessoa_id and evidencia_id in (select id from banco_central.evidencias where pessoa_id = p_pessoa_id);
+    update banco_central.formacoes_lidas set evidencia_id = null
+     where pessoa_id <> p_pessoa_id and evidencia_id in (select id from banco_central.evidencias where pessoa_id = p_pessoa_id);
+    delete from banco_central.respostas_ia where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('respostas_ia', n);
+    delete from banco_central.formacoes_lidas where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('formacoes_lidas', n);
+    delete from banco_central.evidencias where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('evidencias', n);
+    delete from banco_central.campos_enriquecimento where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('campos_enriquecimento', n);
+    delete from banco_central.enriquecimentos where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('enriquecimentos', n);
+    delete from banco_central.elegibilidade_lista where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('elegibilidade_lista', n);
+    delete from banco_central.transicoes_elegibilidade where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('transicoes_elegibilidade', n);
+    delete from banco_central.conferencias where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('conferencias', n);
+    delete from banco_central.hubspot_abordagens where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('hubspot_abordagens', n);
+    delete from banco_central.exclusoes where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('exclusoes', n);
+    delete from banco_central.identificadores where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('identificadores', n);
+    delete from banco_central.contatos_pessoa
+     where chave_hash = p_chave_hash or (tipo_chave = 'linkedin_slug' and chave = any (v_slugs));
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('contatos_pessoa', n);
+    delete from banco_central.relacoes_conhecidas where tipo_chave = 'linkedin_slug' and chave = any (v_slugs);
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('relacoes_conhecidas', n);
+
+    -- banco_central (inclusive as de on delete set null, que guardam dado da pessoa).
+    delete from banco_central.abordagens where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('abordagens', n);
+    delete from banco_central.contatos where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('contatos', n);
+    delete from banco_central.formacoes where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('formacoes', n);
+    delete from banco_central.marcacoes_v0 where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('marcacoes_v0', n);
+    delete from banco_central.perfil_profissional where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('perfil_profissional', n);
+    delete from banco_central.pessoa_lista where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('pessoa_lista', n);
+    delete from banco_central.transicoes_lista where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('transicoes_lista', n);
+    delete from banco_central.registros_fonte where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('registros_fonte', n);
+    delete from banco_central.relacao_ceo where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('relacao_ceo', n);
+    delete from banco_central.responsaveis_marketing where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('responsaveis_marketing', n);
+    delete from banco_central.sinais where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('sinais', n);
+    delete from banco_central.vinculos where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('vinculos', n);
+
+    -- Por último a pessoa. Quem foi mesclado nela perde o apontador; as
+    -- transições de status saem junto.
+    update banco_central.pessoas set mesclada_em = null where mesclada_em = p_pessoa_id;
+    delete from banco_central.transicoes where pessoa_id = p_pessoa_id;
+    get diagnostics n = row_count; v_contagem := v_contagem || jsonb_build_object('transicoes', n);
+    delete from banco_central.pessoas where id = p_pessoa_id;
+    return v_contagem;
+end $$;
+
+comment on function banco_central.expurgar_pessoa(bigint, text, integer, text) is 'Expurgo de uma pessoa: grava a lápide (hash do cliente) e apaga a pessoa de toda tabela, numa chamada só. Único caminho para apagar pessoa com linha do crawler.';
+
 -- 8. Índices (os do SQLite v10, com os mesmos nomes).
 create index conferencias_data on banco_central.conferencias (data, estado);
 create unique index conferencias_uma_pendente on banco_central.conferencias (pessoa_id) where estado = 'pendente';
@@ -1035,5 +1151,7 @@ revoke all on schema banco_central from public, anon, authenticated, service_rol
 revoke all on all tables in schema banco_central from public, anon, authenticated, service_role;
 revoke all on all sequences in schema banco_central from public, anon, authenticated, service_role;
 revoke all on all functions in schema banco_central from public, anon, authenticated, service_role;
+-- Explícito, além do revoke em lote: o expurgo apaga dado de pessoa.
+revoke all on function banco_central.expurgar_pessoa(bigint, text, integer, text) from public, anon, authenticated, service_role;
 revoke all on domain banco_central.mes from public, anon, authenticated, service_role;
 revoke all on domain banco_central.hash_hex64 from public, anon, authenticated, service_role;

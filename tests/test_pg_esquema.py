@@ -242,10 +242,21 @@ def test_banco_e_codigo_concordam_situacao_por_motivo(banco_pg):
             assert aceitou == situacao_aceita(situacao, motivo), (situacao, motivo)
 
 
-def test_papel_aceita_os_dois_vocabularios(banco_pg):
+# O backend traduz o nao_decisor do crawler para o fora do banco_central, na
+# escrita e de volta na leitura, até o código do crawler ser trocado (mapa, conflito 2).
+PAPEL_NO_BANCO_CENTRAL = {Papel.NAO_DECISOR.value: "fora"}
+
+
+def test_papel_do_crawler_cabe_no_banco_central_com_a_traducao(banco_pg):
+    no_banco = _vocabulario(banco_pg, "pessoas", "pessoas_papel_check")
+    traduzidos = {PAPEL_NO_BANCO_CENTRAL.get(p.value, p.value) for p in Papel}
+    assert no_banco == traduzidos == {"decisor", "ponte", "fora", "a_classificar", "indefinido"}
+    # A tradução volta sem perda: cada valor do banco é de um papel só do crawler.
+    assert len({PAPEL_NO_BANCO_CENTRAL.get(p.value, p.value) for p in Papel}) == len(Papel)
     sql = "insert into banco_central.pessoas (chave, nome, papel) values ('linkedin:p', 'P', %s)"
-    for papel in [*(p.value for p in Papel), "fora"]:
+    for papel in traduzidos:
         assert _aceita(banco_pg, sql, (papel,)), papel
+    assert not _aceita(banco_pg, sql, (Papel.NAO_DECISOR.value,))
     assert not _aceita(banco_pg, sql, ("chefe",))
 
 
@@ -307,7 +318,7 @@ def test_papeis_da_api_nao_alcancam_nada_do_esquema(banco_pg):
     assert tipos == []
     # E as contagens provam que a busca alcançou os objetos.
     assert _um(banco_pg, "select count(*) from pg_proc f join pg_namespace n on n.oid = f.pronamespace "
-                         "where n.nspname = 'banco_central'") >= 14
+                         "where n.nspname = 'banco_central'") >= 15
     assert _um(banco_pg, "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace "
                          "where n.nspname = 'banco_central' and c.relkind = 'v'") == 2
 
@@ -329,7 +340,7 @@ def _identificador(conn, pessoa_id: int, valor: str, chave_hash: str, versao_has
 def _contato(conn, chave: str, chave_hash: str, versao_hash: int = 1) -> None:
     conn.execute("insert into banco_central.contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em, "
                  "chave_hash, versao_hash) values ('linkedin_slug', %s, 'email', 'ficticio@exemplo.test', "
-                 "'export_gaba_conexoes', current_date, %s, %s)", (chave, chave_hash, versao_hash))
+                 "'export_ceo_conexoes', current_date, %s, %s)", (chave, chave_hash, versao_hash))
 
 
 def _lapide(conn, chave_hash: str, versao_hash: int | None = 1) -> None:
@@ -587,3 +598,147 @@ def test_cargas_e_visoes_do_banco_central_continuam_funcionando(banco_pg):
     fila = banco_pg.execute("select nome, status_lista, motivo_saida from banco_central.v_fila_direito_usp "
                             "order by nome").fetchall()
     assert fila == [("Pessoa Fictícia A", "candidato", None), ("Pessoa Fictícia B", "fora_da_fila", "sem_graduacao")]
+
+
+# Expurgo
+
+
+def _tabelas_que_apontam_para_pessoas(conn) -> set[str]:
+    return {t for (t,) in conn.execute("""
+        select distinct c.conrelid::regclass::text
+          from pg_constraint c
+         where c.contype = 'f' and c.confrelid = 'banco_central.pessoas'::regclass
+    """).fetchall()}
+
+
+def test_o_expurgo_alcanca_toda_tabela_que_aponta_para_pessoas(banco_pg):
+    """Tabela nova com chave para pessoas precisa entrar em expurgar_pessoa."""
+    corpo = _um(banco_pg, "select pg_get_functiondef('banco_central.expurgar_pessoa(bigint, text, integer, text)'"
+                          "::regprocedure)")
+    apagadas = set(re.findall(r"delete from (banco_central\.\w+) where pessoa_id = p_pessoa_id", corpo))
+    apontam = _tabelas_que_apontam_para_pessoas(banco_pg) - {"banco_central.pessoas"}
+    assert apontam == apagadas
+    assert "update banco_central.pessoas set mesclada_em = null where mesclada_em = p_pessoa_id" in corpo
+
+
+def _povoar(conn, sufixo: str, empresa_id: int, rodada_id: int) -> tuple[int, str]:
+    """Uma pessoa fictícia com linha em toda tabela que guarda dado dela. Devolve (id, hash do slug)."""
+    slug = f"pessoa-ficticia-{sufixo}"
+    chave_hash = _hash(f"linkedin_slug:{slug}")
+    pessoa_id = _pessoa(conn, chave=f"linkedin:{slug}", empresa_id=empresa_id)
+    lista_id = _lista(conn)
+    x = {"p": pessoa_id, "l": lista_id, "e": empresa_id, "r": rodada_id, "s": slug, "h": chave_hash}
+    comandos = [
+        "insert into banco_central.identificadores (pessoa_id, tipo, valor, versao_chave, fonte, desde, chave_hash, "
+        "versao_hash) values (%(p)s, 'linkedin_slug', %(s)s, 1, 'manual', now(), %(h)s, 1)",
+        "insert into banco_central.evidencias (pessoa_id, fonte, rodada_id, trecho, prova, forca, coletada_em, "
+        "versao_regras) values (%(p)s, 'manual', %(r)s, 'trecho', 'cargo', 'fraca', now(), 1)",
+        "insert into banco_central.respostas_ia (pessoa_id, rodada_id, evidencia_id, desfecho, criada_em) "
+        "select %(p)s, %(r)s, max(id), 'transitorio', now() from banco_central.evidencias where pessoa_id = %(p)s",
+        "insert into banco_central.formacoes_lidas (pessoa_id, rodada_id, trecho, nivel, origem, qualifica, coletada_em) "
+        "values (%(p)s, %(r)s, 'Direito, graduação', 'graduacao', 'regra', 1, now())",
+        "insert into banco_central.campos_enriquecimento (pessoa_id, campo, estado, origem, motivo, rodada_id, "
+        "avaliado_em) values (%(p)s, 'porte', 'nao_coberto', 'regra', 'sem dado', %(r)s, now())",
+        "insert into banco_central.enriquecimentos (pessoa_id, desfecho, rodada_id, avaliado_em) "
+        "values (%(p)s, 'em_analise', %(r)s, now())",
+        "insert into banco_central.elegibilidade_lista (pessoa_id, lista_id, situacao, rodada_id, avaliada_em) "
+        "values (%(p)s, %(l)s, 'elegivel', %(r)s, now())",
+        "insert into banco_central.conferencias (pessoa_id, lista_id, data, tipo, ordem, criada_em) "
+        "values (%(p)s, %(l)s, current_date + %(p)s::int, 'confirmar', %(p)s, now())",
+        "insert into banco_central.hubspot_abordagens (pessoa_id, lista_id, estado, iniciada_em, atualizada_em) "
+        "values (%(p)s, %(l)s, 'iniciada', now(), now())",
+        "insert into banco_central.exclusoes (tipo, pessoa_id, motivo, fonte, sincronizada_em, criada_em) "
+        "values ('pessoa', %(p)s, 'cliente', 'hubspot', now(), now())",
+        "insert into banco_central.contatos_pessoa (tipo_chave, chave, tipo, valor, origem, visto_em, chave_hash, "
+        "versao_hash) values ('linkedin_slug', %(s)s, 'email', %(s)s || '@exemplo.test', 'export_ceo_conexoes', "
+        "current_date, %(h)s, 1)",
+        "insert into banco_central.relacoes_conhecidas (tipo_chave, chave, relacao, com, fonte, visto_em) "
+        "values ('linkedin_slug', %(s)s, 'primeiro_grau', 'ceo', 'linkedin_export', current_date)",
+        "insert into banco_central.abordagens (pessoa_id, lista_id) values (%(p)s, %(l)s)",
+        "insert into banco_central.contatos (pessoa_id, tipo, valor, origem) values (%(p)s, 'email', "
+        "%(s)s || '@exemplo.test', 'teste')",
+        "insert into banco_central.formacoes (pessoa_id, instituicao, curso, grau, fonte) "
+        "values (%(p)s, 'Universidade Fictícia', 'Direito', 'graduacao', 'teste')",
+        "insert into banco_central.marcacoes_v0 (pessoa_id, lista, origem) values (%(p)s, 'x', 'teste')",
+        "insert into banco_central.perfil_profissional (pessoa_id, fonte) values (%(p)s, 'teste')",
+        "insert into banco_central.pessoa_lista (pessoa_id, lista_id) values (%(p)s, %(l)s)",
+        "update banco_central.pessoa_lista set status = 'em_analise' where pessoa_id = %(p)s",
+        "insert into banco_central.registros_fonte (fonte, pessoa_id, lote, dados) "
+        "values ('teste', %(p)s, 'lote', '{\"nome\": \"Pessoa Fictícia\"}')",
+        "insert into banco_central.relacao_ceo (pessoa_id, fonte) values (%(p)s, 'teste')",
+        "insert into banco_central.responsaveis_marketing (empresa_id, pessoa_id, nome, fonte) "
+        "values (%(e)s, %(p)s, 'Pessoa Fictícia', 'teste')",
+        "insert into banco_central.sinais (pessoa_id, tipo, fonte) values (%(p)s, 'publicacao', 'teste')",
+        "insert into banco_central.vinculos (pessoa_id, empresa_id, cargo, fonte) values (%(p)s, %(e)s, 'Diretora', 'teste')",
+    ]
+    for comando in comandos:
+        conn.execute(comando, x)
+    return pessoa_id, chave_hash
+
+
+def _linhas_da_pessoa(conn, pessoa_id: int, slug: str) -> dict[str, int]:
+    contagem = {t: _um(conn, f"select count(*) from {t} where pessoa_id = %s", (pessoa_id,))
+                for t in _tabelas_que_apontam_para_pessoas(conn) - {"banco_central.pessoas"}}
+    contagem["banco_central.pessoas"] = _um(conn, "select count(*) from banco_central.pessoas where id = %s", (pessoa_id,))
+    for t in ("banco_central.contatos_pessoa", "banco_central.relacoes_conhecidas"):
+        contagem[t] = _um(conn, f"select count(*) from {t} where chave = %s", (slug,))
+    return contagem
+
+
+@pytest.fixture
+def duas_pessoas(banco_pg):
+    empresa_id = _um(banco_pg, "insert into banco_central.empresas (chave, nome) values ('nome:empresa ficticia', "
+                               "'Empresa Fictícia') returning id")
+    rodada_id = _rodada(banco_pg)
+    a = _povoar(banco_pg, "a", empresa_id, rodada_id)
+    b = _povoar(banco_pg, "b", empresa_id, rodada_id)
+    # Uma resposta de B que aponta para a evidência de A, e B mesclada em A.
+    banco_pg.execute("update banco_central.respostas_ia set evidencia_id = (select max(id) from banco_central.evidencias "
+                     "where pessoa_id = %s) where pessoa_id = %s", (a[0], b[0]))
+    banco_pg.execute("update banco_central.pessoas set mesclada_em = %s where id = %s", (a[0], b[0]))
+    return a, b
+
+
+def test_expurgo_apaga_tudo_da_pessoa_e_de_mais_ninguem(banco_pg, duas_pessoas):
+    (a, hash_a), (b, _) = duas_pessoas
+    antes_a = _linhas_da_pessoa(banco_pg, a, "pessoa-ficticia-a")
+    antes_b = _linhas_da_pessoa(banco_pg, b, "pessoa-ficticia-b")
+    # O povoamento alcançou toda tabela.
+    assert all(antes_a.values()), antes_a
+    hash_pedido = _hash("hubspot:contato-ficticio-a")
+    resumo = _um(banco_pg, "select banco_central.expurgar_pessoa(%s, %s, 1, 'pediu_nao_abordar')", (a, hash_pedido))
+    assert resumo["lapides_gravadas"] == 2  # a chave que veio e o slug que estava em identificadores
+    depois_a = _linhas_da_pessoa(banco_pg, a, "pessoa-ficticia-a")
+    assert set(depois_a.values()) == {0}, depois_a
+    assert _linhas_da_pessoa(banco_pg, b, "pessoa-ficticia-b") == antes_b
+    # B perdeu só os apontadores para A.
+    assert banco_pg.execute("select r.evidencia_id, p.mesclada_em from banco_central.respostas_ia r "
+                            "join banco_central.pessoas p on p.id = r.pessoa_id where p.id = %s", (b,)).fetchone() == (
+        None, None)
+    lapides = banco_pg.execute("select chave_hash, versao_hash, motivo from banco_central.lapides order by 1").fetchall()
+    assert lapides == sorted([(hash_pedido, 1, "pediu_nao_abordar"), (hash_a, 1, "pediu_nao_abordar")])
+    # A chave expurgada não volta.
+    outra = _pessoa(banco_pg, chave="linkedin:pessoa-ficticia-c")
+    with pytest.raises(CheckViolation, match="chave com lápide"):
+        _identificador(banco_pg, outra, "pessoa-ficticia-a", hash_a)
+    with pytest.raises(CheckViolation, match="chave com lápide"):
+        _identificador(banco_pg, outra, "contato-ficticio-a", hash_pedido)
+
+
+@pytest.mark.parametrize("motivo", ["cliente", "so_pos", None])
+def test_expurgo_com_motivo_invalido_nao_apaga_nada(banco_pg, duas_pessoas, motivo):
+    (a, hash_a), _ = duas_pessoas
+    antes = _linhas_da_pessoa(banco_pg, a, "pessoa-ficticia-a")
+    with pytest.raises(CheckViolation, match="motivo de expurgo inválido"):
+        banco_pg.execute("select banco_central.expurgar_pessoa(%s, %s, 1, %s)", (a, hash_a, motivo))
+    assert _linhas_da_pessoa(banco_pg, a, "pessoa-ficticia-a") == antes
+    assert _um(banco_pg, "select count(*) from banco_central.lapides") == 0
+
+
+def test_expurgo_recusa_hash_invalido_e_pessoa_que_nao_existe(banco_pg, duas_pessoas):
+    (a, _), _ = duas_pessoas
+    with pytest.raises(CheckViolation, match="hash da lápide inválido"):
+        banco_pg.execute("select banco_central.expurgar_pessoa(%s, 'ABC', 1, 'eliminacao_lgpd')", (a,))
+    with pytest.raises(psycopg.errors.NoDataFound):
+        banco_pg.execute("select banco_central.expurgar_pessoa(999999, %s, 1, 'eliminacao_lgpd')", (_hash("x"),))
+    assert _um(banco_pg, "select count(*) from banco_central.lapides") == 0
