@@ -20,6 +20,13 @@ teste = [
     "pluggy==1.7.0",
 ]
 
+# O Postgres do banco_central (migracoes_pg/ e o aplicador pg_migracoes).
+# Opcional: o crawler ainda grava no SQLite, e sem ele os testes do Postgres
+# são pulados. Importado só quando usado.
+postgres = [
+    "psycopg[binary]==3.3.9",
+]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
