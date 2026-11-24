@@ -14,7 +14,7 @@ create table banco_central.cargas (
   observacao text,
   criado_por text default coalesce(nullif(current_setting('app.usuario', true), ''), session_user) not null,
   constraint cargas_situacao_check check (situacao = any (array['rodando','ok','com_divergencia','falhou'])),
-  constraint cargas_tipo_check check (tipo = any (array['carga_central','copia_diaria','planilha_gaba','hubspot','manual']))
+  constraint cargas_tipo_check check (tipo = any (array['carga_central','copia_diaria','<planilha_ + nome do CEO>','hubspot','manual','motor_sinais']))
 );
 create table banco_central.auditoria (id bigint generated always as identity primary key, tabela text, chave jsonb, operacao text, antes jsonb, depois jsonb, campos_alterados text[], feito_por text, feito_em timestamptz default now(), carga_id bigint, origem text);
 alter table banco_central.cargas enable row level security;

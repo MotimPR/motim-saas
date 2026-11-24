@@ -55,12 +55,23 @@ insert into casos values
  ('DIRETORA DE COMUNICAÇÃO', 'diretor', false),
  ('GERENTE DE MARKETING', 'gerente', false),
  (null, null, null),
- ('', null, null);
+ ('', null, null),
+ -- revisão do PR 24, item 14: "pr" solto é Paraná, não área
+ ('Diretor Comercial - Curitiba, PR', null, null),
+ ('Gerente Regional PR/SC', null, null),
+ ('Head of PR', 'head', false),
+ ('PR Manager', 'gerente', false),
+ ('Gerente de PR', 'gerente', false),
+ -- como o Sales Navigator mostra em português
+ ('Chefe de marketing', 'head', false),
+ ('Chefe de vendas e marketing', 'head', false),
+ ('Chefe de gabinete', null, null);
 select c.cargo, c.nivel_esp, r.nivel, c.sub_esp, r.subarea
 from casos c cross join lateral banco_central.s01_classifica_cargo(c.cargo) r
 where r.nivel is distinct from c.nivel_esp or r.subarea is distinct from c.sub_esp;
 do $$ declare n int; t int; begin
   select count(*) filter (where r.nivel is distinct from c.nivel_esp or r.subarea is distinct from c.sub_esp), count(*)
     into n, t from casos c cross join lateral banco_central.s01_classifica_cargo(c.cargo) r;
-  raise notice 'REGRA DE CARGO: % casos, % falhas', t, n;
+  assert n = 0, 'regra de cargo: ' || n || ' de ' || t || ' casos falharam (lista acima)';
+  raise notice 'REGRA DE CARGO: % casos, 0 falhas', t;
 end $$;
