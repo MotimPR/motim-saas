@@ -1,0 +1,63 @@
+# S10 do motor de sinais: simulação diária da captação de investimento e M&A.
+#
+# Só simula: lê os feeds públicos, classifica e publica o relatório. Não grava
+# no banco central e não usa nenhum segredo. O relatório traz só fatos públicos
+# de empresa (nome, tipo de operação, valor, data, link), sem nome de pessoa.
+# O lote com títulos e trechos de matéria não sai da máquina do Actions.
+#
+# Enquanto [user_agent] url_sobre estiver "a definir" em config/s10.toml, o
+# comando para antes do primeiro pedido, com o motivo (decisão 28).
+
+name: S10 simulação
+
+on:
+  workflow_dispatch:
+    inputs:
+      dias:
+        description: "Quantos dias para trás (30 no dia a dia; 365 no histórico)"
+        required: true
+        default: "30"
+  schedule:
+    # Dias úteis, 6h40 de Brasília (9h40 UTC), antes das 8h.
+    - cron: "40 9 * * 1-5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s10-simulacao
+  cancel-in-progress: false
+
+jobs:
+  simular:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar o crawler (só a biblioteca padrão)
+        run: pip install -e .
+      - name: Simular
+        id: simular
+        env:
+          DIAS: ${{ github.event.inputs.dias || '30' }}
+        run: |
+          set +e
+          python -m motim_crawler.s10 simular --dias "$DIAS" --saida saida_s10
+          codigo=$?
+          echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
+          if [ -f saida_s10/relatorio.md ]; then cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"; fi
+          # 5 é rodada parcial: alguma fonte falhou e o relatório diz qual.
+          if [ "$codigo" -ne 0 ] && [ "$codigo" -ne 5 ]; then exit "$codigo"; fi
+      - name: Guardar o relatório
+        if: always() && hashFiles('saida_s10/relatorio.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: s10-relatorio
+          path: saida_s10/relatorio.md
+          retention-days: 30
+      - name: Avisar a rodada parcial
+        if: steps.simular.outputs.codigo == '5'
+        run: echo "::warning::Rodada parcial do S10 - alguma fonte falhou. Veja a seção Fontes do relatório."
