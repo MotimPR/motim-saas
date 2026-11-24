@@ -6,10 +6,10 @@ Ordem, num banco vazio com os papéis `anon`, `authenticated` e `service_role` c
 
 1. `migracoes_pg/0001_banco_central_v1.sql` (linha de base do esquema)
 2. `0_simulacro_do_repositorio.sql` (o mínimo do repositório do outbound que a base usa)
-3. `banco_central/migracoes/a_aplicar/1_motor_sinais_base_e_s01.sql`
+3. `banco_central/migracoes/20261124214449_motor_sinais_base_e_s01.sql`
 4. `1_regra_de_cargo.sql` e `2_fluxo_do_sinal.sql`
 
-Para a carga da coleta, num banco novo: passos 1 a 3, depois `banco_central/migracoes/a_aplicar/2_s01_carga_e_classificacao.sql` e `3_carga_da_coleta.sql`.
+Para a carga da coleta, num banco novo: passos 1 a 3, depois `banco_central/migracoes/20261124214625_s01_carga_e_classificacao.sql` e `3_carga_da_coleta.sql`.
 
 Cada arquivo de teste para no primeiro erro e escreve um aviso por bloco que passou.
 
