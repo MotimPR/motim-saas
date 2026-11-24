@@ -20,7 +20,18 @@ O que já foi conferido, num Postgres 16 descartável, sobre a 0001:
 - o papel `s10_captura` executa a carga e não lê pessoas, operações nem as
   visões.
 
-O que falta: testar junto com a migração base do motor; um teste no
+**O rascunho ainda não segue as convenções do repositório do outbound**, aplicado no
+banco em 24/11/2026 (contrato, seção 10). Antes de ser mostrado para aplicar, muda:
+- `carga_id` passa a número, com chave para `banco_central.cargas(id)`, e a função
+  de carga abre a linha da carga;
+- `atualizado_em` e `atualizado_por` passam a vir do gatilho `c_carimbo`, com a
+  função `banco_central.fn_carimbo()`, e não da atualização à mão;
+- auditoria ligada nas três tabelas (`banco_central.ligar_auditoria`);
+- exclusão como marcação, com o gatilho `b_exclusao`;
+- o arquivo vai para `banco_central/migracoes/<versão>_<nome>.sql`, com a versão que
+  o Supabase devolver ao aplicar, e não para `migracoes_pg/`.
+
+O que mais falta: testar junto com a migração base do motor; um teste no
 repositório com o Postgres descartável (`tests/pg_descartavel.py`); e a
 migração seguinte, que transforma a parte confirmada como ICP em linha de
 `sinais` e de `sinal_evidencias`.
