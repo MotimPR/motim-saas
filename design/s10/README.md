@@ -75,6 +75,10 @@ S01, sem arquivo próprio do S10:
   com a proposta "sem porte".
 - A migração seguinte, que transforma a parte confirmada como ICP em linha de
   `sinais` e de `sinal_evidencias`, ainda não foi escrita.
+  Cuidado para ela: apagar um sinal direto só marca `excluido_em`, e o
+  `sinal_id` da parte continua preenchido. Toda leitura do sinal a partir da
+  parte passa pela `v_sinais_ativos` ou filtra `excluido_em is null`, e parte
+  cujo sinal foi excluído conta como parte sem sinal.
 
 O formato do lote que a função recebe é o que
 `motim_crawler.s10.simulacao.montar_lote` escreve em `lote.json`.
