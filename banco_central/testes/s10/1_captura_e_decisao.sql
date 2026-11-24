@@ -70,6 +70,38 @@ begin
   exception when raise_exception then if sqlerrm like 's10_decide_icp: parte%' then raise notice 'ok: parte inexistente acusada'; else raise; end if; end;
 end $$;
 select empresa, proposta, decisao, observacao, icp_decisao_por, situacao_hubspot is null as sem_hubspot from banco_central.v_s10_qualificacao order by empresa;
+\echo == apagar: direto vira marcação, em cascata apaga, e empresa apagada só solta a ligação
+do $$
+declare v_op bigint; v_parte bigint; v_empresa bigint; n int;
+begin
+  -- Empresa apagada: a parte fica, sem a ligação, com o nome e a decisão.
+  select p.id, p.empresa_id into v_parte, v_empresa from banco_central.s10_operacao_partes p where p.nome = 'Rivio';
+  if v_empresa is null then raise exception 'falhou: a Rivio devia estar casada'; end if;
+  delete from banco_central.empresas where id = v_empresa;
+  select count(*) into n from banco_central.s10_operacao_partes where id = v_parte and empresa_id is null and excluido_em is null and icp_decisao = 'ICP';
+  if n <> 1 then raise exception 'falhou: a parte devia continuar, sem a empresa'; end if;
+  raise notice 'ok: empresa apagada solta a ligação e a parte continua';
+  -- Apagamento direto da operação: vira marcação, e as partes ficam.
+  select id into v_op from banco_central.s10_operacoes where chave = 'ma|lumen|2026-10';
+  delete from banco_central.s10_operacoes where id = v_op;
+  select count(*) into n from banco_central.s10_operacoes where id = v_op and excluido_em is not null;
+  if n <> 1 then raise exception 'falhou: a operação devia ficar marcada'; end if;
+  select count(*) into n from banco_central.s10_operacao_partes where operacao_id = v_op and excluido_em is null;
+  if n <> 2 then raise exception 'falhou: as duas partes deviam continuar, eram %', n; end if;
+  raise notice 'ok: apagar a operação direto vira marcação e as partes ficam';
+  -- Apagamento de vez da operação: as partes vão junto, em cascata, e a matéria perde a ligação.
+  select id into v_op from banco_central.s10_operacoes where chave = 'investimento|rivio|2026-11';
+  perform set_config('app.apagar_de_vez', 'on', true);
+  delete from banco_central.s10_operacoes where id = v_op;
+  perform set_config('app.apagar_de_vez', '', true);
+  select count(*) into n from banco_central.s10_operacoes where id = v_op;
+  if n <> 0 then raise exception 'falhou: a operação devia ter sido apagada de vez'; end if;
+  select count(*) into n from banco_central.s10_operacao_partes where id = v_parte;
+  if n <> 0 then raise exception 'falhou: a parte devia ter ido junto, em cascata'; end if;
+  select count(*) into n from banco_central.s10_materias where url_chave in ('exemplo.test/a', 'exemplo.test/c') and operacao_id is null;
+  if n <> 2 then raise exception 'falhou: as duas matérias deviam continuar, sem a operação'; end if;
+  raise notice 'ok: apagar a operação de vez leva as partes e solta as matérias';
+end $$;
 \echo == papel restrito
 set role s10_captura;
 select (banco_central.s10_carga('{"lote":"teste-3","operacoes":[{"chave":"divida|norte|2026-11","familia":"divida","subtipo":"divida","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-12","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Norte","cnpj":"00.000.000/0001-00"}]}],"materias":[]}'::jsonb))->>'operacoes_novas' as carga_pelo_papel;

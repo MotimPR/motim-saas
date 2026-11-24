@@ -26,7 +26,11 @@ que o Supabase devolver.
 - `criado_por` pelo padrão do repositório, e `atualizado_em` e `atualizado_por`
   pelo gatilho `c_carimbo`, com `fn_carimbo()`.
 - Auditoria ligada nas três tabelas, com `ligar_auditoria`.
-- Exclusão como marcação nas três, com o gatilho `b_exclusao`.
+- Exclusão como marcação nas três, com o gatilho `b_exclusao`, só no apagamento
+  direto (`pg_trigger_depth() = 0`), como na base do motor. A única cascata de
+  apagamento é da operação para as partes dela. Apagar uma empresa ou um sinal
+  não apaga nada do S10: a parte perde a ligação e continua com o nome da
+  empresa, que veio de matéria pública.
 - A função marca quem gravou (`app.usuario`), a origem (`app.origem`) e a carga
   (`app.carga_id`), para a auditoria.
 
@@ -43,8 +47,7 @@ tem empresa no banco, a decisão também vai pela função comum
 ## O que foi conferido
 
 Num Postgres 16 descartável, sobre a 0001, o simulacro do repositório do S01
-(commit 9b0b4e8) e **as duas migrações do S01, tiradas do ramo delas** (commit
-298411a). O roteiro está em `banco_central/testes/s10/` e usa o simulacro do
+e **as duas migrações do S01, tiradas do ramo delas** (commit 3c759f9). O roteiro está em `banco_central/testes/s10/` e usa o simulacro do
 S01, sem arquivo próprio do S10:
 
 - a carga roda duas vezes com a mesma operação sem duplicar, puxa a data para a
@@ -53,7 +56,9 @@ S01, sem arquivo próprio do S10:
   repetido no banco fica sem candidata;
 - cada carga abre e fecha uma linha em `cargas`, e a auditoria registra cada
   inclusão e alteração com quem gravou, a origem e a carga;
-- apagar uma matéria vira marcação, com quem apagou e o motivo;
+- apagar uma matéria ou uma operação direto vira marcação, com quem apagou e o
+  motivo; apagar a operação de vez leva as partes em cascata e solta as
+  matérias; empresa apagada solta a ligação e a parte continua;
 - fonte fora do vocabulário, data sem origem e carga sem lote são recusadas;
 - a decisão de ICP de parte casada grava em `empresas` pela função comum, a de
   parte sem empresa fica só na parte, e decisão fora do vocabulário é recusada;

@@ -377,6 +377,12 @@ revoke all on function banco_central.s10_carga(jsonb), banco_central.s10_nome_ch
     banco_central.s10_decide_icp(bigint, text, text, text) from public, anon, authenticated, service_role;
 
 -- 8. Carimbo, exclusão como marcação e auditoria, como no repositório.
+-- Apagar vira marcação só no apagamento direto, como na base do motor de
+-- sinais: o que chega em cascata (pg_trigger_depth() maior que zero) passa.
+-- Nas tabelas do S10 só há uma cascata de apagamento, da operação para as
+-- partes dela. Apagar uma empresa ou um sinal não apaga nada aqui: a parte
+-- perde a ligação (a chave fica vazia) e continua com o nome da empresa, que
+-- veio de matéria pública. Não há dado de pessoa nestas tabelas.
 create trigger c_carimbo before update on banco_central.s10_operacoes
     for each row execute function banco_central.fn_carimbo();
 create trigger c_carimbo before update on banco_central.s10_materias
@@ -384,11 +390,11 @@ create trigger c_carimbo before update on banco_central.s10_materias
 create trigger c_carimbo before update on banco_central.s10_operacao_partes
     for each row execute function banco_central.fn_carimbo();
 create trigger b_exclusao before delete on banco_central.s10_operacoes
-    for each row execute function banco_central.fn_excluir_como_marcacao();
+    for each row when (pg_trigger_depth() = 0) execute function banco_central.fn_excluir_como_marcacao();
 create trigger b_exclusao before delete on banco_central.s10_materias
-    for each row execute function banco_central.fn_excluir_como_marcacao();
+    for each row when (pg_trigger_depth() = 0) execute function banco_central.fn_excluir_como_marcacao();
 create trigger b_exclusao before delete on banco_central.s10_operacao_partes
-    for each row execute function banco_central.fn_excluir_como_marcacao();
+    for each row when (pg_trigger_depth() = 0) execute function banco_central.fn_excluir_como_marcacao();
 select banco_central.ligar_auditoria('s10_operacoes');
 select banco_central.ligar_auditoria('s10_materias');
 select banco_central.ligar_auditoria('s10_operacao_partes');

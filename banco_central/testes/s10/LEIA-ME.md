@@ -12,8 +12,8 @@ Ordem, num banco vazio com os papéis `anon`, `authenticated` e `service_role` c
 
 O simulacro é um só, o do S01: este roteiro só roda com as migrações e os testes do S01 na árvore, ou seja, depois de o PR do S01 entrar na main.
 
-O teste para no primeiro erro e escreve um aviso por bloco que passou. Cobre: a carga repetida sem duplicar, a data da primeira matéria, o valor divergente, o casamento com o banco, a linha em `cargas`, a auditoria, a exclusão como marcação, as restrições, a decisão de ICP (na parte e, quando a parte tem empresa, pela função comum `empresa_decide_icp`) e o papel restrito.
+O teste para no primeiro erro e escreve um aviso por bloco que passou. Cobre: a carga repetida sem duplicar, a data da primeira matéria, o valor divergente, o casamento com o banco, a linha em `cargas`, a auditoria, a exclusão como marcação no apagamento direto e o apagamento em cascata, as restrições, a decisão de ICP (na parte e, quando a parte tem empresa, pela função comum `empresa_decide_icp`) e o papel restrito.
 
-Conferido em 24/11/2026 com o simulacro e as duas migrações do S01 tirados do ramo delas (simulacro do commit 9b0b4e8, migrações do 298411a): os 13 blocos passaram, e o teste de fluxo do sinal do S01 continuou passando com as tabelas do S10 no banco.
+Conferido em 24/11/2026 com o simulacro e as duas migrações do S01 tirados do ramo delas, no commit 3c759f9: os 16 blocos passaram, e o teste de fluxo do sinal do S01 continuou passando com as tabelas do S10 no banco.
 
 O que o simulacro não cobre: as tabelas reais do repositório têm mais colunas e gatilhos de trava. A primeira aplicação no banco de verdade é a conferência final.
