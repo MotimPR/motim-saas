@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None, *, transporte=transporte_urllib, hoje: d
     pasta = Path(args.saida)
     pasta.mkdir(parents=True, exist_ok=True)
     (pasta / "relatorio.md").write_text(relatorio(resultado), encoding="utf-8")
-    lote = montar_lote(resultado, carga_id=f"s10-simulacao-{hoje.isoformat()}")
+    lote = montar_lote(resultado, lote=f"s10-simulacao-{hoje.isoformat()}")
     (pasta / "lote.json").write_text(json.dumps(lote, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"simulação: {len(resultado.lidas)} matérias, {len(resultado.operacoes)} operações, "
           f"{cliente.pedidos} pedidos. Relatório em {pasta / 'relatorio.md'}.", file=saida)

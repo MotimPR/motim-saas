@@ -171,7 +171,7 @@ def _partes(operacao: Operacao) -> list[dict]:
     return partes + ([{"papel": "compradora", "nome": operacao.contraparte}] if operacao.contraparte else [])
 
 
-def montar_lote(resultado: Resultado, carga_id: str) -> dict:
+def montar_lote(resultado: Resultado, lote: str) -> dict:
     """O lote da função ``banco_central.s10_carga``: operações com as partes e todas as matérias lidas."""
     chave_da_materia: dict[str, str] = {}
     operacoes = []
@@ -197,7 +197,7 @@ def montar_lote(resultado: Resultado, carga_id: str) -> dict:
             "titulo": m.titulo, "trecho": m.trecho, "publicado_em": m.publicado_em.isoformat() if m.publicado_em else None,
             "publicado_em_origem": m.publicado_em_origem, "consulta": m.consulta, "leitura": lida.leitura.leitura,
             "leitura_motivo": lida.leitura.motivo, "operacao_chave": chave_da_materia.get(chave)})
-    return {"carga_id": carga_id, "criado_por": "coletor_s10", "operacoes": operacoes, "materias": materias}
+    return {"lote": lote, "criado_por": "coletor_s10", "operacoes": operacoes, "materias": materias}
 
 
 def _tabela(cabecalho: list[str], linhas: list[list[object]]) -> list[str]:

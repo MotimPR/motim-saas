@@ -654,7 +654,7 @@ O que ainda não foi conferido numa rodada real: o endereço de cada feed, os te
 
 Limite conhecido da regra: o nome da empresa sai do título por posição (o que vem antes do verbo). Nos 391 trechos da prévia por busca de 24/11/2026, a regra reconheceu 293 das 348 operações e achou a empresa certa em 69 delas, com 168 sem empresa identificada e 56 com o nome errado. Trecho de busca não é título de matéria, então o número com os feeds deve ser outro e ainda não foi medido. Matéria sem empresa identificada não cria operação: fica para revisão.
 
-O workflow `.github/workflows/s10-simulacao.yml` roda a simulação nos dias úteis e por disparo manual, sem segredo e sem gravar em banco. O rascunho da migração da camada de captura está em `design/s10/`.
+O workflow `.github/workflows/s10-simulacao.yml` roda a simulação nos dias úteis e por disparo manual, sem segredo e sem gravar em banco. Os rascunhos das migrações da camada de captura estão em `design/s10/`, ainda não aplicados.
 
 ## Estrutura
 

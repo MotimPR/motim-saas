@@ -6,13 +6,18 @@
 -- Estas tabelas NÃO são tabelas de sinais: a linha só vira sinal, na estrutura
 -- da migração base do motor (chat do S01), depois de o ICP ser confirmado.
 --
--- Depende só da 0001. Não toca em sinais, pessoas, contatos nem em nenhuma
--- tabela existente. A geração do sinal a partir da parte confirmada entra numa
--- migração seguinte, escrita depois de a base do motor estar aplicada.
+-- Depende da 0001 e do repositório do outbound (repositorio_1_auditoria e
+-- repositorio_2_outbound, aplicadas em 24/11/2026): usa a tabela cargas, o
+-- carimbo, a auditoria e a exclusão como marcação de lá. Não toca em sinais,
+-- pessoas, contatos nem em nenhuma tabela existente. A geração do sinal a
+-- partir da parte confirmada entra numa migração seguinte, depois de a base
+-- do motor de sinais estar aplicada. O papel restrito do coletor fica em
+-- s10_papel_captura_rascunho.sql, aprovado à parte.
 --
 -- Nenhum dado de pessoa: investidor pessoa física entra como "investidores-anjo".
 -- RLS ligada e forçada e nenhum privilégio para public, anon, authenticated e
--- service_role, como na 0001. Migração aplicada não se edita.
+-- service_role, como na 0001. Colunas comuns, carimbo, auditoria e exclusão
+-- como marcação seguem o repositório. Migração aplicada não se edita.
 
 -- 1. Chave de nome: minúsculas, sem acento e só letras e números. O coletor
 -- calcula a mesma chave em Python, e um teste confere as duas.
@@ -48,16 +53,17 @@ create table banco_central.s10_operacoes (
   regra_versao text not null,
   revisao text default 'nao_precisa' not null,
   revisao_motivo text,
-  carga_id text,
+  carga_id bigint,
   criado_em timestamp with time zone default now() not null,
-  criado_por text,
-  atualizado_em timestamp with time zone default now() not null,
+  criado_por text default coalesce(nullif(current_setting('app.usuario', true), ''), session_user) not null,
+  atualizado_em timestamp with time zone,
   atualizado_por text,
   excluido_em timestamp with time zone,
   excluido_por text,
   motivo_exclusao text,
   constraint s10_operacoes_pkey primary key (id),
   constraint s10_operacoes_chave_key unique (chave),
+  constraint s10_operacoes_carga_id_fkey foreign key (carga_id) references banco_central.cargas(id),
   constraint s10_operacoes_familia_check check (familia = any (array['investimento', 'divida', 'oferta', 'ma'])),
   constraint s10_operacoes_subtipo_check check (subtipo is null or subtipo = any (array[
     'anjo', 'pre_semente', 'semente', 'serie_a', 'serie_b', 'serie_c_mais', 'crescimento',
@@ -87,16 +93,17 @@ create table banco_central.s10_materias (
   leitura text default 'nova' not null,
   leitura_motivo text,
   operacao_id bigint,
-  carga_id text,
+  carga_id bigint,
   criado_em timestamp with time zone default now() not null,
-  criado_por text,
-  atualizado_em timestamp with time zone default now() not null,
+  criado_por text default coalesce(nullif(current_setting('app.usuario', true), ''), session_user) not null,
+  atualizado_em timestamp with time zone,
   atualizado_por text,
   excluido_em timestamp with time zone,
   excluido_por text,
   motivo_exclusao text,
   constraint s10_materias_pkey primary key (id),
   constraint s10_materias_url_chave_key unique (url_chave),
+  constraint s10_materias_carga_id_fkey foreign key (carga_id) references banco_central.cargas(id),
   constraint s10_materias_fonte_check check (fonte ~ '^(portal_[a-z0-9_]+|google_alerts|brave|cvm|cade|cowork_sales_navigator|apollo|manual)$'),
   constraint s10_materias_descoberta_check check (descoberta is null or descoberta = any (array['rss', 'google_news', 'google_alerts', 'brave', 'cvm', 'cade', 'cowork', 'manual'])),
   constraint s10_materias_trecho_check check (trecho is null or char_length(trecho) <= 500),
@@ -131,16 +138,17 @@ create table banco_central.s10_operacao_partes (
   icp_confirmado_por text,
   icp_confirmado_em timestamp with time zone,
   sinal_id bigint,
-  carga_id text,
+  carga_id bigint,
   criado_em timestamp with time zone default now() not null,
-  criado_por text,
-  atualizado_em timestamp with time zone default now() not null,
+  criado_por text default coalesce(nullif(current_setting('app.usuario', true), ''), session_user) not null,
+  atualizado_em timestamp with time zone,
   atualizado_por text,
   excluido_em timestamp with time zone,
   excluido_por text,
   motivo_exclusao text,
   constraint s10_operacao_partes_pkey primary key (id),
   constraint s10_operacao_partes_unica unique (operacao_id, papel, nome_chave),
+  constraint s10_operacao_partes_carga_id_fkey foreign key (carga_id) references banco_central.cargas(id),
   constraint s10_operacao_partes_papel_check check (papel = any (array['captou', 'compradora', 'comprada', 'fusao'])),
   constraint s10_operacao_partes_casamento_check check (casamento = any (array['dominio', 'linkedin', 'cnpj', 'nome_a_revisar', 'sem_par', 'confirmado', 'recusado'])),
   constraint s10_operacao_partes_icp_proposto_check check (icp_proposto = any (array['sim', 'nao', 'excecao', 'acompanhar', 'sem_dado'])),
@@ -189,38 +197,49 @@ select p.id as parte_id, o.id as operacao_id, p.papel, p.nome, p.dominio, p.casa
  where p.excluido_em is null;
 
 -- 6. Função de carga: recebe o lote do coletor e grava matérias, operações e
--- partes. Pode rodar de novo com o mesmo lote sem duplicar. Casa a parte com o
--- banco só por domínio ou por página do LinkedIn; nome igual vira candidata a
--- revisar, nunca casamento. Não lê nem devolve dado de pessoa: devolve contagens.
+-- partes. Abre uma linha em cargas e a fecha com o resumo. Pode rodar de novo
+-- com o mesmo lote sem duplicar. Casa a parte com o banco só por domínio ou
+-- por página do LinkedIn; nome igual vira candidata a revisar, nunca
+-- casamento. Não lê nem devolve dado de pessoa: devolve contagens.
+-- O tipo da carga é "manual", o único da lista de cargas que serve; um tipo
+-- próprio do motor de sinais é proposta para o contrato.
 create function banco_central.s10_carga(p jsonb) returns jsonb
-    language plpgsql security definer set search_path = banco_central, pg_temp as $$
+    language plpgsql security definer set search_path = banco_central, pg_catalog, pg_temp as $$
 declare
-    v_carga text := p->>'carga_id';
-    v_por text := coalesce(p->>'criado_por', 'coletor_s10');
+    v_lote text := p->>'lote';
+    v_por text := coalesce(nullif(p->>'criado_por', ''), 'coletor_s10');
+    v_carga bigint;
     o jsonb; q jsonb; m jsonb;
     v_op bigint; v_emp bigint; v_cand bigint; v_n int; v_casamento text;
     v_brl numeric; v_brl_antes numeric;
     n_op int := 0; n_op_novas int := 0; n_partes int := 0; n_mat int := 0; n_mat_novas int := 0;
+    v_resumo jsonb;
 begin
-    if v_carga is null or v_carga = '' then
-        raise exception 's10_carga: carga_id obrigatório';
+    if v_lote is null or v_lote = '' then
+        raise exception 's10_carga: lote obrigatório';
     end if;
+    -- Quem gravou e de onde, para as colunas comuns e para a auditoria.
+    perform set_config('app.usuario', v_por, true);
+    perform set_config('app.origem', 's10_captura', true);
+    insert into cargas (tipo, observacao) values ('manual', 's10_captura: ' || v_lote) returning id into v_carga;
+    perform set_config('app.carga_id', v_carga::text, true);
 
     for o in select * from jsonb_array_elements(coalesce(p->'operacoes', '[]'::jsonb)) loop
         v_brl := nullif(o->>'valor_brl', '')::numeric;
+        v_op := null; v_brl_antes := null;
         select id, valor_brl into v_op, v_brl_antes from s10_operacoes where chave = o->>'chave';
         if v_op is null then
             insert into s10_operacoes (chave, familia, subtipo, classificacao_origem, inferido_por, confianca, tipo_dito,
                 data_primeira_materia, data_fato, valor, moeda, valor_brl, investidores, investidor_lider, extensao,
-                parceria_anunciada, encerramento_oferta, regra_versao, revisao, carga_id, criado_por, atualizado_por)
+                parceria_anunciada, encerramento_oferta, regra_versao, revisao, carga_id)
             values (o->>'chave', o->>'familia', nullif(o->>'subtipo', ''), o->>'classificacao_origem', nullif(o->>'inferido_por', ''),
                 o->>'confianca', nullif(o->>'tipo_dito', ''), (o->>'data_primeira_materia')::date, nullif(o->>'data_fato', '')::date,
                 nullif(o->>'valor', '')::numeric, nullif(o->>'moeda', ''), v_brl,
-                case when o ? 'investidores' then array(select jsonb_array_elements_text(o->'investidores')) end,
+                case when jsonb_typeof(o->'investidores') = 'array' then array(select jsonb_array_elements_text(o->'investidores')) end,
                 nullif(o->>'investidor_lider', ''), coalesce((o->>'extensao')::boolean, false),
                 (o->>'parceria_anunciada')::boolean, nullif(o->>'encerramento_oferta', '')::date, o->>'regra_versao',
                 case when o->>'confianca' = 'baixa' or nullif(o->>'subtipo', '') is null then 'pendente' else 'nao_precisa' end,
-                v_carga, v_por, v_por)
+                v_carga)
             returning id into v_op;
             n_op_novas := n_op_novas + 1;
         else
@@ -237,8 +256,7 @@ begin
                 valor_divergente = valor_divergente or (v_brl is not null and v_brl_antes is not null
                     and abs(v_brl - v_brl_antes) > 0.15 * greatest(v_brl, v_brl_antes)),
                 confianca = case when confianca = 'alta' and v_brl is not null and v_brl_antes is not null
-                    and abs(v_brl - v_brl_antes) > 0.15 * greatest(v_brl, v_brl_antes) then 'media' else confianca end,
-                atualizado_em = now(), atualizado_por = v_por
+                    and abs(v_brl - v_brl_antes) > 0.15 * greatest(v_brl, v_brl_antes) then 'media' else confianca end
              where id = v_op;
         end if;
         n_op := n_op + 1;
@@ -259,9 +277,9 @@ begin
                 if v_n <> 1 then v_cand := null; end if;
             end if;
             insert into s10_operacao_partes (operacao_id, papel, nome, nome_chave, dominio, linkedin_url, cnpj,
-                empresa_id, empresa_candidata_id, casamento, carga_id, criado_por, atualizado_por)
+                empresa_id, empresa_candidata_id, casamento, carga_id)
             values (v_op, q->>'papel', q->>'nome', s10_nome_chave(q->>'nome'), nullif(lower(q->>'dominio'), ''),
-                nullif(q->>'linkedin_url', ''), nullif(q->>'cnpj', ''), v_emp, v_cand, v_casamento, v_carga, v_por, v_por)
+                nullif(q->>'linkedin_url', ''), nullif(q->>'cnpj', ''), v_emp, v_cand, v_casamento, v_carga)
             on conflict (operacao_id, papel, nome_chave) do update set
                 dominio = coalesce(s10_operacao_partes.dominio, excluded.dominio),
                 linkedin_url = coalesce(s10_operacao_partes.linkedin_url, excluded.linkedin_url),
@@ -270,8 +288,7 @@ begin
                 empresa_id = case when s10_operacao_partes.casamento in ('confirmado', 'recusado') then s10_operacao_partes.empresa_id
                                   else coalesce(s10_operacao_partes.empresa_id, excluded.empresa_id) end,
                 casamento = case when s10_operacao_partes.casamento in ('confirmado', 'recusado', 'dominio', 'linkedin', 'cnpj') then s10_operacao_partes.casamento
-                                 else excluded.casamento end,
-                atualizado_em = now(), atualizado_por = v_por;
+                                 else excluded.casamento end;
             n_partes := n_partes + 1;
         end loop;
     end loop;
@@ -282,24 +299,25 @@ begin
             select id into v_op from s10_operacoes where chave = m->>'operacao_chave';
         end if;
         insert into s10_materias (fonte, url, url_chave, veiculo, titulo, trecho, publicado_em, publicado_em_origem,
-            descoberta, consulta, leitura, leitura_motivo, operacao_id, carga_id, criado_por, atualizado_por)
+            descoberta, consulta, leitura, leitura_motivo, operacao_id, carga_id)
         values (m->>'fonte', m->>'url', m->>'url_chave', nullif(m->>'veiculo', ''), m->>'titulo', left(nullif(m->>'trecho', ''), 500),
             nullif(m->>'publicado_em', '')::date,
             case when nullif(m->>'publicado_em', '') is null then 'sem_data' else coalesce(nullif(m->>'publicado_em_origem', ''), 'trecho_busca') end,
             nullif(m->>'descoberta', ''), nullif(m->>'consulta', ''), coalesce(nullif(m->>'leitura', ''), 'nova'), nullif(m->>'leitura_motivo', ''),
-            v_op, v_carga, v_por, v_por)
+            v_op, v_carga)
         on conflict (url_chave) do update set
             operacao_id = coalesce(s10_materias.operacao_id, excluded.operacao_id),
             leitura = case when s10_materias.leitura = 'nova' then excluded.leitura else s10_materias.leitura end,
             publicado_em = coalesce(s10_materias.publicado_em, excluded.publicado_em),
-            publicado_em_origem = case when s10_materias.publicado_em is null then excluded.publicado_em_origem else s10_materias.publicado_em_origem end,
-            atualizado_em = now(), atualizado_por = v_por
+            publicado_em_origem = case when s10_materias.publicado_em is null then excluded.publicado_em_origem else s10_materias.publicado_em_origem end
         returning (xmax = 0)::int into v_n;
         n_mat := n_mat + 1; n_mat_novas := n_mat_novas + v_n;
     end loop;
 
-    return jsonb_build_object('carga_id', v_carga, 'operacoes', n_op, 'operacoes_novas', n_op_novas,
+    v_resumo := jsonb_build_object('lote', v_lote, 'operacoes', n_op, 'operacoes_novas', n_op_novas,
         'partes', n_partes, 'materias', n_mat, 'materias_novas', n_mat_novas);
+    update cargas set situacao = 'ok', terminada_em = now(), resumo = v_resumo where id = v_carga;
+    return v_resumo || jsonb_build_object('carga_id', v_carga);
 end;
 $$;
 
@@ -315,17 +333,22 @@ revoke all on banco_central.s10_operacoes, banco_central.s10_materias, banco_cen
     banco_central.v_s10_operacoes, banco_central.v_s10_qualificacao from public, anon, authenticated, service_role;
 revoke all on function banco_central.s10_carga(jsonb), banco_central.s10_nome_chave(text) from public, anon, authenticated, service_role;
 
--- 8. Papel restrito do coletor: só executa a função de carga. Não lê nenhuma
--- tabela. Nasce sem login; a senha é definida pelo Felipe no painel do
--- Supabase, fora do repositório e do chat.
-do $$
-begin
-    if not exists (select 1 from pg_roles where rolname = 's10_captura') then
-        create role s10_captura nologin;
-    end if;
-end $$;
-grant usage on schema banco_central to s10_captura;
-grant execute on function banco_central.s10_carga(jsonb) to s10_captura;
+-- 8. Carimbo, exclusão como marcação e auditoria, como no repositório.
+create trigger c_carimbo before update on banco_central.s10_operacoes
+    for each row execute function banco_central.fn_carimbo();
+create trigger c_carimbo before update on banco_central.s10_materias
+    for each row execute function banco_central.fn_carimbo();
+create trigger c_carimbo before update on banco_central.s10_operacao_partes
+    for each row execute function banco_central.fn_carimbo();
+create trigger b_exclusao before delete on banco_central.s10_operacoes
+    for each row execute function banco_central.fn_excluir_como_marcacao();
+create trigger b_exclusao before delete on banco_central.s10_materias
+    for each row execute function banco_central.fn_excluir_como_marcacao();
+create trigger b_exclusao before delete on banco_central.s10_operacao_partes
+    for each row execute function banco_central.fn_excluir_como_marcacao();
+select banco_central.ligar_auditoria('s10_operacoes');
+select banco_central.ligar_auditoria('s10_materias');
+select banco_central.ligar_auditoria('s10_operacao_partes');
 
 comment on table banco_central.s10_operacoes is 'S10, camada de captura: uma linha por operação de investimento ou M&A, de qualquer empresa, depois da deduplicação. Não é tabela de sinais.';
 comment on table banco_central.s10_materias is 'S10, camada de captura: uma linha por matéria ou registro oficial lido, com a data de publicação da própria matéria e o trecho curto que prova.';
