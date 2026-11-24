@@ -11,7 +11,9 @@
 -- carimbo, a auditoria e a exclusão como marcação de lá. Não toca em sinais,
 -- pessoas, contatos nem em nenhuma tabela existente. A geração do sinal a
 -- partir da parte confirmada entra numa migração seguinte, depois de a base
--- do motor de sinais estar aplicada. O papel restrito do coletor fica em
+-- do motor de sinais estar aplicada. Usa também a função comum
+-- empresa_decide_icp, da migração s01_carga_e_classificacao, e por isso vem
+-- depois das duas migrações do S01. O papel restrito do coletor fica em
 -- s10_papel_captura_rascunho.sql, aprovado à parte.
 --
 -- Nenhum dado de pessoa: investidor pessoa física entra como "investidores-anjo".
@@ -127,16 +129,17 @@ create table banco_central.s10_operacao_partes (
   empresa_id bigint,
   empresa_candidata_id bigint,
   casamento text default 'sem_par' not null,
-  icp_proposto text default 'sem_dado' not null,
+  icp_proposto text default 'sem porte' not null,
   icp_motivo text,
   icp_fonte text,
   funcionarios integer,
   setor text,
   pais text,
   exclusao text,
-  icp_confirmado text,
-  icp_confirmado_por text,
-  icp_confirmado_em timestamp with time zone,
+  icp_decisao text,
+  icp_decisao_por text,
+  icp_decisao_em timestamp with time zone,
+  icp_observacao text,
   sinal_id bigint,
   carga_id bigint,
   criado_em timestamp with time zone default now() not null,
@@ -151,9 +154,11 @@ create table banco_central.s10_operacao_partes (
   constraint s10_operacao_partes_carga_id_fkey foreign key (carga_id) references banco_central.cargas(id),
   constraint s10_operacao_partes_papel_check check (papel = any (array['captou', 'compradora', 'comprada', 'fusao'])),
   constraint s10_operacao_partes_casamento_check check (casamento = any (array['dominio', 'linkedin', 'cnpj', 'nome_a_revisar', 'sem_par', 'confirmado', 'recusado'])),
-  constraint s10_operacao_partes_icp_proposto_check check (icp_proposto = any (array['sim', 'nao', 'excecao', 'acompanhar', 'sem_dado'])),
-  constraint s10_operacao_partes_icp_confirmado_check check (icp_confirmado is null or icp_confirmado = any (array['sim', 'nao', 'excecao', 'acompanhar'])),
-  constraint s10_operacao_partes_confirmacao_check check ((icp_confirmado is null) = (icp_confirmado_em is null)),
+  -- Os mesmos valores da fila de classificação do S01, mais acompanhar (anjo e
+  -- semente). Exceção não é valor: a proposta explica no motivo e a decisão é ICP ou não é ICP.
+  constraint s10_operacao_partes_icp_proposto_check check (icp_proposto = any (array['ICP', 'não é ICP', 'acompanhar', 'sem porte'])),
+  constraint s10_operacao_partes_icp_decisao_check check (icp_decisao is null or icp_decisao = any (array['ICP', 'não é ICP', 'conferir porte', 'acompanhar'])),
+  constraint s10_operacao_partes_decisao_check check ((icp_decisao is null) = (icp_decisao_em is null)),
   constraint s10_operacao_partes_exclusao_check check (exclusao is null or exclusao = any (array[
     'cliente_ativo', 'negociacao_aberta', 'abordado_180_dias', 'opt_out', 'concorrente_da_motim', 'trilha_enterprise', 'ex_cliente'])),
   constraint s10_operacao_partes_operacao_id_fkey foreign key (operacao_id) references banco_central.s10_operacoes(id) on delete cascade,
@@ -167,7 +172,7 @@ create index s10_materias_publicado_em_idx on banco_central.s10_materias (public
 create index s10_operacoes_data_idx on banco_central.s10_operacoes (data_primeira_materia);
 create index s10_operacao_partes_empresa_id_idx on banco_central.s10_operacao_partes (empresa_id);
 create index s10_operacao_partes_nome_chave_idx on banco_central.s10_operacao_partes (nome_chave);
-create index s10_operacao_partes_pendente_idx on banco_central.s10_operacao_partes (icp_proposto) where icp_confirmado is null;
+create index s10_operacao_partes_pendente_idx on banco_central.s10_operacao_partes (icp_proposto) where icp_decisao is null;
 
 -- 5. Visões. A idade é calculada na leitura, porque muda todo dia.
 create view banco_central.v_s10_operacoes with (security_invoker = true) as
@@ -185,15 +190,22 @@ select o.*,
   from banco_central.s10_operacoes o
  where o.excluido_em is null;
 
+-- A fila de qualificação, com as mesmas colunas centrais da fila do S01
+-- (proposta, motivo, decisão e observação), uma linha por empresa de operação.
 create view banco_central.v_s10_qualificacao with (security_invoker = true) as
-select p.id as parte_id, o.id as operacao_id, p.papel, p.nome, p.dominio, p.casamento,
-       p.empresa_id, p.empresa_candidata_id, p.icp_proposto, p.icp_motivo, p.icp_fonte,
-       p.funcionarios, p.setor, p.exclusao, p.icp_confirmado, p.icp_confirmado_em,
+select p.id as parte_id, o.id as operacao_id, p.empresa_id, p.nome as empresa, p.papel,
+       coalesce(p.dominio, e.dominio) as dominio, coalesce(p.linkedin_url, e.linkedin_url) as linkedin_url,
+       p.casamento, p.empresa_candidata_id,
+       coalesce(p.funcionarios, e.funcionarios) as funcionarios, e.porte_faixa, p.icp_fonte as fonte_do_porte,
+       coalesce(p.setor, e.setor) as setor, e.situacao_hubspot, p.exclusao,
+       p.icp_proposto as proposta, p.icp_motivo as motivo_da_proposta,
+       p.icp_decisao as decisao, p.icp_observacao as observacao, p.icp_decisao_por, p.icp_decisao_em,
        o.familia, o.subtipo, o.confianca, o.classificacao_origem, o.tipo_dito,
        o.valor, o.moeda, o.investidor_lider, o.data_primeira_materia, o.idade_dias,
        o.faixa_idade, o.na_janela, o.materias
   from banco_central.s10_operacao_partes p
   join banco_central.v_s10_operacoes o on o.id = p.operacao_id
+  left join banco_central.empresas e on e.id = p.empresa_id
  where p.excluido_em is null;
 
 -- 6. Função de carga: recebe o lote do coletor e grava matérias, operações e
@@ -321,6 +333,36 @@ begin
 end;
 $$;
 
+-- 6b. Decisão de ICP de uma parte: ICP, não é ICP, conferir porte ou acompanhar.
+-- Fica na parte, porque a empresa pode ainda não estar em empresas. Quando a
+-- parte tem empresa no banco, a decisão também vai pela função comum do motor,
+-- para o banco ter um registro só. Acompanhar (anjo e semente) fica só na
+-- parte: não põe a empresa no pool do ICP.
+create function banco_central.s10_decide_icp(p_parte_id bigint, p_decisao text, p_por text, p_observacao text default null)
+    returns void language plpgsql set search_path = banco_central, pg_catalog, pg_temp as $$
+declare
+    v_empresa bigint;
+begin
+    if p_decisao not in ('ICP', 'não é ICP', 'conferir porte', 'acompanhar') then
+        raise exception 's10_decide_icp: decisão inválida: %', p_decisao;
+    end if;
+    if coalesce(p_por, '') = '' then
+        raise exception 's10_decide_icp: falta quem decidiu';
+    end if;
+    perform set_config('app.usuario', p_por, true);
+    update s10_operacao_partes
+       set icp_decisao = p_decisao, icp_decisao_por = p_por, icp_decisao_em = now(), icp_observacao = p_observacao
+     where id = p_parte_id and excluido_em is null
+    returning empresa_id into v_empresa;
+    if not found then
+        raise exception 's10_decide_icp: parte % não encontrada', p_parte_id;
+    end if;
+    if v_empresa is not null and p_decisao <> 'acompanhar' then
+        perform empresa_decide_icp(v_empresa, p_decisao, p_por, p_observacao);
+    end if;
+end;
+$$;
+
 -- 7. Segurança, como na 0001.
 alter table banco_central.s10_operacoes enable row level security;
 alter table banco_central.s10_operacoes force row level security;
@@ -331,7 +373,8 @@ alter table banco_central.s10_operacao_partes force row level security;
 
 revoke all on banco_central.s10_operacoes, banco_central.s10_materias, banco_central.s10_operacao_partes,
     banco_central.v_s10_operacoes, banco_central.v_s10_qualificacao from public, anon, authenticated, service_role;
-revoke all on function banco_central.s10_carga(jsonb), banco_central.s10_nome_chave(text) from public, anon, authenticated, service_role;
+revoke all on function banco_central.s10_carga(jsonb), banco_central.s10_nome_chave(text),
+    banco_central.s10_decide_icp(bigint, text, text, text) from public, anon, authenticated, service_role;
 
 -- 8. Carimbo, exclusão como marcação e auditoria, como no repositório.
 create trigger c_carimbo before update on banco_central.s10_operacoes

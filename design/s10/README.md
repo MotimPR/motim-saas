@@ -3,14 +3,16 @@
 Dois arquivos, para o esquema `banco_central`. **Nenhum foi aplicado.**
 
 - `s10_captura_rascunho.sql`: as tabelas `s10_materias`, `s10_operacoes` e
-  `s10_operacao_partes`, as visões `v_s10_operacoes` e `v_s10_qualificacao` e a
-  função de carga `s10_carga`.
+  `s10_operacao_partes`, as visões `v_s10_operacoes` e `v_s10_qualificacao`, a
+  função de carga `s10_carga` e a função `s10_decide_icp`, que grava a decisão
+  de ICP de cada empresa de operação.
 - `s10_papel_captura_rascunho.sql`: o papel restrito `s10_captura`, que só
   executa a função de carga. Fica à parte porque é aprovado à parte.
 
 Ficam fora da pasta das migrações de propósito. Pelo contrato entre os chats
 (vault, "Motor de sinais - contrato entre os chats do S01 e do S10", seções 6,
-8 e 10), a ordem é: a migração base do motor de sinais (a do S01) é aplicada;
+8 a 10), a ordem é: as duas migrações do S01 (`motor_sinais_base_e_s01` e
+`s01_carga_e_classificacao`) são aplicadas;
 o Felipe aprova estas; elas são aplicadas pelo conector do Supabase; e o
 arquivo entra em `banco_central/migracoes/<versão>_<nome>.sql`, com a versão
 que o Supabase devolver.
@@ -28,12 +30,21 @@ que o Supabase devolver.
 - A função marca quem gravou (`app.usuario`), a origem (`app.origem`) e a carga
   (`app.carga_id`), para a auditoria.
 
+## Decisão de ICP
+
+A fila de qualificação (`v_s10_qualificacao`) tem as mesmas colunas centrais da
+fila do S01: proposta, motivo, decisão e observação. A decisão aceita os três
+valores do S01 (`ICP`, `não é ICP`, `conferir porte`) e mais `acompanhar`, que
+vale para anjo e semente e não põe a empresa no pool. Exceção não é valor: a
+proposta explica no motivo e a decisão é `ICP` ou `não é ICP`. Quando a parte
+tem empresa no banco, a decisão também vai pela função comum
+`empresa_decide_icp`.
+
 ## O que foi conferido
 
-Num Postgres 16 descartável, sobre a 0001 e sobre uma cópia local da tabela
-`cargas`, da tabela `auditoria` e das funções `fn_carimbo`, `fn_auditar`,
-`chave_da_linha`, `fn_excluir_como_marcacao` e `ligar_auditoria`, com o texto
-lido do banco em 24/11/2026:
+Num Postgres 16 descartável, sobre a 0001, o simulacro do repositório e **as
+duas migrações do S01, tiradas do ramo delas** (roteiro em
+`banco_central/testes/s10/`):
 
 - a carga roda duas vezes com a mesma operação sem duplicar, puxa a data para a
   matéria mais antiga e baixa a confiança quando o valor diverge;
@@ -43,15 +54,19 @@ lido do banco em 24/11/2026:
   inclusão e alteração com quem gravou, a origem e a carga;
 - apagar uma matéria vira marcação, com quem apagou e o motivo;
 - fonte fora do vocabulário, data sem origem e carga sem lote são recusadas;
+- a decisão de ICP de parte casada grava em `empresas` pela função comum, a de
+  parte sem empresa fica só na parte, e decisão fora do vocabulário é recusada;
 - o papel `s10_captura` executa a carga e não lê pessoas, as tabelas do S10, as
-  visões, as cargas nem a auditoria.
+  visões, as cargas nem a auditoria, e não consegue decidir ICP;
+- o teste de fluxo do sinal do S01 continua passando com as tabelas do S10 no
+  banco.
 
 ## O que não foi conferido
 
-- A migração não rodou no banco de verdade nem junto com a migração base do
-  motor, que ainda não está no repositório.
-- O teste foi manual. Não há teste dele no repositório
-  (`tests/pg_descartavel.py` pede o psycopg, que não estava instalado).
+- A migração não rodou no banco de verdade. O simulacro tem menos colunas e
+  gatilhos que o repositório real.
+- A rotina que preenche a proposta de ICP ainda não existe: toda parte nasce
+  com a proposta "sem porte".
 - A migração seguinte, que transforma a parte confirmada como ICP em linha de
   `sinais` e de `sinal_evidencias`, ainda não foi escrita.
 
