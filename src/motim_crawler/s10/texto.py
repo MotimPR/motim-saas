@@ -18,9 +18,58 @@ def plano(texto: str) -> str:
     return _ESPACOS.sub(" ", sem_acento.lower()).strip()
 
 
+_COMBINANTES = re.compile("[\u0300-\u036f]")
+
+
 def nome_chave(nome: str) -> str:
-    """A chave do nome da empresa: a mesma de ``banco_central.s10_nome_chave``."""
-    return _NAO_ALFANUMERICO.sub("", plano(nome))
+    """A chave do nome da empresa: a mesma de ``banco_central.s10_nome_chave``.
+
+    Os mesmos passos, na mesma ordem, dos dois lados: decomposição NFKD, tira os
+    sinais combinantes (U+0300 a U+036F), minúsculas e só letras e números. Os
+    pares de ``banco_central/testes/s10/1_captura_e_decisao.sql`` são conferidos
+    contra esta função.
+    """
+    decomposto = unicodedata.normalize("NFKD", nome or "")
+    return _NAO_ALFANUMERICO.sub("", _COMBINANTES.sub("", decomposto).lower())
+
+
+# Palavras que marcam nome de empresa, de fundo ou de grupo.
+_MARCA_EMPRESA = re.compile(
+    r"\b(banco|bank|grupo|group|capital|ventures?|partners?|investimentos?|participacoes|holding|gestora|asset|"
+    r"fundo|fund|seguros|seguradora|tech|tecnologia|sistemas|digital|pay|labs?|corp|inc|ltda|s\.?a\.?|energia|"
+    r"saude|care|educacao|alimentos|farma|bio|agro|company|co|solutions|solucoes|servicos|industria|comercio)\b")
+# Prenomes comuns no Brasil e os nomes de enchimento. Lista fechada: é um filtro, não uma garantia.
+# São nomes genéricos, usados só para reconhecer nome de pessoa em título de matéria.
+_PRENOMES = frozenset("""
+adriana adriano alberto alessandra alessandro alex alexandre aline amanda ana anderson andre andrea angela antonio
+arthur augusto barbara beatriz bernardo bruna bruno caio camila carla carlos carolina cecilia celso cesar claudia
+claudio cristiane cristiano cristina daniel daniela danilo david debora denise diego diogo douglas edson eduardo
+elaine eliane emerson erica fabiana fabio fabricio felipe fernanda fernando flavia flavio francisco frederico gabriel
+gabriela geraldo gilberto giovanna guilherme gustavo heitor helena henrique hugo igor isabel isabela ivan jaqueline
+joao joaquim jorge jose juliana juliano julio karina larissa laura leandro leonardo leticia livia lucas lucia luciana
+luciano luis luiz luiza marcela marcelo marcia marcio marco marcos maria mariana mario marisa marta mateus matheus
+mauricio mauro michel michele miguel monica murilo natalia nelson nicolas otavio pablo patricia paula paulo pedro
+priscila rafael rafaela raquel raul regina renata renato ricardo rita roberta roberto rodrigo rogerio ronaldo rosa
+samuel sandra sergio silvia simone sofia tatiana thais thiago tiago valeria vanessa vera vicente victor vinicius
+vitor viviane wagner walter william
+""".split())
+_ENCHIMENTO = frozenset({"fulano", "fulana", "beltrano", "beltrana", "sicrano", "sicrana"})
+
+
+def parece_pessoa(nome: str | None) -> bool:
+    """O nome tem cara de pessoa física, e não de empresa?
+
+    Vale quando começa por um prenome comum, tem sobrenome e não leva marca de
+    empresa ("Banco", "Capital", "Tech"). É um filtro que reduz o risco de nome
+    de pessoa nos campos estruturados; não é garantia. Erra para os dois lados:
+    empresa com nome e sobrenome de gente cai aqui, e prenome raro passa.
+    """
+    palavras = plano(nome or "").split()
+    if not palavras or _MARCA_EMPRESA.search(" ".join(palavras)):
+        return False
+    if palavras[0] in _ENCHIMENTO:
+        return True
+    return palavras[0] in _PRENOMES and len(palavras) >= 2
 
 
 def url_chave(url: str) -> str:

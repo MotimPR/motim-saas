@@ -18,9 +18,9 @@ e vêm da configuração.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from motim_crawler.s10.texto import plano, valor_em_dinheiro
+from motim_crawler.s10.texto import parece_pessoa, plano, valor_em_dinheiro
 
 OPERACAO = "operacao"
 BOATO = "boato"
@@ -167,6 +167,8 @@ class Leitura:
     divida_junto: bool = False
     empresa: str | None = None
     contraparte: str | None = None
+    # A contraparte tinha cara de pessoa física e foi tirada: o nome não é guardado.
+    contraparte_pessoa: bool = False
 
     @property
     def conta(self) -> bool:
@@ -226,7 +228,20 @@ def _posicao_no_original(original: str, texto_plano: str, posicao: int) -> int:
 
 
 def ler_materia(titulo: str, resumo: str = "", faixas: Faixas | None = None) -> Leitura:
-    """Classifica uma matéria pelo título e pelo resumo."""
+    """Classifica uma matéria pelo título e pelo resumo.
+
+    Nome com cara de pessoa física não vai para os campos estruturados: a
+    contraparte sai (e fica marcada), e a empresa fica sem identificar.
+    """
+    lida = _ler(titulo, resumo, faixas)
+    if lida.contraparte and parece_pessoa(lida.contraparte):
+        lida = replace(lida, contraparte=None, contraparte_pessoa=True)
+    if lida.empresa and parece_pessoa(lida.empresa):
+        lida = replace(lida, empresa=None)
+    return lida
+
+
+def _ler(titulo: str, resumo: str, faixas: Faixas | None) -> Leitura:
     faixas = faixas or Faixas()
     titulo = " ".join((titulo or "").split())
     if not titulo:

@@ -7,16 +7,22 @@
 [user_agent]
 # Mesma regra da decisão 28 (config/paginas.toml): o User-Agent leva a URL da
 # página da Motim que explica o crawler e como pedir para sair. Enquanto o
-# valor for "a definir", nenhum pedido sai e o comando para com o motivo.
+# valor for "a definir", nenhum pedido sai e o comando para com o motivo e com
+# o código de saída 7 (não configurado), que o workflow trata como "não rodou".
 url_sobre = "a definir"
 
 [coleta]
 intervalo_host_segundos = 2.0
 timeout_segundos = 20.0
+# Tetos da rodada inteira, contando robots.txt. Batido o teto, nenhum pedido sai
+# e o que ficou de fora aparece como falha no relatório. O histórico de 12 meses
+# faz cerca de 170 pedidos de busca e baixa até 2 arquivos da CVM.
+teto_pedidos = 400
+teto_bytes = 300_000_000
 
 [regra]
 # Câmbio e faixas de valor para inferir o tipo quando a matéria não diz.
-# Tudo hipótese, para o Gaba revisar; o câmbio do dia entra numa versão seguinte.
+# Tudo hipótese, para o CEO revisar; o câmbio do dia entra numa versão seguinte.
 cambio_usd = 5.5
 cambio_eur = 6.0
 teto_pre_semente = 5_000_000

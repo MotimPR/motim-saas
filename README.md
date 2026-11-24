@@ -648,13 +648,15 @@ python -m motim_crawler.s10 simular --dias 30 --saida saida_s10
 - Junta as matérias da mesma operação (`dedup.py`): chave por família, empresa e mês da primeira matéria; a operação vale pela data da primeira matéria.
 - Escreve `relatorio.md` (fontes, matérias por leitura, operações por tipo e por idade, operações na janela) e `lote.json`, no formato da função `banco_central.s10_carga`.
 
-Regras de conduta, as mesmas do GET simples: User-Agent com a página da Motim sobre o crawler (com `url_sobre = "a definir"` nenhum pedido sai), robots.txt lido e obedecido, parada do host no primeiro 403 ou 429, redirecionamento não seguido e intervalo por host. O texto inteiro da matéria nunca é lido, e nada contorna paywall.
+Regras de conduta, as mesmas do GET simples: User-Agent com a página da Motim sobre o crawler (com `url_sobre = "a definir"` nenhum pedido sai, e o comando termina com o código 7), robots.txt lido e obedecido, parada do host no primeiro 403 ou 429, redirecionamento não seguido, intervalo por host e teto de pedidos e de bytes por rodada. O texto inteiro da matéria nunca é lido, e nada contorna paywall.
+
+Sobre nome de pessoa: o coletor não busca dado de pessoa, mas título e resumo de matéria pública podem citar executivo, fundador ou investidor, e ficam no lote como vieram. Nos campos estruturados (empresa, contraparte, investidores), nome com cara de pessoa física sai, por um filtro de prenomes que reduz o risco e não o elimina. O relatório, que vai para o resumo do GitHub Actions, só leva a empresa principal, o tipo, o valor, a data e o link.
 
 O que ainda não foi conferido numa rodada real: o endereço de cada feed, os termos de uso de cada site e do RSS do Google News, e o layout do arquivo da CVM. A primeira simulação mede cada fonte, e a falha aparece no relatório com o motivo. O CADE está desligado e não tem leitor.
 
-Limite conhecido da regra: o nome da empresa sai do título por posição (o que vem antes do verbo). Nos 391 trechos da prévia por busca de 24/11/2026, a regra reconheceu 293 das 348 operações e achou a empresa certa em 69 delas, com 168 sem empresa identificada e 56 com o nome errado. Trecho de busca não é título de matéria, então o número com os feeds deve ser outro e ainda não foi medido. Matéria sem empresa identificada não cria operação: fica para revisão.
+Limite conhecido da regra: o nome da empresa sai do título por posição (o que vem logo antes do verbo). Nos 391 trechos da prévia por busca de 24/11/2026, a regra reconheceu 293 das 348 operações e achou a empresa certa em 69 delas, com 168 sem empresa identificada e 56 com o nome errado. Trecho de busca não é título de matéria, então o número com os feeds deve ser outro e ainda não foi medido. Matéria sem empresa identificada não cria operação: fica para revisão.
 
-O workflow `.github/workflows/s10-simulacao.yml` roda a simulação nos dias úteis e por disparo manual, sem segredo e sem gravar em banco. Os rascunhos das migrações da camada de captura estão em `design/s10/`, ainda não aplicados.
+O workflow `.github/workflows/s10-simulacao.yml` roda a simulação nos dias úteis e por disparo manual, sem segredo e sem gravar em banco. Os rascunhos das migrações da camada de captura estão em `design/s10/`, ainda não aplicados, e o roteiro de teste delas em `banco_central/testes/s10/`.
 
 ## Estrutura
 

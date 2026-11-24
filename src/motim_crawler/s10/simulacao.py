@@ -18,7 +18,7 @@ from motim_crawler.s10.cvm import CvmLayout, ler_ipe
 from motim_crawler.s10.dedup import Lida, Operacao, juntar
 from motim_crawler.s10.feeds import FeedIlegivel, Materia, ler_feed, ler_google_news, url_google_news
 from motim_crawler.s10.regra import MA, ler_materia
-from motim_crawler.s10.texto import url_chave
+from motim_crawler.s10.texto import nome_chave, url_chave
 
 FAIXAS_IDADE = ((7, "1. até 7 dias"), (30, "2. de 8 a 30 dias"), (60, "3. de 31 a 60 dias"), (90, "4. de 61 a 90 dias"),
                 (365, "5. de 91 a 365 dias"))
@@ -66,7 +66,12 @@ class Resultado:
 
 
 def _meses(desde: date, hoje: date) -> list[tuple[date, date]]:
-    """Janelas de até 31 dias, da mais antiga para a mais nova, cobrindo o período."""
+    """Janelas de até 31 dias, da mais antiga para a mais nova, cobrindo o período.
+
+    Na consulta cada janela vai com um dia de folga de cada lado, porque não está
+    confirmado se os filtros de data da busca incluem o próprio dia. A matéria
+    repetida entre duas janelas sai na junção por URL.
+    """
     janelas, inicio = [], desde
     while inicio <= hoje:
         fim = min(inicio + timedelta(days=30), hoje)
@@ -99,7 +104,7 @@ def coletar(cliente: ClienteFeeds, config: ConfigS10, *, hoje: date, dias: int) 
         for termo in config.termos:
             for inicio, fim in _meses(desde, hoje):
                 pedidos += 1
-                resposta = cliente.ler(url_google_news(termo, desde=inicio, ate=fim + timedelta(days=1)))
+                resposta = cliente.ler(url_google_news(termo, desde=inicio - timedelta(days=1), ate=fim + timedelta(days=1)))
                 if resposta.desfecho != LIDA:
                     falhas[f"{resposta.desfecho}: {resposta.detalhe}"] += 1
                     continue
@@ -177,9 +182,13 @@ def montar_lote(resultado: Resultado, lote: str) -> dict:
     operacoes = []
     for operacao in resultado.operacoes:
         com_valor = operacao.primeira_com_valor
+        # Investidor com cara de pessoa física não leva o nome: entra como "investidores-anjo".
         investidor = operacao.contraparte if operacao.familia != MA else None
+        if not investidor and operacao.familia != MA and operacao.investidor_pessoa:
+            investidor = "investidores-anjo"
         operacoes.append({
-            "chave": operacao.chave, "familia": operacao.familia, "subtipo": operacao.subtipo,
+            "chave": operacao.chave, "familia": operacao.familia, "empresa_chave": operacao.empresa_chave,
+            "subtipo": operacao.subtipo,
             "classificacao_origem": operacao.origem, "inferido_por": operacao.inferido_por,
             "confianca": operacao.confianca, "tipo_dito": operacao.tipo_dito,
             "data_primeira_materia": operacao.data_primeira_materia.isoformat(),
@@ -197,7 +206,8 @@ def montar_lote(resultado: Resultado, lote: str) -> dict:
             "titulo": m.titulo, "trecho": m.trecho, "publicado_em": m.publicado_em.isoformat() if m.publicado_em else None,
             "publicado_em_origem": m.publicado_em_origem, "consulta": m.consulta, "leitura": lida.leitura.leitura,
             "leitura_motivo": lida.leitura.motivo, "operacao_chave": chave_da_materia.get(chave)})
-    return {"lote": lote, "criado_por": "coletor_s10", "operacoes": operacoes, "materias": materias}
+    # Quem gravou não vai no lote: a função de carga usa um autor fixo.
+    return {"lote": lote, "operacoes": operacoes, "materias": materias}
 
 
 def _tabela(cabecalho: list[str], linhas: list[list[object]]) -> list[str]:
@@ -216,7 +226,13 @@ def _valor(operacao: Operacao) -> str:
 
 
 def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
-    """O relatório da simulação, em Markdown. Só fatos públicos de empresa, sem nome de pessoa."""
+    """O relatório da simulação, em Markdown.
+
+    Traz só a empresa principal de cada operação (quem captou ou foi comprada),
+    o tipo, o valor, a data e o link. Não traz título de matéria nem a
+    contraparte, que podem citar nome de pessoa: o relatório vai para o resumo
+    e para o artefato do GitHub Actions.
+    """
     r, hoje = resultado, resultado.hoje
     idade = lambda o: (hoje - o.data_primeira_materia).days  # noqa: E731
     na_janela = [o for o in r.operacoes if idade(o) <= janela_dias(o.familia)]
@@ -247,8 +263,8 @@ def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
 
     linhas += ["", "## Operações na janela", ""]
     ordenadas = sorted(na_janela, key=lambda o: (idade(o), o.empresa.lower()))
-    linhas += _tabela(["Empresa", "Contraparte", "Subtipo", "Origem", "Confiança", "Valor", "Primeira matéria", "Idade", "Matérias", "Link"],
-                      [[o.empresa, o.contraparte or "", o.subtipo or "sem subtipo", o.origem, o.confianca, _valor(o),
+    linhas += _tabela(["Empresa", "Subtipo", "Origem", "Confiança", "Valor", "Primeira matéria", "Idade", "Matérias", "Link"],
+                      [[o.empresa, o.subtipo or "sem subtipo", o.origem, o.confianca, _valor(o),
                         f"{o.data_primeira_materia:%d/%m/%Y}", f"{idade(o)} dias", len(o.lidas), o.lidas[0].materia.url]
                        for o in ordenadas[:limite_lista]])
     if len(ordenadas) > limite_lista:

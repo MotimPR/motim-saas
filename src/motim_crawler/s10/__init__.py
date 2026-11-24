@@ -8,8 +8,15 @@ acontece aqui.
 
 Nada neste pacote grava no banco central: o comando ``simular`` produz um
 relatório e o lote que a função ``banco_central.s10_carga`` vai receber.
-Nenhum dado de pessoa entra: o texto lido é título e resumo de matéria, e
-investidor pessoa física vira "investidores-anjo".
+
+Sobre nome de pessoa: o coletor não busca dado de pessoa, mas o que ele lê é
+título e resumo de matéria pública, que podem citar executivo, fundador ou
+investidor. O título e o trecho ficam no lote como estão. Nos campos
+estruturados (empresa, contraparte, investidores), nome com cara de pessoa
+física sai: a contraparte fica vazia, o investidor vira "investidores-anjo" e a
+empresa fica sem identificar. É um filtro por lista de prenomes, que reduz o
+risco e não o elimina (``texto.parece_pessoa``). O relatório não leva título,
+trecho nem contraparte.
 
 O desenho está no vault, na nota "Motor de sinais - captação do S10".
 """

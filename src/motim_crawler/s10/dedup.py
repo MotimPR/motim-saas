@@ -4,6 +4,11 @@
   matéria. Subtipo e valor ficam fora da chave, porque os veículos divergem.
 - Matéria nova entra numa operação que já existe quando é da mesma empresa e
   da mesma família e saiu até ``JANELA_JUNCAO_DIAS`` depois da primeira.
+- Dentro dessa janela, a matéria abre outra operação quando sai mais de
+  ``DIAS_MESMO_CICLO`` depois da primeira e diz um tipo diferente do tipo dito
+  da operação (semente em novembro e série A em dezembro são duas rodadas), ou,
+  no M&A, traz outra compradora. No mesmo ciclo de notícia, tipo diferente
+  fica na mesma operação, com confiança baixa, para revisão.
 - A data da operação é a da primeira matéria. Matéria sem data não cria
   operação: fica na lista para revisão.
 - Valor que diverge mais de 15% entre matérias marca ``valor_divergente`` e
@@ -22,6 +27,7 @@ from motim_crawler.s10.regra import MA, Leitura, confianca
 from motim_crawler.s10.texto import nome_chave
 
 JANELA_JUNCAO_DIAS = 45
+DIAS_MESMO_CICLO = 10
 DIVERGENCIA_VALOR = 0.15
 _ORDEM = {"alta": 0, "media": 1, "baixa": 2}
 
@@ -43,6 +49,15 @@ class Operacao:
     contraparte: str | None
     data_primeira_materia: date
     lidas: list[Lida] = field(default_factory=list)
+
+    @property
+    def empresa_chave(self) -> str:
+        return nome_chave(self.empresa)
+
+    @property
+    def investidor_pessoa(self) -> bool:
+        """Alguma matéria trazia investidor ou compradora com cara de pessoa física, sem o nome guardado."""
+        return any(l.leitura.contraparte_pessoa for l in self.lidas)
 
     @property
     def _ditos(self) -> Counter[str]:
@@ -98,11 +113,26 @@ class Operacao:
         return "media" if melhor == "alta" and self.valor_divergente else melhor
 
 
+def _outra_operacao(operacao: Operacao, lida: Lida, quando: date) -> str | None:
+    """O sufixo da chave se a matéria é de outra operação da mesma empresa, ou None."""
+    if (quando - operacao.data_primeira_materia).days <= DIAS_MESMO_CICLO:
+        return None
+    dito_da_operacao = operacao._ditos.most_common(1)[0][0] if operacao._ditos else None
+    dito_novo = lida.leitura.subtipo if lida.leitura.origem == "dito" else None
+    if lida.leitura.familia != MA and dito_novo and dito_da_operacao and dito_novo != dito_da_operacao:
+        return dito_novo
+    if lida.leitura.familia == MA and lida.leitura.contraparte and operacao.contraparte \
+            and nome_chave(lida.leitura.contraparte) != nome_chave(operacao.contraparte):
+        return nome_chave(lida.leitura.contraparte)
+    return None
+
+
 def juntar(lidas: list[Lida]) -> tuple[list[Operacao], list[Lida]]:
     """Agrupa as matérias de operação. Devolve as operações e as matérias que ficaram de fora
     (sem data ou sem empresa identificada), para revisão."""
     operacoes: list[Operacao] = []
     abertas: dict[tuple[str, str], Operacao] = {}
+    chaves: set[str] = set()
     sobra: list[Lida] = []
     datadas = [l for l in lidas if l.leitura.conta and l.materia.publicado_em and (l.materia.empresa or l.leitura.empresa)]
     sobra.extend(l for l in lidas if l.leitura.conta and l not in datadas)
@@ -111,10 +141,15 @@ def juntar(lidas: list[Lida]) -> tuple[list[Operacao], list[Lida]]:
         base = (lida.leitura.familia, nome_chave(empresa))
         quando = lida.materia.publicado_em
         operacao = abertas.get(base)
-        if operacao is None or quando - operacao.data_primeira_materia > timedelta(days=JANELA_JUNCAO_DIAS):
-            operacao = Operacao(f"{base[0]}|{base[1]}|{quando:%Y-%m}", base[0], empresa,
-                                lida.leitura.contraparte if lida.leitura.familia == MA or lida.leitura.contraparte else None,
-                                quando)
+        sufixo = None
+        if operacao is not None and quando - operacao.data_primeira_materia <= timedelta(days=JANELA_JUNCAO_DIAS):
+            sufixo = _outra_operacao(operacao, lida, quando)
+        if operacao is None or sufixo or quando - operacao.data_primeira_materia > timedelta(days=JANELA_JUNCAO_DIAS):
+            chave = f"{base[0]}|{base[1]}|{quando:%Y-%m}"
+            if chave in chaves:
+                chave = f"{chave}|{sufixo or len(chaves)}"
+            chaves.add(chave)
+            operacao = Operacao(chave, base[0], empresa, lida.leitura.contraparte, quando)
             abertas[base] = operacao
             operacoes.append(operacao)
         elif operacao.contraparte is None and lida.leitura.contraparte:

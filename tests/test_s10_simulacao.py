@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 from datetime import date
 
-from motim_crawler.s10.__main__ import SAIDA_ARGUMENTO, SAIDA_FALHA, SAIDA_OK, SAIDA_PARCIAL, main
+from motim_crawler.s10.__main__ import SAIDA_ARGUMENTO, SAIDA_FALHA, SAIDA_OK, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR, main
 from motim_crawler.s10.dedup import Lida, juntar
 from motim_crawler.s10.feeds import Materia
 from motim_crawler.s10.regra import ler_materia
-from motim_crawler.s10.simulacao import faixa_idade, janela_dias
+from motim_crawler.s10.simulacao import Resultado, faixa_idade, janela_dias, montar_lote, relatorio
 from tests.paginas_falsas import TransporteFalso
 from tests.s10_falsos import CONFIG_TOML, google_news, ipe_zip, resposta, rss, url_google_news
 
@@ -80,6 +80,52 @@ def test_materia_sem_data_ou_sem_empresa_nao_cria_operacao_e_boato_fica_de_fora(
     assert not operacoes and len(sobra) == 2
 
 
+def test_semente_e_serie_a_em_meses_seguidos_sao_duas_operacoes():
+    operacoes, _ = juntar([
+        _lida("Acme capta R$ 5 milhões em seed", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Acme capta R$ 80 milhões em série A", date(2026, 12, 1), "https://a.example/2"),
+    ])
+    assert [(o.chave, o.subtipo, o.confianca) for o in operacoes] == [
+        ("investimento|acme|2026-11", "semente", "alta"), ("investimento|acme|2026-12", "serie_a", "alta")]
+
+
+def test_duas_rodadas_no_mesmo_mes_ganham_chaves_diferentes():
+    operacoes, _ = juntar([
+        _lida("Acme capta rodada seed", date(2026, 11, 2), "https://a.example/1"),
+        _lida("Acme capta Série A de R$ 80 milhões", date(2026, 11, 20), "https://a.example/2"),
+        _lida("Acme capta Série A", date(2026, 11, 22), "https://a.example/3"),
+    ])
+    assert [(o.chave, len(o.lidas)) for o in operacoes] == [("investimento|acme|2026-11", 1), ("investimento|acme|2026-11|serie_a", 2)]
+
+
+def test_duas_compradoras_diferentes_da_mesma_empresa_sao_duas_operacoes():
+    operacoes, _ = juntar([
+        _lida("Orbe compra Acme", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Lumen compra Acme", date(2026, 11, 25), "https://a.example/2"),
+    ])
+    assert [(o.chave, o.contraparte) for o in operacoes] == [("ma|acme|2026-11", "Orbe"), ("ma|acme|2026-11|lumen", "Lumen")]
+
+
+def test_nome_com_cara_de_pessoa_nao_vai_para_o_lote_nem_para_o_relatorio(tmp_path):
+    lidas = [
+        _lida("Fulano compra 30% da Acme", date(2026, 11, 3), "https://a.example/1"),
+        _lida("Lumen é comprada por Maria Souza", date(2026, 11, 4), "https://a.example/2"),
+        _lida("João Silva capta R$ 5 milhões", date(2026, 11, 5), "https://a.example/3"),
+    ]
+    assert [(l.leitura.empresa, l.leitura.contraparte, l.leitura.contraparte_pessoa) for l in lidas] == [
+        ("Acme", None, True), ("Lumen", None, True), (None, None, False)]
+    operacoes, sobra = juntar(lidas)
+    resultado = Resultado(HOJE, 30, [], lidas, operacoes, sobra)
+    lote = montar_lote(resultado, "teste")
+    por_chave = {o["chave"]: o for o in lote["operacoes"]}
+    # O investidor pessoa física vira "investidores-anjo"; a compradora pessoa física não vira parte.
+    assert por_chave["investimento|acme|2026-11"]["investidores"] == ["investidores-anjo"]
+    assert por_chave["ma|lumen|2026-11"]["partes"] == [{"nome": "Lumen", "papel": "comprada"}]
+    assert len(sobra) == 1  # a matéria cujo sujeito é uma pessoa fica sem empresa, para revisão
+    estruturado = json.dumps(lote["operacoes"], ensure_ascii=False) + relatorio(resultado)
+    assert not any(nome in estruturado for nome in ("Fulano", "Maria", "Souza", "João", "Silva"))
+
+
 def test_faixas_de_idade_e_janela():
     assert [faixa_idade(d) for d in (0, 7, 8, 30, 31, 60, 61, 90, 91, 365, 366)] == [
         "1. até 7 dias", "1. até 7 dias", "2. de 8 a 30 dias", "2. de 8 a 30 dias", "3. de 31 a 60 dias", "3. de 31 a 60 dias",
@@ -102,9 +148,10 @@ def _mundo(tmp_path, feed_status: int = 200):
         ("Acme capta seed", "https://gazeta.example/antiga", "", "Thu, 01 Jan 2026 12:00:00 -0300"),
     ])
     t.respostas["https://gazeta.example/feed/"] = resposta("https://gazeta.example/feed/", feed, feed_status)
-    busca = url_google_news("startup capta rodada", desde=date(2026, 9, 25), ate=date(2026, 10, 26))
+    # Duas janelas de 31 dias, cada uma com um dia de folga de cada lado na consulta.
+    busca = url_google_news("startup capta rodada", desde=date(2026, 9, 24), ate=date(2026, 10, 26))
     t.respostas[busca] = resposta(busca, google_news([]))
-    busca2 = url_google_news("startup capta rodada", desde=date(2026, 10, 26), ate=date(2026, 11, 25))
+    busca2 = url_google_news("startup capta rodada", desde=date(2026, 10, 25), ate=date(2026, 11, 25))
     t.respostas[busca2] = resposta(busca2, google_news([
         ("Acme levanta R$ 80 milhões em Série A", "Diário Fictício", "https://news.google.com/rss/articles/abc?oc=5", "Wed, 04 Nov 2026 10:00:00 GMT")]))
     cvm = "https://dados.example/ipe_cia_aberta_2026.zip"
@@ -128,6 +175,7 @@ def test_simulacao_de_ponta_a_ponta_escreve_relatorio_e_lote(tmp_path, capsys):
     # A matéria da busca saiu antes: a operação vale pela data dela, e o valor é o dela.
     assert (acme["subtipo"], acme["data_primeira_materia"], acme["confianca"], acme["extensao"]) == ("serie_a", "2026-11-04", "media", True)
     assert (acme["valor"], acme["moeda"], acme["partes"]) == (80e6, "BRL", [{"nome": "Acme", "papel": "captou"}])
+    assert acme["empresa_chave"] == "acme" and "criado_por" not in lote
     assert operacoes["ma|lumen|2026-10"]["partes"] == [{"nome": "Lumen", "papel": "comprada"}, {"nome": "Orbe", "papel": "compradora"}]
     norte = operacoes["divida|nortesa|2026-11"]
     assert (norte["subtipo"], norte["partes"]) == ("divida", [{"nome": "NORTE S.A.", "cnpj": "00.000.000/0001-00", "papel": "captou"}])
@@ -146,6 +194,8 @@ def test_simulacao_de_ponta_a_ponta_escreve_relatorio_e_lote(tmp_path, capsys):
     assert "| serie_a | abordar | 0 | 1 | 0 | 0 | 0 | 0 | 1 |" in texto
     assert "| portal_gazeta_ficticia | 1 | 1 | 5 | nenhuma |" in texto
     assert "—" not in texto
+    # O relatório vai para o resumo do Actions: só a empresa principal, sem contraparte nem título.
+    assert "Contraparte" not in texto and "Orbe" not in texto and "liderada" not in texto
 
 
 def test_fonte_que_falha_aparece_no_relatorio_e_a_rodada_sai_parcial(tmp_path):
@@ -169,8 +219,10 @@ def test_sem_a_pagina_do_crawler_nenhum_pedido_sai(tmp_path, capsys):
     config = tmp_path / "s10.toml"
     config.write_text(CONFIG_TOML.replace('url_sobre = "https://motim.example/crawler"', 'url_sobre = "a definir"'), encoding="utf-8")
     t = TransporteFalso()
-    assert main(["simular", "--saida", str(tmp_path / "s"), "--config", str(config)], transporte=t, hoje=HOJE) == SAIDA_ARGUMENTO
+    # Código próprio, para o workflow tratar como "não rodou" e não como falha.
+    assert main(["simular", "--saida", str(tmp_path / "s"), "--config", str(config)], transporte=t, hoje=HOJE) == SAIDA_SEM_CONFIGURAR
     assert not t.pedidos and "a definir" in capsys.readouterr().err
+    assert SAIDA_SEM_CONFIGURAR not in (SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_PARCIAL)
 
 
 def test_argumento_invalido(tmp_path):

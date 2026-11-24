@@ -39,6 +39,8 @@ class ConfigS10:
     url_sobre: str | None
     intervalo_host: float
     timeout: float
+    teto_pedidos: int
+    teto_bytes: int
     faixas: Faixas
     portais: tuple[Portal, ...]
     google_news_ligada: bool
@@ -85,7 +87,10 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigS10:
         url_sobre = None if isinstance(bruta, str) and bruta.strip() == A_DEFINIR else validar_url_sobre(str(bruta))
     except ErroConfigPaginas as exc:
         raise ErroConfigS10(str(exc)) from None
-    coleta = _secao(dados, "coleta", {"intervalo_host_segundos", "timeout_segundos"})
+    coleta = _secao(dados, "coleta", {"intervalo_host_segundos", "timeout_segundos", "teto_pedidos", "teto_bytes"})
+    if not (isinstance(coleta["teto_pedidos"], int) and isinstance(coleta["teto_bytes"], int)) \
+            or coleta["teto_pedidos"] <= 0 or coleta["teto_bytes"] <= 0:
+        raise ErroConfigS10("[coleta] teto_pedidos e teto_bytes precisam ser inteiros positivos")
     regra = _secao(dados, "regra", {"cambio_usd", "cambio_eur", "teto_pre_semente", "teto_semente", "teto_serie_a",
                                     "teto_serie_b"})
     tetos = [float(regra[c]) for c in ("teto_pre_semente", "teto_semente", "teto_serie_a", "teto_serie_b")]
@@ -115,6 +120,7 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigS10:
     layout = LayoutIpe(cvm["arquivo"], cvm["codificacao"], cvm["separador"], cvm["coluna_empresa"], cvm["coluna_cnpj"],
                        cvm["coluna_categoria"], cvm["coluna_assunto"], cvm["coluna_data"], cvm["coluna_link"],
                        tuple(cvm["categorias"]), tuple(cvm["termos_assunto"]))
-    return ConfigS10(url_sobre, float(coleta["intervalo_host_segundos"]), float(coleta["timeout_segundos"]), faixas,
+    return ConfigS10(url_sobre, float(coleta["intervalo_host_segundos"]), float(coleta["timeout_segundos"]),
+                     coleta["teto_pedidos"], coleta["teto_bytes"], faixas,
                      tuple(portais), bool(gn["ligada"]), tuple(t.strip() for t in gn["termos"]), bool(cvm["ligada"]),
                      _https(cvm["url"], "[cvm] url"), int(cvm["teto_bytes"]), layout, False)

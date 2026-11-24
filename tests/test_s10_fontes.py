@@ -32,6 +32,19 @@ def test_rss_guarda_a_data_da_propria_materia_no_dia_de_brasilia():
     assert {m.fonte for m in materias} == {"portal_gazeta_ficticia"} and {m.descoberta for m in materias} == {"rss"}
 
 
+def test_atom_sem_data_de_publicacao_usa_a_de_atualizacao_e_diz_isso():
+    corpo = ('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Acme capta seed</title>'
+             '<link rel="alternate" href="https://gazeta.example/a"/><updated>2026-11-12T09:00:00-03:00</updated></entry></feed>').encode()
+    (materia,) = ler_feed(corpo, fonte="portal_gazeta_ficticia", veiculo="Gazeta Fictícia")
+    assert (materia.publicado_em, materia.publicado_em_origem) == (date(2026, 11, 12), "feed_atualizado")
+
+
+def test_data_rfc_sem_fuso_vale_como_utc():
+    # "-0000" quer dizer UTC com o fuso de origem desconhecido: 01:30 UTC do dia 4 ainda é dia 3 em Brasília.
+    corpo = rss([("Acme capta Série A", "https://gazeta.example/a", "", "Wed, 04 Nov 2026 01:30:00 -0000")])
+    assert ler_feed(corpo, fonte="portal_x", veiculo="X")[0].publicado_em == date(2026, 11, 3)
+
+
 def test_atom_tambem_e_lido():
     corpo = ('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Acme capta seed</title>'
              '<link rel="alternate" href="https://gazeta.example/a"/><published>2026-11-10T09:00:00-03:00</published>'
@@ -145,6 +158,28 @@ def test_arquivo_cortado_no_teto_e_erro_e_http_puro_e_recusado():
     assert "http://gazeta.example/feed/" not in t.urls
 
 
+def test_teto_de_pedidos_da_rodada_para_antes_de_pedir():
+    t = TransporteFalso()
+    for host in ("a.example", "b.example"):
+        t.robots(host)
+        t.respostas[f"https://{host}/feed/"] = resposta(f"https://{host}/feed/", rss([]))
+    cliente = ClienteFeeds(t, url_sobre=URL_SOBRE, teto_pedidos=3, dormir=lambda s: None, agora=lambda: 0.0)
+    assert cliente.ler("https://a.example/feed/").desfecho == cli.LIDA      # robots.txt e feed: 2 pedidos
+    assert cliente.ler("https://b.example/feed/").desfecho == cli.TETO      # host novo pede 2, só cabe 1
+    assert cliente.ler("https://a.example/feed/").desfecho == cli.LIDA      # host já lido pede 1
+    assert cliente.ler("https://a.example/feed/").desfecho == cli.TETO
+    assert cliente.pedidos == 3 and "https://b.example/robots.txt" not in t.urls
+
+
+def test_teto_de_bytes_da_rodada_para_antes_de_pedir():
+    t = TransporteFalso()
+    t.robots("a.example")
+    t.respostas["https://a.example/feed/"] = resposta("https://a.example/feed/", rss([]))
+    cliente = ClienteFeeds(t, url_sobre=URL_SOBRE, teto_bytes=10, dormir=lambda s: None, agora=lambda: 0.0)
+    assert cliente.ler("https://a.example/feed/").desfecho == cli.LIDA
+    assert cliente.ler("https://a.example/feed/").desfecho == cli.TETO
+
+
 def test_cliente_espera_o_intervalo_do_host():
     esperas: list[float] = []
     t = TransporteFalso()
@@ -166,6 +201,7 @@ def test_config_padrao_do_repositorio_carrega_e_nasce_sem_user_agent():
     ('codigo = "portal_gazeta_ficticia"', 'codigo = "noticia"', "portal_<nome>"),
     ("[cade]\nligada = false", "[cade]\nligada = true", "leitor do CADE"),
     ("timeout_segundos = 20.0", "timeout_segundos = 20.0\nextra = 1", "desconhecidas"),
+    ("teto_pedidos = 400", "teto_pedidos = 0", "inteiros positivos"),
 ])
 def test_config_invalida_e_recusada(tmp_path, de, para, erro):
     assert de in CONFIG_TOML

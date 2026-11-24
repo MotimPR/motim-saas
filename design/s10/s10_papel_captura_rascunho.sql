@@ -1,10 +1,23 @@
 -- Migração do S10: papel restrito do coletor (RASCUNHO para revisão).
 --
--- Aplicada depois da migração de captura do S10 e da base do motor de sinais,
--- com o OK do Felipe. O papel só executa a função de carga: não lê nenhuma
--- tabela nem visão. Nasce sem login; a senha é definida pelo Felipe no painel
--- do Supabase, e a conexão vira segredo no GitHub. Nada disso passa pelo
--- repositório nem pelo chat.
+-- Aplicada depois da migração de captura do S10, com o OK do growth. O papel
+-- nasce sem login; a senha é definida pelo growth no painel do Supabase, e a
+-- conexão vira segredo no GitHub. Nada disso passa pelo repositório nem pelo
+-- chat.
+--
+-- O papel NÃO recebe uso do esquema banco_central. Ele só enxerga um esquema
+-- próprio, s10_coletor, com uma função só, que repassa o lote para a
+-- banco_central.s10_carga. Assim o coletor não executa nenhuma função do
+-- banco_central, nem as que existem hoje nem as que forem criadas depois sem o
+-- revoke (as security definer, como restaurar, destravar e juntar_empresas,
+-- entre elas).
+--
+-- Por que não um revoke de privilégio padrão: o Postgres não deixa tirar, por
+-- esquema, o EXECUTE que toda função nova dá a PUBLIC. "alter default
+-- privileges in schema ... revoke execute on functions from public" não tem
+-- efeito (conferido num Postgres 16: a função criada depois continua
+-- executável). Só o revoke global, sem "in schema", funciona, e ele vale para
+-- todos os esquemas do banco: é decisão do repositório, não desta migração.
 
 do $$
 begin
@@ -12,5 +25,15 @@ begin
         create role s10_captura nologin;
     end if;
 end $$;
-grant usage on schema banco_central to s10_captura;
-grant execute on function banco_central.s10_carga(jsonb) to s10_captura;
+
+create schema s10_coletor;
+revoke all on schema s10_coletor from public, anon, authenticated, service_role;
+
+create function s10_coletor.carga(p jsonb) returns jsonb
+    language sql security definer set search_path = '' as $$
+    select banco_central.s10_carga(p)
+$$;
+revoke all on function s10_coletor.carga(jsonb) from public, anon, authenticated, service_role;
+
+grant usage on schema s10_coletor to s10_captura;
+grant execute on function s10_coletor.carga(jsonb) to s10_captura;

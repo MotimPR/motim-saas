@@ -11,7 +11,8 @@ crawler), aplicadas a RSS, Atom e ao zip de dados abertos:
   de User-Agent;
 - redirecionamento não é seguido: o destino aparece no relatório, para o
   endereço da fonte ser corrigido na configuração;
-- timeout explícito, intervalo mínimo por host e teto de bytes por pedido.
+- timeout explícito, intervalo mínimo por host, teto de bytes por pedido e teto
+  de pedidos e de bytes por rodada. Batido o teto da rodada, nenhum pedido sai.
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagi
 TIMEOUT_SEGUNDOS = 20.0
 INTERVALO_MINIMO_HOST_SEGUNDOS = 2.0
 TETO_BYTES_FEED = 2_000_000
+# Tetos da rodada inteira (pedidos de feed, de arquivo e de robots.txt).
+TETO_PEDIDOS_RODADA = 400
+TETO_BYTES_RODADA = 300_000_000
 ACEITA = "application/rss+xml, application/atom+xml, application/xml, text/xml, application/zip;q=0.9, */*;q=0.1"
 
 LIDA = "lida"
@@ -36,6 +40,7 @@ BLOQUEADA = "bloqueada"
 REDIRECIONADA = "redirecionada"
 ERRO = "erro"
 HOST_DESLIGADO = "host_desligado"
+TETO = "teto"
 
 
 @dataclass(frozen=True)
@@ -52,11 +57,14 @@ class ClienteFeeds:
 
     def __init__(self, transporte: Transporte, *, url_sobre: str, timeout: float = TIMEOUT_SEGUNDOS,
                  intervalo_host: float = INTERVALO_MINIMO_HOST_SEGUNDOS,
+                 teto_pedidos: int = TETO_PEDIDOS_RODADA, teto_bytes: int = TETO_BYTES_RODADA,
                  dormir: Callable[[float], None] = time.sleep, agora: Callable[[], float] = time.monotonic) -> None:
         self._transporte = transporte
         self.user_agent = user_agent(url_sobre)
         self.timeout = timeout
         self.intervalo_host = intervalo_host
+        self.teto_pedidos = teto_pedidos
+        self.teto_bytes = teto_bytes
         self._dormir = dormir
         self._agora = agora
         self.pedidos = 0
@@ -116,6 +124,10 @@ class ClienteFeeds:
             return ResultadoFeed(ERRO, url, detalhe="a fonte precisa ser uma URL https")
         if host in self.desligados:
             return ResultadoFeed(HOST_DESLIGADO, url, detalhe=self.desligados[host])
+        # O robots.txt de um host novo também é um pedido: sobra espaço para os dois?
+        precisa = 1 if host in self._robots else 2
+        if self.pedidos + precisa > self.teto_pedidos or self.bytes_lidos >= self.teto_bytes:
+            return ResultadoFeed(TETO, url, detalhe="teto de pedidos ou de bytes da rodada")
         robots = self._robots_do_host(partes.scheme, host, partes.netloc)
         if host in self.desligados:
             return ResultadoFeed(BLOQUEADA, url, 429, detalhe=self.desligados[host])

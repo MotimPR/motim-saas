@@ -46,6 +46,8 @@ url_sobre = "https://motim.example/crawler"
 [coleta]
 intervalo_host_segundos = 2.0
 timeout_segundos = 20.0
+teto_pedidos = 400
+teto_bytes = 300000000
 [regra]
 cambio_usd = 5.5
 cambio_eur = 6.0

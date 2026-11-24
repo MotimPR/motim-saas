@@ -39,7 +39,8 @@ class Materia:
     veiculo: str
     trecho: str = ""
     publicado_em: date | None = None
-    # "rss", "registro_oficial" ou "sem_data".
+    # "rss", "feed_atualizado" (o Atom só trouxe a data de atualização, que pode
+    # ser mais nova que a publicação), "registro_oficial" ou "sem_data".
     publicado_em_origem: str = "sem_data"
     consulta: str | None = None
     # Registro oficial já traz a empresa e o CNPJ, sem depender do título.
@@ -55,13 +56,16 @@ def _data(texto: str | None) -> date | None:
     momento: datetime | None = None
     try:
         momento = parsedate_to_datetime(bruto)
+        if momento.tzinfo is None:
+            # RFC 822 sem fuso ou com "-0000": a hora é UTC, com o fuso de origem desconhecido.
+            momento = momento.replace(tzinfo=timezone.utc)
     except (TypeError, ValueError, IndexError):
         try:
             momento = datetime.fromisoformat(bruto.replace("Z", "+00:00"))
         except ValueError:
             return None
-    if momento.tzinfo is None:
-        momento = momento.replace(tzinfo=BRASILIA)
+        if momento.tzinfo is None:
+            momento = momento.replace(tzinfo=BRASILIA)  # ISO sem fuso, de portal brasileiro
     return momento.astimezone(BRASILIA).date()
 
 
@@ -69,13 +73,13 @@ def _texto(no: ET.Element | None) -> str:
     return (no.text or "").strip() if no is not None else ""
 
 
-def _materia(fonte, descoberta, veiculo, url, titulo, resumo, quando, consulta) -> Materia | None:
+def _materia(fonte, descoberta, veiculo, url, titulo, resumo, quando, consulta, origem="rss") -> Materia | None:
     titulo = sem_html(titulo, 300)
     if not titulo or not url:
         return None
     publicado = _data(quando)
     return Materia(fonte, descoberta, url.strip(), titulo, veiculo, sem_html(resumo, LIMITE_TRECHO), publicado,
-                   "rss" if publicado else "sem_data", consulta)
+                   origem if publicado else "sem_data", consulta)
 
 
 def _raiz(corpo: bytes) -> ET.Element:
@@ -97,9 +101,12 @@ def ler_feed(corpo: bytes, *, fonte: str, veiculo: str) -> list[Materia]:
         for entrada in raiz.iter(f"{_ATOM}entry"):
             link = next((no.get("href", "") for no in entrada.findall(f"{_ATOM}link")
                          if no.get("rel", "alternate") == "alternate"), "")
-            quando = _texto(entrada.find(f"{_ATOM}published")) or _texto(entrada.find(f"{_ATOM}updated"))
+            publicada = _texto(entrada.find(f"{_ATOM}published"))
+            # Sem a data de publicação, vale a de atualização, com a origem dizendo isso:
+            # matéria antiga atualizada pode parecer nova.
+            quando, origem = (publicada, "rss") if publicada else (_texto(entrada.find(f"{_ATOM}updated")), "feed_atualizado")
             materias.append(_materia(fonte, "rss", veiculo, link, _texto(entrada.find(f"{_ATOM}title")),
-                                     _texto(entrada.find(f"{_ATOM}summary")), quando, None))
+                                     _texto(entrada.find(f"{_ATOM}summary")), quando, None, origem))
     else:
         raise FeedIlegivel(f"raiz desconhecida: {raiz.tag}")
     return [m for m in materias if m is not None]

@@ -1,33 +1,37 @@
 -- Migração do S10: camada de captura de investimento e M&A (RASCUNHO para revisão).
 --
--- Decisões do Felipe em 24/11/2026 (contrato do motor de sinais, seção 8):
+-- Decisões do growth em 24/11/2026 (contrato do motor de sinais, seções 8 e 11):
 -- captar toda operação anunciada, de qualquer empresa, com a data de cada
 -- matéria e 12 meses de histórico, e só depois qualificar a empresa como ICP.
 -- Estas tabelas NÃO são tabelas de sinais: a linha só vira sinal, na estrutura
--- da migração base do motor (chat do S01), depois de o ICP ser confirmado.
+-- da migração base do motor, depois de o ICP ser decidido.
 --
--- Depende da 0001 e do repositório do outbound (repositorio_1_auditoria e
--- repositorio_2_outbound, aplicadas em 24/11/2026): usa a tabela cargas, o
--- carimbo, a auditoria e a exclusão como marcação de lá. Não toca em sinais,
--- pessoas, contatos nem em nenhuma tabela existente. A geração do sinal a
--- partir da parte confirmada entra numa migração seguinte, depois de a base
--- do motor de sinais estar aplicada. Usa também a função comum
--- empresa_decide_icp, da migração s01_carga_e_classificacao, e por isso vem
--- depois das duas migrações do S01. O papel restrito do coletor fica em
--- s10_papel_captura_rascunho.sql, aprovado à parte.
+-- Depende da 0001, do repositório do outbound (tabela cargas com o tipo
+-- motor_sinais, carimbo, auditoria e exclusão como marcação) e das duas
+-- migrações do S01 (usa sinal_fonte_valida e empresa_decide_icp). Não toca em
+-- sinais, pessoas, contatos nem em nenhuma tabela existente. A geração do sinal
+-- a partir da parte decidida entra numa migração seguinte. O papel restrito do
+-- coletor fica em s10_papel_captura_rascunho.sql, aprovado à parte.
 --
--- Nenhum dado de pessoa: investidor pessoa física entra como "investidores-anjo".
+-- Sobre nome de pessoa: estas tabelas não têm coluna de pessoa, mas o título e
+-- o trecho de uma matéria pública podem citar executivo, fundador ou
+-- investidor, e ficam guardados como vieram. Nos campos estruturados (nome da
+-- parte, investidores), o coletor tira o nome com cara de pessoa física por um
+-- filtro de prenomes, que reduz o risco e não o elimina.
+--
 -- RLS ligada e forçada e nenhum privilégio para public, anon, authenticated e
--- service_role, como na 0001. Colunas comuns, carimbo, auditoria e exclusão
--- como marcação seguem o repositório. Migração aplicada não se edita.
+-- service_role, como na 0001. Auditoria só em operações e partes, onde ficam as
+-- decisões de pessoa; matéria é notícia pública, que dá para coletar de novo.
+-- Migração aplicada não se edita.
 
--- 1. Chave de nome: minúsculas, sem acento e só letras e números. O coletor
--- calcula a mesma chave em Python, e um teste confere as duas.
+-- 1. Chave de nome. Os mesmos passos, na mesma ordem, de
+-- motim_crawler.s10.texto.nome_chave: decomposição NFKD, tira os sinais
+-- combinantes (U+0300 a U+036F), minúsculas e só letras e números. O roteiro
+-- de teste confere uma lista de pares dos dois lados.
 create function banco_central.s10_nome_chave(p text) returns text
-    language sql immutable set search_path = banco_central, pg_temp as $$
+    language sql immutable set search_path = banco_central, pg_catalog, pg_temp as $$
     select regexp_replace(
-        translate(lower(coalesce(p, '')),
-                  'áàâãäéèêëíìîïóòôõöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn'),
+        lower(regexp_replace(normalize(coalesce(p, ''), NFKD), '[\u0300-\u036F]', '', 'g')),
         '[^a-z0-9]+', '', 'g')
 $$;
 
@@ -36,6 +40,8 @@ create table banco_central.s10_operacoes (
   id bigint generated always as identity not null,
   chave text not null,
   familia text not null,
+  -- A chave de nome da empresa principal (quem captou; no M&A, a comprada).
+  empresa_chave text not null,
   subtipo text,
   classificacao_origem text not null,
   inferido_por text,
@@ -106,10 +112,11 @@ create table banco_central.s10_materias (
   constraint s10_materias_pkey primary key (id),
   constraint s10_materias_url_chave_key unique (url_chave),
   constraint s10_materias_carga_id_fkey foreign key (carga_id) references banco_central.cargas(id),
-  constraint s10_materias_fonte_check check (fonte ~ '^(portal_[a-z0-9_]+|google_alerts|brave|cvm|cade|cowork_sales_navigator|apollo|manual)$'),
+  -- O vocabulário de fonte é o do motor de sinais, numa função só.
+  constraint s10_materias_fonte_check check (banco_central.sinal_fonte_valida(fonte)),
   constraint s10_materias_descoberta_check check (descoberta is null or descoberta = any (array['rss', 'google_news', 'google_alerts', 'brave', 'cvm', 'cade', 'cowork', 'manual'])),
   constraint s10_materias_trecho_check check (trecho is null or char_length(trecho) <= 500),
-  constraint s10_materias_data_origem_check check (publicado_em_origem = any (array['rss', 'metadado_pagina', 'registro_oficial', 'trecho_busca', 'sem_data'])),
+  constraint s10_materias_data_origem_check check (publicado_em_origem = any (array['rss', 'feed_atualizado', 'metadado_pagina', 'registro_oficial', 'trecho_busca', 'sem_data'])),
   constraint s10_materias_data_check check ((publicado_em is null) = (publicado_em_origem = 'sem_data')),
   constraint s10_materias_leitura_check check (leitura = any (array['nova', 'operacao', 'boato', 'fora_do_tema', 'sem_trecho'])),
   constraint s10_materias_operacao_id_fkey foreign key (operacao_id) references banco_central.s10_operacoes(id) on delete set null
@@ -170,6 +177,7 @@ create table banco_central.s10_operacao_partes (
 create index s10_materias_operacao_id_idx on banco_central.s10_materias (operacao_id);
 create index s10_materias_publicado_em_idx on banco_central.s10_materias (publicado_em);
 create index s10_operacoes_data_idx on banco_central.s10_operacoes (data_primeira_materia);
+create index s10_operacoes_empresa_idx on banco_central.s10_operacoes (familia, empresa_chave, data_primeira_materia);
 create index s10_operacao_partes_empresa_id_idx on banco_central.s10_operacao_partes (empresa_id);
 create index s10_operacao_partes_nome_chave_idx on banco_central.s10_operacao_partes (nome_chave);
 create index s10_operacao_partes_pendente_idx on banco_central.s10_operacao_partes (icp_proposto) where icp_decisao is null;
@@ -209,69 +217,133 @@ select p.id as parte_id, o.id as operacao_id, p.empresa_id, p.nome as empresa, p
  where p.excluido_em is null;
 
 -- 6. Função de carga: recebe o lote do coletor e grava matérias, operações e
--- partes. Abre uma linha em cargas e a fecha com o resumo. Pode rodar de novo
--- com o mesmo lote sem duplicar. Casa a parte com o banco só por domínio ou
--- por página do LinkedIn; nome igual vira candidata a revisar, nunca
--- casamento. Não lê nem devolve dado de pessoa: devolve contagens.
--- O tipo da carga é "manual", o único da lista de cargas que serve; um tipo
--- próprio do motor de sinais é proposta para o contrato.
+-- partes. Abre uma linha em cargas, com o tipo motor_sinais, e a fecha com o
+-- resumo. Pode rodar de novo com o mesmo lote sem duplicar. Não lê nem devolve
+-- dado de pessoa: devolve contagens.
+--
+-- Quem gravou é sempre 'coletor_s10': o autor não vem do lote, para quem só
+-- tem permissão de executar não gravar em nome de outra pessoa.
+--
+-- Como acha a operação que já existe:
+--   1. pela chave do lote, inclusive operação excluída. Operação excluída não
+--      volta: é o falso positivo que alguém apagou. As matérias novas ficam
+--      ligadas a ela, fora das filas, e nada mais muda.
+--   2. sem a chave, por família, empresa e data da primeira matéria a até 45
+--      dias, só entre as não excluídas. A chave do coletor leva o mês da
+--      primeira matéria que ele viu, e esse mês muda quando a matéria mais
+--      antiga sai da janela de leitura; sem este passo a operação duplicaria.
+--      Não vale como a mesma operação quando as duas dizem o tipo, os tipos são
+--      diferentes e as datas estão a mais de 10 dias (semente em novembro e
+--      série A em dezembro são duas rodadas).
+--
+-- Dado melhor numa rodada seguinte entra: subtipo que estava vazio é
+-- preenchido, e tipo dito pela matéria vence tipo inferido. Dois tipos ditos
+-- diferentes para a mesma operação baixam a confiança e pedem revisão, como
+-- duas compradoras diferentes. Revisão já feita por pessoa não é desfeita.
+--
+-- Casa a parte com o banco só por domínio ou por página do LinkedIn; nome
+-- igual vira candidata a revisar, nunca casamento (ver s10_confirma_empresa).
 create function banco_central.s10_carga(p jsonb) returns jsonb
     language plpgsql security definer set search_path = banco_central, pg_catalog, pg_temp as $$
 declare
     v_lote text := p->>'lote';
-    v_por text := coalesce(nullif(p->>'criado_por', ''), 'coletor_s10');
+    v_por constant text := 'coletor_s10';
     v_carga bigint;
+    v_mapa jsonb := '{}'::jsonb;
     o jsonb; q jsonb; m jsonb;
     v_op bigint; v_emp bigint; v_cand bigint; v_n int; v_casamento text;
-    v_brl numeric; v_brl_antes numeric;
-    n_op int := 0; n_op_novas int := 0; n_partes int := 0; n_mat int := 0; n_mat_novas int := 0;
+    v_data date; v_sub text; v_orig text; v_conf text; v_brl numeric;
+    e record;
+    n_sub text; n_orig text; n_inf text; n_conf text; n_rev text; n_motivo text; v_diverge boolean;
+    n_op int := 0; n_op_novas int := 0; n_op_excluidas int := 0; n_partes int := 0; n_mat int := 0; n_mat_novas int := 0;
     v_resumo jsonb;
 begin
     if v_lote is null or v_lote = '' then
         raise exception 's10_carga: lote obrigatório';
     end if;
-    -- Quem gravou e de onde, para as colunas comuns e para a auditoria.
     perform set_config('app.usuario', v_por, true);
     perform set_config('app.origem', 's10_captura', true);
-    insert into cargas (tipo, observacao) values ('manual', 's10_captura: ' || v_lote) returning id into v_carga;
+    insert into cargas (tipo, observacao) values ('motor_sinais', 's10_captura: ' || v_lote) returning id into v_carga;
     perform set_config('app.carga_id', v_carga::text, true);
 
     for o in select * from jsonb_array_elements(coalesce(p->'operacoes', '[]'::jsonb)) loop
+        if nullif(o->>'empresa_chave', '') is null then
+            raise exception 's10_carga: operação % sem empresa_chave', o->>'chave';
+        end if;
+        v_data := (o->>'data_primeira_materia')::date;
+        v_sub := nullif(o->>'subtipo', '');
+        v_orig := o->>'classificacao_origem';
+        v_conf := o->>'confianca';
         v_brl := nullif(o->>'valor_brl', '')::numeric;
-        v_op := null; v_brl_antes := null;
-        select id, valor_brl into v_op, v_brl_antes from s10_operacoes where chave = o->>'chave';
+
+        select x.id, x.subtipo, x.classificacao_origem, x.inferido_por, x.confianca, x.revisao, x.revisao_motivo,
+               x.valor_brl, x.excluido_em
+          into e from s10_operacoes x where x.chave = o->>'chave';
+        if not found then
+            select x.id, x.subtipo, x.classificacao_origem, x.inferido_por, x.confianca, x.revisao, x.revisao_motivo,
+                   x.valor_brl, x.excluido_em
+              into e from s10_operacoes x
+             where x.familia = o->>'familia' and x.empresa_chave = o->>'empresa_chave' and x.excluido_em is null
+               and abs(x.data_primeira_materia - v_data) <= 45
+               and not (x.classificacao_origem = 'dito' and v_orig = 'dito' and x.subtipo is distinct from v_sub
+                        and abs(x.data_primeira_materia - v_data) > 10)
+             order by abs(x.data_primeira_materia - v_data), x.id
+             limit 1;
+        end if;
+        v_op := e.id;
+        n_op := n_op + 1;
+
         if v_op is null then
-            insert into s10_operacoes (chave, familia, subtipo, classificacao_origem, inferido_por, confianca, tipo_dito,
-                data_primeira_materia, data_fato, valor, moeda, valor_brl, investidores, investidor_lider, extensao,
+            insert into s10_operacoes (chave, familia, empresa_chave, subtipo, classificacao_origem, inferido_por, confianca,
+                tipo_dito, data_primeira_materia, data_fato, valor, moeda, valor_brl, investidores, investidor_lider, extensao,
                 parceria_anunciada, encerramento_oferta, regra_versao, revisao, carga_id)
-            values (o->>'chave', o->>'familia', nullif(o->>'subtipo', ''), o->>'classificacao_origem', nullif(o->>'inferido_por', ''),
-                o->>'confianca', nullif(o->>'tipo_dito', ''), (o->>'data_primeira_materia')::date, nullif(o->>'data_fato', '')::date,
+            values (o->>'chave', o->>'familia', o->>'empresa_chave', v_sub, v_orig, nullif(o->>'inferido_por', ''), v_conf,
+                nullif(o->>'tipo_dito', ''), v_data, nullif(o->>'data_fato', '')::date,
                 nullif(o->>'valor', '')::numeric, nullif(o->>'moeda', ''), v_brl,
                 case when jsonb_typeof(o->'investidores') = 'array' then array(select jsonb_array_elements_text(o->'investidores')) end,
                 nullif(o->>'investidor_lider', ''), coalesce((o->>'extensao')::boolean, false),
                 (o->>'parceria_anunciada')::boolean, nullif(o->>'encerramento_oferta', '')::date, o->>'regra_versao',
-                case when o->>'confianca' = 'baixa' or nullif(o->>'subtipo', '') is null then 'pendente' else 'nao_precisa' end,
+                case when v_conf = 'baixa' or v_sub is null then 'pendente' else 'nao_precisa' end,
                 v_carga)
             returning id into v_op;
             n_op_novas := n_op_novas + 1;
+        elsif e.excluido_em is not null then
+            n_op_excluidas := n_op_excluidas + 1;
         else
-            -- A operação já existe: a data só anda para trás (primeira matéria),
-            -- campo vazio é completado e valor que diverge mais de 15% baixa a confiança.
+            v_diverge := v_brl is not null and e.valor_brl is not null
+                         and abs(v_brl - e.valor_brl) > 0.15 * greatest(v_brl, e.valor_brl);
+            n_sub := e.subtipo; n_orig := e.classificacao_origem; n_inf := e.inferido_por; n_conf := e.confianca;
+            n_motivo := e.revisao_motivo;
+            if v_sub is not null and (e.subtipo is null or (e.classificacao_origem <> 'dito' and v_orig = 'dito')) then
+                -- dado melhor: preenche o que estava vazio, e o tipo dito vence o inferido
+                n_sub := v_sub; n_orig := v_orig; n_inf := nullif(o->>'inferido_por', ''); n_conf := v_conf;
+            elsif e.classificacao_origem = 'dito' and v_orig = 'dito' and e.subtipo is distinct from v_sub then
+                n_conf := 'baixa'; n_motivo := 'as matérias dizem tipos diferentes';
+            end if;
+            if n_conf = 'alta' and v_diverge then
+                n_conf := 'media';
+            end if;
+            n_rev := case when e.revisao = 'feita' then 'feita'
+                          when n_sub is null or n_conf = 'baixa' then 'pendente'
+                          else 'nao_precisa' end;
             update s10_operacoes set
-                data_primeira_materia = least(data_primeira_materia, (o->>'data_primeira_materia')::date),
+                subtipo = n_sub, classificacao_origem = n_orig, inferido_por = n_inf, confianca = n_conf,
+                revisao = n_rev, revisao_motivo = n_motivo,
+                tipo_dito = coalesce(tipo_dito, nullif(o->>'tipo_dito', '')),
+                -- a data só anda para trás: vale a primeira matéria
+                data_primeira_materia = least(data_primeira_materia, v_data),
                 data_fato = coalesce(data_fato, nullif(o->>'data_fato', '')::date),
                 valor = coalesce(valor, nullif(o->>'valor', '')::numeric),
                 moeda = coalesce(moeda, nullif(o->>'moeda', '')),
                 valor_brl = coalesce(valor_brl, v_brl),
+                valor_divergente = valor_divergente or v_diverge,
                 investidor_lider = coalesce(investidor_lider, nullif(o->>'investidor_lider', '')),
-                encerramento_oferta = coalesce(encerramento_oferta, nullif(o->>'encerramento_oferta', '')::date),
-                valor_divergente = valor_divergente or (v_brl is not null and v_brl_antes is not null
-                    and abs(v_brl - v_brl_antes) > 0.15 * greatest(v_brl, v_brl_antes)),
-                confianca = case when confianca = 'alta' and v_brl is not null and v_brl_antes is not null
-                    and abs(v_brl - v_brl_antes) > 0.15 * greatest(v_brl, v_brl_antes) then 'media' else confianca end
+                extensao = extensao or coalesce((o->>'extensao')::boolean, false),
+                encerramento_oferta = coalesce(encerramento_oferta, nullif(o->>'encerramento_oferta', '')::date)
              where id = v_op;
         end if;
-        n_op := n_op + 1;
+        v_mapa := v_mapa || jsonb_build_object(o->>'chave', v_op);
+        continue when e.excluido_em is not null;
 
         for q in select * from jsonb_array_elements(coalesce(o->'partes', '[]'::jsonb)) loop
             v_emp := null; v_cand := null; v_casamento := 'sem_par';
@@ -287,6 +359,13 @@ begin
                 select min(id), count(*) into v_cand, v_n from empresas where s10_nome_chave(nome) = s10_nome_chave(q->>'nome');
                 if v_n >= 1 then v_casamento := 'nome_a_revisar'; end if;
                 if v_n <> 1 then v_cand := null; end if;
+            end if;
+            if q->>'papel' = 'compradora' and exists (
+                    select 1 from s10_operacao_partes x
+                     where x.operacao_id = v_op and x.papel = 'compradora' and x.excluido_em is null
+                       and x.nome_chave <> s10_nome_chave(q->>'nome')) then
+                update s10_operacoes set revisao = 'pendente', revisao_motivo = 'duas compradoras diferentes'
+                 where id = v_op and revisao <> 'feita';
             end if;
             insert into s10_operacao_partes (operacao_id, papel, nome, nome_chave, dominio, linkedin_url, cnpj,
                 empresa_id, empresa_candidata_id, casamento, carga_id)
@@ -308,7 +387,11 @@ begin
     for m in select * from jsonb_array_elements(coalesce(p->'materias', '[]'::jsonb)) loop
         v_op := null;
         if nullif(m->>'operacao_chave', '') is not null then
-            select id into v_op from s10_operacoes where chave = m->>'operacao_chave';
+            -- a operação do lote pode ter caído numa operação que já existia, com outra chave
+            v_op := (v_mapa->>(m->>'operacao_chave'))::bigint;
+            if v_op is null then
+                select id into v_op from s10_operacoes where chave = m->>'operacao_chave';
+            end if;
         end if;
         insert into s10_materias (fonte, url, url_chave, veiculo, titulo, trecho, publicado_em, publicado_em_origem,
             descoberta, consulta, leitura, leitura_motivo, operacao_id, carga_id)
@@ -327,7 +410,7 @@ begin
     end loop;
 
     v_resumo := jsonb_build_object('lote', v_lote, 'operacoes', n_op, 'operacoes_novas', n_op_novas,
-        'partes', n_partes, 'materias', n_mat, 'materias_novas', n_mat_novas);
+        'operacoes_excluidas', n_op_excluidas, 'partes', n_partes, 'materias', n_mat, 'materias_novas', n_mat_novas);
     update cargas set situacao = 'ok', terminada_em = now(), resumo = v_resumo where id = v_carga;
     return v_resumo || jsonb_build_object('carga_id', v_carga);
 end;
@@ -363,6 +446,36 @@ begin
 end;
 $$;
 
+-- 6c. Confirma ou recusa a empresa do banco para uma parte. É o que resolve o
+-- casamento "nome_a_revisar": nome igual nunca casa sozinho. Com p_empresa_id,
+-- liga a parte à empresa (casamento confirmado); sem ele, recusa a candidata.
+-- Se a parte já tinha decisão de ICP, a decisão passa a valer também na empresa.
+create function banco_central.s10_confirma_empresa(p_parte_id bigint, p_empresa_id bigint, p_por text)
+    returns void language plpgsql set search_path = banco_central, pg_catalog, pg_temp as $$
+declare
+    v record;
+begin
+    if coalesce(p_por, '') = '' then
+        raise exception 's10_confirma_empresa: falta quem confirmou';
+    end if;
+    if p_empresa_id is not null and not exists (select 1 from empresas where id = p_empresa_id) then
+        raise exception 's10_confirma_empresa: empresa % não encontrada', p_empresa_id;
+    end if;
+    perform set_config('app.usuario', p_por, true);
+    update s10_operacao_partes
+       set empresa_id = p_empresa_id, empresa_candidata_id = null,
+           casamento = case when p_empresa_id is null then 'recusado' else 'confirmado' end
+     where id = p_parte_id and excluido_em is null
+    returning icp_decisao, icp_decisao_por, icp_observacao into v;
+    if not found then
+        raise exception 's10_confirma_empresa: parte % não encontrada', p_parte_id;
+    end if;
+    if p_empresa_id is not null and v.icp_decisao in ('ICP', 'não é ICP', 'conferir porte') then
+        perform empresa_decide_icp(p_empresa_id, v.icp_decisao, v.icp_decisao_por, v.icp_observacao);
+    end if;
+end;
+$$;
+
 -- 7. Segurança, como na 0001.
 alter table banco_central.s10_operacoes enable row level security;
 alter table banco_central.s10_operacoes force row level security;
@@ -374,7 +487,8 @@ alter table banco_central.s10_operacao_partes force row level security;
 revoke all on banco_central.s10_operacoes, banco_central.s10_materias, banco_central.s10_operacao_partes,
     banco_central.v_s10_operacoes, banco_central.v_s10_qualificacao from public, anon, authenticated, service_role;
 revoke all on function banco_central.s10_carga(jsonb), banco_central.s10_nome_chave(text),
-    banco_central.s10_decide_icp(bigint, text, text, text) from public, anon, authenticated, service_role;
+    banco_central.s10_decide_icp(bigint, text, text, text),
+    banco_central.s10_confirma_empresa(bigint, bigint, text) from public, anon, authenticated, service_role;
 
 -- 8. Carimbo, exclusão como marcação e auditoria, como no repositório.
 -- Apagar vira marcação só no apagamento direto, como na base do motor de
@@ -382,7 +496,7 @@ revoke all on function banco_central.s10_carga(jsonb), banco_central.s10_nome_ch
 -- Nas tabelas do S10 só há uma cascata de apagamento, da operação para as
 -- partes dela. Apagar uma empresa ou um sinal não apaga nada aqui: a parte
 -- perde a ligação (a chave fica vazia) e continua com o nome da empresa, que
--- veio de matéria pública. Não há dado de pessoa nestas tabelas.
+-- veio de matéria pública.
 create trigger c_carimbo before update on banco_central.s10_operacoes
     for each row execute function banco_central.fn_carimbo();
 create trigger c_carimbo before update on banco_central.s10_materias
@@ -395,8 +509,8 @@ create trigger b_exclusao before delete on banco_central.s10_materias
     for each row when (pg_trigger_depth() = 0) execute function banco_central.fn_excluir_como_marcacao();
 create trigger b_exclusao before delete on banco_central.s10_operacao_partes
     for each row when (pg_trigger_depth() = 0) execute function banco_central.fn_excluir_como_marcacao();
+-- Auditoria só onde há decisão de pessoa. Matéria é notícia pública.
 select banco_central.ligar_auditoria('s10_operacoes');
-select banco_central.ligar_auditoria('s10_materias');
 select banco_central.ligar_auditoria('s10_operacao_partes');
 
 comment on table banco_central.s10_operacoes is 'S10, camada de captura: uma linha por operação de investimento ou M&A, de qualquer empresa, depois da deduplicação. Não é tabela de sinais.';

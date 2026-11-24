@@ -6,7 +6,7 @@ import pytest
 
 from motim_crawler.s10 import regra
 from motim_crawler.s10.regra import BOATO, FORA_DO_TEMA, OPERACAO, SEM_TRECHO, Faixas, confianca, ler_materia
-from motim_crawler.s10.texto import fonte_do_veiculo, nome_chave, url_chave, valor_em_dinheiro
+from motim_crawler.s10.texto import fonte_do_veiculo, nome_chave, parece_pessoa, url_chave, valor_em_dinheiro
 
 
 @pytest.mark.parametrize("titulo, subtipo, empresa", [
@@ -157,3 +157,37 @@ def test_chaves_de_nome_url_e_veiculo():
     assert url_chave("https://news.google.com/rss/articles/abc?oc=5") == "news.google.com/rss/articles/abc?oc=5"
     assert fonte_do_veiculo("Bloomberg Línea") == "portal_bloomberg_linea"
     assert fonte_do_veiculo("Brazil Journal") == "portal_brazil_journal"
+
+
+@pytest.mark.parametrize("nome, pessoa", [
+    ("Maria Souza", True), ("João da Silva", True), ("Fulano", True), ("Fulana de Tal", True),
+    # Um nome só não basta: há empresa com nome de gente.
+    ("Clara", False), ("Alice", False),
+    # Marca de empresa vence o prenome.
+    ("Marisa Care", False), ("Alice Tecnologia", False), ("Banco Orbe", False), ("Bruno Capital", False),
+    ("Acme", False), ("Grupo Orbe", False), ("", False), (None, False),
+])
+def test_parece_pessoa(nome, pessoa):
+    assert parece_pessoa(nome) is pessoa
+
+
+def test_chave_de_nome_segue_os_mesmos_passos_do_sql():
+    # Casos que a revisão achou divergindo entre os dois lados.
+    assert nome_chave("Hýbrid") == "hybrid"
+    assert nome_chave("1ª Capital") == "1acapital"
+    assert nome_chave("ﬁnance") == "finance"
+    assert nome_chave("São João & Cia.") == "saojoaocia"
+
+
+def test_os_pares_do_roteiro_sql_batem_com_a_chave_do_python():
+    """O roteiro SQL confere banco_central.s10_nome_chave contra uma lista de pares.
+    Este teste lê a mesma lista e confere a função do Python: as duas não podem divergir."""
+    import re
+    from pathlib import Path
+
+    roteiro = Path(__file__).resolve().parents[1] / "banco_central" / "testes" / "s10" / "1_captura_e_decisao.sql"
+    bloco = roteiro.read_text(encoding="utf-8").split("-- pares:nome_chave:inicio")[1].split("-- pares:nome_chave:fim")[0]
+    pares = re.findall(r"\('((?:[^']|'')*)',\s*'([a-z0-9]*)'\)", bloco)
+    assert len(pares) >= 12
+    for nome, chave in pares:
+        assert nome_chave(nome.replace("''", "'")) == chave, nome
