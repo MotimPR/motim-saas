@@ -3,8 +3,8 @@
 --
 -- Segue o contrato entre os chats do S01 e do S10 (vault, "Motor de sinais -
 -- contrato entre os chats do S01 e do S10", seção 2), com os seis pontos que o
--- Felipe aprovou em 24/11/2026: tabela de evidências por fonte, envio fora da
--- tabela sinais (fica em toques), conferência do Felipe no rascunho, dois
+-- growth aprovou em 24/11/2026: tabela de evidências por fonte, envio fora da
+-- tabela sinais (fica em toques), conferência do growth no rascunho, dois
 -- subtipos a mais no S01, tolerância de 45 dias na deduplicação e pool sem
 -- filtro de setor.
 --
@@ -15,7 +15,7 @@
 --      atuais ficam com codigo_sinal nulo.
 --   2. sinal_evidencias (uma linha por fonte e link que confirmou o sinal) e
 --      sinal_rascunhos (uma linha por versão de rascunho, com a revisão do
---      Gaba e a conferência do Felipe).
+--      CEO e a conferência do growth).
 --   3. Visões v_pool_icp, v_sinais_ativos e v_pontuacao_conta.
 --   4. Funções sinal_rascunho_revisa, sinal_rascunho_confere,
 --      sinal_marca_enviado e sinais_expira, e a visão v_performance_sinal.
@@ -122,7 +122,7 @@ comment on column banco_central.sinais.confianca is 'alta, media ou baixa. Baixa
 comment on column banco_central.sinais.evidencia_trecho is 'O trecho que prova o sinal, da fonte principal. Sem trecho, não é sinal. Só fato profissional e público.';
 comment on column banco_central.sinais.fontes_extra is 'As outras fontes da mesma ocorrência, depois da deduplicação. O link e o trecho de cada uma ficam em sinal_evidencias.';
 comment on column banco_central.sinais.detalhes is 'Campos de cada sinal (seção 3 do contrato). S01: cargo_novo, cargo_anterior, empresa_anterior, data_inicio_cargo, fonte_da_data, tipo_troca, tem_superior e universo.';
-comment on column banco_central.sinais.situacao is 'novo (detectado), registrado (existe e soma pontos, sem pedir ação; pedido do S10), acompanhar (vale, mas ainda não entra na fila), rascunho (com rascunho), em_revisao (na fila do Gaba), ajustar (o Gaba pediu ajuste), aprovado (Gaba aprovou e Felipe conferiu), descartado (com o motivo), enviado (toque registrado) ou expirado (passou da janela).';
+comment on column banco_central.sinais.situacao is 'novo (detectado), registrado (existe e soma pontos, sem pedir ação; pedido do S10), acompanhar (vale, mas ainda não entra na fila), rascunho (com rascunho), em_revisao (na fila do CEO), ajustar (o CEO pediu ajuste), aprovado (CEO aprovou e growth conferiu), descartado (com o motivo), enviado (toque registrado) ou expirado (passou da janela).';
 comment on column banco_central.sinais.chave_dedup is 'Identidade da ocorrência (seção 4 do contrato). S01: S01|empresa|pessoa|mês de início no cargo.';
 comment on column banco_central.sinais.valido_ate is 'Fim da janela do sinal. O ponto só vale até esta data.';
 
@@ -208,12 +208,12 @@ create table banco_central.sinal_rascunhos (
     status not in ('ajustar', 'cortar') or (comentario_gaba is not null and btrim(comentario_gaba) <> '')),
   constraint sinal_rascunhos_revisao_check check (
     status = 'pendente' or (revisado_por is not null and revisado_em is not null)),
-  -- A conferência do Felipe só existe sobre rascunho aprovado pelo Gaba.
+  -- A conferência do growth só existe sobre rascunho aprovado pelo CEO.
   constraint sinal_rascunhos_conferencia_check check (
     conferido_em is null or (status = 'aprovado' and conferido_por is not null))
 );
 
-comment on table banco_central.sinal_rascunhos is 'Rascunho de mensagem por sinal, uma linha por versão; gerar de novo cria a versão seguinte e nada é sobrescrito. Guarda a revisão do Gaba (status, comentário) e a conferência do Felipe. O banco não envia nada.';
+comment on table banco_central.sinal_rascunhos is 'Rascunho de mensagem por sinal, uma linha por versão; gerar de novo cria a versão seguinte e nada é sobrescrito. Guarda a revisão do CEO (status, comentário) e a conferência do growth. O banco não envia nada.';
 comment on column banco_central.sinal_rascunhos.diretrizes is 'As diretrizes usadas, da aba Diretrizes de mensagem (por exemplo, S01:mesmo_setor).';
 
 create trigger c_carimbo before update on banco_central.sinal_rascunhos
@@ -235,7 +235,7 @@ alter table banco_central.sinal_rascunhos enable row level security;
 alter table banco_central.sinal_rascunhos force row level security;
 
 -- Sem envio automático: o sinal só fica "aprovado" ou "enviado" se tiver um
--- rascunho aprovado pelo Gaba e conferido pelo Felipe. Vale para todo sinal.
+-- rascunho aprovado pelo CEO e conferido pelo growth. Vale para todo sinal.
 create function banco_central.sinais_trava_aprovacao() returns trigger
 language plpgsql set search_path = '' as $$
 begin
@@ -245,7 +245,7 @@ begin
       select 1 from banco_central.sinal_rascunhos r
       where r.sinal_id = new.id and r.status = 'aprovado'
         and r.conferido_em is not null and r.excluido_em is null) then
-      raise exception 'sinal % sem rascunho aprovado pelo Gaba e conferido pelo Felipe: não pode ficar %',
+      raise exception 'sinal % sem rascunho aprovado pelo CEO e conferido pelo growth: não pode ficar %',
         new.id, new.situacao using errcode = 'check_violation';
     end if;
   end if;
@@ -336,7 +336,7 @@ comment on view banco_central.v_performance_sinal is 'Por sinal do motor: detect
 
 -- 4. Funções comuns -----------------------------------------------------------------
 
--- A decisão do Gaba sobre um rascunho: aprovado, ajustar ou cortar, com o porquê.
+-- A decisão do CEO sobre um rascunho: aprovado, ajustar ou cortar, com o porquê.
 create function banco_central.sinal_rascunho_revisa(p_rascunho_id bigint, p_status text, p_comentario text, p_por text)
 returns text language plpgsql set search_path = '' as $$
 declare v_sinal bigint; v_sit text;
@@ -357,13 +357,13 @@ begin
   where id = p_rascunho_id;
   update banco_central.sinais set
     situacao = case p_status when 'cortar' then 'descartado' when 'ajustar' then 'ajustar' else 'em_revisao' end,
-    motivo_descarte = case p_status when 'cortar' then 'decisão do Gaba: ' || btrim(p_comentario) else motivo_descarte end
+    motivo_descarte = case p_status when 'cortar' then 'decisão do CEO: ' || btrim(p_comentario) else motivo_descarte end
   where id = v_sinal;
   return (select situacao from banco_central.sinais where id = v_sinal);
 end;
 $$;
 
--- A conferência do Felipe: só depois dela o sinal fica "aprovado".
+-- A conferência do growth: só depois dela o sinal fica "aprovado".
 create function banco_central.sinal_rascunho_confere(p_rascunho_id bigint, p_por text)
 returns text language plpgsql set search_path = '' as $$
 declare v_sinal bigint; v_status text;
@@ -373,7 +373,7 @@ begin
   select r.sinal_id, r.status into v_sinal, v_status
   from banco_central.sinal_rascunhos r where r.id = p_rascunho_id and r.excluido_em is null for update;
   if v_status is distinct from 'aprovado' then
-    raise exception 'rascunho % ainda não foi aprovado pelo Gaba', p_rascunho_id;
+    raise exception 'rascunho % ainda não foi aprovado pelo CEO', p_rascunho_id;
   end if;
   update banco_central.sinal_rascunhos set conferido_por = p_por, conferido_em = now()
   where id = p_rascunho_id;

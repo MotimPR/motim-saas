@@ -53,19 +53,19 @@ begin
   assert (select proposta from banco_central.v_s01_classificacao_icp where empresa = 'Startup Pequena') = 'fora da faixa';
   assert (select proposta from banco_central.v_s01_classificacao_icp where empresa = 'Grupo Sem Porte') = 'sem porte';
 
-  -- decisão do Felipe: ICP devolve o sinal à regra; não é ICP grava o motivo pelo porte
-  assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Startup Nova'), 'ICP', 'felipe') = 'sim';
+  -- decisão do growth: ICP devolve o sinal à regra; não é ICP grava o motivo pelo porte
+  assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Startup Nova'), 'ICP', 'growth') = 'sim';
   assert (select s.situacao from banco_central.sinais s join banco_central.empresas e on e.id=s.empresa_id where e.nome='Startup Nova') = 'novo';
   assert (select elegivel from banco_central.v_s01_avaliacao a join banco_central.empresas e on e.id=a.empresa_id where e.nome='Startup Nova'), 'confirmada como ICP fica elegível';
-  assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Startup Pequena'), 'não é ICP', 'felipe') = 'nao_ate_50';
-  assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Empresa Z'), 'não é ICP', 'felipe', 'fora do Brasil') = 'nao_fora_do_alvo';
+  assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Startup Pequena'), 'não é ICP', 'growth') = 'nao_ate_50';
+  assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Empresa Z'), 'não é ICP', 'growth', 'fora do Brasil') = 'nao_fora_do_alvo';
   assert (select count(*) from banco_central.v_s01_classificacao_icp) = 1, 'sobra só a sem porte';
 
   -- rodar de novo não duplica
   r2 := banco_central.s01_carga_coleta(p, null, 'teste');
   assert (r2->>'sinais_novos')::int = 0 and (r2->>'empresas_criadas')::int = 0 and (r2->>'pessoas_criadas')::int = 0, 'segunda carga: '||r2::text;
   assert (select count(*) from banco_central.sinais where codigo_sinal = 'S01') = 5;
-  -- a decisão do Felipe não é desfeita pela segunda carga
+  -- a decisão do growth não é desfeita pela segunda carga
   assert (select icp from banco_central.empresas where nome = 'Startup Nova') = 'sim';
   assert (select s.situacao from banco_central.sinais s join banco_central.empresas e on e.id=s.empresa_id where e.nome='Startup Nova') = 'novo';
 

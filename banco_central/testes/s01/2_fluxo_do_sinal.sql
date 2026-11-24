@@ -101,7 +101,7 @@ do $$ declare rec record; begin
   raise notice 'PONTUAÇÃO: faixas e desconto de agência conferidos';
 end $$;
 
--- Fluxo de revisão: sem aprovação do Gaba e conferência do Felipe, não há envio.
+-- Fluxo de revisão: sem aprovação do CEO e conferência do growth, não há envio.
 do $$
 declare v bigint; re bigint; rl bigint; ok boolean;
 begin
@@ -114,33 +114,33 @@ begin
   begin insert into banco_central.sinal_rascunhos (sinal_id, canal, versao, texto) values (v, 'email', 2, 'com travessão — aqui'); ok := false; exception when check_violation then ok := true; end;
   assert ok, 'travessão devia ser recusado';
   update banco_central.sinais set situacao = 'em_revisao' where id = v;
-  begin perform banco_central.sinal_marca_enviado(v, 'danilo'); ok := false; exception when others then ok := true; end;
+  begin perform banco_central.sinal_marca_enviado(v, 'bdr'); ok := false; exception when others then ok := true; end;
   assert ok, 'envio sem aprovação devia falhar';
   begin update banco_central.sinais set situacao='enviado' where id=v; ok := false; exception when check_violation then ok := true; end;
   assert ok, 'update direto para enviado devia falhar';
   begin update banco_central.sinais set situacao='aprovado' where id=v; ok := false; exception when check_violation then ok := true; end;
   assert ok, 'update direto para aprovado devia falhar';
-  begin perform banco_central.sinal_rascunho_revisa(re, 'ajustar', null, 'gaba'); ok := false; exception when check_violation then ok := true; end;
+  begin perform banco_central.sinal_rascunho_revisa(re, 'ajustar', null, 'ceo'); ok := false; exception when check_violation then ok := true; end;
   assert ok, 'ajustar sem o porquê devia falhar';
-  assert banco_central.sinal_rascunho_revisa(re, 'ajustar', 'abrir pelo diagnóstico', 'gaba') = 'ajustar';
-  begin perform banco_central.sinal_rascunho_confere(re, 'felipe'); ok := false; exception when others then ok := true; end;
+  assert banco_central.sinal_rascunho_revisa(re, 'ajustar', 'abrir pelo diagnóstico', 'ceo') = 'ajustar';
+  begin perform banco_central.sinal_rascunho_confere(re, 'growth'); ok := false; exception when others then ok := true; end;
   assert ok, 'conferir sem aprovação devia falhar';
   begin update banco_central.sinal_rascunhos set conferido_por='x', conferido_em=now() where id=re; ok := false; exception when check_violation then ok := true; end;
   assert ok, 'conferência direta em rascunho não aprovado devia falhar';
-  insert into banco_central.sinal_rascunhos (sinal_id, canal, versao, assunto, texto) values (v, 'email', 2, 'Teste', 'Versão dois, depois do ajuste do Gaba.') returning id into re;
-  assert banco_central.sinal_rascunho_revisa(re, 'aprovado', null, 'gaba') = 'em_revisao';
-  begin perform banco_central.sinal_marca_enviado(v, 'danilo'); ok := false; exception when others then ok := true; end;
-  assert ok, 'envio sem a conferência do Felipe devia falhar';
-  assert banco_central.sinal_rascunho_confere(re, 'felipe') = 'aprovado';
+  insert into banco_central.sinal_rascunhos (sinal_id, canal, versao, assunto, texto) values (v, 'email', 2, 'Teste', 'Versão dois, depois do ajuste do CEO.') returning id into re;
+  assert banco_central.sinal_rascunho_revisa(re, 'aprovado', null, 'ceo') = 'em_revisao';
+  begin perform banco_central.sinal_marca_enviado(v, 'bdr'); ok := false; exception when others then ok := true; end;
+  assert ok, 'envio sem a conferência do growth devia falhar';
+  assert banco_central.sinal_rascunho_confere(re, 'growth') = 'aprovado';
   assert (select count(*) from banco_central.sinal_rascunhos where sinal_id = v and canal='email') = 2, 'a versão 1 continua guardada';
-  assert banco_central.sinal_marca_enviado(v, 'danilo') = 'enviado';
+  assert banco_central.sinal_marca_enviado(v, 'bdr') = 'enviado';
   select s.id into v from banco_central.sinais s join banco_central.pessoas p on p.id=s.pessoa_id where p.chave='t:e1';
   insert into banco_central.sinal_rascunhos (sinal_id, canal, texto) values (v, 'email', 'Texto.') returning id into re;
-  assert banco_central.sinal_rascunho_revisa(re, 'cortar', 'empresa em recuperação judicial', 'gaba') = 'descartado';
-  assert (select motivo_descarte from banco_central.sinais where id=v) = 'decisão do Gaba: empresa em recuperação judicial';
+  assert banco_central.sinal_rascunho_revisa(re, 'cortar', 'empresa em recuperação judicial', 'ceo') = 'descartado';
+  assert (select motivo_descarte from banco_central.sinais where id=v) = 'decisão do CEO: empresa em recuperação judicial';
   assert banco_central.sinais_expira() = 1, 'só a4 (120 dias) expira';
   -- carimbo: quem revisou fica em atualizado_por; a auditoria registrou as duas tabelas novas
-  assert (select atualizado_por from banco_central.sinais where id = v) = 'gaba', 'carimbo devia ser do Gaba';
+  assert (select atualizado_por from banco_central.sinais where id = v) = 'ceo', 'carimbo devia ser do CEO';
   assert (select count(*) from banco_central.auditoria where tabela in ('sinal_rascunhos', 'sinal_evidencias')) > 0, 'auditoria das tabelas novas';
   -- apagar vira marcação nas linhas do motor e nas tabelas novas
   delete from banco_central.sinal_rascunhos where id = re;
@@ -154,7 +154,7 @@ begin
   -- performance: o envio é o toque enviado com sinal_id
   select s.id into v from banco_central.sinais s join banco_central.pessoas p on p.id=s.pessoa_id where p.chave='t:a1' and s.codigo_sinal='S01';
   with i as (insert into banco_central.inscricoes (pessoa_id, empresa_id) select pessoa_id, empresa_id from banco_central.sinais where id = v returning id),
-       tq as (insert into banco_central.toques (inscricao_id, envio, enviado_em, enviado_por, sinal_id) select id, 'enviado', now(), 'danilo', v from i returning inscricao_id),
+       tq as (insert into banco_central.toques (inscricao_id, envio, enviado_em, enviado_por, sinal_id) select id, 'enviado', now(), 'bdr', v from i returning inscricao_id),
        r as (insert into banco_central.respostas (inscricao_id, tipo) select inscricao_id, 'humana' from tq returning inscricao_id)
   insert into banco_central.reunioes (inscricao_id, situacao) select inscricao_id, 'marcada' from r;
   assert (select contatos_abordados = 1 and responderam = 1 and reunioes = 1 from banco_central.v_performance_sinal where codigo_sinal = 'S01'), 'performance do S01';

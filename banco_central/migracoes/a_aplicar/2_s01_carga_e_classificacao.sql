@@ -1,21 +1,21 @@
 -- Migração do S01, depois da base (motor_sinais_base_e_s01): carga da coleta do
 -- Cowork e classificação de ICP das empresas captadas fora do pool. MOT-282.
 --
--- Decisão do Felipe em 24/11/2026: o S01 capta toda troca de liderança de
+-- Decisão do growth em 24/11/2026: o S01 capta toda troca de liderança de
 -- marketing, de qualquer porte, e classifica a empresa como ICP ou não. O banco
--- propõe, o Felipe confirma, e só a empresa confirmada entra no pool e na fila
--- do Gaba.
+-- propõe, o growth confirma, e só a empresa confirmada entra no pool e na fila
+-- do CEO.
 --
 -- O que faz:
 --   1. empresas.icp passa a aceitar nao_fora_do_alvo: a empresa tem o porte da
---      faixa, mas o Felipe decidiu que não é alvo (por exemplo, fora do Brasil).
+--      faixa, mas o growth decidiu que não é alvo (por exemplo, fora do Brasil).
 --      Serve também à limpeza do pool (MOT-280).
 --   2. s01_porte_faixa e s01_data_inicio: leem o porte e a data como o Sales
 --      Navigator mostra.
 --   3. s01_carga_coleta: carrega as linhas da aba "Coleta S01" da planilha
 --      restrita. Pode rodar de novo sem duplicar.
 --   4. v_s01_classificacao_icp e empresa_decide_icp: a fila de classificação
---      (aba "Classificação de ICP") e a gravação da decisão do Felipe.
+--      (aba "Classificação de ICP") e a gravação da decisão do growth.
 --
 -- O que não faz: não envia nada, não gasta crédito e não mexe nas tabelas do
 -- repositório do outbound.
@@ -260,7 +260,7 @@ join banco_central.sinais s on s.empresa_id = e.id and s.codigo_sinal = 'S01' an
 where e.icp is null or e.icp = 'sem_dado'
 group by e.id;
 
--- A decisão do Felipe: ICP, não é ICP ou conferir porte.
+-- A decisão do growth: ICP, não é ICP ou conferir porte.
 create function banco_central.empresa_decide_icp(p_empresa_id bigint, p_decisao text, p_por text, p_observacao text default null)
 returns text language plpgsql set search_path = '' as $$
 declare v_porte text; v_icp text;
