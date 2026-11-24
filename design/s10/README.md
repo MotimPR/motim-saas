@@ -42,9 +42,10 @@ tem empresa no banco, a decisão também vai pela função comum
 
 ## O que foi conferido
 
-Num Postgres 16 descartável, sobre a 0001, o simulacro do repositório e **as
-duas migrações do S01, tiradas do ramo delas** (roteiro em
-`banco_central/testes/s10/`):
+Num Postgres 16 descartável, sobre a 0001, o simulacro do repositório do S01
+(commit 9b0b4e8) e **as duas migrações do S01, tiradas do ramo delas** (commit
+298411a). O roteiro está em `banco_central/testes/s10/` e usa o simulacro do
+S01, sem arquivo próprio do S10:
 
 - a carga roda duas vezes com a mesma operação sem duplicar, puxa a data para a
   matéria mais antiga e baixa a confiança quando o valor diverge;
