@@ -13,4 +13,6 @@ Para a carga da coleta, num banco novo: passos 1 a 3, depois `banco_central/migr
 
 Cada arquivo de teste para no primeiro erro e escreve um aviso por bloco que passou.
 
-O que o simulacro não cobre: as tabelas reais do repositório têm mais colunas, gatilhos de trava e a auditoria completa. A primeira aplicação no banco de verdade é a conferência final.
+O simulacro tem a tabela de cargas, a auditoria e as funções de carimbo, de exclusão como marcação e de auditoria como estavam no banco em 24/11/2026. O teste do S10 (`banco_central/testes/s10/`) usa o mesmo arquivo.
+
+O que o simulacro não cobre: as tabelas reais de toques, inscrições, respostas e reuniões têm mais colunas e os gatilhos de trava. A primeira aplicação no banco de verdade é a conferência final.
