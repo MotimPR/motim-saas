@@ -33,7 +33,8 @@
 --     tabelas novas;
 --   - apagar vira marcação (gatilho b_exclusao, com
 --     fn_excluir_como_marcacao()) nas duas tabelas novas e, em sinais, só nas
---     linhas do motor. As linhas antigas de sinais continuam sendo apagadas de
+--     linhas do motor, e só no apagamento direto: o que chega em cascata de
+--     pessoa ou de empresa apagada é apagado de verdade. As linhas antigas de sinais continuam sendo apagadas de
 --     verdade, porque a função carga_cowork_1o_grau apaga e regrava os sinais
 --     de uma pessoa a cada carga; se o apagar virasse marcação nelas, as visões
 --     que já leem sinais contariam em dobro.
@@ -129,9 +130,13 @@ comment on column banco_central.sinais.valido_ate is 'Fim da janela do sinal. O 
 create trigger c_carimbo before update on banco_central.sinais
   for each row execute function banco_central.fn_carimbo();
 
--- Apagar vira marcação só nas linhas do motor (ver o cabeçalho).
+-- Apagar vira marcação só nas linhas do motor (ver o cabeçalho) e só no
+-- apagamento direto. Quando a pessoa ou a empresa é apagada (pedido de exclusão
+-- de dados, por exemplo), o apagamento chega em cascata, com
+-- pg_trigger_depth() maior que zero, e passa: o sinal, as evidências e os
+-- rascunhos somem junto, sem depender de app.apagar_de_vez.
 create trigger b_exclusao before delete on banco_central.sinais
-  for each row when (old.codigo_sinal is not null)
+  for each row when (old.codigo_sinal is not null and pg_trigger_depth() = 0)
   execute function banco_central.fn_excluir_como_marcacao();
 
 -- 2. Evidências por fonte e rascunhos ---------------------------------------------
@@ -219,12 +224,14 @@ comment on column banco_central.sinal_rascunhos.diretrizes is 'As diretrizes usa
 create trigger c_carimbo before update on banco_central.sinal_rascunhos
   for each row execute function banco_central.fn_carimbo();
 create trigger b_exclusao before delete on banco_central.sinal_rascunhos
-  for each row execute function banco_central.fn_excluir_como_marcacao();
+  for each row when (pg_trigger_depth() = 0)
+  execute function banco_central.fn_excluir_como_marcacao();
 
 create trigger c_carimbo before update on banco_central.sinal_evidencias
   for each row execute function banco_central.fn_carimbo();
 create trigger b_exclusao before delete on banco_central.sinal_evidencias
-  for each row execute function banco_central.fn_excluir_como_marcacao();
+  for each row when (pg_trigger_depth() = 0)
+  execute function banco_central.fn_excluir_como_marcacao();
 
 select banco_central.ligar_auditoria('sinal_evidencias');
 select banco_central.ligar_auditoria('sinal_rascunhos');

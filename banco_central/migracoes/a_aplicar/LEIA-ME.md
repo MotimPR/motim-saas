@@ -1,6 +1,6 @@
 # Migrações do motor de sinais, a aplicar
 
-Duas migrações do sinal S01 (troca do CMO ou da liderança de marketing ou comunicação), aprovadas em 24/11/2026 e ainda não aplicadas no banco.
+Duas migrações do sinal S01 (troca do CMO ou da liderança de marketing ou comunicação), aprovadas em 24/11/2026 e ainda não aplicadas no banco. A base recebeu uma correção depois da aprovação, também aprovada em 24/11: o apagamento em cascata (pessoa ou empresa apagada) leva junto sinal, evidências e rascunhos, em vez de virar marcação.
 
 | Ordem | Arquivo | Nome da migração no Supabase |
 |---|---|---|

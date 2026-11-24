@@ -160,6 +160,32 @@ begin
   assert (select contatos_abordados = 1 and responderam = 1 and reunioes = 1 from banco_central.v_performance_sinal where codigo_sinal = 'S01'), 'performance do S01';
   raise notice 'FLUXO DE REVISÃO: todas as travas passaram';
 end $$;
+-- Pessoa apagada (pedido de exclusão de dados): sinal, evidências e rascunhos
+-- somem junto, sem marca especial. O apagamento direto de um sinal continua
+-- virando marcação (conferido no bloco anterior).
+do $$
+declare v_p bigint; v_s bigint;
+begin
+  select pe.id, s.id into v_p, v_s from banco_central.pessoas pe join banco_central.sinais s on s.pessoa_id = pe.id
+   where pe.chave = 't:e2' and s.codigo_sinal = 'S01';
+  insert into banco_central.sinal_rascunhos (sinal_id, canal, texto) values (v_s, 'email', 'Rascunho de quem vai pedir exclusão.');
+  assert (select count(*) from banco_central.sinal_evidencias where sinal_id = v_s) = 1;
+  delete from banco_central.pessoas where id = v_p;
+  assert (select count(*) from banco_central.sinais where id = v_s) = 0, 'o sinal da pessoa apagada devia sumir';
+  assert (select count(*) from banco_central.sinal_evidencias where sinal_id = v_s) = 0, 'as evidências deviam sumir';
+  assert (select count(*) from banco_central.sinal_rascunhos where sinal_id = v_s) = 0, 'os rascunhos deviam sumir';
+  assert (select count(*) from banco_central.sinais s where s.codigo_sinal is not null and s.pessoa_id is not null
+           and not exists (select 1 from banco_central.pessoas p where p.id = s.pessoa_id)) = 0, 'nenhum sinal pode apontar para pessoa apagada';
+  -- empresa apagada: o sinal de empresa (sem pessoa, como os do S10) some junto.
+  -- Empresa que ainda tem pessoa não pode ser apagada: a chave de pessoas barra.
+  insert into banco_central.empresas (chave, nome, icp, porte_faixa) values ('t:so_empresa', 'Empresa Sem Pessoa', 'sim', '51-200') returning id into v_p;
+  insert into banco_central.sinais (empresa_id, tipo, valor, data, fonte, codigo_sinal, subtipo, classificacao_origem, confianca, evidencia_trecho, pontos, valido_ate, situacao, chave_dedup)
+  values (v_p, 'rodada_ou_ma', 'Série A', current_date, 'portal_neofeed', 'S10', 'serie_a', 'dito', 'alta', 'Empresa capta série A (teste)', 45, current_date + 30, 'novo', 'S10|' || v_p || '|teste_exclusao')
+  returning id into v_s;
+  delete from banco_central.empresas where id = v_p;
+  assert (select count(*) from banco_central.sinais where id = v_s) = 0, 'o sinal da empresa apagada devia sumir';
+  raise notice 'EXCLUSÃO DE PESSOA E DE EMPRESA: sinal, evidências e rascunhos apagados junto';
+end $$;
 select count(*) fila, count(*) filter (where situacao='enviado') enviados from banco_central.v_s01_fila;
 select lideres, pessoas_com_cargo_de_lideranca, lider_conhecido from banco_central.v_pool_lider_marketing order by empresa_id;
 select count(*) ativos from banco_central.v_sinais_ativos;
