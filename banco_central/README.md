@@ -1,0 +1,88 @@
+# Banco central
+
+O esquema `banco_central` é a base única de pessoas, empresas e listas da Motim, no Supabase (projeto do banco central). Ele junta as fontes (Apollo, HubSpot, Sales Navigator pelo Cowork, export do LinkedIn do CEO, warm leads e planilhas) numa só base, com as listas de venda (Direito USP, warm leads) como atributos de pessoa e de empresa.
+
+Desde 24/11/2026 ele é também o repositório do outbound: estratégias, cadências, copies, inscrições, toques, respostas e reuniões, com três garantias.
+
+- **Auditoria.** Toda inclusão, alteração e exclusão fica em `banco_central.auditoria`, com o antes, o depois, os campos alterados, quem fez, a carga e a origem.
+- **Exclusão que vira marcação.** Nas tabelas do outbound, um `delete` não apaga a linha: preenche `excluido_em`, `excluido_por` e `motivo_exclusao`. As visões `v_*` mostram só o que não foi excluído.
+- **Trava de cadência fechada.** Estratégia ou cadência com `fechada_em` preenchido não aceita mudança nela nem nas copies, inscrições e toques que dependem dela.
+
+O desenho das tabelas está no vault: [Repositório de dados - modelo das tabelas do outbound](https://github.com/MotimPR/vault-motim/blob/main/Outbound%20e%20Vendas/Cockpit%20de%20pr%C3%A9-vendas/Reposit%C3%B3rio%20de%20dados%20-%20modelo%20das%20tabelas%20do%20outbound.md).
+
+O esquema guarda dado pessoal. Ele fica fora dos esquemas expostos pela API, com RLS ligada e sem permissão para `anon` e `authenticated`. Nenhum dado de pessoa entra neste repositório: aqui ficam só as migrações (estrutura, funções e catálogos de empresa).
+
+## Migrações (`migracoes/`)
+
+**Esta é a trilha que vale para o esquema.** Um arquivo por migração, com o nome `<versão>_<nome>.sql`, na ordem em que foram aplicadas. A versão é a que o Supabase grava em `supabase_migrations.schema_migrations` quando o conector aplica a migração. O conteúdo é o SQL gravado lá, com duas linhas de cabeçalho (nome e versão; de onde veio).
+
+A pasta `migracoes_pg/` da raiz, com o aplicador `motim_crawler.pg_migracoes`, foi escrita contra o estado do banco de 18/11/2026, nunca foi aplicada em produção e está desatualizada: não use para montar nem para conferir o esquema. Quando o crawler for gravar no banco, o que a `0002_crawler_operacao.sql` traz entra como migração nova nesta pasta, pelo caminho de baixo.
+
+### O que os arquivos têm, conferido em 24/11/2026
+
+São 31 arquivos, de `20261118123523` a `20261124222930` (`repositorio_5_correcoes_da_revisao`). As duas migrações do motor de sinais do S01 (`20261124214449_motor_sinais_base_e_s01` e `20261124214625_s01_carga_e_classificacao`) estão no banco e entram pelo PR 24.
+
+Cada arquivo foi comparado com o banco, sem o cabeçalho, por md5 do texto (`array_to_string(statements, E'\n')`) e linha a linha:
+
+- **13 são idênticos ao banco.**
+- **18 têm valor omitido**, e o cabeçalho de cada um avisa numa terceira linha ("Valor real omitido do repositório (...); a versão aplicada no banco tem o literal.", ou, na `20261118181732`, o aviso do hash). Fora do cabeçalho, as únicas linhas diferentes são essas trocas: nomes do CEO e do growth trocados por papel ou por marcador, o hobby do CEO removido, a turma e os anos de faculdade do CEO trocados por "turma de referência" e "janela de época" (nos comentários) ou por marcador (`'<turma de referência>'`, `<ano final da janela de época>` e afins, onde o número era lógica) e o hash do código da carga temporária trocado por `'<removido>'`.
+- **Um nome de arquivo difere do banco:** o da `20261118164702` leva `janela_de_epoca` no lugar dos anos que o nome tem no banco. O cabeçalho avisa.
+
+### Reaplicar num banco limpo
+
+Os arquivos não reconstroem a produção. Testado em 24/11/2026 num Postgres 16 local vazio (só com os papéis `anon`, `authenticated` e `service_role` criados antes), cada arquivo na sua transação, em ordem: **23 sobem e 8 abortam.**
+
+- `20261118181732`: o `check` da coluna recusa o `'<removido>'`, e o banco fica sem `cargas_temporarias`.
+- `20261118164305`, `20261118164702` e `20261118183116`: onde a produção tem a turma e os anos do CEO como número, o arquivo tem marcador, que não é número. A `v_fila_direito_usp` fica numa versão anterior à da produção e a `v_pessoas_completo` não é criada.
+- Em cascata, por falta da `v_pessoas_completo` ou da `v_aba_usp_novembro`: `20261118230908`, `20261119205032`, `20261124130939` e `20261124222930`.
+
+Antes da troca da turma e dos anos por marcador, eram 30 de 31, e só a `20261118181732` abortava.
+
+Nos pontos em que o marcador é texto, a migração sobe e o marcador entra como valor de verdade, e o banco reaplicado diverge da produção: o nome da lista de decisores do Apollo, as chaves da planilha do Cowork e as origens do export do LinkedIn que citavam o CEO, o tipo de carga da planilha do CEO no `check` de `cargas` e os textos que a `v_aba_usp_novembro` devolve.
+
+Dois cuidados para quem for reaplicar:
+
+- **Ids fixos.** A `v_aba_usp_novembro` e a `20261124130939` usam os ids das listas (1 a 13), que num banco limpo saem iguais aos da produção porque as listas nascem na mesma ordem. A `20261124130939` também atualiza 4 pessoas pelo id, que num banco limpo não existem: o `update` não muda nada.
+- **Versão do Postgres.** Os blocos que reescrevem visões e funções a partir de `pg_get_viewdef` e `pg_get_functiondef`, com `replace` e expressão regular, dependem do texto que o Postgres devolve, que muda entre versões. Foram testados no 16; a produção roda no 17.6.
+
+### Como uma migração entra
+
+1. A migração é escrita e mostrada ao growth.
+2. Com o OK dele, é aplicada no Supabase pelo conector (`apply_migration`).
+3. Depois de aplicada, o SQL gravado no banco é exportado para um arquivo nesta pasta, com a versão que o Supabase gravou no nome, e entra por pull request, como todo código deste repositório. Valor que não pode ir para o repositório vira marcador, com o aviso no cabeçalho.
+
+O banco é a fonte: se o arquivo e o banco divergirem fora dos valores omitidos que o cabeçalho avisa, vale o que está em `supabase_migrations.schema_migrations`, e o arquivo é corrigido por PR.
+
+### Regras para migração nova
+
+- **Toda tabela nova liga a auditoria na própria migração:**
+
+  ```sql
+  select banco_central.ligar_auditoria('<tabela>');
+  ```
+
+- **Toda carga diz quem fez o quê.** Antes de gravar, a carga define as variáveis da sessão, para a auditoria registrar o autor, a origem e a carga:
+
+  ```sql
+  select set_config('app.usuario', 'nome de quem roda', true),
+         set_config('app.origem', 'carga da Central de Controle', true),
+         set_config('app.carga_id', '<id em banco_central.cargas>', true);
+  ```
+
+  Sem `app.usuario`, a auditoria grava o usuário da sessão do banco.
+
+## Como desfazer
+
+**Restaurar uma mudança.** Ache a linha em `banco_central.auditoria` e passe o `id` dela com o motivo. A função desfaz a inclusão, a alteração ou a exclusão registrada:
+
+```sql
+select banco_central.restaurar(<id da auditoria>, 'motivo');
+```
+
+**Destravar uma cadência ou estratégia fechada.** O motivo é obrigatório e fica na auditoria:
+
+```sql
+select banco_central.destravar('cadencias', <id>, 'motivo');
+```
+
+O primeiro argumento aceita `'cadencias'` ou `'estrategias'`.
