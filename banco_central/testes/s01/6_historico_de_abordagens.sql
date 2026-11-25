@@ -68,12 +68,17 @@ begin
             join banco_central.historico_contatos c on c.id = a.contato_id where c.id_na_fonte = '1' and a.canal = 'ligacao'), 'sem primeira data, vale a última';
 
   -- a mesma carga de novo: nada muda e nada duplica
-  n := (select count(*) from banco_central.auditoria);
+
   r2 := banco_central.carga_abordagens_historicas(p, (r ->> 'carga_id')::bigint, 'teste');
   assert (r2 ->> 'contatos_novos')::int = 0 and (r2 ->> 'contatos_atualizados')::int = 0 and (r2 ->> 'contatos_iguais')::int = 6
      and (r2 ->> 'abordagens_novas')::int = 0 and (r2 ->> 'abordagens_atualizadas')::int = 0 and (r2 ->> 'abordagens_iguais')::int = 6, 'recarga igual: ' || r2;
   assert (select count(*) from banco_central.historico_contatos) = 6 and (select count(*) from banco_central.abordagens_historicas) = 6, 'sem duplicata';
-  assert (select count(*) from banco_central.auditoria where tabela in ('historico_contatos', 'abordagens_historicas')) = 12, 'auditoria: 12 inclusões e nenhuma alteração';
+  -- fora da auditoria (decisão de 25/11/2026): nenhuma linha lá, e nenhum gatilho nas duas tabelas
+  assert (select count(*) from banco_central.auditoria where tabela in ('historico_contatos', 'abordagens_historicas')) = 0, 'o histórico não vai para a auditoria';
+  assert not exists (select 1 from pg_trigger where tgname = 'zz_auditoria'
+                      and tgrelid in ('banco_central.historico_contatos'::regclass, 'banco_central.abordagens_historicas'::regclass)), 'sem gatilho de auditoria';
+  assert (select resumo -> 'lotes' -> 1 ->> 'contatos_iguais' from banco_central.cargas where id = (r ->> 'carga_id')::bigint) = '6',
+    'a recarga fica registrada no resumo da carga, lote por lote';
 
   -- o que vem substitui o que havia; o bloqueio entra e não é desfeito
   r := banco_central.carga_abordagens_historicas(jsonb_build_object('fonte', 'pipedrive', 'contatos', jsonb_build_array(

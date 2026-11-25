@@ -93,7 +93,7 @@ create table banco_central.historico_contatos (
   atualizado_em timestamptz not null default now(),
   unique (fonte, id_na_fonte)
 );
-comment on table banco_central.historico_contatos is 'Quem aparece no histórico de abordagens de 2023 a 2026 (Pipedrive, RD Station e Apollo antigo), um registro por pessoa em cada fonte, só com as chaves para casar: perfil do LinkedIn, e-mails, ids e a empresa. Não é pessoa do banco e não vira uma: a ligação com pessoas e empresas é feita na leitura (v_historico_pessoa e v_abordagens_historicas_empresa). Guarda dado pessoal (e-mail e perfil).';
+comment on table banco_central.historico_contatos is 'Quem aparece no histórico de abordagens de 2023 a 2026 (Pipedrive, RD Station e Apollo antigo), um registro por pessoa em cada fonte, só com as chaves para casar: perfil do LinkedIn, e-mails, ids e a empresa. Não é pessoa do banco e não vira uma: a ligação com pessoas e empresas é feita na leitura (v_historico_pessoa e v_abordagens_historicas_empresa). Guarda dado pessoal (e-mail e perfil). Fora da auditoria: cada lote fica registrado em cargas.';
 comment on column banco_central.historico_contatos.id_na_fonte is 'Id da pessoa na fonte: o ID da pessoa no Pipedrive, o id do contato no Apollo, o e-mail em minúsculas na RD Station.';
 comment on column banco_central.historico_contatos.chave_linkedin is 'O perfil no mesmo formato de pessoas.chave: linkedin:<slug>.';
 comment on column banco_central.historico_contatos.emails is 'E-mails em minúsculas.';
@@ -133,8 +133,12 @@ create index abordagens_historicas_ultima on banco_central.abordagens_historicas
 
 alter table banco_central.historico_contatos enable row level security;
 alter table banco_central.abordagens_historicas enable row level security;
-select banco_central.ligar_auditoria('historico_contatos');
-select banco_central.ligar_auditoria('abordagens_historicas');
+-- As duas tabelas ficam fora da auditoria, como a marcacoes_v0 (decisão do growth
+-- em 25/11/2026). São dados de referência, gravados só pela função de carga, que
+-- registra cada lote em cargas, com as contagens. Na auditoria, a carga inteira
+-- seria uma segunda cópia de cerca de 22 mil linhas com e-mail e perfil, que a
+-- exclusão por LGPD teria de limpar também.
+comment on table banco_central.abordagens_historicas is 'O histórico de abordagens de 2023 a 2026, uma linha por contato do histórico e canal: primeira data, última data e quantidade. Serve para a regra dos 180 dias e para o aviso de quem já foi abordado; não guarda cada toque nem texto. Fora da auditoria: cada lote fica registrado em cargas.';
 
 -- 4. A leitura -----------------------------------------------------------------------
 
