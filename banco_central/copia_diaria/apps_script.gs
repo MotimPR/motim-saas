@@ -8,13 +8,27 @@
  * 4. Depois do cadastro, rode copiarCentral uma vez: ela pede as autorizações e testa o envio.
  * 5. Rode instalarGatilho para a cópia rodar todo dia útil entre 6h e 7h (horário de São Paulo).
  *
+ * Abas [Fila] (nome começando com "[Fila] "): na linha 2, o cabeçalho das colunas das rotinas termina com
+ * "(rotina)"; as outras colunas são do time, e a coluna "ID no banco central" liga a linha à pessoa.
+ * 6. Rode conferirFilas: mostra quantas células do time diferem do banco, sem gravar nada.
+ * 7. Se o banco deve valer (aba desatualizada), rode inicializarFilas: regrava a aba inteira a partir do banco.
+ * 8. Rode ligarFilas: a partir daí, copiarCentral leva as colunas do time e regrava as colunas (rotina).
+ *    Antes disso, copiarCentral não toca nas abas [Fila].
+ *
  * O código da rotina fica só nas propriedades do script (Configurações do projeto, Propriedades
  * do script, chave ROTINA_TOKEN). Ele não aparece neste arquivo nem no registro de execução.
+ * O registro de execução mostra só nomes de abas e contagens, nunca o conteúdo das linhas.
  */
 
 const URL_FUNCAO = 'https://ouljcwujlcbjfbcguesa.supabase.co/functions/v1/copia-central';
 const FUSO = 'America/Sao_Paulo';
 const PROPRIEDADE_TOKEN = 'ROTINA_TOKEN';
+const PROPRIEDADE_FILAS = 'FILAS_LIGADAS';
+const PREFIXO_FILA = '[Fila] ';
+const COLUNA_ID = 'ID no banco central';
+const MARCA_ROTINA = '(rotina)';
+const LINHA_CABECALHO = 2;
+const PRIMEIRA_LINHA = 3;
 
 // Abas de outra frente, que a função ignora: nem são enviadas.
 function abaIgnorada_(nome) {
@@ -52,8 +66,158 @@ function cortarVazios_(valores) {
   return linhas;
 }
 
+/** Mesma regra da função no banco: linha 2 começa com "Contato" e alguma linha começa com "Toque". */
+function ehAbaDeCadencia_(linhas) {
+  if (!linhas || linhas.length < 2 || !linhas[1] || !String(linhas[1][0] || '').startsWith('Contato')) return false;
+  return linhas.some(function (l) { return l && String(l[0] || '').startsWith('Toque'); });
+}
+
+// Manda um pedido para a função do banco e devolve { codigo, json }. Não registra o conteúdo.
+function chamar_(objeto) {
+  const token = PropertiesService.getScriptProperties().getProperty(PROPRIEDADE_TOKEN);
+  if (!token) throw new Error('Sem código da rotina: rode gerarCodigo primeiro.');
+  const corpo = JSON.stringify(objeto);
+  const resposta = UrlFetchApp.fetch(URL_FUNCAO, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: corpo,
+    headers: { 'x-rotina-token': token },
+    muteHttpExceptions: true,
+  });
+  const codigo = resposta.getResponseCode();
+  const texto = resposta.getContentText();
+  let json = null;
+  try { json = JSON.parse(texto); } catch (e) { json = null; }
+  if (codigo !== 200) {
+    const erro = json && json.erro ? json.erro : texto.slice(0, 500);
+    Logger.log('HTTP ' + codigo + ': ' + erro);
+    throw new Error('A função do banco recusou o pedido (HTTP ' + codigo + '): ' + erro);
+  }
+  return { codigo: codigo, json: json, caracteres: corpo.length };
+}
+
+// Colunas de uma aba [Fila], pelo cabeçalho da linha 2.
+function colunasDaAba_(cab) {
+  const col = { id: -1, motivo: -1, time: [], rotina: [] };
+  cab.forEach(function (h, j) {
+    if (h === COLUNA_ID) col.id = j;
+    else if (h.slice(-MARCA_ROTINA.length) === MARCA_ROTINA) {
+      col.rotina.push(j);
+      if (h.indexOf('Motivo fora da fila') === 0) col.motivo = j;
+    } else if (h !== '') col.time.push(j);
+  });
+  return col;
+}
+
+function abasFila_() {
+  return SpreadsheetApp.getActiveSpreadsheet().getSheets().filter(function (aba) {
+    return aba.getName().indexOf(PREFIXO_FILA) === 0;
+  });
+}
+
+// As colunas do time de cada aba [Fila]: { aba: [{ id, campos: { cabeçalho: valor } }] }.
+function lerFilas_() {
+  const filas = {};
+  abasFila_().forEach(function (aba) {
+    const nome = aba.getName();
+    const valores = aba.getDataRange().getDisplayValues();
+    if (valores.length < LINHA_CABECALHO) return;
+    const cab = valores[LINHA_CABECALHO - 1].map(function (h) { return String(h).trim(); });
+    const col = colunasDaAba_(cab);
+    if (col.id < 0) throw new Error('A aba ' + nome + ' não tem a coluna "' + COLUNA_ID + '" na linha ' + LINHA_CABECALHO + '.');
+    filas[nome] = valores.slice(LINHA_CABECALHO)
+      .filter(function (l) { return String(l[col.id] || '').trim() !== ''; })
+      .map(function (l) {
+        const campos = {};
+        col.time.forEach(function (j) { campos[cab[j]] = String(l[j] === undefined ? '' : l[j]); });
+        return { id: String(l[col.id]).trim(), campos: campos };
+      });
+  });
+  return filas;
+}
+
+// Junta índices de coluna em blocos contínuos [início, fim].
+function blocos_(indices) {
+  const ord = indices.slice().sort(function (a, b) { return a - b; });
+  const res = [];
+  ord.forEach(function (j) {
+    if (res.length && res[res.length - 1][1] === j - 1) res[res.length - 1][1] = j;
+    else res.push([j, j]);
+  });
+  return res;
+}
+
+// Regrava as abas [Fila] com as linhas do banco. tudo = false: só as colunas (rotina); tudo = true: todas.
+// Pessoa nova entra no fim; pessoa que saiu fica, com "saiu da base em DD/MM/AAAA" no motivo.
+function aplicarFilas_(saida, tudo) {
+  if (!saida) return;
+  const planilha = SpreadsheetApp.getActiveSpreadsheet();
+  const hoje = Utilities.formatDate(new Date(), FUSO, 'dd/MM/yyyy');
+  Object.keys(saida).forEach(function (nomeAba) {
+    const aba = planilha.getSheetByName(nomeAba);
+    const linhasBanco = saida[nomeAba] || [];
+    if (!aba || !linhasBanco.length) return;
+    const nColunas = aba.getLastColumn();
+    const cab = aba.getRange(LINHA_CABECALHO, 1, 1, nColunas).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+    const col = colunasDaAba_(cab);
+    if (col.id < 0) throw new Error('A aba ' + nomeAba + ' não tem a coluna "' + COLUNA_ID + '".');
+    if (linhasBanco[0].length > cab.length) {
+      throw new Error('A aba ' + nomeAba + ' tem ' + cab.length + ' colunas e o banco manda ' + linhasBanco[0].length + '.');
+    }
+    const nAtuais = Math.max(aba.getLastRow() - LINHA_CABECALHO, 0);
+    const atuais = nAtuais > 0 ? aba.getRange(PRIMEIRA_LINHA, 1, nAtuais, cab.length).getDisplayValues() : [];
+    const posicao = {};
+    atuais.forEach(function (l, i) { const id = String(l[col.id] || '').trim(); if (id) posicao[id] = i; });
+
+    const vistos = {};
+    const novas = [];
+    let nAtualizadas = 0;
+    linhasBanco.forEach(function (lb) {
+      const completa = cab.map(function (_, j) { return j < lb.length && lb[j] !== null ? String(lb[j]) : ''; });
+      const id = completa[col.id].trim();
+      if (!id) return;
+      vistos[id] = true;
+      if (Object.prototype.hasOwnProperty.call(posicao, id)) {
+        const linha = atuais[posicao[id]];
+        cab.forEach(function (_, j) { if (tudo || col.rotina.indexOf(j) >= 0) linha[j] = completa[j]; });
+        nAtualizadas++;
+      } else {
+        novas.push(completa);
+      }
+    });
+
+    let nSairam = 0;
+    if (col.motivo >= 0) {
+      atuais.forEach(function (l) {
+        const id = String(l[col.id] || '').trim();
+        if (id && !vistos[id] && String(l[col.motivo]).indexOf('saiu da base') !== 0) {
+          l[col.motivo] = 'saiu da base em ' + hoje;
+          nSairam++;
+        }
+      });
+    }
+
+    // grava como texto (formato @): número, data e fórmula entram como vieram do banco
+    const colunas = tudo ? cab.map(function (_, j) { return j; }) : col.rotina;
+    if (atuais.length) {
+      blocos_(colunas).forEach(function (b) {
+        const faixa = aba.getRange(PRIMEIRA_LINHA, b[0] + 1, atuais.length, b[1] - b[0] + 1);
+        faixa.setNumberFormat('@');
+        faixa.setValues(atuais.map(function (l) { return l.slice(b[0], b[1] + 1); }));
+      });
+    }
+    if (novas.length) {
+      const faixa = aba.getRange(PRIMEIRA_LINHA + atuais.length, 1, novas.length, cab.length);
+      faixa.setNumberFormat('@');
+      faixa.setValues(novas);
+    }
+    Logger.log(nomeAba + ': ' + nAtualizadas + ' linhas atualizadas (' + (tudo ? 'todas as colunas' : 'colunas (rotina)') +
+      '), ' + novas.length + ' pessoas novas no fim, ' + nSairam + ' marcadas como fora da base.');
+  });
+}
+
 /**
- * Lê todas as abas e manda para a função do banco.
+ * Lê as abas e manda para a função do banco.
  * Pelo gatilho, não faz nada no sábado e no domingo. Rodada à mão, copia em qualquer dia.
  */
 function copiarCentral(evento) {
@@ -65,33 +229,64 @@ function copiarCentral(evento) {
     return;
   }
 
-  const token = PropertiesService.getScriptProperties().getProperty(PROPRIEDADE_TOKEN);
-  if (!token) throw new Error('Sem código da rotina: rode gerarCodigo primeiro.');
-
   const grids = {};
   SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(function (aba) {
     const nome = aba.getName();
-    if (abaIgnorada_(nome)) return;
-    grids[nome] = cortarVazios_(aba.getDataRange().getDisplayValues());
+    if (abaIgnorada_(nome) || nome.indexOf(PREFIXO_FILA) === 0) return;
+    const valores = cortarVazios_(aba.getDataRange().getDisplayValues());
+    // só a aba Estratégias e as abas de cadência saem da planilha: as bases (com dado pessoal)
+    // e as abas de outra frente ficam, e o corpo não estoura a memória da função
+    if (nome !== 'Estratégias' && !ehAbaDeCadencia_(valores)) return;
+    grids[nome] = valores;
   });
 
-  const corpo = JSON.stringify({ grids: grids, lida_em: Utilities.formatDate(agora, FUSO, "yyyy-MM-dd'T'HH:mm:ssXXX") });
-  const resposta = UrlFetchApp.fetch(URL_FUNCAO, {
-    method: 'post',
-    contentType: 'application/json',
-    payload: corpo,
-    headers: {
-      'x-rotina-token': token,
-    },
-    muteHttpExceptions: true,
-  });
+  const filasLigadas = PropertiesService.getScriptProperties().getProperty(PROPRIEDADE_FILAS) === 'sim';
+  const filas = filasLigadas ? lerFilas_() : {};
+  const pedido = { grids: grids, lida_em: Utilities.formatDate(agora, FUSO, "yyyy-MM-dd'T'HH:mm:ssXXX") };
+  if (Object.keys(filas).length) pedido.filas = filas;
 
-  const codigoHttp = resposta.getResponseCode();
-  const texto = resposta.getContentText();
-  Logger.log('HTTP ' + codigoHttp + ': ' + texto.slice(0, 5000));
-  if (codigoHttp !== 200) {
-    throw new Error('A cópia da Central falhou (HTTP ' + codigoHttp + '): ' + texto.slice(0, 1000));
-  }
+  Logger.log('Enviando ' + Object.keys(grids).length + ' abas: ' + Object.keys(grids).join(', ') +
+    (filasLigadas ? '; abas [Fila]: ' + (Object.keys(filas).join(', ') || 'nenhuma') : '; abas [Fila] desligadas'));
+  const r = chamar_(pedido);
+  Logger.log('HTTP 200 (' + r.caracteres + ' caracteres enviados). Resumo: ' + JSON.stringify(r.json.resumo));
+  Object.keys(r.json.filas || {}).forEach(function (aba) {
+    const f = r.json.filas[aba];
+    Logger.log(aba + ', colunas do time: ' + JSON.stringify(f.contagens) + '; avisos: ' + (f.avisos || []).length);
+  });
+  aplicarFilas_(r.json.filas_saida, false);
+}
+
+/** Compara as colunas do time das abas [Fila] com o banco, sem gravar nada. */
+function conferirFilas() {
+  const filas = lerFilas_();
+  if (!Object.keys(filas).length) { Logger.log('Nenhuma aba [Fila] encontrada.'); return; }
+  const r = chamar_({ modo: 'conferir_filas', filas: filas });
+  Object.keys(r.json.conferencia || {}).forEach(function (aba) {
+    const c = r.json.conferencia[aba];
+    Logger.log(aba + ': células do time que diferem do banco ' + JSON.stringify(c.contagens) +
+      '; avisos: ' + (c.avisos || []).length + '; ids de exemplo: ' + (c.exemplos_ids || []).length);
+  });
+  Logger.log('Nada foi gravado. Se a aba deve valer, rode ligarFilas e depois copiarCentral. Se o banco deve valer, rode inicializarFilas.');
+}
+
+/** Regrava as abas [Fila] inteiras a partir do banco (o banco vale, inclusive nas colunas do time). */
+function inicializarFilas() {
+  const nomes = abasFila_().map(function (aba) { return aba.getName(); });
+  if (!nomes.length) { Logger.log('Nenhuma aba [Fila] encontrada.'); return; }
+  const r = chamar_({ modo: 'linhas', abas_fila: nomes });
+  aplicarFilas_(r.json.filas_saida, true);
+}
+
+/** Liga o envio das colunas do time das abas [Fila] na copiarCentral. */
+function ligarFilas() {
+  PropertiesService.getScriptProperties().setProperty(PROPRIEDADE_FILAS, 'sim');
+  Logger.log('Abas [Fila] ligadas: a copiarCentral passa a levar as colunas do time e a regravar as colunas (rotina).');
+}
+
+/** Desliga o envio das abas [Fila]: a copiarCentral volta a ignorá-las. */
+function desligarFilas() {
+  PropertiesService.getScriptProperties().deleteProperty(PROPRIEDADE_FILAS);
+  Logger.log('Abas [Fila] desligadas.');
 }
 
 /** Apaga os gatilhos antigos de copiarCentral e cria um diário entre 6h e 7h (São Paulo). */

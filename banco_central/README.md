@@ -26,7 +26,9 @@ Depois disso entraram, cada um idêntico ao banco por md5 (o arquivo inteiro, se
 
 - `20261124214449_motor_sinais_base_e_s01`, `20261124214625_s01_carga_e_classificacao` e `20261125000745_s01_correcoes_da_revisao`: o motor de sinais do S01 (PR 24);
 - `20261124235415_repositorio_6_copia_diaria`: a cópia diária da Central de Controle (`chaves_rotina`, `carga_central_diaria`, `v_copia_diaria_ultima`), com a Edge Function e o Apps Script descritos em `copia_diaria/LEIA-ME.md`;
-- `20261125004001_repositorio_7_slug_exato_e_juntar_pessoas`: a busca exata da página da empresa na `carga_cowork_1o_grau` e a `juntar_pessoas`.
+- `20261125004001_repositorio_7_slug_exato_e_juntar_pessoas`: a busca exata da página da empresa na `carga_cowork_1o_grau` e a `juntar_pessoas`;
+- `20261125020941_repositorio_8_fotos_30_dias_e_avisos`: fotos da Central por 30 dias e a situação `com_aviso`, separada de `com_divergencia`;
+- `20261125022115_repositorio_9_abas_fila`: abas [Fila] da Central (`abas_fila`, `fila_grava_time`, `fila_linhas`, `v_fila_direito_usp_aba` e a coluna `selecao_campanha.observacao_time`).
 
 Cada arquivo foi comparado com o banco, sem o cabeçalho, por md5 do texto (`array_to_string(statements, E'\n')`) e linha a linha:
 

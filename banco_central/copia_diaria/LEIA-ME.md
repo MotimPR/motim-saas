@@ -1,5 +1,8 @@
 # Cópia diária da Central de Controle
 
+> Última atualização: 25/11/2026, abas [Fila] (versão 4 da função, Apps Script com conferirFilas, inicializarFilas e ligarFilas; migrações repositorio_8 e repositorio_9).
+> Última atualização: 25/11/2026, a função lê o corpo inteiro antes de ir ao banco (versão 3): com o corpo ainda por ler, o pedido ficava pendurado até o 504.
+> Última atualização: 25/11/2026, o Apps Script manda só a aba Estratégias e as abas de cadência (a planilha inteira estourava a função com 504).
 > Última atualização: 25/11/2026, verify_jwt desligado e o Apps Script sem a chave anon.
 > Última atualização: 25/11/2026, primeira versão no repositório.
 
@@ -9,12 +12,24 @@ Fluxo: o Apps Script da planilha (`apps_script.gs`) lê as abas e manda tudo par
 
 - `supabase/functions/copia-central/parser.ts`: `montarPayload(grids, hoje?)`, função pura (Deno e Node, sem dependências).
 - `supabase/functions/copia-central/index.ts`: a Edge Function. Aceita só POST, com o cabeçalho `x-rotina-token` conferido pelo sha256 em `banco_central.chaves_rotina` (nome `copia_central` ou começando com `teste_copia`, ativa). Corpo de até 20 MB. O `verify_jwt` fica desligado (`supabase/config.toml`, decisão de 25/11/2026): a chave anon é pública e não protegia nada, e o Apps Script não precisa dela. Quem chama sem o código recebe 401 da própria função. Respostas: 200 `{ok, chave, resumo}`; 401 código da rotina; 405 método; 413 tamanho; 400 `{erro}` para o resto.
-- `apps_script.gs`: `gerarCodigo`, `copiarCentral` e `instalarGatilho`. O passo a passo está no topo do arquivo. O código da rotina fica só nas propriedades do script. O banco guarda apenas o sha256, e nada disso passa pelo repositório nem pelo chat.
+- `apps_script.gs`: `gerarCodigo`, `copiarCentral` e `instalarGatilho`. A `copiarCentral` manda só a aba Estratégias e as abas de cadência, pela mesma regra do `parser.ts`: as bases da planilha (Base Direito USP, Contatos e outras, com dado pessoal) não saem dela, e o corpo fica perto de 1 MB. O passo a passo está no topo do arquivo. O código da rotina fica só nas propriedades do script. O banco guarda apenas o sha256, e nada disso passa pelo repositório nem pelo chat.
 - `casos_ts.ts` e `roda_ts.ts`: testes do parser. Rodam sobre um `grids.json` lido da planilha, que tem dado pessoal e não entra no repositório.
+
+## Abas [Fila]
+
+Decisões do growth em 24/11/2026. Uma aba [Fila] mistura colunas do time e colunas das rotinas:
+
+- o nome da aba começa com `[Fila] `; uma aba `[Base] ` é só leitura do banco e nunca volta para ele;
+- na linha 2, o cabeçalho das colunas das rotinas termina com `(rotina)`; as colunas sem a marca são do time, e a coluna `ID no banco central` liga a linha à pessoa;
+- a cópia manda de volta só o id e as colunas do time, e o banco grava só a célula que mudou (`fila_grava_time`); a auditoria guarda o valor anterior;
+- depois da cópia, o banco devolve as linhas da visão cadastrada em `abas_fila` (`fila_linhas`), e o Apps Script regrava só as colunas `(rotina)`, como texto. Pessoa nova entra no fim; pessoa que saiu fica, com "saiu da base em DD/MM/AAAA" no motivo;
+- a primeira é a `[Fila] Direito USP` (79 colunas, visão `v_fila_direito_usp_aba`): colunas do time de B a E (seleção, relação, comentário e onda do CEO) e CA (observação do time). Ela é o único lugar onde o CEO marca; a planilha própria dele deixou de ser lida.
+
+Para ligar: `conferirFilas` (quantas células do time diferem do banco, sem gravar), `inicializarFilas` se o banco deve valer, e `ligarFilas`. Antes do `ligarFilas`, a `copiarCentral` não toca nas abas [Fila].
 
 ## Publicar a função
 
-Sempre a partir da `main`, com os dois arquivos de `supabase/functions/copia-central/` e `verify_jwt` desligado. Na nuvem, a versão 1 foi publicada pelo conector do Supabase em 24/11/2026, e a versão 2 (sem `verify_jwt`) em 25/11/2026.
+Sempre a partir da `main`, com os dois arquivos de `supabase/functions/copia-central/` e `verify_jwt` desligado. Na nuvem, a versão 1 foi publicada pelo conector do Supabase em 24/11/2026, a versão 2 (sem `verify_jwt`) a versão 3 (corpo lido antes do banco, log por etapa e prazo de conexão) e a versão 4 (modos copiar, conferir_filas e linhas, para as abas [Fila]) em 25/11/2026.
 
 ## Formato do payload
 
