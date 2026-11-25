@@ -1,5 +1,6 @@
 # Cópia diária da Central de Controle
 
+> Última atualização: 25/11/2026, a função lê o corpo inteiro antes de ir ao banco (versão 3): com o corpo ainda por ler, o pedido ficava pendurado até o 504.
 > Última atualização: 25/11/2026, o Apps Script manda só a aba Estratégias e as abas de cadência (a planilha inteira estourava a função com 504).
 > Última atualização: 25/11/2026, verify_jwt desligado e o Apps Script sem a chave anon.
 > Última atualização: 25/11/2026, primeira versão no repositório.
@@ -15,7 +16,7 @@ Fluxo: o Apps Script da planilha (`apps_script.gs`) lê as abas e manda tudo par
 
 ## Publicar a função
 
-Sempre a partir da `main`, com os dois arquivos de `supabase/functions/copia-central/` e `verify_jwt` desligado. Na nuvem, a versão 1 foi publicada pelo conector do Supabase em 24/11/2026, e a versão 2 (sem `verify_jwt`) em 25/11/2026.
+Sempre a partir da `main`, com os dois arquivos de `supabase/functions/copia-central/` e `verify_jwt` desligado. Na nuvem, a versão 1 foi publicada pelo conector do Supabase em 24/11/2026, a versão 2 (sem `verify_jwt`) e a versão 3 (corpo lido antes do banco, log por etapa e prazo de conexão) em 25/11/2026.
 
 ## Formato do payload
 

@@ -77,12 +77,32 @@ function validarCorpo(bruto: unknown): { grids: Grids; lidaEm?: string } {
   return { grids: saida, lidaEm: (lida_em as string | undefined) || undefined };
 }
 
+// Linha de log por etapa, com o tempo desde o começo do pedido (sem conteúdo das abas).
+function etapa(t0: number, texto: string): void {
+  console.log(`copia-central: ${texto} (${Date.now() - t0} ms)`);
+}
+
 Deno.serve(async (req: Request) => {
+  const t0 = Date.now();
+  etapa(t0, `pedido ${req.method}, content-length ${req.headers.get("content-length") ?? "?"}`);
   if (req.method !== "POST") return responder(405, { erro: "use POST" });
 
   const token = (req.headers.get("x-rotina-token") ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(token)) return responder(401, { erro: "x-rotina-token ausente ou fora do formato (64 hex)" });
   if (Number(req.headers.get("content-length") ?? "0") > LIMITE_BYTES) return responder(413, { erro: "corpo acima de 20 MB" });
+
+  // O corpo é lido inteiro antes de qualquer acesso ao banco. Com verify_jwt desligado, o corpo
+  // chega em fluxo, e consultar o banco com o corpo ainda por ler deixava o pedido pendurado até
+  // o 504 (medido em 25/11/2026 com 1 MB, inclusive com código falso).
+  let texto: string;
+  try {
+    texto = await lerCorpo(req);
+  } catch (err) {
+    const status = err instanceof ErroHttp ? err.status : 400;
+    console.error(`copia-central: erro ao ler o corpo (HTTP ${status}, ${Date.now() - t0} ms)`);
+    return responder(status, { erro: (err as Error).message ?? String(err) });
+  }
+  etapa(t0, `corpo lido, ${texto.length} caracteres`);
 
   const url = Deno.env.get("SUPABASE_DB_URL");
   if (!url) {
@@ -90,10 +110,17 @@ Deno.serve(async (req: Request) => {
     return responder(500, { erro: "configuração do banco ausente" });
   }
 
-  const sql = postgres(url, { max: 1, prepare: false });
+  // Prazo para conectar e para cada instrução: o pedido falha com erro em vez de ficar pendurado.
+  const sql = postgres(url, {
+    max: 1,
+    prepare: false,
+    connect_timeout: 15,
+    connection: { statement_timeout: 120000, application_name: "copia-central" },
+  });
   try {
     // 1. Chave da rotina: confere o hash e marca o uso numa instrução só.
     const hash = await sha256Hex(token);
+    etapa(t0, "conferindo a chave da rotina");
     const chave = await sql`
       update banco_central.chaves_rotina
          set ultimo_uso = now()
@@ -103,9 +130,9 @@ Deno.serve(async (req: Request) => {
       returning nome`;
     if (chave.length === 0) return responder(401, { erro: "x-rotina-token não reconhecido ou inativo" });
     const rotina = String(chave[0].nome);
+    etapa(t0, `chave ${rotina} conferida`);
 
-    // 2. Corpo e payload.
-    const texto = await lerCorpo(req);
+    // 2. Payload.
     let bruto: unknown;
     try {
       bruto = JSON.parse(texto);
@@ -115,9 +142,9 @@ Deno.serve(async (req: Request) => {
     const { grids, lidaEm } = validarCorpo(bruto);
     const payload = montarPayload(grids, lidaEm);
     const payloadTexto = JSON.stringify(payload);
+    etapa(t0, `payload montado, ${payloadTexto.length} caracteres; gravando`);
     const observacao = `Cópia diária da Central (chave ${rotina})` + (lidaEm ? `, leitura de ${lidaEm}` : "") +
       `. Abas: ${payload.abas_lidas.length}.`;
-    console.log(`copia-central: chave ${rotina}, ${texto.length} caracteres, ${payload.abas_lidas.length} abas`);
 
     // 3. Gravação numa transação. O JSON vai como texto e vira jsonb no SQL
     // (passar o objeto direto como jsonb faz o driver codificar duas vezes).
@@ -126,11 +153,12 @@ Deno.serve(async (req: Request) => {
         select banco_central.carga_central_diaria((${payloadTexto}::text)::jsonb, ${observacao}::text) as r`;
       return linha.r;
     });
+    etapa(t0, "gravado");
     return responder(200, { ok: true, chave: rotina, resumo });
   } catch (err) {
     const e = err as { status?: number; code?: string; name?: string; message?: string };
     const status = err instanceof ErroHttp ? err.status : 400;
-    console.error(`copia-central: erro ${e.code ?? e.name ?? "desconhecido"} (HTTP ${status})`);
+    console.error(`copia-central: erro ${e.code ?? e.name ?? "desconhecido"} (HTTP ${status}, ${Date.now() - t0} ms)`);
     return responder(status, { erro: e.message ?? String(err) });
   } finally {
     await sql.end({ timeout: 5 });
