@@ -133,9 +133,9 @@ prenome raro, o prenome sozinho e o sobrenome sozinho.
 ## O que foi conferido
 
 Num Postgres 16 descartável, sobre a cadeia real de migrações do banco central
-(34 arquivos: os 31 da main e os três do S01), com o roteiro de
-`banco_central/testes/s10/` (`roda.sh`). As 49 conferências passaram em
-25/11/2026, e os quatro arquivos de teste do S01 continuaram passando com as
+(os 36 arquivos de `banco_central/migracoes/`, com as três do S01), com o
+roteiro de `banco_central/testes/s10/` (`roda.sh`). As 49 conferências passaram
+em 25/11/2026, e os quatro arquivos de teste do S01 continuaram passando com as
 tabelas do S10 no banco. O que o roteiro cobre está no LEIA-ME de lá.
 
 No banco real (Postgres 17.6), conferido por consulta: o tipo `motor_sinais`

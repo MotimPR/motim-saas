@@ -7,12 +7,8 @@
 #   PSQL="psql -h /caminho/do/socket" banco_central/testes/s10/roda.sh [pasta_extra]
 #
 # PSQL é o comando do psql já com a conexão de um superusuário local.
-# pasta_extra: de onde vêm as migrações que ainda não estão em
-# banco_central/migracoes/ deste ramo (as do banco central, enquanto o ramo não
-# recebe a main, e as do S01, enquanto o PR dele não entra):
-#   mkdir -p /tmp/cadeia
-#   git archive origin/main banco_central/migracoes | tar -x -C /tmp/cadeia --strip-components=2
-#   roda.sh /tmp/cadeia
+# pasta_extra (opcional): uma pasta com migrações que ainda não estão em
+# banco_central/migracoes/ deste ramo. Sem ela, vale só a cadeia do ramo.
 set -euo pipefail
 
 PSQL=${PSQL:-psql}

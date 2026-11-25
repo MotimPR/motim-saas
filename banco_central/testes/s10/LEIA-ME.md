@@ -12,7 +12,7 @@ PSQL="psql -h /caminho/do/socket" banco_central/testes/s10/roda.sh [pasta_extra]
 
 `PSQL` é o comando do psql com a conexão de um superusuário local. O script cria os papéis `anon`, `authenticated` e `service_role` se faltarem, monta o banco `s10_teste`, aplica a cadeia e os rascunhos, roda o roteiro e apaga o banco no fim (`MANTER=1` deixa o banco para inspeção). O papel `s10_captura` é do servidor e fica criado, sem login.
 
-`pasta_extra` traz as migrações que ainda não estão em `banco_central/migracoes/` deste ramo: as do banco central, enquanto o ramo não recebe a main, e as três do S01 (`motor_sinais_base_e_s01`, `s01_carga_e_classificacao` e `s01_correcoes_da_revisao`), enquanto o PR dele não entra. Sem as do S01 na cadeia, o script para e diz.
+`pasta_extra` é opcional: serve para acrescentar migrações que ainda não estão em `banco_central/migracoes/` do ramo. Desde 25/11/2026 a cadeia inteira está no ramo, inclusive as três do S01, e o script roda sem argumento. Sem as do S01 na cadeia, ele para e diz.
 
 Alguns valores reais foram tirados do repositório e viraram marcador nas migrações. O script põe um valor de teste onde o marcador não é texto, só na cópia temporária, como o roteiro do S01 faz.
 
@@ -33,9 +33,9 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 
 ## Última conferência
 
-Em 25/11/2026, num Postgres 16 local, sobre 34 migrações (as 31 da main e as três do S01, tiradas do ramo delas): as 49 conferências passaram, e os quatro arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
+Em 25/11/2026, num Postgres 16 local, com a main já juntada no ramo: as 36 migrações de `banco_central/migracoes/` e os dois rascunhos aplicaram, as 49 conferências passaram, e os quatro arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
 
-Medido na mesma rodada, com 5.000 empresas e uma carga de 400 operações:
+Medido em 25/11/2026, numa rodada anterior com 34 migrações, com 5.000 empresas e uma carga de 400 operações:
 
 - recarga idêntica: nenhuma linha nova na auditoria;
 - casamento por domínio: 0,3 s na primeira carga;
