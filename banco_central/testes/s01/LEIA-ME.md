@@ -30,6 +30,7 @@ Alguns valores reais foram tirados do repositório e viraram marcador nas migra�
 | `3_carga_da_coleta.sql` | A carga da aba "Coleta S01": linhas puladas, data estimada, post, casamento de empresa, opt-out, recarga sem duplicar, troca de chave e pessoa em dobro, classificação de ICP |
 | `4_correcoes_da_revisao.sql` | Os cenários que a revisão do PR 24 reproduziu: sinal apagado e recarga, colisão de chave na troca de mês, 2 por empresa, opt-out e vencido, post distante |
 | `5_resumo_do_dia.sql` | A visão `v_s01_resumo`: linha zerada com o banco vazio, sem coluna de texto, elegíveis por nível, vencimento em 7 dias, fora pela regra por motivo e cada passo do rascunho até o envio |
+| `6_historico_de_abordagens.sql` | O histórico de abordagens de 2023 a 2026 (migração `historico_1`): a carga (chaves no formato do banco, recarga sem duplicar, bloqueio que não se desfaz, lápide), a ligação com pessoas e empresas feita na leitura, os 180 dias e o bloqueio no S01, o teto de 2 por empresa sem o histórico, a fila da Direito USP com os toques da Central e o aviso na coluna de andamento da aba |
 
 Cada arquivo para no primeiro erro e escreve um aviso por bloco que passou. Toda data é relativa ao dia em que o teste roda.
 
