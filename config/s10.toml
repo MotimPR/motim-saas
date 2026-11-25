@@ -38,12 +38,13 @@ teto_serie_b = 300_000_000
 # conferidos numa rodada real: nenhum foi. A primeira simulação mede cada um, e
 # feed que redireciona ou falha aparece no relatório para o endereço ser
 # corrigido aqui. Só o título, o resumo do feed, a data e o link são lidos.
-[[portal]]
-codigo = "portal_startups"
-veiculo = "Startups"
-url = "https://startups.com.br/feed/"
-conferida = false
-
+#
+# Primeira simulação (25/11/2026): NeoFeed, Startupi e LatamList leram 10
+# matérias cada um; o Brazil Journal redirecionava para /feed, sem a barra, e o
+# endereço foi corrigido. Startups (startups.com.br) e Finsiders
+# (finsidersbrasil.com.br) proíbem robôs no robots.txt e saíram da lista. Os
+# termos de uso de cada site ainda não foram conferidos, por isso "conferida"
+# continua false.
 [[portal]]
 codigo = "portal_neofeed"
 veiculo = "NeoFeed"
@@ -53,19 +54,13 @@ conferida = false
 [[portal]]
 codigo = "portal_brazil_journal"
 veiculo = "Brazil Journal"
-url = "https://braziljournal.com/feed/"
+url = "https://braziljournal.com/feed"
 conferida = false
 
 [[portal]]
 codigo = "portal_startupi"
 veiculo = "Startupi"
 url = "https://startupi.com.br/feed/"
-conferida = false
-
-[[portal]]
-codigo = "portal_finsiders"
-veiculo = "Finsiders"
-url = "https://finsidersbrasil.com.br/feed/"
 conferida = false
 
 [[portal]]
@@ -78,8 +73,10 @@ conferida = false
 # Busca do Google News em RSS: acha matérias de veículos sem feed próprio
 # (Pipeline Valor, Bloomberg Línea, Exame e outros) e cobre o histórico, com o
 # período na consulta. A fonte gravada é o veículo da matéria.
-# A CONFERIR antes de ligar em produção: os termos de uso do RSS do Google News.
-ligada = true
+# Desligada desde a primeira simulação (25/11/2026): o robots.txt do Google
+# News proíbe a busca em RSS para robôs, e o robô obedece. A cobertura de
+# veículos sem feed próprio fica para a busca de notícias da Brave (MOT-267).
+ligada = false
 termos = [
   "startup capta rodada",
   "recebe aporte milhões",
