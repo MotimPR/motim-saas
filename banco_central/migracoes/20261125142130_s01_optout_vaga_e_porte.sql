@@ -1,3 +1,5 @@
+-- Migração s01_optout_vaga_e_porte (versão 20261125142130).
+-- Aplicada no Supabase (projeto do banco central) pelo conector; arquivo exportado de supabase_migrations.schema_migrations em 25/11/2026.
 -- Motor de sinais, S01: o pedido de um registro vale para os dois, o sinal
 -- cortado solta a vaga e a leitura do porte acerta a borda (MOT-294).
 -- Nome no Supabase: s01_optout_vaga_e_porte
