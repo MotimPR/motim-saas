@@ -8,9 +8,10 @@
 # citar nome de pessoa. O lote, que tem os títulos e os trechos, não sai da
 # máquina do Actions.
 #
-# Enquanto [user_agent] url_sobre estiver "a definir" em config/s10.toml
-# (decisão 28), o comando sai com o código 7 antes do primeiro pedido. O passo
-# trata isso como "não rodou": avisa no resumo e não deixa a rodada vermelha.
+# O robô se apresenta como MotimNews, com o contato de [user_agent] contato
+# em config/s10.toml. Se o contato estiver "a definir", o comando sai com o
+# código 7 antes do primeiro pedido. O passo trata isso como "não rodou":
+# avisa no resumo e não deixa a rodada vermelha.
 
 name: S10 simulação
 
