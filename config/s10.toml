@@ -64,6 +64,43 @@ veiculo = "LatamList"
 url = "https://latamlist.com/feed/"
 conferida = false
 
+# Candidatos de 25/11/2026, em teste na simulação: ficam os que o robô conseguir ler.
+[[portal]]
+codigo = "portal_exame"
+veiculo = "Exame"
+url = "https://exame.com/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_infomoney"
+veiculo = "InfoMoney"
+url = "https://www.infomoney.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_mobile_time"
+veiculo = "Mobile Time"
+url = "https://www.mobiletime.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_bp_money"
+veiculo = "BP Money"
+url = "https://bpmoney.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_baguete"
+veiculo = "Baguete"
+url = "https://www.baguete.com.br/rss/noticias/feed"
+conferida = false
+
+[[portal]]
+codigo = "portal_neofeed_startups"
+veiculo = "NeoFeed Startups"
+url = "https://neofeed.com.br/startups/feed/"
+conferida = false
+
 [google_news]
 # Busca do Google News em RSS: acha matérias de veículos sem feed próprio
 # (Pipeline Valor, Bloomberg Línea, Exame e outros) e cobre o histórico, com o
