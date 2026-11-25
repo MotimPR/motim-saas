@@ -6,7 +6,7 @@ O banco central passa a saber quem já foi abordado pelo Pipedrive, pela RD Stat
 
 - `monta_lotes.py`: lê os arquivos originais de cada fonte e escreve os lotes em JSON, no formato da função `banco_central.carga_abordagens_historicas`. Na tela saem só contagens.
 
-A estrutura (tabelas `historico_contatos` e `abordagens_historicas`, as visões e a função de carga) está na migração `historico_1_abordagens_historicas`. O teste é o `banco_central/testes/s01/6_historico_de_abordagens.sql`.
+A estrutura (tabelas `historico_contatos` e `abordagens_historicas`, as visões e a função de carga) está na migração `historico_1_abordagens_historicas`. O teste é o `banco_central/testes/s01/7_historico_de_abordagens.sql`.
 
 ## Dado pessoal
 

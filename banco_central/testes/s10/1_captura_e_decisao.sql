@@ -525,7 +525,8 @@ begin
   update banco_central.s10_operacoes set revisao = 'feita' where chave = 'investimento|vega|2026-11';
   -- A matéria de 01/11 saiu da janela do coletor, e a série B de 25/11 chega com a chave de novembro.
   v_lote := '{"lote":"teste-viva-chave-2","operacoes":[
-   {"chave":"investimento|vega|2026-11","familia":"investimento","empresa_chave":"vega","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-25","valor_brl":200000000,"regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Vega"}]}],"materias":[]}'::jsonb;
+   {"chave":"investimento|vega|2026-11","familia":"investimento","empresa_chave":"vega","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-25","valor_brl":200000000,"regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Vega"}]}],
+   "materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/vg2","url_chave":"exemplo.test/vg2","titulo":"Vega capta Série B","publicado_em":"2026-11-25","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|vega|2026-11"}]}'::jsonb;
   v := banco_central.s10_carga(v_lote);
   if v->>'operacoes_novas' <> '1' then raise exception 'falhou: a série B devia ser operação nova, não cair na série A: %', v; end if;
   select * into o from banco_central.s10_operacoes where chave = 'investimento|vega|2026-11';
@@ -536,6 +537,9 @@ begin
   v := banco_central.s10_carga(v_lote);
   if v->>'operacoes_novas' <> '0' or (select count(*) from banco_central.v_s10_operacoes where empresa_chave = 'vega') <> 2 then
     raise exception 'falhou: a recarga duplicou a série B da Vega: %', v;
+  end if;
+  if (select materias from banco_central.v_s10_operacoes where empresa_chave = 'vega' and subtipo = 'serie_b') <> 1 then
+    raise exception 'falhou: a matéria da série B devia estar na operação nova';
   end if;
   raise notice 'ok: com a chave de uma operação viva, outro tipo dito a mais de 10 dias vira operação própria, e a revista não é mexida';
 
@@ -552,6 +556,78 @@ begin
     raise exception 'falhou: nome só com tabulação virou parte';
   end if;
   raise notice 'ok: tipo que vem de matéria mais antiga entra sem pedir revisão, e nome só com tabulação não vira parte';
+end $$;
+
+\echo == a mesma operação lida de novo com a janela mais curta não vira duplicata
+do $$
+declare v jsonb; o record; n int; v_lote jsonb;
+begin
+  -- A1. Rodada de 02/11: a Nimbo capta Série A.
+  perform banco_central.s10_carga('{"lote":"teste-janela-1","operacoes":[
+   {"chave":"investimento|nimbo|2026-11","familia":"investimento","empresa_chave":"nimbo","subtipo":"serie_a","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Nimbo"}]}],
+   "materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/nb1","url_chave":"exemplo.test/nb1","titulo":"Nimbo capta Série A","publicado_em":"2026-11-01","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nimbo|2026-11"}]}'::jsonb);
+  -- Rodada de 15/11: mais três matérias, que dizem Série B. O coletor manda uma operação só, série B, confiança baixa.
+  perform banco_central.s10_carga('{"lote":"teste-janela-2","operacoes":[
+   {"chave":"investimento|nimbo|2026-11","familia":"investimento","empresa_chave":"nimbo","subtipo":"serie_b","classificacao_origem":"dito","confianca":"baixa","revisao_motivo":"as matérias dizem tipos diferentes","data_primeira_materia":"2026-11-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Nimbo"}]}],
+   "materias":[
+    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/nb1","url_chave":"exemplo.test/nb1","titulo":"Nimbo capta Série A","publicado_em":"2026-11-01","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nimbo|2026-11"},
+    {"fonte":"portal_outro_ficticio","descoberta":"rss","url":"https://exemplo.test/nb2","url_chave":"exemplo.test/nb2","titulo":"Nimbo fecha Série B","publicado_em":"2026-11-05","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nimbo|2026-11"},
+    {"fonte":"portal_diario_ficticio","descoberta":"rss","url":"https://exemplo.test/nb3","url_chave":"exemplo.test/nb3","titulo":"Série B da Nimbo","publicado_em":"2026-11-06","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nimbo|2026-11"},
+    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/nb4","url_chave":"exemplo.test/nb4","titulo":"Nimbo e a Série B","publicado_em":"2026-11-14","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nimbo|2026-11"}]}'::jsonb);
+  -- Rodada de 07/12: a janela de 30 dias só alcança a matéria de 14/11. A chave é a mesma, o tipo dito é
+  -- outro e a data do lote está a 13 dias da operação: sem a guarda, nasceria uma operação sem matéria.
+  v_lote := '{"lote":"teste-janela-3","operacoes":[
+   {"chave":"investimento|nimbo|2026-11","familia":"investimento","empresa_chave":"nimbo","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-14","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Nimbo"}]}],
+   "materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/nb4","url_chave":"exemplo.test/nb4","titulo":"Nimbo e a Série B","publicado_em":"2026-11-14","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nimbo|2026-11"}]}'::jsonb;
+  v := banco_central.s10_carga(v_lote);
+  select count(*), max(materias), min(materias) into o from banco_central.v_s10_operacoes where empresa_chave = 'nimbo';
+  if v->>'operacoes_novas' <> '0' or o is distinct from (1::bigint, 4::bigint, 4::bigint) then
+    raise exception 'falhou: a janela mais curta criou operação duplicada ou sem matéria: % | operações, máximo e mínimo de matérias: %', v, o;
+  end if;
+  select * into o from banco_central.s10_operacoes where chave = 'investimento|nimbo|2026-11';
+  if (o.subtipo, o.confianca, o.revisao, o.data_primeira_materia) is distinct from ('serie_a', 'baixa', 'pendente', date '2026-11-01') then
+    raise exception 'falhou: a operação da Nimbo devia continuar como estava, pedindo revisão: % % % %', o.subtipo, o.confianca, o.revisao, o.data_primeira_materia;
+  end if;
+  raise notice 'ok: a mesma operação lida de novo, com a janela mais curta, não vira operação duplicada sem matéria';
+
+  -- A2. O mesmo depois de uma pessoa corrigir o tipo: a Orbis foi captada como série B e corrigida para série A.
+  perform banco_central.s10_carga('{"lote":"teste-janela-4","operacoes":[
+   {"chave":"investimento|orbis|2026-11","familia":"investimento","empresa_chave":"orbis","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Orbis"}]}],
+   "materias":[
+    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/ob1","url_chave":"exemplo.test/ob1","titulo":"Orbis capta Série B","publicado_em":"2026-11-01","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|orbis|2026-11"},
+    {"fonte":"portal_outro_ficticio","descoberta":"rss","url":"https://exemplo.test/ob2","url_chave":"exemplo.test/ob2","titulo":"Série B da Orbis","publicado_em":"2026-11-14","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|orbis|2026-11"}]}'::jsonb);
+  perform set_config('app.usuario', 'teste', true);
+  update banco_central.s10_operacoes set subtipo = 'serie_a', revisao = 'feita' where chave = 'investimento|orbis|2026-11';
+  v_lote := '{"lote":"teste-janela-5","operacoes":[
+   {"chave":"investimento|orbis|2026-11","familia":"investimento","empresa_chave":"orbis","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-14","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Orbis"}]}],
+   "materias":[{"fonte":"portal_outro_ficticio","descoberta":"rss","url":"https://exemplo.test/ob2","url_chave":"exemplo.test/ob2","titulo":"Série B da Orbis","publicado_em":"2026-11-14","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|orbis|2026-11"}]}'::jsonb;
+  v := banco_central.s10_carga(v_lote);
+  select count(*), max(materias) into o from banco_central.v_s10_operacoes where empresa_chave = 'orbis';
+  if v->>'operacoes_novas' <> '0' or o is distinct from (1::bigint, 2::bigint) then
+    raise exception 'falhou: depois da correção de tipo, a janela mais curta criou operação duplicada: % | %', v, o;
+  end if;
+  select * into o from banco_central.s10_operacoes where chave = 'investimento|orbis|2026-11';
+  if (o.subtipo, o.revisao) is distinct from ('serie_a', 'reaberta') or position('matéria diz serie_b, a operação está como serie_a' in o.revisao_motivo) = 0 then
+    raise exception 'falhou: o tipo corrigido devia ficar, com a revisão reaberta: % % %', o.subtipo, o.revisao, o.revisao_motivo;
+  end if;
+  -- A pessoa fecha de novo. A mesma matéria não reabre nem duplica.
+  update banco_central.s10_operacoes set revisao = 'feita' where chave = 'investimento|orbis|2026-11';
+  v := banco_central.s10_carga(v_lote);
+  if v->>'operacoes_novas' <> '0' or (select revisao from banco_central.s10_operacoes where chave = 'investimento|orbis|2026-11') <> 'feita' then
+    raise exception 'falhou: a mesma matéria reabriu ou duplicou a operação corrigida: %', v;
+  end if;
+  raise notice 'ok: depois de uma correção de tipo feita por pessoa, a janela mais curta não duplica a operação e reabre a revisão uma vez';
+
+  -- Nome de parte só com espaço especial ou caractere invisível não vira parte.
+  perform banco_central.s10_carga('{"lote":"teste-invisivel","operacoes":[
+   {"chave":"ma|quasar|2026-10","familia":"ma","empresa_chave":"quasar","subtipo":"ma_aquisicao","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-10-22","regra_versao":"s10-v1",
+    "partes":[{"papel":"comprada","nome":"Quasar"},{"papel":"compradora","nome":"Sigma"},{"papel":"compradora","nome":" "},{"papel":"compradora","nome":"　"},{"papel":"compradora","nome":"​"},{"papel":"compradora","nome":" "},{"papel":"compradora","nome":"\u000b"},{"papel":"compradora","nome":"\f"},{"papel":"compradora","nome":"  ​\t"}]}],"materias":[]}'::jsonb);
+  select count(*) into n from banco_central.s10_operacao_partes p join banco_central.s10_operacoes x on x.id = p.operacao_id where x.chave = 'ma|quasar|2026-10';
+  select * into o from banco_central.s10_operacoes where chave = 'ma|quasar|2026-10';
+  if n <> 2 or o.revisao <> 'nao_precisa' or o.revisao_motivo is not null then
+    raise exception 'falhou: nome invisível virou parte ou pediu revisão: % partes, % %', n, o.revisao, o.revisao_motivo;
+  end if;
+  raise notice 'ok: nome de parte só com espaço especial ou caractere invisível não vira parte nem pede revisão';
 end $$;
 
 \echo == a matéria que caiu na excluída passa para a operação real
