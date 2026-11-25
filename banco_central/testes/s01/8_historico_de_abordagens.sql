@@ -103,7 +103,7 @@ begin
 
   -- entradas inválidas param a carga inteira
   begin
-    perform banco_central.carga_abordagens_historicas('{"fonte":"hubspot","contatos":[]}'::jsonb, null, 'teste');
+    perform banco_central.carga_abordagens_historicas('{"fonte":"salesforce","contatos":[]}'::jsonb, null, 'teste');
     assert false, 'fonte desconhecida deveria falhar';
   exception when raise_exception then null; end;
   begin

@@ -19,6 +19,7 @@ Os arquivos de origem e os lotes têm e-mail e perfil de pessoas. **Nada disso e
 | Pipedrive | A cópia de segurança de 19/10/2026 (pasta Bases do drive `1. Revenue`): `activities`, `people`, `organizations`, `deals` e `deal_participants` | Atividades concluídas com pessoa (e-mail, Snov.io, FUP, chamada, WhatsApp, LinkedIn, reuniões, no-show e proposta), a pessoa que esteve num negócio e o último e-mail enviado pela caixa sincronizada. Tarefa e Lembrete não contam |
 | RD Station | A exportação de todos os leads de 19/11/2026 e a lista dos envios dos últimos 12 meses | E-mail marketing. A RD não exporta quem recebeu cada envio: entram os envios para a base inteira (3.000 enviados ou mais), para quem estava apto a e-mail e já era lead na data, com a precisão `estimada`. Base legal Recusado vira bloqueio |
 | Apollo | A leitura pelo conector, sem gastar crédito: sequências, contatos inscritos, tarefas concluídas, descadastros e os e-mails 1:1 dos últimos 180 dias (`emails_avulsos.jsonl`) | Inscrição em sequência com envio (a data é a de entrada na sequência), convite e mensagem de LinkedIn das tarefas e e-mail 1:1 enviado pela caixa sincronizada. Ver perfil e interagir com post não contam, nem as ligações baixadas em lote em 08/01/2026. Descadastro vira bloqueio |
+| HubSpot | O opt-out de e-mail (`hs_email_optout`), lido pelo conector em `optout.jsonl` (migração `historico_2`, card MOT-308) | Só o bloqueio, sem abordagem: vira descadastro. O bounce não entra |
 
 ## Como rodar
 
@@ -32,6 +33,10 @@ python3 -I monta_lotes.py rd <csv dos leads> <csv dos envios> <pasta de saída>
 
 ```bash
 python3 -I monta_lotes.py apollo <pasta com a leitura do Apollo> <pasta de saída>
+```
+
+```bash
+python3 -I monta_lotes.py hubspot <pasta com optout.jsonl> <pasta de saída>
 ```
 
 Cada lote tem até 1.500 contatos. A carga chama a função uma vez por lote e pode repetir sem duplicar:

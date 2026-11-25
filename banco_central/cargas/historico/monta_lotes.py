@@ -11,6 +11,7 @@ Uso:
   python3 -I monta_lotes.py pipedrive <pasta da cópia do Pipedrive> <pasta de saída>
   python3 -I monta_lotes.py rd <csv dos leads> <csv dos envios> <pasta de saída> [pasta com os destinatários por envio]
   python3 -I monta_lotes.py apollo <pasta com contatos.jsonl, tarefas.jsonl, bloqueios.jsonl> <pasta de saída>
+  python3 -I monta_lotes.py hubspot <pasta com optout.jsonl> <pasta de saída>
 
 Decisões do growth em 25/11/2026 (vault, "Histórico de abordagens de 2023 a
 2026 - levantamento e desenho"): contam o outbound direto, as tarefas de
@@ -315,6 +316,26 @@ def apollo(pasta, saida):
     grava('apollo', saida_contatos, saida, 'Apollo, leitura de 25/11/2026')
 
 
+def hubspot(pasta, saida):
+    """O opt-out de e-mail do HubSpot (hs_email_optout), lido pelo conector em
+    optout.jsonl: {id, email, emails_extra[], linkedin, empresa, site}. Vira
+    bloqueio (descadastro), sem abordagem. O bounce não entra (decisão de 25/11/2026)."""
+    caminho = os.path.join(pasta, 'optout.jsonl')
+    linhas = [json.loads(x) for x in open(caminho, encoding='utf-8') if x.strip()]
+    contatos = []
+    for c in linhas:
+        li = (c.get('linkedin') or '').strip()
+        contatos.append({
+            'id': str(c['id']), 'hubspot_id': str(c['id']),
+            'emails': emails_de(c.get('email'), *(c.get('emails_extra') or [])),
+            'linkedin': li if re.search(r'/in/', li) else None,
+            'empresa': primeiro(c.get('empresa')), 'dominio': primeiro(c.get('site')),
+            'bloqueio': 'descadastro', 'abordagens': [],
+        })
+    print('HubSpot: opt-outs lidos', len(linhas))
+    grava('hubspot', contatos, saida, 'HubSpot, opt-out lido em 25/11/2026')
+
+
 if __name__ == '__main__':
     modo = sys.argv[1] if len(sys.argv) > 1 else ''
     if modo == 'pipedrive' and len(sys.argv) == 4:
@@ -323,5 +344,7 @@ if __name__ == '__main__':
         rd(*sys.argv[2:])
     elif modo == 'apollo' and len(sys.argv) == 4:
         apollo(sys.argv[2], sys.argv[3])
+    elif modo == 'hubspot' and len(sys.argv) == 4:
+        hubspot(sys.argv[2], sys.argv[3])
     else:
         sys.exit(__doc__)
