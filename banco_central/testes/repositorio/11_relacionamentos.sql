@@ -1,4 +1,4 @@
--- Ensaio da migração 11 (relacionamentos). Rodar logo depois do SQL da migração, na mesma chamada: o raise do fim desfaz tudo e devolve o resultado de cada teste.
+-- Ensaio da migração 11 (relacionamentos, 20261125134802). Para repetir num banco sem ela: rodar o SQL da migração e este arquivo na mesma chamada; o raise do fim desfaz tudo e devolve o resultado de cada teste.
 -- Resultado esperado (ensaio de 25/11/2026): faixa_mes_futuro=agendado, upd_v0_1=1, upd_v0_2=0, versao_depois=1, faixa_ontem=ate_hoje, ultima=segunda conversa, resumo_vazio=recusado, duplicado=recusado, na_fila_com_vendas=0, excluido_marcado=true, na_visao=0, novo_apos_exclusao=true, faixa_sem_data=sem_data, mes_dia2=recusado, anon_select=false, auth_select_fila=false, rls=true.
 
 do $t$
