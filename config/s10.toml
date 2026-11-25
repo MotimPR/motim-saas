@@ -40,8 +40,9 @@ teto_serie_b = 300_000_000
 # corrigido aqui. Só o título, o resumo do feed, a data e o link são lidos.
 #
 # Primeira simulação (25/11/2026): NeoFeed, Startupi e LatamList leram 10
-# matérias cada um; o Brazil Journal redirecionava para /feed, sem a barra, e o
-# endereço foi corrigido. Startups (startups.com.br) e Finsiders
+# matérias cada um. O Brazil Journal redirecionava /feed/ para /feed, e /feed
+# respondeu "400" ao robô; saiu da lista até alguém conferir no navegador (o
+# robô não muda cabeçalho para passar). Startups (startups.com.br) e Finsiders
 # (finsidersbrasil.com.br) proíbem robôs no robots.txt e saíram da lista. Os
 # termos de uso de cada site ainda não foram conferidos, por isso "conferida"
 # continua false.
@@ -49,12 +50,6 @@ teto_serie_b = 300_000_000
 codigo = "portal_neofeed"
 veiculo = "NeoFeed"
 url = "https://neofeed.com.br/feed/"
-conferida = false
-
-[[portal]]
-codigo = "portal_brazil_journal"
-veiculo = "Brazil Journal"
-url = "https://braziljournal.com/feed"
 conferida = false
 
 [[portal]]
