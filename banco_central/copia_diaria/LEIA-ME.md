@@ -1,5 +1,6 @@
 # Cópia diária da Central de Controle
 
+> Última atualização: 25/11/2026, verify_jwt desligado e o Apps Script sem a chave anon.
 > Última atualização: 25/11/2026, primeira versão no repositório.
 
 Fluxo: o Apps Script da planilha (`apps_script.gs`) lê as abas e manda tudo para a Edge Function `copia-central` (`supabase/functions/copia-central/index.ts`). A função monta o payload com `parser.ts` e chama `banco_central.carga_central_diaria(payload, observacao)` numa transação (migração `20261124235415_repositorio_6_copia_diaria.sql`). A rotina diária das cadências lê `banco_central.v_copia_diaria_ultima` e avisa quando a cópia falha ou fica 7 dias sem rodar.
@@ -7,13 +8,13 @@ Fluxo: o Apps Script da planilha (`apps_script.gs`) lê as abas e manda tudo par
 ## Arquivos
 
 - `supabase/functions/copia-central/parser.ts`: `montarPayload(grids, hoje?)`, função pura (Deno e Node, sem dependências).
-- `supabase/functions/copia-central/index.ts`: a Edge Function. Aceita só POST, com `verify_jwt` ligado (`supabase/config.toml`) e o cabeçalho `x-rotina-token`, conferido pelo sha256 em `banco_central.chaves_rotina` (nome `copia_central` ou começando com `teste_copia`, ativa). Corpo de até 20 MB. Respostas: 200 `{ok, chave, resumo}`; 401 código da rotina; 405 método; 413 tamanho; 400 `{erro}` para o resto.
+- `supabase/functions/copia-central/index.ts`: a Edge Function. Aceita só POST, com o cabeçalho `x-rotina-token` conferido pelo sha256 em `banco_central.chaves_rotina` (nome `copia_central` ou começando com `teste_copia`, ativa). Corpo de até 20 MB. O `verify_jwt` fica desligado (`supabase/config.toml`, decisão de 25/11/2026): a chave anon é pública e não protegia nada, e o Apps Script não precisa dela. Quem chama sem o código recebe 401 da própria função. Respostas: 200 `{ok, chave, resumo}`; 401 código da rotina; 405 método; 413 tamanho; 400 `{erro}` para o resto.
 - `apps_script.gs`: `gerarCodigo`, `copiarCentral` e `instalarGatilho`. O passo a passo está no topo do arquivo. O código da rotina fica só nas propriedades do script. O banco guarda apenas o sha256, e nada disso passa pelo repositório nem pelo chat.
 - `casos_ts.ts` e `roda_ts.ts`: testes do parser. Rodam sobre um `grids.json` lido da planilha, que tem dado pessoal e não entra no repositório.
 
 ## Publicar a função
 
-Sempre a partir da `main`, com os dois arquivos de `supabase/functions/copia-central/`. Na nuvem foi publicada pelo conector do Supabase em 24/11/2026.
+Sempre a partir da `main`, com os dois arquivos de `supabase/functions/copia-central/` e `verify_jwt` desligado. Na nuvem, a versão 1 foi publicada pelo conector do Supabase em 24/11/2026, e a versão 2 (sem `verify_jwt`) em 25/11/2026.
 
 ## Formato do payload
 

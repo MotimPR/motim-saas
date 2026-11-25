@@ -2,10 +2,10 @@
 // Apps Script da própria planilha), monta o payload com o parser.ts e grava no banco central
 // pela função banco_central.carga_central_diaria, numa transação.
 //
-// Autenticação em duas camadas:
-//   1. verify_jwt ligado (supabase/config.toml): o Apps Script manda a chave anon pública no Authorization.
-//   2. cabeçalho x-rotina-token (64 hex): o sha256 dele tem de bater com uma linha ativa de
-//      banco_central.chaves_rotina com nome 'copia_central' ou começando com 'teste_copia'.
+// Autenticação: cabeçalho x-rotina-token (64 hex). O sha256 dele tem de bater com uma linha ativa
+// de banco_central.chaves_rotina com nome 'copia_central' ou começando com 'teste_copia'.
+// verify_jwt fica desligado (supabase/config.toml, decisão de 25/11/2026): a chave anon é pública
+// e não protegia nada, e o Apps Script não precisa dela. Quem chama sem o código recebe 401 daqui.
 //
 // Não registra conteúdo das abas em log: só o tamanho do corpo e o código do erro.
 

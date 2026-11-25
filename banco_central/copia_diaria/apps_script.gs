@@ -3,18 +3,16 @@
  *
  * Passo a passo:
  * 1. Na planilha, abra Extensões, Apps Script, e cole este arquivo inteiro no lugar do Código.gs.
- * 2. Troque COLE_AQUI_A_CHAVE_ANON pela chave anon pública do projeto e salve.
- * 3. Rode gerarCodigo e copie do registro de execução só o sha256 que aparece lá.
- * 4. Mande esse sha256 para quem cadastra a chave da rotina no banco (nunca o código em si).
- * 5. Depois do cadastro, rode copiarCentral uma vez: ela pede as autorizações e testa o envio.
- * 6. Rode instalarGatilho para a cópia rodar todo dia útil entre 6h e 7h (horário de São Paulo).
+ * 2. Rode gerarCodigo e copie do registro de execução só o sha256 que aparece lá.
+ * 3. Mande esse sha256 para quem cadastra a chave da rotina no banco (nunca o código em si).
+ * 4. Depois do cadastro, rode copiarCentral uma vez: ela pede as autorizações e testa o envio.
+ * 5. Rode instalarGatilho para a cópia rodar todo dia útil entre 6h e 7h (horário de São Paulo).
  *
  * O código da rotina fica só nas propriedades do script (Configurações do projeto, Propriedades
  * do script, chave ROTINA_TOKEN). Ele não aparece neste arquivo nem no registro de execução.
  */
 
 const URL_FUNCAO = 'https://ouljcwujlcbjfbcguesa.supabase.co/functions/v1/copia-central';
-const CHAVE_ANON = 'COLE_AQUI_A_CHAVE_ANON';
 const FUSO = 'America/Sao_Paulo';
 const PROPRIEDADE_TOKEN = 'ROTINA_TOKEN';
 
@@ -69,7 +67,6 @@ function copiarCentral(evento) {
 
   const token = PropertiesService.getScriptProperties().getProperty(PROPRIEDADE_TOKEN);
   if (!token) throw new Error('Sem código da rotina: rode gerarCodigo primeiro.');
-  if (!CHAVE_ANON || CHAVE_ANON === 'COLE_AQUI_A_CHAVE_ANON') throw new Error('Preencha CHAVE_ANON no topo do script.');
 
   const grids = {};
   SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(function (aba) {
@@ -84,8 +81,6 @@ function copiarCentral(evento) {
     contentType: 'application/json',
     payload: corpo,
     headers: {
-      Authorization: 'Bearer ' + CHAVE_ANON,
-      apikey: CHAVE_ANON,
       'x-rotina-token': token,
     },
     muteHttpExceptions: true,

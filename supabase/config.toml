@@ -2,7 +2,9 @@
 # Função nova entra aqui com o próprio verify_jwt; sem entrada, o padrão é true.
 project_id = "ouljcwujlcbjfbcguesa"
 
-# Cópia diária da Central de Controle: chamada pelo Apps Script da planilha com a
-# chave anon pública no Authorization e o código da rotina no x-rotina-token.
+# Cópia diária da Central de Controle: chamada pelo Apps Script da planilha só com o
+# código da rotina no x-rotina-token, conferido pela própria função contra o sha256 em
+# banco_central.chaves_rotina. verify_jwt desligado por decisão de 25/11/2026: a chave
+# anon é pública e não protegia nada.
 [functions.copia-central]
-verify_jwt = true
+verify_jwt = false
