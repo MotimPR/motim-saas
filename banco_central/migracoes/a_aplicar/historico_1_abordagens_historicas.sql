@@ -22,6 +22,11 @@
 --      histórico em 180 dias. O aviso aparece na coluna de andamento da aba, que
 --      já é da rotina; a aba continua com as mesmas colunas.
 --
+-- Ordem: vem depois da s01_optout_vaga_e_porte (PR 32). As visões do S01 e da
+-- Direito USP são alteradas a partir do texto que está no banco, sem reescrever o
+-- resto, e cada trecho é conferido antes; se o PR 32 não estiver aplicado ou o
+-- texto não for o esperado, a migração para com erro e não muda nada.
+--
 -- O que não faz: não grava dado nenhum (a carga é a função do item 6, chamada
 -- depois, com o OK do growth), não cria pessoa nem empresa, não envia nada, não
 -- gasta crédito e não mexe nas tabelas do repositório do outbound.
@@ -72,6 +77,19 @@ language sql immutable parallel safe set search_path = '' as $$
     'live.com','msn.com','yahoo.com','yahoo.com.br','ymail.com','icloud.com','me.com','mac.com','uol.com.br','bol.com.br',
     'terra.com.br','ig.com.br','globo.com','globomail.com','r7.com','zipmail.com.br','protonmail.com','proton.me','aol.com']);
 $$;
+
+-- Data no formato AAAA-MM-DD, ou nulo quando o texto não é uma data válida nesse
+-- formato (mês 25, 30 de fevereiro, dia e mês trocados em DD/MM/AAAA).
+create function banco_central.data_iso(t text) returns date
+language plpgsql immutable parallel safe set search_path = '' as $$
+begin
+  if t is null or t !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then return null; end if;
+  return t::date;
+exception when others then
+  return null;
+end;
+$$;
+comment on function banco_central.data_iso(text) is 'Converte um texto AAAA-MM-DD em data; devolve nulo para qualquer outro formato ou data inválida, sem erro.';
 
 -- 3. As tabelas ----------------------------------------------------------------------
 
@@ -157,6 +175,18 @@ from (
     join banco_central.historico_contatos c on c.emails @> array[lower(btrim(ct.valor))]
    where ct.tipo = 'email'
   union all
+  -- pessoa cuja chave não é o perfil: casa pelo perfil gravado ou pelo e-mail da chave
+  select p.id, c.id, 'linkedin'
+    from banco_central.pessoas p
+    join banco_central.historico_contatos c
+      on c.chave_linkedin = 'linkedin:' || banco_central.slug_pct(substring(p.linkedin_url from '/in/([^/?#[:space:]]+)'))
+   where p.chave not like 'linkedin:%' and p.linkedin_url ~ '/in/'
+  union all
+  select p.id, c.id, 'email'
+    from banco_central.pessoas p
+    join banco_central.historico_contatos c on c.emails @> array[lower(btrim(substr(p.chave, 7)))]
+   where p.chave like 'email:%'
+  union all
   select p.id, c.id, 'apollo_id'
     from banco_central.pessoas p
     join banco_central.historico_contatos c on c.apollo_id = p.apollo_id
@@ -166,7 +196,7 @@ from (
     join banco_central.historico_contatos c on c.hubspot_id = p.hubspot_id
 ) x
 group by x.pessoa_id, x.contato_id;
-comment on view banco_central.v_historico_pessoa is 'Liga cada pessoa do banco aos seus registros no histórico de abordagens, pelo perfil do LinkedIn, por e-mail, pelo id do Apollo ou do HubSpot. A ligação é feita na leitura: pessoa que entrar depois casa sozinha.';
+comment on view banco_central.v_historico_pessoa is 'Liga cada pessoa do banco aos seus registros no histórico de abordagens, pelo perfil do LinkedIn (a chave ou o perfil gravado), por e-mail (de contatos ou da chave), pelo id do Apollo ou do HubSpot. A ligação é feita na leitura: pessoa que entrar depois casa sozinha.';
 
 -- O histórico de cada pessoa do banco, numa linha: última data (para os 180
 -- dias), bloqueio e o aviso que aparece na fila.
@@ -222,18 +252,33 @@ with casa as (
     from banco_central.empresas e
     join banco_central.historico_contatos c on c.empresa_nome_norm = banco_central.nome_empresa_norm(e.nome)
    where length(c.empresa_nome_norm) >= 4
+     -- nome que não diz empresa nenhuma não casa
+     and c.empresa_nome_norm <> all (array['autonomo','autonoma','freelancer','freelance','freela','confidencial','particular',
+       'pessoafisica','independente','consultor','consultora','consultoria','nenhuma','nenhum','none','self','selfemployed',
+       'estudante','aposentado','aposentada','desempregado','desempregada','empresa','teste','naoinformado','naoinformada',
+       'outro','outros','outra','diversos','vazio','null','home','casa','empreendedor','empreendedora'])
 ), par as (
   select empresa_id, contato_id, min(forca) as forca from casa group by empresa_id, contato_id
+), pessoa_hist as (
+  -- a mesma pessoa em duas fontes conta uma vez: pelo perfil, senão pelo primeiro e-mail
+  select c.id, coalesce(c.chave_linkedin, 'email:' || c.emails[1], 'contato:' || c.id) as quem from banco_central.historico_contatos c
+), tot as (
+  select p.empresa_id, count(distinct ph.quem) as pessoas
+  from par p
+  join pessoa_hist ph on ph.id = p.contato_id
+  where exists (select 1 from banco_central.abordagens_historicas a where a.contato_id = p.contato_id)
+  group by p.empresa_id
 ), f as (
-  select p.empresa_id, c.fonte, count(distinct c.id) as pessoas, min(p.forca) as forca,
+  select p.empresa_id, c.fonte, count(distinct ph.quem) as pessoas, min(p.forca) as forca,
          min(a.primeira_em) as primeira_em, max(a.ultima_em) as ultima_em
   from par p
   join banco_central.historico_contatos c on c.id = p.contato_id
+  join pessoa_hist ph on ph.id = c.id
   join banco_central.abordagens_historicas a on a.contato_id = c.id
   group by p.empresa_id, c.fonte
 )
 select f.empresa_id,
-       sum(f.pessoas)::integer as pessoas, min(f.primeira_em) as primeira_em, max(f.ultima_em) as ultima_em,
+       max(tot.pessoas)::integer as pessoas, min(f.primeira_em) as primeira_em, max(f.ultima_em) as ultima_em,
        case min(f.forca) when 1 then 'linkedin' when 2 then 'dominio' else 'nome' end as casou_por,
        'empresa já abordada: ' || string_agg(
          concat_ws(' ',
@@ -244,6 +289,7 @@ select f.empresa_id,
          '; ' order by f.ultima_em desc, f.fonte)
        || case when min(f.forca) = 3 then ' (empresa casada só pelo nome)' else '' end as aviso
 from f
+join tot on tot.empresa_id = f.empresa_id
 group by f.empresa_id;
 comment on view banco_central.v_abordagens_historicas_empresa is 'O histórico de abordagens por empresa do banco: quantas pessoas do histórico eram da empresa, de quando a quando e por qual chave a empresa casou (página do LinkedIn, domínio ou nome). É aviso para a fila: não soma no teto de 2 pessoas por empresa e não tira ninguém.';
 
@@ -271,150 +317,61 @@ comment on view banco_central.v_abordados_180d is 'Pessoas abordadas nos último
 
 -- 5. As filas ------------------------------------------------------------------------
 
--- S01: a mesma visão, com três mudanças. O histórico da própria pessoa em 180
--- dias conta como abordagem (motivo abordado_nos_ultimos_180_dias); o bloqueio do
--- histórico conta como pedido para não ser abordado; e duas colunas novas no
--- fim, historico_pessoa e historico_empresa, com o aviso. O teto de 2 pessoas
--- por empresa continua contando só a Central, as listas e os sinais.
-create or replace view banco_central.v_s01_avaliacao with (security_invoker = true) as
-with abordadas as (
-  -- pessoas abordadas nos últimos 180 dias: o que havia antes do repositório
-  -- (abordagens e pessoa_lista), os toques enviados do repositório e os sinais
-  -- enviados. sinal_id diz de qual sinal veio o envio, para o próprio sinal não
-  -- se barrar.
-  select a.pessoa_id, null::bigint as sinal_id from banco_central.abordagens a where a.enviado_em >= now() - interval '180 days'
-  union
-  select i.pessoa_id, tq.sinal_id from banco_central.v_toques tq join banco_central.v_inscricoes i on i.id = tq.inscricao_id
-   where tq.envio = 'enviado' and tq.enviado_em >= now() - interval '180 days' and i.pessoa_id is not null
-  union
-  select pl.pessoa_id, null::bigint from banco_central.pessoa_lista pl where pl.abordado_em >= now() - interval '180 days'
-  union
-  select s2.pessoa_id, s2.id from banco_central.sinais s2
-   where s2.situacao = 'enviado' and s2.excluido_em is null and s2.atualizado_em >= now() - interval '180 days' and s2.pessoa_id is not null
-), base as (
-  select s.id as sinal_id, s.pessoa_id, s.empresa_id, s.situacao, s.subtipo, s.data, s.valido_ate, s.pontos,
-         s.fonte, s.fontes_extra, s.confianca, s.detalhes,
-         (current_date - s.data) as dias_no_cargo,
-         coalesce(s.detalhes ->> 'cargo_novo', pe.cargo) as cargo_novo,
-         c.nivel, c.subarea,
-         e.icp, e.situacao_hubspot,
-         -- opt-out, pedido de exclusão ou bloqueio no histórico (descadastro ou recusa)
-         coalesce(pe.opt_out, false) or pe.excluido_motivo is not null or hp.bloqueio is not null as fora_por_pedido,
-         -- entrou só pelo endereço do Sales Navigator: o perfil público ainda não foi lido
-         (pe.id is not null and pe.chave like 'salesnav:%') as sem_perfil_publico,
-         (s.situacao <> 'enviado'
-          and (exists (select 1 from abordadas a where a.pessoa_id = s.pessoa_id and a.sinal_id is distinct from s.id)
-               -- o histórico de 2023 a 2026 barra a própria pessoa, sem somar no teto da empresa
-               or coalesce(hp.ultima_em >= current_date - 180, false))) as abordado_180d,
-         hp.aviso as historico_pessoa, he.aviso as historico_empresa,
-         (s.detalhes ->> 'tem_superior')::boolean as superior_lido,
-         sup.no_banco as superior_no_banco, sup.recente as superior_recente,
-         (select count(distinct a.pessoa_id) from abordadas a join banco_central.pessoas p2 on p2.id = a.pessoa_id
-           where p2.empresa_id = s.empresa_id and p2.id <> s.pessoa_id) as outras_abordadas_na_empresa
-  from banco_central.sinais s
-  join banco_central.empresas e on e.id = s.empresa_id
-  left join banco_central.pessoas pe on pe.id = s.pessoa_id
-  left join banco_central.v_abordagens_historicas_pessoa hp on hp.pessoa_id = s.pessoa_id
-  left join banco_central.v_abordagens_historicas_empresa he on he.empresa_id = s.empresa_id
-  cross join lateral banco_central.s01_classifica_cargo(coalesce(s.detalhes ->> 'cargo_novo', pe.cargo)) c
-  -- quem está acima, só na empresa do sinal. "Recente" é quem começou na empresa
-  -- de 90 dias antes do sinal para cá: esse está lá de fato. Líder mais antigo
-  -- ou sem data pode ser justamente quem saiu.
-  cross join lateral (
-    select count(*) > 0 as no_banco,
-           coalesce(bool_or(exists (
-             select 1 from banco_central.vinculos v
-              where v.pessoa_id = p2.id and v.empresa_id = s.empresa_id and v.atual and v.inicio >= s.data - 90)), false) as recente
-    from banco_central.pessoas p2
-    cross join lateral banco_central.s01_classifica_cargo(p2.cargo) c2
-    where p2.empresa_id = s.empresa_id and p2.id <> s.pessoa_id
-      and c2.nivel in ('c_level', 'vp', 'diretor') and not c2.subarea
-      and p2.excluido_motivo is null and not p2.opt_out
-  ) sup
-  where s.codigo_sinal = 'S01' and s.excluido_em is null
-), regra as (
-  select b.*,
-    -- o que o Cowork leu vale; sem leitura, só o superior recente tira da fila
-    coalesce(b.superior_lido, b.superior_recente) as tem_superior,
-    (b.nivel in ('c_level', 'vp', 'diretor') and not b.subarea) as topo
-  from base b
-), motivo as (
-  select r.*,
-    (r.superior_lido is null and r.superior_no_banco and not r.superior_recente and r.nivel is not null and not r.topo) as conferir_lideranca,
-    case
-      when r.pessoa_id is null then 'sem_pessoa'
-      when r.fora_por_pedido then 'pediu_para_nao_ser_abordado'
-      when r.situacao = 'descartado' then 'descartado'
-      when r.nivel is null then 'cargo_fora_da_regra'
-      when not (r.topo or not r.tem_superior) then 'nao_lidera_a_area'
-      when r.data < current_date - 90 or r.valido_ate < current_date or r.situacao = 'expirado' then 'fora_da_janela_de_90_dias'
-      when r.data > current_date then 'data_no_futuro'
-      when r.icp is distinct from 'sim' then 'empresa_fora_do_icp_ou_sem_porte'
-      when r.situacao_hubspot = 'cliente' then 'cliente_ativo'
-      when r.situacao_hubspot = 'negociacao_aberta' then 'negociacao_aberta'
-      when r.sem_perfil_publico then 'sem_perfil_publico_lido'
-      when r.abordado_180d then 'abordado_nos_ultimos_180_dias'
-    end as motivo_regra
-  from regra r
-), ordem as (
-  select m.*,
-    (m.motivo_regra is null and m.situacao <> 'enviado') as candidato,
-    -- a vez na empresa só entre os candidatos; quem já foi abordado conta à parte
-    row_number() over (
-      partition by m.empresa_id, (m.motivo_regra is null and m.situacao <> 'enviado')
-      order by case m.nivel when 'c_level' then 1 when 'vp' then 2 when 'diretor' then 3 when 'head' then 4 else 5 end,
-               m.subarea, m.data desc, m.sinal_id) as ordem_na_empresa
-  from motivo m
-)
-select o.sinal_id, o.pessoa_id, o.empresa_id, o.detalhes ->> 'universo' as universo, o.situacao, o.subtipo,
-       o.data, o.dias_no_cargo, o.valido_ate, o.cargo_novo, o.nivel, o.subarea, o.tem_superior, o.conferir_lideranca,
-       o.fonte, o.fontes_extra, o.confianca, o.pontos,
-       o.detalhes ->> 'tipo_troca' as tipo_troca,
-       o.outras_abordadas_na_empresa,
-       case when o.candidato then o.ordem_na_empresa end as ordem_na_empresa,
-       coalesce(o.motivo_regra,
-                case when o.candidato and o.ordem_na_empresa + o.outras_abordadas_na_empresa > 2 then 'mais_de_2_pessoas_na_empresa' end) as motivo_fora,
-       (o.candidato and o.ordem_na_empresa + o.outras_abordadas_na_empresa <= 2) as elegivel,
-       -- soma pontos na conta: a troca vale como "por que agora" mesmo com a
-       -- pessoa já abordada ou sendo a terceira da empresa
-       (o.situacao <> 'acompanhar'
-        and coalesce(o.motivo_regra, '') in ('', 'cliente_ativo', 'negociacao_aberta', 'sem_perfil_publico_lido', 'abordado_nos_ultimos_180_dias')) as pontua,
-       o.historico_pessoa, o.historico_empresa
-from ordem o;
+-- S01: a v_s01_avaliacao e a v_s01_fila são alteradas a partir do texto que estão
+-- no banco, sem reescrever o resto. Assim as regras que outras migrações puseram
+-- nelas continuam. Esta migração vem depois da s01_optout_vaga_e_porte (PR 32), que
+-- reescreve a v_s01_avaliacao inteira: a trava abaixo para tudo se ela ainda não
+-- foi aplicada, porque aplicada depois ela falharia ao tirar as colunas novas.
+--
+-- Três mudanças na v_s01_avaliacao:
+--   1. o bloqueio do histórico (descadastro ou recusa) conta como pedido para não
+--      ser abordado (motivo pediu_para_nao_ser_abordado);
+--   2. o histórico da própria pessoa nos últimos 180 dias conta como abordagem
+--      (motivo abordado_nos_ultimos_180_dias). O teto de 2 pessoas por empresa
+--      continua contando só a Central, as listas e os sinais;
+--   3. duas colunas novas no fim, historico_pessoa e historico_empresa, com o aviso.
+-- A v_s01_fila ganha as mesmas duas colunas no fim.
+do $do$
+declare d text; n1 int; n2 int; n3 int;
+begin
+  d := pg_get_viewdef('banco_central.v_s01_avaliacao'::regclass, true);
+  if d !~ 'todos_os_canais_cortados' then
+    raise exception 'aplique antes a migração s01_optout_vaga_e_porte (PR 32): a v_s01_avaliacao ainda não tem o motivo todos_os_canais_cortados';
+  end if;
+  if d ~ 'v_abordagens_historicas_pessoa' then
+    raise exception 'a v_s01_avaliacao já lê o histórico: esta migração já foi aplicada';
+  end if;
+  n1 := (select count(*) from regexp_matches(d, $q$COALESCE\(pe\.opt_out, false\) OR pe\.excluido_motivo IS NOT NULL AS fora_por_pedido$q$, 'g'));
+  n2 := (select count(*) from regexp_matches(d, $q$s\.situacao <> 'enviado'::text AND \(EXISTS \( SELECT 1\s+FROM abordadas a\s+WHERE a\.pessoa_id = s\.pessoa_id AND a\.sinal_id IS DISTINCT FROM s\.id\)\) AS abordado_180d$q$, 'g'));
+  n3 := (select count(*) from regexp_matches(d, $q$ AS pontua\s+FROM ordem o;?\s*$$q$, 'g'));
+  if n1 <> 1 or n2 <> 1 or n3 <> 1 then
+    raise exception 'v_s01_avaliacao: o texto não é o esperado (trechos achados: % % %); nada foi mudado', n1, n2, n3;
+  end if;
+  d := regexp_replace(d, $q$COALESCE\(pe\.opt_out, false\) OR pe\.excluido_motivo IS NOT NULL AS fora_por_pedido$q$,
+    $q$COALESCE(pe.opt_out, false) OR pe.excluido_motivo IS NOT NULL OR (EXISTS ( SELECT 1 FROM banco_central.v_abordagens_historicas_pessoa hb WHERE hb.pessoa_id = s.pessoa_id AND hb.bloqueio IS NOT NULL)) AS fora_por_pedido$q$);
+  d := regexp_replace(d, $q$s\.situacao <> 'enviado'::text AND \((EXISTS \( SELECT 1\s+FROM abordadas a\s+WHERE a\.pessoa_id = s\.pessoa_id AND a\.sinal_id IS DISTINCT FROM s\.id\))\) AS abordado_180d$q$,
+    $q$s.situacao <> 'enviado'::text AND ((\1) OR (EXISTS ( SELECT 1 FROM banco_central.v_abordagens_historicas_pessoa hh WHERE hh.pessoa_id = s.pessoa_id AND hh.ultima_em >= (CURRENT_DATE - 180)))) AS abordado_180d$q$);
+  d := regexp_replace(d, $q$ AS pontua\s+FROM ordem o;?\s*$$q$,
+    $q$ AS pontua,
+    hist_p.hist_aviso_pessoa AS historico_pessoa,
+    hist_e.hist_aviso_empresa AS historico_empresa
+   FROM ordem o
+     LEFT JOIN ( SELECT hp.pessoa_id AS hist_pessoa_id, hp.aviso AS hist_aviso_pessoa FROM banco_central.v_abordagens_historicas_pessoa hp) hist_p ON hist_p.hist_pessoa_id = o.pessoa_id
+     LEFT JOIN ( SELECT he.empresa_id AS hist_empresa_id, he.aviso AS hist_aviso_empresa FROM banco_central.v_abordagens_historicas_empresa he) hist_e ON hist_e.hist_empresa_id = o.empresa_id;$q$);
+  execute 'create or replace view banco_central.v_s01_avaliacao with (security_invoker = true) as ' || d;
 
+  d := pg_get_viewdef('banco_central.v_s01_fila'::regclass, true);
+  n1 := (select count(*) from regexp_matches(d, $q$rl\.enviado_em AS linkedin_enviado_em\s+FROM banco_central\.v_s01_avaliacao a$q$, 'g'));
+  if n1 <> 1 then raise exception 'v_s01_fila: o texto não é o esperado (%); nada foi mudado', n1; end if;
+  d := regexp_replace(d, $q$rl\.enviado_em AS linkedin_enviado_em(\s+FROM banco_central\.v_s01_avaliacao a)$q$,
+    $q$rl.enviado_em AS linkedin_enviado_em,
+    a.historico_pessoa,
+    a.historico_empresa\1$q$);
+  execute 'create or replace view banco_central.v_s01_fila with (security_invoker = true) as ' || d;
+end $do$;
 
-comment on view banco_central.v_s01_avaliacao is 'A regra do S01 aplicada a cada sinal: sem opt-out nem bloqueio no histórico, cargo de liderança, lidera a área, janela de 90 dias, empresa no ICP, fora de cliente e de negociação aberta, com o perfil público lido, sem abordagem em 180 dias (Central, listas, sinais e o histórico de 2023 a 2026) e no máximo 2 pessoas por empresa (os candidatos em ordem de nível, mais quem já foi abordado pela Central; o histórico não soma aqui). motivo_fora diz o primeiro motivo de saída; conferir_lideranca marca o head ou gerente que tem um líder mais antigo no banco sem leitura de quem está acima; pontua diz se o sinal soma na pontuação da conta; historico_pessoa e historico_empresa trazem o aviso de quem já foi abordado antes.';
-
--- A fila do S01 ganha as duas colunas de aviso, no fim.
-create or replace view banco_central.v_s01_fila with (security_invoker = true) as
-select a.sinal_id, a.situacao, coalesce(pc.pontos, 0) as pontos_conta, a.data as data_evento, a.dias_no_cargo, a.valido_ate,
-       e.nome as empresa, e.setor, e.porte_faixa, a.universo,
-       pe.nome as pessoa, a.cargo_novo, a.nivel, a.tipo_troca, a.subtipo, a.confianca,
-       a.fonte, a.fontes_extra, s.evidencia_trecho, s.evidencia_url,
-       a.motivo_fora, a.conferir_lideranca,
-       s.detalhes ->> 'empresa_casada_por' as empresa_casada_por,
-       s.detalhes ->> 'grau_ceo' as grau_ceo,
-       re.id as email_rascunho_id, re.versao as email_versao, re.assunto as email_assunto, re.texto as email_texto,
-       re.palavras as email_palavras, re.case_usado, re.case_tipo,
-       re.status as email_status, re.comentario_gaba as email_comentario_gaba, re.conferido_em as email_conferido_em,
-       (re.status = 'aprovado' and re.conferido_em is not null) as email_pronto, re.enviado_em as email_enviado_em,
-       rl.id as linkedin_rascunho_id, rl.texto as linkedin_texto, rl.caracteres as linkedin_caracteres,
-       rl.status as linkedin_status, rl.comentario_gaba as linkedin_comentario_gaba, rl.conferido_em as linkedin_conferido_em,
-       (rl.status = 'aprovado' and rl.conferido_em is not null) as linkedin_pronto, rl.enviado_em as linkedin_enviado_em,
-       a.historico_pessoa, a.historico_empresa
-from banco_central.v_s01_avaliacao a
-join banco_central.sinais s on s.id = a.sinal_id
-join banco_central.empresas e on e.id = a.empresa_id
-join banco_central.pessoas pe on pe.id = a.pessoa_id
-left join banco_central.v_pontuacao_conta pc on pc.empresa_id = a.empresa_id
-left join lateral (select r.* from banco_central.sinal_rascunhos r
-                    where r.sinal_id = a.sinal_id and r.canal = 'email' and r.excluido_em is null
-                    order by r.versao desc limit 1) re on true
-left join lateral (select r.* from banco_central.sinal_rascunhos r
-                    where r.sinal_id = a.sinal_id and r.canal = 'linkedin' and r.excluido_em is null
-                    order by r.versao desc limit 1) rl on true
-where (a.elegivel and a.situacao in ('novo', 'rascunho', 'em_revisao', 'ajustar', 'aprovado'))
-   or a.situacao = 'enviado';
+comment on column banco_central.v_s01_avaliacao.historico_pessoa is 'Aviso do histórico de abordagens de 2023 a 2026 da própria pessoa (fonte, anos e canais), ou nulo.';
+comment on column banco_central.v_s01_avaliacao.historico_empresa is 'Aviso de empresa já abordada no histórico de 2023 a 2026 (fonte, anos, pessoas), ou nulo. Não soma no teto de 2 por empresa.';
 
 -- Direito USP: a fila passa a usar a mesma leitura de abordagem do S01. Quem está
 -- na tabela antiga (o piloto) continua fora, sem prazo, como antes; entra quem
@@ -501,7 +458,9 @@ begin
 
     -- as chaves, no formato do banco
     v_li := nullif(btrim(coalesce(c ->> 'linkedin', '')), '');
-    v_li := case when v_li ~ '/' then substring(v_li from '/(?:in|pub)/([^/?#[:space:]]+)') else v_li end;
+    -- só o endereço /in/ vira chave: no endereço antigo /pub/ quem identifica o perfil
+    -- são os números do fim, e o nome sozinho pode ser de outra pessoa
+    v_li := case when v_li ~ '/' then substring(v_li from '/in/([^/?#[:space:]]+)') else v_li end;
     v_chave := 'linkedin:' || nullif(banco_central.slug_pct(v_li), '');
     select coalesce(array_agg(distinct e order by e), '{}') into v_emails
       from (select lower(btrim(x)) as e from jsonb_array_elements_text(
@@ -570,9 +529,11 @@ begin
 
     for a in select x from jsonb_array_elements(
                case when jsonb_typeof(c -> 'abordagens') = 'array' then c -> 'abordagens' else '[]'::jsonb end) x loop
-      v_ult := (a ->> 'ultima_em')::date;
-      v_pri := coalesce((a ->> 'primeira_em')::date, v_ult);
-      v_qtd := coalesce((a ->> 'quantidade')::int, 1);
+      -- data só em AAAA-MM-DD; o que não for data válida é recusado e contado
+      v_ult := banco_central.data_iso(a ->> 'ultima_em');
+      v_pri := coalesce(banco_central.data_iso(a ->> 'primeira_em'), v_ult);
+      if a ->> 'primeira_em' is not null and banco_central.data_iso(a ->> 'primeira_em') is null then v_ult := null; end if;
+      v_qtd := case when coalesce(a ->> 'quantidade', '1') ~ '^[0-9]{1,9}$' then coalesce((a ->> 'quantidade')::int, 1) else 0 end;
       -- data no futuro, fora de ordem ou sem data: a linha não entra e a contagem diz
       if v_ult is null or v_ult > current_date or v_pri > v_ult or v_qtd < 1 then
         n_ab_recusadas := n_ab_recusadas + 1; continue;

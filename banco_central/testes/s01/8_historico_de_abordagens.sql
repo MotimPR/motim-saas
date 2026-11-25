@@ -241,7 +241,60 @@ begin
   raise notice 'DIREITO USP: 180 dias pelo histórico e pelos toques da Central, bloqueio como opt-out e aviso na coluna de andamento';
 end $$;
 
--- 5. Só o serviço do banco lê ------------------------------------------------------------
+-- 5. As correções da revisão do PR 33 ----------------------------------------------------
+insert into banco_central.empresas (chave, chave_fraca, nome, linkedin_url, icp) values
+ ('nome:autonomo', true, 'Autônomo', null, null),
+ ('linkedin:empresa-e', false, 'Empresa E', 'https://www.linkedin.com/company/empresa-e/', 'sim');
+insert into banco_central.pessoas (chave, nome, linkedin_url) values
+ ('email:so.chave@empresa-f.com', 'Pessoa só com chave de e-mail', null),
+ ('salesnav:abc123', 'Pessoa com chave do Sales Navigator', 'https://www.linkedin.com/in/perfil-gravado/');
+do $$
+declare r jsonb; z record;
+begin
+  -- a regra do S01 tem as duas mudanças: a do PR 32 e a do histórico
+  assert pg_get_viewdef('banco_central.v_s01_avaliacao'::regclass) ~ 'todos_os_canais_cortados'
+     and pg_get_viewdef('banco_central.v_s01_avaliacao'::regclass) ~ 'v_abordagens_historicas_pessoa', 'a regra do PR 32 continua e o histórico entrou';
+
+  r := banco_central.carga_abordagens_historicas(jsonb_build_object('fonte', 'apollo', 'contatos', jsonb_build_array(
+    -- endereço antigo /pub/: o nome sozinho não vira chave, e o bloqueio não cai em ninguém do banco
+    jsonb_build_object('id', 'pub-1', 'linkedin', 'https://www.linkedin.com/pub/h-limpo/1a/2b/3c', 'empresa', 'Outra', 'bloqueio', 'descadastro'),
+    -- datas inválidas: recusadas e contadas, sem derrubar o lote
+    jsonb_build_object('id', 'data-1', 'emails', jsonb_build_array('data1@empresa-x.com'), 'abordagens', jsonb_build_array(
+      jsonb_build_object('canal', 'email', 'ultima_em', '2025-25-13'),
+      jsonb_build_object('canal', 'linkedin', 'ultima_em', '03/04/2026'),
+      jsonb_build_object('canal', 'ligacao', 'primeira_em', '2025-02-30', 'ultima_em', '2025-03-10'))),
+    -- nome genérico de empresa não casa
+    jsonb_build_object('id', 'gen-1', 'emails', jsonb_build_array('gen1@gmail.com'), 'empresa', 'AUTÔNOMO',
+      'abordagens', jsonb_build_array(jsonb_build_object('canal', 'email', 'ultima_em', pg_temp.dia(300)))),
+    -- a mesma pessoa em duas fontes conta uma vez na empresa
+    jsonb_build_object('id', 'e-1', 'linkedin', 'mesma-pessoa', 'empresa_linkedin', 'empresa-e',
+      'abordagens', jsonb_build_array(jsonb_build_object('canal', 'email', 'ultima_em', pg_temp.dia(400)))),
+    -- quem só tem chave de e-mail ou só o perfil gravado também casa
+    jsonb_build_object('id', 'f-1', 'emails', jsonb_build_array('So.Chave@empresa-f.com'),
+      'abordagens', jsonb_build_array(jsonb_build_object('canal', 'email', 'ultima_em', pg_temp.dia(50)))),
+    jsonb_build_object('id', 'g-1', 'linkedin', 'https://www.linkedin.com/in/perfil-gravado',
+      'abordagens', jsonb_build_array(jsonb_build_object('canal', 'linkedin', 'ultima_em', pg_temp.dia(60)))))), null, 'teste');
+  assert (r ->> 'abordagens_recusadas')::int = 3 and (r ->> 'contatos_novos')::int = 6, 'datas inválidas recusadas e contadas: ' || r;
+  assert (select chave_linkedin is null from banco_central.historico_contatos where id_na_fonte = 'pub-1'), 'endereço /pub/ fica sem chave';
+  assert (select bloqueio from banco_central.v_abordagens_historicas_pessoa where pessoa_id = pg_temp.pessoa('h-limpo')) is null,
+    'o descadastro do /pub/ não cai na pessoa do banco com o mesmo nome';
+  assert not exists (select 1 from banco_central.v_abordagens_historicas_empresa e
+                      where e.empresa_id = (select id from banco_central.empresas where chave = 'nome:autonomo')), 'nome genérico não casa empresa';
+
+  r := banco_central.carga_abordagens_historicas(jsonb_build_object('fonte', 'pipedrive', 'contatos', jsonb_build_array(
+    jsonb_build_object('id', 'e-2', 'linkedin', 'https://www.linkedin.com/in/mesma-pessoa', 'empresa_linkedin', 'empresa-e',
+      'abordagens', jsonb_build_array(jsonb_build_object('canal', 'ligacao', 'ultima_em', pg_temp.dia(380)))))), null, 'teste');
+  select * into z from banco_central.v_abordagens_historicas_empresa e where e.empresa_id = (select id from banco_central.empresas where chave = 'linkedin:empresa-e');
+  assert z.pessoas = 1 and z.aviso like '%Apollo%' and z.aviso like '%Pipedrive%', 'a mesma pessoa em duas fontes conta uma vez: ' || z.pessoas || ' ' || z.aviso;
+
+  assert (select casou_por from banco_central.v_historico_pessoa where pessoa_id = (select id from banco_central.pessoas where chave = 'email:so.chave@empresa-f.com')) = 'email',
+    'casa pelo e-mail da chave';
+  assert (select casou_por from banco_central.v_historico_pessoa where pessoa_id = (select id from banco_central.pessoas where chave = 'salesnav:abc123')) = 'linkedin',
+    'casa pelo perfil gravado';
+  raise notice 'REVISÃO: ordem com o PR 32, /pub/ sem chave, datas inválidas contadas, nome genérico, pessoa uma vez por empresa e chaves que não são o perfil';
+end $$;
+
+-- 6. Só o serviço do banco lê ------------------------------------------------------------
 do $$
 begin
   assert not exists (select 1 from information_schema.role_table_grants

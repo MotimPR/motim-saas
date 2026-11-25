@@ -56,7 +56,12 @@ def dia(texto):
         m = re.match(r'(\d{2})/(\d{2})/(\d{4})', texto)
         if not m:
             return None
+        # DD/MM/AAAA, como o Pipedrive e a RD Station exportam no Brasil
         d = f'{m.group(3)}-{m.group(2)}-{m.group(1)}'
+    try:
+        datetime.date.fromisoformat(d)
+    except ValueError:
+        return None
     return d if '2000-01-01' <= d <= HOJE else None
 
 
@@ -175,7 +180,8 @@ def pipedrive(pasta, saida):
         emp_li = primeiro(o.get('Perfil do LinkedIn'), o.get('🏢 Linkedin'))
         contatos.append({
             'id': pid,
-            'linkedin': li if re.search(r'/(in|pub)/', li) else None,
+            # só o endereço /in/: no antigo /pub/ o nome sozinho pode ser de outra pessoa
+            'linkedin': li if re.search(r'/in/', li) else None,
             'emails': emails_de(p['E-mail - Trabalho'], p['E-mail - Residencial'], p['E-mail - Outros']),
             'empresa': primeiro(o.get('Nome'), p['Organização']),
             'dominio': primeiro(o.get('Site'), o.get('🏢 Site')),
@@ -205,6 +211,7 @@ def rd(csv_leads, csv_envios, saida, pasta_destinatarios=None):
     # sem a lista de destinatários, a aproximação: os envios para a base inteira
     # (3.000 ou mais enviados) foram para quem estava apto a e-mail e já era lead
     estimados = []
+    sem_data = 0
     for e in envios:
         d = dia(e['data_envio'])
         try:
@@ -216,7 +223,14 @@ def rd(csv_leads, csv_envios, saida, pasta_destinatarios=None):
     for l in leads:
         if l['Status para comunicação por email'] != 'true':
             continue
-        desde = dia(l['Data de criação']) or dia(l['Data da primeira conversão']) or '2000-01-01'
+        # sem data de criação nem de conversão, vale a etiqueta de importação mais antiga
+        # (importacao-AAAA-MM-DD), que a RD grava ao importar uma lista
+        importacoes = sorted(re.findall(r'importacao-(\d{4}-\d{2}-\d{2})', l['Tags'] or ''))
+        desde = dia(l['Data de criação']) or dia(l['Data da primeira conversão']) or (dia(importacoes[0]) if importacoes else None)
+        if desde is None:
+            # sem data de entrada não dá para saber se já era lead no envio: não estima
+            sem_data += 1
+            continue
         for d in estimados:
             if desde <= d:
                 ac.soma(l['Email'].strip().lower(), 'email_marketing', d, precisao='estimada', detalhe='envios para a base inteira')
@@ -230,7 +244,8 @@ def rd(csv_leads, csv_envios, saida, pasta_destinatarios=None):
         li = l['Linkedin'].strip()
         contatos.append({
             'id': e, 'emails': emails_de(e),
-            'linkedin': li if re.search(r'/(in|pub)/', li) else None,
+            # só o endereço /in/: no antigo /pub/ o nome sozinho pode ser de outra pessoa
+            'linkedin': li if re.search(r'/in/', li) else None,
             'empresa': primeiro(l['Empresa']), 'dominio': primeiro(l['Website'], l['site da empresa']),
             'bloqueio': 'recusou_comunicacao' if recusou else None,
             'abordagens': ab,
@@ -239,7 +254,8 @@ def rd(csv_leads, csv_envios, saida, pasta_destinatarios=None):
     conhecidos = {c['id'] for c in contatos}
     for e in sorted(set(ac.d) - conhecidos - {l['Email'].strip().lower() for l in leads}):
         contatos.append({'id': e, 'emails': emails_de(e), 'abordagens': ac.de(e)})
-    print('RD: leads', len(leads), '| envios com destinatários lidos:', len(medidos), '| envios estimados (base inteira):', len(estimados))
+    print('RD: leads', len(leads), '| envios com destinatários lidos:', len(medidos), '| envios estimados (base inteira):', len(estimados),
+          '| aptos sem data de entrada, fora da estimativa:', sem_data)
     grava('rd_station', contatos, saida, 'RD Station, exportação de 19/11/2026')
 
 

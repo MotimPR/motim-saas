@@ -6,7 +6,7 @@ O banco central passa a saber quem já foi abordado pelo Pipedrive, pela RD Stat
 
 - `monta_lotes.py`: lê os arquivos originais de cada fonte e escreve os lotes em JSON, no formato da função `banco_central.carga_abordagens_historicas`. Na tela saem só contagens.
 
-A estrutura (tabelas `historico_contatos` e `abordagens_historicas`, as visões e a função de carga) está na migração `historico_1_abordagens_historicas`. O teste é o `banco_central/testes/s01/7_historico_de_abordagens.sql`.
+A estrutura (tabelas `historico_contatos` e `abordagens_historicas`, as visões e a função de carga) está na migração `historico_1_abordagens_historicas`. O teste é o `banco_central/testes/s01/8_historico_de_abordagens.sql`.
 
 ## Dado pessoal
 
@@ -42,8 +42,12 @@ select banco_central.carga_abordagens_historicas('<lote em json>'::jsonb, null, 
 
 Depois da carga, `select * from banco_central.v_historico_resumo;` dá as contagens por fonte. As duas tabelas ficam fora da auditoria (decisão de 25/11/2026): cada lote fica registrado em `cargas`, com as contagens no resumo.
 
+## Ordem com o PR 32
+
+A migração do histórico altera a regra do S01 a partir do texto que está no banco e só acrescenta o que é dela. Ela vem depois da `s01_optout_vaga_e_porte` (PR 32), que reescreve a mesma visão inteira: se o PR 32 ainda não estiver aplicado, a migração do histórico para com um aviso e não muda nada.
+
 ## Limites conhecidos
 
-- **RD Station:** os destinatários são estimados. Os envios com "Envio inteligente" para parte da base (de 1.200 a 1.400 por envio) ficam de fora, porque não se sabe quem recebeu.
+- **RD Station:** os destinatários são estimados. Sem data de criação nem de conversão, vale a etiqueta de importação mais antiga (`importacao-AAAA-MM-DD`); o lead sem nenhuma das três fica fora da estimativa, e o script diz quantos (4 na exportação de 19/11/2026). Os envios com "Envio inteligente" para parte da base (de 1.200 a 1.400 por envio) ficam de fora, porque não se sabe quem recebeu.
 - **Apollo:** o conector devolve no máximo 1.500 tarefas; das 2.862 de LinkedIn concluídas, entraram as 1.500 lidas. Quem ficou de fora já está no histórico pela inscrição na sequência.
 - **Pipedrive:** 622 atividades concluídas não têm pessoa, e a caixa sincronizada só guarda a data do último e-mail.
