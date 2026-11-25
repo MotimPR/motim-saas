@@ -5,11 +5,14 @@
 # "Motor de sinais - captação do S10".
 
 [user_agent]
-# Mesma regra da decisão 28 (config/paginas.toml): o User-Agent leva a URL da
-# página da Motim que explica o crawler e como pedir para sair. Enquanto o
-# valor for "a definir", nenhum pedido sai e o comando para com o motivo e com
-# o código de saída 7 (não configurado), que o workflow trata como "não rodou".
-url_sobre = "a definir"
+# O robô se apresenta como MotimNews, com a versão e um contato: o e-mail
+# geral da empresa (o mesmo do rodapé do site) ou uma URL https. Decisão do
+# growth em 25/11/2026: o S10 só lê notícias públicas e se identifica sem
+# página própria; o robô de páginas (config/paginas.toml) continua exigindo a
+# página, porque lê dados de pessoas. Com o valor "a definir", nenhum pedido
+# sai e o comando para com o código 7 (não configurado), que o workflow trata
+# como "não rodou".
+contato = "ola@motim.cc"
 
 [coleta]
 intervalo_host_segundos = 2.0

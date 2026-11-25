@@ -50,14 +50,14 @@ def main(argv: list[str] | None = None, *, transporte=transporte_urllib, hoje: d
     except ErroConfigS10 as exc:
         print(f"erro: {exc}", file=erro)
         return SAIDA_ARGUMENTO
-    if config.url_sobre is None:
-        print("erro: [user_agent] url_sobre está \"a definir\" no s10.toml. Sem a URL da página da Motim sobre o "
-              "crawler nenhum pedido sai (decisão 28).", file=erro)
+    if config.contato is None:
+        print("erro: [user_agent] contato está \"a definir\" no s10.toml. Sem um contato no User-Agent "
+              "nenhum pedido sai.", file=erro)
         return SAIDA_SEM_CONFIGURAR
 
     hoje = hoje or datetime.now(timezone.utc).astimezone(BRASILIA).date()
     extras = {"dormir": dormir} if dormir else {}
-    cliente = ClienteFeeds(transporte, url_sobre=config.url_sobre, timeout=config.timeout,
+    cliente = ClienteFeeds(transporte, contato=config.contato, timeout=config.timeout,
                            intervalo_host=config.intervalo_host, teto_pedidos=config.teto_pedidos,
                            teto_bytes=config.teto_bytes, **extras)
     resultado = simular(cliente, config, hoje=hoje, dias=args.dias)

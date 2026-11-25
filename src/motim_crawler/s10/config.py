@@ -8,6 +8,7 @@ ordem, do argumento da linha de comando, de ``MOTIM_S10_CONFIG`` e do
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from motim_crawler.s10.regra import Faixas
 
 VARIAVEL_CONFIG = "MOTIM_S10_CONFIG"
 CAMINHO_PADRAO = Path(__file__).resolve().parents[3] / "config" / "s10.toml"
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 
 
 class ErroConfigS10(ValueError):
@@ -35,8 +37,8 @@ class Portal:
 
 @dataclass(frozen=True)
 class ConfigS10:
-    # URL da página da Motim sobre o crawler, ou None enquanto "a definir".
-    url_sobre: str | None
+    # Contato que o robô informa no User-Agent: e-mail da empresa ou URL https, ou None enquanto "a definir".
+    contato: str | None
     intervalo_host: float
     timeout: float
     teto_pedidos: int
@@ -70,6 +72,23 @@ def _https(valor: Any, onde: str) -> str:
     return valor
 
 
+def _contato(bruto: Any) -> str | None:
+    """E-mail da empresa ou URL https. Decisão do growth em 25/11/2026: o S10 se identifica sem página."""
+    if not isinstance(bruto, str):
+        raise ErroConfigS10(f"[user_agent] contato precisa ser texto: um e-mail, uma URL https ou \"{A_DEFINIR}\"")
+    valor = bruto.strip()
+    if valor == A_DEFINIR:
+        return None
+    if "@" in valor and "://" not in valor:
+        if not _EMAIL.fullmatch(valor):
+            raise ErroConfigS10("[user_agent] contato com e-mail ilegível")
+        return valor
+    try:
+        return validar_url_sobre(valor)
+    except ErroConfigPaginas:
+        raise ErroConfigS10("[user_agent] contato precisa ser um e-mail ou uma URL https") from None
+
+
 def carregar_config(caminho: Path | str | None = None) -> ConfigS10:
     destino = Path(caminho) if caminho else Path(os.environ.get(VARIAVEL_CONFIG, "").strip() or CAMINHO_PADRAO)
     try:
@@ -82,11 +101,7 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigS10:
     if sobram:
         raise ErroConfigS10(f"seções desconhecidas: {', '.join(sorted(sobram))}")
 
-    bruta = _secao(dados, "user_agent", {"url_sobre"})["url_sobre"]
-    try:
-        url_sobre = None if isinstance(bruta, str) and bruta.strip() == A_DEFINIR else validar_url_sobre(str(bruta))
-    except ErroConfigPaginas as exc:
-        raise ErroConfigS10(str(exc)) from None
+    contato = _contato(_secao(dados, "user_agent", {"contato"})["contato"])
     coleta = _secao(dados, "coleta", {"intervalo_host_segundos", "timeout_segundos", "teto_pedidos", "teto_bytes"})
     if not (isinstance(coleta["teto_pedidos"], int) and isinstance(coleta["teto_bytes"], int)) \
             or coleta["teto_pedidos"] <= 0 or coleta["teto_bytes"] <= 0:
@@ -120,7 +135,7 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigS10:
     layout = LayoutIpe(cvm["arquivo"], cvm["codificacao"], cvm["separador"], cvm["coluna_empresa"], cvm["coluna_cnpj"],
                        cvm["coluna_categoria"], cvm["coluna_assunto"], cvm["coluna_data"], cvm["coluna_link"],
                        tuple(cvm["categorias"]), tuple(cvm["termos_assunto"]))
-    return ConfigS10(url_sobre, float(coleta["intervalo_host_segundos"]), float(coleta["timeout_segundos"]),
+    return ConfigS10(contato, float(coleta["intervalo_host_segundos"]), float(coleta["timeout_segundos"]),
                      coleta["teto_pedidos"], coleta["teto_bytes"], faixas,
                      tuple(portais), bool(gn["ligada"]), tuple(t.strip() for t in gn["termos"]), bool(cvm["ligada"]),
                      _https(cvm["url"], "[cvm] url"), int(cvm["teto_bytes"]), layout, False)
