@@ -7,7 +7,14 @@
 // verify_jwt fica desligado (supabase/config.toml, decisão de 25/11/2026): a chave anon é pública
 // e não protegia nada, e o Apps Script não precisa dela. Quem chama sem o código recebe 401 daqui.
 //
-// Não registra conteúdo das abas em log: só o tamanho do corpo e o código do erro.
+// Modos (campo "modo" do corpo):
+//   - "copiar" (padrão): grava as abas de cadência (grids) com carga_central_diaria e, se vierem, as colunas
+//     do time das abas [Fila] (filas) com fila_grava_time, na mesma transação; devolve as linhas das abas
+//     [Fila] (filas_saida) para o Apps Script regravar as colunas (rotina);
+//   - "conferir_filas": compara as colunas do time das abas [Fila] com o banco, sem gravar nada;
+//   - "linhas": só devolve as linhas das abas [Fila] pedidas (abas_fila), sem gravar nada.
+//
+// Não registra conteúdo das abas em log: só tamanhos, contagens e o código do erro.
 
 import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
 import { montarPayload, type Grids } from "./parser.ts";
@@ -59,22 +66,70 @@ async function lerCorpo(req: Request): Promise<string> {
   return new TextDecoder().decode(tudo);
 }
 
-// Confere o formato { grids: { aba: string[][] }, lida_em?: string } e normaliza células para texto.
-function validarCorpo(bruto: unknown): { grids: Grids; lidaEm?: string } {
+type Filas = Record<string, Array<{ id: string; campos: Record<string, string> }>>;
+type Corpo = {
+  modo: "copiar" | "conferir_filas" | "linhas";
+  grids: Grids | null;
+  lidaEm?: string;
+  filas: Filas;
+  abasFila: string[];
+};
+
+// Confere o formato do corpo e normaliza células para texto.
+// { modo?, grids?: { aba: string[][] }, lida_em?: string, filas?: { aba: [{ id, campos }] }, abas_fila?: string[] }
+function validarCorpo(bruto: unknown): Corpo {
   if (!bruto || typeof bruto !== "object" || Array.isArray(bruto)) throw new ErroHttp(400, "corpo precisa ser um objeto JSON");
-  const { grids, lida_em } = bruto as { grids?: unknown; lida_em?: unknown };
-  if (!grids || typeof grids !== "object" || Array.isArray(grids)) throw new ErroHttp(400, "campo grids ausente ou inválido");
-  const saida: Grids = {};
-  for (const [aba, matriz] of Object.entries(grids as Record<string, unknown>)) {
-    if (!Array.isArray(matriz)) throw new ErroHttp(400, `aba "${aba}": esperava uma matriz`);
-    saida[aba] = matriz.map((linha, i) => {
-      if (!Array.isArray(linha)) throw new ErroHttp(400, `aba "${aba}", linha ${i + 1}: esperava uma lista`);
-      return linha.map((cel) => (cel === null || cel === undefined ? "" : String(cel)));
-    });
+  const b = bruto as { modo?: unknown; grids?: unknown; lida_em?: unknown; filas?: unknown; abas_fila?: unknown };
+  const modo = b.modo === undefined || b.modo === null ? "copiar" : b.modo;
+  if (modo !== "copiar" && modo !== "conferir_filas" && modo !== "linhas") throw new ErroHttp(400, "modo inválido");
+
+  let grids: Grids | null = null;
+  if (b.grids !== undefined && b.grids !== null) {
+    if (typeof b.grids !== "object" || Array.isArray(b.grids)) throw new ErroHttp(400, "campo grids inválido");
+    grids = {};
+    for (const [aba, matriz] of Object.entries(b.grids as Record<string, unknown>)) {
+      if (!Array.isArray(matriz)) throw new ErroHttp(400, `aba "${aba}": esperava uma matriz`);
+      grids[aba] = matriz.map((linha, i) => {
+        if (!Array.isArray(linha)) throw new ErroHttp(400, `aba "${aba}", linha ${i + 1}: esperava uma lista`);
+        return linha.map((cel) => (cel === null || cel === undefined ? "" : String(cel)));
+      });
+    }
+    if (Object.keys(grids).length === 0) grids = null;
   }
-  if (Object.keys(saida).length === 0) throw new ErroHttp(400, "grids sem nenhuma aba");
-  if (lida_em !== undefined && lida_em !== null && typeof lida_em !== "string") throw new ErroHttp(400, "lida_em precisa ser texto");
-  return { grids: saida, lidaEm: (lida_em as string | undefined) || undefined };
+
+  const filas: Filas = {};
+  if (b.filas !== undefined && b.filas !== null) {
+    if (typeof b.filas !== "object" || Array.isArray(b.filas)) throw new ErroHttp(400, "campo filas inválido");
+    for (const [aba, linhas] of Object.entries(b.filas as Record<string, unknown>)) {
+      if (!aba.startsWith("[Fila] ")) throw new ErroHttp(400, `aba "${aba}": só abas [Fila] voltam para o banco`);
+      if (!Array.isArray(linhas)) throw new ErroHttp(400, `aba "${aba}": esperava uma lista de linhas`);
+      filas[aba] = linhas.map((l, i) => {
+        const o = l as { id?: unknown; campos?: unknown };
+        if (!o || typeof o !== "object" || !o.campos || typeof o.campos !== "object" || Array.isArray(o.campos)) {
+          throw new ErroHttp(400, `aba "${aba}", linha ${i + 1}: esperava { id, campos }`);
+        }
+        const campos: Record<string, string> = {};
+        for (const [k, v] of Object.entries(o.campos as Record<string, unknown>)) {
+          campos[k] = v === null || v === undefined ? "" : String(v);
+        }
+        return { id: o.id === null || o.id === undefined ? "" : String(o.id), campos };
+      });
+    }
+  }
+
+  let abasFila: string[] = Object.keys(filas);
+  if (b.abas_fila !== undefined && b.abas_fila !== null) {
+    if (!Array.isArray(b.abas_fila) || b.abas_fila.some((a) => typeof a !== "string")) {
+      throw new ErroHttp(400, "abas_fila precisa ser uma lista de nomes");
+    }
+    abasFila = Array.from(new Set([...abasFila, ...(b.abas_fila as string[])]));
+  }
+
+  if (modo === "copiar" && !grids && abasFila.length === 0) throw new ErroHttp(400, "nada para copiar: sem grids e sem abas [Fila]");
+  if (modo === "conferir_filas" && Object.keys(filas).length === 0) throw new ErroHttp(400, "conferir_filas precisa de filas");
+  if (modo === "linhas" && abasFila.length === 0) throw new ErroHttp(400, "linhas precisa de abas_fila");
+  if (b.lida_em !== undefined && b.lida_em !== null && typeof b.lida_em !== "string") throw new ErroHttp(400, "lida_em precisa ser texto");
+  return { modo, grids, lidaEm: (b.lida_em as string | undefined) || undefined, filas, abasFila };
 }
 
 // Linha de log por etapa, com o tempo desde o começo do pedido (sem conteúdo das abas).
@@ -132,29 +187,67 @@ Deno.serve(async (req: Request) => {
     const rotina = String(chave[0].nome);
     etapa(t0, `chave ${rotina} conferida`);
 
-    // 2. Payload.
+    // 2. Corpo.
     let bruto: unknown;
     try {
       bruto = JSON.parse(texto);
     } catch {
       throw new ErroHttp(400, "corpo não é JSON válido");
     }
-    const { grids, lidaEm } = validarCorpo(bruto);
-    const payload = montarPayload(grids, lidaEm);
-    const payloadTexto = JSON.stringify(payload);
-    etapa(t0, `payload montado, ${payloadTexto.length} caracteres; gravando`);
-    const observacao = `Cópia diária da Central (chave ${rotina})` + (lidaEm ? `, leitura de ${lidaEm}` : "") +
-      `. Abas: ${payload.abas_lidas.length}.`;
+    const corpo = validarCorpo(bruto);
+    etapa(t0, `modo ${corpo.modo}, ${corpo.grids ? Object.keys(corpo.grids).length : 0} abas de cadência, ${corpo.abasFila.length} abas [Fila]`);
 
-    // 3. Gravação numa transação. O JSON vai como texto e vira jsonb no SQL
-    // (passar o objeto direto como jsonb faz o driver codificar duas vezes).
-    const resumo = await sql.begin(async (tx) => {
-      const [linha] = await tx`
-        select banco_central.carga_central_diaria((${payloadTexto}::text)::jsonb, ${observacao}::text) as r`;
-      return linha.r;
+    // 3a. Só leitura: as linhas das abas [Fila] ou a conferência das colunas do time.
+    if (corpo.modo === "linhas") {
+      const saida: Record<string, unknown> = {};
+      for (const aba of corpo.abasFila) {
+        const [linha] = await sql`select banco_central.fila_linhas(${aba}::text) as r`;
+        saida[aba] = linha.r;
+      }
+      etapa(t0, "linhas prontas");
+      return responder(200, { ok: true, chave: rotina, filas_saida: saida });
+    }
+    if (corpo.modo === "conferir_filas") {
+      const saida: Record<string, unknown> = {};
+      for (const aba of Object.keys(corpo.filas)) {
+        const [linha] = await sql`
+          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(corpo.filas[aba])}::text)::jsonb, null, true) as r`;
+        saida[aba] = linha.r;
+      }
+      etapa(t0, "conferência pronta");
+      return responder(200, { ok: true, chave: rotina, conferencia: saida });
+    }
+
+    // 3b. Cópia: abas de cadência e colunas do time das abas [Fila], numa transação.
+    // O JSON vai como texto e vira jsonb no SQL (passar o objeto direto como jsonb faz o driver codificar duas vezes).
+    const resultado = await sql.begin(async (tx) => {
+      let resumo: { carga_id?: number } | null = null;
+      if (corpo.grids) {
+        const payload = montarPayload(corpo.grids, corpo.lidaEm);
+        const payloadTexto = JSON.stringify(payload);
+        etapa(t0, `payload montado, ${payloadTexto.length} caracteres; gravando`);
+        const observacao = `Cópia diária da Central (chave ${rotina})` + (corpo.lidaEm ? `, leitura de ${corpo.lidaEm}` : "") +
+          `. Abas: ${payload.abas_lidas.length}.`;
+        const [linha] = await tx`
+          select banco_central.carga_central_diaria((${payloadTexto}::text)::jsonb, ${observacao}::text) as r`;
+        resumo = linha.r;
+      }
+      const filas: Record<string, unknown> = {};
+      for (const aba of Object.keys(corpo.filas)) {
+        const [linha] = await tx`
+          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(corpo.filas[aba])}::text)::jsonb,
+                                               ${resumo?.carga_id ?? null}::bigint, false) as r`;
+        filas[aba] = linha.r;
+      }
+      const filasSaida: Record<string, unknown> = {};
+      for (const aba of corpo.abasFila) {
+        const [linha] = await tx`select banco_central.fila_linhas(${aba}::text) as r`;
+        filasSaida[aba] = linha.r;
+      }
+      return { resumo, filas, filasSaida };
     });
     etapa(t0, "gravado");
-    return responder(200, { ok: true, chave: rotina, resumo });
+    return responder(200, { ok: true, chave: rotina, resumo: resultado.resumo, filas: resultado.filas, filas_saida: resultado.filasSaida });
   } catch (err) {
     const e = err as { status?: number; code?: string; name?: string; message?: string };
     const status = err instanceof ErroHttp ? err.status : 400;
