@@ -20,7 +20,13 @@ A pasta `migracoes_pg/` da raiz, com o aplicador `motim_crawler.pg_migracoes`, f
 
 ### O que os arquivos têm, conferido em 24/11/2026
 
-São 31 arquivos, de `20261118123523` a `20261124222930` (`repositorio_5_correcoes_da_revisao`). As duas migrações do motor de sinais do S01 (`20261124214449_motor_sinais_base_e_s01` e `20261124214625_s01_carga_e_classificacao`) estão no banco e entram pelo PR 24.
+São 31 arquivos, de `20261118123523` a `20261124222930` (`repositorio_5_correcoes_da_revisao`). A conferência abaixo vale para eles.
+
+Depois disso entraram, cada um idêntico ao banco por md5 (o arquivo inteiro, sem a quebra de linha final):
+
+- `20261124214449_motor_sinais_base_e_s01`, `20261124214625_s01_carga_e_classificacao` e `20261125000745_s01_correcoes_da_revisao`: o motor de sinais do S01 (PR 24);
+- `20261124235415_repositorio_6_copia_diaria`: a cópia diária da Central de Controle (`chaves_rotina`, `carga_central_diaria`, `v_copia_diaria_ultima`), com a Edge Function e o Apps Script descritos em `copia_diaria/LEIA-ME.md`;
+- `20261125004001_repositorio_7_slug_exato_e_juntar_pessoas`: a busca exata da página da empresa na `carga_cowork_1o_grau` e a `juntar_pessoas`.
 
 Cada arquivo foi comparado com o banco, sem o cabeçalho, por md5 do texto (`array_to_string(statements, E'\n')`) e linha a linha:
 

@@ -1,0 +1,8 @@
+# Configuração das Edge Functions do projeto do banco central (Supabase).
+# Função nova entra aqui com o próprio verify_jwt; sem entrada, o padrão é true.
+project_id = "ouljcwujlcbjfbcguesa"
+
+# Cópia diária da Central de Controle: chamada pelo Apps Script da planilha com a
+# chave anon pública no Authorization e o código da rotina no x-rotina-token.
+[functions.copia-central]
+verify_jwt = true
