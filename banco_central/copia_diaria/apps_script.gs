@@ -72,10 +72,15 @@ function copiarCentral(evento) {
   SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(function (aba) {
     const nome = aba.getName();
     if (abaIgnorada_(nome)) return;
-    grids[nome] = cortarVazios_(aba.getDataRange().getDisplayValues());
+    const valores = cortarVazios_(aba.getDataRange().getDisplayValues());
+    // só a aba Estratégias e as abas de cadência saem da planilha: as bases (com dado pessoal)
+    // e as abas de outra frente ficam, e o corpo não estoura a memória da função
+    if (nome !== 'Estratégias' && !ehAbaDeCadencia_(valores)) return;
+    grids[nome] = valores;
   });
 
   const corpo = JSON.stringify({ grids: grids, lida_em: Utilities.formatDate(agora, FUSO, "yyyy-MM-dd'T'HH:mm:ssXXX") });
+  Logger.log('Enviando ' + Object.keys(grids).length + ' abas: ' + Object.keys(grids).join(', ') + ' (' + corpo.length + ' caracteres)');
   const resposta = UrlFetchApp.fetch(URL_FUNCAO, {
     method: 'post',
     contentType: 'application/json',
@@ -101,4 +106,10 @@ function instalarGatilho() {
   });
   ScriptApp.newTrigger('copiarCentral').timeBased().everyDays(1).atHour(6).inTimezone(FUSO).create();
   Logger.log('Gatilho diário criado: copiarCentral entre 6h e 7h (' + FUSO + '), só em dia útil.');
+}
+
+/** Mesma regra da função no banco: linha 2 começa com "Contato" e alguma linha começa com "Toque". */
+function ehAbaDeCadencia_(linhas) {
+  if (!linhas || linhas.length < 2 || !linhas[1] || !String(linhas[1][0] || '').startsWith('Contato')) return false;
+  return linhas.some(function (l) { return l && String(l[0] || '').startsWith('Toque'); });
 }
