@@ -9,6 +9,19 @@ O papel bate com o banco por md5. Na captura, a única diferença é de grafia: 
 
 Condição do OK: a gravação (senha do papel, segredo no GitHub, passo de carga no workflow) só liga depois de corrigir NOVO-1 (coletor) e NOVO-3 (carga) e de decidir o NOVO-2 (carga), da quarta revisão. As correções na carga entram numa migração seguinte. Até a função da fila (MOT-288), quem fecha uma revisão muda só `revisao` e nunca edita `revisao_motivo`.
 
+## A migração seguinte, em rascunho
+
+`design/s10/s10_carga_correcoes_rascunho.sql` **não foi aplicada** e espera a revisão e o OK do growth. Ela só troca o corpo da `banco_central.s10_carga`, com `create or replace`: o dono e os privilégios ficam, e nenhuma tabela, visão ou índice muda. O que ela corrige:
+
+- **NOVO-2:** quando a chave do lote acha uma operação viva de outro tipo dito, a mais de 10 dias, é outra operação, como já valia na busca por família, empresa e data e para a excluída. A operação nova entra com a chave do lote mais o tipo e a data.
+- **NOVO-3:** a matéria que caiu numa operação excluída depois de ela ser apagada passa para a operação viva quando o lote a manda para lá. A matéria que já era da operação quando ela foi apagada é a do próprio falso positivo e não migra. A regra compara a hora em que a matéria entrou com a hora da exclusão.
+- **NOVO-1, do lado da carga:** operação sem tipo só pede revisão quando o tipo chega de matéria mais de 10 dias depois, não antes. O coletor segue a mesma regra.
+- Nome de parte só com espaço, tabulação ou quebra de linha é ignorado.
+
+O que ela não muda, de propósito: no M&A, uma segunda compradora a mais de 10 dias continua entrando na mesma operação, com o motivo "compradora nova" e revisão pendente ou reaberta. Separar por compradora na carga é decisão à parte.
+
+As seções abaixo descrevem as migrações aplicadas. Onde o rascunho muda a regra, vale o que está nesta seção, depois de aplicado.
+
 ## O que a migração segue do repositório do outbound
 
 - `carga_id` numérico, com chave para `banco_central.cargas(id)`. A função de
@@ -144,8 +157,9 @@ prenome raro, o prenome sozinho e o sobrenome sozinho.
 ## O que foi conferido
 
 Num Postgres 16 descartável, sobre a cadeia real de migrações do banco central
-(os 36 arquivos de `banco_central/migracoes/`, com as três do S01), com o
-roteiro de `banco_central/testes/s10/` (`roda.sh`). As 55 conferências passaram
+(os 38 arquivos de `banco_central/migracoes/`, com as três do S01 e as duas do
+S10) e o rascunho da migração seguinte por cima, com o
+roteiro de `banco_central/testes/s10/` (`roda.sh`). As 59 conferências passaram
 em 25/11/2026, e os quatro arquivos de teste do S01 continuaram passando com as
 tabelas do S10 no banco. O que o roteiro cobre está no LEIA-ME de lá.
 

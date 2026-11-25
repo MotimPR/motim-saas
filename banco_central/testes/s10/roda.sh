@@ -46,6 +46,12 @@ while read -r f; do
   n=$((n + 1))
 done < "$TMP/ordem.txt"
 echo "cadeia aplicada: $n migrações"
+# Rascunhos de migração do S10 que ainda esperam o OK entram por cima da cadeia, em ordem de nome.
+for f in "$RAIZ"/design/s10/*_rascunho.sql; do
+  [ -f "$f" ] || continue
+  $PSQL -d s10_teste -q -1 -v ON_ERROR_STOP=1 < "$f" > /dev/null 2> "$TMP/erro.txt" || { echo "FALHOU ao aplicar $(basename "$f")"; cat "$TMP/erro.txt"; exit 1; }
+  echo "rascunho aplicado: $(basename "$f")"
+done
 
 esperados=$(grep -c "raise notice 'ok" "$AQUI/1_captura_e_decisao.sql")
 if $PSQL -d s10_teste -q -v ON_ERROR_STOP=1 < "$AQUI/1_captura_e_decisao.sql" > "$TMP/saida.txt" 2>&1; then

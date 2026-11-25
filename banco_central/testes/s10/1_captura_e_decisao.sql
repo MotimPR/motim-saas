@@ -514,6 +514,96 @@ begin
   raise notice 'ok: nome que não vira chave tem parte própria e não ganha candidata, e a fila mostra a revisão da operação';
 end $$;
 
+\echo == a chave do lote não junta outra rodada numa operação viva
+do $$
+declare v jsonb; o record; v_lote jsonb;
+begin
+  -- Série A dita em 01/11, com a revisão feita por uma pessoa.
+  perform banco_central.s10_carga('{"lote":"teste-viva-chave-1","operacoes":[
+   {"chave":"investimento|vega|2026-11","familia":"investimento","empresa_chave":"vega","subtipo":"serie_a","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-01","valor_brl":20000000,"regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Vega"}]}],"materias":[]}'::jsonb);
+  perform set_config('app.usuario', 'teste', true);
+  update banco_central.s10_operacoes set revisao = 'feita' where chave = 'investimento|vega|2026-11';
+  -- A matéria de 01/11 saiu da janela do coletor, e a série B de 25/11 chega com a chave de novembro.
+  v_lote := '{"lote":"teste-viva-chave-2","operacoes":[
+   {"chave":"investimento|vega|2026-11","familia":"investimento","empresa_chave":"vega","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-25","valor_brl":200000000,"regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Vega"}]}],"materias":[]}'::jsonb;
+  v := banco_central.s10_carga(v_lote);
+  if v->>'operacoes_novas' <> '1' then raise exception 'falhou: a série B devia ser operação nova, não cair na série A: %', v; end if;
+  select * into o from banco_central.s10_operacoes where chave = 'investimento|vega|2026-11';
+  if (o.subtipo, o.revisao, o.valor_divergente) is distinct from ('serie_a', 'feita', false) or o.revisao_motivo is not null then
+    raise exception 'falhou: a série A revista foi mexida pela série B: % % % %', o.subtipo, o.revisao, o.valor_divergente, o.revisao_motivo;
+  end if;
+  -- A mesma carga de novo cai na série B, sem duplicar.
+  v := banco_central.s10_carga(v_lote);
+  if v->>'operacoes_novas' <> '0' or (select count(*) from banco_central.v_s10_operacoes where empresa_chave = 'vega') <> 2 then
+    raise exception 'falhou: a recarga duplicou a série B da Vega: %', v;
+  end if;
+  raise notice 'ok: com a chave de uma operação viva, outro tipo dito a mais de 10 dias vira operação própria, e a revista não é mexida';
+
+  -- Operação sem tipo que recebe o tipo de uma matéria mais antiga: o tipo entra, sem pedir revisão.
+  perform banco_central.s10_carga('{"lote":"teste-tipo-antes-1","operacoes":[
+   {"chave":"investimento|zenit|2026-11","familia":"investimento","empresa_chave":"zenit","subtipo":null,"classificacao_origem":"sem_base","confianca":"baixa","data_primeira_materia":"2026-11-20","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Zenit"},{"papel":"captou","nome":"\t"}]}],"materias":[]}'::jsonb);
+  perform banco_central.s10_carga('{"lote":"teste-tipo-antes-2","operacoes":[
+   {"chave":"investimento|zenit|2026-11","familia":"investimento","empresa_chave":"zenit","subtipo":"serie_a","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Zenit"}]}],"materias":[]}'::jsonb);
+  select * into o from banco_central.s10_operacoes where chave = 'investimento|zenit|2026-11';
+  if (o.subtipo, o.revisao, o.data_primeira_materia) is distinct from ('serie_a', 'nao_precisa', date '2026-11-01') or o.revisao_motivo is not null then
+    raise exception 'falhou: tipo de matéria mais antiga não devia pedir revisão: % % %', o.subtipo, o.revisao, o.revisao_motivo;
+  end if;
+  if (select count(*) from banco_central.s10_operacao_partes p where p.operacao_id = o.id) <> 1 then
+    raise exception 'falhou: nome só com tabulação virou parte';
+  end if;
+  raise notice 'ok: tipo que vem de matéria mais antiga entra sem pedir revisão, e nome só com tabulação não vira parte';
+end $$;
+
+\echo == a matéria que caiu na excluída passa para a operação real
+-- Em blocos separados, porque a regra compara a hora em que a matéria entrou com a hora da exclusão.
+do $$ begin
+  perform banco_central.s10_carga('{"lote":"teste-relig-1","operacoes":[
+   {"chave":"investimento|lira|2026-11","familia":"investimento","empresa_chave":"lira","subtipo":"semente","classificacao_origem":"inferido","inferido_por":"valor","confianca":"media","data_primeira_materia":"2026-11-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Lira"}]}],
+   "materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/l1","url_chave":"exemplo.test/l1","titulo":"Lira recebe aporte","publicado_em":"2026-11-01","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|lira|2026-11"}]}'::jsonb);
+end $$;
+do $$ begin
+  perform set_config('app.usuario', 'teste', true);
+  perform set_config('app.motivo_exclusao', 'falso positivo', true);
+  delete from banco_central.s10_operacoes where chave = 'investimento|lira|2026-11';
+end $$;
+do $$
+declare v jsonb; n int;
+begin
+  -- O coletor ainda lê a matéria do falso positivo e a junta com a série B dita de 19/11: cai na excluída.
+  v := banco_central.s10_carga('{"lote":"teste-relig-2","operacoes":[
+   {"chave":"investimento|lira|2026-11","familia":"investimento","empresa_chave":"lira","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","revisao_motivo":"tipo inferido diferente do tipo dito","data_primeira_materia":"2026-11-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Lira"}]}],
+   "materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/l1","url_chave":"exemplo.test/l1","titulo":"Lira recebe aporte","publicado_em":"2026-11-01","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|lira|2026-11"},
+    {"fonte":"portal_outro_ficticio","descoberta":"rss","url":"https://exemplo.test/l2","url_chave":"exemplo.test/l2","titulo":"Lira capta Série B","publicado_em":"2026-11-19","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|lira|2026-11"}]}'::jsonb);
+  if (v->>'operacoes_novas', v->>'operacoes_excluidas') is distinct from ('0', '1') then raise exception 'falhou: o lote que junta a matéria do falso positivo devia cair na excluída: %', v; end if;
+  select count(*) into n from banco_central.s10_materias m join banco_central.s10_operacoes x on x.id = m.operacao_id
+   where m.url_chave in ('exemplo.test/l1', 'exemplo.test/l2') and x.excluido_em is not null;
+  if n <> 2 then raise exception 'falhou: as duas matérias deviam estar na excluída, estavam %', n; end if;
+end $$;
+do $$
+declare v jsonb; n int; o record;
+begin
+  -- A matéria antiga saiu da janela: nasce a operação real, e a matéria de 19/11 vai com ela.
+  v := banco_central.s10_carga('{"lote":"teste-relig-3","operacoes":[
+   {"chave":"investimento|lira|2026-11","familia":"investimento","empresa_chave":"lira","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-19","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Lira"}]}],
+   "materias":[{"fonte":"portal_outro_ficticio","descoberta":"rss","url":"https://exemplo.test/l2","url_chave":"exemplo.test/l2","titulo":"Lira capta Série B","publicado_em":"2026-11-19","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|lira|2026-11"}]}'::jsonb);
+  if (v->>'operacoes_novas', v->>'operacoes_excluidas') is distinct from ('1', '0') then raise exception 'falhou: a operação real da Lira devia nascer: %', v; end if;
+  select * into o from banco_central.v_s10_operacoes where empresa_chave = 'lira';
+  if (o.subtipo, o.materias) is distinct from ('serie_b', 1::bigint) then raise exception 'falhou: a operação real devia ter a matéria dela: % com % matérias', o.subtipo, o.materias; end if;
+  raise notice 'ok: a matéria que caiu na excluída passa para a operação real quando ela nasce';
+
+  -- A matéria do próprio falso positivo não migra, nem que um lote a mande para a operação viva.
+  perform banco_central.s10_carga('{"lote":"teste-relig-4","operacoes":[
+   {"chave":"investimento|lira|2026-11","familia":"investimento","empresa_chave":"lira","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-19","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Lira"}]}],
+   "materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/l1","url_chave":"exemplo.test/l1","titulo":"Lira recebe aporte","publicado_em":"2026-11-01","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|lira|2026-11"}]}'::jsonb);
+  select count(*) into n from banco_central.s10_materias m join banco_central.s10_operacoes x on x.id = m.operacao_id
+   where m.url_chave = 'exemplo.test/l1' and x.excluido_em is not null;
+  if n <> 1 or (select materias from banco_central.v_s10_operacoes where empresa_chave = 'lira') <> 1 then
+    raise exception 'falhou: a matéria do falso positivo migrou para a operação viva';
+  end if;
+  perform set_config('app.motivo_exclusao', '', true);
+  raise notice 'ok: a matéria do próprio falso positivo continua na operação excluída';
+end $$;
+
 \echo == matéria apagada direto vira marcação
 do $$
 declare n int;

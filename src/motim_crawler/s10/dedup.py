@@ -134,14 +134,18 @@ class Operacao:
         dias_do_tipo = [l.materia.publicado_em for l in self.lidas
                         if l.leitura.subtipo == tipo and (not ditos or l.leitura.origem == "dito")]
         longe = lambda lida: all(abs((lida.materia.publicado_em - dia).days) > DIAS_MESMO_CICLO for dia in dias_do_tipo)  # noqa: E731
+        # Matéria sem tipo só conta quando vem antes das que têm tipo: é a operação que nasceu sem
+        # tipo e recebeu o tipo depois. Matéria de acompanhamento sem tipo, semanas depois de uma com
+        # tipo, é comum e não pede revisão (na carga, lote sem tipo não mexe em operação que já tem tipo).
+        bem_antes = lambda lida: all((dia - lida.materia.publicado_em).days > DIAS_MESMO_CICLO for dia in dias_do_tipo)  # noqa: E731
         sem_tipo = False
         for lida in self.lidas:
             outro = lida.leitura.subtipo
-            if lida.leitura.origem == "dito" or not longe(lida):
+            if lida.leitura.origem == "dito":
                 continue
-            if outro and outro != tipo:
+            if outro and outro != tipo and longe(lida):
                 return MOTIVO_INFERIDO_E_DITO if ditos else MOTIVO_TIPOS_INFERIDOS
-            sem_tipo = sem_tipo or not outro
+            sem_tipo = sem_tipo or (not outro and bem_antes(lida))
         return MOTIVO_TIPO_DISTANTE if sem_tipo else None
 
 

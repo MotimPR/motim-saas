@@ -30,13 +30,16 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 - tipo inferido e tipo dito diferentes a mais de 10 dias, nas duas ordens e com o motivo vindo do coletor; dois tipos inferidos distantes; e tipo que chega de longe para operação sem tipo;
 - a operação excluída, que não volta pela mesma chave nem pela chave do mês seguinte, e que não engole operação nova de outro tipo dito (seja a excluída inferida, sem tipo ou dona da mesma chave) nem de mais de 45 dias depois;
 - a operação viva, que recebe a matéria mesmo com uma excluída mais perto;
+- a chave do lote que acha uma operação viva de outro tipo dito, e a matéria que caiu na excluída e passa para a operação real (os dois dependem do rascunho da migração seguinte);
 - a terceira compradora, que reabre a revisão com o motivo dela;
 - o nome que não vira chave, e a revisão da operação na fila de qualificação;
 - as restrições, a decisão de ICP, a confirmação da empresa candidata, o apagamento direto e em cascata e o papel restrito.
 
 ## Última conferência
 
-Em 25/11/2026, num Postgres 16 local, com a main já juntada no ramo: as 36 migrações de `banco_central/migracoes/` e os dois rascunhos aplicaram, as 55 conferências passaram, e os quatro arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
+Em 25/11/2026, num Postgres 16 local: as 38 migrações de `banco_central/migracoes/` (com as duas do S10, já aplicadas no banco real) e o rascunho `design/s10/s10_carga_correcoes_rascunho.sql` aplicaram, as 59 conferências passaram, e os quatro arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
+
+O script aplica por cima da cadeia todo arquivo `design/s10/*_rascunho.sql`. Sem o rascunho, o roteiro para na conferência da chave do lote que acha uma operação viva de outro tipo, que é o erro que o rascunho corrige (conferido).
 
 Medido em 25/11/2026, numa rodada anterior com 34 migrações, com 5.000 empresas e uma carga de 400 operações:
 

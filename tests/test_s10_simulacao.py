@@ -117,6 +117,12 @@ def test_dois_tipos_inferidos_distantes_e_tipo_que_chega_longe_pedem_revisao():
         _lida("Acme capta Série A", date(2026, 11, 5), "https://a.example/2"),
     ])[0]
     assert perto.revisao_motivo is None
+    # Matéria de acompanhamento sem tipo, semanas depois da que tem tipo: não pede revisão.
+    (depois,) = juntar([
+        _lida("Acme capta R$ 80 milhões em Série A", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Acme recebe aporte", date(2026, 11, 20), "https://a.example/2"),
+    ])[0]
+    assert (depois.subtipo, depois.revisao_motivo) == ("serie_a", None)
 
 
 def test_empresa_cujo_nome_nao_vira_chave_fica_na_sobra_e_nao_derruba_o_lote():
