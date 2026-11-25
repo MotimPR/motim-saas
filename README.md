@@ -126,9 +126,11 @@ Os testes do esquema Postgres (`tests/test_pg_*.py`) sobem um Postgres descartá
 
 ## Esquema Postgres (`migracoes_pg/`)
 
+> **Desatualizada.** Esta pasta foi escrita contra o estado do banco de 18/11/2026 e nunca foi aplicada em produção. A trilha que vale para o esquema é `banco_central/migracoes/` (ver `banco_central/README.md`); quando o crawler for gravar no banco, o que a `0002` traz entra como migração nova lá. Detalhe em `migracoes_pg/LEIA-ME.md`.
+
 Pela decisão 43 (18/11/2026), o crawler vai gravar no esquema `banco_central` do Supabase da Motim. Por enquanto ele continua no SQLite; o que existe é o esquema:
 
-- `migracoes_pg/0001_banco_central_v1.sql`: a linha de base, o `banco_central` como foi montado à mão em produção em 18/11/2026 (tabelas, funções de carga, visões, RLS forçada e revokes);
+- `migracoes_pg/0001_banco_central_v1.sql`: a linha de base (tabelas, funções de carga, visões, RLS forçada e revokes), escrita para reproduzir o `banco_central` como estava em produção em 18/11/2026. O banco não foi montado à mão: veio das migrações aplicadas pelo conector do Supabase, versionadas em `banco_central/migracoes/`;
 - `migracoes_pg/0002_crawler_operacao.sql`: o que o crawler (SQLite v10) precisa e o `banco_central` não tem;
 - `design/mapa_sqlite_banco_central.md`: o mapa tabela a tabela e coluna a coluna, com cada conflito e a escolha feita (um teste confere o mapa contra os dois esquemas).
 
