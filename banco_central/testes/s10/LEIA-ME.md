@@ -32,19 +32,24 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 - a operação viva, que recebe a matéria mesmo com uma excluída mais perto;
 - a chave do lote que acha uma operação viva de outro tipo dito, e a matéria que caiu na excluída e passa para a operação real (os dois dependem do rascunho da migração seguinte);
 - a mesma operação lida de novo com a janela mais curta, que não vira duplicata, inclusive depois de uma correção de tipo feita por pessoa;
-- o nome de parte só com espaço especial ou caractere invisível, que não vira parte;
+- o nome de parte só com espaço especial ou caractere invisível, que não vira parte, com cada código conferido um a um;
+- a matéria que vem sem a chave da operação, que também segura a separação;
+- a operação que nasce sem matéria, que pede revisão;
+- a função de fechar a revisão, que não mexe no motivo e recusa operação sem tipo;
 - a terceira compradora, que reabre a revisão com o motivo dela;
 - o nome que não vira chave, e a revisão da operação na fila de qualificação;
 - as restrições, a decisão de ICP, a confirmação da empresa candidata, o apagamento direto e em cascata e o papel restrito.
 
 ## Última conferência
 
-Em 25/11/2026, num Postgres 16 local: as 42 migrações de `banco_central/migracoes/` (com as duas do S10, já aplicadas no banco real) e a correção da carga, então ainda como rascunho, aplicaram, e as 62 conferências passaram. A correção foi aplicada no banco no mesmo dia e hoje é a 43ª migração da pasta (`20261125040309_s10_carga_correcoes.sql`), e os cinco arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
+Em 25/11/2026, num Postgres 16 local: as 43 migrações de `banco_central/migracoes/` (com as três do S10, já aplicadas no banco real) e o rascunho `design/s10/s10_revisao_e_limites_rascunho.sql` aplicaram, as 69 conferências passaram, e os cinco arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
 
-O script aplica por cima da cadeia todo arquivo `design/s10/*_rascunho.sql`. Dois casos provam que o roteiro pega os erros que o rascunho corrige (conferido):
+O script aplica por cima da cadeia todo arquivo `design/s10/*_rascunho.sql`. O roteiro pega os erros que o rascunho corrige (conferido, desligando uma correção de cada vez):
 
-- sem o rascunho, o roteiro para na chave do lote que acha uma operação viva de outro tipo;
-- com o rascunho sem a guarda da matéria já ligada, ele para na operação lida de novo com a janela mais curta, que nascia duplicada e sem matéria.
+- sem a guarda para a matéria que vem sem a chave da operação, ele para na operação duplicada, que nasce sem matéria;
+- sem a regra da operação sem matéria, ele para na operação que nasce sem matéria e sem pedido de revisão.
+
+Como o coletor sempre manda as matérias de cada operação, toda operação de teste do roteiro leva pelo menos uma matéria. As que não tinham ganharam uma, com o endereço `exemplo.test/auto/<lote>/<n>`. Os casos de operação sem matéria são os que testam essa regra.
 
 Medido em 25/11/2026, numa rodada anterior com 34 migrações, com 5.000 empresas e uma carga de 400 operações:
 

@@ -42,7 +42,7 @@ def resposta(url: str, corpo: bytes, status: int = 200, cabecalhos: dict | None 
 
 CONFIG_TOML = '''
 [user_agent]
-url_sobre = "https://motim.example/crawler"
+contato = "contato@motim.example"
 [coleta]
 intervalo_host_segundos = 2.0
 timeout_segundos = 20.0

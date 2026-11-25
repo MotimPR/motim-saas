@@ -30,6 +30,18 @@ O que ela não muda, por decisão do growth em 25/11/2026: no M&A, uma segunda a
 
 As seções abaixo descrevem as migrações aplicadas. Onde o rascunho muda a regra, vale o que está nesta seção, depois de aplicado.
 
+## A migração seguinte, em rascunho (MOT-295)
+
+`design/s10/s10_revisao_e_limites_rascunho.sql` (nome no Supabase: `s10_revisao_e_limites`) **não foi aplicada** e espera a revisão e o OK do growth. Não cria nem altera tabela, visão ou índice: cria duas funções e troca o corpo da `banco_central.s10_carga`. Fecha os três achados baixos da revisão do PR 29, que são a condição para ligar a gravação, e dá a função para fechar a revisão. Depois de aplicada, o arquivo vai para `banco_central/migracoes/<versão>_s10_revisao_e_limites.sql` e sai desta pasta.
+
+- **`s10_nome_visivel(texto)`:** tira do texto o que não se vê: os espaços, os controles e os caracteres que o Unicode manda ignorar na exibição (hífen suave, seletores de variação, marcas de direção, junções de largura zero e os demais), além dos outros de formato. A lista é por intervalo de código, e não por classe como `[[:space:]]`, para não depender da configuração regional do servidor. Os códigos vão em literal `U&`, e não no escape de barra e letra u, que o conector de migração converte.
+- **Invisíveis raros (N2):** nome de parte sem letra latina nem número usa como chave o nome em minúsculas depois de `s10_nome_visivel`. Se nada sobra, a parte é ignorada.
+- **Matéria sem a chave da operação (N3):** a guarda contra a operação duplicada olha também a matéria do lote que veio sem a chave. Se ela já está ligada à operação viva, o lote não é separado dela.
+- **Operação sem matéria (N4):** a operação que nasce na carga e fica sem nenhuma matéria pede revisão, com o motivo "operação sem matéria". O resumo da carga conta essas operações em `operacoes_sem_materia`.
+- **`s10_fecha_revisao(operação, quem, tipo)`:** fecha a revisão. Muda só o estado e, se a pessoa informar, o tipo. Nunca mexe em `revisao_motivo`. Recusa fechar operação que continua sem tipo: sem tipo ela não vira sinal, e o caminho é informar o tipo ou excluir a operação. Quem fechou fica na auditoria.
+
+Para decidir na revisão: a regra de recusar o fechamento de operação sem tipo é uma escolha de produto, e não um pedido do MOT-295.
+
 ## O que a migração segue do repositório do outbound
 
 - `carga_id` numérico, com chave para `banco_central.cargas(id)`. A função de
@@ -165,10 +177,10 @@ prenome raro, o prenome sozinho e o sobrenome sozinho.
 ## O que foi conferido
 
 Num Postgres 16 descartável, sobre a cadeia real de migrações do banco central
-(os 42 arquivos de `banco_central/migracoes/` em 25/11/2026, com as duas do
+(os 43 arquivos de `banco_central/migracoes/` em 25/11/2026, com as três do
 S10) e o rascunho da migração seguinte por cima, com o
-roteiro de `banco_central/testes/s10/` (`roda.sh`). As 62 conferências passaram
-em 25/11/2026, e os quatro arquivos de teste do S01 continuaram passando com as
+roteiro de `banco_central/testes/s10/` (`roda.sh`). As 69 conferências passaram
+em 25/11/2026, e os cinco arquivos de teste do S01 continuaram passando com as
 tabelas do S10 no banco. O que o roteiro cobre está no LEIA-ME de lá.
 
 No banco real (Postgres 17.6), conferido por consulta: o tipo `motor_sinais`
