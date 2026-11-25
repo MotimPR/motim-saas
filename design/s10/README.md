@@ -9,9 +9,9 @@ O papel bate com o banco por md5. Na captura, a única diferença é de grafia: 
 
 Condição do OK: a gravação (senha do papel, segredo no GitHub, passo de carga no workflow) só liga depois de corrigir NOVO-1 (coletor) e NOVO-3 (carga) e de decidir o NOVO-2 (carga), da quarta revisão. As correções na carga entram numa migração seguinte. Até a função da fila (MOT-288), quem fecha uma revisão muda só `revisao` e nunca edita `revisao_motivo`.
 
-## A migração seguinte, em rascunho
+## A correção da carga (aplicada em 25/11/2026)
 
-`design/s10/s10_carga_correcoes_rascunho.sql` (nome no Supabase: `s10_carga_correcoes`) **não foi aplicada** e espera a revisão e o OK do growth. Ela só troca o corpo da `banco_central.s10_carga`, com `create or replace`: o dono e os privilégios ficam, e nenhuma tabela, visão ou índice muda. Depois de aplicada, o arquivo vai para `banco_central/migracoes/<versão>_s10_carga_correcoes.sql` e sai desta pasta, porque o `roda.sh` aplica por cima da cadeia todo `*_rascunho.sql` que estiver aqui. A gravação continua desligada até ela estar aplicada.
+A migração de correção da carga foi aplicada em 25/11/2026, com o OK do growth depois da revisão do PR 29: `banco_central/migracoes/20261125040309_s10_carga_correcoes.sql` (nome no Supabase `s10_carga_correcoes`). O conteúdo gravado bate com o arquivo por md5 (3e7a09f8), inclusive a linha com as sequências `\u`, e os 21 caracteres de espaço e de largura zero da lista foram testados um a um no banco. Ela só troca o corpo da `banco_central.s10_carga`. Esta pasta não tem mais rascunho; se voltar a ter, o `roda.sh` aplica por cima da cadeia todo `*_rascunho.sql` que estiver aqui. A condição das revisões para ligar a gravação está cumprida; ligar (senha do papel, segredo no GitHub, passo de carga no workflow) continua sendo decisão do growth.
 
 O que ela corrige:
 

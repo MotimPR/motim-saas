@@ -39,7 +39,7 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 
 ## Última conferência
 
-Em 25/11/2026, num Postgres 16 local: as 42 migrações de `banco_central/migracoes/` (com as duas do S10, já aplicadas no banco real) e o rascunho `design/s10/s10_carga_correcoes_rascunho.sql` aplicaram, as 62 conferências passaram, e os cinco arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
+Em 25/11/2026, num Postgres 16 local: as 42 migrações de `banco_central/migracoes/` (com as duas do S10, já aplicadas no banco real) e a correção da carga, então ainda como rascunho, aplicaram, e as 62 conferências passaram. A correção foi aplicada no banco no mesmo dia e hoje é a 43ª migração da pasta (`20261125040309_s10_carga_correcoes.sql`), e os cinco arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
 
 O script aplica por cima da cadeia todo arquivo `design/s10/*_rascunho.sql`. Dois casos provam que o roteiro pega os erros que o rascunho corrige (conferido):
 
