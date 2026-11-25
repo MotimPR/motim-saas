@@ -179,7 +179,8 @@ begin
      and banco_central.s01_porte_faixa('2-10') = '1-50' and banco_central.s01_porte_faixa('sem dado') is null;
   -- como o Sales Navigator escreve os números grandes (erro da primeira carga: "1,5 mil" virou 15)
   assert banco_central.s01_porte_faixa('1,5 mil funcionários') = '1001-5000' and banco_central.s01_porte_faixa('5,5 mil funcionários') = '5001-10000'
-     and banco_central.s01_porte_faixa('1 mil funcionários') = '501-1000' and banco_central.s01_porte_faixa('2.5 mil funcionários') = '1001-5000'
+     -- "1 mil" é arredondado para baixo pelo Sales Navigator: desde a migração 7 (MOT-294) fica acima de mil
+     and banco_central.s01_porte_faixa('1 mil funcionários') = '1001-5000' and banco_central.s01_porte_faixa('2.5 mil funcionários') = '1001-5000'
      and banco_central.s01_porte_faixa('12 mil funcionários') = '10001+' and banco_central.s01_porte_faixa('+ de 10.000') = '10001+'
      and banco_central.s01_porte_faixa('182 funcionários') = '51-200' and banco_central.s01_porte_faixa('999 funcionários') = '501-1000'
      and banco_central.s01_porte_faixa('7 funcionários') = '1-50' and banco_central.s01_porte_faixa('201 a 500') = '201-500'

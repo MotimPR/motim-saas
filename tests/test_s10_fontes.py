@@ -12,7 +12,9 @@ from motim_crawler.s10.cliente import ClienteFeeds
 from motim_crawler.s10.config import ErroConfigS10, carregar_config
 from motim_crawler.s10.cvm import CvmLayout, ler_ipe
 from motim_crawler.s10.feeds import FeedIlegivel, ler_feed, ler_google_news, url_google_news
-from tests.paginas_falsas import URL_SOBRE, TransporteFalso
+from tests.paginas_falsas import TransporteFalso
+
+CONTATO = "contato@motim.example"
 from tests.s10_falsos import CONFIG_TOML, google_news, ipe_zip, resposta, rss
 
 
@@ -103,7 +105,7 @@ def _config(tmp_path, texto: str = CONFIG_TOML):
 
 
 def _cliente(transporte) -> ClienteFeeds:
-    return ClienteFeeds(transporte, url_sobre=URL_SOBRE, dormir=lambda s: None, agora=lambda: 0.0)
+    return ClienteFeeds(transporte, contato=CONTATO, dormir=lambda s: None, agora=lambda: 0.0)
 
 
 def test_cliente_le_o_robots_antes_e_se_identifica():
@@ -113,7 +115,7 @@ def test_cliente_le_o_robots_antes_e_se_identifica():
     r = _cliente(t).ler("https://gazeta.example/feed/")
     assert r.desfecho == cli.LIDA
     assert t.urls == ["https://gazeta.example/robots.txt", "https://gazeta.example/feed/"]
-    assert all("MotimCrawler" in p.cabecalhos["User-Agent"] and URL_SOBRE in p.cabecalhos["User-Agent"] for p in t.pedidos)
+    assert all(p.cabecalhos["User-Agent"].startswith("MotimNews/") and CONTATO in p.cabecalhos["User-Agent"] for p in t.pedidos)
 
 
 def test_cliente_obedece_o_robots_e_nao_pede_o_feed():
@@ -163,7 +165,7 @@ def test_teto_de_pedidos_da_rodada_para_antes_de_pedir():
     for host in ("a.example", "b.example"):
         t.robots(host)
         t.respostas[f"https://{host}/feed/"] = resposta(f"https://{host}/feed/", rss([]))
-    cliente = ClienteFeeds(t, url_sobre=URL_SOBRE, teto_pedidos=3, dormir=lambda s: None, agora=lambda: 0.0)
+    cliente = ClienteFeeds(t, contato=CONTATO, teto_pedidos=3, dormir=lambda s: None, agora=lambda: 0.0)
     assert cliente.ler("https://a.example/feed/").desfecho == cli.LIDA      # robots.txt e feed: 2 pedidos
     assert cliente.ler("https://b.example/feed/").desfecho == cli.TETO      # host novo pede 2, só cabe 1
     assert cliente.ler("https://a.example/feed/").desfecho == cli.LIDA      # host já lido pede 1
@@ -175,7 +177,7 @@ def test_teto_de_bytes_da_rodada_para_antes_de_pedir():
     t = TransporteFalso()
     t.robots("a.example")
     t.respostas["https://a.example/feed/"] = resposta("https://a.example/feed/", rss([]))
-    cliente = ClienteFeeds(t, url_sobre=URL_SOBRE, teto_bytes=10, dormir=lambda s: None, agora=lambda: 0.0)
+    cliente = ClienteFeeds(t, contato=CONTATO, teto_bytes=10, dormir=lambda s: None, agora=lambda: 0.0)
     assert cliente.ler("https://a.example/feed/").desfecho == cli.LIDA
     assert cliente.ler("https://a.example/feed/").desfecho == cli.TETO
 
@@ -185,18 +187,21 @@ def test_cliente_espera_o_intervalo_do_host():
     t = TransporteFalso()
     t.robots("gazeta.example")
     t.respostas["https://gazeta.example/feed/"] = resposta("https://gazeta.example/feed/", rss([]))
-    ClienteFeeds(t, url_sobre=URL_SOBRE, dormir=esperas.append, agora=lambda: 0.0).ler("https://gazeta.example/feed/")
+    ClienteFeeds(t, contato=CONTATO, dormir=esperas.append, agora=lambda: 0.0).ler("https://gazeta.example/feed/")
     assert esperas == [2.0]  # entre o robots.txt e o feed
 
 
-def test_config_padrao_do_repositorio_carrega_e_nasce_sem_user_agent():
+def test_config_padrao_do_repositorio_carrega_com_o_contato_da_empresa():
     config = carregar_config()
-    assert config.url_sobre is None and not config.cade_ligada
+    assert config.contato == "ola@motim.cc" and not config.cade_ligada
     assert all(p.codigo.startswith("portal_") and p.url.startswith("https://") and not p.conferida for p in config.portais)
 
 
 @pytest.mark.parametrize("de, para, erro", [
-    ('url_sobre = "https://motim.example/crawler"', 'url_sobre = "contato@motim.example"', "https"),
+    ('contato = "contato@motim.example"', 'contato = "contato@motim"', "e-mail ilegível"),
+    ('contato = "contato@motim.example"', 'contato = "http://motim.example/robo"', "e-mail ou uma URL https"),
+    ('contato = "contato@motim.example"', 'contato = 3', "precisa ser texto"),
+    ('contato = "contato@motim.example"', 'url_sobre = "https://motim.example/crawler"', "sem as chaves: contato"),
     ("teto_semente = 25000000", "teto_semente = 1", "ordem crescente"),
     ('codigo = "portal_gazeta_ficticia"', 'codigo = "noticia"', "portal_<nome>"),
     ("[cade]\nligada = false", "[cade]\nligada = true", "leitor do CADE"),

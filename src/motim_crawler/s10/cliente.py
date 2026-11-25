@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
-from motim_crawler.paginas.cliente import NOME_ROBO, user_agent
+from motim_crawler import __version__
+from motim_crawler.paginas.cliente import NOME_ROBO
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 
 TIMEOUT_SEGUNDOS = 20.0
@@ -43,6 +44,13 @@ HOST_DESLIGADO = "host_desligado"
 TETO = "teto"
 
 
+def user_agent(contato: str) -> str:
+    """O User-Agent do S10: nome, versão e contato (e-mail da empresa ou URL), sem página obrigatória."""
+    if not contato or any(c.isspace() or ord(c) < 33 or c in "();" for c in contato):
+        raise ValueError("contato do User-Agent vazio ou com espaço, parêntese ou ponto e vírgula")
+    return f"{NOME_ROBO}/{__version__} (+{contato}; leitor de notícias da Motim; respeita robots.txt)"
+
+
 @dataclass(frozen=True)
 class ResultadoFeed:
     desfecho: str
@@ -55,12 +63,12 @@ class ResultadoFeed:
 class ClienteFeeds:
     """Um por rodada: guarda o robots.txt lido, o ritmo e os hosts desligados."""
 
-    def __init__(self, transporte: Transporte, *, url_sobre: str, timeout: float = TIMEOUT_SEGUNDOS,
+    def __init__(self, transporte: Transporte, *, contato: str, timeout: float = TIMEOUT_SEGUNDOS,
                  intervalo_host: float = INTERVALO_MINIMO_HOST_SEGUNDOS,
                  teto_pedidos: int = TETO_PEDIDOS_RODADA, teto_bytes: int = TETO_BYTES_RODADA,
                  dormir: Callable[[float], None] = time.sleep, agora: Callable[[], float] = time.monotonic) -> None:
         self._transporte = transporte
-        self.user_agent = user_agent(url_sobre)
+        self.user_agent = user_agent(contato)
         self.timeout = timeout
         self.intervalo_host = intervalo_host
         self.teto_pedidos = teto_pedidos

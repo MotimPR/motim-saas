@@ -42,7 +42,7 @@ FONTE_PAGINA = "pagina_web"
 # O nome que o robots.txt enxerga. O User-Agent inteiro sai de user_agent():
 # identifica o crawler e a Motim, com a URL da página que explica o crawler e
 # como pedir para sair, sem disfarce de navegador e sem e-mail pessoal.
-NOME_ROBO = "MotimCrawler"
+NOME_ROBO = "MotimNews"
 
 TIMEOUT_SEGUNDOS = 10.0
 # Tetos por rodada (hipótese até medir): cada página é um pedido; o robots.txt

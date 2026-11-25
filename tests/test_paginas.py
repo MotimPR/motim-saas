@@ -90,7 +90,7 @@ def test_le_a_pagina_com_user_agent_timeout_e_teto_de_bytes():
 
 def test_robots_que_proibe_nao_pede_a_pagina():
     t = TransporteFalso()
-    t.robots("alfa.example.com.br", "User-agent: MotimCrawler\nDisallow: /equipe/\n")
+    t.robots("alfa.example.com.br", "User-agent: MotimNews\nDisallow: /equipe/\n")
     r = cliente(t).ler(URL)
     assert r.desfecho == Desfecho.ROBOTS_PROIBE
     assert t.urls == ["https://alfa.example.com.br/robots.txt"]

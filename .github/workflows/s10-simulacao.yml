@@ -53,9 +53,9 @@ jobs:
           codigo=$?
           echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
           if [ -f saida_s10/relatorio.md ]; then cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"; fi
-          # 7 é "não configurado": falta a página da Motim sobre o crawler. Nada rodou.
+          # 7 é "não configurado": falta o contato do User-Agent. Nada rodou.
           if [ "$codigo" -eq 7 ]; then
-            echo "A simulação do S10 não rodou: falta a URL da página da Motim sobre o crawler em config/s10.toml (decisão 28)." >> "$GITHUB_STEP_SUMMARY"
+            echo "A simulação do S10 não rodou: falta o contato do User-Agent em config/s10.toml." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           # 5 é rodada parcial: alguma fonte falhou e o relatório diz qual.

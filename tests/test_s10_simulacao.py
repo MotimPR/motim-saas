@@ -282,9 +282,9 @@ def test_sem_nenhuma_fonte_lida_a_rodada_falha(tmp_path):
                 dormir=lambda s: None) == SAIDA_FALHA
 
 
-def test_sem_a_pagina_do_crawler_nenhum_pedido_sai(tmp_path, capsys):
+def test_sem_contato_nenhum_pedido_sai(tmp_path, capsys):
     config = tmp_path / "s10.toml"
-    config.write_text(CONFIG_TOML.replace('url_sobre = "https://motim.example/crawler"', 'url_sobre = "a definir"'), encoding="utf-8")
+    config.write_text(CONFIG_TOML.replace('contato = "contato@motim.example"', 'contato = "a definir"'), encoding="utf-8")
     t = TransporteFalso()
     # Código próprio, para o workflow tratar como "não rodou" e não como falha.
     assert main(["simular", "--saida", str(tmp_path / "s"), "--config", str(config)], transporte=t, hoje=HOJE) == SAIDA_SEM_CONFIGURAR
