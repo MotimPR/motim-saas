@@ -221,7 +221,9 @@ select p.id as parte_id, o.id as operacao_id, p.empresa_id, p.nome as empresa, p
        p.icp_decisao as decisao, p.icp_observacao as observacao, p.icp_decisao_por, p.icp_decisao_em,
        o.familia, o.subtipo, o.confianca, o.classificacao_origem, o.tipo_dito,
        o.valor, o.moeda, o.investidor_lider, o.data_primeira_materia, o.idade_dias,
-       o.faixa_idade, o.na_janela, o.materias
+       o.faixa_idade, o.na_janela, o.materias,
+       -- a revisão da operação, para ninguém decidir o ICP sem ver que ela está pendente ou reaberta
+       o.revisao, o.revisao_motivo
   from banco_central.s10_operacao_partes p
   join banco_central.v_s10_operacoes o on o.id = p.operacao_id
   left join banco_central.empresas e on e.id = p.empresa_id
@@ -247,21 +249,33 @@ select p.id as parte_id, o.id as operacao_id, p.empresa_id, p.nome as empresa, p
 -- Os dois passos olham também as operações excluídas. Operação excluída é o
 -- falso positivo que alguém apagou e não volta, nem quando a chave do coletor
 -- muda de mês: nada nela muda, nenhuma parte entra, e as matérias novas ficam
--- ligadas a ela, fora das filas. Na mesma distância, a não excluída vem antes.
--- Consequência: por 45 dias, uma operação nova da mesma família e da mesma
--- empresa cai na excluída, a não ser que diga outro tipo a mais de 10 dias.
--- Para ela voltar, uma pessoa restaura a operação excluída.
+-- ligadas a ela, fora das filas. A operação viva vem sempre antes: a carga só
+-- cai na excluída quando nenhuma viva serve.
+-- A excluída não engole operação de outro tipo: se o lote diz um tipo
+-- diferente do dela, a mais de 10 dias, é outra operação, seja o tipo da
+-- excluída dito, inferido ou vazio, e mesmo que a chave do lote seja a dela
+-- (a operação nova entra com a chave do lote mais o tipo e a data).
+-- Consequência que fica: por 45 dias, uma operação nova da mesma família e da
+-- mesma empresa cai na excluída quando não diz o tipo, diz o mesmo tipo, ou
+-- está a até 10 dias dela. Isso inclui a rodada em que o coletor ainda lê a
+-- matéria do falso positivo e a junta com a nova. Para a operação voltar, uma
+-- pessoa restaura a excluída.
 --
 -- Dado melhor numa rodada seguinte entra: subtipo que estava vazio é
 -- preenchido, e tipo dito pela matéria vence tipo inferido. Pedem revisão, com
 -- o motivo escrito: dois tipos ditos diferentes para a mesma operação (a
--- confiança cai para baixa), tipo inferido e tipo dito diferentes a mais de 10
--- dias, e duas compradoras diferentes.
+-- confiança cai para baixa); a mais de 10 dias, tipo inferido e tipo dito
+-- diferentes, dois tipos inferidos diferentes, e tipo que chega para uma
+-- operação sem tipo; e compradora nova numa operação que já tem outra.
 --
 -- Revisão de pessoa: com a revisão feita ou reaberta, a carga não troca o
 -- tipo, a origem nem a confiança. Contradição nova (um motivo que ainda não
 -- está em revisao_motivo) grava o motivo e passa a revisão para reaberta, para
 -- a pessoa olhar o que mudou. Contradição que já está no motivo não reabre.
+-- Cada compradora nova tem o seu motivo, com a chave do nome dela.
+--
+-- Parte cujo nome não vira chave (alfabeto não latino): a chave da parte é o
+-- nome em minúsculas, e ela não ganha candidata por nome.
 --
 -- A carga só grava a linha quando algum campo muda, para a auditoria guardar
 -- mudança de verdade e não uma linha por operação a cada rodada.
@@ -281,6 +295,7 @@ declare
     e record;
     n_sub text; n_orig text; n_inf text; n_conf text; n_rev text; n_motivo text; v_diverge boolean;
     v_lote_motivo text; v_motivos text[]; v_m text; v_reabre boolean; v_revista boolean;
+    v_chave text; v_pchave text; v_tem_chave boolean;
     n_op int := 0; n_op_novas int := 0; n_op_excluidas int := 0; n_partes int := 0; n_mat int := 0; n_mat_novas int := 0;
     v_resumo jsonb;
 begin
@@ -307,16 +322,29 @@ begin
         select x.id, x.subtipo, x.classificacao_origem, x.inferido_por, x.confianca, x.revisao, x.revisao_motivo,
                x.valor_brl, x.excluido_em, x.data_primeira_materia
           into e from s10_operacoes x where x.chave = o->>'chave';
+        v_chave := o->>'chave';
+        if found and e.excluido_em is not null and v_orig = 'dito' and e.subtipo is distinct from v_sub
+           and abs(e.data_primeira_materia - v_data) > 10 then
+            -- a chave é a de uma operação excluída, mas o lote diz outro tipo a mais de 10 dias: é outra
+            -- operação. Ela ganha uma chave própria, e a busca recomeça por essa chave.
+            v_chave := v_chave || '|' || coalesce(v_sub, 'sem_tipo') || '|' || to_char(v_data, 'YYYYMMDD');
+            select x.id, x.subtipo, x.classificacao_origem, x.inferido_por, x.confianca, x.revisao, x.revisao_motivo,
+                   x.valor_brl, x.excluido_em, x.data_primeira_materia
+              into e from s10_operacoes x where x.chave = v_chave;
+        end if;
         if not found then
-            -- também entre as excluídas: o falso positivo apagado não volta com a chave do mês seguinte
+            -- Também entre as excluídas: o falso positivo apagado não volta com a chave do mês seguinte.
+            -- É outra operação quando as duas dizem o tipo, os tipos são diferentes e as datas estão a mais
+            -- de 10 dias. Para a excluída basta o lote dizer um tipo diferente do dela, seja qual for a
+            -- origem do tipo dela, para ela não engolir uma operação real. A viva vem sempre antes.
             select x.id, x.subtipo, x.classificacao_origem, x.inferido_por, x.confianca, x.revisao, x.revisao_motivo,
                    x.valor_brl, x.excluido_em, x.data_primeira_materia
               into e from s10_operacoes x
              where x.familia = o->>'familia' and x.empresa_chave = o->>'empresa_chave'
                and abs(x.data_primeira_materia - v_data) <= 45
-               and not (x.classificacao_origem = 'dito' and v_orig = 'dito' and x.subtipo is distinct from v_sub
-                        and abs(x.data_primeira_materia - v_data) > 10)
-             order by abs(x.data_primeira_materia - v_data), (x.excluido_em is not null), x.id
+               and not ((x.excluido_em is not null or x.classificacao_origem = 'dito') and v_orig = 'dito'
+                        and x.subtipo is distinct from v_sub and abs(x.data_primeira_materia - v_data) > 10)
+             order by (x.excluido_em is not null), abs(x.data_primeira_materia - v_data), x.id
              limit 1;
         end if;
         v_op := e.id;
@@ -326,7 +354,7 @@ begin
             insert into s10_operacoes (chave, familia, empresa_chave, subtipo, classificacao_origem, inferido_por, confianca,
                 tipo_dito, data_primeira_materia, data_fato, valor, moeda, valor_brl, investidores, investidor_lider, extensao,
                 parceria_anunciada, encerramento_oferta, regra_versao, revisao, revisao_motivo, carga_id)
-            values (o->>'chave', o->>'familia', o->>'empresa_chave', v_sub, v_orig, nullif(o->>'inferido_por', ''), v_conf,
+            values (v_chave, o->>'familia', o->>'empresa_chave', v_sub, v_orig, nullif(o->>'inferido_por', ''), v_conf,
                 nullif(o->>'tipo_dito', ''), v_data, nullif(o->>'data_fato', '')::date,
                 nullif(o->>'valor', '')::numeric, nullif(o->>'moeda', ''), v_brl,
                 case when jsonb_typeof(o->'investidores') = 'array' then array(select jsonb_array_elements_text(o->'investidores')) end,
@@ -353,17 +381,25 @@ begin
                 end if;
             else
                 if v_sub is not null and (e.subtipo is null or (e.classificacao_origem <> 'dito' and v_orig = 'dito')) then
-                    if e.subtipo is not null and e.subtipo <> v_sub and abs(e.data_primeira_materia - v_data) > 10 then
-                        v_motivos := v_motivos || 'tipo inferido diferente do tipo dito'::text;
+                    if abs(e.data_primeira_materia - v_data) > 10 then
+                        -- o tipo entra, mas de matéria distante: uma pessoa confere se é a mesma operação
+                        if e.subtipo is null then
+                            v_motivos := v_motivos || 'operação sem tipo recebeu o tipo de matéria a mais de 10 dias'::text;
+                        elsif e.subtipo <> v_sub then
+                            v_motivos := v_motivos || 'tipo inferido diferente do tipo dito'::text;
+                        end if;
                     end if;
                     -- dado melhor: preenche o que estava vazio, e o tipo dito vence o inferido
                     n_sub := v_sub; n_orig := v_orig; n_inf := nullif(o->>'inferido_por', ''); n_conf := v_conf;
                 elsif e.classificacao_origem = 'dito' and v_orig = 'dito' and e.subtipo is distinct from v_sub then
                     n_conf := 'baixa';
                     v_motivos := v_motivos || format('matéria diz %s, a operação está como %s', coalesce(v_sub, 'sem tipo'), coalesce(e.subtipo, 'sem tipo'));
-                elsif e.classificacao_origem = 'dito' and v_orig = 'inferido' and v_sub is not null and e.subtipo <> v_sub
+                elsif e.subtipo is not null and v_sub is not null and e.subtipo <> v_sub
                       and abs(e.data_primeira_materia - v_data) > 10 then
-                    v_motivos := v_motivos || 'tipo inferido diferente do tipo dito'::text;
+                    -- sobram o dito com o inferido e os dois inferidos: o tipo da operação fica, e ela pede revisão
+                    v_motivos := v_motivos || (case when e.classificacao_origem = 'dito' or v_orig = 'dito'
+                                                    then 'tipo inferido diferente do tipo dito'
+                                                    else 'tipos inferidos diferentes' end)::text;
                 end if;
                 if n_conf = 'alta' and v_diverge then
                     n_conf := 'media';
@@ -371,7 +407,7 @@ begin
             end if;
             -- só motivo que ainda não está escrito conta como contradição nova
             foreach v_m in array v_motivos loop
-                if v_m is not null and position(v_m in coalesce(n_motivo, '')) = 0 then
+                if v_m is not null and not (v_m = any(string_to_array(coalesce(n_motivo, ''), '; '))) then
                     n_motivo := concat_ws('; ', n_motivo, v_m);
                     v_reabre := true;
                 end if;
@@ -413,6 +449,13 @@ begin
 
         for q in select * from jsonb_array_elements(coalesce(o->'partes', '[]'::jsonb)) loop
             v_emp := null; v_cand := null; v_casamento := 'sem_par';
+            -- nome que não vira chave (alfabeto não latino): a chave da parte é o nome em minúsculas
+            v_pchave := nullif(s10_nome_chave(q->>'nome'), '');
+            v_tem_chave := v_pchave is not null;
+            if not v_tem_chave then
+                v_pchave := lower(btrim(coalesce(q->>'nome', '')));
+            end if;
+            continue when v_pchave = '';
             if nullif(q->>'dominio', '') is not null then
                 select min(id), count(*) into v_emp, v_n from empresas where lower(dominio) = lower(q->>'dominio');
                 if v_n = 1 then v_casamento := 'dominio'; else v_emp := null; end if;
@@ -421,24 +464,28 @@ begin
                 select min(id), count(*) into v_emp, v_n from empresas where lower(linkedin_url) = lower(q->>'linkedin_url');
                 if v_n = 1 then v_casamento := 'linkedin'; else v_emp := null; end if;
             end if;
-            if v_emp is null then
-                select min(id), count(*) into v_cand, v_n from empresas where s10_nome_chave(nome) = s10_nome_chave(q->>'nome');
+            if v_emp is null and v_tem_chave then
+                select min(id), count(*) into v_cand, v_n from empresas where s10_nome_chave(nome) = v_pchave;
                 if v_n >= 1 then v_casamento := 'nome_a_revisar'; end if;
                 if v_n <> 1 then v_cand := null; end if;
             end if;
-            if q->>'papel' = 'compradora' and exists (
-                    select 1 from s10_operacao_partes x
-                     where x.operacao_id = v_op and x.papel = 'compradora' and x.excluido_em is null
-                       and x.nome_chave <> s10_nome_chave(q->>'nome')) then
-                -- revisão já feita por pessoa volta como reaberta; motivo que já está escrito não reabre
+            -- Compradora que a operação ainda não tinha, numa operação que já tem outra: pede revisão, e a
+            -- revisão já feita por pessoa volta como reaberta. Cada compradora nova tem o seu motivo, e
+            -- só conta uma vez, quando a parte entra.
+            if q->>'papel' = 'compradora'
+               and not exists (select 1 from s10_operacao_partes x
+                                where x.operacao_id = v_op and x.papel = 'compradora' and x.nome_chave = v_pchave)
+               and exists (select 1 from s10_operacao_partes x
+                            where x.operacao_id = v_op and x.papel = 'compradora' and x.excluido_em is null
+                              and x.nome_chave <> v_pchave) then
                 update s10_operacoes set
                     revisao = case when revisao in ('feita', 'reaberta') then 'reaberta' else 'pendente' end,
-                    revisao_motivo = concat_ws('; ', revisao_motivo, 'duas compradoras diferentes')
-                 where id = v_op and position('duas compradoras diferentes' in coalesce(revisao_motivo, '')) = 0;
+                    revisao_motivo = concat_ws('; ', revisao_motivo, 'compradora nova: ' || v_pchave)
+                 where id = v_op;
             end if;
             insert into s10_operacao_partes (operacao_id, papel, nome, nome_chave, dominio, linkedin_url, cnpj,
                 empresa_id, empresa_candidata_id, casamento, carga_id)
-            values (v_op, q->>'papel', q->>'nome', s10_nome_chave(q->>'nome'), nullif(lower(q->>'dominio'), ''),
+            values (v_op, q->>'papel', q->>'nome', v_pchave, nullif(lower(q->>'dominio'), ''),
                 nullif(q->>'linkedin_url', ''), nullif(q->>'cnpj', ''), v_emp, v_cand, v_casamento, v_carga)
             on conflict (operacao_id, papel, nome_chave) do update set
                 dominio = coalesce(s10_operacao_partes.dominio, excluded.dominio),

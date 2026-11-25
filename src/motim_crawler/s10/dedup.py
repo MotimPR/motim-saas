@@ -14,9 +14,12 @@
 - Valor que diverge mais de 15% entre matérias marca ``valor_divergente`` e
   baixa a confiança de alta para média. Subtipos ditos diferentes baixam para
   baixa.
-- Tipo inferido e tipo dito diferentes, a mais de ``DIAS_MESMO_CICLO`` um do
-  outro, ficam na mesma operação, que vai para revisão com o motivo escrito
-  (``revisao_motivo``). As mesmas regras valem na função de carga do banco.
+- A mais de ``DIAS_MESMO_CICLO`` um do outro, ficam na mesma operação, que vai
+  para revisão com o motivo escrito (``revisao_motivo``): tipo inferido e tipo
+  dito diferentes, dois tipos inferidos diferentes, e matéria sem tipo junto
+  de matéria com tipo. As mesmas regras valem na função de carga do banco.
+- Empresa cujo nome não vira chave (alfabeto não latino) não cria operação:
+  a matéria fica na lista para revisão.
 """
 
 from __future__ import annotations
@@ -35,6 +38,8 @@ DIVERGENCIA_VALOR = 0.15
 _ORDEM = {"alta": 0, "media": 1, "baixa": 2}
 MOTIVO_TIPOS_DITOS = "as matérias dizem tipos diferentes"
 MOTIVO_INFERIDO_E_DITO = "tipo inferido diferente do tipo dito"
+MOTIVO_TIPOS_INFERIDOS = "tipos inferidos diferentes"
+MOTIVO_TIPO_DISTANTE = "operação sem tipo recebeu o tipo de matéria a mais de 10 dias"
 
 
 @dataclass(frozen=True)
@@ -123,16 +128,21 @@ class Operacao:
         ditos = self._ditos
         if len(ditos) > 1:
             return MOTIVO_TIPOS_DITOS
-        if not ditos:
+        tipo = self.subtipo
+        if tipo is None:
             return None
-        dito = ditos.most_common(1)[0][0]
-        dias_do_dito = [l.materia.publicado_em for l in self.lidas if l.leitura.origem == "dito" and l.leitura.subtipo == dito]
+        dias_do_tipo = [l.materia.publicado_em for l in self.lidas
+                        if l.leitura.subtipo == tipo and (not ditos or l.leitura.origem == "dito")]
+        longe = lambda lida: all(abs((lida.materia.publicado_em - dia).days) > DIAS_MESMO_CICLO for dia in dias_do_tipo)  # noqa: E731
+        sem_tipo = False
         for lida in self.lidas:
-            leitura = lida.leitura
-            if leitura.origem != "dito" and leitura.subtipo and leitura.subtipo != dito and all(
-                    abs((lida.materia.publicado_em - dia).days) > DIAS_MESMO_CICLO for dia in dias_do_dito):
-                return MOTIVO_INFERIDO_E_DITO
-        return None
+            outro = lida.leitura.subtipo
+            if lida.leitura.origem == "dito" or not longe(lida):
+                continue
+            if outro and outro != tipo:
+                return MOTIVO_INFERIDO_E_DITO if ditos else MOTIVO_TIPOS_INFERIDOS
+            sem_tipo = sem_tipo or not outro
+        return MOTIVO_TIPO_DISTANTE if sem_tipo else None
 
 
 def _outra_operacao(operacao: Operacao, lida: Lida, quando: date) -> str | None:
@@ -151,12 +161,15 @@ def _outra_operacao(operacao: Operacao, lida: Lida, quando: date) -> str | None:
 
 def juntar(lidas: list[Lida]) -> tuple[list[Operacao], list[Lida]]:
     """Agrupa as matérias de operação. Devolve as operações e as matérias que ficaram de fora
-    (sem data ou sem empresa identificada), para revisão."""
+    (sem data, sem empresa identificada ou com nome que não vira chave), para revisão."""
     operacoes: list[Operacao] = []
     abertas: dict[tuple[str, str], Operacao] = {}
     chaves: set[str] = set()
     sobra: list[Lida] = []
-    datadas = [l for l in lidas if l.leitura.conta and l.materia.publicado_em and (l.materia.empresa or l.leitura.empresa)]
+    # Fica de fora, para revisão: sem data, sem empresa, ou com empresa cujo nome não vira chave
+    # (alfabeto não latino). Operação sem chave de empresa faria a carga recusar o lote inteiro.
+    datadas = [l for l in lidas if l.leitura.conta and l.materia.publicado_em
+               and nome_chave(l.materia.empresa or l.leitura.empresa or "")]
     sobra.extend(l for l in lidas if l.leitura.conta and l not in datadas)
     for lida in sorted(datadas, key=lambda l: (l.materia.publicado_em, l.materia.url)):
         empresa = lida.materia.empresa or lida.leitura.empresa

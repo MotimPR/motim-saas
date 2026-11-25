@@ -170,6 +170,9 @@ def test_chaves_de_nome_url_e_veiculo():
     ("Empresário João Silva", True), ("Investidora Zulmira Costa", True), ("Fundador Pedro", True),
     ("Bilionário Zulmiro Costa", True), ("Investidora Kaszek", False), ("Sócia Capital Partners", False),
     ("Empresário", False),
+    # Cargo que só gente tem: um nome só já basta. Marca de empresa vence o cargo.
+    ("Magnata Costa", True), ("Banqueiro Zulmiro", True), ("Família Costa", True), ("Empreendedora Zulmira Costa", True),
+    ("Investidora Orbe Capital", False), ("Empresário Orbe Participações", False),
 ])
 def test_parece_pessoa(nome, pessoa):
     assert parece_pessoa(nome) is pessoa
@@ -186,9 +189,25 @@ def test_cargo_antes_do_nome_nao_deixa_a_pessoa_virar_contraparte(titulo):
     assert (lida.empresa, lida.contraparte, lida.contraparte_pessoa) == ("Acme", None, True)
 
 
-def test_fundo_apresentado_como_investidora_continua_contraparte():
-    lida = ler_materia("Acme é comprada pela Orbe Capital")
-    assert (lida.contraparte, lida.contraparte_pessoa) == ("Orbe Capital", False)
+@pytest.mark.parametrize("titulo, contraparte", [
+    ("Acme é comprada pela investidora Orbe Capital", "Orbe Capital"),
+    ("Acme é comprada pela investidora Kaszek", "Kaszek"),
+    ("Acme é comprada pela Orbe Capital", "Orbe Capital"),
+])
+def test_fundo_apresentado_como_investidora_continua_contraparte(titulo, contraparte):
+    lida = ler_materia(titulo)
+    assert (lida.empresa, lida.contraparte, lida.contraparte_pessoa) == ("Acme", contraparte, False)
+
+
+@pytest.mark.parametrize("titulo", [
+    "Acme é comprada pelo banqueiro Zulmiro Costa",
+    "Acme é comprada pelo magnata Costa",
+    "Acme é comprada pela família Costa",
+    "Empreendedor Zulmiro Costa compra a Acme",
+])
+def test_outros_cargos_de_gente_tambem_tiram_a_pessoa_da_contraparte(titulo):
+    lida = ler_materia(titulo)
+    assert (lida.empresa, lida.contraparte, lida.contraparte_pessoa) == ("Acme", None, True)
 
 
 def test_chave_de_nome_segue_os_mesmos_passos_do_sql():

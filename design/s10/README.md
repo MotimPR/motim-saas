@@ -47,18 +47,30 @@ com a versão que o Supabase devolver.
 Os dois passos olham também as operações excluídas. **Operação excluída não
 volta**, nem quando a chave do coletor muda de mês: é o falso positivo que
 alguém apagou. Nada nela muda, nenhuma parte entra, e as matérias novas ficam
-ligadas a ela, fora das filas. Na mesma distância, a não excluída vem antes.
-A consequência: por 45 dias, uma operação nova da mesma família e da mesma
-empresa cai na excluída, a não ser que diga outro tipo a mais de 10 dias. Para
-ela voltar, uma pessoa restaura a operação excluída.
+ligadas a ela, fora das filas. A operação viva vem sempre antes: a carga só cai
+na excluída quando nenhuma viva serve.
+
+A excluída não engole operação de outro tipo. Se o lote diz um tipo diferente
+do dela, a mais de 10 dias, é outra operação, seja o tipo da excluída dito,
+inferido ou vazio, e mesmo que a chave do lote seja a dela. Nesse último caso a
+operação nova entra com a chave do lote mais o tipo e a data.
+
+A consequência que fica: por 45 dias, uma operação nova da mesma família e da
+mesma empresa cai na excluída quando não diz o tipo, diz o mesmo tipo, ou está
+a até 10 dias dela. Isso inclui a rodada em que o coletor ainda lê a matéria do
+falso positivo e a junta com a nova: a operação real só aparece quando a
+matéria antiga sai da janela de leitura. Para ela voltar antes, uma pessoa
+restaura a operação excluída.
 
 Dado melhor numa rodada seguinte entra: subtipo vazio é preenchido, e o tipo
 dito pela matéria vence o inferido. Pedem revisão, com o motivo escrito em
 `revisao_motivo`:
 
 - dois tipos ditos diferentes para a mesma operação (a confiança cai para baixa);
-- tipo inferido e tipo dito diferentes, a mais de 10 dias um do outro;
-- duas compradoras diferentes.
+- a mais de 10 dias um do outro: tipo inferido e tipo dito diferentes, dois
+  tipos inferidos diferentes, e tipo que chega para uma operação sem tipo;
+- compradora nova numa operação que já tem outra. Cada compradora nova tem o
+  seu motivo, com a chave do nome dela.
 
 O coletor aplica as mesmas regras quando junta as matérias de um lote e manda o
 motivo no campo `revisao_motivo` da operação.
@@ -99,6 +111,14 @@ proposta explica no motivo e a decisão é `ICP` ou `não é ICP`. Quando a part
 tem empresa no banco, a decisão também vai pela função comum
 `empresa_decide_icp`.
 
+A fila mostra também a revisão da operação (`revisao` e `revisao_motivo`), para
+ninguém decidir o ICP de uma parte sem ver que a operação está pendente ou
+reaberta.
+
+Parte cujo nome não vira chave (alfabeto não latino) tem como chave o nome em
+minúsculas e não ganha candidata por nome. No coletor, empresa principal sem
+chave não cria operação: a matéria fica na lista para revisão.
+
 A carga só casa a parte com o banco por domínio ou por página do LinkedIn. O
 lote do coletor ainda não manda nenhum dos dois, então hoje toda parte nasce
 como candidata (`nome_a_revisar`) ou sem par, e quem casa é uma pessoa, pela
@@ -134,7 +154,7 @@ prenome raro, o prenome sozinho e o sobrenome sozinho.
 
 Num Postgres 16 descartável, sobre a cadeia real de migrações do banco central
 (os 36 arquivos de `banco_central/migracoes/`, com as três do S01), com o
-roteiro de `banco_central/testes/s10/` (`roda.sh`). As 49 conferências passaram
+roteiro de `banco_central/testes/s10/` (`roda.sh`). As 55 conferências passaram
 em 25/11/2026, e os quatro arquivos de teste do S01 continuaram passando com as
 tabelas do S10 no banco. O que o roteiro cobre está no LEIA-ME de lá.
 

@@ -6,7 +6,9 @@
 insert into banco_central.empresas (chave, nome, dominio, linkedin_url, icp) values
  ('d:rivio.example','Rivio','rivio.example','https://www.linkedin.com/company/rivio-ficticia','sem_dado'),
  ('n:nomad','Nomad',null,null,'sem_dado'), ('n:nomadicminds','Nomadic Minds',null,null,'sem_dado'),
- ('n:clara1','Clara',null,null,'sem_dado'), ('n:clara2','Clara',null,null,'sem_dado');
+ ('n:clara1','Clara',null,null,'sem_dado'), ('n:clara2','Clara',null,null,'sem_dado'),
+ -- nome que não vira chave (alfabeto não latino): a chave de nome dá vazio
+ ('n:semchave1','Мегаком',null,null,'sem_dado');
 
 \echo == chave de nome: os mesmos pares do teste do Python
 -- pares:nome_chave:inicio
@@ -266,16 +268,26 @@ begin
     "partes":[{"papel":"comprada","nome":"Prisma"},{"papel":"compradora","nome":"Tau"}]}],"materias":[]}'::jsonb;
   perform banco_central.s10_carga(v_lote);
   select * into o from banco_central.s10_operacoes where chave = 'ma|prisma|2026-10';
-  if (o.revisao, o.revisao_motivo) is distinct from ('reaberta', 'duas compradoras diferentes') then
+  if (o.revisao, o.revisao_motivo) is distinct from ('reaberta', 'compradora nova: tau') then
     raise exception 'falhou: compradora nova devia reabrir a revisão feita: % %', o.revisao, o.revisao_motivo;
   end if;
   update banco_central.s10_operacoes set revisao = 'feita' where chave = 'ma|prisma|2026-10';
   perform banco_central.s10_carga(v_lote);
   select * into o from banco_central.s10_operacoes where chave = 'ma|prisma|2026-10';
-  if (o.revisao, o.revisao_motivo) is distinct from ('feita', 'duas compradoras diferentes') then
+  if (o.revisao, o.revisao_motivo) is distinct from ('feita', 'compradora nova: tau') then
     raise exception 'falhou: as mesmas compradoras reabriram de novo: % %', o.revisao, o.revisao_motivo;
   end if;
   raise notice 'ok: compradora nova reabre a revisão feita uma vez, com o motivo';
+
+  -- Uma terceira compradora, depois de a pessoa fechar de novo: reabre outra vez, com o motivo dela.
+  perform banco_central.s10_carga('{"lote":"teste-revista-4","operacoes":[
+   {"chave":"ma|prisma|2026-10","familia":"ma","empresa_chave":"prisma","subtipo":"ma_aquisicao","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-10-15","regra_versao":"s10-v1",
+    "partes":[{"papel":"comprada","nome":"Prisma"},{"papel":"compradora","nome":"Upsilon"}]}],"materias":[]}'::jsonb);
+  select * into o from banco_central.s10_operacoes where chave = 'ma|prisma|2026-10';
+  if (o.revisao, o.revisao_motivo) is distinct from ('reaberta', 'compradora nova: tau; compradora nova: upsilon') then
+    raise exception 'falhou: a terceira compradora devia reabrir a revisão: % %', o.revisao, o.revisao_motivo;
+  end if;
+  raise notice 'ok: a terceira compradora reabre a revisão, com o motivo dela';
 end $$;
 
 \echo == tipo inferido e tipo dito diferentes, a mais de 10 dias, pedem revisão
@@ -336,7 +348,7 @@ begin
   perform banco_central.s10_carga('{"lote":"teste-compradora","operacoes":[
    {"chave":"ma|lumen|2026-10","familia":"ma","empresa_chave":"lumen","subtipo":"ma_aquisicao","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-10-08","regra_versao":"s10-v1",
     "partes":[{"papel":"comprada","nome":"Lumen"},{"papel":"compradora","nome":"Sigma"}]}],"materias":[]}'::jsonb);
-  if not exists (select 1 from banco_central.s10_operacoes where chave = 'ma|lumen|2026-10' and revisao = 'pendente' and revisao_motivo = 'duas compradoras diferentes') then
+  if not exists (select 1 from banco_central.s10_operacoes where chave = 'ma|lumen|2026-10' and revisao = 'pendente' and revisao_motivo = 'compradora nova: sigma') then
     raise exception 'falhou: duas compradoras deviam pedir revisão';
   end if;
   raise notice 'ok: duas compradoras diferentes para a mesma comprada pedem revisão';
@@ -391,6 +403,115 @@ begin
    {"chave":"investimento|falsa|2027-02","familia":"investimento","empresa_chave":"falsa","subtipo":"serie_a","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2027-02-10","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Falsa"}]}],"materias":[]}'::jsonb);
   if (v->>'operacoes_novas', v->>'operacoes_excluidas') is distinct from ('1', '0') then raise exception 'falhou: o mesmo tipo, a mais de 45 dias, devia ser operação nova: %', v; end if;
   raise notice 'ok: a excluída não engole operação nova de outro tipo nem de mais de 45 dias depois';
+end $$;
+
+\echo == tipos inferidos diferentes e tipo que chega de longe pedem revisão
+do $$
+declare o record;
+begin
+  -- Dois tipos inferidos pelo valor, a um mês um do outro: a operação fica com o primeiro e pede revisão.
+  perform banco_central.s10_carga('{"lote":"teste-residual-1","operacoes":[
+   {"chave":"investimento|iota|2026-11","familia":"investimento","empresa_chave":"iota","subtipo":"semente","classificacao_origem":"inferido","inferido_por":"valor","confianca":"media","data_primeira_materia":"2026-11-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Iota"}]}],"materias":[]}'::jsonb);
+  perform banco_central.s10_carga('{"lote":"teste-residual-2","operacoes":[
+   {"chave":"investimento|iota|2026-12","familia":"investimento","empresa_chave":"iota","subtipo":"serie_b","classificacao_origem":"inferido","inferido_por":"valor","confianca":"media","data_primeira_materia":"2026-12-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Iota"}]}],"materias":[]}'::jsonb);
+  if (select count(*) from banco_central.s10_operacoes where empresa_chave = 'iota') <> 1 then raise exception 'falhou: a Iota devia ter uma operação só'; end if;
+  select * into o from banco_central.s10_operacoes where empresa_chave = 'iota';
+  if (o.subtipo, o.classificacao_origem, o.revisao, o.revisao_motivo) is distinct from ('semente', 'inferido', 'pendente', 'tipos inferidos diferentes') then
+    raise exception 'falhou: dois inferidos distantes deviam pedir revisão: % % %', o.subtipo, o.revisao, o.revisao_motivo;
+  end if;
+  -- Operação sem tipo e série A dita um mês depois: o tipo entra, e a operação pede revisão.
+  perform banco_central.s10_carga('{"lote":"teste-residual-3","operacoes":[
+   {"chave":"investimento|lambda|2026-11","familia":"investimento","empresa_chave":"lambda","subtipo":null,"classificacao_origem":"sem_base","confianca":"baixa","data_primeira_materia":"2026-11-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Lambda"}]}],"materias":[]}'::jsonb);
+  perform banco_central.s10_carga('{"lote":"teste-residual-4","operacoes":[
+   {"chave":"investimento|lambda|2026-12","familia":"investimento","empresa_chave":"lambda","subtipo":"serie_a","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-12-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Lambda"}]}],"materias":[]}'::jsonb);
+  select * into o from banco_central.s10_operacoes where empresa_chave = 'lambda';
+  if (o.subtipo, o.classificacao_origem, o.revisao, o.revisao_motivo) is distinct from ('serie_a', 'dito', 'pendente', 'operação sem tipo recebeu o tipo de matéria a mais de 10 dias') then
+    raise exception 'falhou: tipo que chega de matéria distante devia pedir revisão: % % %', o.subtipo, o.revisao, o.revisao_motivo;
+  end if;
+  raise notice 'ok: dois inferidos distantes, e tipo que chega um mês depois para operação sem tipo, pedem revisão';
+end $$;
+
+\echo == a operação excluída não engole operação real de outro tipo
+do $$
+declare v jsonb; n int;
+begin
+  perform set_config('app.usuario', 'teste', true);
+  perform set_config('app.motivo_exclusao', 'falso positivo', true);
+  -- Semente inferida em 20/10, apagada. Série B dita em 19/11, com a chave de novembro: é operação nova.
+  perform banco_central.s10_carga('{"lote":"teste-engole-1","operacoes":[
+   {"chave":"investimento|kiron|2026-10","familia":"investimento","empresa_chave":"kiron","subtipo":"semente","classificacao_origem":"inferido","inferido_por":"valor","confianca":"media","data_primeira_materia":"2026-10-20","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Kiron"}]}],"materias":[]}'::jsonb);
+  delete from banco_central.s10_operacoes where chave = 'investimento|kiron|2026-10';
+  v := banco_central.s10_carga('{"lote":"teste-engole-2","operacoes":[
+   {"chave":"investimento|kiron|2026-11","familia":"investimento","empresa_chave":"kiron","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-19","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Kiron"}]}],"materias":[]}'::jsonb);
+  if (v->>'operacoes_novas', v->>'operacoes_excluidas') is distinct from ('1', '0') then raise exception 'falhou: a excluída inferida engoliu a série B dita: %', v; end if;
+  -- Excluída sem tipo, e série C dita 41 dias depois: também é operação nova.
+  perform banco_central.s10_carga('{"lote":"teste-engole-3","operacoes":[
+   {"chave":"investimento|mira|2026-10","familia":"investimento","empresa_chave":"mira","subtipo":null,"classificacao_origem":"sem_base","confianca":"baixa","data_primeira_materia":"2026-10-05","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Mira"}]}],"materias":[]}'::jsonb);
+  delete from banco_central.s10_operacoes where chave = 'investimento|mira|2026-10';
+  v := banco_central.s10_carga('{"lote":"teste-engole-4","operacoes":[
+   {"chave":"investimento|mira|2026-11","familia":"investimento","empresa_chave":"mira","subtipo":"serie_c_mais","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-15","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Mira"}]}],"materias":[]}'::jsonb);
+  if (v->>'operacoes_novas', v->>'operacoes_excluidas') is distinct from ('1', '0') then raise exception 'falhou: a excluída sem tipo engoliu a série C dita: %', v; end if;
+  select count(*) into n from banco_central.v_s10_operacoes where empresa_chave in ('kiron', 'mira');
+  if n <> 2 then raise exception 'falhou: deviam ser 2 operações vivas, eram %', n; end if;
+  raise notice 'ok: a excluída inferida ou sem tipo não engole operação de outro tipo dito, a mais de 10 dias';
+
+  -- A chave do lote é a da própria excluída (mesmo mês), mas o lote diz outro tipo a mais de 10 dias.
+  perform banco_central.s10_carga('{"lote":"teste-engole-5","operacoes":[
+   {"chave":"investimento|nexa|2026-11","familia":"investimento","empresa_chave":"nexa","subtipo":"semente","classificacao_origem":"inferido","inferido_por":"valor","confianca":"media","data_primeira_materia":"2026-11-02","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Nexa"}]}],"materias":[]}'::jsonb);
+  delete from banco_central.s10_operacoes where chave = 'investimento|nexa|2026-11';
+  v := banco_central.s10_carga('{"lote":"teste-engole-6","operacoes":[
+   {"chave":"investimento|nexa|2026-11","familia":"investimento","empresa_chave":"nexa","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-25","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Nexa"}]}],"materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/n1","url_chave":"exemplo.test/n1","titulo":"Nexa capta Série B","publicado_em":"2026-11-25","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nexa|2026-11"}]}'::jsonb);
+  if (v->>'operacoes_novas', v->>'operacoes_excluidas', v->>'materias_novas') is distinct from ('1', '0', '1') then raise exception 'falhou: a chave da excluída engoliu a série B dita: %', v; end if;
+  select count(*) into n from banco_central.s10_materias m join banco_central.v_s10_operacoes x on x.id = m.operacao_id
+   where m.url_chave = 'exemplo.test/n1' and x.empresa_chave = 'nexa' and x.subtipo = 'serie_b';
+  if n <> 1 then raise exception 'falhou: a matéria devia ficar na operação nova da Nexa'; end if;
+  -- A mesma carga de novo: cai na operação nova, sem duplicar.
+  v := banco_central.s10_carga('{"lote":"teste-engole-6","operacoes":[
+   {"chave":"investimento|nexa|2026-11","familia":"investimento","empresa_chave":"nexa","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-25","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Nexa"}]}],"materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/n1","url_chave":"exemplo.test/n1","titulo":"Nexa capta Série B","publicado_em":"2026-11-25","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nexa|2026-11"}]}'::jsonb);
+  if (v->>'operacoes_novas', v->>'operacoes_excluidas') is distinct from ('0', '0') or (select count(*) from banco_central.s10_operacoes where empresa_chave = 'nexa') <> 2 then
+    raise exception 'falhou: a recarga duplicou a operação da Nexa: %', v;
+  end if;
+  -- O mesmo tipo da excluída, com a chave dela: continua excluída.
+  v := banco_central.s10_carga('{"lote":"teste-engole-7","operacoes":[
+   {"chave":"investimento|nexa|2026-11","familia":"investimento","empresa_chave":"nexa","subtipo":"semente","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-20","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Nexa"}]}],"materias":[]}'::jsonb);
+  if (v->>'operacoes_novas', v->>'operacoes_excluidas') is distinct from ('0', '1') then raise exception 'falhou: o mesmo tipo devia continuar excluído: %', v; end if;
+  raise notice 'ok: com a chave da excluída, outro tipo dito a mais de 10 dias vira operação nova, e o mesmo tipo continua excluído';
+
+  -- A viva vem antes da excluída, mesmo quando a excluída está mais perto.
+  perform banco_central.s10_carga('{"lote":"teste-viva-1","operacoes":[
+   {"chave":"investimento|orla|2026-10","familia":"investimento","empresa_chave":"orla","subtipo":"serie_a","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-10-01","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Orla"}]}],"materias":[]}'::jsonb);
+  perform banco_central.s10_carga('{"lote":"teste-viva-2","operacoes":[
+   {"chave":"investimento|orla|2026-10|serie_b","familia":"investimento","empresa_chave":"orla","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-10-25","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Orla"}]}],"materias":[]}'::jsonb);
+  if (select count(*) from banco_central.s10_operacoes where empresa_chave = 'orla') <> 2 then raise exception 'falhou: a Orla devia ter duas operações'; end if;
+  delete from banco_central.s10_operacoes where chave = 'investimento|orla|2026-10|serie_b';
+  v := banco_central.s10_carga('{"lote":"teste-viva-3","operacoes":[
+   {"chave":"investimento|orla|2026-11","familia":"investimento","empresa_chave":"orla","subtipo":"serie_a","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-02","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Orla"}]}],"materias":[{"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/o1","url_chave":"exemplo.test/o1","titulo":"Orla fecha Série A","publicado_em":"2026-11-02","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|orla|2026-11"}]}'::jsonb);
+  if (v->>'operacoes_novas', v->>'operacoes_excluidas') is distinct from ('0', '0') then raise exception 'falhou: a matéria devia cair na operação viva: %', v; end if;
+  select count(*) into n from banco_central.s10_materias m join banco_central.v_s10_operacoes x on x.id = m.operacao_id
+   where m.url_chave = 'exemplo.test/o1' and x.chave = 'investimento|orla|2026-10';
+  if n <> 1 then raise exception 'falhou: a excluída mais perto ficou com a matéria da viva'; end if;
+  perform set_config('app.motivo_exclusao', '', true);
+  raise notice 'ok: a operação viva recebe a matéria, mesmo com uma excluída mais perto';
+end $$;
+
+\echo == nome que não vira chave e a revisão na fila de qualificação
+do $$
+declare n int; r record;
+begin
+  -- Duas compradoras de nome não latino: cada uma é uma parte, e nenhuma vira candidata das empresas sem chave.
+  perform banco_central.s10_carga('{"lote":"teste-semchave","operacoes":[
+   {"chave":"ma|pallas|2026-10","familia":"ma","empresa_chave":"pallas","subtipo":"ma_aquisicao","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-10-20","regra_versao":"s10-v1",
+    "partes":[{"papel":"comprada","nome":"Pallas"},{"papel":"compradora","nome":"Альфа"},{"papel":"compradora","nome":"Бета"},{"papel":"compradora","nome":"  "}]}],"materias":[]}'::jsonb);
+  select count(*), count(*) filter (where casamento = 'sem_par' and empresa_candidata_id is null) into r
+    from banco_central.s10_operacao_partes p join banco_central.s10_operacoes x on x.id = p.operacao_id
+   where x.chave = 'ma|pallas|2026-10' and p.papel = 'compradora';
+  if r is distinct from (2::bigint, 2::bigint) then raise exception 'falhou: deviam ser 2 compradoras sem par, vieram %', r; end if;
+  -- A fila de qualificação mostra a revisão da operação (aqui pendente, pela segunda compradora).
+  select count(*) into n from banco_central.v_s10_qualificacao
+   where operacao_id = (select id from banco_central.s10_operacoes where chave = 'ma|pallas|2026-10')
+     and revisao = 'pendente' and revisao_motivo like 'compradora nova: %';
+  if n <> 3 then raise exception 'falhou: a fila devia mostrar a revisão pendente nas 3 partes, mostrou em %', n; end if;
+  raise notice 'ok: nome que não vira chave tem parte própria e não ganha candidata, e a fila mostra a revisão da operação';
 end $$;
 
 \echo == matéria apagada direto vira marcação

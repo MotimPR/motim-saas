@@ -27,13 +27,16 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 - a chave do coletor que muda entre rodadas e duas rodadas da mesma empresa;
 - o dado melhor que entra depois e as duas compradoras;
 - a revisão de pessoa: o tipo corrigido não é trocado, contradição nova reabre uma vez com o motivo, contradição já vista não reabre;
-- tipo inferido e tipo dito diferentes a mais de 10 dias, nas duas ordens e com o motivo vindo do coletor;
-- a operação excluída, que não volta pela mesma chave nem pela chave do mês seguinte, e que não engole operação nova de outro tipo ou de mais de 45 dias depois;
+- tipo inferido e tipo dito diferentes a mais de 10 dias, nas duas ordens e com o motivo vindo do coletor; dois tipos inferidos distantes; e tipo que chega de longe para operação sem tipo;
+- a operação excluída, que não volta pela mesma chave nem pela chave do mês seguinte, e que não engole operação nova de outro tipo dito (seja a excluída inferida, sem tipo ou dona da mesma chave) nem de mais de 45 dias depois;
+- a operação viva, que recebe a matéria mesmo com uma excluída mais perto;
+- a terceira compradora, que reabre a revisão com o motivo dela;
+- o nome que não vira chave, e a revisão da operação na fila de qualificação;
 - as restrições, a decisão de ICP, a confirmação da empresa candidata, o apagamento direto e em cascata e o papel restrito.
 
 ## Última conferência
 
-Em 25/11/2026, num Postgres 16 local, com a main já juntada no ramo: as 36 migrações de `banco_central/migracoes/` e os dois rascunhos aplicaram, as 49 conferências passaram, e os quatro arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
+Em 25/11/2026, num Postgres 16 local, com a main já juntada no ramo: as 36 migrações de `banco_central/migracoes/` e os dois rascunhos aplicaram, as 55 conferências passaram, e os quatro arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
 
 Medido em 25/11/2026, numa rodada anterior com 34 migrações, com 5.000 empresas e uma carga de 400 operações:
 

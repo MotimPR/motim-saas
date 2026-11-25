@@ -57,8 +57,11 @@ _ENCHIMENTO = frozenset({"fulano", "fulana", "beltrano", "beltrana", "sicrano", 
 # Cargos que os títulos põem antes do nome de uma pessoa ("Empresário Fulano de Tal compra a Acme").
 _CARGOS = frozenset("""
 empresario empresaria investidor investidora fundador fundadora cofundador cofundadora executivo executiva
-bilionario bilionaria herdeiro herdeira socio socia
+bilionario bilionaria herdeiro herdeira socio socia banqueiro banqueira magnata empreendedor empreendedora familia
 """.split())
+# Estes também apresentam fundo e empresa ("a investidora Kaszek", "a sócia Orbe"): depois deles, uma
+# palavra só não basta para dizer que é pessoa.
+_CARGOS_DE_EMPRESA_TAMBEM = frozenset({"investidor", "investidora", "socio", "socia"})
 
 
 def parece_pessoa(nome: str | None) -> bool:
@@ -66,22 +69,25 @@ def parece_pessoa(nome: str | None) -> bool:
 
     Vale quando começa por um prenome comum, tem sobrenome e não leva marca de
     empresa ("Banco", "Capital", "Tech"). Um cargo antes do nome ("Empresário",
-    "Investidora", "Fundador") é tirado antes da leitura e pesa a favor de
-    pessoa: depois dele, bastam duas palavras ou um prenome comum. É um filtro
+    "Magnata", "Família") é tirado antes da leitura e pesa a favor de pessoa.
+    Depois de "investidor" e de "sócio", que também apresentam fundo, é preciso
+    duas palavras ou um prenome comum. Marca de empresa vence sempre. É um filtro
     que reduz o risco de nome de pessoa nos campos estruturados; não é
     garantia. Erra para os dois lados: empresa com nome e sobrenome de gente
     cai aqui, e passam o prenome raro, o prenome sozinho e o sobrenome sozinho.
     """
     palavras = plano(nome or "").split()
-    com_cargo = False
+    cargo = None
     while palavras and palavras[0] in _CARGOS:
-        palavras, com_cargo = palavras[1:], True
+        cargo, palavras = palavras[0], palavras[1:]
     if not palavras or _MARCA_EMPRESA.search(" ".join(palavras)):
         return False
     if palavras[0] in _ENCHIMENTO:
         return True
-    if com_cargo:
+    if cargo in _CARGOS_DE_EMPRESA_TAMBEM:
         return len(palavras) >= 2 or palavras[0] in _PRENOMES
+    if cargo:
+        return True  # "empresário X", "magnata X", "família X": é gente mesmo com um nome só
     return palavras[0] in _PRENOMES and len(palavras) >= 2
 
 
@@ -90,7 +96,9 @@ def cargo_antes_do_nome(texto: str, nome: str | None) -> bool:
     alvo = plano(nome or "")
     if not alvo:
         return False
-    return re.search(r"\b(?:" + "|".join(sorted(_CARGOS)) + r")\s+" + re.escape(alvo) + r"\b", plano(texto)) is not None
+    achado = re.search(r"\b(" + "|".join(sorted(_CARGOS)) + r")\s+" + re.escape(alvo) + r"\b", plano(texto))
+    # A mesma leitura de parece_pessoa, com o cargo na frente: marca de empresa vence o cargo.
+    return achado is not None and parece_pessoa(f"{achado.group(1)} {alvo}")
 
 
 def url_chave(url: str) -> str:

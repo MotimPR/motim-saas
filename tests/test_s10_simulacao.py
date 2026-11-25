@@ -101,6 +101,40 @@ def test_tipo_inferido_e_tipo_dito_a_mais_de_dez_dias_ficam_juntos_e_pedem_revis
     assert lote["operacoes"][0]["revisao_motivo"] == "tipo inferido diferente do tipo dito"
 
 
+def test_dois_tipos_inferidos_distantes_e_tipo_que_chega_longe_pedem_revisao():
+    (inferidos,) = juntar([
+        _lida("Acme recebe aporte de R$ 5 milhões", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Acme recebe aporte de R$ 150 milhões", date(2026, 12, 1), "https://a.example/2"),
+    ])[0]
+    assert inferidos.origem == "inferido" and inferidos.revisao_motivo == "tipos inferidos diferentes"
+    (sem_tipo,) = juntar([
+        _lida("Acme recebe aporte", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Acme capta Série A", date(2026, 12, 1), "https://a.example/2"),
+    ])[0]
+    assert (sem_tipo.subtipo, sem_tipo.revisao_motivo) == ("serie_a", "operação sem tipo recebeu o tipo de matéria a mais de 10 dias")
+    (perto,) = juntar([
+        _lida("Acme recebe aporte", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Acme capta Série A", date(2026, 11, 5), "https://a.example/2"),
+    ])[0]
+    assert perto.revisao_motivo is None
+
+
+def test_empresa_cujo_nome_nao_vira_chave_fica_na_sobra_e_nao_derruba_o_lote():
+    lidas = [
+        _lida("Мегаком capta R$ 10 milhões em série A", date(2026, 11, 3), "https://a.example/1"),
+        _lida("Acme capta Série A", date(2026, 11, 4), "https://a.example/2"),
+        _lida("Lumen é comprada pela Мегаком", date(2026, 11, 5), "https://a.example/3"),
+    ]
+    operacoes, sobra = juntar(lidas)
+    assert [o.chave for o in operacoes] == ["investimento|acme|2026-11", "ma|lumen|2026-11"]
+    assert [l.materia.url for l in sobra] == ["https://a.example/1"]
+    lote = montar_lote(Resultado(HOJE, 30, [], lidas, operacoes, sobra), "teste")
+    assert all(o["empresa_chave"] for o in lote["operacoes"])
+    # a contraparte sem chave não vira parte, e a matéria continua no lote
+    assert {o["chave"]: o["partes"] for o in lote["operacoes"]}["ma|lumen|2026-11"] == [{"nome": "Lumen", "papel": "comprada"}]
+    assert len(lote["materias"]) == 3
+
+
 def test_motivo_de_revisao_so_aparece_quando_os_tipos_divergem():
     (mesmo_ciclo,) = juntar([
         _lida("Acme recebe aporte de R$ 5 milhões", date(2026, 11, 1), "https://a.example/1"),

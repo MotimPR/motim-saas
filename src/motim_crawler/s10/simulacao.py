@@ -169,11 +169,14 @@ def _partes(operacao: Operacao) -> list[dict]:
     principal = {"nome": operacao.empresa} | ({"cnpj": cnpj} if cnpj else {})
     if operacao.familia != MA:
         return [principal | {"papel": "captou"}]
+    # Contraparte cujo nome não vira chave (alfabeto não latino) não vai como parte: duas delas
+    # cairiam na mesma chave. A matéria continua no lote, com o título.
+    outra = operacao.contraparte if operacao.contraparte and nome_chave(operacao.contraparte) else None
     if operacao.subtipo == "ma_fusao":
         partes = [principal | {"papel": "fusao"}]
-        return partes + ([{"papel": "fusao", "nome": operacao.contraparte}] if operacao.contraparte else [])
+        return partes + ([{"papel": "fusao", "nome": outra}] if outra else [])
     partes = [principal | {"papel": "comprada"}]
-    return partes + ([{"papel": "compradora", "nome": operacao.contraparte}] if operacao.contraparte else [])
+    return partes + ([{"papel": "compradora", "nome": outra}] if outra else [])
 
 
 def montar_lote(resultado: Resultado, lote: str) -> dict:
@@ -245,7 +248,7 @@ def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
                       [[f.fonte, f.pedidos, f.lidos, f.materias, "; ".join(f.falhas) or "nenhuma"] for f in r.fontes])
     linhas += ["", "## Matérias", ""]
     linhas += _tabela(["Leitura", "Matérias"], [[nome, leituras.get(nome, 0)] for nome in ("operacao", "boato", "fora_do_tema", "sem_trecho")]
-                      + [["sem data ou sem empresa identificada (para revisão)", len(r.sobra)]])
+                      + [["sem data, sem empresa identificada ou com nome que não vira chave (para revisão)", len(r.sobra)]])
     por_origem = Counter(l.materia.publicado_em_origem for l in r.lidas)
     linhas += ["", "Data da matéria: " + ", ".join(f"{n} por {origem}" for origem, n in por_origem.most_common()) + "."]
 
@@ -261,7 +264,7 @@ def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
     linhas += ["", "Confiança: " + ", ".join(f"{confiancas.get(c, 0)} {c}" for c in ("alta", "media", "baixa")) + ". "
                f"Operações com duas ou mais matérias: {sum(len(o.lidas) > 1 for o in r.operacoes)}. "
                f"Com valor divergente entre matérias: {sum(o.valor_divergente for o in r.operacoes)}. "
-               f"Com motivo de revisão (tipos que divergem entre matérias): {sum(o.revisao_motivo is not None for o in r.operacoes)}."]
+               f"Com motivo de revisão (tipos que divergem ou chegam de matérias distantes): {sum(o.revisao_motivo is not None for o in r.operacoes)}."]
 
     linhas += ["", "## Operações na janela", ""]
     ordenadas = sorted(na_janela, key=lambda o: (idade(o), o.empresa.lower()))
