@@ -121,7 +121,10 @@ begin
   -- decisão do growth: ICP devolve o sinal à regra; não é ICP grava o motivo pelo porte
   assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Startup Nova'), 'ICP', 'growth') = 'sim';
   assert (select s.situacao from banco_central.sinais s join banco_central.empresas e on e.id=s.empresa_id where e.nome='Startup Nova') = 'novo';
-  assert (select elegivel from banco_central.v_s01_avaliacao a join banco_central.empresas e on e.id=a.empresa_id where e.nome='Startup Nova'), 'confirmada como ICP fica elegível';
+  -- a pessoa entrou só pelo endereço do Sales Navigator: mesmo com a empresa confirmada, fica fora
+  -- da fila até o perfil público ser lido, e o rascunho dela não pode ser aprovado
+  assert (select not elegivel and motivo_fora = 'sem_perfil_publico_lido' and pontua from banco_central.v_s01_avaliacao a join banco_central.empresas e on e.id=a.empresa_id where e.nome='Startup Nova'), 'sem perfil público lido, fora da fila';
+  assert (select banco_central.sinal_bloqueio(a.sinal_id) = 'fora da regra do S01: sem_perfil_publico_lido' from banco_central.v_s01_avaliacao a join banco_central.empresas e on e.id=a.empresa_id where e.nome='Startup Nova');
   assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Startup Pequena'), 'não é ICP', 'growth') = 'nao_ate_50';
   assert banco_central.empresa_decide_icp((select id from banco_central.empresas where nome='Grupo Sem Porte'), 'não é ICP', 'growth', 'fora do Brasil') = 'nao_fora_do_alvo';
   assert (select count(*) from banco_central.v_s01_classificacao_icp) = 4;
@@ -145,6 +148,7 @@ begin
   assert (r3->>'chaves_trocadas')::int = 1 and (r3->>'pessoas_criadas')::int = 0 and (r3->>'sinais_novos')::int = 0, 'troca de chave: ' || r3::text;
   assert (select id = v_id and linkedin_url = 'https://www.linkedin.com/in/pessoa-dois' from banco_central.pessoas where chave = 'linkedin:pessoa-dois'), 'a mesma pessoa, com a chave do perfil público';
   assert (select count(*) from banco_central.pessoas where chave = 'salesnav:ABC123') = 0;
+  assert (select elegivel from banco_central.v_s01_avaliacao where pessoa_id = v_id), 'com o perfil público lido, a pessoa entra na fila';
   assert (select count(*) from banco_central.sinais where pessoa_id = v_id and codigo_sinal = 'S01' and excluido_em is null) = 1;
 
   -- a mesma pessoa em dois registros (perfil público e Sales Navigator): a leitura vai para o do perfil
@@ -158,9 +162,28 @@ begin
   assert (select count(*) from banco_central.sinais s join banco_central.pessoas pe on pe.id = s.pessoa_id
            where pe.chave = 'salesnav:NOVE9' and s.excluido_em is null) = 0;
 
+  -- opt-out reconhecido quando o perfil público aparece: a pessoa tinha entrado só pelo Sales Navigator
+  r3 := banco_central.s01_carga_coleta(jsonb_build_array(hdr,
+    jsonb_build_array(hoje,'busca_s01','','Empresa Bloq','','182 funcionários','','','Pessoa Bloqueada','https://www.linkedin.com/sales/lead/BLOQ1,NAME_SEARCH,abc','CMO',mes_a,'mes','','','','externa','','','CMO na empresa Empresa Bloq','','','','','','2','')), null, 'teste');
+  assert (r3->>'sinais_novos')::int = 1 and (r3->>'pessoas_criadas')::int = 1;
+  insert into banco_central.pessoas (chave, nome, cargo, fontes, opt_out) values ('linkedin:pessoa-bloqueada', 'Pessoa Bloqueada', 'Diretora', array['apollo'], true);
+  r3 := banco_central.s01_carga_coleta(jsonb_build_array(hdr,
+    jsonb_build_array(hoje,'busca_s01','','Empresa Bloq','','182 funcionários','','','Pessoa Bloqueada','https://www.linkedin.com/in/pessoa-bloqueada','CMO',mes_a,'mes','','','','externa','','','CMO na empresa Empresa Bloq','','','sim','','','2','https://www.linkedin.com/sales/lead/BLOQ1,NAME_SEARCH,abc')), null, 'teste');
+  assert (r3->>'puladas_por_pedido')::int = 1 and (r3->>'sinais_novos')::int = 0, 'opt-out reconhecido: ' || r3::text;
+  assert (select opt_out from banco_central.pessoas where chave = 'salesnav:BLOQ1'), 'o registro do Sales Navigator ganha a marca de opt-out';
+  assert (select count(*) from banco_central.sinais s join banco_central.pessoas pe on pe.id = s.pessoa_id where pe.chave = 'salesnav:BLOQ1' and s.excluido_em is null) = 0, 'o sinal de quem pediu opt-out sai';
+  assert (select count(*) from banco_central.sinais s join banco_central.pessoas pe on pe.id = s.pessoa_id where pe.chave = 'linkedin:pessoa-bloqueada') = 0;
+
   -- leitura de porte e de data
   assert banco_central.s01_porte_faixa('Mais de 10.001') = '10001+' and banco_central.s01_porte_faixa('1.001-5.000') = '1001-5000'
      and banco_central.s01_porte_faixa('2-10') = '1-50' and banco_central.s01_porte_faixa('sem dado') is null;
+  -- como o Sales Navigator escreve os números grandes (erro da primeira carga: "1,5 mil" virou 15)
+  assert banco_central.s01_porte_faixa('1,5 mil funcionários') = '1001-5000' and banco_central.s01_porte_faixa('5,5 mil funcionários') = '5001-10000'
+     and banco_central.s01_porte_faixa('1 mil funcionários') = '501-1000' and banco_central.s01_porte_faixa('2.5 mil funcionários') = '1001-5000'
+     and banco_central.s01_porte_faixa('12 mil funcionários') = '10001+' and banco_central.s01_porte_faixa('+ de 10.000') = '10001+'
+     and banco_central.s01_porte_faixa('182 funcionários') = '51-200' and banco_central.s01_porte_faixa('999 funcionários') = '501-1000'
+     and banco_central.s01_porte_faixa('7 funcionários') = '1-50' and banco_central.s01_porte_faixa('201 a 500') = '201-500'
+     and banco_central.s01_porte_faixa('10.001+') = '10001+' and banco_central.s01_porte_faixa('11-50') = '1-50', 'leitura do porte em mil';
   assert banco_central.s01_data_inicio('out de 2026') = date '2026-10-01' and banco_central.s01_data_inicio('Sep 2026') = date '2026-09-01'
      and banco_central.s01_data_inicio('2026-11') = date '2026-11-01' and banco_central.s01_data_inicio('05/09/2026') = date '2026-09-05'
      and banco_central.s01_data_inicio('há 2 meses') is null and banco_central.s01_data_inicio('13/2026') is null;
