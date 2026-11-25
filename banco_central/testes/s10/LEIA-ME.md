@@ -4,7 +4,7 @@ Rodam num Postgres local e descartável, com dados inventados. Nenhuma pessoa ou
 
 ## Como rodar
 
-O roteiro roda sobre a cadeia real de migrações do banco central (todos os arquivos de `banco_central/migracoes/`, em ordem de versão, com as três do S01), depois os dois rascunhos de `design/s10/` e, por fim, `1_captura_e_decisao.sql`.
+O roteiro roda sobre a cadeia real de migrações do banco central (todos os arquivos de `banco_central/migracoes/`, em ordem de versão, com as do S01 e as duas do S10, aplicadas em 25/11/2026) e, por fim, `1_captura_e_decisao.sql`.
 
 ```bash
 PSQL="psql -h /caminho/do/socket" banco_central/testes/s10/roda.sh [pasta_extra]

@@ -658,7 +658,7 @@ O que ainda não foi conferido numa rodada real: o endereço de cada feed, os te
 
 Limite conhecido da regra: o nome da empresa sai do título por posição (o que vem logo antes do verbo). Nos 391 trechos da prévia por busca de 24/11/2026, a regra reconheceu 293 das 348 operações e achou a empresa certa em 69 delas, com 168 sem empresa identificada e 56 com o nome errado. Trecho de busca não é título de matéria, então o número com os feeds deve ser outro e ainda não foi medido. Matéria sem empresa identificada não cria operação: fica para revisão.
 
-O workflow `.github/workflows/s10-simulacao.yml` roda a simulação nos dias úteis e por disparo manual, sem segredo e sem gravar em banco. Os rascunhos das migrações da camada de captura estão em `design/s10/`, ainda não aplicados, e o roteiro de teste delas em `banco_central/testes/s10/`.
+O workflow `.github/workflows/s10-simulacao.yml` roda a simulação nos dias úteis e por disparo manual, sem segredo e sem gravar em banco. As duas migrações da camada de captura foram aplicadas em 25/11/2026 (`banco_central/migracoes/20261125024852_s10_captura.sql` e `20261125024907_s10_papel_captura.sql`), e o roteiro de teste delas está em `banco_central/testes/s10/`. Nada grava por elas ainda: a gravação só liga depois das correções NOVO-1, NOVO-2 e NOVO-3 da quarta revisão do PR 22.
 
 ## Estrutura
 

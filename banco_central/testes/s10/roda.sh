@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Roda o roteiro do S10 num Postgres local e descartável, sobre a cadeia real de
-# migrações do banco central e os dois rascunhos de design/s10/. Não conecta no
+# migrações do banco central, que já inclui as duas do S10 (aplicadas em 25/11/2026). Não conecta no
 # Supabase e só usa dados inventados.
 #
 # Uso:
@@ -46,10 +46,6 @@ while read -r f; do
   n=$((n + 1))
 done < "$TMP/ordem.txt"
 echo "cadeia aplicada: $n migrações"
-for f in s10_captura_rascunho.sql s10_papel_captura_rascunho.sql; do
-  $PSQL -d s10_teste -q -1 -v ON_ERROR_STOP=1 < "$RAIZ/design/s10/$f" > /dev/null 2> "$TMP/erro.txt" || { echo "FALHOU ao aplicar $f"; cat "$TMP/erro.txt"; exit 1; }
-  echo "rascunho aplicado: $f"
-done
 
 esperados=$(grep -c "raise notice 'ok" "$AQUI/1_captura_e_decisao.sql")
 if $PSQL -d s10_teste -q -v ON_ERROR_STOP=1 < "$AQUI/1_captura_e_decisao.sql" > "$TMP/saida.txt" 2>&1; then

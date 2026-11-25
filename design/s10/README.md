@@ -1,22 +1,13 @@
-# S10: migrações da camada de captura (rascunho)
+# S10: migrações da camada de captura
 
-Dois arquivos, para o esquema `banco_central`. **Nenhum foi aplicado, e os dois
-esperam o OK do growth.**
+Aplicadas no banco em 25/11/2026, com o OK do growth, depois de quatro revisões do PR 22:
 
-- `s10_captura_rascunho.sql`: as tabelas `s10_materias`, `s10_operacoes` e
-  `s10_operacao_partes`, as visões `v_s10_operacoes` e `v_s10_qualificacao`, a
-  função de carga `s10_carga` e as funções `s10_decide_icp` e
-  `s10_confirma_empresa`.
-- `s10_papel_captura_rascunho.sql`: o papel restrito `s10_captura` e o esquema
-  `s10_coletor`, com a única função que o papel executa. Fica à parte porque é
-  aprovado à parte.
+- `banco_central/migracoes/20261125024852_s10_captura.sql` (nome no Supabase `s10_captura`): as tabelas `s10_materias`, `s10_operacoes` e `s10_operacao_partes`, as visões `v_s10_operacoes` e `v_s10_qualificacao`, a função de carga `s10_carga` e as funções `s10_decide_icp` e `s10_confirma_empresa`;
+- `banco_central/migracoes/20261125024907_s10_papel_captura.sql` (nome `s10_papel_captura`): o papel restrito `s10_captura`, sem login, e o esquema `s10_coletor`, com a única função que o papel executa.
 
-Ficam fora da pasta das migrações de propósito. A ordem, pelo contrato entre os
-chats (vault, "Motor de sinais - contrato entre os chats do S01 e do S10",
-seções 6 e 8 a 11): o growth aprova; a sessão do repositório aplica pelo
-conector do Supabase, depois das duas migrações do S01, que já estão no banco;
-e cada arquivo entra direto como `banco_central/migracoes/<versão>_<nome>.sql`,
-com a versão que o Supabase devolver.
+O papel bate com o banco por md5. Na captura, a única diferença é de grafia: no banco, o intervalo `\u0300-\u036F` da `s10_nome_chave` ficou gravado com os próprios caracteres (U+0300 e U+036F), e não com o escape; trocando-os pelo escape, o md5 é o do arquivo (5cf79408). O efeito é o mesmo (conferido: "São Paulo Ação" vira `saopauloacao`).
+
+Condição do OK: a gravação (senha do papel, segredo no GitHub, passo de carga no workflow) só liga depois de corrigir NOVO-1 (coletor) e NOVO-3 (carga) e de decidir o NOVO-2 (carga), da quarta revisão. As correções na carga entram numa migração seguinte. Até a função da fila (MOT-288), quem fecha uma revisão muda só `revisao` e nunca edita `revisao_motivo`.
 
 ## O que a migração segue do repositório do outbound
 
