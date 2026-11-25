@@ -30,7 +30,7 @@ Alguns valores reais foram tirados do repositório e viraram marcador nas migra�
 | `3_carga_da_coleta.sql` | A carga da aba "Coleta S01": linhas puladas, data estimada, post, casamento de empresa, opt-out, recarga sem duplicar, troca de chave e pessoa em dobro, classificação de ICP |
 | `4_correcoes_da_revisao.sql` | Os cenários que a revisão do PR 24 reproduziu: sinal apagado e recarga, colisão de chave na troca de mês, 2 por empresa, opt-out e vencido, post distante |
 | `5_resumo_do_dia.sql` | A visão `v_s01_resumo`: linha zerada com o banco vazio, sem coluna de texto, elegíveis por nível, vencimento em 7 dias, fora pela regra por motivo e cada passo do rascunho até o envio |
-| `6_cadencia_motor.sql` | A cadência `motor_s01`: a função falha sem a estratégia, cria a cadência planejada e vazia com fonte própria, não duplica e não mexe na cadência que vem da Central |
+| `6_cadencia_motor.sql` | A cadência `motor_s01`: a função falha sem a estratégia, cria a cadência planejada e vazia com fonte própria, não duplica e não mexe na cadência que vem da Central; marca o autor na auditoria, tem o acesso revogado e recusa a cadência excluída |
 
 Cada arquivo para no primeiro erro e escreve um aviso por bloco que passou. Toda data é relativa ao dia em que o teste roda.
 
