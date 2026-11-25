@@ -31,15 +31,20 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 - a operação excluída, que não volta pela mesma chave nem pela chave do mês seguinte, e que não engole operação nova de outro tipo dito (seja a excluída inferida, sem tipo ou dona da mesma chave) nem de mais de 45 dias depois;
 - a operação viva, que recebe a matéria mesmo com uma excluída mais perto;
 - a chave do lote que acha uma operação viva de outro tipo dito, e a matéria que caiu na excluída e passa para a operação real (os dois dependem do rascunho da migração seguinte);
+- a mesma operação lida de novo com a janela mais curta, que não vira duplicata, inclusive depois de uma correção de tipo feita por pessoa;
+- o nome de parte só com espaço especial ou caractere invisível, que não vira parte;
 - a terceira compradora, que reabre a revisão com o motivo dela;
 - o nome que não vira chave, e a revisão da operação na fila de qualificação;
 - as restrições, a decisão de ICP, a confirmação da empresa candidata, o apagamento direto e em cascata e o papel restrito.
 
 ## Última conferência
 
-Em 25/11/2026, num Postgres 16 local: as 38 migrações de `banco_central/migracoes/` (com as duas do S10, já aplicadas no banco real) e o rascunho `design/s10/s10_carga_correcoes_rascunho.sql` aplicaram, as 59 conferências passaram, e os quatro arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
+Em 25/11/2026, num Postgres 16 local: as 42 migrações de `banco_central/migracoes/` (com as duas do S10, já aplicadas no banco real) e o rascunho `design/s10/s10_carga_correcoes_rascunho.sql` aplicaram, as 62 conferências passaram, e os cinco arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
 
-O script aplica por cima da cadeia todo arquivo `design/s10/*_rascunho.sql`. Sem o rascunho, o roteiro para na conferência da chave do lote que acha uma operação viva de outro tipo, que é o erro que o rascunho corrige (conferido).
+O script aplica por cima da cadeia todo arquivo `design/s10/*_rascunho.sql`. Dois casos provam que o roteiro pega os erros que o rascunho corrige (conferido):
+
+- sem o rascunho, o roteiro para na chave do lote que acha uma operação viva de outro tipo;
+- com o rascunho sem a guarda da matéria já ligada, ele para na operação lida de novo com a janela mais curta, que nascia duplicada e sem matéria.
 
 Medido em 25/11/2026, numa rodada anterior com 34 migrações, com 5.000 empresas e uma carga de 400 operações:
 

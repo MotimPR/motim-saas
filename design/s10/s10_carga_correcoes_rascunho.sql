@@ -1,4 +1,4 @@
--- Migração do S10: correções na função de carga (RASCUNHO para revisão).
+-- Migração do S10: correções na função de carga (nome no Supabase: s10_carga_correcoes).
 --
 -- Vem depois das duas migrações do S10 já aplicadas (s10_captura, versão
 -- 20261125024852, e s10_papel_captura, versão 20261125024907). Só troca o corpo
@@ -11,18 +11,40 @@
 --      10 dias: é outra operação, como já valia na busca por família, empresa e
 --      data e para a operação excluída. Antes, a série B caía na série A quando
 --      a matéria da série A já tinha saído da janela de leitura do coletor.
+--      Só separa quando nenhuma matéria do lote, para essa operação, já está
+--      ligada à operação viva: se alguma está, o lote é a mesma operação vista
+--      de novo, com a janela de leitura mais curta, e separar criaria uma
+--      operação duplicada, sem matéria.
+--      A separação vale também para a operação com revisão feita ou reaberta:
+--      a operação revista fica intacta, e a outra nasce ao lado.
 --   2. Matéria que caiu numa operação excluída depois de ela ser apagada passa
 --      para a operação viva quando o lote a manda para lá. Antes ficava presa à
 --      excluída, e a operação real aparecia na fila sem nenhuma matéria. A
 --      matéria que já era da operação quando ela foi apagada não migra.
 --   3. Operação sem tipo só pede revisão quando o tipo chega de matéria mais de
---      10 dias depois, não antes. É a mesma regra do coletor.
---   4. Nome de parte só com espaço, tabulação ou quebra de linha é ignorado.
+--      10 dias depois, não antes. É a mesma regra do coletor. Efeito: a
+--      operação sem tipo, que estava pendente, passa a "nao_precisa" quando o
+--      tipo vem de uma matéria mais antiga.
+--   4. Nome de parte que fica vazio depois de tirar espaço, espaço especial e
+--      caractere de largura zero é ignorado.
 --
--- O que não muda, de propósito: no M&A, uma segunda compradora a mais de 10
--- dias continua entrando na mesma operação, com o motivo "compradora nova" e
--- revisão pendente ou reaberta. Separar por compradora na carga é decisão à
--- parte.
+-- Limites conhecidos, que ficam para depois:
+--   - A regra do item 2 compara a hora em que a matéria entrou no banco com a
+--     hora da exclusão. Por isso não migra: a matéria real que o coletor juntou
+--     com a do falso positivo antes de a operação ser apagada; a matéria que
+--     entrou sem operação antes da exclusão e só depois foi ligada à excluída;
+--     e a matéria que entrou na mesma transação da exclusão, em que as duas
+--     horas são iguais.
+--   - A guarda do item 1 percorre as matérias do lote uma vez por operação que
+--     cai nesse caso. Com o tamanho de lote de hoje, o custo é aceitável.
+--
+-- O que não muda, por decisão do growth em 25/11/2026: no M&A, uma segunda
+-- aquisição da mesma empresa por outra compradora, a mais de 10 dias, continua
+-- entrando na primeira operação, com o motivo "compradora nova: <chave>" e
+-- revisão pendente ou reaberta. A leitura do nome da empresa ainda erra muito,
+-- e separar pela compradora poderia partir a mesma aquisição em duas. Rever
+-- depois da leitura do nome por IA (MOT-289).
+--
 -- Migração aplicada não se edita.
 
 create or replace function banco_central.s10_carga(p jsonb) returns jsonb
@@ -66,12 +88,20 @@ begin
                x.valor_brl, x.excluido_em, x.data_primeira_materia
           into e from s10_operacoes x where x.chave = o->>'chave';
         v_chave := o->>'chave';
-        if found and (e.excluido_em is not null or e.classificacao_origem = 'dito') and v_orig = 'dito'
-           and e.subtipo is distinct from v_sub and abs(e.data_primeira_materia - v_data) > 10 then
+        if found and (e.excluido_em is not null
+                      or (e.classificacao_origem = 'dito'
+                          and not exists (select 1 from jsonb_array_elements(coalesce(p->'materias', '[]'::jsonb)) mm
+                                            join s10_materias sm on sm.url_chave = mm->>'url_chave'
+                                           where mm->>'operacao_chave' = o->>'chave' and sm.operacao_id = e.id)))
+           and v_orig = 'dito' and e.subtipo is distinct from v_sub and abs(e.data_primeira_materia - v_data) > 10 then
             -- A chave achou uma operação, mas o lote diz outro tipo a mais de 10 dias: é outra operação.
             -- É a mesma regra do passo seguinte: vale para a operação viva quando as duas dizem o tipo,
             -- e para a excluída seja qual for a origem do tipo dela. A operação nova ganha uma chave
             -- própria, e a busca recomeça por essa chave e depois por família, empresa e data.
+            -- Da operação viva só separa quando nenhuma matéria deste lote, para esta operação, já está
+            -- ligada a ela. Se alguma está, é a mesma operação lida de novo com a janela mais curta
+            -- (as matérias antigas saíram, e a data e o tipo do lote mudaram): separar criaria uma
+            -- operação duplicada, sem matéria. O lote segue para a operação de sempre.
             v_chave := v_chave || '|' || coalesce(v_sub, 'sem_tipo') || '|' || to_char(v_data, 'YYYYMMDD');
             select x.id, x.subtipo, x.classificacao_origem, x.inferido_por, x.confianca, x.revisao, x.revisao_motivo,
                    x.valor_brl, x.excluido_em, x.data_primeira_materia
@@ -202,7 +232,9 @@ begin
             v_pchave := nullif(s10_nome_chave(q->>'nome'), '');
             v_tem_chave := v_pchave is not null;
             if not v_tem_chave then
-                v_pchave := lower(btrim(coalesce(q->>'nome', ''), E' \t\n\r'));
+                -- sem espaço, espaço especial (NBSP, U+2028, U+3000 e outros) nem caractere de largura zero
+                v_pchave := lower(regexp_replace(coalesce(q->>'nome', ''),
+                    '[[:space:]\u0085\u00A0\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u2064\u3000\uFEFF]', '', 'g'));
             end if;
             continue when v_pchave = '';
             if nullif(q->>'dominio', '') is not null then
