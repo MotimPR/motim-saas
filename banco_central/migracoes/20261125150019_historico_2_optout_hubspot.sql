@@ -1,3 +1,5 @@
+-- Migração historico_2_optout_hubspot (versão 20261125150019).
+-- Aplicada no Supabase (projeto do banco central) pelo conector; arquivo exportado de supabase_migrations.schema_migrations em 25/11/2026.
 -- Histórico de abordagens: o opt-out de e-mail do HubSpot como bloqueio.
 -- Nome no Supabase: historico_2_optout_hubspot
 --

@@ -1,3 +1,5 @@
+-- Migração historico_1_abordagens_historicas (versão 20261125145347).
+-- Aplicada no Supabase (projeto do banco central) pelo conector; arquivo exportado de supabase_migrations.schema_migrations em 25/11/2026.
 -- Histórico de abordagens de 2023 a 2026: Pipedrive, RD Station e Apollo antigo.
 -- Nome no Supabase: historico_1_abordagens_historicas
 --

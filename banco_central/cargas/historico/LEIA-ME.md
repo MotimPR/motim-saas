@@ -51,6 +51,8 @@ Depois da carga, `select * from banco_central.v_historico_resumo;` dá as contag
 
 A migração do histórico altera a regra do S01 a partir do texto que está no banco e só acrescenta o que é dela. Ela vem depois da `s01_optout_vaga_e_porte` (PR 32), que reescreve a mesma visão inteira: se o PR 32 ainda não estiver aplicado, a migração do histórico para com um aviso e não muda nada.
 
+Aplicadas no banco em 25/11/2026, nesta ordem: `s01_optout_vaga_e_porte` (20261125142130), `historico_1_abordagens_historicas` (20261125145347) e `historico_2_optout_hubspot` (20261125150019), cada uma conferida por md5 contra o arquivo. A carga dos lotes é um passo à parte.
+
 ## Limites conhecidos
 
 - **RD Station:** os destinatários são estimados. Sem data de criação nem de conversão, vale a etiqueta de importação mais antiga (`importacao-AAAA-MM-DD`); o lead sem nenhuma das três fica fora da estimativa, e o script diz quantos (4 na exportação de 19/11/2026). Os envios com "Envio inteligente" para parte da base (de 1.200 a 1.400 por envio) ficam de fora, porque não se sabe quem recebeu.
