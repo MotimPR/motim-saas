@@ -645,12 +645,12 @@ python -m motim_crawler.s10 simular --dias 30 --saida saida_s10
 
 - Lê os feeds públicos dos portais, a busca do Google News em RSS e os documentos da CVM (IPE), todos listados em `config/s10.toml`. Guarda de cada matéria só o título, o resumo do feed, o link e **a data de publicação da própria matéria**.
 - Classifica cada matéria (`regra.py`): operação, boato, fora do tema ou sem trecho; e, na operação, o subtipo dito ou inferido pelo valor.
-- Junta as matérias da mesma operação (`dedup.py`): chave por família, empresa e mês da primeira matéria; a operação vale pela data da primeira matéria.
+- Junta as matérias da mesma operação (`dedup.py`): chave por família, empresa e mês da primeira matéria; a operação vale pela data da primeira matéria. Quando os tipos divergem entre as matérias, a operação leva o motivo de revisão.
 - Escreve `relatorio.md` (fontes, matérias por leitura, operações por tipo e por idade, operações na janela) e `lote.json`, no formato da função `banco_central.s10_carga`.
 
 Regras de conduta, as mesmas do GET simples: User-Agent com a página da Motim sobre o crawler (com `url_sobre = "a definir"` nenhum pedido sai, e o comando termina com o código 7), robots.txt lido e obedecido, parada do host no primeiro 403 ou 429, redirecionamento não seguido, intervalo por host e teto de pedidos e de bytes por rodada. O texto inteiro da matéria nunca é lido, e nada contorna paywall.
 
-Sobre nome de pessoa: o coletor não busca dado de pessoa, mas título e resumo de matéria pública podem citar executivo, fundador ou investidor, e ficam no lote como vieram. Nos campos estruturados (empresa, contraparte, investidores), nome com cara de pessoa física sai, por um filtro de prenomes que reduz o risco e não o elimina. O relatório, que vai para o resumo do GitHub Actions, só leva a empresa principal, o tipo, o valor, a data e o link.
+Sobre nome de pessoa: o coletor não busca dado de pessoa, mas título e resumo de matéria pública podem citar executivo, fundador ou investidor, e ficam no lote como vieram. Nos campos estruturados (empresa, contraparte, investidores), nome com cara de pessoa física sai, por um filtro de prenomes e de cargos antes do nome que reduz o risco e não o elimina. O relatório, que vai para o resumo do GitHub Actions, só leva a empresa principal, o tipo, o valor, a data e o link.
 
 O que ainda não foi conferido numa rodada real: o endereço de cada feed, os termos de uso de cada site e do RSS do Google News, e o layout do arquivo da CVM. A primeira simulação mede cada fonte, e a falha aparece no relatório com o motivo. O CADE está desligado e não tem leitor.
 

@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
-from motim_crawler.s10.texto import parece_pessoa, plano, valor_em_dinheiro
+from motim_crawler.s10.texto import cargo_antes_do_nome, parece_pessoa, plano, valor_em_dinheiro
 
 OPERACAO = "operacao"
 BOATO = "boato"
@@ -231,12 +231,14 @@ def ler_materia(titulo: str, resumo: str = "", faixas: Faixas | None = None) -> 
     """Classifica uma matéria pelo título e pelo resumo.
 
     Nome com cara de pessoa física não vai para os campos estruturados: a
-    contraparte sai (e fica marcada), e a empresa fica sem identificar.
+    contraparte sai (e fica marcada), e a empresa fica sem identificar. Conta
+    também o nome que o título apresenta com um cargo antes ("pelo empresário").
     """
     lida = _ler(titulo, resumo, faixas)
-    if lida.contraparte and parece_pessoa(lida.contraparte):
+    pessoa = lambda nome: parece_pessoa(nome) or cargo_antes_do_nome(titulo, nome)  # noqa: E731
+    if lida.contraparte and pessoa(lida.contraparte):
         lida = replace(lida, contraparte=None, contraparte_pessoa=True)
-    if lida.empresa and parece_pessoa(lida.empresa):
+    if lida.empresa and pessoa(lida.empresa):
         lida = replace(lida, empresa=None)
     return lida
 

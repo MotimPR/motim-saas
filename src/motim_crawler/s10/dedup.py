@@ -14,6 +14,9 @@
 - Valor que diverge mais de 15% entre matérias marca ``valor_divergente`` e
   baixa a confiança de alta para média. Subtipos ditos diferentes baixam para
   baixa.
+- Tipo inferido e tipo dito diferentes, a mais de ``DIAS_MESMO_CICLO`` um do
+  outro, ficam na mesma operação, que vai para revisão com o motivo escrito
+  (``revisao_motivo``). As mesmas regras valem na função de carga do banco.
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ JANELA_JUNCAO_DIAS = 45
 DIAS_MESMO_CICLO = 10
 DIVERGENCIA_VALOR = 0.15
 _ORDEM = {"alta": 0, "media": 1, "baixa": 2}
+MOTIVO_TIPOS_DITOS = "as matérias dizem tipos diferentes"
+MOTIVO_INFERIDO_E_DITO = "tipo inferido diferente do tipo dito"
 
 
 @dataclass(frozen=True)
@@ -111,6 +116,23 @@ class Operacao:
         melhor = min((confianca(l.leitura, l.fonte_da_lista) for l in self.lidas if l.leitura.subtipo == self.subtipo),
                      key=_ORDEM.__getitem__)
         return "media" if melhor == "alta" and self.valor_divergente else melhor
+
+    @property
+    def revisao_motivo(self) -> str | None:
+        """Por que a operação pede revisão, nos mesmos termos da função de carga, ou None."""
+        ditos = self._ditos
+        if len(ditos) > 1:
+            return MOTIVO_TIPOS_DITOS
+        if not ditos:
+            return None
+        dito = ditos.most_common(1)[0][0]
+        dias_do_dito = [l.materia.publicado_em for l in self.lidas if l.leitura.origem == "dito" and l.leitura.subtipo == dito]
+        for lida in self.lidas:
+            leitura = lida.leitura
+            if leitura.origem != "dito" and leitura.subtipo and leitura.subtipo != dito and all(
+                    abs((lida.materia.publicado_em - dia).days) > DIAS_MESMO_CICLO for dia in dias_do_dito):
+                return MOTIVO_INFERIDO_E_DITO
+        return None
 
 
 def _outra_operacao(operacao: Operacao, lida: Lida, quando: date) -> str | None:

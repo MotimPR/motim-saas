@@ -18,6 +18,11 @@
 -- efeito (conferido num Postgres 16: a função criada depois continua
 -- executável). Só o revoke global, sem "in schema", funciona, e ele vale para
 -- todos os esquemas do banco: é decisão do repositório, não desta migração.
+--
+-- Cuidado: pelo mesmo EXECUTE padrão de PUBLIC, toda função criada no futuro
+-- dentro de s10_coletor fica executável pelo s10_captura. O esquema guarda só
+-- a função carga; função nova ali precisa de "revoke ... from public"
+-- explícito, como a de baixo.
 
 do $$
 begin

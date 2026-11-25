@@ -89,6 +89,33 @@ def test_semente_e_serie_a_em_meses_seguidos_sao_duas_operacoes():
         ("investimento|acme|2026-11", "semente", "alta"), ("investimento|acme|2026-12", "serie_a", "alta")]
 
 
+def test_tipo_inferido_e_tipo_dito_a_mais_de_dez_dias_ficam_juntos_e_pedem_revisao():
+    lidas = [
+        _lida("Acme recebe aporte de R$ 5 milhões", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Acme capta R$ 80 milhões em série A", date(2026, 12, 1), "https://a.example/2"),
+    ]
+    operacoes, sobra = juntar(lidas)
+    assert [(o.chave, o.subtipo, o.origem, o.revisao_motivo) for o in operacoes] == [
+        ("investimento|acme|2026-11", "serie_a", "dito", "tipo inferido diferente do tipo dito")]
+    lote = montar_lote(Resultado(HOJE, 60, [], lidas, operacoes, sobra), "teste")
+    assert lote["operacoes"][0]["revisao_motivo"] == "tipo inferido diferente do tipo dito"
+
+
+def test_motivo_de_revisao_so_aparece_quando_os_tipos_divergem():
+    (mesmo_ciclo,) = juntar([
+        _lida("Acme recebe aporte de R$ 5 milhões", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Acme capta R$ 80 milhões em série A", date(2026, 11, 6), "https://a.example/2"),
+    ])[0]
+    assert (mesmo_ciclo.subtipo, mesmo_ciclo.revisao_motivo) == ("serie_a", None)
+    (ditos,) = juntar([
+        _lida("Acme capta rodada seed", date(2026, 11, 1), "https://a.example/1"),
+        _lida("Acme capta Série A", date(2026, 11, 4), "https://a.example/2"),
+    ])[0]
+    assert (ditos.confianca, ditos.revisao_motivo) == ("baixa", "as matérias dizem tipos diferentes")
+    (sem_divergir,) = juntar([_lida("Acme capta Série A", date(2026, 11, 4), "https://a.example/1")])[0]
+    assert sem_divergir.revisao_motivo is None
+
+
 def test_duas_rodadas_no_mesmo_mes_ganham_chaves_diferentes():
     operacoes, _ = juntar([
         _lida("Acme capta rodada seed", date(2026, 11, 2), "https://a.example/1"),

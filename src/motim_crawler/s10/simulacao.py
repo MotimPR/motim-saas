@@ -191,6 +191,7 @@ def montar_lote(resultado: Resultado, lote: str) -> dict:
             "subtipo": operacao.subtipo,
             "classificacao_origem": operacao.origem, "inferido_por": operacao.inferido_por,
             "confianca": operacao.confianca, "tipo_dito": operacao.tipo_dito,
+            "revisao_motivo": operacao.revisao_motivo,
             "data_primeira_materia": operacao.data_primeira_materia.isoformat(),
             "valor": com_valor.valor if com_valor else None, "moeda": com_valor.moeda if com_valor else None,
             "valor_brl": com_valor.valor_brl if com_valor else None,
@@ -259,7 +260,8 @@ def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
     confiancas = Counter(o.confianca for o in r.operacoes)
     linhas += ["", "Confiança: " + ", ".join(f"{confiancas.get(c, 0)} {c}" for c in ("alta", "media", "baixa")) + ". "
                f"Operações com duas ou mais matérias: {sum(len(o.lidas) > 1 for o in r.operacoes)}. "
-               f"Com valor divergente entre matérias: {sum(o.valor_divergente for o in r.operacoes)}."]
+               f"Com valor divergente entre matérias: {sum(o.valor_divergente for o in r.operacoes)}. "
+               f"Com motivo de revisão (tipos que divergem entre matérias): {sum(o.revisao_motivo is not None for o in r.operacoes)}."]
 
     linhas += ["", "## Operações na janela", ""]
     ordenadas = sorted(na_janela, key=lambda o: (idade(o), o.empresa.lower()))
@@ -269,4 +271,8 @@ def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
                        for o in ordenadas[:limite_lista]])
     if len(ordenadas) > limite_lista:
         linhas += ["", f"Lista cortada em {limite_lista} de {len(ordenadas)} operações."]
+    linhas += ["", "## Limites desta leitura", "",
+               "- O nome da empresa sai do título pela posição e pode vir errado ou faltar; matéria sem empresa não vira operação.",
+               "- Nome com cara de pessoa não entra: a empresa fica sem identificar e a contraparte não aparece neste relatório. "
+               "O filtro é uma lista de prenomes comuns e de cargos. Passam o prenome raro, o prenome sozinho e o sobrenome sozinho."]
     return "\n".join(linhas) + "\n"

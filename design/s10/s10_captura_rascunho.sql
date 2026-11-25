@@ -59,7 +59,13 @@ create table banco_central.s10_operacoes (
   parceria_anunciada boolean,
   encerramento_oferta date,
   regra_versao text not null,
+  -- nao_precisa, pendente (a carga pede), feita (uma pessoa reviu) ou reaberta
+  -- (uma pessoa reviu e apareceu uma contradição nova). Em feita e reaberta a
+  -- carga não troca o tipo, a origem nem a confiança.
   revisao text default 'nao_precisa' not null,
+  -- Todos os motivos já levantados, separados por '; '. Quem marca a revisão
+  -- como feita não apaga o motivo: é por ele que a carga sabe que a
+  -- contradição já foi vista e não reabre de novo.
   revisao_motivo text,
   carga_id bigint,
   criado_em timestamp with time zone default now() not null,
@@ -79,7 +85,7 @@ create table banco_central.s10_operacoes (
   constraint s10_operacoes_origem_check check (classificacao_origem = any (array['dito', 'inferido', 'sem_base'])),
   constraint s10_operacoes_inferido_check check (inferido_por is null or inferido_por = any (array['valor', 'investidores', 'contraparte', 'combinado'])),
   constraint s10_operacoes_confianca_check check (confianca = any (array['alta', 'media', 'baixa'])),
-  constraint s10_operacoes_revisao_check check (revisao = any (array['nao_precisa', 'pendente', 'feita']))
+  constraint s10_operacoes_revisao_check check (revisao = any (array['nao_precisa', 'pendente', 'feita', 'reaberta']))
 );
 
 -- 3. Matérias: uma linha por matéria ou registro oficial lido, com a data da
@@ -181,6 +187,11 @@ create index s10_operacoes_empresa_idx on banco_central.s10_operacoes (familia, 
 create index s10_operacao_partes_empresa_id_idx on banco_central.s10_operacao_partes (empresa_id);
 create index s10_operacao_partes_nome_chave_idx on banco_central.s10_operacao_partes (nome_chave);
 create index s10_operacao_partes_pendente_idx on banco_central.s10_operacao_partes (icp_proposto) where icp_decisao is null;
+-- Índices de expressão em empresas, para o casamento da carga não varrer a
+-- tabela três vezes por parte (domínio, LinkedIn e chave de nome).
+create index if not exists empresas_s10_nome_chave_idx on banco_central.empresas (banco_central.s10_nome_chave(nome));
+create index if not exists empresas_dominio_minusculo_idx on banco_central.empresas (lower(dominio));
+create index if not exists empresas_linkedin_minusculo_idx on banco_central.empresas (lower(linkedin_url));
 
 -- 5. Visões. A idade é calculada na leitura, porque muda todo dia.
 create view banco_central.v_s10_operacoes with (security_invoker = true) as
@@ -225,21 +236,35 @@ select p.id as parte_id, o.id as operacao_id, p.empresa_id, p.nome as empresa, p
 -- tem permissão de executar não gravar em nome de outra pessoa.
 --
 -- Como acha a operação que já existe:
---   1. pela chave do lote, inclusive operação excluída. Operação excluída não
---      volta: é o falso positivo que alguém apagou. As matérias novas ficam
---      ligadas a ela, fora das filas, e nada mais muda.
+--   1. pela chave do lote.
 --   2. sem a chave, por família, empresa e data da primeira matéria a até 45
---      dias, só entre as não excluídas. A chave do coletor leva o mês da
---      primeira matéria que ele viu, e esse mês muda quando a matéria mais
---      antiga sai da janela de leitura; sem este passo a operação duplicaria.
---      Não vale como a mesma operação quando as duas dizem o tipo, os tipos são
---      diferentes e as datas estão a mais de 10 dias (semente em novembro e
---      série A em dezembro são duas rodadas).
+--      dias, a mais próxima. A chave do coletor leva o mês da primeira matéria
+--      que ele viu, e esse mês muda quando a matéria mais antiga sai da janela
+--      de leitura; sem este passo a operação duplicaria. Não vale como a mesma
+--      operação quando as duas dizem o tipo, os tipos são diferentes e as
+--      datas estão a mais de 10 dias (semente em novembro e série A em
+--      dezembro são duas rodadas).
+-- Os dois passos olham também as operações excluídas. Operação excluída é o
+-- falso positivo que alguém apagou e não volta, nem quando a chave do coletor
+-- muda de mês: nada nela muda, nenhuma parte entra, e as matérias novas ficam
+-- ligadas a ela, fora das filas. Na mesma distância, a não excluída vem antes.
+-- Consequência: por 45 dias, uma operação nova da mesma família e da mesma
+-- empresa cai na excluída, a não ser que diga outro tipo a mais de 10 dias.
+-- Para ela voltar, uma pessoa restaura a operação excluída.
 --
 -- Dado melhor numa rodada seguinte entra: subtipo que estava vazio é
--- preenchido, e tipo dito pela matéria vence tipo inferido. Dois tipos ditos
--- diferentes para a mesma operação baixam a confiança e pedem revisão, como
--- duas compradoras diferentes. Revisão já feita por pessoa não é desfeita.
+-- preenchido, e tipo dito pela matéria vence tipo inferido. Pedem revisão, com
+-- o motivo escrito: dois tipos ditos diferentes para a mesma operação (a
+-- confiança cai para baixa), tipo inferido e tipo dito diferentes a mais de 10
+-- dias, e duas compradoras diferentes.
+--
+-- Revisão de pessoa: com a revisão feita ou reaberta, a carga não troca o
+-- tipo, a origem nem a confiança. Contradição nova (um motivo que ainda não
+-- está em revisao_motivo) grava o motivo e passa a revisão para reaberta, para
+-- a pessoa olhar o que mudou. Contradição que já está no motivo não reabre.
+--
+-- A carga só grava a linha quando algum campo muda, para a auditoria guardar
+-- mudança de verdade e não uma linha por operação a cada rodada.
 --
 -- Casa a parte com o banco só por domínio ou por página do LinkedIn; nome
 -- igual vira candidata a revisar, nunca casamento (ver s10_confirma_empresa).
@@ -255,6 +280,7 @@ declare
     v_data date; v_sub text; v_orig text; v_conf text; v_brl numeric;
     e record;
     n_sub text; n_orig text; n_inf text; n_conf text; n_rev text; n_motivo text; v_diverge boolean;
+    v_lote_motivo text; v_motivos text[]; v_m text; v_reabre boolean; v_revista boolean;
     n_op int := 0; n_op_novas int := 0; n_op_excluidas int := 0; n_partes int := 0; n_mat int := 0; n_mat_novas int := 0;
     v_resumo jsonb;
 begin
@@ -275,19 +301,22 @@ begin
         v_orig := o->>'classificacao_origem';
         v_conf := o->>'confianca';
         v_brl := nullif(o->>'valor_brl', '')::numeric;
+        -- o coletor já pode trazer um motivo de revisão, de quando juntou as matérias
+        v_lote_motivo := nullif(o->>'revisao_motivo', '');
 
         select x.id, x.subtipo, x.classificacao_origem, x.inferido_por, x.confianca, x.revisao, x.revisao_motivo,
-               x.valor_brl, x.excluido_em
+               x.valor_brl, x.excluido_em, x.data_primeira_materia
           into e from s10_operacoes x where x.chave = o->>'chave';
         if not found then
+            -- também entre as excluídas: o falso positivo apagado não volta com a chave do mês seguinte
             select x.id, x.subtipo, x.classificacao_origem, x.inferido_por, x.confianca, x.revisao, x.revisao_motivo,
-                   x.valor_brl, x.excluido_em
+                   x.valor_brl, x.excluido_em, x.data_primeira_materia
               into e from s10_operacoes x
-             where x.familia = o->>'familia' and x.empresa_chave = o->>'empresa_chave' and x.excluido_em is null
+             where x.familia = o->>'familia' and x.empresa_chave = o->>'empresa_chave'
                and abs(x.data_primeira_materia - v_data) <= 45
                and not (x.classificacao_origem = 'dito' and v_orig = 'dito' and x.subtipo is distinct from v_sub
                         and abs(x.data_primeira_materia - v_data) > 10)
-             order by abs(x.data_primeira_materia - v_data), x.id
+             order by abs(x.data_primeira_materia - v_data), (x.excluido_em is not null), x.id
              limit 1;
         end if;
         v_op := e.id;
@@ -296,15 +325,15 @@ begin
         if v_op is null then
             insert into s10_operacoes (chave, familia, empresa_chave, subtipo, classificacao_origem, inferido_por, confianca,
                 tipo_dito, data_primeira_materia, data_fato, valor, moeda, valor_brl, investidores, investidor_lider, extensao,
-                parceria_anunciada, encerramento_oferta, regra_versao, revisao, carga_id)
+                parceria_anunciada, encerramento_oferta, regra_versao, revisao, revisao_motivo, carga_id)
             values (o->>'chave', o->>'familia', o->>'empresa_chave', v_sub, v_orig, nullif(o->>'inferido_por', ''), v_conf,
                 nullif(o->>'tipo_dito', ''), v_data, nullif(o->>'data_fato', '')::date,
                 nullif(o->>'valor', '')::numeric, nullif(o->>'moeda', ''), v_brl,
                 case when jsonb_typeof(o->'investidores') = 'array' then array(select jsonb_array_elements_text(o->'investidores')) end,
                 nullif(o->>'investidor_lider', ''), coalesce((o->>'extensao')::boolean, false),
                 (o->>'parceria_anunciada')::boolean, nullif(o->>'encerramento_oferta', '')::date, o->>'regra_versao',
-                case when v_conf = 'baixa' or v_sub is null then 'pendente' else 'nao_precisa' end,
-                v_carga)
+                case when v_conf = 'baixa' or v_sub is null or v_lote_motivo is not null then 'pendente' else 'nao_precisa' end,
+                v_lote_motivo, v_carga)
             returning id into v_op;
             n_op_novas := n_op_novas + 1;
         elsif e.excluido_em is not null then
@@ -314,17 +343,42 @@ begin
                          and abs(v_brl - e.valor_brl) > 0.15 * greatest(v_brl, e.valor_brl);
             n_sub := e.subtipo; n_orig := e.classificacao_origem; n_inf := e.inferido_por; n_conf := e.confianca;
             n_motivo := e.revisao_motivo;
-            if v_sub is not null and (e.subtipo is null or (e.classificacao_origem <> 'dito' and v_orig = 'dito')) then
-                -- dado melhor: preenche o que estava vazio, e o tipo dito vence o inferido
-                n_sub := v_sub; n_orig := v_orig; n_inf := nullif(o->>'inferido_por', ''); n_conf := v_conf;
-            elsif e.classificacao_origem = 'dito' and v_orig = 'dito' and e.subtipo is distinct from v_sub then
-                n_conf := 'baixa'; n_motivo := 'as matérias dizem tipos diferentes';
+            v_revista := e.revisao in ('feita', 'reaberta');
+            v_reabre := false;
+            v_motivos := array[v_lote_motivo];
+            if v_revista then
+                -- uma pessoa já reviu: a carga não troca o tipo, a origem nem a confiança, só aponta a contradição
+                if v_orig = 'dito' and v_sub is not null and e.subtipo is distinct from v_sub then
+                    v_motivos := v_motivos || format('matéria diz %s, a operação está como %s', v_sub, coalesce(e.subtipo, 'sem tipo'));
+                end if;
+            else
+                if v_sub is not null and (e.subtipo is null or (e.classificacao_origem <> 'dito' and v_orig = 'dito')) then
+                    if e.subtipo is not null and e.subtipo <> v_sub and abs(e.data_primeira_materia - v_data) > 10 then
+                        v_motivos := v_motivos || 'tipo inferido diferente do tipo dito'::text;
+                    end if;
+                    -- dado melhor: preenche o que estava vazio, e o tipo dito vence o inferido
+                    n_sub := v_sub; n_orig := v_orig; n_inf := nullif(o->>'inferido_por', ''); n_conf := v_conf;
+                elsif e.classificacao_origem = 'dito' and v_orig = 'dito' and e.subtipo is distinct from v_sub then
+                    n_conf := 'baixa';
+                    v_motivos := v_motivos || format('matéria diz %s, a operação está como %s', coalesce(v_sub, 'sem tipo'), coalesce(e.subtipo, 'sem tipo'));
+                elsif e.classificacao_origem = 'dito' and v_orig = 'inferido' and v_sub is not null and e.subtipo <> v_sub
+                      and abs(e.data_primeira_materia - v_data) > 10 then
+                    v_motivos := v_motivos || 'tipo inferido diferente do tipo dito'::text;
+                end if;
+                if n_conf = 'alta' and v_diverge then
+                    n_conf := 'media';
+                end if;
             end if;
-            if n_conf = 'alta' and v_diverge then
-                n_conf := 'media';
-            end if;
-            n_rev := case when e.revisao = 'feita' then 'feita'
-                          when n_sub is null or n_conf = 'baixa' then 'pendente'
+            -- só motivo que ainda não está escrito conta como contradição nova
+            foreach v_m in array v_motivos loop
+                if v_m is not null and position(v_m in coalesce(n_motivo, '')) = 0 then
+                    n_motivo := concat_ws('; ', n_motivo, v_m);
+                    v_reabre := true;
+                end if;
+            end loop;
+            n_rev := case when v_revista and v_reabre then 'reaberta'
+                          when v_revista then e.revisao
+                          when n_sub is null or n_conf = 'baixa' or n_motivo is not null then 'pendente'
                           else 'nao_precisa' end;
             update s10_operacoes set
                 subtipo = n_sub, classificacao_origem = n_orig, inferido_por = n_inf, confianca = n_conf,
@@ -340,7 +394,19 @@ begin
                 investidor_lider = coalesce(investidor_lider, nullif(o->>'investidor_lider', '')),
                 extensao = extensao or coalesce((o->>'extensao')::boolean, false),
                 encerramento_oferta = coalesce(encerramento_oferta, nullif(o->>'encerramento_oferta', '')::date)
-             where id = v_op;
+             where id = v_op
+               -- só grava quando algum campo muda
+               and (subtipo, classificacao_origem, inferido_por, confianca, revisao, revisao_motivo, tipo_dito,
+                    data_primeira_materia, data_fato, valor, moeda, valor_brl, valor_divergente, investidor_lider,
+                    extensao, encerramento_oferta)
+                   is distinct from
+                   (n_sub, n_orig, n_inf, n_conf, n_rev, n_motivo, coalesce(tipo_dito, nullif(o->>'tipo_dito', '')),
+                    least(data_primeira_materia, v_data), coalesce(data_fato, nullif(o->>'data_fato', '')::date),
+                    coalesce(valor, nullif(o->>'valor', '')::numeric), coalesce(moeda, nullif(o->>'moeda', '')),
+                    coalesce(valor_brl, v_brl), valor_divergente or v_diverge,
+                    coalesce(investidor_lider, nullif(o->>'investidor_lider', '')),
+                    extensao or coalesce((o->>'extensao')::boolean, false),
+                    coalesce(encerramento_oferta, nullif(o->>'encerramento_oferta', '')::date));
         end if;
         v_mapa := v_mapa || jsonb_build_object(o->>'chave', v_op);
         continue when e.excluido_em is not null;
@@ -364,8 +430,11 @@ begin
                     select 1 from s10_operacao_partes x
                      where x.operacao_id = v_op and x.papel = 'compradora' and x.excluido_em is null
                        and x.nome_chave <> s10_nome_chave(q->>'nome')) then
-                update s10_operacoes set revisao = 'pendente', revisao_motivo = 'duas compradoras diferentes'
-                 where id = v_op and revisao <> 'feita';
+                -- revisão já feita por pessoa volta como reaberta; motivo que já está escrito não reabre
+                update s10_operacoes set
+                    revisao = case when revisao in ('feita', 'reaberta') then 'reaberta' else 'pendente' end,
+                    revisao_motivo = concat_ws('; ', revisao_motivo, 'duas compradoras diferentes')
+                 where id = v_op and position('duas compradoras diferentes' in coalesce(revisao_motivo, '')) = 0;
             end if;
             insert into s10_operacao_partes (operacao_id, papel, nome, nome_chave, dominio, linkedin_url, cnpj,
                 empresa_id, empresa_candidata_id, casamento, carga_id)
@@ -379,7 +448,15 @@ begin
                 empresa_id = case when s10_operacao_partes.casamento in ('confirmado', 'recusado') then s10_operacao_partes.empresa_id
                                   else coalesce(s10_operacao_partes.empresa_id, excluded.empresa_id) end,
                 casamento = case when s10_operacao_partes.casamento in ('confirmado', 'recusado', 'dominio', 'linkedin', 'cnpj') then s10_operacao_partes.casamento
-                                 else excluded.casamento end;
+                                 else excluded.casamento end
+            -- só grava quando a carga traz algo que a parte ainda não tem
+            where (s10_operacao_partes.dominio is null and excluded.dominio is not null)
+               or (s10_operacao_partes.linkedin_url is null and excluded.linkedin_url is not null)
+               or (s10_operacao_partes.cnpj is null and excluded.cnpj is not null)
+               or (s10_operacao_partes.casamento not in ('confirmado', 'recusado')
+                   and s10_operacao_partes.empresa_id is null and excluded.empresa_id is not null)
+               or (s10_operacao_partes.casamento not in ('confirmado', 'recusado', 'dominio', 'linkedin', 'cnpj')
+                   and s10_operacao_partes.casamento <> excluded.casamento);
             n_partes := n_partes + 1;
         end loop;
     end loop;

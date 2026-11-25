@@ -36,20 +36,56 @@ com a versão que o Supabase devolver.
 
 ## Como a carga acha a operação que já existe
 
-1. Pela chave do lote, inclusive operação excluída. **Operação excluída não
-   volta**: é o falso positivo que alguém apagou. As matérias novas ficam
-   ligadas a ela, fora das filas, e nada mais muda.
+1. Pela chave do lote.
 2. Sem a chave, por família, empresa e data da primeira matéria a até 45 dias,
-   só entre as não excluídas. A chave do coletor leva o mês da primeira matéria
-   que ele viu, e esse mês muda quando a matéria mais antiga sai da janela de
-   leitura. Não vale como a mesma operação quando as duas dizem o tipo, os tipos
-   são diferentes e as datas estão a mais de 10 dias: semente em novembro e
-   série A em dezembro são duas rodadas.
+   a mais próxima. A chave do coletor leva o mês da primeira matéria que ele
+   viu, e esse mês muda quando a matéria mais antiga sai da janela de leitura.
+   Não vale como a mesma operação quando as duas dizem o tipo, os tipos são
+   diferentes e as datas estão a mais de 10 dias: semente em novembro e série A
+   em dezembro são duas rodadas.
+
+Os dois passos olham também as operações excluídas. **Operação excluída não
+volta**, nem quando a chave do coletor muda de mês: é o falso positivo que
+alguém apagou. Nada nela muda, nenhuma parte entra, e as matérias novas ficam
+ligadas a ela, fora das filas. Na mesma distância, a não excluída vem antes.
+A consequência: por 45 dias, uma operação nova da mesma família e da mesma
+empresa cai na excluída, a não ser que diga outro tipo a mais de 10 dias. Para
+ela voltar, uma pessoa restaura a operação excluída.
 
 Dado melhor numa rodada seguinte entra: subtipo vazio é preenchido, e o tipo
-dito pela matéria vence o inferido. Dois tipos ditos diferentes para a mesma
-operação, ou duas compradoras diferentes, baixam a confiança ou pedem revisão.
-Revisão feita por pessoa não é desfeita.
+dito pela matéria vence o inferido. Pedem revisão, com o motivo escrito em
+`revisao_motivo`:
+
+- dois tipos ditos diferentes para a mesma operação (a confiança cai para baixa);
+- tipo inferido e tipo dito diferentes, a mais de 10 dias um do outro;
+- duas compradoras diferentes.
+
+O coletor aplica as mesmas regras quando junta as matérias de um lote e manda o
+motivo no campo `revisao_motivo` da operação.
+
+## A revisão de uma pessoa
+
+`revisao` tem quatro estados: `nao_precisa`, `pendente` (a carga pede), `feita`
+(uma pessoa reviu) e `reaberta` (uma pessoa reviu e apareceu uma contradição
+nova). Com a revisão `feita` ou `reaberta`, a carga não troca o tipo, a origem
+nem a confiança: o que a pessoa corrigiu fica. Uma contradição nova grava o
+motivo e passa a revisão para `reaberta`, para a pessoa olhar o que mudou.
+
+`revisao_motivo` guarda todos os motivos já levantados, separados por `; `. É
+por ele que a carga sabe se uma contradição é nova. Quem marca a revisão como
+feita não apaga o motivo; se apagar, a mesma contradição reabre mais uma vez.
+A função que a fila de revisão vai usar para fechar a revisão ainda não existe
+(MOT-288): hoje é um `update` direto.
+
+## Auditoria sem ruído e índices
+
+A carga só grava a operação ou a parte quando algum campo muda. Uma carga
+idêntica repetida não escreve nenhuma linha na auditoria, que fica para as
+mudanças de verdade e para as decisões de pessoa.
+
+A migração cria três índices de expressão em `banco_central.empresas`, para o
+casamento não varrer a tabela por parte: `lower(dominio)`,
+`lower(linkedin_url)` e `s10_nome_chave(nome)`.
 
 Quem gravou é sempre `coletor_s10`: o autor não vem do lote.
 
@@ -79,26 +115,28 @@ depois sem o revoke.
 O revoke de privilégio padrão por esquema, sugerido na revisão, não tem efeito
 no Postgres: o EXECUTE que toda função nova dá a PUBLIC só sai com o revoke
 global, sem `in schema`, que vale para o banco inteiro e é decisão do
-repositório. Conferido num Postgres 16.
+repositório. Conferido num Postgres 16. Ficou decidido o esquema `s10_coletor`.
+
+Cuidado: pelo mesmo EXECUTE padrão, toda função criada no futuro dentro de
+`s10_coletor` fica executável pelo `s10_captura`. O esquema guarda só a função
+`carga`; função nova ali precisa de `revoke ... from public` explícito.
 
 ## Sobre nome de pessoa
 
 Estas tabelas não têm coluna de pessoa, mas o título e o trecho de matéria
 pública podem citar executivo, fundador ou investidor, e ficam guardados como
 vieram. Nos campos estruturados (nome da parte, investidores), o coletor tira o
-nome com cara de pessoa física por um filtro de prenomes, que reduz o risco e
-não o elimina.
+nome com cara de pessoa física por um filtro de prenomes e de cargos antes do
+nome ("empresário", "investidora"), que reduz o risco e não o elimina: passam o
+prenome raro, o prenome sozinho e o sobrenome sozinho.
 
 ## O que foi conferido
 
-Num Postgres 16 descartável, sobre a 0001, o simulacro do repositório do S01 e
-as duas migrações do S01, com o roteiro de `banco_central/testes/s10/`. Os 40
-blocos passaram, e o teste de fluxo do sinal do S01 continuou passando com as
-tabelas do S10 no banco. O roteiro cobre: a chave de nome igual à do Python, a
-carga repetida, o casamento, `cargas` e auditoria, a chave que muda entre
-rodadas, duas rodadas da mesma empresa, o dado melhor que entra depois, as duas
-compradoras, a operação excluída que não volta, as restrições, a decisão de
-ICP, a confirmação da candidata, o apagamento e o papel restrito.
+Num Postgres 16 descartável, sobre a cadeia real de migrações do banco central
+(34 arquivos: os 31 da main e os três do S01), com o roteiro de
+`banco_central/testes/s10/` (`roda.sh`). As 49 conferências passaram em
+25/11/2026, e os quatro arquivos de teste do S01 continuaram passando com as
+tabelas do S10 no banco. O que o roteiro cobre está no LEIA-ME de lá.
 
 No banco real (Postgres 17.6), conferido por consulta: o tipo `motor_sinais`
 existe em `cargas`, as duas migrações do S01 estão aplicadas, e as funções
@@ -106,8 +144,8 @@ existe em `cargas`, as duas migrações do S01 estão aplicadas, e as funções
 
 ## O que não foi conferido
 
-- A migração não rodou no banco de verdade. O simulacro tem menos colunas e
-  gatilhos que o repositório real.
+- A migração não rodou no banco de verdade, que é Postgres 17.6; o teste local
+  é 16.
 - O roteiro é manual: não roda na suíte do Python, porque pede um Postgres.
 - A rotina que preenche a proposta de ICP ainda não existe: toda parte nasce
   com a proposta "sem porte".

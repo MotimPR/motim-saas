@@ -166,9 +166,29 @@ def test_chaves_de_nome_url_e_veiculo():
     # Marca de empresa vence o prenome.
     ("Marisa Care", False), ("Alice Tecnologia", False), ("Banco Orbe", False), ("Bruno Capital", False),
     ("Acme", False), ("Grupo Orbe", False), ("", False), (None, False),
+    # Cargo antes do nome: sai o cargo, e bastam duas palavras ou um prenome comum.
+    ("Empresário João Silva", True), ("Investidora Zulmira Costa", True), ("Fundador Pedro", True),
+    ("Bilionário Zulmiro Costa", True), ("Investidora Kaszek", False), ("Sócia Capital Partners", False),
+    ("Empresário", False),
 ])
 def test_parece_pessoa(nome, pessoa):
     assert parece_pessoa(nome) is pessoa
+
+
+@pytest.mark.parametrize("titulo", [
+    "Empresário João Silva compra a Acme",
+    "Investidor Zulmiro Costa compra fatia da Acme",
+    "Acme é comprada pelo empresário Zulmiro Costa",
+    "Acme é adquirida pela investidora Zulmira Costa",
+])
+def test_cargo_antes_do_nome_nao_deixa_a_pessoa_virar_contraparte(titulo):
+    lida = ler_materia(titulo)
+    assert (lida.empresa, lida.contraparte, lida.contraparte_pessoa) == ("Acme", None, True)
+
+
+def test_fundo_apresentado_como_investidora_continua_contraparte():
+    lida = ler_materia("Acme é comprada pela Orbe Capital")
+    assert (lida.contraparte, lida.contraparte_pessoa) == ("Orbe Capital", False)
 
 
 def test_chave_de_nome_segue_os_mesmos_passos_do_sql():

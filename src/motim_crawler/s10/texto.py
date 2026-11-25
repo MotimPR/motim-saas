@@ -54,22 +54,43 @@ samuel sandra sergio silvia simone sofia tatiana thais thiago tiago valeria vane
 vitor viviane wagner walter william
 """.split())
 _ENCHIMENTO = frozenset({"fulano", "fulana", "beltrano", "beltrana", "sicrano", "sicrana"})
+# Cargos que os títulos põem antes do nome de uma pessoa ("Empresário Fulano de Tal compra a Acme").
+_CARGOS = frozenset("""
+empresario empresaria investidor investidora fundador fundadora cofundador cofundadora executivo executiva
+bilionario bilionaria herdeiro herdeira socio socia
+""".split())
 
 
 def parece_pessoa(nome: str | None) -> bool:
     """O nome tem cara de pessoa física, e não de empresa?
 
     Vale quando começa por um prenome comum, tem sobrenome e não leva marca de
-    empresa ("Banco", "Capital", "Tech"). É um filtro que reduz o risco de nome
-    de pessoa nos campos estruturados; não é garantia. Erra para os dois lados:
-    empresa com nome e sobrenome de gente cai aqui, e prenome raro passa.
+    empresa ("Banco", "Capital", "Tech"). Um cargo antes do nome ("Empresário",
+    "Investidora", "Fundador") é tirado antes da leitura e pesa a favor de
+    pessoa: depois dele, bastam duas palavras ou um prenome comum. É um filtro
+    que reduz o risco de nome de pessoa nos campos estruturados; não é
+    garantia. Erra para os dois lados: empresa com nome e sobrenome de gente
+    cai aqui, e passam o prenome raro, o prenome sozinho e o sobrenome sozinho.
     """
     palavras = plano(nome or "").split()
+    com_cargo = False
+    while palavras and palavras[0] in _CARGOS:
+        palavras, com_cargo = palavras[1:], True
     if not palavras or _MARCA_EMPRESA.search(" ".join(palavras)):
         return False
     if palavras[0] in _ENCHIMENTO:
         return True
+    if com_cargo:
+        return len(palavras) >= 2 or palavras[0] in _PRENOMES
     return palavras[0] in _PRENOMES and len(palavras) >= 2
+
+
+def cargo_antes_do_nome(texto: str, nome: str | None) -> bool:
+    """O texto traz um cargo de pessoa logo antes do nome ("comprada pelo empresário Fulano de Tal")?"""
+    alvo = plano(nome or "")
+    if not alvo:
+        return False
+    return re.search(r"\b(?:" + "|".join(sorted(_CARGOS)) + r")\s+" + re.escape(alvo) + r"\b", plano(texto)) is not None
 
 
 def url_chave(url: str) -> str:
