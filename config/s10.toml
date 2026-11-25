@@ -1,0 +1,123 @@
+# S10 do motor de sinais: captação de investimento e de M&A.
+#
+# Lido por motim_crawler/s10/config.py com tomllib. Toda chave é obrigatória e
+# chave desconhecida é erro. O desenho e as decisões estão no vault, na nota
+# "Motor de sinais - captação do S10".
+
+[user_agent]
+# Mesma regra da decisão 28 (config/paginas.toml): o User-Agent leva a URL da
+# página da Motim que explica o crawler e como pedir para sair. Enquanto o
+# valor for "a definir", nenhum pedido sai e o comando para com o motivo e com
+# o código de saída 7 (não configurado), que o workflow trata como "não rodou".
+url_sobre = "a definir"
+
+[coleta]
+intervalo_host_segundos = 2.0
+timeout_segundos = 20.0
+# Tetos da rodada inteira, contando robots.txt. Batido o teto, nenhum pedido sai
+# e o que ficou de fora aparece como falha no relatório. O histórico de 12 meses
+# faz cerca de 170 pedidos de busca e baixa até 2 arquivos da CVM.
+teto_pedidos = 400
+teto_bytes = 300_000_000
+
+[regra]
+# Câmbio e faixas de valor para inferir o tipo quando a matéria não diz.
+# Tudo hipótese, para o CEO revisar; o câmbio do dia entra numa versão seguinte.
+cambio_usd = 5.5
+cambio_eur = 6.0
+teto_pre_semente = 5_000_000
+teto_semente = 25_000_000
+teto_serie_a = 100_000_000
+teto_serie_b = 300_000_000
+
+# Portais que cobrem rodadas e M&A, lidos pelo feed público. "conferida" diz se
+# o endereço do feed, o robots.txt e os termos de uso do site já foram
+# conferidos numa rodada real: nenhum foi. A primeira simulação mede cada um, e
+# feed que redireciona ou falha aparece no relatório para o endereço ser
+# corrigido aqui. Só o título, o resumo do feed, a data e o link são lidos.
+[[portal]]
+codigo = "portal_startups"
+veiculo = "Startups"
+url = "https://startups.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_neofeed"
+veiculo = "NeoFeed"
+url = "https://neofeed.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_brazil_journal"
+veiculo = "Brazil Journal"
+url = "https://braziljournal.com/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_startupi"
+veiculo = "Startupi"
+url = "https://startupi.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_finsiders"
+veiculo = "Finsiders"
+url = "https://finsidersbrasil.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_latamlist"
+veiculo = "LatamList"
+url = "https://latamlist.com/feed/"
+conferida = false
+
+[google_news]
+# Busca do Google News em RSS: acha matérias de veículos sem feed próprio
+# (Pipeline Valor, Bloomberg Línea, Exame e outros) e cobre o histórico, com o
+# período na consulta. A fonte gravada é o veículo da matéria.
+# A CONFERIR antes de ligar em produção: os termos de uso do RSS do Google News.
+ligada = true
+termos = [
+  "startup capta rodada",
+  "recebe aporte milhões",
+  "rodada \"série A\"",
+  "rodada \"série B\"",
+  "rodada seed startup",
+  "investimento-anjo startup",
+  "private equity compra participação",
+  "corporate venture investe startup",
+  "adquire empresa aquisição",
+  "anuncia fusão empresas",
+  "emissão debêntures",
+  "FIDC capta fintech",
+  "IPO oferta pública de ações",
+]
+
+[cvm]
+# Documentos periódicos e eventuais (IPE) dos dados abertos da CVM.
+# A CONFERIR num arquivo real: endereço, nome do arquivo, codificação,
+# separador e colunas.
+ligada = true
+url = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/IPE/DADOS/ipe_cia_aberta_{ano}.zip"
+arquivo = "ipe_cia_aberta_{ano}.csv"
+teto_bytes = 80_000_000
+codificacao = "latin-1"
+separador = ";"
+coluna_empresa = "Nome_Companhia"
+coluna_cnpj = "CNPJ_Companhia"
+coluna_categoria = "Categoria"
+coluna_assunto = "Assunto"
+coluna_data = "Data_Entrega"
+coluna_link = "Link_Download"
+categorias = ["Fato Relevante", "Comunicado ao Mercado"]
+termos_assunto = [
+  "aquisicao", "incorporacao", "fusao", "combinacao de negocios", "alienacao de controle",
+  "oferta publica", "aumento de capital", "emissao de debentures", "follow-on",
+]
+
+[cade]
+# Atos de concentração do CADE. Desligado: falta medir qual caminho público dá
+# para ler sem robô de formulário (dados abertos, Diário Oficial ou pesquisa
+# processual). Não há leitor escrito para o CADE.
+ligada = false
+url = "a definir"

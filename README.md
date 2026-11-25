@@ -635,6 +635,31 @@ Falsos positivos cobertos por teste: "Diretor Jurídico", "Head of Legal" e "Adv
 
 **A leva e a lista do dia** usam a mesma ordem (`fila.chave_de_ordem`: Brasil, sem país, exterior; depois a nota e o id). A leva (`montar_leva`) aplica um decisor e uma ponte por empresa, contando os abordados na janela; a lista diária do Cowork (`montar_lista_do_dia`) leva 10 perfis, as 3 reconfirmações primeiro, e no máximo 2 pessoas da mesma empresa no dia (ver [Conferência pelo Cowork](#conferência-pelo-cowork)).
 
+## S10: captação de investimento e M&A (`src/motim_crawler/s10/`)
+
+O S10 é um sinal do motor de sinais do cockpit de pré-vendas: toda rodada de investimento, oferta, dívida e operação de M&A anunciada, de qualquer empresa. O desenho, a regra de classificação e as decisões estão no vault ("Motor de sinais - captação do S10" e "Motor de sinais - contrato entre os chats do S01 e do S10").
+
+Este pacote é a camada de captura, e por enquanto só simula:
+
+```
+python -m motim_crawler.s10 simular --dias 30 --saida saida_s10
+```
+
+- Lê os feeds públicos dos portais, a busca do Google News em RSS e os documentos da CVM (IPE), todos listados em `config/s10.toml`. Guarda de cada matéria só o título, o resumo do feed, o link e **a data de publicação da própria matéria**.
+- Classifica cada matéria (`regra.py`): operação, boato, fora do tema ou sem trecho; e, na operação, o subtipo dito ou inferido pelo valor.
+- Junta as matérias da mesma operação (`dedup.py`): chave por família, empresa e mês da primeira matéria; a operação vale pela data da primeira matéria. Quando os tipos divergem entre as matérias, a operação leva o motivo de revisão.
+- Escreve `relatorio.md` (fontes, matérias por leitura, operações por tipo e por idade, operações na janela) e `lote.json`, no formato da função `banco_central.s10_carga`.
+
+Regras de conduta, as mesmas do GET simples: User-Agent com a página da Motim sobre o crawler (com `url_sobre = "a definir"` nenhum pedido sai, e o comando termina com o código 7), robots.txt lido e obedecido, parada do host no primeiro 403 ou 429, redirecionamento não seguido, intervalo por host e teto de pedidos e de bytes por rodada. O texto inteiro da matéria nunca é lido, e nada contorna paywall.
+
+Sobre nome de pessoa: o coletor não busca dado de pessoa, mas título e resumo de matéria pública podem citar executivo, fundador ou investidor, e ficam no lote como vieram. Nos campos estruturados (empresa, contraparte, investidores), nome com cara de pessoa física sai, por um filtro de prenomes e de cargos antes do nome que reduz o risco e não o elimina. O relatório, que vai para o resumo do GitHub Actions, só leva a empresa principal, o tipo, o valor, a data e o link.
+
+O que ainda não foi conferido numa rodada real: o endereço de cada feed, os termos de uso de cada site e do RSS do Google News, e o layout do arquivo da CVM. A primeira simulação mede cada fonte, e a falha aparece no relatório com o motivo. O CADE está desligado e não tem leitor.
+
+Limite conhecido da regra: o nome da empresa sai do título por posição (o que vem logo antes do verbo). Nos 391 trechos da prévia por busca de 24/11/2026, a regra reconheceu 293 das 348 operações e achou a empresa certa em 69 delas, com 168 sem empresa identificada e 56 com o nome errado. Trecho de busca não é título de matéria, então o número com os feeds deve ser outro e ainda não foi medido. Matéria sem empresa identificada não cria operação: fica para revisão.
+
+O workflow `.github/workflows/s10-simulacao.yml` roda a simulação nos dias úteis e por disparo manual, sem segredo e sem gravar em banco. As duas migrações da camada de captura foram aplicadas em 25/11/2026 (`banco_central/migracoes/20261125024852_s10_captura.sql` e `20261125024907_s10_papel_captura.sql`), e o roteiro de teste delas está em `banco_central/testes/s10/`. Nada grava por elas ainda: a gravação só liga depois das correções NOVO-1, NOVO-2 e NOVO-3 da quarta revisão do PR 22.
+
 ## Estrutura
 
 ```
