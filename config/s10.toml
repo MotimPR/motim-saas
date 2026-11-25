@@ -88,6 +88,19 @@ termos = [
   "IPO oferta pública de ações",
 ]
 
+[brave_news]
+# Busca de notícias da Brave (MOT-267), com os termos de [google_news]: uma
+# consulta por termo e por rodada, com o período inteiro. É uma API
+# contratada; o robô nunca abre a matéria. A chave fica no cofre do ambiente
+# das sessões do Claude e é lida de MOTIM_BRAVE_TOKEN; sem ela (no Actions,
+# por exemplo) a fonte não roda e o relatório diz isso, sem contar como falha.
+# Decisão 21: só a cota gratuita (1.000 consultas por mês, config/brave.toml),
+# dividida com o robô de ex-alunos. Hipótese: 13 termos por dia útil dão cerca
+# de 290 consultas por mês.
+ligada = true
+quantos = 20
+teto_consultas_rodada = 13
+
 [cvm]
 # Documentos periódicos e eventuais (IPE) dos dados abertos da CVM.
 # A CONFERIR num arquivo real: endereço, nome do arquivo, codificação,

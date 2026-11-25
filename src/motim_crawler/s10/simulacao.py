@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from motim_crawler.s10 import VERSAO_REGRA
+from motim_crawler.s10 import VERSAO_REGRA, brave_news
 from motim_crawler.s10.cliente import LIDA, ClienteFeeds
 from motim_crawler.s10.config import ConfigS10
 from motim_crawler.s10.cvm import CvmLayout, ler_ipe
@@ -118,6 +118,18 @@ def coletar(cliente: ClienteFeeds, config: ConfigS10, *, hoje: date, dias: int) 
                 materias.extend(itens)
         situacoes.append(SituacaoFonte("google_news", pedidos, lidos, achadas,
                                        tuple(f"{motivo} ({n} pedidos)" for motivo, n in falhas.most_common())))
+
+    if config.brave_ligada:
+        itens, sb = brave_news.buscar(cliente.transporte, config.termos, desde=desde, ate=hoje, quantos=config.brave_quantos,
+                                      teto_consultas=config.brave_teto_consultas, user_agent=cliente.user_agent,
+                                      timeout=cliente.timeout, dormir=cliente.dormir)
+        materias.extend(itens)
+        if sb.sem_chave:
+            # Sem a chave (é o caso do Actions), a fonte não roda: não é falha da fonte.
+            situacoes.append(SituacaoFonte(f"{brave_news.FONTE} (sem a chave {brave_news.VARIAVEL_TOKEN}: não rodou)", 0, 0, 0))
+        else:
+            falhas_brave = tuple(sb.falhas) + ((f"{sb.pendentes} termos pendentes",) if sb.pendentes else ())
+            situacoes.append(SituacaoFonte(brave_news.FONTE, sb.pedidos, sb.lidos, sb.materias, falhas_brave))
 
     if config.cvm_ligada:
         pedidos = lidos = achadas = 0

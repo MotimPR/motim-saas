@@ -68,12 +68,14 @@ class ClienteFeeds:
                  teto_pedidos: int = TETO_PEDIDOS_RODADA, teto_bytes: int = TETO_BYTES_RODADA,
                  dormir: Callable[[float], None] = time.sleep, agora: Callable[[], float] = time.monotonic) -> None:
         self._transporte = transporte
+        self.transporte = transporte
         self.user_agent = user_agent(contato)
         self.timeout = timeout
         self.intervalo_host = intervalo_host
         self.teto_pedidos = teto_pedidos
         self.teto_bytes = teto_bytes
         self._dormir = dormir
+        self.dormir = dormir
         self._agora = agora
         self.pedidos = 0
         self.bytes_lidos = 0

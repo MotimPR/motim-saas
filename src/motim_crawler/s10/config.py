@@ -52,6 +52,9 @@ class ConfigS10:
     cvm_teto_bytes: int
     cvm_layout: LayoutIpe
     cade_ligada: bool
+    brave_ligada: bool = False
+    brave_quantos: int = 20
+    brave_teto_consultas: int = 0
 
 
 def _secao(dados: dict[str, Any], nome: str, chaves: set[str]) -> dict[str, Any]:
@@ -97,7 +100,7 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigS10:
         raise ErroConfigS10(f"configuração do S10 não encontrada em {destino}") from None
     except tomllib.TOMLDecodeError as exc:
         raise ErroConfigS10(f"configuração do S10 ilegível em {destino}: {exc}") from None
-    sobram = set(dados) - {"user_agent", "coleta", "regra", "portal", "google_news", "cvm", "cade"}
+    sobram = set(dados) - {"user_agent", "coleta", "regra", "portal", "google_news", "brave_news", "cvm", "cade"}
     if sobram:
         raise ErroConfigS10(f"seções desconhecidas: {', '.join(sorted(sobram))}")
 
@@ -129,6 +132,10 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigS10:
     cvm = _secao(dados, "cvm", {"ligada", "url", "arquivo", "teto_bytes", "codificacao", "separador", "coluna_empresa",
                                 "coluna_cnpj", "coluna_categoria", "coluna_assunto", "coluna_data", "coluna_link",
                                 "categorias", "termos_assunto"})
+    brave = _secao(dados, "brave_news", {"ligada", "quantos", "teto_consultas_rodada"})
+    if not (isinstance(brave["quantos"], int) and 1 <= brave["quantos"] <= 50
+            and isinstance(brave["teto_consultas_rodada"], int) and brave["teto_consultas_rodada"] >= 0):
+        raise ErroConfigS10("[brave_news] quantos vai de 1 a 50 e teto_consultas_rodada é um inteiro de 0 para cima")
     cade = _secao(dados, "cade", {"ligada", "url"})
     if cade["ligada"]:
         raise ErroConfigS10("[cade] não liga: ainda não há leitor do CADE")
@@ -138,4 +145,5 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigS10:
     return ConfigS10(contato, float(coleta["intervalo_host_segundos"]), float(coleta["timeout_segundos"]),
                      coleta["teto_pedidos"], coleta["teto_bytes"], faixas,
                      tuple(portais), bool(gn["ligada"]), tuple(t.strip() for t in gn["termos"]), bool(cvm["ligada"]),
-                     _https(cvm["url"], "[cvm] url"), int(cvm["teto_bytes"]), layout, False)
+                     _https(cvm["url"], "[cvm] url"), int(cvm["teto_bytes"]), layout, False,
+                     bool(brave["ligada"]), brave["quantos"], brave["teto_consultas_rodada"])
