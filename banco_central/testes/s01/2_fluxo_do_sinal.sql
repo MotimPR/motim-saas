@@ -197,18 +197,28 @@ begin
   assert banco_central.sinal_rascunho_confere(rl, 'growth') = 'enviado';
   assert banco_central.sinal_marca_enviado(v, rl, 'bdr') = 'enviado';
   assert (select email_enviado_em is not null and linkedin_enviado_em is not null from banco_central.v_s01_fila where sinal_id = v);
+  begin perform banco_central.sinal_descarta(v, 'teste', 'ceo'); ok := false; exception when others then ok := true; end;
+  assert ok, 'sinal enviado não pode ser descartado';
   -- performance: o envio é o toque enviado com sinal_id
   with r as (insert into banco_central.respostas (inscricao_id, tipo) select inscricao_id, 'humana' from banco_central.toques where id = tq returning inscricao_id)
   insert into banco_central.reunioes (inscricao_id, situacao) select inscricao_id, 'marcada' from r;
   assert (select contatos_abordados = 1 and responderam = 1 and reunioes = 1 from banco_central.v_performance_sinal where codigo_sinal = 'S01'), 'performance do S01';
 
-  -- cortar: o sinal só é descartado quando todos os canais com rascunho foram cortados
+  -- cortar corta só o canal; descartar o sinal é decisão à parte (sinal_descarta)
   select s.id into v from banco_central.sinais s join banco_central.pessoas p on p.id=s.pessoa_id where p.chave='t:e1';
   insert into banco_central.sinal_rascunhos (sinal_id, canal, texto) values (v, 'email', 'Texto.') returning id into re;
   insert into banco_central.sinal_rascunhos (sinal_id, canal, texto) values (v, 'linkedin', 'Convite.') returning id into rl;
   assert banco_central.sinal_rascunho_revisa(rl, 'cortar', 'sem convite para esta conta', 'ceo') = 'rascunho', 'um canal cortado não descarta o sinal';
-  assert banco_central.sinal_rascunho_revisa(re, 'cortar', 'empresa em recuperação judicial', 'ceo') = 'descartado';
-  assert (select motivo_descarte like 'decisão do CEO: %empresa em recuperação judicial%' from banco_central.sinais where id=v);
+  -- todos os canais cortados: o sinal espera texto novo ou o descarte, que é decisão à parte
+  assert banco_central.sinal_rascunho_revisa(re, 'cortar', 'texto fora do tom', 'ceo') = 'ajustar', 'cortar os dois canais não descarta o sinal';
+  assert (select motivo_descarte is null from banco_central.sinais where id = v);
+  begin perform banco_central.sinal_descarta(v, '  ', 'ceo'); ok := false; exception when others then ok := true; end;
+  assert ok, 'descartar sem o porquê devia falhar';
+  assert banco_central.sinal_descarta(v, 'empresa em recuperação judicial', 'ceo') = 'descartado';
+  assert (select motivo_descarte = 'empresa em recuperação judicial' from banco_central.sinais where id=v);
+  -- sinal descartado não volta sozinho com um rascunho novo
+  insert into banco_central.sinal_rascunhos (sinal_id, canal, versao, texto) values (v, 'email', 2, 'Texto novo.');
+  assert (select situacao from banco_central.sinais where id = v) = 'descartado', 'rascunho novo não reabre sinal descartado';
   assert (select motivo_fora = 'descartado' and not pontua from banco_central.v_s01_avaliacao where sinal_id = v);
   assert banco_central.sinais_expira() = 1, 'só a4 (120 dias) expira';
   -- carimbo: quem revisou fica em atualizado_por; a auditoria registrou as duas tabelas novas

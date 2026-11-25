@@ -138,7 +138,8 @@ begin
   insert into banco_central.sinal_rascunhos (sinal_id, canal, texto) values (pg_temp.sinal('m3'), 'email', 'Texto.') returning id into r;
   begin perform banco_central.sinal_rascunho_revisa(r, 'aprovado', null, 'ceo'); ok := false; exception when others then ok := true; end;
   assert ok, 'aprovar sinal fora da regra devia falhar';
-  assert banco_central.sinal_rascunho_revisa(r, 'cortar', 'já falamos com duas pessoas', 'ceo') = 'descartado';
+  assert banco_central.sinal_rascunho_revisa(r, 'cortar', 'já falamos com duas pessoas', 'ceo') = 'ajustar';
+  assert banco_central.sinal_descarta(pg_temp.sinal('m3'), 'já falamos com duas pessoas', 'ceo') = 'descartado';
   assert banco_central.sinal_bloqueio(-1) = 'o sinal não existe';
   raise notice 'ITEM 4: opt-out, vencido e fora da regra não passam';
 end $$;
