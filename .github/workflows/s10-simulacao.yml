@@ -53,7 +53,8 @@ jobs:
           python -m motim_crawler.s10 simular --dias "$DIAS" --saida saida_s10
           codigo=$?
           echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
-          if [ -f saida_s10/relatorio.md ]; then cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"; fi
+          # O relatório também vai para o log, para ser lido pela API de logs (ele não tem título, trecho nem pessoa).
+          if [ -f saida_s10/relatorio.md ]; then cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"; cat saida_s10/relatorio.md; fi
           # 7 é "não configurado": falta o contato do User-Agent. Nada rodou.
           if [ "$codigo" -eq 7 ]; then
             echo "A simulação do S10 não rodou: falta o contato do User-Agent em config/s10.toml." >> "$GITHUB_STEP_SUMMARY"
