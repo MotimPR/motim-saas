@@ -24,9 +24,9 @@ from motim_crawler import ia as ia_cliente
 from motim_crawler.ia_config import ErroConfigIA
 from motim_crawler.ia_config import carregar_config as carregar_config_ia
 from motim_crawler.paginas.transporte import transporte_urllib
+from motim_crawler.s10 import gravar as gravacao
 from motim_crawler.s10.cliente import ClienteFeeds
 from motim_crawler.s10.config import ErroConfigS10, carregar_config
-from motim_crawler.s10 import gravar as gravacao
 from motim_crawler.s10.feeds import BRASILIA
 from motim_crawler.s10.simulacao import montar_lote, relatorio, simular
 
