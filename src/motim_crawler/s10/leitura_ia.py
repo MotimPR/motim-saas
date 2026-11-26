@@ -40,6 +40,7 @@ Para cada registro, responda:
 - `operacao`: "sim" se o texto afirma uma operação FEITA ou ANUNCIADA da própria empresa: investimento recebido (anjo, pré-semente, semente, série A, B, C ou maior, crescimento, private equity, corporate venture), dívida (debênture, FIDC, CRI, CRA, notas), abertura de capital ou oferta de ações, ou M&A (compra, venda de controle, fusão). "boato" se fala de negociação, intenção ou plano ("pode", "estuda", "negocia", "busca captar"). "nao" para todo o resto: fundo ou gestora captando para si, lista, ranking, análise de mercado, opinião, evento, esporte, resultado trimestral, ações caindo ou subindo.
 - `empresa`: a empresa principal, como escrita no texto. Investimento ou dívida: quem RECEBEU o dinheiro. M&A: a empresa COMPRADA (na fusão, a primeira citada). "" se o texto não diz.
 - `tipo`: um de anjo, pre_semente, semente, serie_a, serie_b, serie_c_mais, crescimento, private_equity, corporate, divida, abertura_capital, ma_aquisicao, ma_fusao, ou "".
+  Compra de participação minoritária, sem controle (menos da metade), é corporate, e a empresa principal é a que recebeu a participação. ma_aquisicao só quando o comprador leva o controle.
 - `tipo_origem`: "dito" se o texto diz o tipo com palavras; "inferido" se você deduziu; "" se não há tipo.
 
 Regras: sem texto que prove, `operacao` é "nao" e os campos ficam vazios. Nome de pessoa não é empresa e não entra em nenhum campo.

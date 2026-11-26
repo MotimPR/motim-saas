@@ -24,6 +24,7 @@ from motim_crawler import ia as ia_cliente
 from motim_crawler.ia_config import ErroConfigIA
 from motim_crawler.ia_config import carregar_config as carregar_config_ia
 from motim_crawler.paginas.transporte import transporte_urllib
+from motim_crawler.s10 import gravar as gravacao
 from motim_crawler.s10.cliente import ClienteFeeds
 from motim_crawler.s10.config import ErroConfigS10, carregar_config
 from motim_crawler.s10.feeds import BRASILIA
@@ -33,7 +34,7 @@ SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR = 0,
 
 
 def main(argv: list[str] | None = None, *, transporte=transporte_urllib, hoje: date | None = None,
-         dormir=None, saida=None, erro=None, cliente_ia_pronto=None) -> int:
+         dormir=None, saida=None, erro=None, cliente_ia_pronto=None, conexao_pronta=None) -> int:
     # A saída é resolvida na chamada, não na definição, para valer a do momento.
     saida, erro = saida or sys.stdout, erro or sys.stderr
     parser = argparse.ArgumentParser(prog="python -m motim_crawler.s10", description="S10: captação de investimento e M&A")
@@ -42,10 +43,14 @@ def main(argv: list[str] | None = None, *, transporte=transporte_urllib, hoje: d
     sim.add_argument("--dias", type=int, default=30, help="quantos dias para trás (padrão: 30; histórico: 365)")
     sim.add_argument("--saida", required=True, help="pasta onde ficam relatorio.md e lote.json")
     sim.add_argument("--config", help="caminho do s10.toml (padrão: config/s10.toml)")
+    grv = sub.add_parser("gravar", help=f"grava o lote no banco central pela conexão de {gravacao.VARIAVEL_URL}")
+    grv.add_argument("--lote", required=True, help="o lote.json escrito pela simulação")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return SAIDA_OK if exc.code == 0 else SAIDA_ARGUMENTO
+    if args.comando == "gravar":
+        return _gravar(args.lote, conexao_pronta, saida, erro)
     if not 1 <= args.dias <= 730:
         print("erro: --dias precisa ficar entre 1 e 730", file=erro)
         return SAIDA_ARGUMENTO
@@ -91,6 +96,35 @@ def main(argv: list[str] | None = None, *, transporte=transporte_urllib, hoje: d
     if resultado.houve_falha:
         print("aviso: alguma fonte falhou; veja a seção Fontes do relatório", file=erro)
         return SAIDA_PARCIAL
+    return SAIDA_OK
+
+
+def _gravar(caminho: str, conexao_pronta, saida, erro) -> int:
+    try:
+        lote = gravacao.ler_lote(caminho)
+    except gravacao.ErroGravacao as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_ARGUMENTO
+    conexao = conexao_pronta
+    if conexao is None:
+        url = gravacao.url_do_ambiente()
+        if url is None:
+            print(f"erro: {gravacao.VARIAVEL_URL} não definido: a gravação está desligada e nada foi gravado.", file=erro)
+            return SAIDA_SEM_CONFIGURAR
+        try:
+            conexao = gravacao.conectar(url)
+        except gravacao.ErroGravacao as exc:
+            print(f"erro: {exc}", file=erro)
+            return SAIDA_FALHA
+    try:
+        resumo = gravacao.gravar(lote, conexao)
+    except gravacao.ErroGravacao as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_FALHA
+    finally:
+        if conexao_pronta is None:
+            conexao.close()
+    print("gravação: " + json.dumps(resumo, ensure_ascii=False, sort_keys=True), file=saida)
     return SAIDA_OK
 
 
