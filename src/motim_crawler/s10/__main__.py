@@ -15,10 +15,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from motim_crawler import ia as ia_cliente
+from motim_crawler.ia_config import ErroConfigIA
+from motim_crawler.ia_config import carregar_config as carregar_config_ia
 from motim_crawler.paginas.transporte import transporte_urllib
 from motim_crawler.s10.cliente import ClienteFeeds
 from motim_crawler.s10.config import ErroConfigS10, carregar_config
@@ -29,7 +33,7 @@ SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR = 0,
 
 
 def main(argv: list[str] | None = None, *, transporte=transporte_urllib, hoje: date | None = None,
-         dormir=None, saida=None, erro=None) -> int:
+         dormir=None, saida=None, erro=None, cliente_ia_pronto=None) -> int:
     # A saída é resolvida na chamada, não na definição, para valer a do momento.
     saida, erro = saida or sys.stdout, erro or sys.stderr
     parser = argparse.ArgumentParser(prog="python -m motim_crawler.s10", description="S10: captação de investimento e M&A")
@@ -60,7 +64,19 @@ def main(argv: list[str] | None = None, *, transporte=transporte_urllib, hoje: d
     cliente = ClienteFeeds(transporte, contato=config.contato, timeout=config.timeout,
                            intervalo_host=config.intervalo_host, teto_pedidos=config.teto_pedidos,
                            teto_bytes=config.teto_bytes, **extras)
-    resultado = simular(cliente, config, hoje=hoje, dias=args.dias)
+    cliente_ia, ia_sem_chave = None, False
+    if config.ia_ligada:
+        if cliente_ia_pronto is not None:
+            cliente_ia = cliente_ia_pronto
+        elif os.environ.get(ia_cliente.VARIAVEL_TOKEN, "").strip():
+            try:
+                cliente_ia = ia_cliente.ClienteAnthropic(modelo=carregar_config_ia().modelo, max_tokens=8000,
+                                                         timeout=120.0)
+            except (ErroConfigIA, ia_cliente.ErroConfiguracaoIA) as exc:
+                print(f"aviso: leitura por IA desligada nesta rodada: {exc}", file=erro)
+        else:
+            ia_sem_chave = True
+    resultado = simular(cliente, config, hoje=hoje, dias=args.dias, cliente_ia=cliente_ia, ia_sem_chave=ia_sem_chave)
 
     pasta = Path(args.saida)
     pasta.mkdir(parents=True, exist_ok=True)

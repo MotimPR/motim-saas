@@ -134,6 +134,18 @@ ligada = true
 quantos = 20
 teto_consultas_rodada = 13
 
+[leitura_ia]
+# Leitura por IA das matérias da Brave (MOT-289): a IA decide se é operação e
+# qual é a empresa. Medição de 26/11/2026 com os títulos reais: a regra chamou
+# de operação 121 de 183 matérias que não eram, e a IA, 17. Decisão do growth
+# em 26/11: ligar no Actions. O modelo vem de config/ia.toml (decisão 25) e a
+# chave, de MOTIM_ANTHROPIC_TOKEN (no Actions, o segredo de mesmo nome); sem
+# ela, as matérias ficam com a leitura da regra e o relatório diz isso.
+# Hipótese: cerca de 260 matérias por rodada, em lotes de 25, dão 11 chamadas.
+ligada = true
+tamanho_lote = 25
+teto_chamadas_rodada = 15
+
 [cvm]
 # Documentos periódicos e eventuais (IPE) dos dados abertos da CVM.
 # A CONFERIR num arquivo real: endereço, nome do arquivo, codificação,

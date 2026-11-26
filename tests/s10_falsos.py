@@ -67,6 +67,10 @@ termos = ["startup capta rodada"]
 ligada = false
 quantos = 20
 teto_consultas_rodada = 13
+[leitura_ia]
+ligada = false
+tamanho_lote = 25
+teto_chamadas_rodada = 15
 [cvm]
 ligada = true
 url = "https://dados.example/ipe_cia_aberta_{ano}.zip"
