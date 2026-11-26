@@ -53,12 +53,16 @@ for f in "$RAIZ"/design/s10/*_rascunho.sql; do
   echo "rascunho aplicado: $(basename "$f")"
 done
 
-esperados=$(grep -c "raise notice 'ok" "$AQUI/1_captura_e_decisao.sql")
-if $PSQL -d s10_teste -q -v ON_ERROR_STOP=1 < "$AQUI/1_captura_e_decisao.sql" > "$TMP/saida.txt" 2>&1; then
-  passaram=$(grep -c "NOTICE: *ok" "$TMP/saida.txt" || true)
-else
-  cat "$TMP/saida.txt"; echo "FALHOU: o roteiro do S10 parou no erro acima"; exit 1
-fi
+# Os roteiros numerados rodam em ordem, no mesmo banco.
+esperados=0; passaram=0
+for r in "$AQUI"/[0-9]_*.sql; do
+  esperados=$((esperados + $(grep -c "raise notice 'ok" "$r")))
+  if $PSQL -d s10_teste -q -v ON_ERROR_STOP=1 < "$r" > "$TMP/saida.txt" 2>&1; then
+    passaram=$((passaram + $(grep -c "NOTICE: *ok" "$TMP/saida.txt" || true)))
+  else
+    cat "$TMP/saida.txt"; echo "FALHOU: o roteiro $(basename "$r") parou no erro acima"; exit 1
+  fi
+done
 [ -n "${MANTER:-}" ] || $PSQL -d postgres -q -c "drop database if exists s10_teste" 2> /dev/null
 # O papel s10_captura é do servidor, não do banco: fica criado, sem login.
 echo "roteiro do S10: $passaram de $esperados conferências passaram"

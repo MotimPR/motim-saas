@@ -30,6 +30,16 @@ O que ela não muda, por decisão do growth em 25/11/2026: no M&A, uma segunda a
 
 As seções abaixo descrevem as migrações aplicadas. Onde o rascunho muda a regra, vale o que está nesta seção, depois de aplicado.
 
+## A parte confirmada vira sinal, em rascunho (MOT-288)
+
+`design/s10/s10_sinal_rascunho.sql` (nome no Supabase `s10_sinal`). Depende da `s10_revisao_e_limites`. Não aplicada: espera a revisão da sessão do repositório e o OK do growth.
+
+- `s10_tipos_rodada`: pontos, ação, família e janela de cada tipo, espelho da aba Tipos de rodada da planilha do motor (a fonte). Pontos e ações são hipótese até a revisão do CEO. Abertura de capital fica em abordar (decisão do growth de 25/11).
+- `s10_registra_sinal(parte, por)`: a parte com decisão ICP ou acompanhar vira linha em `sinais` (`codigo_sinal = S10`, `tipo = rodada_ou_ma`), com a matéria mais antiga como evidência principal e todas as matérias em `sinal_evidencias`. Situação: abordar vira `novo`; corporate sem parceria anunciada e a decisão acompanhar viram `acompanhar` (a decisão acompanhar vale 5 pontos); dívida vira `registrado`. Chave `S10|empresa|família|mês`. Recusa parte sem empresa confirmada, operação com revisão aberta, sem tipo, sem matéria ou fora da janela. Roda de novo sem duplicar.
+- `s10_corrige_tipo(parte, tipo, por)`: descarta e exclui (marcação) o sinal que existia, se não foi enviado, fecha a revisão com o tipo certo e devolve a parte à qualificação, sem decisão.
+- Tipo confirmado por pessoa sem o texto dizer entra como `inferido`, com `detalhes.tipo_confirmado_por_pessoa`.
+- Nenhuma das funções é executável pelo papel `s10_captura`.
+
 ## A migração seguinte, em rascunho (MOT-295)
 
 `design/s10/s10_revisao_e_limites_rascunho.sql` (nome no Supabase: `s10_revisao_e_limites`) **não foi aplicada** e espera a revisão e o OK do growth. Não cria nem altera tabela, visão ou índice: cria duas funções e troca o corpo da `banco_central.s10_carga`. Fecha os três achados baixos da revisão do PR 29, que são a condição para ligar a gravação, e dá a função para fechar a revisão. Depois de aplicada, o arquivo vai para `banco_central/migracoes/<versão>_s10_revisao_e_limites.sql` e sai desta pasta.

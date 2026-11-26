@@ -4,7 +4,7 @@ Rodam num Postgres local e descartável, com dados inventados. Nenhuma pessoa ou
 
 ## Como rodar
 
-O roteiro roda sobre a cadeia real de migrações do banco central (todos os arquivos de `banco_central/migracoes/`, em ordem de versão, com as do S01 e as duas do S10, aplicadas em 25/11/2026) e, por fim, `1_captura_e_decisao.sql`.
+O roteiro roda sobre a cadeia real de migrações do banco central (todos os arquivos de `banco_central/migracoes/`, em ordem de versão, com as do S01 e as duas do S10, aplicadas em 25/11/2026) e, por fim, os roteiros numerados, em ordem, no mesmo banco: `1_captura_e_decisao.sql` (a camada de captura) e `2_sinal.sql` (a parte confirmada vira sinal, do rascunho `s10_sinal`). O `2_sinal.sql` roda numa transação desfeita no fim, para deixar o banco como o roteiro 1 deixou.
 
 ```bash
 PSQL="psql -h /caminho/do/socket" banco_central/testes/s10/roda.sh [pasta_extra]
@@ -41,6 +41,8 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 - as restrições, a decisão de ICP, a confirmação da empresa candidata, o apagamento direto e em cascata e o papel restrito.
 
 ## Última conferência
+
+Em 26/11/2026, num Postgres 16 local: as 49 migrações de `banco_central/migracoes/` e os rascunhos `s10_revisao_e_limites` e `s10_sinal` aplicaram, as 77 conferências passaram (69 do roteiro 1 e 8 do roteiro 2), e os nove arquivos de teste do S01 continuaram passando. Desligar a checagem da janela no rascunho faz o roteiro 2 parar.
 
 Em 25/11/2026, num Postgres 16 local: as 43 migrações de `banco_central/migracoes/` (com as três do S10, já aplicadas no banco real) e o rascunho `design/s10/s10_revisao_e_limites_rascunho.sql` aplicaram, as 69 conferências passaram, e os cinco arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.
 
