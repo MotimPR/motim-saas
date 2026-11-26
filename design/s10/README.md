@@ -30,14 +30,15 @@ O que ela não muda, por decisão do growth em 25/11/2026: no M&A, uma segunda a
 
 As seções abaixo descrevem as migrações aplicadas. Onde o rascunho muda a regra, vale o que está nesta seção, depois de aplicado.
 
-## A parte confirmada vira sinal, em rascunho (MOT-288)
+## A parte confirmada vira sinal (MOT-288), aplicada
 
-`design/s10/s10_sinal_rascunho.sql` (nome no Supabase `s10_sinal`). Depende da `s10_revisao_e_limites`. Não aplicada: espera a revisão da sessão do repositório e o OK do growth.
+`banco_central/migracoes/20261126174516_s10_sinal.sql` (nome no Supabase `s10_sinal`) **foi aplicada em 26/11/2026**, depois da revisão da sessão do repositório (PR 41) e do OK do growth, e o arquivo é idêntico ao que ficou gravado no banco (md5 f8023c06518a19b6e43f8ff50794b7c1, do arquivo sem a quebra de linha final). Depende da `s10_revisao_e_limites`.
 
 - `s10_tipos_rodada`: pontos, ação, família e janela de cada tipo, espelho da aba Tipos de rodada da planilha do motor (a fonte). Pontos e ações são hipótese até a revisão do CEO. Abertura de capital fica em abordar (decisão do growth de 25/11).
 - `s10_registra_sinal(parte, por)`: a parte com decisão ICP ou acompanhar vira linha em `sinais` (`codigo_sinal = S10`, `tipo = rodada_ou_ma`), com a matéria mais antiga como evidência principal e todas as matérias em `sinal_evidencias`. Situação: abordar vira `novo`; corporate sem parceria anunciada e a decisão acompanhar viram `acompanhar` (a decisão acompanhar vale 5 pontos); dívida vira `registrado`. Chave `S10|empresa|família|mês`. Recusa parte sem empresa confirmada, operação com revisão aberta, sem tipo, sem matéria ou fora da janela. Roda de novo sem duplicar.
 - `s10_corrige_tipo(parte, tipo, por)`: o tipo é da operação, então a correção vale para todas as partes: descarta e exclui (marcação) os sinais de todas elas, fecha a revisão com o tipo certo e devolve todas à qualificação, sem decisão. Recusa se alguma parte tem sinal enviado.
 - `s10_fecha_revisao` refeita: confere o tipo contra `s10_tipos_rodada`, com mensagem própria, e, quando a pessoa troca o tipo, grava a origem `inferido` (sem `inferido_por`); o `tipo_dito` fica como registro do que o texto dizia. Correções da revisão da sessão do repositório de 26/11/2026.
+- Caso conhecido, aceito pelo growth (MOT-311, prioridade baixa): quando duas operações da mesma empresa, família e mês caem na mesma chave e dividem o sinal, corrigir o tipo de uma delas descarta e exclui o sinal compartilhado, e a parte da outra operação fica apontando para ele com a decisão ICP. Recupera chamando `s10_registra_sinal` de novo nessa parte. A próxima migração do S10 trata o caso.
 - Tipo confirmado por pessoa sem o texto dizer entra como `inferido`, com `detalhes.tipo_confirmado_por_pessoa`.
 - Nenhuma das funções é executável pelo papel `s10_captura`.
 

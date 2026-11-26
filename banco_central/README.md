@@ -30,6 +30,7 @@ Depois disso entraram, cada um idêntico ao banco por md5 (o arquivo inteiro, se
 - `20261125020941_repositorio_8_fotos_30_dias_e_avisos`: fotos da Central por 30 dias e a situação `com_aviso`, separada de `com_divergencia`;
 - `20261125022115_repositorio_9_abas_fila`: abas [Fila] da Central (`abas_fila`, `fila_grava_time`, `fila_linhas`, `v_fila_direito_usp_aba` e a coluna `selecao_campanha.observacao_time`).
 - `20261126161627_s10_revisao_e_limites`: S10, a `s10_nome_visivel`, a `s10_fecha_revisao` e o corpo novo da `s10_carga` (MOT-295), aplicada em 26/11/2026 depois da revisão e do OK do growth.
+- `20261126174516_s10_sinal`: S10, a parte confirmada vira sinal (MOT-288): `s10_tipos_rodada`, `s10_registra_sinal`, `s10_corrige_tipo` e a `s10_fecha_revisao` refeita, aplicada em 26/11/2026 depois da revisão (PR 41) e do OK do growth.
 - `20261125134702_repositorio_10_resumo_reunioes_e_convites`: a `v_resumo_estrategia` passa a contar convite do LinkedIn enviado como contato trabalhado e reunião pedida e marcada pela coluna "Gerou reunião?" da Central; realizada só pela tabela `reunioes`. Colunas novas `reunioes_pedidas` e `convites_enviados` (decisões do growth em 25/11/2026);
 - `20261125134802_repositorio_11_relacionamentos`: `relacionamentos` e `relacionamento_interacoes` (quem deu abertura e o histórico das conversas), com `v_relacionamentos`, `v_relacionamento_interacoes`, `v_fila_hoje` e o gatilho de versão. Os testes do ensaio ficam em `testes/repositorio/11_relacionamentos.sql`.
 
