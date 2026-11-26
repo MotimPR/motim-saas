@@ -120,9 +120,10 @@ termos = [
 [brave_news]
 # Busca de notícias da Brave (MOT-267), com os termos de [google_news]: uma
 # consulta por termo e por rodada, com o período inteiro. É uma API
-# contratada; o robô nunca abre a matéria. A chave fica no cofre do ambiente
-# das sessões do Claude e é lida de MOTIM_BRAVE_TOKEN; sem ela (no Actions,
-# por exemplo) a fonte não roda e o relatório diz isso, sem contar como falha.
+# contratada; o robô nunca abre a matéria. A chave é lida de MOTIM_BRAVE_TOKEN:
+# no Actions, do segredo de mesmo nome (decisão de 26/11/2026); nas sessões do
+# Claude, do cofre do ambiente. Sem ela, a fonte não roda e o relatório diz
+# isso, sem contar como falha.
 # Decisão 21: só a cota gratuita (1.000 consultas por mês, config/brave.toml),
 # dividida com o robô de ex-alunos. Hipótese: 13 termos por dia útil dão cerca
 # de 290 consultas por mês.
