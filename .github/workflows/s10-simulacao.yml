@@ -1,7 +1,8 @@
 # S10 do motor de sinais: simulação diária da captação de investimento e M&A.
 #
-# Só simula: lê os feeds públicos e a busca de notícias da Brave, classifica e
-# publica o relatório. Não grava no banco central. Os segredos são a chave da
+# Lê os feeds públicos e a busca de notícias da Brave, classifica e publica o
+# relatório. Grava no banco central só com o segredo MOTIM_S10_PG_URL (passo
+# "Gravar no banco"); sem ele, só simula. Os segredos são a chave da
 # Brave (MOTIM_BRAVE_TOKEN) e a chave da API da Anthropic (MOTIM_ANTHROPIC_TOKEN),
 # para a leitura por IA das matérias da Brave, os dois criados pelo growth em
 # Settings > Secrets and variables > Actions (decisões de 26/11/2026). Sem um
@@ -69,6 +70,20 @@ jobs:
           fi
           # 5 é rodada parcial: alguma fonte falhou e o relatório diz qual.
           if [ "$codigo" -ne 0 ] && [ "$codigo" -ne 5 ]; then exit "$codigo"; fi
+      - name: Gravar no banco
+        # Só com o segredo MOTIM_S10_PG_URL (a conexão do papel s10_captura, criada
+        # pelo growth). Sem ele, avisa no resumo e não grava. O papel só executa a
+        # função de carga do S10, que devolve contagens.
+        if: steps.simular.outputs.codigo == '0' || steps.simular.outputs.codigo == '5'
+        env:
+          MOTIM_S10_PG_URL: ${{ secrets.MOTIM_S10_PG_URL }}
+        run: |
+          if [ -z "$MOTIM_S10_PG_URL" ]; then
+            echo "Gravação desligada: sem o segredo MOTIM_S10_PG_URL, nada foi gravado no banco." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pip install -e ".[postgres]"
+          python -m motim_crawler.s10 gravar --lote saida_s10/lote.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Guardar o relatório
         if: always() && hashFiles('saida_s10/relatorio.md') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -81,4 +96,4 @@ jobs:
         run: echo "::warning::Rodada parcial do S10 - alguma fonte falhou. Veja a seção Fontes do relatório."
       - name: Avisar que não rodou
         if: steps.simular.outputs.codigo == '7'
-        run: echo "::warning::O S10 não rodou - falta a página da Motim sobre o crawler em config/s10.toml (decisão 28)."
+        run: echo "::warning::O S10 não rodou - falta o contato do User-Agent em config/s10.toml."
