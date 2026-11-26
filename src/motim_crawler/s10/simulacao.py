@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from motim_crawler.s10 import VERSAO_REGRA, brave_news
+from motim_crawler.s10 import VERSAO_REGRA, brave_news, leitura_ia
 from motim_crawler.s10.cliente import LIDA, ClienteFeeds
 from motim_crawler.s10.config import ConfigS10
 from motim_crawler.s10.cvm import CvmLayout, ler_ipe
@@ -55,6 +55,7 @@ class Resultado:
     lidas: list[Lida] = field(default_factory=list)
     operacoes: list[Operacao] = field(default_factory=list)
     sobra: list[Lida] = field(default_factory=list)
+    ia: leitura_ia.SituacaoIA | None = None
 
     @property
     def houve_falha(self) -> bool:
@@ -169,11 +170,16 @@ def classificar(materias: list[Materia], config: ConfigS10) -> list[Lida]:
     return lidas
 
 
-def simular(cliente: ClienteFeeds, config: ConfigS10, *, hoje: date, dias: int) -> Resultado:
+def simular(cliente: ClienteFeeds, config: ConfigS10, *, hoje: date, dias: int, cliente_ia=None,
+            ia_sem_chave: bool = False) -> Resultado:
     materias, situacoes = coletar(cliente, config, hoje=hoje, dias=dias)
     lidas = classificar(materias, config)
+    ia = None
+    if config.ia_ligada:
+        lidas, ia = leitura_ia.revisar(lidas, cliente_ia, tamanho_lote=config.ia_tamanho_lote,
+                                       teto_chamadas=config.ia_teto_chamadas, sem_chave=ia_sem_chave)
     operacoes, sobra = juntar(lidas)
-    return Resultado(hoje, dias, situacoes, lidas, operacoes, sobra)
+    return Resultado(hoje, dias, situacoes, lidas, operacoes, sobra, ia)
 
 
 def _partes(operacao: Operacao) -> list[dict]:
@@ -263,6 +269,20 @@ def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
                       + [["sem data, sem empresa identificada ou com nome que não vira chave (para revisão)", len(r.sobra)]])
     por_origem = Counter(l.materia.publicado_em_origem for l in r.lidas)
     linhas += ["", "Data da matéria: " + ", ".join(f"{n} por {origem}" for origem, n in por_origem.most_common()) + "."]
+    if r.ia is not None:
+        ia = r.ia
+        linhas += ["", "## Leitura por IA (matérias da Brave)", ""]
+        if not ia.alvo:
+            linhas += ["Nenhuma matéria da Brave nesta rodada."]
+        elif ia.sem_chave:
+            linhas += [f"Não rodou: sem a chave da API ({ia.alvo} matérias ficaram com a leitura da regra)."]
+        else:
+            linhas += [f"Modelo {ia.modelo}. {ia.alvo} matérias, {ia.chamadas} chamadas, {ia.lidas} lidas pela IA, "
+                       f"{ia.mudou_leitura} com a leitura mudada (operação, boato ou fora do tema), {ia.invalidas} "
+                       f"respostas inválidas e {ia.pendentes} pendentes, que ficaram com a leitura da regra. "
+                       f"Tokens: {ia.tokens_entrada} de entrada e {ia.tokens_saida} de saída."]
+            if ia.falhas:
+                linhas += ["Falhas: " + "; ".join(ia.falhas) + "."]
 
     linhas += ["", "## Operações por tipo e por idade", "",
                f"{len(r.operacoes)} operações únicas, {len(na_janela)} dentro da janela (30 dias; M&A, 60).", ""]

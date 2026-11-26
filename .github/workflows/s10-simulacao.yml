@@ -1,11 +1,12 @@
 # S10 do motor de sinais: simulação diária da captação de investimento e M&A.
 #
 # Só simula: lê os feeds públicos e a busca de notícias da Brave, classifica e
-# publica o relatório. Não grava no banco central. O único segredo é a chave da
-# Brave (MOTIM_BRAVE_TOKEN), criada pelo growth em Settings > Secrets and
-# variables > Actions (decisão de 26/11/2026). Sem o segredo, a Brave aparece
-# como "não rodou" e o resto da rodada segue. A chave vai só no cabeçalho do
-# pedido à Brave, nunca no log nem no relatório.
+# publica o relatório. Não grava no banco central. Os segredos são a chave da
+# Brave (MOTIM_BRAVE_TOKEN) e a chave da API da Anthropic (MOTIM_ANTHROPIC_TOKEN),
+# para a leitura por IA das matérias da Brave, os dois criados pelo growth em
+# Settings > Secrets and variables > Actions (decisões de 26/11/2026). Sem um
+# deles, a parte que depende dele aparece como "não rodou" e o resto da rodada
+# segue. As chaves vão só no cabeçalho dos pedidos, nunca no log nem no relatório.
 #
 # O relatório traz só a empresa principal de cada operação, o tipo, o valor, a
 # data e o link. Não leva título de matéria, trecho nem contraparte, que podem
@@ -53,6 +54,7 @@ jobs:
         env:
           DIAS: ${{ github.event.inputs.dias || '30' }}
           MOTIM_BRAVE_TOKEN: ${{ secrets.MOTIM_BRAVE_TOKEN }}
+          MOTIM_ANTHROPIC_TOKEN: ${{ secrets.MOTIM_ANTHROPIC_TOKEN }}
         run: |
           set +e
           python -m motim_crawler.s10 simular --dias "$DIAS" --saida saida_s10

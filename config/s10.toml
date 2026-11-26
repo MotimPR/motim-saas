@@ -101,20 +101,23 @@ conferida = false
 # News proíbe a busca em RSS para robôs, e o robô obedece. A cobertura de
 # veículos sem feed próprio fica para a busca de notícias da Brave (MOT-267).
 ligada = false
+# Termos revistos em 26/11/2026 depois da medição com a Brave (MOT-289): os
+# antigos "rodada série A/B" traziam futebol, e os genéricos traziam análise de
+# mercado. Cada termo leva "startup" ou "empresa" e o verbo da operação.
 termos = [
   "startup capta rodada",
-  "recebe aporte milhões",
-  "rodada \"série A\"",
-  "rodada \"série B\"",
-  "rodada seed startup",
-  "investimento-anjo startup",
-  "private equity compra participação",
-  "corporate venture investe startup",
-  "adquire empresa aquisição",
-  "anuncia fusão empresas",
-  "emissão debêntures",
-  "FIDC capta fintech",
-  "IPO oferta pública de ações",
+  "startup recebe aporte",
+  "startup \"série A\" rodada de investimento",
+  "startup \"série B\" rodada de investimento",
+  "startup rodada seed",
+  "startup investimento-anjo",
+  "private equity compra participação em empresa",
+  "corporate venture investe em startup",
+  "empresa anuncia aquisição de",
+  "empresas anunciam fusão",
+  "empresa conclui emissão de debêntures",
+  "fintech capta FIDC",
+  "empresa estreia na bolsa IPO",
 ]
 
 [brave_news]
@@ -130,6 +133,18 @@ termos = [
 ligada = true
 quantos = 20
 teto_consultas_rodada = 13
+
+[leitura_ia]
+# Leitura por IA das matérias da Brave (MOT-289): a IA decide se é operação e
+# qual é a empresa. Medição de 26/11/2026 com os títulos reais: a regra chamou
+# de operação 121 de 183 matérias que não eram, e a IA, 17. Decisão do growth
+# em 26/11: ligar no Actions. O modelo vem de config/ia.toml (decisão 25) e a
+# chave, de MOTIM_ANTHROPIC_TOKEN (no Actions, o segredo de mesmo nome); sem
+# ela, as matérias ficam com a leitura da regra e o relatório diz isso.
+# Hipótese: cerca de 260 matérias por rodada, em lotes de 25, dão 11 chamadas.
+ligada = true
+tamanho_lote = 25
+teto_chamadas_rodada = 15
 
 [cvm]
 # Documentos periódicos e eventuais (IPE) dos dados abertos da CVM.
