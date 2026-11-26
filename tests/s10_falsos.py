@@ -63,6 +63,10 @@ conferida = false
 [google_news]
 ligada = true
 termos = ["startup capta rodada"]
+[brave_news]
+ligada = false
+quantos = 20
+teto_consultas_rodada = 13
 [cvm]
 ligada = true
 url = "https://dados.example/ipe_cia_aberta_{ano}.zip"

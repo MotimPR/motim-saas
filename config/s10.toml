@@ -64,6 +64,35 @@ veiculo = "LatamList"
 url = "https://latamlist.com/feed/"
 conferida = false
 
+# Portais gerais testados em 25/11/2026 (Exame 25 matérias, InfoMoney 10,
+# BP Money 10, Baguete 16). Na rodada não acharam nenhuma operação nova, mas
+# custam um pedido cada e cobrem notícia de rodada e de M&A quando sai. Mobile
+# Time (robots.txt proíbe) e a seção de startups do NeoFeed (feed vazio)
+# ficaram fora.
+[[portal]]
+codigo = "portal_exame"
+veiculo = "Exame"
+url = "https://exame.com/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_infomoney"
+veiculo = "InfoMoney"
+url = "https://www.infomoney.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_bp_money"
+veiculo = "BP Money"
+url = "https://bpmoney.com.br/feed/"
+conferida = false
+
+[[portal]]
+codigo = "portal_baguete"
+veiculo = "Baguete"
+url = "https://www.baguete.com.br/rss/noticias/feed"
+conferida = false
+
 [google_news]
 # Busca do Google News em RSS: acha matérias de veículos sem feed próprio
 # (Pipeline Valor, Bloomberg Línea, Exame e outros) e cobre o histórico, com o
@@ -87,6 +116,20 @@ termos = [
   "FIDC capta fintech",
   "IPO oferta pública de ações",
 ]
+
+[brave_news]
+# Busca de notícias da Brave (MOT-267), com os termos de [google_news]: uma
+# consulta por termo e por rodada, com o período inteiro. É uma API
+# contratada; o robô nunca abre a matéria. A chave é lida de MOTIM_BRAVE_TOKEN:
+# no Actions, do segredo de mesmo nome (decisão de 26/11/2026); nas sessões do
+# Claude, do cofre do ambiente. Sem ela, a fonte não roda e o relatório diz
+# isso, sem contar como falha.
+# Decisão 21: só a cota gratuita (1.000 consultas por mês, config/brave.toml),
+# dividida com o robô de ex-alunos. Hipótese: 13 termos por dia útil dão cerca
+# de 290 consultas por mês.
+ligada = true
+quantos = 20
+teto_consultas_rodada = 13
 
 [cvm]
 # Documentos periódicos e eventuais (IPE) dos dados abertos da CVM.
