@@ -42,6 +42,8 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 
 ## Última conferência
 
+Em 26/11/2026, na revisão da sessão do repositório, o mesmo resultado: 77 de 77 conferências, num Postgres 16 local, antes de aplicar a `s10_revisao_e_limites` no banco (versão 20261126161627).
+
 Em 26/11/2026, num Postgres 16 local: as 49 migrações de `banco_central/migracoes/` e os rascunhos `s10_revisao_e_limites` e `s10_sinal` aplicaram, as 77 conferências passaram (69 do roteiro 1 e 8 do roteiro 2), e os nove arquivos de teste do S01 continuaram passando. Desligar a checagem da janela no rascunho faz o roteiro 2 parar.
 
 Em 25/11/2026, num Postgres 16 local: as 43 migrações de `banco_central/migracoes/` (com as três do S10, já aplicadas no banco real) e o rascunho `design/s10/s10_revisao_e_limites_rascunho.sql` aplicaram, as 69 conferências passaram, e os cinco arquivos de teste do S01 continuaram passando com as tabelas do S10 no banco.

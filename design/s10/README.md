@@ -40,9 +40,9 @@ As seções abaixo descrevem as migrações aplicadas. Onde o rascunho muda a re
 - Tipo confirmado por pessoa sem o texto dizer entra como `inferido`, com `detalhes.tipo_confirmado_por_pessoa`.
 - Nenhuma das funções é executável pelo papel `s10_captura`.
 
-## A migração seguinte, em rascunho (MOT-295)
+## A migração s10_revisao_e_limites (MOT-295), aplicada
 
-`design/s10/s10_revisao_e_limites_rascunho.sql` (nome no Supabase: `s10_revisao_e_limites`) **não foi aplicada** e espera a revisão e o OK do growth. Não cria nem altera tabela, visão ou índice: cria duas funções e troca o corpo da `banco_central.s10_carga`. Fecha os três achados baixos da revisão do PR 29, que são a condição para ligar a gravação, e dá a função para fechar a revisão. Depois de aplicada, o arquivo vai para `banco_central/migracoes/<versão>_s10_revisao_e_limites.sql` e sai desta pasta.
+`banco_central/migracoes/20261126161627_s10_revisao_e_limites.sql` (nome no Supabase: `s10_revisao_e_limites`) **foi aplicada em 26/11/2026**, depois da revisão da sessão do repositório e do OK do growth, e o arquivo é idêntico ao que ficou gravado no banco (md5 6bfa09ffc044c1d5c0698c3e6352ce8a, do arquivo sem a quebra de linha final). Com ela, a condição das revisões para ligar a gravação está cumprida; ligar continua sendo decisão do growth. Não cria nem altera tabela, visão ou índice: cria duas funções e troca o corpo da `banco_central.s10_carga`. Fecha os três achados baixos da revisão do PR 29, que são a condição para ligar a gravação, e dá a função para fechar a revisão.
 
 - **`s10_nome_visivel(texto)`:** tira do texto o que não se vê: os espaços, os controles e os caracteres que o Unicode manda ignorar na exibição (hífen suave, seletores de variação, marcas de direção, junções de largura zero e os demais), além dos outros de formato. A lista é por intervalo de código, e não por classe como `[[:space:]]`, para não depender da configuração regional do servidor. Os códigos vão em literal `U&`, e não no escape de barra e letra u, que o conector de migração converte.
 - **Invisíveis raros (N2):** nome de parte sem letra latina nem número usa como chave o nome em minúsculas depois de `s10_nome_visivel`. Se nada sobra, a parte é ignorada.
