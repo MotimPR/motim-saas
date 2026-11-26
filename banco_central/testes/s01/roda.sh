@@ -55,7 +55,8 @@ done < "$TMP/ordem.txt"
 echo "cadeia aplicada: $n migrações"
 
 falhas=0
-for t in "$AQUI"/[1-9]_*.sql; do
+for t in "$AQUI"/[1-9]_*.sql "$AQUI"/[1-9][0-9]_*.sql; do
+  [ -f "$t" ] || continue
   nome=$(basename "$t" .sql)
   $PSQL -d postgres -q -v ON_ERROR_STOP=1 -c "drop database if exists s01_teste_caso" -c "create database s01_teste_caso template s01_teste_base" 2> /dev/null
   if $PSQL -d s01_teste_caso -q -v ON_ERROR_STOP=1 < "$t" > "$TMP/saida.txt" 2>&1; then
