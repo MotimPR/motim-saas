@@ -836,8 +836,10 @@ begin
   exception when raise_exception then if sqlerrm like 'falhou:%' then raise; end if; end;
   begin perform banco_central.s10_fecha_revisao(-1, 'teste', 'serie_a'); raise exception 'falhou: devia recusar operação que não existe';
   exception when raise_exception then if sqlerrm like 'falhou:%' then raise; end if; end;
+  -- Com a s10_sinal por cima, a recusa vem com a mensagem própria; sem ela, da restrição de subtipo.
   begin perform banco_central.s10_fecha_revisao(v_id, 'teste', 'tipo_que_nao_existe'); raise exception 'falhou: devia recusar tipo inválido';
-  exception when check_violation then null; end;
+  exception when check_violation then null;
+            when raise_exception then if sqlerrm like 'falhou:%' then raise; end if; end;
   perform banco_central.s10_fecha_revisao(v_id, 'teste', 'serie_a');
   select * into o from banco_central.s10_operacoes where id = v_id;
   if (o.revisao, o.subtipo) is distinct from ('feita', 'serie_a') then raise exception 'falhou: fechar com o tipo: % %', o.revisao, o.subtipo; end if;

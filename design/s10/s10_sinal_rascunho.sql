@@ -7,10 +7,14 @@
 --      a revisão do CEO; a planilha é a fonte e a rotina diária atualiza a tabela.
 --   2. s10_registra_sinal(parte, por): a parte com decisão ICP ou acompanhar
 --      vira uma linha em sinais, com as matérias da operação em sinal_evidencias.
---   3. s10_corrige_tipo(parte, tipo, por): o growth corrige o tipo de uma conta
---      (por exemplo, a máquina disse semente e é série A). O sinal que existia
---      é descartado e excluído, a revisão é fechada com o tipo certo e a parte
---      volta para a qualificação, sem decisão.
+--   3. s10_corrige_tipo(parte, tipo, por): o growth corrige o tipo de uma
+--      operação pela parte (por exemplo, a máquina disse semente e é série A).
+--      Os sinais de todas as partes da operação são descartados e excluídos, a
+--      revisão é fechada com o tipo certo e todas as partes voltam para a
+--      qualificação, sem decisão. Recusa se alguma parte tem sinal enviado.
+--   4. s10_fecha_revisao refeita: confere o tipo contra s10_tipos_rodada e,
+--      quando a pessoa troca o tipo, a origem deixa de ser 'dito' e passa a
+--      'inferido' (o texto não diz o tipo novo).
 --
 -- Decisões do growth usadas aqui (25 e 26/11/2026): só operação dentro da
 -- janela vira sinal; abertura de capital entra na fila (abordar); dívida fica
@@ -60,6 +64,44 @@ insert into banco_central.s10_tipos_rodada (subtipo, familia, pontos, acao, jane
   ('ma_fusao', 'ma', 15, 'abordar', 60);
 
 comment on table banco_central.s10_tipos_rodada is 'S10: pontos, ação, família e janela de cada tipo de operação. Espelho da aba Tipos de rodada da planilha do motor, que é a fonte. Pontos e ações são hipótese até a revisão do CEO.';
+
+-- 1b. Fechar a revisão, refeita ---------------------------------------------------
+-- Revisão da s10_sinal (26/11/2026): a versão da s10_revisao_e_limites trocava o
+-- subtipo sem mexer na origem, e um tipo corrigido por pessoa numa operação em
+-- que o texto dizia outro tipo seguia como 'dito'. Agora, quando o tipo muda, a
+-- origem passa a 'inferido' (sem inferido_por: quem decidiu foi a pessoa) e o
+-- tipo_dito fica como registro do que o texto dizia. O tipo é conferido contra
+-- s10_tipos_rodada, com mensagem própria. revisao_motivo continua intocado.
+create or replace function banco_central.s10_fecha_revisao(p_operacao_id bigint, p_por text, p_subtipo text default null)
+    returns void language plpgsql set search_path = banco_central, pg_catalog, pg_temp as $$
+declare
+    v_atual text;
+    v_subtipo text;
+begin
+    if coalesce(p_por, '') = '' then
+        raise exception 's10_fecha_revisao: falta quem reviu';
+    end if;
+    if nullif(p_subtipo, '') is not null and not exists (select 1 from s10_tipos_rodada where subtipo = p_subtipo) then
+        raise exception 's10_fecha_revisao: tipo inválido: %', p_subtipo;
+    end if;
+    select subtipo into v_atual from s10_operacoes where id = p_operacao_id and excluido_em is null;
+    if not found then
+        raise exception 's10_fecha_revisao: operação % não encontrada', p_operacao_id;
+    end if;
+    v_subtipo := coalesce(nullif(p_subtipo, ''), v_atual);
+    if v_subtipo is null then
+        raise exception 's10_fecha_revisao: a operação % está sem tipo; informe o tipo ou exclua a operação', p_operacao_id;
+    end if;
+    perform set_config('app.usuario', p_por, true);
+    if v_subtipo is distinct from v_atual then
+        update s10_operacoes
+           set revisao = 'feita', subtipo = v_subtipo, classificacao_origem = 'inferido', inferido_por = null
+         where id = p_operacao_id;
+    else
+        update s10_operacoes set revisao = 'feita' where id = p_operacao_id and revisao is distinct from 'feita';
+    end if;
+end;
+$$;
 
 -- 2. A parte vira sinal ----------------------------------------------------------
 
@@ -179,8 +221,9 @@ comment on function banco_central.s10_registra_sinal(bigint, text) is 'S10: a pa
 create function banco_central.s10_corrige_tipo(p_parte_id bigint, p_subtipo text, p_por text)
     returns void language plpgsql set search_path = banco_central, pg_catalog, pg_temp as $$
 declare
-    v_parte record;
-    v_sit text;
+    v_operacao bigint;
+    v_enviado bigint;
+    r record;
 begin
     if coalesce(p_por, '') = '' then
         raise exception 's10_corrige_tipo: falta quem corrigiu';
@@ -189,38 +232,48 @@ begin
         raise exception 's10_corrige_tipo: tipo inválido: %', p_subtipo;
     end if;
     perform set_config('app.usuario', p_por, true);
-    select * into v_parte from s10_operacao_partes where id = p_parte_id and excluido_em is null for update;
+    select operacao_id into v_operacao from s10_operacao_partes where id = p_parte_id and excluido_em is null;
     if not found then
         raise exception 's10_corrige_tipo: parte % não encontrada', p_parte_id;
     end if;
-    if v_parte.sinal_id is not null then
-        select situacao into v_sit from sinais where id = v_parte.sinal_id and excluido_em is null;
-        if v_sit = 'enviado' then
-            raise exception 's10_corrige_tipo: o sinal % já foi enviado; não dá para corrigir o tipo', v_parte.sinal_id;
-        end if;
-        if v_sit is not null then
-            perform sinal_descarta(v_parte.sinal_id, 'tipo corrigido para ' || p_subtipo, p_por);
-            -- Excluído (marcação) para liberar a chave: o sinal novo nasce na rotina seguinte.
-            perform set_config('app.motivo_exclusao', 'tipo corrigido para ' || p_subtipo, true);
-            delete from sinais where id = v_parte.sinal_id;
-            perform set_config('app.motivo_exclusao', '', true);
-        end if;
+    -- O tipo é da operação: vale para todas as partes. Com um sinal já enviado
+    -- em qualquer parte, a correção é recusada.
+    perform 1 from s10_operacao_partes where operacao_id = v_operacao and excluido_em is null for update;
+    select s.id into v_enviado
+      from s10_operacao_partes p join sinais s on s.id = p.sinal_id
+     where p.operacao_id = v_operacao and p.excluido_em is null and s.excluido_em is null and s.situacao = 'enviado'
+     limit 1;
+    if v_enviado is not null then
+        raise exception 's10_corrige_tipo: o sinal % de uma parte da operação já foi enviado; não dá para corrigir o tipo', v_enviado;
     end if;
-    perform s10_fecha_revisao(v_parte.operacao_id, p_por, p_subtipo);
+    for r in select distinct s.id, s.situacao
+               from s10_operacao_partes p join sinais s on s.id = p.sinal_id
+              where p.operacao_id = v_operacao and p.excluido_em is null and s.excluido_em is null loop
+        if r.situacao <> 'descartado' then
+            perform sinal_descarta(r.id, 'tipo corrigido para ' || p_subtipo, p_por);
+        end if;
+        -- Excluído (marcação) para liberar a chave: o sinal novo nasce depois da nova decisão.
+        perform set_config('app.motivo_exclusao', 'tipo corrigido para ' || p_subtipo, true);
+        delete from sinais where id = r.id;
+        perform set_config('app.motivo_exclusao', '', true);
+    end loop;
+    perform s10_fecha_revisao(v_operacao, p_por, p_subtipo);
     update s10_operacao_partes
        set icp_decisao = null, icp_decisao_por = null, icp_decisao_em = null, sinal_id = null
-     where id = p_parte_id;
+     where operacao_id = v_operacao and excluido_em is null
+       and (icp_decisao, sinal_id) is distinct from (null::text, null::bigint);
 end;
 $$;
 
-comment on function banco_central.s10_corrige_tipo(bigint, text, text) is 'S10: corrige o tipo de uma operação pela parte. Descarta e exclui o sinal que existia (se não foi enviado), fecha a revisão com o tipo certo e devolve a parte à qualificação, sem decisão.';
+comment on function banco_central.s10_corrige_tipo(bigint, text, text) is 'S10: corrige o tipo de uma operação pela parte. Descarta e exclui os sinais de todas as partes da operação, fecha a revisão com o tipo certo (a origem passa a inferido) e devolve todas as partes à qualificação, sem decisão. Recusa se alguma parte tem sinal enviado.';
 
 -- 4. Segurança e rastro -------------------------------------------------------------
 
 alter table banco_central.s10_tipos_rodada enable row level security;
 alter table banco_central.s10_tipos_rodada force row level security;
 revoke all on banco_central.s10_tipos_rodada from public, anon, authenticated, service_role;
-revoke all on function banco_central.s10_registra_sinal(bigint, text), banco_central.s10_corrige_tipo(bigint, text, text)
+revoke all on function banco_central.s10_registra_sinal(bigint, text), banco_central.s10_corrige_tipo(bigint, text, text),
+    banco_central.s10_fecha_revisao(bigint, text, text)
     from public, anon, authenticated, service_role;
 
 create trigger c_carimbo before update on banco_central.s10_tipos_rodada

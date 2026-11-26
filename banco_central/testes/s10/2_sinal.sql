@@ -11,7 +11,12 @@ insert into banco_central.empresas (chave, nome, dominio, linkedin_url, icp) val
  ('d:sinalgama.example','Sinal Gama','sinalgama.example',null,'sem_dado'),
  ('d:sinaleps.example','Sinal Eps','sinaleps.example',null,'sem_dado'),
  ('d:sinalzeta.example','Sinal Zeta','sinalzeta.example',null,'sem_dado'),
- ('d:sinaleta.example','Sinal Eta','sinaleta.example',null,'sem_dado');
+ ('d:sinaleta.example','Sinal Eta','sinaleta.example',null,'sem_dado'),
+ ('d:sinalmu.example','Sinal Mu','sinalmu.example',null,'sem_dado'),
+ ('d:sinalnu.example','Sinal Nu','sinalnu.example',null,'sem_dado'),
+ ('d:sinalxi.example','Sinal Xi','sinalxi.example',null,'sem_dado'),
+ ('d:sinalomi.example','Sinal Omi','sinalomi.example',null,'sem_dado'),
+ ('d:sinalpi.example','Sinal Pi','sinalpi.example',null,'sem_dado');
 
 \echo == carga das operações do teste do sinal
 do $$
@@ -32,7 +37,13 @@ begin
    {"chave":"investimento|sinalzeta|M5","familia":"investimento","empresa_chave":"sinalzeta","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"D5","regra_versao":"s10-v1",
     "partes":[{"papel":"captou","nome":"Sinal Zeta","dominio":"sinalzeta.example"}]},
    {"chave":"investimento|sinaleta|M5","familia":"investimento","empresa_chave":"sinaleta","subtipo":"corporate","classificacao_origem":"inferido","inferido_por":"contraparte","confianca":"baixa","data_primeira_materia":"D5","regra_versao":"s10-v1",
-    "partes":[{"papel":"captou","nome":"Sinal Eta","dominio":"sinaleta.example"}]}],
+    "partes":[{"papel":"captou","nome":"Sinal Eta","dominio":"sinaleta.example"}]},
+   {"chave":"ma|sinalmu|M5","familia":"ma","empresa_chave":"sinalmu","subtipo":"ma_aquisicao","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"D5","regra_versao":"s10-v1",
+    "partes":[{"papel":"comprada","nome":"Sinal Mu","dominio":"sinalmu.example"},{"papel":"compradora","nome":"Sinal Nu","dominio":"sinalnu.example"}]},
+   {"chave":"ma|sinalxi|M5","familia":"ma","empresa_chave":"sinalxi","subtipo":"ma_aquisicao","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"D5","regra_versao":"s10-v1",
+    "partes":[{"papel":"comprada","nome":"Sinal Xi","dominio":"sinalxi.example"},{"papel":"compradora","nome":"Sinal Omi","dominio":"sinalomi.example"}]},
+   {"chave":"investimento|sinalpi|M5","familia":"investimento","empresa_chave":"sinalpi","subtipo":"serie_b","classificacao_origem":"dito","confianca":"alta","tipo_dito":"Série B","data_primeira_materia":"D5","regra_versao":"s10-v1",
+    "partes":[{"papel":"captou","nome":"Sinal Pi","dominio":"sinalpi.example"}]}],
    "materias":[
     {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/sinal/alfa1","url_chave":"exemplo.test/sinal/alfa1","titulo":"Sinal Alfa capta série A","trecho":"A Sinal Alfa captou R$ 40 milhões em série A","publicado_em":"D5","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|sinalalfa|M5"},
     {"fonte":"portal_outro_ficticio","descoberta":"brave","url":"https://exemplo.test/sinal/alfa2","url_chave":"exemplo.test/sinal/alfa2","titulo":"Sinal Alfa recebe aporte","trecho":"","publicado_em":"D5","publicado_em_origem":"metadado_pagina","leitura":"operacao","operacao_chave":"investimento|sinalalfa|M5"},
@@ -41,10 +52,13 @@ begin
     {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/sinal/delta","url_chave":"exemplo.test/sinal/delta","titulo":"Sinal Delta capta série B","publicado_em":"D5","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|sinaldelta|M5"},
     {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/sinal/eps","url_chave":"exemplo.test/sinal/eps","titulo":"Sinal Eps capta série A","publicado_em":"D90","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|sinaleps|M90"},
     {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/sinal/zeta","url_chave":"exemplo.test/sinal/zeta","titulo":"Sinal Zeta capta série B","publicado_em":"D5","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|sinalzeta|M5"},
+    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/sinal/mu","url_chave":"exemplo.test/sinal/mu","titulo":"Sinal Nu compra a Sinal Mu","publicado_em":"D5","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"ma|sinalmu|M5"},
+    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/sinal/xi","url_chave":"exemplo.test/sinal/xi","titulo":"Sinal Omi compra a Sinal Xi","publicado_em":"D5","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"ma|sinalxi|M5"},
+    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/sinal/pi","url_chave":"exemplo.test/sinal/pi","titulo":"Sinal Pi capta série B","publicado_em":"D5","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|sinalpi|M5"},
     {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/sinal/eta","url_chave":"exemplo.test/sinal/eta","titulo":"Grande grupo compra 42% da Sinal Eta","publicado_em":"D5","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|sinaleta|M5"}]}',
    'D90', d90), 'D5', d5), 'M90', m90), 'M5', m5)::jsonb);
-  if (v->>'operacoes_novas') <> '7' then raise exception 'falhou: carga do teste do sinal: %', v; end if;
-  raise notice 'ok: carga do teste do sinal grava as 7 operações';
+  if (v->>'operacoes_novas') <> '10' then raise exception 'falhou: carga do teste do sinal: %', v; end if;
+  raise notice 'ok: carga do teste do sinal grava as 10 operações';
 end $$;
 
 -- Atalhos do teste: a parte pelo nome.
@@ -217,6 +231,94 @@ begin
     if sqlerrm not like '%tipo inválido%' then raise; end if;
   end;
   raise notice 'ok: corrigir o tipo recusa sinal enviado e tipo inválido';
+end $$;
+
+\echo == revisão da s10_sinal, item 1: corrigir o tipo trata o sinal de todas as partes da operação
+do $$
+declare v_mu bigint; v_nu bigint; s_mu bigint; s_nu bigint; v_op bigint; n int;
+begin
+  select id, operacao_id into v_mu, v_op from pt where nome = 'Sinal Mu';
+  select id into v_nu from pt where nome = 'Sinal Nu';
+  if (select revisao from banco_central.s10_operacoes where id = v_op) = 'pendente' then
+    perform banco_central.s10_fecha_revisao(v_op, 'growth teste');
+  end if;
+  perform banco_central.s10_decide_icp(v_mu, 'ICP', 'growth teste');
+  perform banco_central.s10_decide_icp(v_nu, 'ICP', 'growth teste');
+  s_mu := banco_central.s10_registra_sinal(v_mu, 'growth teste');
+  s_nu := banco_central.s10_registra_sinal(v_nu, 'growth teste');
+  if s_mu = s_nu then raise exception 'falhou: compradora e comprada deviam ter sinais próprios'; end if;
+  perform banco_central.s10_corrige_tipo(v_mu, 'ma_fusao', 'growth teste');
+  select count(*) into n from banco_central.sinais
+   where id in (s_mu, s_nu) and situacao = 'descartado' and excluido_em is not null;
+  if n <> 2 then raise exception 'falhou: os sinais das duas partes deviam ficar descartados e excluídos (achou %)', n; end if;
+  select count(*) into n from pt where operacao_id = v_op and (icp_decisao is not null or sinal_id is not null);
+  if n <> 0 then raise exception 'falhou: as duas partes deviam voltar à qualificação, sem decisão e sem sinal'; end if;
+  if (select subtipo from banco_central.s10_operacoes where id = v_op) <> 'ma_fusao' then raise exception 'falhou: a operação devia ficar ma_fusao'; end if;
+  raise notice 'ok: corrigir o tipo pela comprada descarta e exclui também o sinal da compradora e devolve as duas partes';
+end $$;
+
+\echo == revisão da s10_sinal, item 1: com o sinal de uma parte enviado, a correção é recusada
+do $$
+declare v_xi bigint; v_omi bigint; s_omi bigint; v_op bigint;
+begin
+  select id, operacao_id into v_xi, v_op from pt where nome = 'Sinal Xi';
+  select id into v_omi from pt where nome = 'Sinal Omi';
+  if (select revisao from banco_central.s10_operacoes where id = v_op) = 'pendente' then
+    perform banco_central.s10_fecha_revisao(v_op, 'growth teste');
+  end if;
+  perform banco_central.s10_decide_icp(v_xi, 'ICP', 'growth teste');
+  perform banco_central.s10_decide_icp(v_omi, 'ICP', 'growth teste');
+  perform banco_central.s10_registra_sinal(v_xi, 'growth teste');
+  s_omi := banco_central.s10_registra_sinal(v_omi, 'growth teste');
+  alter table banco_central.sinais disable trigger a_trava_aprovacao;
+  update banco_central.sinais set situacao = 'enviado' where id = s_omi;
+  alter table banco_central.sinais enable trigger a_trava_aprovacao;
+  begin
+    perform banco_central.s10_corrige_tipo(v_xi, 'ma_fusao', 'growth teste');
+    raise exception 'falhou: corrigiu o tipo com o sinal da outra parte enviado';
+  exception when raise_exception then
+    if sqlerrm not like '%de uma parte da operação já foi enviado%' then raise; end if;
+  end;
+  if (select subtipo from banco_central.s10_operacoes where id = v_op) <> 'ma_aquisicao' then
+    raise exception 'falhou: a recusa não devia mudar o tipo da operação';
+  end if;
+  raise notice 'ok: com o sinal de uma parte enviado, corrigir o tipo pela outra parte é recusado e nada muda';
+end $$;
+
+\echo == revisão da s10_sinal, item 2: tipo trocado na revisão deixa de ser dito
+do $$
+declare v_pi bigint; v_op bigint; o record; s record; v_id bigint;
+begin
+  select id, operacao_id into v_pi, v_op from pt where nome = 'Sinal Pi';
+  perform banco_central.s10_fecha_revisao(v_op, 'growth teste');
+  if (select classificacao_origem from banco_central.s10_operacoes where id = v_op) <> 'dito' then
+    raise exception 'falhou: fechar a revisão sem trocar o tipo não devia mudar a origem';
+  end if;
+  perform banco_central.s10_fecha_revisao(v_op, 'growth teste', 'serie_c_mais');
+  select * into o from banco_central.s10_operacoes where id = v_op;
+  if (o.subtipo, o.classificacao_origem, o.revisao, o.tipo_dito) is distinct from ('serie_c_mais'::text, 'inferido'::text, 'feita'::text, 'Série B'::text) then
+    raise exception 'falhou: tipo trocado na revisão: % % % %', o.subtipo, o.classificacao_origem, o.revisao, o.tipo_dito;
+  end if;
+  perform banco_central.s10_decide_icp(v_pi, 'ICP', 'growth teste');
+  v_id := banco_central.s10_registra_sinal(v_pi, 'growth teste');
+  select * into s from banco_central.sinais where id = v_id;
+  if (s.subtipo, s.classificacao_origem, s.pontos) is distinct from ('serie_c_mais'::text, 'inferido'::text, 15::smallint)
+     or (s.detalhes->>'tipo_confirmado_por_pessoa')::boolean is not true then
+    raise exception 'falhou: sinal do tipo trocado na revisão: % % % %', s.subtipo, s.classificacao_origem, s.pontos, s.detalhes;
+  end if;
+  raise notice 'ok: tipo trocado na revisão grava origem inferido e o sinal marca o tipo confirmado por pessoa';
+end $$;
+
+\echo == revisão da s10_sinal, item 3: tipo inválido ao fechar a revisão tem mensagem própria
+do $$
+begin
+  begin
+    perform banco_central.s10_fecha_revisao((select operacao_id from pt where nome = 'Sinal Pi'), 'growth teste', 'serie_z');
+    raise exception 'falhou: fechou a revisão com tipo inválido';
+  exception when raise_exception then
+    if sqlerrm not like 's10_fecha_revisao: tipo inválido: serie_z' then raise; end if;
+  end;
+  raise notice 'ok: fechar a revisão com tipo inválido dá a mensagem própria, e não o erro da restrição';
 end $$;
 
 \echo == rastro: a correção fica na auditoria e o papel do coletor não registra sinal
