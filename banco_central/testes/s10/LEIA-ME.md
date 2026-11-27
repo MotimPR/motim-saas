@@ -42,6 +42,10 @@ O teste para no primeiro erro e escreve um aviso por conferência que passou. Co
 
 ## Última conferência
 
+Em 26/11/2026, depois de aplicar a `s10_sinal` no banco (versão 20261126174516) e mover o arquivo para `banco_central/migracoes/`: as 51 migrações da cadeia aplicaram, sem rascunho por cima, e as 81 conferências passaram.
+
+Em 26/11/2026, depois das correções da revisão da `s10_sinal`, num Postgres 16 local: as 49 migrações de `banco_central/migracoes/` e os rascunhos `s10_revisao_e_limites` e `s10_sinal` aplicaram, as 81 conferências passaram (69 do roteiro 1 e 12 do roteiro 2), e os nove arquivos de teste do S01 continuaram passando. O roteiro 2 para quando se desliga a checagem da janela, quando a correção de tipo trata só a parte informada e quando a troca de tipo na revisão mantém a origem 'dito'.
+
 Em 26/11/2026, na revisão da sessão do repositório, o mesmo resultado: 77 de 77 conferências, num Postgres 16 local, antes de aplicar a `s10_revisao_e_limites` no banco (versão 20261126161627).
 
 Em 26/11/2026, num Postgres 16 local: as 49 migrações de `banco_central/migracoes/` e os rascunhos `s10_revisao_e_limites` e `s10_sinal` aplicaram, as 77 conferências passaram (69 do roteiro 1 e 8 do roteiro 2), e os nove arquivos de teste do S01 continuaram passando. Desligar a checagem da janela no rascunho faz o roteiro 2 parar.
