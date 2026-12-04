@@ -8,12 +8,15 @@
  * 4. Depois do cadastro, rode copiarCentral uma vez: ela pede as autorizações e testa o envio.
  * 5. Rode instalarGatilho para a cópia rodar todo dia útil entre 6h e 7h (horário de São Paulo).
  *
- * Abas [Fila] (nome começando com "[Fila] "): na linha 2, o cabeçalho das colunas das rotinas termina com
+ * Abas [Fila] (nome começando com "[Fila] " ou, desde 04/12/2026, com "Fila | "): na linha 2, o cabeçalho das colunas das rotinas termina com
  * "(rotina)"; as outras colunas são do time, e a coluna "ID no banco central" liga a linha à pessoa.
  * 6. Rode conferirFilas: mostra quantas células do time diferem do banco, sem gravar nada.
  * 7. Se o banco deve valer (aba desatualizada), rode inicializarFilas: regrava a aba inteira a partir do banco.
  * 8. Rode ligarFilas: a partir daí, copiarCentral leva as colunas do time e regrava as colunas (rotina).
  *    Antes disso, copiarCentral não toca nas abas [Fila].
+ * As colunas são casadas pelo nome do cabeçalho (o banco manda os cabeçalhos da visão junto com as linhas):
+ * o time pode acrescentar, tirar ou mudar colunas de lugar sem quebrar a cópia. Coluna (rotina) que o banco
+ * não manda fica como está. Se nenhuma linha casar pelo ID, nada é gravado.
  *
  * O código da rotina fica só nas propriedades do script (Configurações do projeto, Propriedades
  * do script, chave ROTINA_TOKEN). Ele não aparece neste arquivo nem no registro de execução.
@@ -24,7 +27,7 @@ const URL_FUNCAO = 'https://ouljcwujlcbjfbcguesa.supabase.co/functions/v1/copia-
 const FUSO = 'America/Sao_Paulo';
 const PROPRIEDADE_TOKEN = 'ROTINA_TOKEN';
 const PROPRIEDADE_FILAS = 'FILAS_LIGADAS';
-const PREFIXO_FILA = '[Fila] ';
+const PREFIXOS_FILA = ['[Fila] ', 'Fila | '];
 const COLUNA_ID = 'ID no banco central';
 const MARCA_ROTINA = '(rotina)';
 const LINHA_CABECALHO = 2;
@@ -109,9 +112,13 @@ function colunasDaAba_(cab) {
   return col;
 }
 
+function ehAbaFila_(nome) {
+  return PREFIXOS_FILA.some(function (p) { return String(nome).indexOf(p) === 0; });
+}
+
 function abasFila_() {
   return SpreadsheetApp.getActiveSpreadsheet().getSheets().filter(function (aba) {
-    return aba.getName().indexOf(PREFIXO_FILA) === 0;
+    return ehAbaFila_(aba.getName());
   });
 }
 
@@ -124,7 +131,10 @@ function lerFilas_() {
     if (valores.length < LINHA_CABECALHO) return;
     const cab = valores[LINHA_CABECALHO - 1].map(function (h) { return String(h).trim(); });
     const col = colunasDaAba_(cab);
-    if (col.id < 0) throw new Error('A aba ' + nome + ' não tem a coluna "' + COLUNA_ID + '" na linha ' + LINHA_CABECALHO + '.');
+    if (col.id < 0) {
+      Logger.log('A aba ' + nome + ' não tem a coluna "' + COLUNA_ID + '" na linha ' + LINHA_CABECALHO + ': fica fora da cópia.');
+      return;
+    }
     filas[nome] = valores.slice(LINHA_CABECALHO)
       .filter(function (l) { return String(l[col.id] || '').trim() !== ''; })
       .map(function (l) {
@@ -147,7 +157,60 @@ function blocos_(indices) {
   return res;
 }
 
-// Regrava as abas [Fila] com as linhas do banco. tudo = false: só as colunas (rotina); tudo = true: todas.
+// Junta as linhas do banco com as da aba, casando as colunas pelo nome do cabeçalho. Função pura (testada
+// em banco_central/copia_diaria/filas_teste.mjs). tudo = false: só as colunas (rotina); tudo = true: todas
+// as colunas que o banco manda. Devolve as linhas atuais já mescladas, as novas, as colunas a gravar e as
+// contagens; lança erro quando gravar seria perigoso (sem ID no banco, ou nenhuma linha casando pelo ID).
+function mesclarFila_(cabAba, cabBanco, atuais, linhasBanco, tudo, hoje) {
+  const col = colunasDaAba_(cabAba);
+  if (col.id < 0) throw new Error('a aba não tem a coluna "' + COLUNA_ID + '"');
+  const idBanco = cabBanco.indexOf(COLUNA_ID);
+  if (idBanco < 0) throw new Error('o banco não mandou a coluna "' + COLUNA_ID + '"');
+  const deOnde = cabAba.map(function (h) { return h === '' ? -1 : cabBanco.indexOf(h); });
+  const faltando = col.rotina.filter(function (j) { return deOnde[j] < 0; }).map(function (j) { return cabAba[j]; });
+  const colunas = cabAba.map(function (_, j) { return j; }).filter(function (j) {
+    return deOnde[j] >= 0 && (tudo || col.rotina.indexOf(j) >= 0);
+  });
+
+  const posicao = {};
+  atuais.forEach(function (l, i) { const id = String(l[col.id] || '').trim(); if (id) posicao[id] = i; });
+
+  const vistos = {};
+  const novas = [];
+  let nAtualizadas = 0;
+  linhasBanco.forEach(function (lb) {
+    const id = String(lb[idBanco] === null || lb[idBanco] === undefined ? '' : lb[idBanco]).trim();
+    if (!id) return;
+    vistos[id] = true;
+    const valor = function (j) { const k = deOnde[j]; return k >= 0 && lb[k] !== null && lb[k] !== undefined ? String(lb[k]) : ''; };
+    if (Object.prototype.hasOwnProperty.call(posicao, id)) {
+      const linha = atuais[posicao[id]];
+      colunas.forEach(function (j) { linha[j] = valor(j); });
+      nAtualizadas++;
+    } else {
+      novas.push(cabAba.map(function (_, j) { return valor(j); }));
+    }
+  });
+
+  const idsAba = Object.keys(posicao);
+  if (idsAba.length && linhasBanco.length && nAtualizadas === 0) {
+    throw new Error('nenhuma linha da aba casou pelo ID com o banco; nada foi gravado');
+  }
+
+  let nSairam = 0;
+  if (col.motivo >= 0 && deOnde[col.motivo] >= 0) {
+    atuais.forEach(function (l) {
+      const id = String(l[col.id] || '').trim();
+      if (id && !vistos[id] && String(l[col.motivo]).indexOf('saiu da base') !== 0) {
+        l[col.motivo] = 'saiu da base em ' + hoje;
+        nSairam++;
+      }
+    });
+  }
+  return { atuais: atuais, novas: novas, colunas: colunas, faltando: faltando, nAtualizadas: nAtualizadas, nSairam: nSairam };
+}
+
+// Regrava as abas [Fila] com as linhas do banco ({ cabecalhos, linhas } por aba), casando pelo nome.
 // Pessoa nova entra no fim; pessoa que saiu fica, com "saiu da base em DD/MM/AAAA" no motivo.
 function aplicarFilas_(saida, tudo) {
   if (!saida) return;
@@ -155,64 +218,42 @@ function aplicarFilas_(saida, tudo) {
   const hoje = Utilities.formatDate(new Date(), FUSO, 'dd/MM/yyyy');
   Object.keys(saida).forEach(function (nomeAba) {
     const aba = planilha.getSheetByName(nomeAba);
-    const linhasBanco = saida[nomeAba] || [];
-    if (!aba || !linhasBanco.length) return;
+    const pacote = saida[nomeAba];
+    if (!aba || !pacote) return;
+    if (Array.isArray(pacote) || !Array.isArray(pacote.cabecalhos)) {
+      throw new Error('A aba ' + nomeAba + ': o banco mandou linhas sem cabeçalhos (formato antigo, por posição). Nada foi gravado; publique a versão nova da função copia-central.');
+    }
+    const linhasBanco = pacote.linhas || [];
+    if (!linhasBanco.length) return;
     const nColunas = aba.getLastColumn();
     const cab = aba.getRange(LINHA_CABECALHO, 1, 1, nColunas).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
-    const col = colunasDaAba_(cab);
-    if (col.id < 0) throw new Error('A aba ' + nomeAba + ' não tem a coluna "' + COLUNA_ID + '".');
-    if (linhasBanco[0].length > cab.length) {
-      throw new Error('A aba ' + nomeAba + ' tem ' + cab.length + ' colunas e o banco manda ' + linhasBanco[0].length + '.');
-    }
     const nAtuais = Math.max(aba.getLastRow() - LINHA_CABECALHO, 0);
     const atuais = nAtuais > 0 ? aba.getRange(PRIMEIRA_LINHA, 1, nAtuais, cab.length).getDisplayValues() : [];
-    const posicao = {};
-    atuais.forEach(function (l, i) { const id = String(l[col.id] || '').trim(); if (id) posicao[id] = i; });
+    const cabBanco = pacote.cabecalhos.map(function (h) { return String(h).trim(); });
 
-    const vistos = {};
-    const novas = [];
-    let nAtualizadas = 0;
-    linhasBanco.forEach(function (lb) {
-      const completa = cab.map(function (_, j) { return j < lb.length && lb[j] !== null ? String(lb[j]) : ''; });
-      const id = completa[col.id].trim();
-      if (!id) return;
-      vistos[id] = true;
-      if (Object.prototype.hasOwnProperty.call(posicao, id)) {
-        const linha = atuais[posicao[id]];
-        cab.forEach(function (_, j) { if (tudo || col.rotina.indexOf(j) >= 0) linha[j] = completa[j]; });
-        nAtualizadas++;
-      } else {
-        novas.push(completa);
-      }
-    });
-
-    let nSairam = 0;
-    if (col.motivo >= 0) {
-      atuais.forEach(function (l) {
-        const id = String(l[col.id] || '').trim();
-        if (id && !vistos[id] && String(l[col.motivo]).indexOf('saiu da base') !== 0) {
-          l[col.motivo] = 'saiu da base em ' + hoje;
-          nSairam++;
-        }
-      });
-    }
+    const r = mesclarFila_(cab, cabBanco, atuais, linhasBanco, tudo, hoje);
 
     // grava como texto (formato @): número, data e fórmula entram como vieram do banco
-    const colunas = tudo ? cab.map(function (_, j) { return j; }) : col.rotina;
-    if (atuais.length) {
-      blocos_(colunas).forEach(function (b) {
-        const faixa = aba.getRange(PRIMEIRA_LINHA, b[0] + 1, atuais.length, b[1] - b[0] + 1);
+    if (r.atuais.length && r.colunas.length) {
+      blocos_(r.colunas).forEach(function (b) {
+        const faixa = aba.getRange(PRIMEIRA_LINHA, b[0] + 1, r.atuais.length, b[1] - b[0] + 1);
         faixa.setNumberFormat('@');
-        faixa.setValues(atuais.map(function (l) { return l.slice(b[0], b[1] + 1); }));
+        faixa.setValues(r.atuais.map(function (l) { return l.slice(b[0], b[1] + 1); }));
       });
     }
-    if (novas.length) {
-      const faixa = aba.getRange(PRIMEIRA_LINHA + atuais.length, 1, novas.length, cab.length);
-      faixa.setNumberFormat('@');
-      faixa.setValues(novas);
+    const colMotivo = colunasDaAba_(cab).motivo;
+    if (r.nSairam && colMotivo >= 0 && r.colunas.indexOf(colMotivo) < 0) {
+      const faixa = aba.getRange(PRIMEIRA_LINHA, colMotivo + 1, r.atuais.length, 1);
+      faixa.setValues(r.atuais.map(function (l) { return [l[colMotivo]]; }));
     }
-    Logger.log(nomeAba + ': ' + nAtualizadas + ' linhas atualizadas (' + (tudo ? 'todas as colunas' : 'colunas (rotina)') +
-      '), ' + novas.length + ' pessoas novas no fim, ' + nSairam + ' marcadas como fora da base.');
+    if (r.novas.length) {
+      const faixa = aba.getRange(PRIMEIRA_LINHA + r.atuais.length, 1, r.novas.length, cab.length);
+      faixa.setNumberFormat('@');
+      faixa.setValues(r.novas);
+    }
+    Logger.log(nomeAba + ': ' + r.nAtualizadas + ' linhas atualizadas (' + (tudo ? 'todas as colunas do banco' : 'colunas (rotina)') +
+      '), ' + r.novas.length + ' pessoas novas no fim, ' + r.nSairam + ' marcadas como fora da base' +
+      (r.faltando.length ? '; ' + r.faltando.length + ' colunas (rotina) da aba não vieram do banco e ficaram como estavam' : '') + '.');
   });
 }
 
@@ -232,7 +273,7 @@ function copiarCentral(evento) {
   const grids = {};
   SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(function (aba) {
     const nome = aba.getName();
-    if (abaIgnorada_(nome) || nome.indexOf(PREFIXO_FILA) === 0) return;
+    if (abaIgnorada_(nome) || ehAbaFila_(nome)) return;
     const valores = cortarVazios_(aba.getDataRange().getDisplayValues());
     // só a aba Estratégias e as abas de cadência saem da planilha: as bases (com dado pessoal)
     // e as abas de outra frente ficam, e o corpo não estoura a memória da função
@@ -253,6 +294,7 @@ function copiarCentral(evento) {
     const f = r.json.filas[aba];
     Logger.log(aba + ', colunas do time: ' + JSON.stringify(f.contagens) + '; avisos: ' + (f.avisos || []).length);
   });
+  (r.json.avisos || []).forEach(function (a) { Logger.log('Aviso das abas [Fila]: ' + a.tipo + ' (' + a.aba + ')' + (a.detalhe ? ': ' + a.detalhe : '')); });
   aplicarFilas_(r.json.filas_saida, false);
 }
 

@@ -1,5 +1,6 @@
 # Cópia diária da Central de Controle
 
+> Última atualização: 04/12/2026, abas [Fila] casadas pelo nome do cabeçalho: prefixo "[Fila] " ou "Fila | ", abas não cadastradas viram aviso, a função devolve `{ cabecalhos, linhas }` e o Apps Script grava cada coluna (rotina) pelo nome (migração repositorio_12, `filas.ts`, `filas_teste.mjs`).
 > Última atualização: 25/11/2026, abas [Fila] (versão 4 da função, Apps Script com conferirFilas, inicializarFilas e ligarFilas; migrações repositorio_8 e repositorio_9).
 > Última atualização: 25/11/2026, a função lê o corpo inteiro antes de ir ao banco (versão 3): com o corpo ainda por ler, o pedido ficava pendurado até o 504.
 > Última atualização: 25/11/2026, o Apps Script manda só a aba Estratégias e as abas de cadência (a planilha inteira estourava a função com 504).
@@ -13,6 +14,8 @@ Fluxo: o Apps Script da planilha (`apps_script.gs`) lê as abas e manda tudo par
 - `supabase/functions/copia-central/parser.ts`: `montarPayload(grids, hoje?)`, função pura (Deno e Node, sem dependências).
 - `supabase/functions/copia-central/index.ts`: a Edge Function. Aceita só POST, com o cabeçalho `x-rotina-token` conferido pelo sha256 em `banco_central.chaves_rotina` (nome `copia_central` ou começando com `teste_copia`, ativa). Corpo de até 20 MB. O `verify_jwt` fica desligado (`supabase/config.toml`, decisão de 25/11/2026): a chave anon é pública e não protegia nada, e o Apps Script não precisa dela. Quem chama sem o código recebe 401 da própria função. Respostas: 200 `{ok, chave, resumo}`; 401 código da rotina; 405 método; 413 tamanho; 400 `{erro}` para o resto.
 - `apps_script.gs`: `gerarCodigo`, `copiarCentral` e `instalarGatilho`. A `copiarCentral` manda só a aba Estratégias e as abas de cadência, pela mesma regra do `parser.ts`: as bases da planilha (Base Direito USP, Contatos e outras, com dado pessoal) não saem dela, e o corpo fica perto de 1 MB. O passo a passo está no topo do arquivo. O código da rotina fica só nas propriedades do script. O banco guarda apenas o sha256, e nada disso passa pelo repositório nem pelo chat.
+- `supabase/functions/copia-central/filas.ts`: regras puras das abas [Fila] (prefixos, abas cadastradas, saída com cabeçalhos).
+- `filas_teste.mjs`: testes do casamento pelo nome (função `mesclarFila_` do Apps Script e `filas.ts`), sem rede e sem planilha: `node --experimental-strip-types banco_central/copia_diaria/filas_teste.mjs`.
 - `casos_ts.ts` e `roda_ts.ts`: testes do parser. Rodam sobre um `grids.json` lido da planilha, que tem dado pessoal e não entra no repositório.
 
 ## Abas [Fila]
@@ -24,6 +27,18 @@ Decisões do growth em 24/11/2026. Uma aba [Fila] mistura colunas do time e colu
 - a cópia manda de volta só o id e as colunas do time, e o banco grava só a célula que mudou (`fila_grava_time`); a auditoria guarda o valor anterior;
 - depois da cópia, o banco devolve as linhas da visão cadastrada em `abas_fila` (`fila_linhas`), e o Apps Script regrava só as colunas `(rotina)`, como texto. Pessoa nova entra no fim; pessoa que saiu fica, com "saiu da base em DD/MM/AAAA" no motivo;
 - a primeira é a `[Fila] Direito USP` (79 colunas, visão `v_fila_direito_usp_aba`): colunas do time de B a E (seleção, relação, comentário e onda do CEO) e CA (observação do time). Ela é o único lugar onde o CEO marca; a planilha própria dele deixou de ser lida.
+
+### Casamento pelo nome (desde 04/12/2026)
+
+O time acrescentou colunas na aba da Direito USP e trocou o nome dela para `Fila | Direito USP`, no padrão das abas novas. Do jeito antigo, por posição, a cópia não reconhecia mais a aba, e religar marcaria todo mundo como "saiu da base". A partir da migração `repositorio_12`:
+
+- o nome da aba começa com `[Fila] ` ou com `Fila | `;
+- `abas_fila.cabecalhos` guarda os cabeçalhos da visão, na ordem dela; a função devolve `{ cabecalhos, linhas }` por aba e avisos (`aba_fila_nao_cadastrada`, `aba_fila_sem_cabecalhos`, `aba_fila_tamanho_diferente`), sem derrubar a cópia;
+- o Apps Script grava cada coluna (rotina) pelo nome. O time pode acrescentar, tirar ou mudar colunas de lugar; coluna (rotina) que o banco não manda fica como está;
+- travas: banco sem a coluna de ID, ou nenhuma linha da aba casando pelo ID, para tudo sem gravar; resposta no formato antigo (linhas sem cabeçalhos) é recusada;
+- aba sem a coluna "ID no banco central" (como `Fila | Sinais CMO`) fica fora da cópia, com registro no log.
+
+Para publicar, nesta ordem: (1) aplicar a migração `a_aplicar/repositorio_12_abas_fila_por_nome.sql`; (2) publicar a função `copia-central` com `filas.ts`; (3) colar o `apps_script.gs` novo na planilha; (4) rodar `conferirFilas` e conferir as contagens; (5) só então `ligarFilas`. Nunca rodar `inicializarFilas` na aba da Direito USP: ela regravaria as colunas do time com o que está no banco.
 
 Para ligar: `conferirFilas` (quantas células do time diferem do banco, sem gravar), `inicializarFilas` se o banco deve valer, e `ligarFilas`. Antes do `ligarFilas`, a `copiarCentral` não toca nas abas [Fila].
 
