@@ -35,10 +35,18 @@ O time acrescentou colunas na aba da Direito USP e trocou o nome dela para `Fila
 - o nome da aba começa com `[Fila] ` ou com `Fila | `;
 - `abas_fila.cabecalhos` guarda os cabeçalhos da visão, na ordem dela; a função devolve `{ cabecalhos, linhas }` por aba e avisos (`aba_fila_nao_cadastrada`, `aba_fila_sem_cabecalhos`, `aba_fila_tamanho_diferente`), sem derrubar a cópia;
 - o Apps Script grava cada coluna (rotina) pelo nome. O time pode acrescentar, tirar ou mudar colunas de lugar; coluna (rotina) que o banco não manda fica como está;
-- travas: banco sem a coluna de ID, ou nenhuma linha da aba casando pelo ID, para tudo sem gravar; resposta no formato antigo (linhas sem cabeçalhos) é recusada;
+- travas (todas param a aba sem gravar nada):
+  - banco sem a coluna de ID; aba com linhas mas nenhuma com ID; nenhuma linha da aba casando pelo ID;
+  - mudança em massa numa rodada comum: mais que max(5, 5% das linhas da aba) entre pessoas novas ou marcadas como fora da base. Para liberar uma rodada só, depois de conferir, crie a propriedade do script `FILAS_PERMITIR_MASSA` = `sim`; a cópia apaga a propriedade depois de usar;
+  - resposta no formato antigo (linhas sem cabeçalhos);
+- o ID é comparado só pelos dígitos ("1.000" na planilha casa com 1000 no banco);
+- só os campos do time que a visão conhece seguem para o banco (seleção, relação, comentário, onda e observação do time); colunas novas do time, mesmo com nome parecido, não sobrescrevem esses campos;
+- cabeçalho do time repetido tira a aba da cópia até ser corrigido;
+- pessoa nova recebe só as colunas que o banco manda; as colunas do time que o banco não conhece ficam intocadas;
+- **mudar a visão de uma aba (ordem, nome ou número de colunas) exige atualizar `abas_fila.cabecalhos` na mesma migração.** A função só confere o número de colunas;
 - aba sem a coluna "ID no banco central" (como `Fila | Sinais CMO`) fica fora da cópia, com registro no log.
 
-Para publicar, nesta ordem: (1) aplicar a migração `a_aplicar/repositorio_12_abas_fila_por_nome.sql`; (2) publicar a função `copia-central` com `filas.ts`; (3) colar o `apps_script.gs` novo na planilha; (4) rodar `conferirFilas` e conferir as contagens; (5) só então `ligarFilas`. Nunca rodar `inicializarFilas` na aba da Direito USP: ela regravaria as colunas do time com o que está no banco.
+Para publicar, nesta ordem: (0) rodar `desligarFilas` no Apps Script atual, para nenhuma rodada automática pegar a meia publicação; (1) aplicar a migração `a_aplicar/repositorio_12_abas_fila_por_nome.sql`; (2) publicar a função `copia-central` com `filas.ts`; (3) colar o `apps_script.gs` novo na planilha; (4) rodar `conferirFilas` e conferir as contagens; (5) só então `ligarFilas`. Nunca rodar `inicializarFilas` na aba da Direito USP: ela regravaria as colunas do time com o que está no banco.
 
 Para ligar: `conferirFilas` (quantas células do time diferem do banco, sem gravar), `inicializarFilas` se o banco deve valer, e `ligarFilas`. Antes do `ligarFilas`, a `copiarCentral` não toca nas abas [Fila].
 

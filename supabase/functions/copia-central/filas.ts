@@ -49,3 +49,19 @@ export function saidaDaAba(
   return { cabecalhos, linhas: lista };
 }
 
+
+// Só os campos do time que a aba cadastrada conhece seguem para fila_grava_time: cabeçalhos da visão que
+// não terminam em "(rotina)" e não são a coluna de ID. Assim uma coluna nova do time com nome parecido
+// ("Comentário TOUCH 1", "Relação (Cowork)") não sobrescreve seleção, relação, comentário ou onda, e
+// colunas que o banco não usa (como as da leitura do Cowork) não trafegam.
+export function filtrarCampos(
+  linhas: Array<{ id: string; campos: Record<string, string> }>,
+  cabecalhos: string[] | null | undefined,
+  colunaId = "ID no banco central",
+): Array<{ id: string; campos: Record<string, string> }> {
+  const permitidos = new Set((cabecalhos ?? []).filter((h) => !h.endsWith("(rotina)") && h !== colunaId && h !== ""));
+  return linhas.map((l) => ({
+    id: l.id,
+    campos: Object.fromEntries(Object.entries(l.campos).filter(([k]) => permitidos.has(k))),
+  }));
+}

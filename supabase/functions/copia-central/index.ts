@@ -24,7 +24,7 @@
 
 import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
 import { montarPayload, type Grids } from "./parser.ts";
-import { type Aviso, ehAbaFila, saidaDaAba, separarCadastradas } from "./filas.ts";
+import { type Aviso, ehAbaFila, filtrarCampos, saidaDaAba, separarCadastradas } from "./filas.ts";
 
 const LIMITE_BYTES = 20 * 1024 * 1024;
 
@@ -145,8 +145,9 @@ function etapa(t0: number, texto: string): void {
 }
 
 async function lerCadastro(sql: ReturnType<typeof postgres>): Promise<Map<string, string[] | null>> {
-  const linhas = await sql`select aba, cabecalhos from banco_central.abas_fila`;
-  return new Map(linhas.map((l) => [String(l.aba), (l.cabecalhos as string[] | null) ?? null]));
+  // to_jsonb(a)->'cabecalhos': sem a coluna (função publicada antes da migração), vem nulo e vira aviso
+  const linhas = await sql`select a.aba, to_jsonb(a) -> 'cabecalhos' as cabecalhos from banco_central.abas_fila a`;
+  return new Map(linhas.map((l) => [String(l.aba), Array.isArray(l.cabecalhos) ? (l.cabecalhos as string[]) : null]));
 }
 
 Deno.serve(async (req: Request) => {
@@ -211,7 +212,8 @@ Deno.serve(async (req: Request) => {
 
     // 3a. Só leitura: as linhas das abas [Fila] ou a conferência das colunas do time.
     const avisos: Aviso[] = [];
-    const cadastro = await lerCadastro(sql);
+    // só lê o cadastro quando há aba [Fila] no pedido: a cópia das abas de cadência não depende dele
+    const cadastro = corpo.abasFila.length ? await lerCadastro(sql) : new Map<string, string[] | null>();
     const abasTime = separarCadastradas(Object.keys(corpo.filas), cadastro, avisos);
     // corpo.abasFila já junta as abas com colunas do time e as pedidas só para leitura
     const pedidasSoLeitura = corpo.abasFila.filter((a) => !(a in corpo.filas));
@@ -231,7 +233,7 @@ Deno.serve(async (req: Request) => {
       const saida: Record<string, unknown> = {};
       for (const aba of abasTime) {
         const [linha] = await sql`
-          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(corpo.filas[aba])}::text)::jsonb, null, true) as r`;
+          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(filtrarCampos(corpo.filas[aba], cadastro.get(aba)))}::text)::jsonb, null, true) as r`;
         saida[aba] = linha.r;
       }
       etapa(t0, "conferência pronta");
@@ -255,7 +257,7 @@ Deno.serve(async (req: Request) => {
       const filas: Record<string, unknown> = {};
       for (const aba of abasTime) {
         const [linha] = await tx`
-          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(corpo.filas[aba])}::text)::jsonb,
+          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(filtrarCampos(corpo.filas[aba], cadastro.get(aba)))}::text)::jsonb,
                                                ${resumo?.carga_id ?? null}::bigint, false) as r`;
         filas[aba] = linha.r;
       }

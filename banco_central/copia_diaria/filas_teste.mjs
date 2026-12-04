@@ -2,7 +2,7 @@
 // Roda sem rede e sem planilha: node --experimental-strip-types banco_central/copia_diaria/filas_teste.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { ehAbaFila, saidaDaAba, separarCadastradas } from "../../supabase/functions/copia-central/filas.ts";
+import { ehAbaFila, filtrarCampos, saidaDaAba, separarCadastradas } from "../../supabase/functions/copia-central/filas.ts";
 
 const codigo = readFileSync(new URL("./apps_script.gs", import.meta.url), "utf8");
 const ctx = vm.createContext({});
@@ -65,6 +65,36 @@ const av2 = [];
 const cad = new Map([["Fila | Direito USP", ["x"]]]);
 const sep = separarCadastradas(["Fila | Direito USP", "Fila | Sinais CMO"], cad, av2);
 ok(sep.length === 1 && av2.length === 1 && av2[0].tipo === "aba_fila_nao_cadastrada", "aba não cadastrada vira aviso e não derruba a cópia");
+
+// 8. ID com ponto de milhar na planilha casa com o ID do banco (achado da revisão)
+const cab2 = ["Nome (rotina)", "Motivo fora da fila (rotina)", "ID no banco central"];
+const banco2 = [["A", "", "999"], ["B", "", "1000"], ["C", "", "1001"]];
+r = mesclarFila_(cab2, cab2, [["A", "", "999"], ["B", "", "1.000"], ["C", "", "1.001"]], banco2, false, "04/12/2026");
+ok(r.nAtualizadas === 3 && r.nSairam === 0 && r.novas.length === 0, "ID 1.000 casa com 1000: " + JSON.stringify([r.nAtualizadas, r.nSairam, r.novas.length]));
+
+// 9. Coluna de ID vazia em todas as linhas: nada é gravado
+lanca(() => mesclarFila_(cab2, cab2, [["A", "", ""], ["B", "", ""]], banco2, false, "x"), "nenhuma com ID", "aba sem nenhum ID lança erro");
+
+// 10. Mudança em massa para a rodada; liberada uma vez, passa
+const muitos = Array.from({ length: 20 }, (_, i) => [String(i), "", String(100 + i)]);
+const poucosNaAba = [["A", "", "100"]];
+lanca(() => mesclarFila_(cab2, cab2, poucosNaAba, muitos, false, "x"), "mudança em massa", "19 pessoas novas acima do limite lança erro");
+r = mesclarFila_(cab2, cab2, poucosNaAba, muitos, false, "x", true);
+ok(r.novas.length === 19, "com a liberação de uma rodada, as 19 pessoas novas entram");
+const abaGrande = () => Array.from({ length: 40 }, (_, i) => ["", "", String(200 + i)]);
+const banco30 = abaGrande().slice(0, 30).map((l) => ["x", "", l[2]]);
+lanca(() => mesclarFila_(cab2, cab2, abaGrande(), banco30, false, "x"), "mudança em massa", "10 fora da base acima do limite lança erro");
+r = mesclarFila_(cab2, cab2, abaGrande(), banco30, true, "x");
+ok(r.nSairam === 10, "tudo = true não tem trava de massa");
+
+// 11. Pessoa nova só nas colunas que o banco manda
+r = mesclarFila_(cabAba, cabBanco, atuais(), banco, false, "04/12/2026");
+ok(JSON.stringify(r.colunasNovas) === JSON.stringify([0, 2, 4, 5, 6, 7]), "colunas da pessoa nova: " + JSON.stringify(r.colunasNovas));
+
+// 12. Campos do time filtrados pelos cabeçalhos da visão
+const f = filtrarCampos([{ id: "1", campos: { "Seleção do Gaba": "entra", "Comentário TOUCH 1": "x", "Enviado?": "sim", "Empresa (rotina)": "y", "Observação do time": "o" } }], cabBanco);
+ok(JSON.stringify(Object.keys(f[0].campos).sort()) === JSON.stringify(["Observação do time", "Seleção do Gaba"]), "só seleção e observação seguem: " + JSON.stringify(f[0].campos));
+ok(Object.keys(filtrarCampos([{ id: "1", campos: { "Seleção do Gaba": "entra" } }], null)[0].campos).length === 0, "sem cabeçalhos, nenhum campo segue");
 
 console.log(falhas ? `${falhas} falhas` : "filas: todos passaram");
 process.exit(falhas ? 1 : 0);

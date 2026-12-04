@@ -28,6 +28,15 @@ const FUSO = 'America/Sao_Paulo';
 const PROPRIEDADE_TOKEN = 'ROTINA_TOKEN';
 const PROPRIEDADE_FILAS = 'FILAS_LIGADAS';
 const PREFIXOS_FILA = ['[Fila] ', 'Fila | '];
+// Trava de mudança em massa numa rodada (sem tudo): mais que max(5, 5% das linhas da aba) entre pessoas
+// novas ou marcadas como fora da base para tudo sem gravar. Para liberar uma rodada só, depois de conferir:
+// propriedade do script FILAS_PERMITIR_MASSA = 'sim' (a cópia apaga a propriedade depois de usar).
+const PROPRIEDADE_PERMITIR_MASSA = 'FILAS_PERMITIR_MASSA';
+
+// ID no banco central só com dígitos: "1.000" (formato de número da planilha) vira "1000".
+function normalizarId_(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/\D/g, '');
+}
 const COLUNA_ID = 'ID no banco central';
 const MARCA_ROTINA = '(rotina)';
 const LINHA_CABECALHO = 2;
@@ -135,12 +144,18 @@ function lerFilas_() {
       Logger.log('A aba ' + nome + ' não tem a coluna "' + COLUNA_ID + '" na linha ' + LINHA_CABECALHO + ': fica fora da cópia.');
       return;
     }
+    const repetidos = col.time.map(function (j) { return cab[j]; })
+      .filter(function (h, i, arr) { return arr.indexOf(h) !== i; });
+    if (repetidos.length) {
+      Logger.log('A aba ' + nome + ' tem cabeçalho do time repetido (' + repetidos.join(', ') + '): fica fora da cópia até corrigir.');
+      return;
+    }
     filas[nome] = valores.slice(LINHA_CABECALHO)
-      .filter(function (l) { return String(l[col.id] || '').trim() !== ''; })
+      .filter(function (l) { return normalizarId_(l[col.id]) !== ''; })
       .map(function (l) {
         const campos = {};
         col.time.forEach(function (j) { campos[cab[j]] = String(l[j] === undefined ? '' : l[j]); });
-        return { id: String(l[col.id]).trim(), campos: campos };
+        return { id: normalizarId_(l[col.id]), campos: campos };
       });
   });
   return filas;
@@ -161,7 +176,7 @@ function blocos_(indices) {
 // em banco_central/copia_diaria/filas_teste.mjs). tudo = false: só as colunas (rotina); tudo = true: todas
 // as colunas que o banco manda. Devolve as linhas atuais já mescladas, as novas, as colunas a gravar e as
 // contagens; lança erro quando gravar seria perigoso (sem ID no banco, ou nenhuma linha casando pelo ID).
-function mesclarFila_(cabAba, cabBanco, atuais, linhasBanco, tudo, hoje) {
+function mesclarFila_(cabAba, cabBanco, atuais, linhasBanco, tudo, hoje, permitirMassa) {
   const col = colunasDaAba_(cabAba);
   if (col.id < 0) throw new Error('a aba não tem a coluna "' + COLUNA_ID + '"');
   const idBanco = cabBanco.indexOf(COLUNA_ID);
@@ -172,14 +187,16 @@ function mesclarFila_(cabAba, cabBanco, atuais, linhasBanco, tudo, hoje) {
     return deOnde[j] >= 0 && (tudo || col.rotina.indexOf(j) >= 0);
   });
 
+  const colunasNovas = cabAba.map(function (_, j) { return j; }).filter(function (j) { return deOnde[j] >= 0; });
+
   const posicao = {};
-  atuais.forEach(function (l, i) { const id = String(l[col.id] || '').trim(); if (id) posicao[id] = i; });
+  atuais.forEach(function (l, i) { const id = normalizarId_(l[col.id]); if (id) posicao[id] = i; });
 
   const vistos = {};
   const novas = [];
   let nAtualizadas = 0;
   linhasBanco.forEach(function (lb) {
-    const id = String(lb[idBanco] === null || lb[idBanco] === undefined ? '' : lb[idBanco]).trim();
+    const id = normalizarId_(lb[idBanco]);
     if (!id) return;
     vistos[id] = true;
     const valor = function (j) { const k = deOnde[j]; return k >= 0 && lb[k] !== null && lb[k] !== undefined ? String(lb[k]) : ''; };
@@ -193,6 +210,9 @@ function mesclarFila_(cabAba, cabBanco, atuais, linhasBanco, tudo, hoje) {
   });
 
   const idsAba = Object.keys(posicao);
+  if (atuais.length && !idsAba.length && linhasBanco.length) {
+    throw new Error('a aba tem linhas, mas nenhuma com ID; nada foi gravado');
+  }
   if (idsAba.length && linhasBanco.length && nAtualizadas === 0) {
     throw new Error('nenhuma linha da aba casou pelo ID com o banco; nada foi gravado');
   }
@@ -200,14 +220,19 @@ function mesclarFila_(cabAba, cabBanco, atuais, linhasBanco, tudo, hoje) {
   let nSairam = 0;
   if (col.motivo >= 0 && deOnde[col.motivo] >= 0) {
     atuais.forEach(function (l) {
-      const id = String(l[col.id] || '').trim();
+      const id = normalizarId_(l[col.id]);
       if (id && !vistos[id] && String(l[col.motivo]).indexOf('saiu da base') !== 0) {
         l[col.motivo] = 'saiu da base em ' + hoje;
         nSairam++;
       }
     });
   }
-  return { atuais: atuais, novas: novas, colunas: colunas, faltando: faltando, nAtualizadas: nAtualizadas, nSairam: nSairam };
+  const limite = Math.max(5, Math.ceil(idsAba.length * 0.05));
+  if (!tudo && !permitirMassa && idsAba.length && (nSairam > limite || novas.length > limite)) {
+    throw new Error('mudança em massa (' + novas.length + ' pessoas novas, ' + nSairam + ' fora da base; limite ' + limite +
+      '); nada foi gravado. Confira e, se estiver certo, libere uma rodada com a propriedade ' + PROPRIEDADE_PERMITIR_MASSA + ' = sim');
+  }
+  return { atuais: atuais, novas: novas, colunas: colunas, colunasNovas: colunasNovas, faltando: faltando, nAtualizadas: nAtualizadas, nSairam: nSairam };
 }
 
 // Regrava as abas [Fila] com as linhas do banco ({ cabecalhos, linhas } por aba), casando pelo nome.
@@ -231,7 +256,10 @@ function aplicarFilas_(saida, tudo) {
     const atuais = nAtuais > 0 ? aba.getRange(PRIMEIRA_LINHA, 1, nAtuais, cab.length).getDisplayValues() : [];
     const cabBanco = pacote.cabecalhos.map(function (h) { return String(h).trim(); });
 
-    const r = mesclarFila_(cab, cabBanco, atuais, linhasBanco, tudo, hoje);
+    const props = PropertiesService.getScriptProperties();
+    const permitirMassa = props.getProperty(PROPRIEDADE_PERMITIR_MASSA) === 'sim';
+    const r = mesclarFila_(cab, cabBanco, atuais, linhasBanco, tudo, hoje, permitirMassa);
+    if (permitirMassa) props.deleteProperty(PROPRIEDADE_PERMITIR_MASSA);
 
     // grava como texto (formato @): número, data e fórmula entram como vieram do banco
     if (r.atuais.length && r.colunas.length) {
@@ -241,15 +269,13 @@ function aplicarFilas_(saida, tudo) {
         faixa.setValues(r.atuais.map(function (l) { return l.slice(b[0], b[1] + 1); }));
       });
     }
-    const colMotivo = colunasDaAba_(cab).motivo;
-    if (r.nSairam && colMotivo >= 0 && r.colunas.indexOf(colMotivo) < 0) {
-      const faixa = aba.getRange(PRIMEIRA_LINHA, colMotivo + 1, r.atuais.length, 1);
-      faixa.setValues(r.atuais.map(function (l) { return [l[colMotivo]]; }));
-    }
+    // pessoa nova: só as colunas que o banco manda; as do time que o banco não conhece ficam intocadas
     if (r.novas.length) {
-      const faixa = aba.getRange(PRIMEIRA_LINHA + r.atuais.length, 1, r.novas.length, cab.length);
-      faixa.setNumberFormat('@');
-      faixa.setValues(r.novas);
+      blocos_(r.colunasNovas).forEach(function (b) {
+        const faixa = aba.getRange(PRIMEIRA_LINHA + r.atuais.length, b[0] + 1, r.novas.length, b[1] - b[0] + 1);
+        faixa.setNumberFormat('@');
+        faixa.setValues(r.novas.map(function (l) { return l.slice(b[0], b[1] + 1); }));
+      });
     }
     Logger.log(nomeAba + ': ' + r.nAtualizadas + ' linhas atualizadas (' + (tudo ? 'todas as colunas do banco' : 'colunas (rotina)') +
       '), ' + r.novas.length + ' pessoas novas no fim, ' + r.nSairam + ' marcadas como fora da base' +
@@ -294,8 +320,12 @@ function copiarCentral(evento) {
     const f = r.json.filas[aba];
     Logger.log(aba + ', colunas do time: ' + JSON.stringify(f.contagens) + '; avisos: ' + (f.avisos || []).length);
   });
-  (r.json.avisos || []).forEach(function (a) { Logger.log('Aviso das abas [Fila]: ' + a.tipo + ' (' + a.aba + ')' + (a.detalhe ? ': ' + a.detalhe : '')); });
+  logarAvisosFilas_(r.json.avisos);
   aplicarFilas_(r.json.filas_saida, false);
+}
+
+function logarAvisosFilas_(avisos) {
+  (avisos || []).forEach(function (a) { Logger.log('Aviso das abas [Fila]: ' + a.tipo + ' (' + a.aba + ')' + (a.detalhe ? ': ' + a.detalhe : '')); });
 }
 
 /** Compara as colunas do time das abas [Fila] com o banco, sem gravar nada. */
@@ -303,6 +333,7 @@ function conferirFilas() {
   const filas = lerFilas_();
   if (!Object.keys(filas).length) { Logger.log('Nenhuma aba [Fila] encontrada.'); return; }
   const r = chamar_({ modo: 'conferir_filas', filas: filas });
+  logarAvisosFilas_(r.json.avisos);
   Object.keys(r.json.conferencia || {}).forEach(function (aba) {
     const c = r.json.conferencia[aba];
     Logger.log(aba + ': células do time que diferem do banco ' + JSON.stringify(c.contagens) +
@@ -316,6 +347,7 @@ function inicializarFilas() {
   const nomes = abasFila_().map(function (aba) { return aba.getName(); });
   if (!nomes.length) { Logger.log('Nenhuma aba [Fila] encontrada.'); return; }
   const r = chamar_({ modo: 'linhas', abas_fila: nomes });
+  logarAvisosFilas_(r.json.avisos);
   aplicarFilas_(r.json.filas_saida, true);
 }
 

@@ -23,7 +23,7 @@ alter table banco_central.abas_fila add constraint abas_fila_aba_check
   check (aba like '[Fila] %' or aba like 'Fila | %');
 
 alter table banco_central.abas_fila add column cabecalhos text[];
-comment on column banco_central.abas_fila.cabecalhos is 'Cabeçalhos da visão, na ordem das colunas que a visão devolve (linha 2 da aba, sem as colunas que o time acrescentou). O Apps Script grava cada coluna (rotina) da aba pelo nome; aba sem cabeçalhos cadastrados não recebe nenhuma coluna de volta.';
+comment on column banco_central.abas_fila.cabecalhos is 'Cabeçalhos da visão, na ordem das colunas que a visão devolve (linha 2 da aba, sem as colunas que o time acrescentou). O Apps Script grava cada coluna (rotina) da aba pelo nome; aba sem cabeçalhos cadastrados não recebe nenhuma coluna de volta. Mudar a visão (ordem, nome ou número de colunas) exige atualizar estes cabeçalhos na mesma migração.';
 
 do $do$
 declare
