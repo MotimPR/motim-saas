@@ -14,10 +14,17 @@
 //   - "conferir_filas": compara as colunas do time das abas [Fila] com o banco, sem gravar nada;
 //   - "linhas": só devolve as linhas das abas [Fila] pedidas (abas_fila), sem gravar nada.
 //
+// Abas [Fila] (desde 04/12/2026, migração repositorio_12): o nome começa com "[Fila] " ou com "Fila | ".
+// Só abas cadastradas em banco_central.abas_fila voltam para o banco; as outras viram aviso e não
+// derrubam a cópia. As linhas saem com os cabeçalhos da visão ({ cabecalhos, linhas }), e o Apps Script
+// grava cada coluna (rotina) pelo nome do cabeçalho. Aba sem cabeçalhos cadastrados, ou com linhas de
+// tamanho diferente dos cabeçalhos, não recebe nada de volta (aviso).
+//
 // Não registra conteúdo das abas em log: só tamanhos, contagens e o código do erro.
 
 import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
 import { montarPayload, type Grids } from "./parser.ts";
+import { type Aviso, ehAbaFila, filtrarCampos, saidaDaAba, separarCadastradas } from "./filas.ts";
 
 const LIMITE_BYTES = 20 * 1024 * 1024;
 
@@ -101,7 +108,7 @@ function validarCorpo(bruto: unknown): Corpo {
   if (b.filas !== undefined && b.filas !== null) {
     if (typeof b.filas !== "object" || Array.isArray(b.filas)) throw new ErroHttp(400, "campo filas inválido");
     for (const [aba, linhas] of Object.entries(b.filas as Record<string, unknown>)) {
-      if (!aba.startsWith("[Fila] ")) throw new ErroHttp(400, `aba "${aba}": só abas [Fila] voltam para o banco`);
+      if (!ehAbaFila(aba)) throw new ErroHttp(400, `aba "${aba}": só abas [Fila] ("[Fila] " ou "Fila | ") voltam para o banco`);
       if (!Array.isArray(linhas)) throw new ErroHttp(400, `aba "${aba}": esperava uma lista de linhas`);
       filas[aba] = linhas.map((l, i) => {
         const o = l as { id?: unknown; campos?: unknown };
@@ -135,6 +142,12 @@ function validarCorpo(bruto: unknown): Corpo {
 // Linha de log por etapa, com o tempo desde o começo do pedido (sem conteúdo das abas).
 function etapa(t0: number, texto: string): void {
   console.log(`copia-central: ${texto} (${Date.now() - t0} ms)`);
+}
+
+async function lerCadastro(sql: ReturnType<typeof postgres>): Promise<Map<string, string[] | null>> {
+  // to_jsonb(a)->'cabecalhos': sem a coluna (função publicada antes da migração), vem nulo e vira aviso
+  const linhas = await sql`select a.aba, to_jsonb(a) -> 'cabecalhos' as cabecalhos from banco_central.abas_fila a`;
+  return new Map(linhas.map((l) => [String(l.aba), Array.isArray(l.cabecalhos) ? (l.cabecalhos as string[]) : null]));
 }
 
 Deno.serve(async (req: Request) => {
@@ -198,24 +211,33 @@ Deno.serve(async (req: Request) => {
     etapa(t0, `modo ${corpo.modo}, ${corpo.grids ? Object.keys(corpo.grids).length : 0} abas de cadência, ${corpo.abasFila.length} abas [Fila]`);
 
     // 3a. Só leitura: as linhas das abas [Fila] ou a conferência das colunas do time.
+    const avisos: Aviso[] = [];
+    // só lê o cadastro quando há aba [Fila] no pedido: a cópia das abas de cadência não depende dele
+    const cadastro = corpo.abasFila.length ? await lerCadastro(sql) : new Map<string, string[] | null>();
+    const abasTime = separarCadastradas(Object.keys(corpo.filas), cadastro, avisos);
+    // corpo.abasFila já junta as abas com colunas do time e as pedidas só para leitura
+    const pedidasSoLeitura = corpo.abasFila.filter((a) => !(a in corpo.filas));
+    const abasSaida = [...abasTime, ...separarCadastradas(pedidasSoLeitura, cadastro, avisos)];
+
     if (corpo.modo === "linhas") {
       const saida: Record<string, unknown> = {};
-      for (const aba of corpo.abasFila) {
+      for (const aba of abasSaida) {
         const [linha] = await sql`select banco_central.fila_linhas(${aba}::text) as r`;
-        saida[aba] = linha.r;
+        const s = saidaDaAba(aba, cadastro.get(aba), linha.r, avisos);
+        if (s) saida[aba] = s;
       }
       etapa(t0, "linhas prontas");
-      return responder(200, { ok: true, chave: rotina, filas_saida: saida });
+      return responder(200, { ok: true, chave: rotina, filas_saida: saida, avisos });
     }
     if (corpo.modo === "conferir_filas") {
       const saida: Record<string, unknown> = {};
-      for (const aba of Object.keys(corpo.filas)) {
+      for (const aba of abasTime) {
         const [linha] = await sql`
-          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(corpo.filas[aba])}::text)::jsonb, null, true) as r`;
+          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(filtrarCampos(corpo.filas[aba], cadastro.get(aba)))}::text)::jsonb, null, true) as r`;
         saida[aba] = linha.r;
       }
       etapa(t0, "conferência pronta");
-      return responder(200, { ok: true, chave: rotina, conferencia: saida });
+      return responder(200, { ok: true, chave: rotina, conferencia: saida, avisos });
     }
 
     // 3b. Cópia: abas de cadência e colunas do time das abas [Fila], numa transação.
@@ -233,21 +255,22 @@ Deno.serve(async (req: Request) => {
         resumo = linha.r;
       }
       const filas: Record<string, unknown> = {};
-      for (const aba of Object.keys(corpo.filas)) {
+      for (const aba of abasTime) {
         const [linha] = await tx`
-          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(corpo.filas[aba])}::text)::jsonb,
+          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(filtrarCampos(corpo.filas[aba], cadastro.get(aba)))}::text)::jsonb,
                                                ${resumo?.carga_id ?? null}::bigint, false) as r`;
         filas[aba] = linha.r;
       }
       const filasSaida: Record<string, unknown> = {};
-      for (const aba of corpo.abasFila) {
+      for (const aba of abasSaida) {
         const [linha] = await tx`select banco_central.fila_linhas(${aba}::text) as r`;
-        filasSaida[aba] = linha.r;
+        const s = saidaDaAba(aba, cadastro.get(aba), linha.r, avisos);
+        if (s) filasSaida[aba] = s;
       }
       return { resumo, filas, filasSaida };
     });
     etapa(t0, "gravado");
-    return responder(200, { ok: true, chave: rotina, resumo: resultado.resumo, filas: resultado.filas, filas_saida: resultado.filasSaida });
+    return responder(200, { ok: true, chave: rotina, resumo: resultado.resumo, filas: resultado.filas, filas_saida: resultado.filasSaida, avisos });
   } catch (err) {
     const e = err as { status?: number; code?: string; name?: string; message?: string };
     const status = err instanceof ErroHttp ? err.status : 400;
