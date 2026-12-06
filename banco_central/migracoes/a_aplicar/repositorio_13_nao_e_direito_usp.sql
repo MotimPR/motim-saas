@@ -1,7 +1,7 @@
 -- Repositório do outbound, parte 13: quem não fez graduação em Direito na USP (decisões do growth em 04/12/2026).
 -- Nome no Supabase: repositorio_13_nao_e_direito_usp
 --
--- Por quê: o motivo de saída "sem_graduacao" dava a entender que a pessoa não tem faculdade. As 248 pessoas da
+-- Por quê: o motivo de saída "sem_graduacao" dava a entender que a pessoa não tem faculdade. As 251 pessoas da
 -- lista Direito USP com esse motivo têm graduação, só que não em Direito na USP (Largo São Francisco): fizeram outra
 -- universidade, outro curso na USP, só pós ou especialização na USP, Direito em Ribeirão Preto, ou não concluíram.
 -- A regra da frente é a graduação (bacharelado, LL.B.); pós, especialização, mestrado, doutorado e MBA não contam.
@@ -15,18 +15,19 @@
 --   3. a visão da aba (v_fila_direito_usp_aba) deixa de devolver quem está como nao_e_direito_usp, para a cópia diária
 --      não trazer essas pessoas de volta para a aba quando a sincronização do PR 43 for publicada.
 --
--- Já feito fora desta migração (carga 31, 04/12/2026): pessoas.direito_usp_graduacao_confirmada = false nas 248
+-- Já feito fora desta migração (cargas 31 e 35, 04 e 05/12/2026): pessoas.direito_usp_graduacao_confirmada = false nas 251
 -- (checadas e fora; nenhuma checagem nem o crawler abre o perfil de novo).
 --
--- Travas: para sem mudar nada se o número de pessoas com sem_graduacao não for 248, se algum ID da lista de detalhes não
+-- Atualização de 05/12/2026: entram 3 pessoas que vieram da CVM e a checagem do Cowork de 05/12 deu fora (carga 35).
+-- Travas: para sem mudar nada se o número de pessoas com sem_graduacao não for 251, se algum ID da lista de detalhes não
 -- estiver entre elas, ou se o texto da função ou da visão não tiver os trechos esperados.
 
 do $trava$
 declare v_n int;
 begin
   select count(*) into v_n from banco_central.pessoa_lista where lista_id = 1 and motivo_saida = 'sem_graduacao';
-  if v_n <> 248 then
-    raise exception 'repositorio_13: esperava 248 pessoas com sem_graduacao na lista 1 e achou %; nada foi mudado', v_n;
+  if v_n <> 251 then
+    raise exception 'repositorio_13: esperava 251 pessoas com sem_graduacao na lista 1 e achou %; nada foi mudado', v_n;
   end if;
 end $trava$;
 
@@ -286,7 +287,10 @@ insert into t_detalhe (pessoa_id, detalhe) values
 (5655,'nao_informado'),
 (5665,'nao_informado'),
 (5679,'nao_informado'),
-(5682,'nao_informado');
+(5682,'nao_informado'),
+(7286,'so_pos_usp'),
+(7308,'outra_universidade'),
+(7343,'so_pos_usp');
 
 do $dados$
 declare v_fora int; v_n int;
@@ -302,8 +306,8 @@ begin
     from t_detalhe d
    where pl.pessoa_id = d.pessoa_id and pl.lista_id = 1 and pl.motivo_saida = 'sem_graduacao';
   get diagnostics v_n = row_count;
-  if v_n <> 248 then
-    raise exception 'repositorio_13: esperava atualizar 248 linhas e atualizou %; nada foi mudado', v_n;
+  if v_n <> 251 then
+    raise exception 'repositorio_13: esperava atualizar 251 linhas e atualizou %; nada foi mudado', v_n;
   end if;
   if exists (select 1 from banco_central.pessoa_lista where motivo_saida = 'sem_graduacao') then
     raise exception 'repositorio_13: ainda há sem_graduacao em outra lista; nada foi mudado';
