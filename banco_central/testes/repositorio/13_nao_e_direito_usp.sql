@@ -1,17 +1,19 @@
 -- Ensaio da migração repositorio_13 (nao_e_direito_usp). Para repetir num banco sem ela: rodar o SQL da migração
 -- e este arquivo na mesma chamada; o raise do fim desfaz tudo e devolve o resultado de cada teste.
--- Resultado esperado: sem_graduacao=0, nao_e_direito_usp=251, detalhes {outra_universidade:104, outro_curso_usp:60,
+-- Resultado esperado: sem_graduacao=0, nao_e_direito_usp=252, detalhes {outra_universidade:105, outro_curso_usp:60,
 -- nao_informado:47, so_pos_usp:38, nao_concluiu:1, direito_ribeirao_preto:1}, funcao_trechos_novos=2,
--- visao_trechos_novos=1, linhas_aba=549, colunas_por_linha=79, sem_graduacao_recusado=recusado,
+-- visao_trechos_novos=1, linhas_aba=573 em 06/12/2026, colunas_por_linha=79, sem_graduacao_recusado=recusado,
 -- detalhe_errado=recusado, nenhum_fora_na_aba=true.
--- Ensaio de 06/12/2026 em produção (num bloco só, desfeito pelo raise, conferido depois: 251 com sem_graduacao e sem a
--- coluna nova): sem_graduacao=0, nao_e_direito_usp=251, funcao_trechos_novos=2, visao_trechos_novos=1, linhas_aba=549,
--- colunas_por_linha=79-79, nenhum_fora_na_aba=true, sem_graduacao_recusado=recusado, detalhe_errado=recusado.
--- No ensaio, a lista de detalhes foi trocada por uma versão curta (as mesmas 251 pessoas, tiradas do banco); a lista
--- completa da migração foi conferida à parte: 251 IDs, nenhum repetido.
+-- Ensaio de 06/12/2026 em produção, repetido com 252 (num bloco só, desfeito pelo raise, conferido depois: 252 com
+-- sem_graduacao e sem a coluna nova): sem_graduacao=0, nao_e_direito_usp=252, funcao_trechos_novos=2,
+-- visao_trechos_novos=1, linhas_aba=573, colunas_por_linha=79-79, nenhum_fora_na_aba=true, sem_graduacao_recusado=recusado,
+-- detalhe_errado=recusado. linhas_aba muda a cada pessoa nova da lista; o que importa é nenhum_fora_na_aba=true.
+-- No ensaio, a lista de detalhes foi trocada por uma versão curta (as mesmas 252 pessoas, tiradas do banco); a lista
+-- completa da migração foi conferida à parte contra o banco: os mesmos 252 IDs, nenhum repetido.
 -- Histórico: o primeiro ensaio, de 04/12/2026, deu 248 e linhas_aba=478. Em 05/12/2026 a checagem dos candidatos da CVM
--- marcou mais 3 pessoas (2 só com pós na USP, 1 de outra universidade) e a base ganhou as pessoas da CVM; a trava passou
--- a 251. Se o número mudar de novo antes de aplicar, a trava para sem mudar nada: atualizar a lista e repetir o ensaio.
+-- marcou mais 3 pessoas (2 só com pós na USP, 1 de outra universidade) e a trava passou a 251 (linhas_aba=549). Em
+-- 06/12/2026 a checagem da CVM de 2024 marcou mais 1 (graduação em outra faculdade) e a trava passou a 252. Se o número
+-- mudar de novo antes de aplicar, a trava para sem mudar nada: atualizar a lista e repetir o ensaio.
 -- A primeira tentativa parou na trava da função (2 trechos entre aspas, não 3), sem mudar nada; a migração foi corrigida.
 do $t$
 declare r jsonb := '{}'::jsonb; v_lin jsonb; v_def text; v_aba text;
