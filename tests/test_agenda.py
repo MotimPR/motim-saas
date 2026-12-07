@@ -163,9 +163,10 @@ def test_lancador_gerado_converte_sinal_e_teto_em_falha(tmp_path, monkeypatch):
     assert modulo["main"](["lancador", "ciclo"]) == 1
 
 
-def test_cli_simula_por_padrao_e_escreve_com_apply(caminho_banco, relogio, saida, tmp_path):
+def test_cli_simula_por_padrao_e_escreve_com_apply(caminho_banco, relogio, saida, tmp_path, pythonw_existente):
     pasta = tmp_path / "agenda"
-    argumentos = ["--db", str(caminho_banco), "agenda", "instalar", "--pythonw", PYTHONW, "--saida", str(pasta)]
+    argumentos = ["--db", str(caminho_banco), "agenda", "instalar", "--pythonw", pythonw_existente,
+                  "--saida", str(pasta)]
     assert main(argumentos, relogio=relogio, saida=saida, ambiente={}) == 0
     assert not pasta.exists()
     assert "[simulação] escreveria" in saida.getvalue()
@@ -174,17 +175,28 @@ def test_cli_simula_por_padrao_e_escreve_com_apply(caminho_banco, relogio, saida
     xml = (pasta / "motim-ciclo.xml").read_bytes()
     assert xml[:2] == b"\xff\xfe"
     raiz = ET.fromstring(xml)
-    assert raiz.find("t:Actions/t:Exec/t:Command", NS).text == PYTHONW
+    assert raiz.find("t:Actions/t:Exec/t:Command", NS).text == pythonw_existente
     assert raiz.find("t:Principals/t:Principal/t:UserId", NS) is None
     assert "schtasks /Create" in saida.getvalue()
 
 
-def test_cli_usuario_do_ambiente(caminho_banco, relogio, saida, tmp_path):
+def test_cli_usuario_do_ambiente(caminho_banco, relogio, saida, tmp_path, pythonw_existente):
     pasta = tmp_path / "agenda"
-    main(["--db", str(caminho_banco), "agenda", "instalar", "--pythonw", PYTHONW, "--saida", str(pasta), "--apply"],
-         relogio=relogio, saida=saida, ambiente={"USERDOMAIN": "MAQUINA", "USERNAME": "operador"})
+    assert main(["--db", str(caminho_banco), "agenda", "instalar", "--pythonw", pythonw_existente, "--saida",
+                 str(pasta), "--apply"],
+                relogio=relogio, saida=saida, ambiente={"USERDOMAIN": "MAQUINA", "USERNAME": "operador"}) == 0
     raiz = ET.fromstring((pasta / "motim-saude.xml").read_bytes())
     assert raiz.find("t:Principals/t:Principal/t:UserId", NS).text == r"MAQUINA\operador"
+
+
+def test_cli_recusa_pythonw_inexistente_no_windows(caminho_banco, relogio, saida, tmp_path, monkeypatch):
+    # A conferência só roda no Windows; aqui ela é forçada para valer também no Linux do CI.
+    monkeypatch.setattr("motim_crawler.cli.sys.platform", "win32")
+    codigo = main(["--db", str(caminho_banco), "agenda", "instalar", "--pythonw",
+                   str(tmp_path / "nao_existe" / "pythonw.exe"), "--saida", str(tmp_path / "agenda"), "--apply"],
+                  relogio=relogio, saida=saida, ambiente={})
+    assert codigo == 2 and not (tmp_path / "agenda").exists()
+    assert "não existe" in saida.getvalue()
 
 
 def test_cli_recusa_python_com_janela(caminho_banco, relogio, saida, tmp_path):

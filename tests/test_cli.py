@@ -40,7 +40,7 @@ def _descoberta(caminho, relogio, saida, adaptador, *extra, apply=True):
 
 # caminho do banco
 
-def test_banco_padrao_e_ancorado_na_raiz_do_clone(tmp_path, monkeypatch, relogio, saida):
+def test_banco_padrao_e_ancorado_na_raiz_do_clone(tmp_path, monkeypatch, relogio, saida, pythonw_existente):
     from motim_crawler.ciclo import argv_base_padrao
     from motim_crawler.config import CAMINHO_PADRAO_BANCO, caminho_banco
 
@@ -57,7 +57,7 @@ def test_banco_padrao_e_ancorado_na_raiz_do_clone(tmp_path, monkeypatch, relogio
 
     # O lançador do agendador grava o mesmo caminho, sem --db, rodado de outra pasta.
     pasta = tmp_path / "agenda"
-    assert main(["agenda", "instalar", "--pythonw", r"C:\x\.venv\Scripts\pythonw.exe", "--saida", str(pasta),
+    assert main(["agenda", "instalar", "--pythonw", pythonw_existente, "--saida", str(pasta),
                  "--apply"], relogio=relogio, saida=saida, ambiente={}) == 0
     lancador = (pasta / "motim_lancador.pyw").read_text(encoding="utf-8")
     assert f"BANCO = {str(RAIZ / 'data' / 'motim.db')!r}" in lancador
