@@ -47,6 +47,16 @@ drop database if exists s01_teste_base;
 create database s01_teste_base;
 SQL
 
+# O que o Supabase já tem e a cadeia usa: pgcrypto no schema extensions e o Vault. Aqui o
+# Vault é uma tabela simples, com um segredo de teste (a lgpd_1 exige o segredo).
+$PSQL -d s01_teste_base -q -v ON_ERROR_STOP=1 <<'SQL'
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create schema if not exists vault;
+create table if not exists vault.decrypted_secrets (name text primary key, decrypted_secret text);
+insert into vault.decrypted_secrets values ('motim_lapide_segredo', 'segredo só de teste') on conflict do nothing;
+SQL
+
 n=0
 while read -r f; do
   $PSQL -d s01_teste_base -q -1 -v ON_ERROR_STOP=1 < "$TMP/$f" > /dev/null 2> "$TMP/erro.txt" || { echo "FALHOU ao aplicar $f"; cat "$TMP/erro.txt"; exit 1; }

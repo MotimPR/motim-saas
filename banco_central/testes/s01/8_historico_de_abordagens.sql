@@ -93,9 +93,10 @@ begin
   update banco_central.historico_contatos set bloqueio = null where id_na_fonte = '2';
 
   -- lápide: quem pediu para sair do banco não volta pelo histórico
-  insert into banco_central.lapides (chave_hash, motivo) values
-    (encode(sha256(convert_to('linkedin:apagada', 'UTF8')), 'hex'), 'eliminacao_lgpd'),
-    (encode(sha256(convert_to('email:apagada@empresa-y.com', 'UTF8')), 'hex'), 'eliminacao_lgpd');
+  -- (formato da migração lgpd_1: HMAC com o segredo do Vault)
+  insert into vault.decrypted_secrets (name, decrypted_secret) values ('motim_lapide_segredo', 'segredo só de teste') on conflict do nothing;
+  insert into banco_central.lapides (chave_hash, motivo)
+  select h, 'eliminacao_lgpd' from unnest(banco_central.hashes_lapide(array['linkedin:apagada', 'email:apagada@empresa-y.com'])) h;
   r := banco_central.carga_abordagens_historicas(jsonb_build_object('fonte', 'apollo', 'contatos', jsonb_build_array(
     jsonb_build_object('id', 'a1', 'linkedin', 'https://linkedin.com/in/apagada'),
     jsonb_build_object('id', 'a2', 'emails', jsonb_build_array('Apagada@empresa-y.com')))), null, 'teste');
