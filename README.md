@@ -120,6 +120,8 @@ O resumo de cada rodada vai para `data/relatorios/rodada-NNNNN-<etapa>.md`, escr
 python -m pytest -q
 ```
 
+O workflow `.github/workflows/testes.yml` roda a suíte em todo pull request e em todo push na main, no Linux e no Windows, sem nenhum segredo. PR com teste vermelho não se mescla.
+
 Sem rede e sem credencial: uma fixture automática apaga as chaves do ambiente, bloqueia conexões e falha se o `urllib` ou o `smtplib` reais forem chamados. O Slack e o SMTP dos testes são falsos em memória; o ciclo abre processos filhos de verdade (o próprio `python -m motim_crawler` e scripts curtos que falham, morrem por sinal ou passam do teto), e nenhum teste chama o `schtasks`. O HubSpot e a Brave dos testes são transportes falsos em memória (`tests/hubspot_falso.py`, `tests/brave_falso.py`) com respostas no formato das APIs (CRM v3; busca web da Brave). O enriquecimento usa um transporte de páginas falso (`tests/paginas_falsas.py`), uma IA falsa e uma que falha se for chamada (`tests/ia_falsa.py`), um transporte falso da API da Anthropic e uma busca do Apollo falsa (`tests/apollo_falso.py`). Os arquivos do Connections.csv, do messages.csv e da CVM são gerados pelos testes no formato real (`tests/dados_importadores.py`), com e-mails no domínio reservado `.invalid` e telefones fictícios. As fixtures são sintéticas, sem nome real.
 
 Os testes do esquema Postgres (`tests/test_pg_*.py`) sobem um Postgres descartável numa pasta temporária (`tests/pg_descartavel.py`: `initdb` e `pg_ctl`, só por socket Unix, sem porta TCP, com `fsync` desligado) e são pulados sem o extra `[postgres]` ou sem os binários (pasta em `MOTIM_PG_BIN`, no PATH ou em `/usr/lib/postgresql/<versão>/bin`). Nenhum fala com o Supabase.
