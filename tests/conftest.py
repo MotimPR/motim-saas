@@ -128,6 +128,16 @@ def saida():
     return io.StringIO()
 
 
+@pytest.fixture
+def pythonw_existente(tmp_path: Path) -> str:
+    """Um pythonw.exe que existe de verdade. No Windows, `agenda instalar` recusa um caminho
+    inexistente (cli.py); um caminho inventado só passava no Linux, onde essa conferência não roda."""
+    caminho = tmp_path / "venv" / "Scripts" / "pythonw.exe"
+    caminho.parent.mkdir(parents=True)
+    caminho.write_bytes(b"")
+    return str(caminho)
+
+
 # Postgres descartável (tests/pg_descartavel.py), para os testes do esquema
 # banco_central. Pulado sem psycopg ou sem os binários do Postgres.
 
