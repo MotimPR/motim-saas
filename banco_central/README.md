@@ -59,9 +59,13 @@ Dois cuidados para quem for reaplicar:
 
 ### Como uma migração entra
 
-1. A migração é escrita e mostrada ao growth.
-2. Com o OK dele, é aplicada no Supabase pelo conector (`apply_migration`).
-3. Depois de aplicada, o SQL gravado no banco é exportado para um arquivo nesta pasta, com a versão que o Supabase gravou no nome, e entra por pull request, como todo código deste repositório. Valor que não pode ir para o repositório vira marcador, com o aviso no cabeçalho.
+O fluxo passa pela pasta `migracoes/a_aplicar/` (ver o `LEIA-ME.md` de lá), como nos PRs 44 e 45:
+
+1. **O arquivo e o teste entram por pull request em `a_aplicar/`**, com o nome sem versão (`<nome>.sql`) e o ensaio em `testes/`. O growth revisa o desenho no PR.
+2. **Com o PR mesclado e o OK do growth**, a migração é aplicada no Supabase pelo conector (`apply_migration`), e o resultado é conferido no banco.
+3. **Um PR curto move o arquivo** de `a_aplicar/` para esta pasta, como `<versão>_<nome>.sql`, com a versão que o Supabase gravou, e registra a aplicação no `LEIA-ME.md` de `a_aplicar/`. O arquivo movido é conferido por md5 contra o SQL gravado em `supabase_migrations.schema_migrations`. Valor que não pode ir para o repositório vira marcador, com o aviso no cabeçalho.
+
+Nenhuma migração é aplicada sem o OK do growth, nem antes de o PR do passo 1 estar mesclado.
 
 O banco é a fonte: se o arquivo e o banco divergirem fora dos valores omitidos que o cabeçalho avisa, vale o que está em `supabase_migrations.schema_migrations`, e o arquivo é corrigido por PR.
 
