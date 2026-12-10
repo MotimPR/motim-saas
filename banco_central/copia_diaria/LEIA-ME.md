@@ -52,7 +52,7 @@ Para ligar: `conferirFilas` (quantas células do time diferem do banco, sem grav
 
 ## Publicar a função
 
-Sempre a partir da `main`, com os dois arquivos de `supabase/functions/copia-central/` e `verify_jwt` desligado. Na nuvem, a versão 1 foi publicada pelo conector do Supabase em 24/11/2026, a versão 2 (sem `verify_jwt`) a versão 3 (corpo lido antes do banco, log por etapa e prazo de conexão) e a versão 4 (modos copiar, conferir_filas e linhas, para as abas [Fila]) em 25/11/2026.
+Sempre a partir da `main`, com os três arquivos de `supabase/functions/copia-central/` (`index.ts`, `parser.ts` e `filas.ts`; sem o `filas.ts` o import quebra) e `verify_jwt` desligado (o padrão do conector é ligado: passe `verify_jwt: false`). Na nuvem, a versão 1 foi publicada pelo conector do Supabase em 24/11/2026, a versão 2 (sem `verify_jwt`) a versão 3 (corpo lido antes do banco, log por etapa e prazo de conexão) e a versão 4 (modos copiar, conferir_filas e linhas, para as abas [Fila]) em 25/11/2026. A versão 5 (abas `[Fila] ` ou `Fila | `, casadas pelo nome do cabeçalho, PR 43) foi publicada em 10/12/2026, logo depois da migração `repositorio_12`.
 
 ## Formato do payload
 
