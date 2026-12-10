@@ -2,7 +2,9 @@
 
 Migrações aprovadas no desenho e ainda não aplicadas no banco. Quem aplica é a sessão do repositório, pelo conector do Supabase, depois do OK do growth. Depois de aplicada, cada uma vai para `banco_central/migracoes/<versão>_<nome>.sql`, com a versão que o Supabase devolver, e sai daqui.
 
-Nenhuma migração espera aplicação agora.
+Espera aplicação:
+
+- `repositorio_15_perfil_achado_volta.sql` (MOT-374, espera o OK do growth): o motivo `perfil_nao_achado` se desfaz quando o perfil é achado. Na `carga_cowork_1o_grau`, quem está `fora_da_fila` com esse motivo e é lido sem sinal de fora volta a candidato, e quem sai por turma ou curso com o detalhe `cvm_perfil_nao_achado` ganha o detalhe da graduação. Na `juntar_pessoas`, o motivo não vence a junção, e o registro que fica com a chave do LinkedIn volta a candidato. Quem já foi abordado ou convertido não volta. Os trechos novos saem do texto do banco, com trava de md5 nas duas funções. Ensaiada em produção em 10/12/2026, desfeita pelo raise, com as 25 chaves batendo. Hoje não muda nenhum dado. Depende da `repositorio_14`, já aplicada.
 
 Aplicada em 10/12/2026, com o OK do growth (Felipe): `repositorio_14_perfil_nao_achado` (20261210200242, PR 50), conferida por md5 contra o arquivo (93877bdc08ee5abd47745d0d58e4a993, 16.360 caracteres), PR 50; o arquivo está em `migracoes/20261210200242_repositorio_14_perfil_nao_achado.sql`. Resultado conferido depois: 26 com `perfil_nao_achado`, a visão da aba com 413 linhas, `security_invoker` nas duas visões; a cópia de 17h05 (carga 57) pôs as 25 pessoas que faltavam no fim da aba, e o `conferirFilas` seguinte deu 0 células do time diferentes do banco em 413 linhas.
 
