@@ -87,6 +87,12 @@ O banco é a fonte: se o arquivo e o banco divergirem fora dos valores omitidos 
 
   Sem `app.usuario`, a auditoria grava o usuário da sessão do banco.
 
+## Rotinas (`rotinas/`)
+
+Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.
+
+- `fila_s10.md`: a Fila S10, em dias úteis às 7h10, monta a planilha restrita de qualificação das operações do S10 e grava as decisões do growth (MOT-375).
+
 ## Como desfazer
 
 **Restaurar uma mudança.** Ache a linha em `banco_central.auditoria` e passe o `id` dela com o motivo. A função desfaz a inclusão, a alteração ou a exclusão registrada:
