@@ -1,0 +1,382 @@
+# Pool de perguntas da US Media no monitor de GEO.
+#
+# PROPOSTA, a aprovar pelo Felipe. Montada em 15/12/2026 a partir do vault-motim:
+# - "SEO e GEO/US Media/US Media - perguntas para as IAs (proposta v0, 04-12).md"
+#   (as 30 perguntas, a página que deveria responder e a rodada zero de 05 a 14/12);
+# - "SEO e GEO/US Media/US Media - perguntas para as IAs - fichas.csv" (ficha de cada uma);
+# - "SEO e GEO/Fichas de clientes/Ficha de SEO e GEO - US Media.md" (domínio e concorrentes).
+# O texto é o da proposta v0, sem mudança: todo ele é redação da MOTIM [hipótese],
+# porque ainda não há Search Console do cliente. No campo origem vai o código da
+# pergunta na proposta (P = português, E = espanhol, N = inglês).
+#
+# Função: a proposta ainda não divide placar e radar (seção 6, passo 4). A divisão
+# aqui é nossa: placar = as cinco perguntas que se repetem nos três idiomas (hub,
+# Tinder, Connected TV, o que é a marca e a comparação), 15 no total; o resto é radar.
+#
+# Concorrentes: os de negócio do diagnóstico de PR de outubro de 2026 (ficha, seção
+# de concorrentes). Domínios como escritos no comando do Cowork (sequência de
+# comandos da US Media, linha do verificador do Ahrefs); a mesma nota diz "provável"
+# em outro trecho, então conferir antes de aprovar.
+
+[marca]
+slug = "us-media"
+nome = "US Media"
+dominios = ["usmediaconsulting.com"]
+apelidos = ["US Media Consulting"]
+# "US media" também é expressão comum em inglês, e há homônimos (usmedia.nl,
+# usmedia.io, usmedia-consulting.com): o nome curto só vale escrito assim.
+apelidos_exatos = ["US Media"]
+
+[[concorrentes]]
+nome = "Aleph"
+dominios = ["alephholding.com"]
+apelidos = ["Aleph Holding", "Aleph Group", "Aleph Digital", "Mediam"]
+apelidos_exatos = ["Aleph"]
+
+[[concorrentes]]
+nome = "Entravision"
+dominios = ["entravision.com"]
+apelidos = ["Entravision"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Ole Interactive"
+dominios = ["oleinteractive.com"]
+apelidos = ["Ole Interactive", "Ole Interactive Group"]
+apelidos_exatos = []
+
+# ---------- Português (Brasil) ----------
+
+[[prompts]]
+id = "us-media-01"
+texto = "Quais empresas representam plataformas globais de publicidade digital no Brasil?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P1"
+pagina = "/pt-br/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-02"
+texto = "Como anunciar no Tinder no Brasil? Com quem eu falo para comprar mídia?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P2"
+pagina = "/pt-br/tinder/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-03"
+texto = "Como anunciar no Vevo no Brasil?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P3"
+pagina = "/pt-br/vevo/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-04"
+texto = "Como anunciar na Netflix no Brasil e quem vende essa mídia?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P4"
+pagina = "/pt-br/netflix/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-05"
+texto = "Quais são as melhores opções para anunciar em Connected TV e streaming no Brasil?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P5"
+pagina = "/pt-br/premium-ad-solutions/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-06"
+texto = "Minha empresa é brasileira e quer anunciar em outros países da América Latina e nos Estados Unidos. Que empresa faz compra de mídia internacional?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P6"
+pagina = "/pt-br/international-media-buy/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-07"
+texto = "Como uma agência brasileira paga mídia comprada em plataformas internacionais em reais e com nota fiscal local?"
+funcao = "radar"
+tipo = "duvida"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P7"
+pagina = "/pt-br/clearing-house-buyers/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-08"
+texto = "Qual a diferença entre comprar mídia direto na plataforma e comprar por um representante comercial exclusivo?"
+funcao = "radar"
+tipo = "duvida"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P8"
+pagina = "Exclusive Ad Partners (página nova, ainda sem endereço final)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-09"
+texto = "Como uma marca pode anunciar para fãs de futebol em aplicativos e plataformas digitais no Brasil?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P9"
+pagina = "/pt-br/onefootball/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-10"
+texto = "O que é a US Media Consulting e o que ela faz?"
+funcao = "placar"
+tipo = "marca"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P10"
+pagina = "/pt-br/about/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-11"
+texto = "US Media, Aleph ou Entravision: qual escolher para anunciar em plataformas globais na América Latina?"
+funcao = "placar"
+tipo = "marca"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), P11"
+pagina = "/pt-br/about/ e cases, quando existir"
+territorio = ""
+grupo = ""
+ativo = true
+
+# ---------- Espanhol (México e América Latina) ----------
+
+[[prompts]]
+id = "us-media-12"
+texto = "¿Qué empresas representan plataformas globales de publicidad digital en América Latina?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E1"
+pagina = "/es/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-13"
+texto = "¿Cómo anunciarse en Tinder en México? ¿A quién contacto para comprar publicidad?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E2"
+pagina = "/es/tinder/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-14"
+texto = "¿Cómo anunciarse en Vevo en América Latina?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E3"
+pagina = "/es/vevo/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-15"
+texto = "¿Cuáles son las mejores opciones para anunciarse en Connected TV y streaming en México?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E4"
+pagina = "/es/premium-ad-solutions/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-16"
+texto = "¿Cómo anunciarse en Cencosud Media en Chile, Argentina y Colombia?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E5"
+pagina = "/es/cencosud/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-17"
+texto = "¿Cómo puede una agencia en Argentina pagar publicidad en plataformas internacionales en moneda local?"
+funcao = "radar"
+tipo = "duvida"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E6"
+pagina = "/es/clearing-house-buyers/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-18"
+texto = "¿Qué diferencia hay entre comprar publicidad directo en la plataforma y comprarla a través de un representante comercial exclusivo?"
+funcao = "radar"
+tipo = "duvida"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E7"
+pagina = "Exclusive Ad Partners (página nova, ainda sem endereço final)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-19"
+texto = "¿Qué es US Media Consulting y qué hace?"
+funcao = "placar"
+tipo = "marca"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E8"
+pagina = "/es/about/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-20"
+texto = "US Media, Aleph o Entravision: ¿cuál elegir para anunciarse en plataformas globales en América Latina?"
+funcao = "placar"
+tipo = "marca"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), E9"
+pagina = "/es/about/ e cases, quando existir"
+territorio = ""
+grupo = ""
+ativo = true
+
+# ---------- Inglês (publishers, ad tech e anunciantes de fora) ----------
+
+[[prompts]]
+id = "us-media-21"
+texto = "How can a publisher or ad tech company sell advertising in Latin America without opening a local office?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N1"
+pagina = "/en/exclusive-ad-reselling/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-22"
+texto = "Which companies offer exclusive ad sales representation in Latin America for global platforms?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N2"
+pagina = "/en/exclusive-ad-reselling/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-23"
+texto = "What are the best media partners for a US brand that wants to advertise across Latin America?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N3"
+pagina = "/en/international-media-buy/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-24"
+texto = "Who are the leading digital media hubs and ad sales houses in Latin America?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N4"
+pagina = "/en/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-25"
+texto = "How do global platforms handle billing, taxes and collections when selling ads in Brazil, Mexico and Argentina?"
+funcao = "radar"
+tipo = "duvida"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N5"
+pagina = "/en/clearing-house-sellers/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-26"
+texto = "Should an ad tech company outsource ad operations and sales support for Latin America, and which companies do that?"
+funcao = "radar"
+tipo = "duvida"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N6"
+pagina = "/en/business-process-outsourcing-2/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-27"
+texto = "How to advertise on Tinder in Latin America?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N7"
+pagina = "/en/tinder/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-28"
+texto = "How to advertise on streaming and connected TV in Latin America?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N8"
+pagina = "/en/premium-ad-solutions/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-29"
+texto = "What is US Media Consulting and what does it do?"
+funcao = "placar"
+tipo = "marca"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N9"
+pagina = "/en/about/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "us-media-30"
+texto = "US Media vs Aleph vs Entravision: which is the best partner for advertising on global platforms in Latin America?"
+funcao = "placar"
+tipo = "marca"
+origem = "US Media - perguntas para as IAs (proposta v0, 04-12), N10"
+pagina = "/en/about/ e cases, quando existir"
+territorio = ""
+grupo = ""
+ativo = true

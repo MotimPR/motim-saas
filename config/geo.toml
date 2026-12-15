@@ -1,0 +1,81 @@
+# Monitor de GEO: as mesmas perguntas, todo dia útil, nas IAs, com a resposta
+# e as fontes guardadas (MOT-241; Plano do MVT GEO, no vault).
+#
+# Lido por motim_crawler/geo/config.py com tomllib. Toda chave é obrigatória e
+# chave desconhecida é erro. Nenhuma chave de API mora aqui: cada motor lê a
+# sua do ambiente (README, "Monitor de GEO"). Os pools de perguntas ficam em
+# config/geo/<marca>.toml, um arquivo por marca.
+#
+# Trocar qualquer valor daqui muda a série: cada resposta gravada leva a
+# versão deste arquivo (hash) para a quebra ficar visível na leitura.
+
+[coleta]
+# Instrução de sistema, igual em todos os motores. Pede a busca porque a
+# medição quer a resposta com fontes; a API não deixa forçar a busca em todo
+# motor, então a resposta sem busca é gravada e marcada. Não fixa idioma: a
+# IA responde no idioma da pergunta, e há pool com pergunta em espanhol e em
+# inglês. HIPÓTESE: o app que o comprador usa tem instrução própria, que a
+# API não mostra.
+instrucao = "Pesquise na web antes de responder e cite as fontes."
+# Localização da busca: Brasil (decisão do plano, seção 3.3). Vale para todas
+# as marcas; país por marca ainda não existe.
+pais = "BR"
+fuso = "America/Sao_Paulo"
+# Teto de saída por resposta. Resposta cortada no teto é gravada como truncada.
+max_tokens = 4096
+timeout_segundos = 180
+# Tentativas por pergunta quando o erro é transitório (429, 5xx, rede).
+tentativas = 3
+# Perguntas em paralelo por rodada.
+paralelo = 4
+
+# Preços em dólar, lidos nas páginas oficiais em 23/11/2026 (vault, "Preços das
+# APIs do MVT GEO"): entrada e saída por milhão de tokens, busca por unidade.
+# Servem para o custo ESTIMADO de cada resposta; o custo real sai da fatura.
+
+[motores.claude]
+ativo = true
+# Decisão do plano (23/11/2026): Sonnet 5.5, o mais próximo do padrão do app.
+modelo = "claude-sonnet-5-5"
+selo = "decisão"
+# Uma busca por pergunta: nos modelos baratos a busca é quase todo o custo.
+buscas_max = 1
+preco_entrada = 2.0
+preco_saida = 10.0
+preco_busca = 0.010
+# Esforço baixo: o raciocínio é cobrado como saída. HIPÓTESE até comparar
+# uma amostra com o esforço padrão.
+opcoes = { esforco = "low" }
+
+[motores.chatgpt]
+ativo = false
+modelo = "gpt-5.4-mini"
+selo = "decisão"
+buscas_max = 1
+preco_entrada = 0.75
+preco_saida = 4.50
+preco_busca = 0.010
+# A API do ChatGPT deixa obrigar a busca; a do Claude não. HIPÓTESE até a
+# primeira rodada real: sem a obrigação, parte das respostas vem sem fonte.
+opcoes = { forcar_busca = true }
+
+[motores.perplexity]
+ativo = false
+modelo = "perplexity/sonar"
+selo = "decisão"
+buscas_max = 1
+preco_entrada = 0.25
+preco_saida = 2.50
+preco_busca = 0.0025
+opcoes = {}
+
+[motores.gemini]
+ativo = false
+modelo = "gemini-3.5-flash-lite"
+selo = "hipótese"
+buscas_max = 1
+preco_entrada = 0.30
+preco_saida = 2.50
+# Dentro das 5 mil consultas grátis por mês; acima disso, US$ 0,014.
+preco_busca = 0.0
+opcoes = {}

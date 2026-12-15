@@ -1,0 +1,174 @@
+"""CLI do monitor de GEO: ``python -m motim_crawler.geo <comando>``.
+
+- ``validar``: lê a configuração e os pools e mostra o que seria rodado;
+- ``rodada``: roda o pool nas IAs. Simulação por padrão; ``--apply`` chama as
+  APIs, que são pagas;
+- ``resumo``: a presença de cada marca numa rodada gravada.
+
+Códigos de saída: 0 certo, 1 falha, 2 argumento, 5 rodada parcial (parte das
+perguntas ficou sem resposta), 7 chave de API ausente.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import threading
+import time
+from collections.abc import Sequence
+from typing import TextIO
+
+from motim_crawler.geo import coleta, leitura, rodadas
+from motim_crawler.geo.config import (MOTORES, PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, ConfigGeo, ErroConfigGeo,
+                                      carregar_config, pasta_dados)
+from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
+from motim_crawler.http import Transporte, transporte_urllib
+from motim_crawler.relogio import Relogio, relogio_sistema
+
+SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 5, 7
+
+
+def _argumentos() -> argparse.ArgumentParser:
+    comum = argparse.ArgumentParser(add_help=False)
+    comum.add_argument("--config", help="caminho do geo.toml (padrão: config/geo.toml)")
+    comum.add_argument("--pools", help="pasta dos pools (padrão: config/geo)")
+    comum.add_argument("--dados", help="pasta das rodadas gravadas (padrão: MOTIM_GEO_DADOS ou data/geo)")
+    comum.add_argument("--marca", action="append", default=[], help="só esta marca (pode repetir)")
+    analisador = argparse.ArgumentParser(prog="python -m motim_crawler.geo", description="Monitor de GEO.")
+    comandos = analisador.add_subparsers(dest="comando", required=True)
+    comandos.add_parser("validar", parents=[comum], help="lê a configuração e os pools")
+    rodada = comandos.add_parser("rodada", parents=[comum], help="roda o pool nas IAs")
+    rodada.add_argument("--motor", action="append", default=[], choices=MOTORES,
+                        help="só este motor, mesmo desligado na configuração (pode repetir)")
+    rodada.add_argument("--limite", type=int, help="só as N primeiras perguntas ativas de cada marca")
+    rodada.add_argument("--rodada", help="nome da rodada (padrão: o dia de hoje em Brasília)")
+    rodada.add_argument("--apply", action="store_true", help="chama as APIs de verdade (pagas)")
+    resumo = comandos.add_parser("resumo", parents=[comum], help="a presença numa rodada gravada")
+    resumo.add_argument("--rodada", help="nome da rodada (padrão: a última gravada)")
+    return analisador
+
+
+def _carregar(args: argparse.Namespace) -> tuple[ConfigGeo, tuple[Pool, ...]]:
+    config = carregar_config(args.config)
+    pools = carregar_pools(args.pools or PASTA_POOLS_PADRAO, tuple(args.marca))
+    return config, pools
+
+
+def _porcento(parte: int, todo: int) -> str:
+    return f"{parte}/{todo} ({parte / todo:.0%})" if todo else "sem resposta"
+
+
+def _validar(config: ConfigGeo, pools: tuple[Pool, ...], saida: TextIO) -> int:
+    print(f"configuração {config.versao}: {len(config.ativos())} de {len(config.motores)} motores ligados", file=saida)
+    for motor in config.motores.values():
+        chave = "com chave" if os.environ.get(VARIAVEIS_MOTOR[motor.nome], "").strip() else "SEM CHAVE"
+        print(f"  {motor.nome}: {'ligado' if motor.ativo else 'desligado'}, {motor.modelo} [{motor.selo}], "
+              f"{chave} ({VARIAVEIS_MOTOR[motor.nome]})", file=saida)
+    for pool in pools:
+        ativos = pool.ativos()
+        placar = sum(1 for p in ativos if p.funcao == "placar")
+        print(f"pool {pool.slug} {pool.versao}: {len(ativos)} perguntas ativas ({placar} de placar, "
+              f"{len(ativos) - placar} de radar), {len(pool.concorrentes)} concorrentes", file=saida)
+    return SAIDA_OK
+
+
+def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...], saida: TextIO, erro: TextIO,
+            transporte: Transporte, relogio: Relogio, dormir) -> int:
+    if args.limite is not None and args.limite < 1:
+        print("--limite precisa ser 1 ou mais", file=erro)
+        return SAIDA_ARGUMENTO
+    escolhidos = tuple(config.motores[m] for m in args.motor if m in config.motores) or config.ativos()
+    if not escolhidos:
+        print("nenhum motor ligado na configuração", file=erro)
+        return SAIDA_FALHA
+    rodada = rodadas.conferir_rodada(args.rodada or rodadas.rodada_do_dia(relogio()))
+    dados = pasta_dados(args.dados)
+    gravadas, ilegiveis = rodadas.ler_rodada(dados, rodada)
+    feitas = {rodadas.chave(l) for l in gravadas}
+    tarefas = coleta.planejar(pools, escolhidos, feitas, args.limite)
+    print(f"rodada {rodada} em {dados}: {len(tarefas)} chamadas a fazer, {len(feitas)} já gravadas"
+          + (f", {ilegiveis} linhas ilegíveis no arquivo" if ilegiveis else ""), file=saida)
+    for motor in escolhidos:
+        print(f"  {motor.nome} ({motor.modelo}): {sum(1 for t in tarefas if t.motor.nome == motor.nome)}", file=saida)
+    print(f"  teto de busca: US$ {coleta.teto_de_busca(tarefas):.2f} (os tokens entram por cima)", file=saida)
+    if not tarefas:
+        return SAIDA_OK
+    if not args.apply:
+        print("simulação: nenhuma API foi chamada. Para rodar de verdade, repita com --apply.", file=saida)
+        return SAIDA_OK
+    chaves = {m.nome: os.environ.get(VARIAVEIS_MOTOR[m.nome], "").strip() for m in escolhidos}
+    faltam = [VARIAVEIS_MOTOR[nome] for nome, valor in chaves.items() if not valor]
+    if faltam:
+        print(f"chave de API ausente no ambiente: {', '.join(faltam)}", file=erro)
+        return SAIDA_SEM_CONFIGURAR
+    trava = threading.Lock()
+
+    def avisar(texto: str) -> None:
+        with trava:
+            print(f"  {texto}", file=saida, flush=True)
+
+    balanco = coleta.rodar(tarefas, rodada=rodada, config=config, chaves=chaves,
+                           gravador=rodadas.Gravador(dados, rodada), transporte=transporte, relogio=relogio,
+                           dormir=dormir, avisar=avisar)
+    desfechos = ", ".join(f"{n} {d}" for d, n in sorted(balanco.desfechos.items())) or "nenhuma"
+    print(f"gravadas {balanco.gravadas} de {len(tarefas)} ({desfechos}); {balanco.sem_busca} sem busca; "
+          f"custo estimado US$ {balanco.custo_usd:.4f}"
+          + (f" ({balanco.sem_custo} sem estimativa)" if balanco.sem_custo else ""), file=saida)
+    for nome, motivo in balanco.motores_parados.items():
+        print(f"motor parado: {nome}: {motivo}", file=erro)
+    if balanco.falhas:
+        print(f"{len(balanco.falhas)} perguntas ficaram sem resposta. Repetir a rodada faz só o que falta.", file=erro)
+        return SAIDA_PARCIAL if balanco.gravadas else SAIDA_FALHA
+    return SAIDA_OK
+
+
+def _resumo(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...], saida: TextIO, erro: TextIO) -> int:
+    dados = pasta_dados(args.dados)
+    rodada = args.rodada or leitura.ultima_rodada(dados)
+    if not rodada:
+        print(f"nenhuma rodada gravada em {dados}", file=erro)
+        return SAIDA_FALHA
+    por_slug = {p.slug: p for p in pools}
+    celulas, sem_pool, ilegiveis = leitura.celulas_da_rodada(dados, rodadas.conferir_rodada(rodada), por_slug)
+    print(f"rodada {rodada}: {len(celulas)} respostas"
+          + (f", {sem_pool} de marca sem pool" if sem_pool else "")
+          + (f", {ilegiveis} linhas ilegíveis" if ilegiveis else ""), file=saida)
+    for pool in pools:
+        da_marca = [c for c in celulas if c.linha["marca"] == pool.slug]
+        print(f"{pool.marca.nome} ({len(pool.ativos())} perguntas ativas)", file=saida)
+        for nome in sorted({c.linha["motor"] for c in da_marca}):
+            p = leitura.placar(c for c in da_marca if c.linha["motor"] == nome)
+            print(f"  {nome}: respostas {p.respostas}; marca no texto {_porcento(p.mencionada, p.respostas)}; "
+                  f"site nas fontes {_porcento(p.nas_fontes, p.respostas)}; site citado "
+                  f"{_porcento(p.citada, p.respostas)}; sem busca {p.sem_busca}; US$ {p.custo_usd:.4f}", file=saida)
+        geral = leitura.placar(da_marca)
+        if geral.concorrentes:
+            print("  concorrentes no texto: " + ", ".join(f"{n} {q}" for n, q in geral.concorrentes[:8]), file=saida)
+        if not da_marca:
+            print("  sem resposta nesta rodada", file=saida)
+    return SAIDA_OK
+
+
+def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transporte_urllib,
+         relogio: Relogio = relogio_sistema, saida: TextIO | None = None, erro: TextIO | None = None,
+         dormir=None) -> int:
+    saida, erro = saida or sys.stdout, erro or sys.stderr
+    try:
+        args = _argumentos().parse_args(argv)
+    except SystemExit as exc:
+        return SAIDA_OK if exc.code in (0, None) else SAIDA_ARGUMENTO
+    try:
+        config, pools = _carregar(args)
+        if args.comando == "validar":
+            return _validar(config, pools, saida)
+        if args.comando == "rodada":
+            return _rodada(args, config, pools, saida, erro, transporte, relogio, dormir or time.sleep)
+        return _resumo(args, config, pools, saida, erro)
+    except (ErroConfigGeo, ErroPool, rodadas.ErroRodada) as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_FALHA
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

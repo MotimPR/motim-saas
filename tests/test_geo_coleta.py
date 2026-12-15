@@ -1,0 +1,152 @@
+"""A rodada do monitor de GEO de ponta a ponta, pela CLI, com transporte falso."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+import geo_falso as falso
+import pytest
+
+from motim_crawler.geo import leitura, rodadas
+from motim_crawler.geo.__main__ import (SAIDA_ARGUMENTO, SAIDA_FALHA, SAIDA_OK, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR,
+                                        main)
+from motim_crawler.geo.pool import carregar_pool
+
+RODADA = "2026-11-13"  # o dia do relógio fixo dos testes, em Brasília
+
+
+@pytest.fixture
+def ambiente(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relogio):
+    """Pool sintético, pasta de dados vazia e as chaves falsas dos motores no ambiente."""
+    falso.escrever_pool(tmp_path / "pools")
+    for variavel in ("MOTIM_ANTHROPIC_TOKEN", "MOTIM_OPENAI_TOKEN", "MOTIM_PERPLEXITY_TOKEN", "MOTIM_GEMINI_TOKEN"):
+        monkeypatch.setenv(variavel, falso.CHAVE_FALSA)
+    esperas: list[float] = []
+
+    def rodar(*argumentos: str, transporte=None):
+        saida, erro = io.StringIO(), io.StringIO()
+        codigo = main([argumentos[0], "--pools", str(tmp_path / "pools"), "--dados", str(tmp_path / "dados"),
+                       *argumentos[1:]], transporte=transporte or falso.TransporteGeoFalso(), relogio=relogio,
+                      saida=saida, erro=erro, dormir=esperas.append)
+        return codigo, saida.getvalue(), erro.getvalue()
+
+    rodar.dados = tmp_path / "dados"
+    rodar.pools = tmp_path / "pools"
+    rodar.esperas = esperas
+    return rodar
+
+
+def test_sem_apply_nada_e_chamado_nem_gravado(ambiente):
+    codigo, saida, _ = ambiente("rodada")
+    assert codigo == SAIDA_OK and "2 chamadas a fazer" in saida and "simulação" in saida
+    assert f"rodada {RODADA}" in saida and not ambiente.dados.exists()
+
+
+def test_rodada_grava_uma_linha_por_resposta_e_a_retomada_so_faz_o_que_falta(ambiente):
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude(), falso.erro(418)])
+    codigo, saida, erro = ambiente("rodada", "--apply", transporte=transporte)
+    assert codigo == SAIDA_PARCIAL and "gravadas 1 de 2" in saida and "1 perguntas ficaram sem resposta" in erro
+
+    linhas, ilegiveis = rodadas.ler_rodada(ambiente.dados, RODADA)
+    assert ilegiveis == 0 and len(linhas) == 1
+    linha = linhas[0]
+    assert (linha["marca"], linha["motor"], linha["origem"], linha["v"]) == ("acme", "claude", "api", 1)
+    assert linha["prompt"]["texto"] and linha["modelo_pedido"] == linha["modelo"] == "claude-sonnet-5-5"
+    assert linha["coletado_em"] == "2026-11-13T12:00:00Z" and len(linha["config_versao"]) == 12
+    assert (linha["custo_usd"], linha["custo_origem"], linha["tentativas"]) == (pytest.approx(0.034), "estimado", 1)
+    assert linha["cru"]["content"] and "mencoes" not in linha
+
+    # Repetir a rodada chama só a pergunta que falhou.
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude("Sem marca nenhuma.", citadas=())])
+    codigo, saida, _ = ambiente("rodada", "--apply", transporte=transporte)
+    assert codigo == SAIDA_OK and "1 chamadas a fazer, 1 já gravadas" in saida and transporte.chamadas("claude") == 1
+    codigo, saida, _ = ambiente("rodada", "--apply")
+    assert codigo == SAIDA_OK and "0 chamadas a fazer, 2 já gravadas" in saida
+
+
+def test_transitorio_tem_nova_tentativa_e_erro_de_conta_para_o_motor(ambiente):
+    transporte = falso.TransporteGeoFalso(
+        claude=[falso.erro(429, "rate_limit_error", **{"retry-after": "3"}), falso.FalhaRede("TimeoutError"),
+                falso.claude(), falso.claude()],
+        chatgpt=[falso.erro(401, "invalid_api_key")])
+    codigo, saida, erro = ambiente("rodada", "--apply", "--motor", "claude", "--motor", "chatgpt",
+                                   "--config", str(_config_em_serie(ambiente.pools.parent)), transporte=transporte)
+    assert codigo == SAIDA_PARCIAL and "gravadas 2 de 4" in saida
+    # A espera pedida pela API e depois a espera crescente; o ChatGPT parou na primeira recusa da chave.
+    assert ambiente.esperas == [3.0, 8.0]
+    assert transporte.chamadas("chatgpt") == 1 and "motor parado: chatgpt: HTTP 401 invalid_api_key" in erro
+    linhas, _ = rodadas.ler_rodada(ambiente.dados, RODADA)
+    assert sorted((l["motor"], l["tentativas"]) for l in linhas) == [("claude", 1), ("claude", 3)]
+
+
+def _config_em_serie(pasta: Path) -> Path:
+    """A configuração do repositório com uma pergunta por vez, para a ordem das respostas falsas valer."""
+    from motim_crawler.geo.config import CAMINHO_PADRAO
+    caminho = pasta / "geo.toml"
+    caminho.write_text(CAMINHO_PADRAO.read_text(encoding="utf-8").replace("paralelo = 4", "paralelo = 1"),
+                       encoding="utf-8")
+    return caminho
+
+
+def test_transitorio_que_nao_passa_deixa_a_pergunta_sem_linha(ambiente):
+    transporte = falso.TransporteGeoFalso(claude=[falso.erro(503)] * 3)
+    codigo, _, erro = ambiente("rodada", "--apply", "--limite", "1", transporte=transporte)
+    assert codigo == SAIDA_FALHA and "ficaram sem resposta" in erro
+    assert rodadas.ler_rodada(ambiente.dados, RODADA) == ([], 0)
+
+
+def test_chave_ausente_argumento_ruim_e_rodada_invalida(ambiente, monkeypatch):
+    assert ambiente("rodada", "--limite", "0")[0] == SAIDA_ARGUMENTO
+    assert ambiente("rodada", "--motor", "copilot")[0] == SAIDA_ARGUMENTO
+    codigo, _, erro = ambiente("rodada", "--rodada", "../fora")
+    assert codigo == SAIDA_FALHA and "rodada inválida" in erro
+    monkeypatch.delenv("MOTIM_ANTHROPIC_TOKEN")
+    codigo, _, erro = ambiente("rodada", "--apply")
+    assert codigo == SAIDA_SEM_CONFIGURAR and "MOTIM_ANTHROPIC_TOKEN" in erro and falso.CHAVE_FALSA not in erro
+
+
+def test_os_quatro_motores_gravam_na_mesma_forma_e_o_resumo_conta_a_presenca(ambiente):
+    transporte = falso.TransporteGeoFalso(
+        claude=[falso.claude("A Rival lidera o mercado.", resultados=(("https://rival.example/", "Rival"),),
+                             citadas=("https://rival.example/",))],
+        chatgpt=[falso.chatgpt()], perplexity=[falso.perplexity()], gemini=[falso.gemini(com_busca=False)])
+    codigo, saida, _ = ambiente("rodada", "--apply", "--limite", "1", "--motor", "claude", "--motor", "chatgpt",
+                                "--motor", "perplexity", "--motor", "gemini", transporte=transporte)
+    assert codigo == SAIDA_OK and "gravadas 4 de 4" in saida and "1 sem busca" in saida
+
+    linhas, _ = rodadas.ler_rodada(ambiente.dados, RODADA)
+    assert {l["motor"] for l in linhas} == {"claude", "chatgpt", "perplexity", "gemini"}
+    assert len({tuple(sorted(l)) for l in linhas}) == 1  # as mesmas chaves em todos os motores
+    por_motor = {l["motor"]: l for l in linhas}
+    assert por_motor["perplexity"]["custo_origem"] == "api" and por_motor["perplexity"]["custo_usd"] == 0.0042
+
+    pool = carregar_pool(ambiente.pools / "acme.toml")
+    celulas, sem_pool, ilegiveis = leitura.celulas_da_rodada(ambiente.dados, RODADA, {"acme": pool})
+    placar = leitura.placar(celulas)
+    assert (sem_pool, ilegiveis, placar.respostas, placar.mencionada, placar.citada) == (0, 0, 4, 3, 2)
+    assert placar.sem_busca == 1 and placar.concorrentes == (("Rival", 1),)
+
+    codigo, saida, _ = ambiente("resumo")
+    assert codigo == SAIDA_OK and f"rodada {RODADA}: 4 respostas" in saida
+    assert "claude: respostas 1; marca no texto 0/1 (0%)" in saida
+    assert "chatgpt: respostas 1; marca no texto 1/1 (100%)" in saida and "concorrentes no texto: Rival 1" in saida
+    assert ambiente("validar")[0] == SAIDA_OK
+    assert ambiente("resumo", "--dados", str(ambiente.dados / "vazia"))[0] == SAIDA_FALHA
+
+
+def test_linha_cortada_no_arquivo_e_contada_e_nao_cola_na_proxima(tmp_path: Path):
+    gravador = rodadas.Gravador(tmp_path, RODADA)
+    gravador.gravar({"marca": "acme", "prompt_id": "acme-01", "motor": "claude", "texto": "ação"})
+    with gravador.caminho.open("ab") as arquivo:
+        arquivo.write(b'{"marca": "acme", "prompt_id": "acme-02", "mot')  # processo morto no meio da linha
+    gravador.gravar({"marca": "acme", "prompt_id": "acme-02", "motor": "claude"})
+    gravador.caminho.open("a", encoding="utf-8").write(json.dumps({"marca": "acme"}) + "\n")
+
+    linhas, ilegiveis = rodadas.ler_rodada(tmp_path, RODADA)
+    assert [rodadas.chave(l) for l in linhas] == [("acme", "acme-01", "claude"), ("acme", "acme-02", "claude")]
+    assert ilegiveis == 2 and linhas[0]["texto"] == "ação"
+    assert rodadas.listar_rodadas(tmp_path) == [RODADA] and leitura.ultima_rodada(tmp_path) == RODADA
+    with pytest.raises(rodadas.ErroRodada):
+        rodadas.arquivo_da_rodada(tmp_path, "2026-11-13/../x")

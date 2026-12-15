@@ -14,6 +14,10 @@ CHAVES_AMBIENTE: tuple[str, ...] = (
     "APOLLO_API_KEY",
     "MOTIM_HUBSPOT_TOKEN",
     "MOTIM_ANTHROPIC_TOKEN",
+    # Monitor de GEO (motim_crawler/geo): uma chave por motor de IA; a do Claude é a de cima.
+    "MOTIM_OPENAI_TOKEN",
+    "MOTIM_PERPLEXITY_TOKEN",
+    "MOTIM_GEMINI_TOKEN",
     "MOTIM_LAPIDE_SEGREDO",
     # Canais do alerta (Slack e e-mail de reserva): a URL do webhook e a senha
     # do SMTP são segredo; o resto não é, mas também sai do ambiente nos testes.

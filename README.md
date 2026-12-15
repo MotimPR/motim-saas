@@ -662,6 +662,29 @@ Limite conhecido da regra: o nome da empresa sai do título por posição (o que
 
 O workflow `.github/workflows/s10-simulacao.yml` roda a simulação nos dias úteis e por disparo manual, sem segredo e sem gravar em banco. As duas migrações da camada de captura foram aplicadas em 25/11/2026 (`banco_central/migracoes/20261125024852_s10_captura.sql` e `20261125024907_s10_papel_captura.sql`), e o roteiro de teste delas está em `banco_central/testes/s10/`. Nada grava por elas ainda: a gravação só liga depois das correções NOVO-1, NOVO-2 e NOVO-3 da quarta revisão do PR 22.
 
+## Monitor de GEO (`src/motim_crawler/geo/`)
+
+O monitor de GEO faz as mesmas perguntas, todo dia útil, ao Claude, ao ChatGPT, à Perplexity e ao Gemini, pela API e com a busca na web ligada, e guarda a resposta inteira e as fontes de cada uma (MOT-241). Substitui a pergunta feita à mão, uma por uma, no chat de cada IA. O desenho e as decisões estão no vault ("Plano do MVT GEO" e "Estratégia dos prompts do monitor de IA").
+
+```
+python -m motim_crawler.geo validar
+python -m motim_crawler.geo rodada --marca motim --limite 2          # simulação: mostra o plano, não chama nada
+python -m motim_crawler.geo rodada --marca motim --apply             # chama as APIs, que são pagas
+python -m motim_crawler.geo resumo
+```
+
+- **Pool de perguntas**: um arquivo por marca em `config/geo/<marca>.toml`, de tamanho livre. Cada pergunta tem um `id` que não muda, a função (placar fixo ou radar que gira), o tipo, a origem do texto e a página que deveria responder. Mudar o texto é começar outra série: a pergunta antiga sai (`ativo = false`) e a nova entra com outro `id`. O arquivo também lista os apelidos e os domínios da marca e dos concorrentes. Os campos `territorio` e `grupo` são os do experimento do MVT GEO e ficam vazios até ele começar.
+- **Motores** (`config/geo.toml`): modelo, teto de buscas, preços e se o motor está ligado. A instrução de sistema, o país da busca e o teto de saída são iguais para todos. Cada resposta gravada leva a versão da configuração e a do pool (um hash do arquivo), para que uma troca de modelo ou de pergunta apareça como quebra da série.
+- **Chaves**: `MOTIM_ANTHROPIC_TOKEN`, `MOTIM_OPENAI_TOKEN`, `MOTIM_PERPLEXITY_TOKEN` e `MOTIM_GEMINI_TOKEN`, só lidas com `--apply`. Sem a chave de um motor pedido, o comando sai com o código 7 antes da primeira chamada.
+- **O que é gravado**: uma linha JSON por resposta em `data/geo/rodadas/<rodada>.jsonl` (fora do git; `--dados` ou `MOTIM_GEO_DADOS` trocam a pasta). A rodada é o dia em Brasília. A linha tem o texto da pergunta, o modelo pedido e o que respondeu, o texto da resposta, as fontes (consultadas e citadas), as consultas de busca, os tokens, o custo estimado e o corpo cru da API, sem os campos cifrados. A origem é sempre `api`: a resposta da API não é a da tela do app.
+- **Presença** (`leitura.py` e `mencao.py`): três leituras por resposta, calculadas na leitura com o pool de hoje: a marca no texto, o domínio dela entre as fontes consultadas e entre as fontes citadas. É regra, sem IA: apelido por palavra inteira, sem diferença de caixa nem de acento, e apelido exato para o nome que também é palavra comum. "Recomendada" e o tom dependem de leitura e ficam para a classificação por modelo.
+- **Falha não vira zero**: erro transitório (429, 5xx, rede) tem nova tentativa; erro de conta (chave, saldo, corpo recusado) para o motor na rodada. Pergunta que falhou não ganha linha, a rodada sai com o código 5 e repetir o comando faz só o que falta. A presença é contada sobre as respostas que existem.
+- **Sem troca de modelo**: o modelo que responde é o que foi pedido. Uma recusa é gravada como recusa.
+
+O workflow `.github/workflows/geo-monitor.yml` roda o pool nos dias úteis e por disparo manual, com as chaves nos segredos do repositório (`CLAUDE_API_KEY`, `CHATGPT_API_KEY`, `PERPLEXITY_API_KEY` e `GEMINI_API_KEY`). As respostas saem como artefato da execução, guardado por 90 dias.
+
+O que ainda não foi conferido numa rodada real (15/12/2026): os quatro clientes foram escritos pela documentação de cada API e testados com respostas sintéticas no formato dela. Só o Claude está ligado em `config/geo.toml`; cada um dos outros liga depois da primeira resposta real conferida. O que falta: gravar no banco central (hoje é arquivo), o painel de leitura, a classificação de recomendação e tom, e o AI Overviews do Google.
+
 ## Estrutura
 
 ```
@@ -716,12 +739,15 @@ src/motim_crawler/
   lapide.py        HMAC-SHA256 das chaves da lápide
   motivos.py       status e motivos em enum fechado
   relogio.py       relógio injetável
+  geo/             monitor de GEO: config (config.py), pool de perguntas (pool.py), clientes das quatro IAs (motores.py), menção (mencao.py), rodadas em JSONL (rodadas.py), coleta (coleta.py), presença (leitura.py)
 config/hubspot.toml  critérios de exclusão, propriedades, pipeline e estágio do HubSpot (versionado, sem chave)
 config/importadores.toml  pisos, limites e o layout da CVM, a conferir (versionado, sem dado de pessoa)
 config/brave.toml    limites da API, cota do mês e padrões da sondagem (provisórios, sem chave)
 config/consultas.toml  registro de consultas (sem nomes)
 config/paginas.toml  páginas fora do LinkedIn: ligada ou não (decisão 27) e a URL do User-Agent, "a definir" (decisão 28)
 config/ia.toml       modelo da IA (decisão 25), com o selo "hipótese" até a medição (versionado, sem chave)
+config/geo.toml      motores, modelos, preços e instrução do monitor de GEO (versionado, sem chave)
+config/geo/          um pool de perguntas por marca do monitor de GEO (versionado, sem dado de pessoa)
 config/agenda.toml   tetos do ciclo, prazo do verificador, janela do alerta e horários das tarefas (versionado, sem segredo)
 tests/             suíte pytest
 ```

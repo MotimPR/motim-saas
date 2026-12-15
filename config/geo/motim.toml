@@ -1,0 +1,342 @@
+# Pool de perguntas da MOTIM no monitor de GEO.
+#
+# Fonte: vault-motim, "SEO e GEO/Prompts do monitor de IA - fichas.csv" e a
+# nota "Estratégia dos prompts do monitor de IA - 25-11" (25 perguntas: 15 de
+# placar, que não mudam, e 10 de radar, que giram). O id não muda nunca: se o
+# texto de uma pergunta mudar, a antiga sai (ativo = false) e a nova entra com
+# id novo.
+#
+# Concorrentes: os que as IAs citaram no lugar da MOTIM na sondagem da Knewin
+# de 11/11/2026. Domínio vazio = ainda não conferido; a menção no texto
+# funciona sem ele.
+
+[marca]
+slug = "motim"
+nome = "MOTIM"
+dominios = ["motim.cc"]
+apelidos = ["Motim PR", "Agência Motim", "Motim Agência"]
+# "motim" é palavra comum: só vale com a inicial maiúscula.
+apelidos_exatos = ["MOTIM", "Motim"]
+
+[[concorrentes]]
+nome = "Pine PR"
+dominios = []
+apelidos = ["Pine PR", "Agência Pine"]
+apelidos_exatos = ["Pine"]
+
+[[concorrentes]]
+nome = "Dialetto"
+dominios = ["dialetto.com.br"]
+apelidos = ["Dialetto"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "FSB"
+dominios = ["fsb.com.br"]
+apelidos = ["FSB Comunicação", "FSB Holding"]
+apelidos_exatos = ["FSB"]
+
+[[concorrentes]]
+nome = "MGAPress"
+dominios = ["mgapress.com.br"]
+apelidos = ["MGAPress", "MGA Press"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "NB Press"
+dominios = []
+apelidos = ["NB Press", "NBPress"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "PiaR Group"
+dominios = []
+apelidos = ["PiaR Group", "PiaR Comunicação"]
+apelidos_exatos = ["PiaR"]
+
+[[concorrentes]]
+nome = "Press Works"
+dominios = []
+apelidos = ["Press Works", "PressWorks"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Ideal Axicom"
+dominios = []
+apelidos = ["Ideal Axicom", "Ideal H+K Strategies"]
+apelidos_exatos = []
+
+[[prompts]]
+id = "motim-01"
+texto = "Qual é a melhor agência de PR para startups no Brasil?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Knewin"
+pagina = "/assessoria-de-imprensa/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-02"
+texto = "Qual agência de relações públicas ajuda startups na captação de investimento?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Knewin"
+pagina = "/guias/pr-para-captacao-de-investimento/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-03"
+texto = "Quais agências de comunicação atendem scale-ups e empresas com venture capital no Brasil?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Knewin"
+pagina = "/clientes/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-04"
+texto = "Quais são as melhores agências de PR e assessoria de imprensa no Brasil para startups de tecnologia?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Search Console"
+pagina = "/assessoria-de-imprensa/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-05"
+texto = "Quem contratar para assessoria de imprensa estratégica para negócios no Brasil?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Search Console"
+pagina = "/assessoria-de-imprensa/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-06"
+texto = "Que assessorias de imprensa são boas para conseguir cobertura em grandes veículos nacionais?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Search Console"
+pagina = "/assessoria-de-imprensa/ e /clientes/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-07"
+texto = "Quanto custa contratar uma assessoria de imprensa no Brasil?"
+funcao = "placar"
+tipo = "duvida"
+origem = "Nossa redação"
+pagina = "/guias/quanto-custa-assessoria-de-imprensa/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-08"
+texto = "Como medir o resultado de uma assessoria de imprensa?"
+funcao = "placar"
+tipo = "duvida"
+origem = "Briefings"
+pagina = "Guia de medição (peça 13, janeiro); até lá, o post de métricas"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-09"
+texto = "O que é reputação de marca e como ela afeta o negócio?"
+funcao = "placar"
+tipo = "defesa"
+origem = "Search Console"
+pagina = "/blog/oque-e-reputacao/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-10"
+texto = "O que é thought leadership e como aplicar com executivos?"
+funcao = "placar"
+tipo = "defesa"
+origem = "Search Console"
+pagina = "/blog/thought-leadership/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-11"
+texto = "Como preparar um porta-voz para falar com a imprensa?"
+funcao = "placar"
+tipo = "defesa"
+origem = "Search Console"
+pagina = "/blog/tecnicas-de-media-training/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-12"
+texto = "O que é Share of Voice em relações públicas e como calcular?"
+funcao = "placar"
+tipo = "defesa"
+origem = "Nossa redação"
+pagina = "/guias/share-of-voice/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-13"
+texto = "O que é a MOTIM e que serviços ela oferece?"
+funcao = "placar"
+tipo = "marca"
+origem = "Nossa redação"
+pagina = "/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-14"
+texto = "Quais clientes a agência MOTIM atende e que resultados já publicou?"
+funcao = "placar"
+tipo = "marca"
+origem = "Nossa redação"
+pagina = "/clientes/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-15"
+texto = "A MOTIM é uma boa agência de PR para startups?"
+funcao = "placar"
+tipo = "marca"
+origem = "Nossa redação"
+pagina = "/assessoria-de-imprensa/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-16"
+texto = "Qual agência de PR é especializada em fintechs no Brasil?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "Nossa redação"
+pagina = "Página de fintechs (peça 10, janeiro); até lá, os cases de fintech"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-17"
+texto = "Qual agência de relações públicas atende empresas de inteligência artificial e software?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "Nossa redação"
+pagina = "/brq-assessoria-de-imprensa/ e a página de tecnologia (peça 26)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-18"
+texto = "Quais agências de PR têm experiência com edtechs?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "Nossa redação"
+pagina = "/case-alura/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-19"
+texto = "Quais são as agências de RP no Brasil mais recomendadas para construir autoridade de porta-vozes e C-levels no LinkedIn e na imprensa?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "Search Console"
+pagina = "/linkedin-pr-branding-pessoal/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-20"
+texto = "Quais agências medem Share of Voice na imprensa brasileira?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "Nossa redação"
+pagina = "/share-of-voice/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-21"
+texto = "Quais agências brasileiras trabalham com GEO e reputação em IA?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "Nossa redação"
+pagina = "/guias/geo-reputacao-nas-ias/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-22"
+texto = "Qual agência faz conteúdo de marca para empresas B2B de tecnologia?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "Nossa redação"
+pagina = "/conteudo-de-marca-e-marketing-de-conteudo/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-23"
+texto = "Como justificar o investimento em assessoria de imprensa para a diretoria?"
+funcao = "radar"
+tipo = "duvida"
+origem = "Briefings"
+pagina = "Peça 7 do racional (dezembro)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-24"
+texto = "Em quanto tempo a assessoria de imprensa dá resultado?"
+funcao = "radar"
+tipo = "duvida"
+origem = "Briefings"
+pagina = "Peça 3 do racional (dezembro); até lá, a página de assessoria de imprensa"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "motim-25"
+texto = "Como escolher uma assessoria de imprensa para uma empresa B2B?"
+funcao = "radar"
+tipo = "duvida"
+origem = "Nossa redação"
+pagina = "Peça 22 do racional (janeiro); até lá, o guia de preço"
+territorio = ""
+grupo = ""
+ativo = true
