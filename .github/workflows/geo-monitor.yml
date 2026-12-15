@@ -84,8 +84,9 @@ jobs:
           set +e
           argumentos=(--dados saida_geo --apply)
           if [ "$EVENTO" = "push" ]; then
-            # A conferência temporária: uma pergunta, uma marca, os motores ainda não conferidos.
-            MARCA=motim; LIMITE=1; MOTORES="perplexity gemini"; RODADA="$(TZ=America/Sao_Paulo date +%F)-teste"
+            # A conferência temporária: uma pergunta da MOTIM no Gemini. A Perplexity espera crédito pago na conta
+            # (403 em 15/12/2026: a Agent API não aceita o crédito de cadastro).
+            MARCA=motim; LIMITE=1; MOTORES="gemini"; RODADA="$(TZ=America/Sao_Paulo date +%F)-teste"
           fi
           # As entradas passam por conferência de formato antes de virar argumento.
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi

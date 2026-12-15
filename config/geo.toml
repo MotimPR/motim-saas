@@ -72,17 +72,16 @@ opcoes = {}
 
 [motores.gemini]
 ativo = false
-# Decisão do Felipe (15/12/2026): o modelo mais barato do Google. Pela página
-# de preços lida no dia é o 2.5 Flash-Lite. Ressalvas: é da geração anterior à
-# do app, e a página diz que ele exige uso prévio da série 2.5 no projeto. O
-# 3.5 Flash-Lite (US$ 0,30 e US$ 2,50) devolveu 429 RESOURCE_EXHAUSTED com a
-# chave atual na primeira chamada real: no plano gratuito ele não tem busca.
-modelo = "gemini-2.5-flash-lite"
+# Decisão do Felipe (15/12/2026): o modelo mais barato do Google. O 2.5
+# Flash-Lite é mais barato na tabela (US$ 0,10 e US$ 0,40), mas a API o recusa
+# para conta nova (404 em 15/12/2026: "no longer available to new users") e
+# manda usar o 3.5 Flash-Lite, que é o mais barato que esta chave alcança.
+modelo = "gemini-3.5-flash-lite"
 selo = "decisão"
 buscas_max = 1
-preco_entrada = 0.10
-preco_saida = 0.40
-# Busca grátis dentro da cota do dia (500 pedidos no plano gratuito, 1.500 no
-# pago); acima disso, no pago, US$ 0,035 por pergunta com busca.
+preco_entrada = 0.30
+preco_saida = 2.50
+# No plano pago, dentro das 5 mil consultas grátis por mês; acima disso,
+# US$ 0,014. No plano gratuito este modelo não tem busca.
 preco_busca = 0.0
 opcoes = {}
