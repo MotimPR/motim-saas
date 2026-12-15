@@ -15,6 +15,11 @@
 #   dado coletado de cliente: a casa definitiva é o banco central, no próximo
 #   passo.
 #
+# Para conferir um motor desligado sem ligá-lo na rotina: disparo manual com
+# motores "perplexity" (ou "gemini"), limite 1 e rodada com sufixo
+# (2026-12-16-teste). Em 15/12/2026 os dois recusaram a chave por falta de
+# crédito pago na conta.
+#
 # Limite conhecido: cada execução começa sem as respostas da anterior. Rodar de
 # novo no mesmo dia refaz o pool inteiro (e paga de novo); para uma segunda
 # rodada no dia, use a entrada "rodada" com sufixo (2026-12-15-b).
@@ -43,12 +48,6 @@ on:
   schedule:
     # Dias úteis, 7h10 de Brasília (10h10 UTC).
     - cron: "10 10 * * 1-5"
-  # TEMPORÁRIO, sai antes de a PR ficar pronta: a cada push que mexe neste
-  # arquivo, uma pergunta da MOTIM nos motores ainda não conferidos (Claude e
-  # ChatGPT foram conferidos em 15/12/2026), para ver o formato real das APIs.
-  push:
-    branches: [feat/geo-monitor-coleta]
-    paths: [".github/workflows/geo-monitor.yml"]
 
 permissions:
   contents: read
@@ -71,7 +70,6 @@ jobs:
       - name: Rodar o pool nas IAs
         id: rodar
         env:
-          EVENTO: ${{ github.event_name }}
           MARCA: ${{ github.event.inputs.marca }}
           MOTORES: ${{ github.event.inputs.motores }}
           LIMITE: ${{ github.event.inputs.limite }}
@@ -83,11 +81,6 @@ jobs:
         run: |
           set +e
           argumentos=(--dados saida_geo --apply)
-          if [ "$EVENTO" = "push" ]; then
-            # A conferência temporária: uma pergunta da MOTIM no Gemini. A Perplexity espera crédito pago na conta
-            # (403 em 15/12/2026: a Agent API não aceita o crédito de cadastro).
-            MARCA=motim; LIMITE=1; MOTORES="gemini"; RODADA="$(TZ=America/Sao_Paulo date +%F)-teste"
-          fi
           # As entradas passam por conferência de formato antes de virar argumento.
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi
           if [ -n "$LIMITE" ]; then [[ "$LIMITE" =~ ^[0-9]+$ ]] || { echo "limite inválido"; exit 2; }; argumentos+=(--limite "$LIMITE"); fi

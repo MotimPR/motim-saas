@@ -683,7 +683,7 @@ python -m motim_crawler.geo resumo
 
 O workflow `.github/workflows/geo-monitor.yml` roda o pool nos dias úteis e por disparo manual, com as chaves nos segredos do repositório (`CLAUDE_API_KEY`, `CHATGPT_API_KEY`, `PERPLEXITY_API_KEY` e `GEMINI_API_KEY`). As respostas saem como artefato da execução, guardado por 90 dias.
 
-O que já foi conferido numa chamada real (15/12/2026): o Claude e o ChatGPT, com uma pergunta da MOTIM cada, e o formato bateu com os testes. A Perplexity e o Gemini foram escritos pela documentação e testados com respostas sintéticas no formato dela; ficam desligados em `config/geo.toml` até a primeira resposta real de cada um ser conferida. O que falta: gravar no banco central (hoje é arquivo), o painel de leitura, a classificação de recomendação e tom, e o AI Overviews do Google.
+O que já foi conferido numa chamada real (15/12/2026): o Claude e o ChatGPT, com uma pergunta da MOTIM cada, e o formato bateu com os testes. A Perplexity e o Gemini foram escritos pela documentação e testados com respostas sintéticas no formato dela; ficam desligados em `config/geo.toml` até a primeira resposta real de cada um ser conferida. Em 15/12/2026 as duas APIs recusaram a chamada por falta de crédito pago na conta: a Perplexity com 403 (a API de agente não aceita o crédito de cadastro nem a assinatura Pro) e o Gemini com 429 de cota (pela página de preços, a busca do Google não existe no plano gratuito dos modelos 3.x). Com o crédito posto, a conferência é um disparo manual do workflow com o motor, limite 1 e uma rodada com sufixo. O que falta: gravar no banco central (hoje é arquivo), o painel de leitura, a classificação de recomendação e tom, e o AI Overviews do Google.
 
 ## Estrutura
 
