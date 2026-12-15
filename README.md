@@ -673,7 +673,7 @@ python -m motim_crawler.geo rodada --marca motim --apply             # chama as 
 python -m motim_crawler.geo resumo
 ```
 
-- **Pool de perguntas**: um arquivo por marca em `config/geo/<marca>.toml`, de tamanho livre. Cada pergunta tem um `id` que não muda, a função (placar fixo ou radar que gira), o tipo, a origem do texto e a página que deveria responder. Mudar o texto é começar outra série: a pergunta antiga sai (`ativo = false`) e a nova entra com outro `id`. O arquivo também lista os apelidos e os domínios da marca e dos concorrentes. Os campos `territorio` e `grupo` são os do experimento do MVT GEO e ficam vazios até ele começar.
+- **Pool de perguntas**: um arquivo por marca em `config/geo/<marca>.toml`, de tamanho livre. Por enquanto só a MOTIM roda (decisão de 15/12/2026); as propostas de US Media, Uliving e Ayra ficam em `config/geo/propostas/`, fora da rotina, e uma marca entra quando o arquivo dela sobe para `config/geo/`. Cada pergunta tem um `id` que não muda, a função (placar fixo ou radar que gira), o tipo, a origem do texto e a página que deveria responder. Mudar o texto é começar outra série: a pergunta antiga sai (`ativo = false`) e a nova entra com outro `id`. O arquivo também lista os apelidos e os domínios da marca e dos concorrentes. Os campos `territorio` e `grupo` são os do experimento do MVT GEO e ficam vazios até ele começar.
 - **Motores** (`config/geo.toml`): modelo, teto de buscas, preços e se o motor está ligado. A instrução de sistema, o país da busca e o teto de saída são iguais para todos. Cada resposta gravada leva a versão da configuração e a do pool (um hash do arquivo), para que uma troca de modelo ou de pergunta apareça como quebra da série.
 - **Chaves**: `MOTIM_ANTHROPIC_TOKEN`, `MOTIM_OPENAI_TOKEN`, `MOTIM_PERPLEXITY_TOKEN` e `MOTIM_GEMINI_TOKEN`, só lidas com `--apply`. Sem a chave de um motor pedido, o comando sai com o código 7 antes da primeira chamada.
 - **O que é gravado**: uma linha JSON por resposta em `data/geo/rodadas/<rodada>.jsonl` (fora do git; `--dados` ou `MOTIM_GEO_DADOS` trocam a pasta). A rodada é o dia em Brasília. A linha tem o texto da pergunta, o modelo pedido e o que respondeu, o texto da resposta, as fontes (consultadas e citadas), as consultas de busca, os tokens, o custo estimado e o corpo cru da API, sem os campos cifrados. A origem é sempre `api`: a resposta da API não é a da tela do app.
@@ -683,7 +683,7 @@ python -m motim_crawler.geo resumo
 
 O workflow `.github/workflows/geo-monitor.yml` roda o pool nos dias úteis e por disparo manual, com as chaves nos segredos do repositório (`CLAUDE_API_KEY`, `CHATGPT_API_KEY`, `PERPLEXITY_API_KEY` e `GEMINI_API_KEY`). As respostas saem como artefato da execução, guardado por 90 dias.
 
-O que ainda não foi conferido numa rodada real (15/12/2026): os quatro clientes foram escritos pela documentação de cada API e testados com respostas sintéticas no formato dela. Só o Claude está ligado em `config/geo.toml`; cada um dos outros liga depois da primeira resposta real conferida. O que falta: gravar no banco central (hoje é arquivo), o painel de leitura, a classificação de recomendação e tom, e o AI Overviews do Google.
+O que já foi conferido numa chamada real (15/12/2026): o Claude e o ChatGPT, com uma pergunta da MOTIM cada, e o formato bateu com os testes. A Perplexity e o Gemini foram escritos pela documentação e testados com respostas sintéticas no formato dela; ficam desligados em `config/geo.toml` até a primeira resposta real de cada um ser conferida. O que falta: gravar no banco central (hoje é arquivo), o painel de leitura, a classificação de recomendação e tom, e o AI Overviews do Google.
 
 ## Estrutura
 
@@ -747,7 +747,7 @@ config/consultas.toml  registro de consultas (sem nomes)
 config/paginas.toml  páginas fora do LinkedIn: ligada ou não (decisão 27) e a URL do User-Agent, "a definir" (decisão 28)
 config/ia.toml       modelo da IA (decisão 25), com o selo "hipótese" até a medição (versionado, sem chave)
 config/geo.toml      motores, modelos, preços e instrução do monitor de GEO (versionado, sem chave)
-config/geo/          um pool de perguntas por marca do monitor de GEO (versionado, sem dado de pessoa)
+config/geo/          um pool de perguntas por marca do monitor de GEO (versionado, sem dado de pessoa); propostas/ fica fora da rotina
 config/agenda.toml   tetos do ciclo, prazo do verificador, janela do alerta e horários das tarefas (versionado, sem segredo)
 tests/             suíte pytest
 ```

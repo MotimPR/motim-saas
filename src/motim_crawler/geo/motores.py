@@ -54,6 +54,10 @@ _TRANSITORIOS = frozenset({408, 409, 425, 429})
 # No ChatGPT o 429 também é saldo ou teto de gasto: tentar de novo não resolve.
 _CODIGOS_DE_SALDO = ("insufficient_quota", "credit_balance_exhausted", "spend_limit_exceeded",
                      "usage_limit_exceeded", "billing")
+# A mensagem da API entra no detalhe quando explica a recusa (corpo, permissão, modelo, cota). No 401 não: é a
+# chave errada, e a mensagem pode repeti-la. Nas outras, o que parece chave é trocado antes de gravar.
+_COM_MENSAGEM = frozenset({400, 403, 404, 429})
+_PARECE_CHAVE = re.compile(r"(?:sk-|pplx-|AIza)\S+|\S*\*{3,}\S*|(?=[A-Za-z_\-]*\d)(?=[\d_\-]*[A-Za-z])[A-Za-z0-9_\-]{20,}")
 _CORTAR_DO_CRU = frozenset({"encrypted_content", "encrypted_index", "signature", "renderedContent", "sdkBlob"})
 _HOST_REDIRECIONADOR_GEMINI = "vertexaisearch.cloud.google.com"
 _DOMINIO = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
@@ -161,15 +165,15 @@ def _sem_repetir(itens: list[object]) -> tuple[str, ...]:
 
 
 def _falha_http(resposta: RespostaHttp) -> Resposta:
-    """Classifica uma resposta que não é 200. A mensagem da API só entra no erro 400."""
+    """Classifica uma resposta que não é 200. A mensagem da API entra no detalhe, menos no erro de chave (401)."""
     try:
         erro = _dict(_dict(json.loads(resposta.corpo.decode("utf-8"))).get("error"))
     except (UnicodeDecodeError, ValueError):
         erro = {}
     tipo = " ".join(str(erro[c]) for c in ("type", "code", "status") if isinstance(erro.get(c), (str, int)))
     detalhe = f"HTTP {resposta.status} {tipo}".strip()
-    if resposta.status == 400 and isinstance(erro.get("message"), str):
-        detalhe += ": " + " ".join(erro["message"].split())[:300]
+    if resposta.status in _COM_MENSAGEM and isinstance(erro.get("message"), str):
+        detalhe += ": " + _PARECE_CHAVE.sub("[oculto]", " ".join(erro["message"].split()))[:300]
     espera = ler_retry_after(cabecalho(resposta.cabecalhos, "retry-after"))
     de_saldo = any(codigo in tipo for codigo in _CODIGOS_DE_SALDO)
     if (resposta.status in _TRANSITORIOS or resposta.status >= 500) and not de_saldo:
@@ -390,7 +394,7 @@ def perguntar_perplexity(pedido: Pedido, transporte: Transporte) -> Resposta:
     invocacoes = _inteiro(_dict(_dict(uso.get("tool_calls_details")).get("search_web")).get("invocation"))
     custo = _dict(uso.get("cost")).get("total_cost")
     situacao = dados.get("status")
-    if situacao in ("failed", "cancelled"):
+    if situacao in ("failed", "cancelled", "queued", "in_progress"):
         return Resposta(ERRO, status=200, detalhe=f"situação {situacao}", cru=_cru(dados))
     return _fechar(
         TRUNCADA if situacao == "incomplete" else RECEBIDA, inteiro, fontes=fontes.lista(),

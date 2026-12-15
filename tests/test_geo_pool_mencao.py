@@ -24,7 +24,12 @@ def test_a_configuracao_e_os_pools_do_repositorio_carregam():
     motim = next(p for p in pools if p.slug == "motim")
     assert len(motim.ativos()) == 25 and sum(p.funcao == "placar" for p in motim.ativos()) == 15
     assert len(motim.concorrentes) == 8 and motim.marca.dominios == ("motim.cc",)
-    for pool in pools:
+    # Só a MOTIM roda por enquanto (decisão de 15/12/2026). As propostas das outras marcas ficam em
+    # config/geo/propostas/, fora da rotina, e precisam continuar carregando.
+    assert [p.slug for p in pools] == ["motim"]
+    propostas = carregar_pools(PASTA_POOLS_PADRAO / "propostas")
+    assert [p.slug for p in propostas] == ["ayra", "uliving", "us-media"]
+    for pool in (*pools, *propostas):
         assert all(p.id.startswith(f"{pool.slug}-") for p in pool.prompts)
 
 

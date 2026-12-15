@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       marca:
-        description: "Só esta marca (o nome do arquivo do pool, sem .toml). Vazio = todas"
+        description: "Só esta marca (o nome do arquivo do pool, sem .toml). Vazio = todas as de config/geo (hoje, só a MOTIM)"
         required: false
         default: ""
       motores:

@@ -82,6 +82,15 @@ def test_falhas_de_http_e_de_rede_sao_classificadas():
     assert chave.desfecho == motores.ERRO_CONTA and "sk-sintetica" not in chave.detalhe
     corpo = uma(falso.erro(400, "invalid_request_error", "web search desligada na organização"))
     assert corpo.desfecho == motores.ERRO_CONTA and "web search desligada" in corpo.detalhe
+    # Recusa de permissão: a mensagem explica o motivo e entra, sem o que parece chave.
+    restrita = uma(falso.erro(403, "restricted_api_key", "chave pplx-sintetica0123456789 e abcDEF0123456789abcDEF01 sem acesso à API de agente"),
+                   "perplexity")
+    assert restrita.desfecho == motores.ERRO_CONTA and "sem acesso à API de agente" in restrita.detalhe
+    assert "sintetica" not in restrita.detalhe and "abcDEF" not in restrita.detalhe and restrita.detalhe.count("[oculto]") == 2
+    # O nome da cota tem só letras e sublinhado: não parece chave e fica.
+    cota = uma(falso.erro(429, "RESOURCE_EXHAUSTED", "Quota exceeded for metric generate_content_free_tier_requests, limit: 0"),
+               "gemini")
+    assert "generate_content_free_tier_requests, limit: 0" in cota.detalhe
     # No ChatGPT o 429 de saldo não se resolve tentando de novo.
     assert uma(falso.erro(429, "insufficient_quota"), "chatgpt").desfecho == motores.ERRO_CONTA
     assert uma(falso.erro(418)).desfecho == motores.ERRO
