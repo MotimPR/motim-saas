@@ -44,8 +44,8 @@ on:
     # Dias úteis, 7h10 de Brasília (10h10 UTC).
     - cron: "10 10 * * 1-5"
   # TEMPORÁRIO, sai antes de a PR ficar pronta: a cada push que mexe neste
-  # arquivo, uma pergunta da MOTIM em cada um dos quatro motores, para conferir
-  # o formato real das quatro APIs contra os testes.
+  # arquivo, uma pergunta da MOTIM nos motores ainda não conferidos (Claude e
+  # ChatGPT foram conferidos em 15/12/2026), para ver o formato real das APIs.
   push:
     branches: [feat/geo-monitor-coleta]
     paths: [".github/workflows/geo-monitor.yml"]
@@ -84,8 +84,8 @@ jobs:
           set +e
           argumentos=(--dados saida_geo --apply)
           if [ "$EVENTO" = "push" ]; then
-            # A conferência temporária: uma pergunta, uma marca, os quatro motores.
-            MARCA=motim; LIMITE=1; MOTORES="claude chatgpt perplexity gemini"; RODADA="$(TZ=America/Sao_Paulo date +%F)-teste"
+            # A conferência temporária: uma pergunta, uma marca, os motores ainda não conferidos.
+            MARCA=motim; LIMITE=1; MOTORES="perplexity gemini"; RODADA="$(TZ=America/Sao_Paulo date +%F)-teste"
           fi
           # As entradas passam por conferência de formato antes de virar argumento.
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi

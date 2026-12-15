@@ -48,15 +48,16 @@ preco_busca = 0.010
 opcoes = { esforco = "low" }
 
 [motores.chatgpt]
-ativo = false
+# Ligado em 15/12/2026: primeira resposta real conferida (formato, fontes e citações).
+ativo = true
 modelo = "gpt-5.4-mini"
 selo = "decisão"
 buscas_max = 1
 preco_entrada = 0.75
 preco_saida = 4.50
 preco_busca = 0.010
-# A API do ChatGPT deixa obrigar a busca; a do Claude não. HIPÓTESE até a
-# primeira rodada real: sem a obrigação, parte das respostas vem sem fonte.
+# A API do ChatGPT deixa obrigar a busca; a do Claude não. Na primeira resposta
+# real (15/12/2026) a busca obrigada funcionou com o teto de uma chamada.
 opcoes = { forcar_busca = true }
 
 [motores.perplexity]
@@ -71,11 +72,17 @@ opcoes = {}
 
 [motores.gemini]
 ativo = false
-modelo = "gemini-3.5-flash-lite"
-selo = "hipótese"
+# Decisão do Felipe (15/12/2026): o modelo mais barato do Google. Pela página
+# de preços lida no dia é o 2.5 Flash-Lite. Ressalvas: é da geração anterior à
+# do app, e a página diz que ele exige uso prévio da série 2.5 no projeto. O
+# 3.5 Flash-Lite (US$ 0,30 e US$ 2,50) devolveu 429 RESOURCE_EXHAUSTED com a
+# chave atual na primeira chamada real: no plano gratuito ele não tem busca.
+modelo = "gemini-2.5-flash-lite"
+selo = "decisão"
 buscas_max = 1
-preco_entrada = 0.30
-preco_saida = 2.50
-# Dentro das 5 mil consultas grátis por mês; acima disso, US$ 0,014.
+preco_entrada = 0.10
+preco_saida = 0.40
+# Busca grátis dentro da cota do dia (500 pedidos no plano gratuito, 1.500 no
+# pago); acima disso, no pago, US$ 0,035 por pergunta com busca.
 preco_busca = 0.0
 opcoes = {}

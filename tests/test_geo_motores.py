@@ -142,7 +142,7 @@ def test_gemini_tira_o_dominio_do_titulo_e_soma_o_raciocinio_na_saida():
     resposta = perguntar("gemini", transporte)
 
     requisicao = transporte.requisicoes[0][1]
-    assert requisicao.url.endswith("/v1beta/models/gemini-3.5-flash-lite:generateContent")
+    assert requisicao.url.endswith(f"/v1beta/models/{CONFIG.motores['gemini'].modelo}:generateContent")
     assert requisicao.cabecalhos["x-goog-api-key"] == falso.CHAVE_FALSA and "key=" not in requisicao.url
     corpo = transporte.corpo()
     assert corpo["tools"] == [{"google_search": {}}] and corpo["systemInstruction"]["parts"][0]["text"]

@@ -26,6 +26,9 @@ def ambiente(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relogio):
     esperas: list[float] = []
 
     def rodar(*argumentos: str, transporte=None):
+        # Sem --motor a rodada usa os motores ligados no repositório, que mudam com o tempo: o teste fixa o Claude.
+        if argumentos[0] == "rodada" and "--motor" not in argumentos:
+            argumentos = (*argumentos, "--motor", "claude")
         saida, erro = io.StringIO(), io.StringIO()
         codigo = main([argumentos[0], "--pools", str(tmp_path / "pools"), "--dados", str(tmp_path / "dados"),
                        *argumentos[1:]], transporte=transporte or falso.TransporteGeoFalso(), relogio=relogio,
