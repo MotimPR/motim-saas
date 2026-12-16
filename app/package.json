@@ -1,0 +1,33 @@
+{
+  "name": "motim-saas-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "App do SaaS da MOTIM (MOT-419): casca com login do Google, menu dos módulos e o módulo Presença em IA lendo o Supabase.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:demo": "vite --mode demo",
+    "build": "tsc -b && vite build && node scripts/conferir_build.mjs",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "@motim/design-system": "https://codeload.github.com/MotimPR/motim-design-system/tar.gz/fb49aaf95d65c59aac6e54957fb777afe3a914e7",
+    "@supabase/supabase-js": "2.120.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "jsdom": "31.3.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useState } from "react";
+import type { Acesso, Estado } from "./acesso";
+import { Casca, ModuloSemTela } from "./Casca";
+import type { Fonte } from "./fonte";
+import { moduloDoCaminho, type Modulo } from "./modulos";
+import { LimiteDeErro } from "./LimiteDeErro";
+import { PresencaEmIa } from "./painel/PresencaEmIa";
+import { Aviso, Entrar, SemAcesso } from "./Portas";
+
+export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
+  const [estado, setEstado] = useState<Estado>({ tipo: "carregando" });
+  const [modulo, setModulo] = useState<Modulo>(() => moduloDoCaminho(window.location.pathname));
+
+  useEffect(() => acesso.observar(setEstado), [acesso]);
+
+  useEffect(() => {
+    const voltar = () => setModulo(moduloDoCaminho(window.location.pathname));
+    window.addEventListener("popstate", voltar);
+    return () => window.removeEventListener("popstate", voltar);
+  }, []);
+
+  // O endereço muda com o módulo (seção 1.3), para dar para mandar o link. O retorno do login chega na raiz e troca
+  // para o endereço do módulo sem criar entrada nova no histórico.
+  useEffect(() => {
+    if (estado.tipo !== "membro") return;
+    if (window.location.pathname !== modulo.caminho) {
+      window.history.replaceState(null, "", modulo.caminho + window.location.search);
+    }
+    document.title = `${modulo.nome} · SaaS da MOTIM`;
+  }, [estado.tipo, modulo]);
+
+  const trocarModulo = useCallback((m: Modulo) => {
+    if (m.caminho !== window.location.pathname) window.history.pushState(null, "", m.caminho);
+    setModulo(m);
+    document.getElementById("area-modulo")?.focus();
+  }, []);
+
+  switch (estado.tipo) {
+    case "carregando":
+      return <Aviso titulo="SaaS da MOTIM" texto="Carregando…" />;
+    case "erro":
+      return (
+        <Aviso titulo="Algo deu errado" texto={estado.mensagem}>
+          <button type="button" className="botao" onClick={() => window.location.reload()}>
+            Tentar de novo
+          </button>
+          <button type="button" className="botao secundario" onClick={() => void acesso.sair()}>
+            Sair
+          </button>
+        </Aviso>
+      );
+    case "entrar":
+      return <Entrar aoEntrar={() => acesso.entrar()} erro={estado.erro} />;
+    case "sem-acesso":
+      return <SemAcesso email={estado.email} motivo={estado.motivo} aoSair={() => acesso.sair()} />;
+    case "membro":
+      return (
+        <Casca nome={estado.nome} modulo={modulo} aoTrocarModulo={trocarModulo} aoSair={() => acesso.sair()}>
+          <LimiteDeErro key={modulo.caminho} aviso="Este módulo não abriu. Troque de módulo ou recarregue a página.">
+            {modulo.emBreve ? <ModuloSemTela modulo={modulo} /> : <PresencaEmIa fonte={fonte} />}
+          </LimiteDeErro>
+        </Casca>
+      );
+  }
+}

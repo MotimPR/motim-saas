@@ -1,0 +1,9 @@
+# Cabeçalhos do Cloudflare Pages para o app do SaaS (MOT-419).
+# Só o próprio site e o Supabase do motim-editor: nenhuma outra requisição sai da página.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://ouljcwujlcbjfbcguesa.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex, nofollow
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Cross-Origin-Opener-Policy: same-origin
