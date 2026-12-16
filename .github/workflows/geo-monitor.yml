@@ -15,10 +15,10 @@
 #   dado coletado de cliente: a casa definitiva é o banco central, no próximo
 #   passo.
 #
-# Para conferir um motor desligado sem ligá-lo na rotina: disparo manual com
-# motores "perplexity" (ou "gemini"), limite 1 e rodada com sufixo
-# (2026-12-16-teste). Em 15/12/2026 os dois recusaram a chave por falta de
-# crédito pago na conta.
+# Para conferir um motor sem rodar o pool inteiro: disparo manual com o motor
+# em "motores", limite 1 e rodada com sufixo (2026-12-16-teste). A Perplexity
+# e o Gemini foram conferidos assim em 16/12/2026, depois de posto crédito
+# pago nas duas contas (em 15/12 as duas APIs recusaram a chave).
 #
 # Limite conhecido: cada execução começa sem as respostas da anterior. Rodar de
 # novo no mesmo dia refaz o pool inteiro (e paga de novo); para uma segunda

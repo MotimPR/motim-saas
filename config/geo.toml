@@ -60,8 +60,12 @@ preco_busca = 0.010
 # real (15/12/2026) a busca obrigada funcionou com o teto de uma chamada.
 opcoes = { forcar_busca = true }
 
+# Conferido em chamada real em 16/12/2026 (execução 49687990284 do Actions),
+# com crédito comprado na conta: a Agent API não aceita o crédito de cadastro
+# nem a assinatura Pro. A resposta cita as fontes como link no texto, e não
+# em anotação. O custo vem da própria API (US$ 0,005 na pergunta conferida).
 [motores.perplexity]
-ativo = false
+ativo = true
 modelo = "perplexity/sonar"
 selo = "decisão"
 buscas_max = 1
@@ -70,8 +74,11 @@ preco_saida = 2.50
 preco_busca = 0.0025
 opcoes = {}
 
+# Conferido em chamada real em 16/12/2026 (execuções 49688982981 e
+# 49689132079 do Actions), com chave de projeto com cobrança ligada. O formato
+# bateu com o que o cliente lê. Cada pergunta fez 2 consultas de busca.
 [motores.gemini]
-ativo = false
+ativo = true
 # Decisão do Felipe (15/12/2026): o modelo mais barato do Google. O 2.5
 # Flash-Lite é mais barato na tabela (US$ 0,10 e US$ 0,40), mas a API o recusa
 # para conta nova (404 em 15/12/2026: "no longer available to new users") e
@@ -81,7 +88,11 @@ selo = "decisão"
 buscas_max = 1
 preco_entrada = 0.30
 preco_saida = 2.50
-# No plano pago, dentro das 5 mil consultas grátis por mês; acima disso,
-# US$ 0,014. No plano gratuito este modelo não tem busca.
+# No plano pago, dentro das 5 mil consultas grátis por mês (franquia do
+# projeto, dividida entre os modelos 3 e mais novos); acima disso, US$ 0,014
+# por consulta. A rotina da MOTIM faz cerca de 1.100 por mês (25 perguntas, 2
+# consultas cada, 22 dias úteis), então o preço fica em zero. Subir o pool ou
+# pôr outra marca no mesmo projeto pede refazer esta conta. No plano gratuito
+# este modelo não tem busca.
 preco_busca = 0.0
 opcoes = {}
