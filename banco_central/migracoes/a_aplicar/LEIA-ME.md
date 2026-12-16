@@ -2,7 +2,7 @@
 
 Migrações aprovadas no desenho e ainda não aplicadas no banco. Quem aplica é a sessão do repositório, pelo conector do Supabase, depois do OK do growth. Depois de aplicada, cada uma vai para `banco_central/migracoes/<versão>_<nome>.sql`, com a versão que o Supabase devolver, e sai daqui.
 
-Nenhuma migração espera aplicação agora.
+Espera aplicação (16/12/2026): `saas_geo_1_membros_e_presenca_em_ia.sql` (MOT-417), os esquemas `saas` e `geo` do SaaS da MOTIM. Não toca o esquema `banco_central`. Ensaio em `banco_central/testes/saas_geo/` (`run_local.sh` roda num Postgres 17 descartável; `1_acesso_por_membro.sql` também roda no Supabase numa chamada só e se desfaz no fim). Depois de aplicada, o Felipe põe `saas` e `geo` em "Exposed schemas" nas configurações da API e liga o login do Google no Auth.
 
 Aplicada em 10/12/2026, com o OK do growth (Felipe): `repositorio_15_perfil_achado_volta` (20261210212126, MOT-374, PR 53), conferida por md5 contra o arquivo (7352092ee7681e39e033f58e184fe3f0, 13.105 caracteres). O `perfil_nao_achado` se desfaz quando o perfil é achado, na `carga_cowork_1o_grau` e na `juntar_pessoas`, e quem já foi abordado ou convertido não volta. Conferido depois: as duas funções com o trecho novo, a `juntar_pessoas` ainda SECURITY DEFINER, as permissões iguais às de antes, 26 com `perfil_nao_achado` e 413 linhas na visão da aba (nenhum dado mudou).
 
