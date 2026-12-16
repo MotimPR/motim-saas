@@ -5,9 +5,10 @@
   pedir ou uma espera crescente;
 - erro de conta (chave, saldo, corpo recusado) para o motor na rodada: as
   outras perguntas dele não são tentadas, porque dariam o mesmo erro;
-- o motor também para depois de algumas perguntas seguidas esgotarem as
-  tentativas sem nenhuma resposta: cota vencida chega como erro passageiro
-  (o 429 do Gemini), e insistir só gasta tempo;
+- o motor também para depois de algumas perguntas seguidas sem resposta,
+  seja por esgotar as tentativas (cota vencida chega como erro passageiro, o
+  429 do Gemini), seja por erro na resposta (vazia, busca que não terminou):
+  insistir gasta tempo e, no segundo caso, dinheiro;
 - chamada cobrada que não virou resposta (resposta vazia, busca que não
   terminou) entra no balanço como custo sem resposta;
 - pergunta que falhou não ganha linha. Ela aparece na lista de falhas e a
@@ -31,7 +32,7 @@ from motim_crawler.http import Transporte
 from motim_crawler.relogio import Relogio, iso
 
 ESPERA_MAXIMA = 60.0
-# Perguntas seguidas de um motor que esgotam as tentativas, sem resposta no meio, antes de o motor parar na rodada.
+# Perguntas seguidas de um motor sem resposta (tentativas esgotadas ou erro na resposta) antes de ele parar na rodada.
 FALHAS_SEGUIDAS_MAX = 3
 
 
@@ -116,6 +117,14 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
     trava = threading.Lock()
     seguidas: Counter = Counter()
 
+    def sem_resposta(nome: str, detalhe: str) -> None:
+        """Conta a pergunta sem resposta do motor e o para quando as seguidas chegam ao limite."""
+        with trava:
+            seguidas[nome] += 1
+            if seguidas[nome] >= FALHAS_SEGUIDAS_MAX:
+                balanco.motores_parados.setdefault(
+                    nome, f"{seguidas[nome]} perguntas seguidas sem resposta; a última: {detalhe}")
+
     def falhou(tarefa: Tarefa, motivo: str) -> None:
         with trava:
             balanco.falhas.append((tarefa.chave, motivo))
@@ -159,15 +168,12 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
                     balanco.motores_parados.setdefault(nome, resposta.detalhe)
                 return falhou(tarefa, resposta.detalhe)
             if resposta.desfecho == motores.ERRO:
+                sem_resposta(nome, resposta.detalhe)
                 return falhou(tarefa, resposta.detalhe)
             if tentativa < config.tentativas:
                 espera = resposta.espera if resposta.espera is not None else 2.0 ** (tentativa + 1)
                 dormir(min(espera, ESPERA_MAXIMA))
-        with trava:
-            seguidas[nome] += 1
-            if seguidas[nome] >= FALHAS_SEGUIDAS_MAX:
-                balanco.motores_parados.setdefault(
-                    nome, f"{seguidas[nome]} perguntas seguidas sem resposta; a última: {resposta.detalhe}")
+        sem_resposta(nome, resposta.detalhe)
         return falhou(tarefa, f"{resposta.detalhe} ({config.tentativas} tentativas)")
 
     def protegida(tarefa: Tarefa) -> None:

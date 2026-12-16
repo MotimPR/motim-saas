@@ -53,16 +53,21 @@ def celula(linha: dict, pool: Pool) -> Celula:
 def celulas_da_rodada(dados: Path, rodada: str, pools: Mapping[str, Pool]) -> tuple[list[Celula], int, int]:
     """As células da rodada, quantas linhas eram de marca sem pool hoje e quantas estavam ilegíveis."""
     todas, ilegiveis = ler_rodada(dados, rodada)
-    linhas = list({chave(l): l for l in reversed(todas)}.values())[::-1]
+    primeiras: dict = {}
+    for linha in todas:
+        primeiras.setdefault(chave(linha), linha)  # vale a primeira, na ordem do arquivo
+    linhas = list(primeiras.values())
     celulas = [celula(l, pools[l["marca"]]) for l in linhas if l["marca"] in pools]
     return celulas, len(linhas) - len(celulas), ilegiveis
 
 
 def ultima_rodada(dados: Path) -> str | None:
-    """A rodada mais recente. A do dia (AAAA-MM-DD) vence a de sufixo, que é conferência ou segunda rodada."""
+    """A rodada do dia mais recente. No mesmo dia, a sem sufixo (AAAA-MM-DD) vence a de sufixo, que é conferência."""
     rodadas = listar_rodadas(dados)
-    do_dia = [r for r in rodadas if len(r) == 10]
-    return (do_dia or rodadas)[-1] if rodadas else None
+    if not rodadas:
+        return None
+    dia = max(r[:10] for r in rodadas)
+    return dia if dia in rodadas else max(r for r in rodadas if r[:10] == dia)
 
 
 @dataclass(frozen=True)

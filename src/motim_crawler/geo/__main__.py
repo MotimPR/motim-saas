@@ -5,8 +5,10 @@
   APIs, que são pagas;
 - ``resumo``: a presença de cada marca numa rodada gravada.
 
-Códigos de saída: 0 certo, 1 falha, 2 argumento, 5 rodada parcial (parte das
-perguntas ficou sem resposta), 7 chave de API ausente.
+Códigos de saída: 0 certo; 1 falha (na rodada: nada gravado, motor parado ou
+motor sem nenhuma resposta na rodada); 2 argumento, inclusive rodada inválida;
+5 rodada parcial (todo motor tem resposta e parte das perguntas ficou sem); 7
+chave de API ausente.
 """
 
 from __future__ import annotations
@@ -126,16 +128,18 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
         print(f"chamadas cobradas que não viraram resposta: US$ {balanco.custo_sem_resposta:.4f} estimados", file=saida)
     for nome, motivo in balanco.motores_parados.items():
         print(f"motor parado: {nome}: {motivo}", file=erro)
+    # O que conta é a rodada, e não só esta execução: na retomada, o motor que já tinha resposta não é mudo.
+    com_resposta = {motor for _, _, motor in feitas} | {nome for nome, n in balanco.por_motor.items() if n}
     mudos = [m.nome for m in escolhidos
-             if any(t.motor.nome == m.nome for t in tarefas) and not balanco.por_motor[m.nome]]
+             if any(t.motor.nome == m.nome for t in tarefas) and m.nome not in com_resposta]
     for nome in mudos:
-        print(f"motor sem nenhuma resposta nesta execução: {nome}", file=erro)
+        print(f"motor sem nenhuma resposta na rodada: {nome}", file=erro)
     if balanco.falhas:
         print(f"{len(balanco.falhas)} perguntas ficaram sem resposta. Repetir a rodada, com as respostas gravadas na "
               "pasta de dados, faz só o que falta.", file=erro)
-        # Parcial é só quando todo motor respondeu alguma coisa e nenhum parou: motor que não rodou é falha, para
+        # Parcial é só quando todo motor tem resposta na rodada e nenhum parou: motor que não rodou é falha, para
         # não passar por rodada sem menção.
-        return SAIDA_PARCIAL if balanco.gravadas and not mudos and not balanco.motores_parados else SAIDA_FALHA
+        return SAIDA_PARCIAL if com_resposta and not mudos and not balanco.motores_parados else SAIDA_FALHA
     return SAIDA_OK
 
 

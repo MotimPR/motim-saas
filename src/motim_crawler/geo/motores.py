@@ -57,10 +57,10 @@ _CODIGOS_DE_SALDO = ("insufficient_quota", "credit_balance_exhausted", "spend_li
 # A mensagem da API entra no detalhe quando explica a recusa (corpo, permissão, modelo, cota). No 401 não: é a
 # chave errada, e a mensagem pode repeti-la. Nas outras, o que parece chave é trocado antes de gravar.
 _COM_MENSAGEM = frozenset({400, 403, 404, 429})
-# Três formas: o prefixo de chave de cada provedor (no começo de palavra, para não comer "task-specific"), o
-# trecho mascarado com asteriscos, e a sequência longa de letras e números sem hífen (o identificador de modelo
-# tem hífen e fica).
-_PARECE_CHAVE = re.compile(r"\b(?:sk-|pplx-|AIza)\S+|\S*\*{3,}\S*|(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])[A-Za-z0-9_]{24,}")
+# Três formas: o prefixo de chave de cada provedor seguido de um trecho com número (chave tem número; "task-specific"
+# não tem e fica), mesmo colado depois de letra; o trecho mascarado com asteriscos; e a sequência longa de letras e
+# números sem hífen (o identificador de modelo tem hífen e fica).
+_PARECE_CHAVE = re.compile(r"(?:sk-|pplx-|AIza)(?=\S*\d)\S{8,}|\S*\*{3,}\S*|(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])[A-Za-z0-9_]{20,}")
 _CORTAR_DO_CRU = frozenset({"encrypted_content", "encrypted_index", "signature", "renderedContent", "sdkBlob"})
 _HOST_REDIRECIONADOR_GEMINI = "vertexaisearch.cloud.google.com"
 _DOMINIO = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")

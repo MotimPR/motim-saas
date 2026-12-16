@@ -243,3 +243,7 @@ def test_a_mascara_de_chave_nao_come_palavra_comum_nem_nome_de_modelo():
     vazou = perguntar("gemini", falso.TransporteGeoFalso(gemini=[falso.erro(
         403, "PERMISSION_DENIED", "API key api_key:AIzaSintetica0123456789_-abc ou sk-ant-sintetica-0123 recusada")]))
     assert "Sintetica" not in vazou.detalhe and "sintetica" not in vazou.detalhe and vazou.detalhe.count("[oculto]") == 2
+    # Chave colada depois de letra ou de sublinhado também some.
+    colada = perguntar("gemini", falso.TransporteGeoFalso(gemini=[falso.erro(
+        403, "PERMISSION_DENIED", "chavesk-Sint3tica0Aa e api_key_sk-proj-Sint3tica-Bb1 e keyAIzaSint3tica-Cc2")]))
+    assert "Sint3tica" not in colada.detalhe and colada.detalhe.count("[oculto]") == 3

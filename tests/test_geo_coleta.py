@@ -78,7 +78,7 @@ def test_transitorio_tem_nova_tentativa_e_erro_de_conta_para_o_motor(ambiente):
                                    "--config", str(_config_em_serie(ambiente.pools.parent)), transporte=transporte)
     # O Claude gravou tudo, mas o ChatGPT não rodou: a rodada é falha, e não parcial.
     assert codigo == SAIDA_FALHA and "gravadas 2 de 4" in saida
-    assert "motor sem nenhuma resposta nesta execução: chatgpt" in erro
+    assert "motor sem nenhuma resposta na rodada: chatgpt" in erro
     # A espera pedida pela API e depois a espera crescente; o ChatGPT parou na primeira recusa da chave.
     assert ambiente.esperas == [3.0, 8.0]
     assert transporte.chamadas("chatgpt") == 1 and "motor parado: chatgpt: HTTP 401 invalid_api_key" in erro
@@ -184,7 +184,7 @@ def test_cota_vencida_para_o_motor_e_motor_mudo_deixa_a_rodada_em_falha(ambiente
                                    "--config", str(_config_em_serie(ambiente.pools.parent)), transporte=transporte)
     # A primeira pergunta esgota as três tentativas; a segunda nem sai, porque o motor parou.
     assert transporte.chamadas("gemini") == 3 and "motor parado: gemini: 1 perguntas seguidas sem resposta" in erro
-    assert "motor sem nenhuma resposta nesta execução: gemini" in erro
+    assert "motor sem nenhuma resposta na rodada: gemini" in erro
     assert codigo == SAIDA_FALHA and "gravadas 2 de 4" in saida
 
 
@@ -202,13 +202,46 @@ def test_recusa_fica_fora_do_denominador_linha_repetida_conta_uma_vez_e_a_rodada
     assert codigo == SAIDA_OK
     arquivo = rodadas.arquivo_da_rodada(ambiente.dados, RODADA)
     primeira = arquivo.read_text(encoding="utf-8").splitlines()[0]
+    # A mesma chave de novo, agora sem a marca no texto: vale a primeira linha, que tem a marca.
+    repetida = json.loads(primeira) | {"texto": "Sem marca nenhuma."}
     with arquivo.open("a", encoding="utf-8") as destino:
-        destino.write(primeira + "\n")
-    # A rodada de conferência, com sufixo, não toma o lugar da rodada do dia no resumo.
+        destino.write(json.dumps(repetida, ensure_ascii=False) + "\n")
+    # A rodada de conferência, com sufixo, não toma o lugar da rodada do mesmo dia no resumo.
     rodadas.arquivo_da_rodada(ambiente.dados, f"{RODADA}-teste").write_text(primeira + "\n", encoding="utf-8")
     assert leitura.ultima_rodada(ambiente.dados) == RODADA
+    # A ordem do arquivo fica: a primeira pergunta continua na frente.
+    celulas, _, _ = leitura.celulas_da_rodada(ambiente.dados, RODADA, {"acme": carregar_pool(ambiente.pools / "acme.toml")})
+    assert [c.linha["prompt_id"] for c in celulas] == ["acme-01", "acme-02"]
 
     _, saida, _ = ambiente("resumo")
     # Três linhas no arquivo, duas chaves; a recusa não é "a marca não aparece".
     assert f"rodada {RODADA}: 2 linhas" in saida
     assert "claude: respostas 1; marca no texto 1/1 (100%)" in saida and "recusadas 1" in saida
+
+
+def test_rodada_de_sufixo_de_um_dia_mais_novo_vence_a_rodada_pura_de_um_dia_anterior(ambiente):
+    for nome in ("2026-11-13", "2026-11-14-conf"):
+        arquivo = rodadas.arquivo_da_rodada(ambiente.dados, nome)
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text("", encoding="utf-8")
+    assert leitura.ultima_rodada(ambiente.dados) == "2026-11-14-conf"
+
+
+def test_resposta_cobrada_sem_texto_tambem_para_o_motor(ambiente, monkeypatch):
+    monkeypatch.setattr(coleta, "FALHAS_SEGUIDAS_MAX", 1)
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude("  ", citadas=())])
+    codigo, _, erro = ambiente("rodada", "--apply", "--config", str(_config_em_serie(ambiente.pools.parent)),
+                               transporte=transporte)
+    # A segunda pergunta nem sai: a primeira foi cobrada e veio vazia.
+    assert codigo == SAIDA_FALHA and transporte.chamadas("claude") == 1
+    assert "motor parado: claude: 1 perguntas seguidas sem resposta; a última: resposta sem texto" in erro
+
+
+def test_na_retomada_o_motor_que_ja_tinha_resposta_na_rodada_nao_e_mudo(ambiente):
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude(), falso.erro(503), falso.erro(503), falso.erro(503)])
+    em_serie = str(_config_em_serie(ambiente.pools.parent))
+    assert ambiente("rodada", "--apply", "--config", em_serie, transporte=transporte)[0] == SAIDA_PARCIAL
+    # Só a pergunta que falta roda, e falha de novo: o estado da rodada é o mesmo, e o código também.
+    codigo, _, erro = ambiente("rodada", "--apply", "--config", em_serie,
+                               transporte=falso.TransporteGeoFalso(claude=[falso.erro(503)] * 3))
+    assert codigo == SAIDA_PARCIAL and "motor sem nenhuma resposta" not in erro
