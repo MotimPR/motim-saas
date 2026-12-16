@@ -11,8 +11,12 @@
   insistir gasta tempo e, no segundo caso, dinheiro;
 - chamada cobrada que não virou resposta (resposta vazia, busca que não
   terminou) entra no balanço como custo sem resposta;
-- pergunta que falhou não ganha linha. Ela aparece na lista de falhas e a
-  rodada sai como parcial.
+- pergunta que falhou não ganha linha de resposta. Ela aparece na lista de
+  falhas, a rodada sai como parcial, e ela ganha uma linha no arquivo de falhas
+  da rodada (``<rodada>.falhas.jsonl``), com o desfecho, o motivo e o custo
+  perdido, que vai ao banco com as respostas (regra do Felipe de 16/12/2026:
+  tudo sempre é gravado no banco). A retomada não lê esse arquivo: a pergunta
+  que falhou é refeita.
 """
 
 from __future__ import annotations
@@ -34,6 +38,8 @@ from motim_crawler.relogio import Relogio, iso
 ESPERA_MAXIMA = 60.0
 # Perguntas seguidas de um motor sem resposta (tentativas esgotadas ou erro na resposta) antes de ele parar na rodada.
 FALHAS_SEGUIDAS_MAX = 3
+# Desfechos que só existem na linha de falha: o motor já tinha parado (a pergunta nem saiu) e o erro do próprio código.
+PARADO, ERRO_INTERNO = "parado", "erro_interno"
 
 
 @dataclass(frozen=True)
@@ -58,6 +64,8 @@ class Balanco:
     motores_parados: dict[str, str] = field(default_factory=dict)
     por_motor: Counter = field(default_factory=Counter)
     custo_sem_resposta: float = 0.0
+    falhas_gravadas: int = 0
+    falhas_sem_linha: int = 0
 
 
 def planejar(pools: Iterable[Pool], motores_da_rodada: Iterable[ConfigMotor], feitas: set[Chave],
@@ -109,10 +117,35 @@ def _linha(tarefa: Tarefa, rodada: str, config: ConfigGeo, resposta: motores.Res
         "duracao_ms": duracao_ms, "cru": resposta.cru}
 
 
+def _linha_de_falha(tarefa: Tarefa, rodada: str, config: ConfigGeo, desfecho: str, detalhe: str, coletado_em: str,
+                    resposta: motores.Resposta | None, custo: float | None, custo_origem: str | None, tentativas: int,
+                    duracao_ms: int | None) -> dict:
+    """A linha da pergunta que ficou sem resposta: as mesmas chaves da linha de resposta, sem texto e sem fontes.
+
+    O corpo cru fica de fora: num erro ele pode repetir o pedido ou a mensagem da API. O detalhe já vem sem o que
+    parece chave (``motores``).
+    """
+    prompt = tarefa.prompt
+    return {
+        "v": VERSAO_LINHA, "rodada": rodada, "marca": tarefa.pool.slug, "prompt_id": prompt.id,
+        "motor": tarefa.motor.nome, "coletado_em": coletado_em,
+        "origem": "api", "modelo_pedido": tarefa.motor.modelo, "modelo": resposta.modelo if resposta else None,
+        "prompt": {"texto": prompt.texto, "funcao": prompt.funcao, "tipo": prompt.tipo,
+                   "territorio": prompt.territorio, "grupo": prompt.grupo},
+        "desfecho": desfecho, "detalhe": detalhe, "texto": None, "fontes": [], "consultas": [],
+        "buscas": resposta.buscas if resposta else None,
+        "tokens_entrada": resposta.tokens_entrada if resposta else None,
+        "tokens_saida": resposta.tokens_saida if resposta else None,
+        "custo_usd": None if custo is None else round(custo, 6), "custo_origem": None if custo is None else custo_origem,
+        "config_versao": config.versao, "pool_versao": tarefa.pool.versao, "tentativas": tentativas,
+        "duracao_ms": duracao_ms}
+
+
 def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapping[str, str], gravador: Gravador,
           transporte: Transporte, relogio: Relogio, dormir: Callable[[float], None] = time.sleep,
           perguntar: Callable[[motores.Pedido, Transporte], motores.Resposta] = motores.perguntar,
-          avisar: Callable[[str], None] | None = None) -> Balanco:
+          avisar: Callable[[str], None] | None = None, falhas: Gravador | None = None) -> Balanco:
+    """Faz as chamadas. ``gravador`` recebe as respostas; ``falhas``, quando há, uma linha por pergunta sem resposta."""
     balanco = Balanco()
     trava = threading.Lock()
     seguidas: Counter = Counter()
@@ -125,24 +158,45 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
                 balanco.motores_parados.setdefault(
                     nome, f"{seguidas[nome]} perguntas seguidas sem resposta; a última: {detalhe}")
 
-    def falhou(tarefa: Tarefa, motivo: str) -> None:
+    def falhou(tarefa: Tarefa, motivo: str, desfecho: str, *, resposta: motores.Resposta | None = None,
+               gasto: float | None = None, origem: str | None = None, tentativas: int = 0,
+               inicio: float | None = None) -> None:
         with trava:
             balanco.falhas.append((tarefa.chave, motivo))
         if avisar:
             avisar(f"falhou {'/'.join(tarefa.chave)}: {motivo}")
+        if falhas is None:
+            return None
+        duracao = None if inicio is None else int((time.monotonic() - inicio) * 1000)
+        try:
+            falhas.gravar(_linha_de_falha(tarefa, rodada, config, desfecho, motivo, iso(relogio()), resposta, gasto,
+                                          origem, tentativas, duracao))
+        except Exception as exc:  # a linha de falha que não foi escrita é contada e sai no balanço
+            with trava:
+                balanco.falhas_sem_linha += 1
+            if avisar:
+                avisar(f"linha de falha não gravada {'/'.join(tarefa.chave)}: {type(exc).__name__}")
+            return None
+        with trava:
+            balanco.falhas_gravadas += 1
+        return None
 
     def uma(tarefa: Tarefa) -> None:
         nome = tarefa.motor.nome
         if nome in balanco.motores_parados:
-            return falhou(tarefa, f"motor parado nesta rodada: {balanco.motores_parados[nome]}")
+            return falhou(tarefa, f"motor parado nesta rodada: {balanco.motores_parados[nome]}", PARADO)
         pedido = motores.Pedido(tarefa.prompt.texto, config, tarefa.motor, chaves.get(nome, ""))
         inicio = time.monotonic()
+        # O que as tentativas sem resposta custaram: vai na linha de falha, se a pergunta acabar sem resposta.
+        gasto, todas_informadas = 0.0, True
         for tentativa in range(1, config.tentativas + 1):
             resposta = perguntar(pedido, transporte)
             if resposta.desfecho not in motores.GRAVAVEIS:
                 perdido = resposta.custo_informado
                 if perdido is None:
+                    todas_informadas = False
                     perdido = tarefa.motor.custo(resposta.tokens_entrada, resposta.tokens_saida, resposta.buscas or 0)
+                gasto += perdido or 0.0
                 if perdido:
                     with trava:
                         balanco.custo_sem_resposta += perdido
@@ -163,24 +217,29 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
                 if avisar:
                     avisar(f"gravada {'/'.join(tarefa.chave)}: {resposta.desfecho}, {len(resposta.fontes)} fontes")
                 return None
+            origem = "api" if todas_informadas else "estimado"
             if resposta.desfecho == motores.ERRO_CONTA:
                 with trava:
                     balanco.motores_parados.setdefault(nome, resposta.detalhe)
-                return falhou(tarefa, resposta.detalhe)
+                return falhou(tarefa, resposta.detalhe, motores.ERRO_CONTA, resposta=resposta, gasto=gasto,
+                              origem=origem, tentativas=tentativa, inicio=inicio)
             if resposta.desfecho == motores.ERRO:
                 sem_resposta(nome, resposta.detalhe)
-                return falhou(tarefa, resposta.detalhe)
+                return falhou(tarefa, resposta.detalhe, motores.ERRO, resposta=resposta, gasto=gasto, origem=origem,
+                              tentativas=tentativa, inicio=inicio)
             if tentativa < config.tentativas:
                 espera = resposta.espera if resposta.espera is not None else 2.0 ** (tentativa + 1)
                 dormir(min(espera, ESPERA_MAXIMA))
         sem_resposta(nome, resposta.detalhe)
-        return falhou(tarefa, f"{resposta.detalhe} ({config.tentativas} tentativas)")
+        return falhou(tarefa, f"{resposta.detalhe} ({config.tentativas} tentativas)", resposta.desfecho,
+                      resposta=resposta, gasto=gasto, origem="api" if todas_informadas else "estimado",
+                      tentativas=config.tentativas, inicio=inicio)
 
     def protegida(tarefa: Tarefa) -> None:
         try:
             uma(tarefa)
         except Exception as exc:  # um formato inesperado numa resposta não derruba a rodada
-            falhou(tarefa, f"erro interno: {type(exc).__name__}")
+            falhou(tarefa, f"erro interno: {type(exc).__name__}", ERRO_INTERNO)
 
     with ThreadPoolExecutor(max_workers=config.paralelo) as executor:
         list(executor.map(protegida, tarefas))

@@ -379,3 +379,58 @@ def test_zero_artefatos_sem_juntar_falha_e_com_juntar_segue(rodar, tmp_path: Pat
     assert codigo == SAIDA_OK, erro
     assert "0 artefatos baixados, 1 rodadas locais juntadas" in saida
     assert rodadas.listar_rodadas(rodar.destino) == ["2026-12-15-teste"]
+
+
+def _de_branch(ident: int, criado: str, execucao: int, branch: str) -> dict:
+    return {**artefato(ident, criado, execucao), "workflow_run": {"id": execucao, "head_branch": branch}}
+
+
+def test_so_da_main_deixa_de_fora_artefato_de_branch(rodar, tmp_path: Path):
+    """O modo do gravador do banco: coleta de teste numa branch não entra como coleta real."""
+    listagem = [artefato(1, "2026-12-15T10:00:00Z", 101),
+                _de_branch(2, "2026-12-15T11:00:00Z", 102, "feat/geo-teste"),
+                {**artefato(3, "2026-12-15T12:00:00Z", 103), "workflow_run": None}]
+    transporte = TransporteGitHubFalso()
+    transporte.paginas(listagem)
+    transporte.artefato_com(1, zip_com(("2026-12-15.jsonl", linha(texto="MAIN"))))
+    codigo, saida, erro = rodar(transporte, "--so-da-main")
+    assert codigo == SAIDA_OK, erro
+    assert [u for u in transporte.urls() if u.endswith("/zip")] == [endereco_zip(1)]
+    assert [l["texto"] for l in _linhas_do_destino(rodar.destino, "2026-12-15")] == ["MAIN"]
+    assert "1 artefatos geo-rodada-* não expirados a baixar; 2 de outra branch ficaram de fora" in saida
+    # Sem a opção (o painel), os três entram, como antes.
+    transporte = TransporteGitHubFalso()
+    transporte.paginas(listagem)
+    for ident in (1, 2, 3):
+        transporte.artefato_com(ident, zip_com(("2026-12-15.jsonl", linha(texto=f"A{ident}"))))
+    assert rodar(transporte, destino=tmp_path / "painel")[0] == SAIDA_OK
+
+
+def test_com_falhas_traz_o_arquivo_de_falhas_do_zip_e_da_pasta_local(rodar, tmp_path: Path):
+    transporte = TransporteGitHubFalso()
+    transporte.paginas([artefato(1, "2026-12-15T10:00:00Z", 101), artefato(2, "2026-12-16T10:00:00Z", 102)])
+    transporte.artefato_com(1, zip_com(("2026-12-15.jsonl", linha(texto="RESPOSTA")),
+                                       ("2026-12-15.falhas.jsonl", linha("acme-02", texto="FALHA")),
+                                       ("2026-12-15.falhas.jsonl.bak", linha()),
+                                       ("2026-13-xx.falhas.jsonl", linha())))
+    # Uma rodada em que nada teve resposta: só o arquivo de falhas.
+    transporte.artefato_com(2, zip_com(("2026-12-16.falhas.jsonl", linha(texto="SO-FALHA"))))
+    local = tmp_path / "saida_geo"
+    rodadas.Gravador(local, "2026-12-17", falhas=True).gravar(json.loads(linha(texto="LOCAL")))
+    codigo, saida, erro = rodar(transporte, "--com-falhas", "--juntar", str(local))
+    assert codigo == SAIDA_OK, erro
+    assert rodadas.listar_rodadas(rodar.destino) == ["2026-12-15"]
+    assert rodadas.listar_falhas(rodar.destino) == ["2026-12-15", "2026-12-16", "2026-12-17"]
+    assert [l["texto"] for l in rodadas.ler_falhas(rodar.destino, "2026-12-15")[0]] == ["FALHA"]
+    assert [l["texto"] for l in rodadas.ler_falhas(rodar.destino, "2026-12-17")[0]] == ["LOCAL"]
+    assert "2 arquivos que não são rodada ignorados" in saida
+
+
+def test_sem_com_falhas_o_arquivo_de_falhas_fica_de_fora(rodar):
+    """O painel não lê falhas: sem a opção, o arquivo conta como o que não é rodada, como antes."""
+    transporte = TransporteGitHubFalso()
+    transporte.paginas([artefato(1, "2026-12-15T10:00:00Z", 101)])
+    transporte.artefato_com(1, zip_com(("2026-12-15.jsonl", linha()), ("2026-12-15.falhas.jsonl", linha())))
+    codigo, saida, erro = rodar(transporte)
+    assert codigo == SAIDA_OK, erro
+    assert rodadas.listar_falhas(rodar.destino) == [] and "1 arquivos que não são rodada ignorados" in saida

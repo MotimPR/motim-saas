@@ -167,13 +167,16 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
 
     balanco = coleta.rodar(tarefas, rodada=rodada, config=config, chaves=chaves,
                            gravador=rodadas.Gravador(dados, rodada), transporte=transporte, relogio=relogio,
-                           dormir=dormir, avisar=avisar)
+                           dormir=dormir, avisar=avisar, falhas=rodadas.Gravador(dados, rodada, falhas=True))
     desfechos = ", ".join(f"{n} {d}" for d, n in sorted(balanco.desfechos.items())) or "nenhuma"
     print(f"gravadas {balanco.gravadas} de {len(tarefas)} ({desfechos}); {balanco.sem_busca} sem busca; "
           f"custo estimado US$ {balanco.custo_usd:.4f}"
           + (f" ({balanco.sem_custo} sem estimativa)" if balanco.sem_custo else ""), file=saida)
     if balanco.custo_sem_resposta:
         print(f"chamadas cobradas que não viraram resposta: US$ {balanco.custo_sem_resposta:.4f} estimados", file=saida)
+    if balanco.falhas_gravadas:
+        print(f"{balanco.falhas_gravadas} perguntas sem resposta registradas em "
+              f"{rodadas.arquivo_de_falhas(dados, rodada).name}, que vai ao banco", file=saida)
     for nome, motivo in balanco.motores_parados.items():
         print(f"motor parado: {nome}: {motivo}", file=erro)
     # O que conta é a rodada, e não só esta execução: na retomada, o motor que já tinha resposta não é mudo.
@@ -185,6 +188,10 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
     if balanco.falhas:
         print(f"{len(balanco.falhas)} perguntas ficaram sem resposta. Repetir a rodada, com as respostas gravadas na "
               "pasta de dados, faz só o que falta.", file=erro)
+        if balanco.falhas_sem_linha:
+            # Sem a linha, a pergunta sem resposta não chegaria ao banco: a rodada é falha, e não parcial.
+            print(f"{balanco.falhas_sem_linha} delas não ganharam linha no arquivo de falhas", file=erro)
+            return SAIDA_FALHA
         # Parcial é só quando todo motor tem resposta na rodada e nenhum parou: motor que não rodou é falha, para
         # não passar por rodada sem menção.
         return SAIDA_PARCIAL if com_resposta and not mudos and not balanco.motores_parados else SAIDA_FALHA

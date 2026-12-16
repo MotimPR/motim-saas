@@ -1,0 +1,571 @@
+"""A gravação das rodadas no Supabase, contra um PostgREST falso em memória. Marcas, textos e chaves são sintéticos."""
+
+from __future__ import annotations
+
+import io
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+
+import pytest
+
+from motim_crawler.geo import banco
+from motim_crawler.geo.banco import SAIDA_ARGUMENTO, SAIDA_DESCARTOU, SAIDA_FALHA, SAIDA_OK, SAIDA_SEM_CONFIGURAR, main
+from motim_crawler.http import FalhaRede, Requisicao, RespostaHttp
+
+CHAVE = "sb_secret_ChaveSinteticaDeTeste0123456789"
+URL = "https://abcdefghij0123456789.supabase.co"
+AMBIENTE = {"SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": CHAVE, "GITHUB_RUN_ID": "4242"}
+TEXTO_SECRETO = "TEXTO-DA-RESPOSTA-QUE-NAO-PODE-IR-PARA-O-LOG"
+
+_UNICAS = {"rodadas": ("marca", "rodada"), "respostas": ("rodada_id", "motor", "prompt_id", "coletado_em"),
+           "fontes": ("resposta_id", "posicao")}
+_CONFLITO = {t: ",".join(c) for t, c in _UNICAS.items()}
+
+
+class PostgrestFalso:
+    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, order, limit e offset."""
+
+    def __init__(self) -> None:
+        self.tabelas: dict[str, list[dict]] = {t: [] for t in _UNICAS}
+        self.proximo_id = 1
+        self.requisicoes: list[Requisicao] = []
+        self.falhas: list[RespostaHttp | Exception] = []  # devolvidas antes de atender, uma por chamada
+        self.engolir: set[str] = set()  # tabelas cujo POST responde 201 sem gravar
+        self.teto = 1000  # max_rows do PostgREST: linhas por GET, mesmo com limit maior
+
+    def __call__(self, req: Requisicao) -> RespostaHttp:
+        self.requisicoes.append(req)
+        partes = urlsplit(req.url)
+        assert f"{partes.scheme}://{partes.netloc}" == URL
+        assert partes.path.startswith("/rest/v1/")
+        if self.falhas:
+            falha = self.falhas.pop(0)
+            if isinstance(falha, Exception):
+                raise falha
+            return falha
+        tabela = partes.path[len("/rest/v1/"):]
+        consulta = parse_qsl(partes.query)
+        if req.metodo == "POST":
+            return self._post(tabela, dict(consulta), req)
+        if req.metodo == "GET":
+            return self._get(tabela, consulta, req)
+        raise AssertionError(req.metodo)
+
+    def _post(self, tabela: str, consulta: dict, req: Requisicao) -> RespostaHttp:
+        assert req.cabecalhos["content-profile"] == "geo"
+        assert req.cabecalhos["prefer"] == "resolution=ignore-duplicates,return=minimal"
+        assert consulta == {"on_conflict": _CONFLITO[tabela]}
+        linhas = json.loads(req.corpo.decode("utf-8"))
+        if tabela not in self.engolir:
+            for linha in linhas:
+                if "coletado_em" in linha:
+                    # Como o Postgres: timestamptz guardado como instante e devolvido em UTC, +00:00.
+                    linha["coletado_em"] = datetime.fromisoformat(linha["coletado_em"]).astimezone(
+                        timezone.utc).isoformat()
+                chave = tuple(linha[c] for c in _UNICAS[tabela])
+                if any(tuple(e[c] for c in _UNICAS[tabela]) == chave for e in self.tabelas[tabela]):
+                    continue
+                self.tabelas[tabela].append({"id": self.proximo_id, **linha})
+                self.proximo_id += 1
+        return RespostaHttp(201, {}, b"")
+
+    def _get(self, tabela: str, consulta: list[tuple[str, str]], req: Requisicao) -> RespostaHttp:
+        assert req.cabecalhos["accept-profile"] == "geo"
+        assert req.corpo is None
+        linhas = list(self.tabelas[tabela])
+        colunas, limite, deslocamento = None, None, 0
+        for nome, valor in consulta:
+            if nome == "select":
+                colunas = valor.split(",")
+            elif nome == "order":
+                assert valor == "id"
+            elif nome == "limit":
+                limite = int(valor)
+            elif nome == "offset":
+                deslocamento = int(valor)
+            elif valor.startswith("eq."):
+                linhas = [l for l in linhas if str(l[nome]) == valor[3:]]
+            elif valor.startswith("in.(") and valor.endswith(")"):
+                lista = set(valor[4:-1].split(","))
+                linhas = [l for l in linhas if str(l[nome]) in lista]
+            else:
+                raise AssertionError(f"filtro não suportado: {nome}={valor}")
+        linhas.sort(key=lambda l: l["id"])
+        linhas = linhas[deslocamento:deslocamento + min(limite or self.teto, self.teto)]
+        corpo = [{c: l[c] for c in colunas} for l in linhas]
+        return RespostaHttp(200, {"content-type": "application/json"}, json.dumps(corpo).encode())
+
+    def posts(self, tabela: str) -> list[Requisicao]:
+        return [r for r in self.requisicoes if r.metodo == "POST" and urlsplit(r.url).path.endswith("/" + tabela)]
+
+
+def linha(prompt: str = "acme-01", motor: str = "claude", marca: str = "acme", rodada: str = "2026-12-16",
+          fontes: list | None = None, **extra) -> dict:
+    base = {"v": 1, "rodada": rodada, "marca": marca, "prompt_id": prompt, "motor": motor,
+            "coletado_em": "2026-12-16T03:12:00+00:00", "origem": "api", "desfecho": "recebida", "texto": TEXTO_SECRETO,
+            "fontes": [{"url": "https://rival.example/a", "titulo": "A", "dominio": "rival.example", "citada": True},
+                       {"url": "https://outro.example/b", "titulo": None, "dominio": "outro.example", "citada": False}]
+            if fontes is None else fontes,
+            "custo_usd": 0.0123, "cru": {"corpo": "CRU-SINTETICO"}}
+    base.update(extra)
+    return base
+
+
+def gravar_arquivo(dados: Path, rodada: str, *linhas: dict | str) -> None:
+    pasta = dados / "rodadas"
+    pasta.mkdir(parents=True, exist_ok=True)
+    with (pasta / f"{rodada}.jsonl").open("a", encoding="utf-8", newline="\n") as arquivo:
+        for l in linhas:
+            arquivo.write((l if isinstance(l, str) else json.dumps(l, ensure_ascii=False)) + "\n")
+
+
+@pytest.fixture
+def dados(tmp_path: Path) -> Path:
+    return tmp_path / "saida_geo"
+
+
+@pytest.fixture
+def rodar(dados: Path):
+    esperas: list[float] = []
+
+    def _rodar(servidor, *argumentos: str, ambiente=None):
+        saida, erro = io.StringIO(), io.StringIO()
+        codigo = main(["--dados", str(dados), *argumentos], transporte=servidor,
+                      ambiente=AMBIENTE if ambiente is None else ambiente, saida=saida, erro=erro,
+                      dormir=esperas.append)
+        texto_saida, texto_erro = saida.getvalue(), erro.getvalue()
+        # Nada de segredo nem de conteúdo de resposta na saída, em caso nenhum.
+        for texto in (texto_saida, texto_erro):
+            assert CHAVE not in texto and "ChaveSintetica" not in texto
+            assert TEXTO_SECRETO not in texto and "CRU-SINTETICO" not in texto
+        return codigo, texto_saida, texto_erro
+
+    _rodar.esperas = esperas
+    return _rodar
+
+
+def test_grava_rodada_respostas_e_fontes(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", "claude"), linha("acme-01", "chatgpt"),
+                   linha("acme-02", "claude", fontes=[]))
+    servidor = PostgrestFalso()
+    codigo, saida, erro = rodar(servidor)
+    assert codigo == SAIDA_OK, erro
+    assert servidor.tabelas["rodadas"] == [{"id": 1, "marca": "acme", "rodada": "2026-12-16", "execucao": 4242}]
+    respostas = servidor.tabelas["respostas"]
+    assert [(r["motor"], r["prompt_id"], r["rodada_id"]) for r in respostas] == [
+        ("claude", "acme-01", 1), ("chatgpt", "acme-01", 1), ("claude", "acme-02", 1)]
+    primeira = respostas[0]
+    assert primeira["registro"] == linha("acme-01", "claude")  # a linha inteira, com o cru
+    assert primeira["texto"] == TEXTO_SECRETO and primeira["desfecho"] == "recebida"
+    assert primeira["coletado_em"] == "2026-12-16T03:12:00+00:00" and primeira["custo_usd"] == 0.0123
+    fontes = servidor.tabelas["fontes"]
+    assert [(f["resposta_id"], f["posicao"], f["url"], f["citada"]) for f in fontes] == [
+        (primeira["id"], 1, "https://rival.example/a", True), (primeira["id"], 2, "https://outro.example/b", False),
+        (respostas[1]["id"], 1, "https://rival.example/a", True), (respostas[1]["id"], 2, "https://outro.example/b", False)]
+    assert "acme 2026-12-16: 3 coletas no banco (3 novas), 4 fontes conferidas" in saida
+
+
+def test_so_a_chave_no_apikey_sem_authorization(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert servidor.requisicoes
+    for req in servidor.requisicoes:
+        nomes = {n.lower() for n in req.cabecalhos}
+        assert "authorization" not in nomes
+        assert req.cabecalhos["apikey"] == CHAVE
+        assert req.cabecalhos["user-agent"] == "motim-geo-banco"
+        assert req.timeout == banco.TIMEOUT
+        assert CHAVE not in req.url and (req.corpo is None or CHAVE.encode() not in req.corpo)
+
+
+def test_gravar_de_novo_nao_duplica_nem_reenvia_resposta(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"), linha("acme-02"))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    retrato = json.dumps(servidor.tabelas, sort_keys=True)
+    servidor.requisicoes.clear()
+    codigo, saida, _ = rodar(servidor, ambiente={**AMBIENTE, "GITHUB_RUN_ID": "9999"})
+    assert codigo == SAIDA_OK
+    assert json.dumps(servidor.tabelas, sort_keys=True) == retrato  # a execução da primeira gravação fica
+    assert servidor.posts("respostas") == []  # o corpo cru não sobe de novo
+    assert "2 coletas no banco (0 novas)" in saida
+
+
+def test_completa_gravacao_que_caiu_antes_das_fontes(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"), linha("acme-02"))
+    servidor = PostgrestFalso()
+    servidor.engolir = {"fontes"}
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA and "4 de 4 fontes não estão no banco" in erro
+    assert len(servidor.tabelas["respostas"]) == 2 and servidor.tabelas["fontes"] == []
+    servidor.engolir = set()
+    codigo, saida, _ = rodar(servidor)
+    assert codigo == SAIDA_OK
+    assert len(servidor.tabelas["fontes"]) == 4 and "(0 novas), 4 fontes conferidas" in saida
+
+
+def test_resposta_que_nao_fica_no_banco_e_falha(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"), linha("acme-02"))
+    servidor = PostgrestFalso()
+    servidor.engolir = {"respostas"}
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA
+    assert "2 de 2 respostas não estão no banco depois de gravar" in erro
+    assert "gravar de novo completa sem duplicar" in erro
+
+
+def test_mesma_linha_repetida_entra_uma_vez_e_marcas_viram_rodadas_separadas(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", texto="PRIMEIRA"), linha("acme-01", texto="SEGUNDA"),
+                   linha("beta-01", marca="beta"))
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_OK
+    assert "1 repetidas (vale a primeira)" in erro
+    assert [(r["marca"], r["rodada"]) for r in servidor.tabelas["rodadas"]] == [("acme", "2026-12-16"),
+                                                                              ("beta", "2026-12-16")]
+    assert [r["texto"] for r in servidor.tabelas["respostas"]] == ["PRIMEIRA", TEXTO_SECRETO]
+
+
+def test_reexecucao_paga_entra_como_outra_coleta_com_as_fontes_dela(dados, rodar):
+    """Tudo sempre é gravado: a reexecução da rodada no mesmo dia vira outra linha, e as fontes não se misturam."""
+    fontes_a = [{"url": f"https://a.example/{i}"} for i in range(5)]
+    fontes_b = [{"url": f"https://b.example/{i}"} for i in range(8)]
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", texto="COLETA-A", fontes=fontes_a, custo_usd=0.01))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    # A reexecução começa sem o arquivo da primeira: só a coleta B, mais tarde, com o custo dela.
+    (dados / "rodadas" / "2026-12-16.jsonl").unlink()
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", texto="COLETA-B", fontes=fontes_b, custo_usd=0.02,
+                                             coletado_em="2026-12-16T15:40:00-03:00"))
+    codigo, saida, _ = rodar(servidor)
+    assert codigo == SAIDA_OK and "1 coletas no banco (1 novas), 8 fontes conferidas" in saida
+    a, b = servidor.tabelas["respostas"]
+    assert (a["texto"], a["custo_usd"], b["texto"], b["custo_usd"]) == ("COLETA-A", 0.01, "COLETA-B", 0.02)
+    assert b["coletado_em"] == "2026-12-16T18:40:00+00:00"
+    por_resposta = {a["id"]: [], b["id"]: []}
+    for f in servidor.tabelas["fontes"]:
+        por_resposta[f["resposta_id"]].append(f["url"])
+    assert por_resposta == {a["id"]: [f["url"] for f in fontes_a], b["id"]: [f["url"] for f in fontes_b]}
+
+
+def test_hora_em_outro_formato_e_a_mesma_coleta(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", coletado_em="2026-12-16T03:12:00Z"))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    (dados / "rodadas" / "2026-12-16.jsonl").unlink()
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", coletado_em="2026-12-16T00:12:00.000000-03:00"))
+    codigo, saida, _ = rodar(servidor)
+    assert codigo == SAIDA_OK and "(0 novas)" in saida
+    assert len(servidor.tabelas["respostas"]) == 1
+
+
+def test_hora_vai_normalizada_para_o_postgres(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", coletado_em="2026-W51-3T03:12:00+00:00"))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    enviado = json.loads(servidor.posts("respostas")[0].corpo)[0]["coletado_em"]
+    assert enviado == "2026-12-16T03:12:00+00:00"
+
+
+@pytest.mark.parametrize("estragar", [
+    {"coletado_em": None}, {"coletado_em": "2026-12-16T03:12:00"}, {"coletado_em": "ontem"},
+    {"desfecho": ""}, {"desfecho": None}, {"motor": ""}])
+def test_linha_sem_o_minimo_e_descartada_com_saida_5(dados, rodar, estragar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"), linha("acme-02", **estragar), "{linha cortada")
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_DESCARTOU
+    assert "1 descartadas sem o mínimo" in erro and "1 ilegíveis" in erro
+    assert "2 linhas ficaram fora do banco" in erro
+    assert [r["prompt_id"] for r in servidor.tabelas["respostas"]] == ["acme-01"]
+
+
+def test_so_linha_ilegivel_ao_lado_das_boas_tambem_e_saida_5(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"), "{linha cortada", json.dumps({"marca": "acme"}))
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_DESCARTOU and "2 ilegíveis" in erro
+    assert len(servidor.tabelas["respostas"]) == 1
+
+
+def test_rodada_sem_nenhuma_linha_gravavel_e_falha(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", "{linha cortada", linha("acme-01", desfecho=""))
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA and "nenhuma linha gravável" in erro
+    assert servidor.requisicoes == []
+
+
+def test_marca_pergunta_e_motor_tambem_sao_limpos(dados, rodar):
+    bruta = json.dumps(linha("acme\u0000-01", motor="clau\ud800de", marca="ac\u0000me"), ensure_ascii=True)
+    gravar_arquivo(dados, "2026-12-16", bruta)
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert servidor.tabelas["rodadas"][0]["marca"] == "ac\ufffdme"
+    r = servidor.tabelas["respostas"][0]
+    assert (r["prompt_id"], r["motor"]) == ("acme\ufffd-01", "clau\ufffdde")
+
+
+def test_nulo_substituto_e_nan_viram_valor_aceito_pelo_postgres(dados, rodar):
+    bruta = json.dumps(linha("acme-01", texto="a\u0000b", cru={"x": "\ud800", "y": float("nan")}), ensure_ascii=True)
+    gravar_arquivo(dados, "2026-12-16", bruta, linha("acme-02", custo_usd=float("inf")))
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_OK
+    assert "2 com valor trocado (U+FFFD ou nulo)" in erro
+    primeira, segunda = servidor.tabelas["respostas"]
+    assert primeira["texto"] == "a�b"
+    assert primeira["registro"]["cru"] == {"x": "�", "y": None}
+    assert segunda["custo_usd"] is None and segunda["registro"]["custo_usd"] is None
+    for req in servidor.posts("respostas"):
+        corpo = req.corpo.decode("utf-8")  # utf-8 válido, sem NaN
+        assert "\\u0000" not in corpo and "NaN" not in corpo and "Infinity" not in corpo
+
+
+def test_custo_fora_do_numeric_fica_nulo_e_fonte_invalida_deixa_buraco(dados, rodar):
+    fontes = [{"url": ""}, "lixo", {"url": "https://ok.example/c", "dominio": 7, "citada": "sim"},
+              {"url": "https://ok.example/d", "dominio": "d" * 254}, {"url": "https://ok.example/e", "dominio": "e" * 253}]
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", custo_usd=10_000_000, fontes=fontes))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert servidor.tabelas["respostas"][0]["custo_usd"] is None
+    assert [(f["posicao"], f["url"], f["dominio"], f["citada"]) for f in servidor.tabelas["fontes"]] == [
+        (3, "https://ok.example/c", None, None), (4, "https://ok.example/d", None, None),
+        (5, "https://ok.example/e", "e" * 253, None)]
+
+
+def test_fonte_a_mais_no_banco_na_mesma_coleta_e_falha(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    resposta_id = servidor.tabelas["respostas"][0]["id"]
+    servidor.tabelas["fontes"].append({"id": 999, "resposta_id": resposta_id, "posicao": 9, "url": "https://x.example",
+                                       "dominio": None, "titulo": None, "citada": None})
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA and "1 fontes no banco que este arquivo não traz" in erro
+
+
+def test_teto_de_linhas_do_servidor_nao_corta_a_leitura(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", *[linha(f"acme-{i:02d}") for i in range(7)])
+    servidor = PostgrestFalso()
+    servidor.teto = 3
+    codigo, saida, _ = rodar(servidor)
+    assert codigo == SAIDA_OK and "7 coletas no banco (7 novas), 14 fontes conferidas" in saida
+
+
+def test_le_paginado_e_divide_as_respostas_em_pedidos(dados, rodar, monkeypatch):
+    monkeypatch.setattr(banco, "POR_PAGINA", 2)
+    monkeypatch.setattr(banco, "RESPOSTAS_POR_PEDIDO", 2)
+    monkeypatch.setattr(banco, "IDS_POR_LEITURA", 2)
+    gravar_arquivo(dados, "2026-12-16", *[linha(f"acme-{i:02d}") for i in range(5)])
+    servidor = PostgrestFalso()
+    codigo, saida, _ = rodar(servidor)
+    assert codigo == SAIDA_OK
+    assert len(servidor.posts("respostas")) == 3
+    assert len(servidor.tabelas["fontes"]) == 10 and "5 coletas no banco (5 novas), 10 fontes conferidas" in saida
+
+
+def test_pedido_grande_vai_sozinho(dados, rodar, monkeypatch):
+    monkeypatch.setattr(banco, "BYTES_POR_PEDIDO", 2500)
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", cru={"c": "x" * 4000}), linha("acme-02"), linha("acme-03"))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert [len(json.loads(r.corpo)) for r in servidor.posts("respostas")] == [1, 2]
+
+
+def test_erro_passageiro_tenta_de_novo(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    servidor = PostgrestFalso()
+    servidor.falhas = [RespostaHttp(503, {}, b""), FalhaRede("TimeoutError"),
+                       RespostaHttp(429, {"Retry-After": "7"}, b"")]
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA and "3 tentativas" in erro
+    assert rodar.esperas == [2.0, 4.0]
+    servidor.falhas = [RespostaHttp(429, {"Retry-After": "7"}, b""), RespostaHttp(503, {}, b"")]
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert rodar.esperas[2:] == [7.0, 4.0]
+    assert len(servidor.tabelas["respostas"]) == 1
+
+
+def test_erro_da_api_mostra_codigo_e_mensagem_sem_detalhes(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    servidor = PostgrestFalso()
+    corpo = {"code": "42501", "message": "permission denied for table rodadas sb_secret_Abc123Def456Ghi789Jkl",
+             "details": "Failing row contains (DETALHE-COM-VALOR)", "hint": None}
+    servidor.falhas = [RespostaHttp(403, {}, json.dumps(corpo).encode())]
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA
+    assert "acme 2026-12-16: gravar a rodada: HTTP 403 42501: permission denied for table rodadas [oculto]" in erro
+    assert "DETALHE-COM-VALOR" not in erro and "Abc123" not in erro
+    assert len(servidor.requisicoes) == 1  # 4xx não tenta de novo
+
+
+def test_redirecionamento_e_falha_sem_seguir(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    servidor = PostgrestFalso()
+    servidor.falhas = [RespostaHttp(302, {"Location": "https://outro.example/"}, b"")]
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA and "HTTP 302" in erro
+    assert len(servidor.requisicoes) == 1
+
+
+def test_rodada_escolhida_e_rodada_que_falta(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    gravar_arquivo(dados, "2026-12-17", linha(rodada="2026-12-17"))
+    servidor = PostgrestFalso()
+    assert rodar(servidor, "--rodada", "2026-12-17")[0] == SAIDA_OK
+    assert [r["rodada"] for r in servidor.tabelas["rodadas"]] == ["2026-12-17"]
+    codigo, _, erro = rodar(PostgrestFalso(), "--rodada", "2026-12-18")
+    assert codigo == SAIDA_FALHA and "rodada sem arquivo" in erro
+    assert rodar(PostgrestFalso(), "--rodada", "../x")[0] == SAIDA_ARGUMENTO
+
+
+def test_sem_rodada_nenhuma_e_falha(dados, rodar):
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA and "nenhuma rodada" in erro
+    assert servidor.requisicoes == []
+
+
+@pytest.mark.parametrize("ambiente, trecho", [
+    ({"SUPABASE_URL": URL}, "SUPABASE_SECRET_KEY"),
+    ({"SUPABASE_SECRET_KEY": CHAVE}, "SUPABASE_URL"),
+    ({"SUPABASE_URL": "https://abcdefghij0123456789.supabase.co.outro.example", "SUPABASE_SECRET_KEY": CHAVE},
+     "fora do formato"),
+    ({"SUPABASE_URL": "http://abcdefghij0123456789.supabase.co", "SUPABASE_SECRET_KEY": CHAVE}, "fora do formato"),
+    ({"SUPABASE_URL": URL + "/rest/v1", "SUPABASE_SECRET_KEY": CHAVE}, "fora do formato"),
+    ({"SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": "eyJhbGciOiJIUzI1NiJ9.legado.assinatura"}, "sb_secret_"),
+    ({"SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": "sb_publishable_Publica0123456789"}, "sb_secret_"),
+    ({"SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": "sb_secret_com\nquebra"}, "sb_secret_"),
+])
+def test_ambiente_ausente_ou_fora_do_formato_nao_chama_nada(dados, rodar, ambiente, trecho):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor, ambiente=ambiente)
+    assert codigo == SAIDA_SEM_CONFIGURAR and trecho in erro
+    assert servidor.requisicoes == []
+
+
+@pytest.mark.parametrize("execucao, esperado", [("", None), ("12a", None), ("٣", None), ("123", 123)])
+def test_execucao_do_actions(dados, rodar, execucao, esperado):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    servidor = PostgrestFalso()
+    assert rodar(servidor, ambiente={**AMBIENTE, "GITHUB_RUN_ID": execucao})[0] == SAIDA_OK
+    assert servidor.tabelas["rodadas"][0]["execucao"] == esperado
+
+
+def test_limpo_nao_mexe_no_que_ja_vale():
+    valor = {"a": [1, 2.5, True, None, "texto com acento é ç"], "b": {"c": "ok"}}
+    trocas = [0]
+    assert banco._limpo(valor, trocas) == valor and trocas == [0]
+
+
+def gravar_falhas(dados: Path, rodada: str, *linhas: dict) -> None:
+    pasta = dados / "rodadas"
+    pasta.mkdir(parents=True, exist_ok=True)
+    with (pasta / f"{rodada}.falhas.jsonl").open("a", encoding="utf-8", newline="\n") as arquivo:
+        for l in linhas:
+            arquivo.write(json.dumps(l, ensure_ascii=False) + "\n")
+
+
+def falha(prompt: str = "acme-02", motor: str = "chatgpt", desfecho: str = "erro_conta", **extra) -> dict:
+    """A linha do arquivo de falhas, como a ``coleta`` escreve: sem texto, sem fontes e sem o corpo cru."""
+    campos = {"desfecho": desfecho, "texto": None, "fontes": [], "detalhe": "HTTP 401 invalid_api_key",
+              "custo_usd": None, "coletado_em": "2026-12-16T03:13:00+00:00", **extra}
+    base = linha(prompt, motor, **campos)
+    del base["cru"]
+    return base
+
+
+def test_pergunta_sem_resposta_do_arquivo_de_falhas_entra_com_o_desfecho(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", "claude"))
+    gravar_falhas(dados, "2026-12-16", falha("acme-01", "chatgpt"),
+                  falha("acme-02", "claude", "erro", custo_usd=0.034, detalhe="resposta sem texto"))
+    servidor = PostgrestFalso()
+    codigo, saida, erro = rodar(servidor)
+    assert codigo == SAIDA_OK, erro
+    respostas = servidor.tabelas["respostas"]
+    assert [(r["prompt_id"], r["motor"], r["desfecho"], r["texto"], r["custo_usd"]) for r in respostas] == [
+        ("acme-01", "claude", "recebida", TEXTO_SECRETO, 0.0123), ("acme-01", "chatgpt", "erro_conta", None, None),
+        ("acme-02", "claude", "erro", None, 0.034)]
+    assert respostas[1]["registro"]["detalhe"] == "HTTP 401 invalid_api_key"
+    assert {f["resposta_id"] for f in servidor.tabelas["fontes"]} == {respostas[0]["id"]}
+    assert "2 perguntas sem resposta no arquivo de falhas" in saida
+    assert "3 coletas no banco (3 novas), 2 fontes conferidas" in saida
+
+
+def test_rodada_so_com_falhas_tambem_vai_ao_banco(dados, rodar):
+    gravar_falhas(dados, "2026-12-16", falha("acme-01", "claude", "transitorio"))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert rodar(PostgrestFalso(), "--rodada", "2026-12-16")[0] == SAIDA_OK
+    assert [r["desfecho"] for r in servidor.tabelas["respostas"]] == ["transitorio"]
+
+
+def test_falha_ilegivel_tambem_e_saida_5(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    gravar_falhas(dados, "2026-12-16", falha())
+    with (dados / "rodadas" / "2026-12-16.falhas.jsonl").open("ab") as arquivo:
+        arquivo.write(b'{"marca": "acme", "prompt_id": "acme-03", "motor": "cla')
+    codigo, _, erro = rodar(PostgrestFalso())
+    assert codigo == SAIDA_DESCARTOU and "1 ilegíveis" in erro
+
+
+def test_linha_cortada_no_meio_de_um_caractere_e_ilegivel_e_as_outras_sao_gravadas(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"))
+    with (dados / "rodadas" / "2026-12-16.jsonl").open("ab") as arquivo:
+        arquivo.write('{"marca": "acme", "texto": "atençã'.encode("utf-8")[:-1] + b"\n")
+    gravar_arquivo(dados, "2026-12-16", linha("acme-02"))
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_DESCARTOU and "1 ilegíveis" in erro
+    assert [r["prompt_id"] for r in servidor.tabelas["respostas"]] == ["acme-01", "acme-02"]
+
+
+def test_erro_da_api_numa_marca_nao_para_as_outras(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"), linha("beta-01", marca="beta"))
+    gravar_arquivo(dados, "2026-12-17", linha("acme-01", rodada="2026-12-17"))
+    servidor = PostgrestFalso()
+    servidor.falhas = [RespostaHttp(400, {}, b'{"code": "PGRST100", "message": "pedido recusado"}')]
+    codigo, saida, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA
+    assert "erro: acme 2026-12-16: " in erro and "1 marcas e rodadas não foram gravadas por inteiro" in erro
+    assert [(r["marca"], r["rodada"]) for r in servidor.tabelas["rodadas"]] == [
+        ("beta", "2026-12-16"), ("acme", "2026-12-17")]
+    # Gravar de novo completa a que faltou, sem duplicar as outras.
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert len(servidor.tabelas["rodadas"]) == 3 and len(servidor.tabelas["respostas"]) == 3
+
+
+def test_da_coleta_ao_banco_erro_falta_de_credito_e_motor_parado_entram(tmp_path, dados, rodar, relogio,
+                                                                       monkeypatch):
+    """O achado da revisão da #65: a rodada com erro saía parcial e o gravador saía 0 com uma resposta só."""
+    import geo_falso as falso
+    from motim_crawler.geo.__main__ import SAIDA_FALHA as RODADA_FALHA
+    from motim_crawler.geo.__main__ import main as geo
+    from motim_crawler.geo.config import CAMINHO_PADRAO
+
+    falso.escrever_pool(tmp_path / "pools")
+    for variavel in ("MOTIM_ANTHROPIC_TOKEN", "MOTIM_OPENAI_TOKEN"):
+        monkeypatch.setenv(variavel, falso.CHAVE_FALSA)
+    config = tmp_path / "geo.toml"
+    config.write_text(CAMINHO_PADRAO.read_text(encoding="utf-8").replace("paralelo = 4", "paralelo = 1"),
+                      encoding="utf-8")
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude(), falso.claude("  ", citadas=())],
+                                          chatgpt=[falso.erro(401, "invalid_api_key")])
+    codigo = geo(["rodada", "--pools", str(tmp_path / "pools"), "--dados", str(dados), "--apply", "--motor",
+                  "claude", "--motor", "chatgpt", "--config", str(config)], transporte=transporte, relogio=relogio,
+                 saida=io.StringIO(), erro=io.StringIO(), dormir=lambda _: None)
+    assert codigo == RODADA_FALHA  # o ChatGPT parou: a rodada é falha, e não parcial
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_OK, erro
+    respostas = sorted((r["prompt_id"][-2:], r["motor"], r["desfecho"]) for r in servidor.tabelas["respostas"])
+    assert respostas == [("01", "chatgpt", "erro_conta"), ("01", "claude", "recebida"),
+                         ("02", "chatgpt", "parado"), ("02", "claude", "erro")]
+    vazia = next(r for r in servidor.tabelas["respostas"] if r["desfecho"] == "erro")
+    assert vazia["custo_usd"] == pytest.approx(0.034) and vazia["registro"]["custo_origem"] == "estimado"
+    assert vazia["texto"] is None and "cru" not in vazia["registro"]
