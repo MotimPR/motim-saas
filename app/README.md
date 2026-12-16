@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 16/12/2026, seção "Publicação" (MOT-421).
+> Última atualização: 16/12/2026, "Publicação" com as checagens da revisão e "Voltar uma versão" (MOT-421, revisão da PR 67).
+> 16/12/2026, seção "Publicação" (MOT-421).
 > 16/12/2026, criação (MOT-419, parte de MOT-417): casca com login do Google, menu dos módulos, seletores e a seção 1 do módulo Presença em IA.
 
 App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://saas.motim.cc`). Não tem servidor próprio: lê o Supabase do `motim-editor` direto do navegador. Desenho em `design/front_saas.md`, protótipo em `design/front_saas_prototipo.html`.
@@ -38,6 +39,16 @@ Os dados de `src/demo/` são inventados (marca fictícia "Marca Exemplo") e só 
 O workflow `.github/workflows/publicar-saas.yml` publica no projeto Pages `motim-saas` (branch de produção `main`, domínio `saas.motim.cc`) a cada merge no `main` que mexe em `app/`, e também por disparo manual a partir do `main`. PR nenhuma publica.
 
 - O job `construir` roda `npm ci`, os testes e o build, sem segredo nenhum, e guarda o `dist`.
-- O job `publicar` instala só o wrangler, com a versão e o lockfile de `app/publicar/` e sem scripts de instalação. Ele publica o `dist` com o segredo `CLOUDFLARE_API_TOKEN` (um token só com "Cloudflare Pages: Edit" na conta da MOTIM, criado pelo Felipe). No fim, confere que `saas.motim.cc` serve o bundle deste commit.
+- O job `publicar` só segue se o commit for o topo do `main` (um "Re-run" de um run antigo não publica um `dist` velho). Ele instala só o wrangler, com a versão e o lockfile de `app/publicar/` e sem scripts de instalação, e recusa o `dist` com código do lado do servidor (`_worker.js`, `_routes.json`, `functions/`) ou com linha `!` no `_headers`. Publica de um diretório vazio, com o segredo `CLOUDFLARE_API_TOKEN`. No fim, confere que `saas.motim.cc` serve o `index.html` deste commit (sha256) e a mesma `Content-Security-Policy` do `_headers`; isso leva de 2 a 5 minutos.
+- O token: de preferência um **Account API token** da conta da MOTIM, só com "Cloudflare Pages: Edit" e com data de validade (anote quando vence), criado pelo Felipe. "Pages: Edit" vale para todos os projetos Pages da conta.
+- O `if: main` do workflow evita engano, mas não é barreira de segurança: no plano do GitHub deste repositório não há proteção de branch nem environment, e qualquer conta com push pode escrever outro workflow que leia o segredo. A proteção é o token restrito e poucas contas com push.
 
-Para subir a versão do wrangler, troque a versão em `app/publicar/package.json` e regenere o lockfile com `npm install --package-lock-only`.
+Para subir a versão do wrangler, troque a versão em `app/publicar/package.json` e regenere o lockfile com `npm install --package-lock-only`. A pasta `app/publicar/` só pode ter esses dois arquivos: o workflow falha se aparecer outro.
+
+### Voltar uma versão
+
+Se a conferência do fim do workflow ficar vermelha, o deploy pode já ter saído. Para voltar ao que estava no ar, nesta ordem de preferência:
+
+1. **Revert no git:** reverter o merge no `main` por PR. O merge do revert publica a versão anterior pelo mesmo workflow, com testes e conferência.
+2. **Rodar de novo o workflow de um commit bom:** só funciona se esse commit ainda for o topo do `main` (o job `publicar` não publica commit antigo).
+3. **Rollback no painel da Cloudflare** (Workers & Pages, `motim-saas`, Deployments, "Rollback to this deployment"): mais rápido, mas não conferido neste projeto de Direct Upload. Depois dele, o `main` e o site ficam diferentes até o próximo merge.

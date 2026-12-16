@@ -7,7 +7,7 @@
 //   - falta o _headers, ou a política de conteúdo dele não é exatamente a esperada (CSP_ESPERADA);
 //   - aparece JWT cujo "role" é service_role ou supabase_admin, token de acesso pessoal (sbp_) ou endereço postgres://.
 // Lê todo arquivo do dist que não é imagem ou fonte (inclusive .map e .svg, se aparecerem).
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -72,12 +72,20 @@ for (const arquivo of todos) {
   }
 }
 
+// O Pages transforma _worker.js, _routes.json e functions/ em código do lado do servidor, cujas respostas não passam
+// pelo _headers. O site é só estático.
+for (const nome of ["_worker.js", "_routes.json", "functions"]) {
+  if (existsSync(join(raiz, nome))) problemas.push(`dist/${nome}: código do lado do servidor no build`);
+}
+
 let headers = "";
 try {
   headers = readFileSync(join(raiz, "_headers"), "utf8");
 } catch {
   problemas.push("falta dist/_headers");
 }
+// Uma linha "! Cabeçalho" no _headers do Pages tira o cabeçalho.
+if (headers && headers.split("\n").some((l) => l.trim().startsWith("!"))) problemas.push("dist/_headers tira cabeçalho com !");
 if (headers) {
   const csp = headers.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("Content-Security-Policy:"));
   if (csp.length !== 1 || csp[0] !== CSP_ESPERADA) problemas.push("dist/_headers com a política de conteúdo diferente da esperada");
