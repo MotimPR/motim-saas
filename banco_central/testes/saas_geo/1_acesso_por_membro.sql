@@ -1,4 +1,6 @@
 -- Ensaio da migração saas_geo_1_membros_e_presenca_em_ia (MOT-417): quem lê e quem grava em saas e geo.
+-- Vale só até a saas_geo_2: depois da saas_geo_3 (MOT-422), a conta logada não tem select nas tabelas e este ensaio
+-- para no caso b1 com "permission denied". O que ele cobria do anon passou para o ensaio 3 (casos g4 e g9).
 -- Para repetir num banco com a migração: rodar este arquivo numa chamada só; o raise do fim desfaz tudo (contas de
 -- teste, rodada de teste) e devolve o resultado de cada caso. Usa só registros de teste (e-mails *@teste.invalid e a
 -- marca "teste-saas-geo"), mais a conta do Google de felipe.morgan@motim.cc criada e desfeita aqui (ele ainda não entrou
