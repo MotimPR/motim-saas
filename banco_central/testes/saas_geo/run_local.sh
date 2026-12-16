@@ -53,4 +53,4 @@ conferir saas_geo_1 "$saida1" "a1,a2,a3,b1,b2,b3,b4,b5,b6,b7,b8,b9,b10,c1,c2,c3,
 rodar < "${MIGRACAO2:-$raiz/banco_central/migracoes/a_aplicar/saas_geo_3_leitura_por_funcao.sql}"
 saida2="$(rodar < "$aqui/3_leitura_por_funcao.sql" 2>&1 || true)"
 echo "$saida2"
-conferir saas_geo_3 "$saida2" "g1,g2,g3,g4,g5,g6,g7,g8,e1"
+conferir saas_geo_3 "$saida2" "g1,g2,g3,g4,g5,g6,g7,g8,g9,g10,e1"

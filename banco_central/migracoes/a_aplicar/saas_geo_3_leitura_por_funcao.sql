@@ -40,14 +40,16 @@ as $$
          (select max(p.gerado_em) from geo.paineis p where p.rodada_id = r.id)
   from geo.rodadas r
   where (select saas.e_membro())
-  order by r.marca, r.rodada desc;
+  -- A ordem é a do Python (leitura.ultima_rodada): dia mais novo primeiro; no mesmo dia, a rodada sem sufixo (AAAA-MM-DD)
+  -- vem antes das de sufixo, que são conferência; entre as de sufixo, o texto em ordem decrescente (o max do Python).
+  order by r.marca, left(r.rodada, 10) desc, (length(r.rodada) = 10) desc, r.rodada desc;
 $$;
 
 comment on function geo.listar_rodadas() is
-  'Rodadas gravadas, por marca (a mais nova primeiro), com a data do painel mais novo de cada uma (nula se a rodada não tem painel). Zero linhas para quem não é membro (saas.e_membro). Rota de leitura do app do SaaS.';
+  'Rodadas gravadas, por marca, na ordem do Python (dia mais novo primeiro; no mesmo dia, a sem sufixo antes das de conferência), com a data do painel mais novo de cada uma (nula se a rodada não tem painel). Zero linhas para quem não é membro (saas.e_membro). Rota de leitura do app do SaaS.';
 
 revoke all on function geo.listar_rodadas() from public, anon;
-grant execute on function geo.listar_rodadas() to authenticated, service_role;
+grant execute on function geo.listar_rodadas() to authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- geo.ler_painel(marca, rodada)
@@ -73,8 +75,10 @@ comment on function geo.ler_painel(text, text) is
   'O painel mais novo (por gerado_em) de uma rodada de uma marca, com a leitura calculada pelo Python. Zero linhas para quem não é membro (saas.e_membro). Rota de leitura do app do SaaS.';
 
 revoke all on function geo.ler_painel(text, text) from public, anon;
-grant execute on function geo.ler_painel(text, text) to authenticated, service_role;
+grant execute on function geo.ler_painel(text, text) to authenticated;
 
 -- Função nova nestes esquemas nasce com execute para public e vira rota /rpc para quem está logado: toda função nova
 -- leva "revoke all on function ... from public, anon" e só o grant que precisa. O ensaio (casos g5 e g6) confere a lista
 -- e o security definer com search_path vazio.
+-- As duas não dão execute à service_role: a chave secreta não tem "sub", saas.e_membro() daria falso e a função
+-- devolveria zero linhas, o que só engana quem tentar ler pelo backend (quem grava usa as tabelas direto).

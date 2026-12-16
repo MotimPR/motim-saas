@@ -1,23 +1,28 @@
 -- Ensaio da migração saas_geo_3_leitura_por_funcao (MOT-422): o app lê o GEO só por geo.listar_rodadas() e
 -- geo.ler_painel(), e a conta logada não tem mais select direto em tabela nenhuma de saas e geo.
 -- Roda num banco com a saas_geo_1, a saas_geo_2 e a saas_geo_3, numa chamada só; o raise do fim desfaz tudo e devolve o resultado
--- de cada caso. Usa só registros de teste (e-mails *@teste.invalid, outra@motim.cc e a marca "teste-saas-geo"), mais a
--- conta do Google de felipe.morgan@motim.cc criada e desfeita aqui, como o ensaio 1. No Supabase, a conta de teste do
--- Felipe colide com a dele de verdade (provider_id único): lá, troque o provider_id 'teste-g-g1' se precisar, ou rode só
--- fora (run_local.sh).
+-- de cada caso. Usa só registros de teste: contas com e-mail *@teste.invalid em auth.users, as marcas "teste-saas-geo" e
+-- "teste-ordem-g" e uma identidade do Google com felipe.morgan@motim.cc só no identity_data (é o que saas.e_membro() lê).
+-- O e-mail de auth.users não pode ser o do Felipe: no Supabase existe users_email_partial_key UNIQUE (email) WHERE
+-- is_sso_user = false, e a conta de verdade dele já está lá.
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
---   g1 authenticated e anon sem select, insert, update ou delete em tabela nenhuma de saas e geo
+--   g1 authenticated e anon sem select, insert, update ou delete em tabela nenhuma de saas e geo, nem em coluna
 --   g2 membro (Google, felipe.morgan@motim.cc): listar_rodadas traz as 2 rodadas de teste, a com painel com a data do
 --      painel mais novo e a sem painel com nulo; ler_painel traz a leitura do painel mais novo da rodada
 --   g3 logado sem conta, e-mail e senha de felipe.morgan, Google de outra@motim.cc: as duas funções devolvem 0 linhas
---   g4 anon não executa nenhuma das duas funções
+--   g4 anon não executa nenhuma das duas funções e não tem usage nos esquemas saas e geo (vinha do ensaio 1, que não
+--      roda depois desta migração)
 --   g5 as funções de saas e geo que authenticated executa são exatamente saas.e_membro, geo.listar_rodadas e
 --      geo.ler_painel
 --   g6 as duas funções novas são security definer, com search_path vazio, e o dono tem bypassrls (senão viriam vazias)
 --   g7 membro logado: select direto em geo.paineis dá permission denied (a estimativa do PostgREST também, pela mesma
 --      falta de grant)
 --   g8 ler_painel de rodada ou marca que não existe devolve 0 linhas para o membro
+--   g9 executando como cada papel (anon, logado sem conta, senha de felipe.morgan, Google de outra@motim.cc e o
+--      membro), em cada uma das 5 tabelas, "explain select count(*)" (o que o count=planned do PostgREST planeja) dá
+--      permission denied; e anon chamando as duas funções também
+--   g10 listar_rodadas na ordem do Python: dia mais novo primeiro, no mesmo dia a sem sufixo antes das de conferência
 --   e1 continua: nenhuma política para anon ou public; RLS ligada e forçada em todas as tabelas
 do $t$
 declare
@@ -33,11 +38,15 @@ begin
   insert into geo.rodadas (marca, rodada, execucao) values ('teste-saas-geo', '2026-12-16-g', 1) returning id into v_rodada;
   insert into geo.rodadas (marca, rodada, execucao) values ('teste-saas-geo', '2026-12-15-g', 2) returning id into v_rodada_sem;
   insert into geo.paineis (rodada_id, versao_calculo, leitura, gerado_em) values
-    (v_rodada, 'teste-velho', '{"formato": 1, "qual": "velho"}', '2026-12-16 19:00:00+00'),
-    (v_rodada, 'teste-novo',  '{"formato": 1, "qual": "novo"}',  esperado_data);
+    -- o novo entra primeiro (id menor), para a ordem por gerado_em não coincidir com a ordem por id
+    (v_rodada, 'teste-novo',  '{"formato": 1, "qual": "novo"}',  esperado_data),
+    (v_rodada, 'teste-velho', '{"formato": 1, "qual": "velho"}', '2026-12-16 19:00:00+00');
+  insert into geo.rodadas (marca, rodada, execucao) values
+    ('teste-ordem-g', '2026-12-15', 10), ('teste-ordem-g', '2026-12-16-10', 11), ('teste-ordem-g', '2026-12-16', 12),
+    ('teste-ordem-g', '2026-12-16-2', 13), ('teste-ordem-g', '2026-12-16-teste', 14);
 
   insert into auth.users (id, email, email_confirmed_at, aud, role) values
-    (u_felipe_google, 'felipe.morgan@motim.cc', now(), 'authenticated', 'authenticated'),
+    (u_felipe_google, 'teste-google-g@teste.invalid', now(), 'authenticated', 'authenticated'),
     (u_felipe_senha,  'teste-senha-g@teste.invalid', now(), 'authenticated', 'authenticated'),
     (u_outra_google,  'outra@motim.cc', now(), 'authenticated', 'authenticated');
   insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at) values
@@ -50,8 +59,8 @@ begin
       select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
       cross join (values ('anon'), ('authenticated')) papel(nome)
       where n.nspname in ('saas', 'geo') and c.relkind in ('r', 'v', 'm', 'S')
-        and (has_table_privilege(papel.nome, c.oid, 'select') or has_table_privilege(papel.nome, c.oid, 'insert')
-             or has_table_privilege(papel.nome, c.oid, 'update') or has_table_privilege(papel.nome, c.oid, 'delete')))
+        and (has_any_column_privilege(papel.nome, c.oid, 'select') or has_any_column_privilege(papel.nome, c.oid, 'insert')
+             or has_any_column_privilege(papel.nome, c.oid, 'update') or has_table_privilege(papel.nome, c.oid, 'delete')))
     then 'ok' else 'FALHOU' end);
 
   -- g2: membro lê pelas funções
@@ -101,6 +110,7 @@ begin
   r := r || jsonb_build_object('g4', case when
       not has_function_privilege('anon', 'geo.listar_rodadas()', 'execute')
       and not has_function_privilege('anon', 'geo.ler_painel(text, text)', 'execute')
+      and not has_schema_privilege('anon', 'saas', 'usage') and not has_schema_privilege('anon', 'geo', 'usage')
     then 'ok' else 'FALHOU' end);
 
   -- g5: lista exata de funções que authenticated executa
@@ -133,6 +143,54 @@ begin
     r := r || '{"g7": "ok"}';
   end;
   execute 'reset role';
+
+  -- g9: executado como cada papel, em cada tabela: count(*) (o que o count=planned do PostgREST planeja) dá permission
+  -- denied, e anon não chama as funções. Pega grant de coluna, que o g1 por has_table_privilege não via (revisão da #63).
+  declare
+    papeis jsonb := jsonb_build_array(
+      jsonb_build_array('anon', 'anon', null), jsonb_build_array('sem_conta', 'authenticated', null),
+      jsonb_build_array('senha_felipe', 'authenticated', u_felipe_senha), jsonb_build_array('google_outra', 'authenticated', u_outra_google),
+      jsonb_build_array('membro', 'authenticated', u_felipe_google));
+    p jsonb; t text; falhas text := '';
+  begin
+    for p in select * from jsonb_array_elements(papeis) loop
+      foreach t in array array['saas.membros', 'geo.rodadas', 'geo.respostas', 'geo.fontes', 'geo.paineis'] loop
+        perform set_config('request.jwt.claims', case when p ->> 2 is null then jsonb_build_object('role', p ->> 1)::text
+          else jsonb_build_object('sub', p ->> 2, 'role', p ->> 1)::text end, true);
+        begin
+          execute format('set local role %I', p ->> 1);
+          execute format('explain select count(*) from %s', t);
+          falhas := falhas || format(' %s/%s', p ->> 0, t);
+        exception when insufficient_privilege then null;
+        end;
+        execute 'reset role';
+      end loop;
+      foreach t in array array['geo.listar_rodadas()', 'geo.ler_painel(''teste-saas-geo'', ''2026-12-16-g'')'] loop
+        continue when p ->> 1 <> 'anon';
+        begin
+          execute 'set local role anon';
+          execute format('select count(*) from %s', t);
+          falhas := falhas || format(' anon/%s', t);
+        exception when insufficient_privilege then null;
+        end;
+        execute 'reset role';
+      end loop;
+    end loop;
+    r := r || jsonb_build_object('g9', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
+  end;
+
+  -- g10: ordem de listar_rodadas igual à do Python (leitura.ultima_rodada pega a primeira)
+  declare
+    v_ordem text[];
+  begin
+    perform set_config('request.jwt.claims', jsonb_build_object('sub', u_felipe_google, 'role', 'authenticated')::text, true);
+    execute 'set local role authenticated';
+    select array_agg(l.rodada) into v_ordem from geo.listar_rodadas() l where l.marca = 'teste-ordem-g';
+    execute 'reset role';
+    r := r || jsonb_build_object('g10', case
+      when v_ordem = array['2026-12-16', '2026-12-16-teste', '2026-12-16-2', '2026-12-16-10', '2026-12-15'] then 'ok'
+      else 'FALHOU: ' || coalesce(array_to_string(v_ordem, ', '), 'nada') end);
+  end;
 
   -- e1: políticas e RLS
   r := r || jsonb_build_object('e1', case when
