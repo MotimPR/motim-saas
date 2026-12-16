@@ -44,3 +44,27 @@ jobs:
         run: python -m pip install -e ".[teste]"
       - name: Rodar a suíte
         run: python -m pytest -q -p no:cacheprovider
+
+  # App do SaaS (app/, MOT-419): tipos, testes e o build de produção com a conferência do build
+  # (scripts/conferir_build.mjs: só o Supabase do motim-editor como host, nada de demonstração, nenhuma chave secreta).
+  # Não publica nada: a publicação no Cloudflare Pages é o workflow do MOT-421.
+  app:
+    name: app (vitest e build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Instalar as dependências do lockfile
+        run: npm ci --no-audit --no-fund
+      - name: Rodar os testes
+        run: npm test
+      - name: Build de produção e conferência
+        run: npm run build

@@ -1,0 +1,42 @@
+// Modo de demonstração (npm run dev:demo): a casca e o módulo Presença em IA sem Supabase, com dados inventados.
+// Mostra também as telas de fora da casca: ?tela=entrar ou ?tela=sem-acesso (e &motivo=fora-do-dominio).
+import type { Acesso, Estado } from "../acesso";
+import type { Fonte } from "../fonte";
+import { LEITURA_DEMO } from "./dados";
+
+function estadoPedido(): Estado {
+  const p = new URLSearchParams(window.location.search);
+  const tela = p.get("tela");
+  if (tela === "entrar") return { tipo: "entrar" };
+  if (tela === "sem-acesso") {
+    return p.get("motivo") === "fora-do-dominio"
+      ? { tipo: "sem-acesso", email: "pessoa@exemplo.invalid", motivo: "fora-do-dominio" }
+      : { tipo: "sem-acesso", email: "pessoa@motim.cc", motivo: "fora-da-lista" };
+  }
+  return { tipo: "membro", nome: "Pessoa de demonstração", email: "pessoa@motim.cc" };
+}
+
+export const acessoDemo: Acesso = {
+  observar(aoMudar) {
+    const t = setTimeout(() => aoMudar(estadoPedido()), 0);
+    return () => clearTimeout(t);
+  },
+  async entrar() {
+    window.location.search = "";
+  },
+  async sair() {
+    window.location.search = "?tela=entrar";
+  },
+};
+
+export const fonteDemo: Fonte = {
+  async listarRodadas() {
+    return [
+      { marca: "marca-exemplo", rodada: "2026-12-11", gravada_em: "2026-12-11T12:00:00+00:00", painel_gerado_em: "2026-12-11T12:30:00+00:00" },
+      { marca: "marca-exemplo", rodada: "2026-12-10", gravada_em: "2026-12-10T12:00:00+00:00", painel_gerado_em: "2026-12-10T12:30:00+00:00" },
+    ];
+  },
+  async lerPainel(marca, rodada) {
+    return { marca, rodada, versao_calculo: "demonstracao", gerado_em: LEITURA_DEMO.gerado_em, leitura: LEITURA_DEMO };
+  },
+};
