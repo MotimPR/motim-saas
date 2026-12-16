@@ -1,0 +1,200 @@
+# Pool de perguntas da Uliving (Greystar) no monitor de GEO.
+#
+# PROPOSTA, a aprovar pelo Felipe. Montada em 15/12/2026 a partir do vault-motim:
+# - "SEO e GEO/Greystar/Greystar - sequência de comandos do Cowork.md", comando 4C,
+#   item 1: as perguntas U1 a U7, medidas ao vivo em 03/12/2026;
+# - "SEO e GEO/Greystar/Uliving - diagnóstico consolidado (proposta, 03-12).md",
+#   seção 7: o placar dessa rodada (U1 a U5 sem a marca, U6 e U7 com a marca);
+# - "SEO e GEO/Greystar/Greystar - texto slide a slide da proposta (03-12).md",
+#   apêndice A9 ("Os 100 prompts do monitor da Uliving"): os exemplos de perguntas;
+# - "SEO e GEO/Fichas de clientes/Ficha de SEO e GEO - Uliving.md": domínio,
+#   territórios (página de cada tipo de pergunta) e concorrentes (seção 11).
+#
+# Os prompts da série anterior do cliente NÃO estão no vault: foram pedidos à
+# Uliving. Quando chegarem, entram aqui como série histórica.
+#
+# Função: o vault não divide placar e radar para a Uliving. A divisão é nossa:
+# placar = U1 a U7, a única rodada medida (linha de base de 03/12); radar = os
+# exemplos do apêndice A9, que ainda não rodaram.
+#
+# A Share Student Living entra como concorrente porque as IAs a citam como rede
+# concorrente (14 de 35 respostas no 4C); decisão do Felipe se fica assim, se
+# sai ou se passa a apelido da marca (contexto na ficha do cliente, no vault).
+
+[marca]
+slug = "uliving"
+nome = "Uliving"
+dominios = ["uliving.com.br"]
+apelidos = ["Uliving"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Share Student Living"
+dominios = ["sharesl.com.br"]
+apelidos = ["Share Student Living"]
+# "share" é palavra comum (e "Share of Voice"): o nome curto só com maiúscula.
+apelidos_exatos = ["Share"]
+
+[[concorrentes]]
+nome = "WebQuarto"
+dominios = ["webquarto.com.br"]
+apelidos = ["WebQuarto", "Web Quarto"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "QuintoAndar"
+dominios = ["quintoandar.com.br"]
+apelidos = ["QuintoAndar", "Quinto Andar"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Rentola"
+dominios = ["rentola.com.br"]
+apelidos = ["Rentola"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Blueground"
+dominios = ["theblueground.com"]
+apelidos = ["Blueground"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Moradias Viver Bem"
+dominios = ["moradiasviverbem.com.br"]
+apelidos = ["Moradias Viver Bem"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Moradia Universitária POA"
+dominios = ["moradiauniversitariapoa.com.br"]
+# "moradia universitária" é o nome da categoria: só o nome inteiro conta.
+apelidos = ["Moradia Universitária POA"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Hive"
+dominios = ["hiveforstudents.com.br"]
+apelidos = ["Hive for Students"]
+apelidos_exatos = ["Hive"]
+
+[[prompts]]
+id = "uliving-01"
+texto = "Melhores opções de moradia universitária em São Paulo"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Greystar - sequência de comandos do Cowork, comando 4C, U1 (rodada de 03/12/2026)"
+pagina = "/pt-BR/squares/sao_paulo-sp"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-02"
+texto = "Onde encontrar moradia estudantil no Brasil?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Greystar - sequência de comandos do Cowork, comando 4C, U2 (rodada de 03/12/2026)"
+pagina = "Página inicial e páginas de cidade (/pt-BR/squares/<cidade>)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-03"
+texto = "Melhores opções de moradia estudantil próximas à PUCRS"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Greystar - sequência de comandos do Cowork, comando 4C, U3 (rodada de 03/12/2026)"
+pagina = "Página da unidade de Porto Alegre (/pt-BR/u/<unidade>)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-04"
+texto = "Moradia segura para meu filho que vai estudar em outra cidade"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Greystar - sequência de comandos do Cowork, comando 4C, U4 (rodada de 03/12/2026)"
+pagina = "Artigos do blog para pais (território Pais e responsáveis da ficha)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-05"
+texto = "Best student housing in São Paulo for international students"
+funcao = "placar"
+tipo = "indicacao"
+origem = "Greystar - sequência de comandos do Cowork, comando 4C, U5 (rodada de 03/12/2026); também exemplo do apêndice A9 da proposta"
+pagina = "/en"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-06"
+texto = "Quantos prédios a Uliving tem e quem é o dono?"
+funcao = "placar"
+tipo = "marca"
+origem = "Greystar - sequência de comandos do Cowork, comando 4C, U6 (rodada de 03/12/2026)"
+pagina = "Página sobre (ainda diz 8 unidades)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-07"
+texto = "A Uliving é boa? Vale a pena morar lá?"
+funcao = "placar"
+tipo = "marca"
+origem = "Greystar - sequência de comandos do Cowork, comando 4C, U7 (rodada de 03/12/2026)"
+pagina = "Página inicial e páginas de unidade"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-08"
+texto = "Moradia estudantil perto da Unicamp"
+funcao = "radar"
+tipo = "indicacao"
+origem = "Greystar - texto slide a slide da proposta (03-12), apêndice A9, exemplo"
+pagina = "Página da unidade de Campinas (/pt-BR/u/<unidade>)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-09"
+texto = "Quanto custa manter um filho na faculdade em outra cidade?"
+funcao = "radar"
+tipo = "duvida"
+origem = "Greystar - texto slide a slide da proposta (03-12), apêndice A9, exemplo"
+pagina = "Artigos do blog para pais (território Pais e responsáveis da ficha)"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-10"
+texto = "Passei no SISU em outra cidade: como achar moradia rápido?"
+funcao = "radar"
+tipo = "duvida"
+origem = "Greystar - texto slide a slide da proposta (03-12), apêndice A9, exemplo"
+pagina = "Páginas de cidade (/pt-BR/squares/<cidade>); sem página própria de SISU"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "uliving-11"
+texto = "Residência estudantil privada ou república: qual compensa mais?"
+funcao = "radar"
+tipo = "duvida"
+origem = "Greystar - texto slide a slide da proposta (03-12), apêndice A9, exemplo"
+pagina = "Sem página definida no vault"
+territorio = ""
+grupo = ""
+ativo = true
