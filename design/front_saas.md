@@ -1,6 +1,7 @@
 # Front do SaaS da MOTIM: casca e módulo Presença em IA
 
-> Última atualização: 16/12/2026, criação (MOT-417). Desenho das telas da primeira versão do front, com o protótipo em `design/front_saas_prototipo.html`.
+> Última atualização: 16/12/2026, decisão do Felipe pelo caminho B (seção 2): as sete perguntas em React, lendo do banco a leitura calculada pelo Python.
+> 16/12/2026, criação (MOT-417). Desenho das telas da primeira versão do front, com o protótipo em `design/front_saas_prototipo.html`.
 
 O SaaS da MOTIM (PRD no vault-motim, `Produto/PRD do SaaS da MOTIM - visão única e módulos.md`) junta quatro módulos: Cockpit de pré-vendas, Presença em IA, Links de PR e Radar de pautas. Até aqui não havia front: só o painel do monitor de GEO, um HTML gerado a cada rodada e guardado como artefato do GitHub.
 
@@ -60,8 +61,8 @@ Duas situações, com texto próprio:
 ### 1.4 Presença em IA
 
 - Abaixo da barra, a linha do módulo: título "Presença em IA", a marca (hoje só MOTIM; vira um seletor quando houver cliente monitorado) e "Atualizado em 16/12/2026, rodada 16/12".
-- O corpo é o painel de GEO da última rodada, com as sete perguntas da leitura guiada, como é hoje (`design/painel_geo.md`).
-- O painel ganha um modo "dentro da casca", que esconde a barra própria dele (logo e data), para a página não repetir o topo.
+- O corpo são as sete perguntas da leitura guiada, com o mesmo visual e o mesmo texto do painel v2 (`design/painel_geo.md`), desenhadas em React (seção 2). A barra própria do painel (logo e data) não existe no app: a casca já mostra as duas coisas.
+- No protótipo, essa área mostra o painel HTML de demonstração dentro de um quadro, só para dar a ideia do conteúdo; por isso o topo aparece repetido ali.
 
 ### 1.5 Módulo sem tela
 
@@ -73,26 +74,36 @@ Exemplo, Cockpit de pré-vendas:
 
 ## 2. Como o painel chega à casca
 
-Hoje o painel é calculado em Python (`painel.py` e `painel_leitura.py`, com a estatística, as frases e os selos testados). Há dois caminhos para levá-lo ao app:
+**Decisão do Felipe em 16/12/2026: caminho B.** O módulo Presença em IA é desenhado em React, lendo do banco a leitura que a rodada calcula. O caminho A (o HTML pronto no Storage privado, mostrado dentro da casca) ficou de fora.
 
-| | A. Painel pronto no banco (recomendado para a v1) | B. Leitura em dados e tela em React |
+Como o painel funciona hoje, medido no main `c55d069`:
+
+- **O cálculo é do Python:** `painel.py`, `painel_leitura.py` e `estatistica.py` (cerca de 2.100 linhas, com testes) calculam, para cada recorte (período, conjunto de perguntas e IA), os números, as faixas de incerteza, os selos e as frases das sete perguntas. O resultado vai embutido na página como dados.
+- **O desenho é do JavaScript da página:** `painel_pagina.html` (cerca de 200 funções) só escolhe o recorte pedido nos seletores e desenha seções, réguas, gráficos, tabelas e dicas.
+
+No caminho B, essa divisão fica igual:
+
+| Parte | Hoje | No app |
 |---|---|---|
-| Como | a rodada gera o HTML como hoje e grava no Storage privado do Supabase; o app pede um link assinado de curta duração e mostra o HTML na área do módulo | a rodada grava a leitura (frases, números, selos) em JSON; o React desenha as sete perguntas |
-| Lógica | uma só, a do Python já testado | o desenho passa a existir duas vezes (Python para gerar, React para mostrar) |
-| Trabalho | pequeno: gravar o arquivo, pedir o link, mostrar | grande: reescrever as sete seções em componentes |
-| Quando faz sentido | agora, para o time usar já | quando o módulo precisar de interação que o HTML não tem (filtro salvo, comentário, alerta) |
+| Cálculo da leitura | Python, na rodada | o mesmo Python, na rodada; grava os dados de cada recorte em `geo.paineis` (um registro por marca e rodada, em JSON) |
+| Desenho | JavaScript da página HTML | componentes React, um por seção (as sete perguntas, "Por onde começar", os seletores do topo e as tabelas) |
+| Frases e selos | Python | Python; o React só mostra o texto que vem pronto, sem montar frase |
 
-**Recomendação:** A na v1. As respostas brutas (rodadas, respostas e fontes) entram no banco junto, em tabelas próprias, para o B e para os outros módulos lerem depois.
+Consequências:
+
+- **O cálculo continua num lugar só.** O React não refaz estatística nem frase; teste de tela compara o que aparece com os dados do registro.
+- **O desenho existe em dois lugares enquanto o HTML estático continuar** (artefato da rodada). Ele sai quando o app estiver em uso; até lá, mudança de seção vale para os dois, e o teste de paridade (mesma rodada, mesmos números nas duas telas) fica na PR do app.
+- **O trabalho cresce:** a PR do app passa de "casca e um quadro" para "casca e as sete seções em componentes". Vale dividir em duas: casca com a seção 1 ("As IAs falam da MOTIM?") e os seletores; depois as outras seis.
+- As respostas brutas (rodadas, respostas e fontes) também entram no banco, para "Abra cada pergunta para ler o que a IA respondeu" e para os outros módulos.
 
 ## 3. Acesso e dados
 
 Esboço para a PR do banco (a PR terá o desenho completo e a revisão adversarial).
 
 - **Esquema `saas`:** a tabela `membros` (e-mail, nome, papel, ativo, desde quando) e a função `saas.e_membro()`, que devolve verdadeiro só para conta logada, com e-mail @motim.cc confirmado pelo Google e linha ativa em `membros`.
-- **Esquema `geo`:** `rodadas`, `respostas`, `fontes` e `paineis` (marca, rodada, caminho do arquivo no Storage, gerado em).
+- **Esquema `geo`:** `rodadas`, `respostas`, `fontes` e `paineis` (marca, rodada, versão do cálculo, leitura em JSON, gerado em).
 - **Leitura:** toda tabela de `geo` e `saas` com regra de acesso por linha: só lê quem passa em `saas.e_membro()`. A chave pública do Supabase fica no navegador, então essa regra é a única barreira; o teste da PR tenta ler com uma conta de fora e com a chave pública direto na API.
 - **Escrita:** só a rodada agendada, com a chave de serviço como segredo do GitHub. Nenhuma tela escreve no `geo`.
-- **Storage:** bucket privado `paineis`; leitura só por link assinado pedido por membro.
 - **Cadastro:** só o Felipe inclui e tira pessoas de `membros` (primeira versão por SQL; tela de membros depois).
 - **Esquema `banco_central`:** não se mexe nesta frente.
 
@@ -108,5 +119,4 @@ Esboço para a PR do banco (a PR terá o desenho completo e a revisão adversari
 
 1. Quem entra na primeira lista de `membros` e com que papel.
 2. Se algum módulo fica fechado para algum papel (por exemplo, o Cockpit só para pré-vendas e vendas).
-3. Caminho A ou B para o painel na v1 (recomendação: A).
-4. Endereço: `motim-saas.pages.dev` agora; o domínio próprio fica para quando o DNS do motim.cc for para a Cloudflare (MOT-416, MOT-236).
+3. Endereço: `motim-saas.pages.dev` agora; o domínio próprio fica para quando o DNS do motim.cc for para a Cloudflare (MOT-416, MOT-236).
