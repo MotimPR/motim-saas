@@ -205,8 +205,60 @@ def test_uma_rodada_so(tmp_path: Path, demo, relogio_modulo):
         "Com todo o período escolhido, não há período anterior para comparar."
     assert dados["leitura"]["4sem"]["todas"]["soma"]["secoes"]["evolucao"]["resposta"].startswith(
         "Ainda não dá para dizer: as 4 semanas anteriores")
-    confianca = dados["leitura"]["ultima"]["todas"]["soma"]["secoes"]["confianca"]["resposta"]
-    assert "na rodada de" in confianca or "Faltaram" in confianca or "faltaram" in confianca
+    confianca = dados["leitura"]["ultima"]["todas"]["soma"]["secoes"]["confianca"]
+    # Leitura real de 16/12: "Dá." ao lado do selo "cedo para dizer". Com poucas rodadas, a frase segue o selo.
+    assert confianca["resposta"].startswith("Ainda é cedo: 1 rodada no período. ")
+    assert "Dá" not in confianca["resposta"] and confianca["sinal"]["nivel"] == "cedo"
+
+
+def _coleta(esperadas: int, faltas: int, rodadas: int, sem_rodada: int = 0) -> dict:
+    return {"esperadas": esperadas, "recebidas": esperadas - faltas, "faltas": faltas, "rodadas": rodadas,
+            "sem_rodada": ["x"] * sem_rodada, "trocas": [], "recusadas": 0, "cortadas": 0, "custo": 0.0}
+
+
+@pytest.mark.parametrize(("coleta", "resposta", "nivel"), [
+    (_coleta(100, 0, 1), "Ainda é cedo: 1 rodada no período. A coleta veio completa, 100 de 100 respostas.", "cedo"),
+    (_coleta(400, 1, 4), "Ainda é cedo: 4 rodadas no período. Na coleta, faltou 1 de 400 respostas.", "cedo"),
+    (_coleta(200, 3, 2, sem_rodada=1),
+     "Ainda é cedo: 2 rodadas no período. Na coleta, faltaram 3 de 200 respostas e 1 dia útil ficou sem coleta.",
+     "cedo"),
+    (_coleta(500, 0, 5), "Dá. Nenhuma resposta faltou em 5 dias de coleta.", "indicativo"),
+    (_coleta(1000, 0, 10), "Dá. Nenhuma resposta faltou em 10 dias de coleta.", "firme"),
+])
+def test_confianca_segue_o_selo(demo, coleta, resposta, nivel):
+    s = pl.frase_confianca(demo["dados"], pl.Recorte("4sem", "todas", "soma"), MOTIM, coleta)
+    assert s["resposta"] == resposta and s["sinal"]["nivel"] == nivel
+    # "Dá" só ao lado de selo que não é "cedo para dizer".
+    assert not (s["resposta"].startswith("Dá") and s["sinal"]["nivel"] == "cedo")
+
+
+@pytest.mark.parametrize(("lidas", "citadas", "inicio"), [
+    (1, 0, "Só como leitura: 1 das {n} matérias foi lida e nenhuma citada."),
+    (2, 0, "Só como leitura: 2 das {n} matérias foram lidas e nenhuma citada."),
+    (1, 1, "Chega: 1 das {n} matérias foi lida, 1 citada."),
+    (3, 2, "Chega: 3 das {n} matérias foram lidas, 2 citadas."),
+])
+def test_materias_concordancia(demo, lidas, citadas, inicio):
+    # Leitura real de 16/12: "1 das 650 matérias foram lidas".
+    d = copy.deepcopy(demo["dados"])
+    rec = d["materias"]["recortes"]["4sem"]["todas"]["soma"]
+    rec.update({"lidas": lidas, "citadas": citadas})
+    s = pl.frase_materias(d, pl.Recorte("4sem", "todas", "soma"), MOTIM)
+    assert s["resposta"] == inicio.format(n=pl.num(len(d["materias"]["cadastro"])))
+
+
+@pytest.mark.parametrize(("lidas", "citadas", "resposta"), [
+    (1, 1, "Chega: a única matéria do cadastro foi lida e citada."),
+    (1, 0, "Só como leitura: a única matéria do cadastro foi lida e não foi citada."),
+    (0, 0, "Ainda não: a única matéria do cadastro não apareceu entre as fontes."),
+])
+def test_materias_cadastro_de_uma_so(demo, lidas, citadas, resposta):
+    # Achado B da revisão da #64: "1 das 1 matérias".
+    d = copy.deepcopy(demo["dados"])
+    d["materias"]["cadastro"] = d["materias"]["cadastro"][:1]
+    d["materias"]["recortes"]["4sem"]["todas"]["soma"].update({"lidas": lidas, "citadas": citadas,
+                                                               "usos": [[0, 1, 1, ["claude"], 0]] if citadas else []})
+    assert pl.frase_materias(d, pl.Recorte("4sem", "todas", "soma"), MOTIM)["resposta"] == resposta
 
 
 # --------------------------------------------------------------------------- casos montados à mão

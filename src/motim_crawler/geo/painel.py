@@ -53,7 +53,8 @@ LIMITE_DOMINIOS = 120
 LIMITE_LINKS = 150
 
 TIPOS_DO_DICIONARIO = ("jornalismo", "sala_de_imprensa", "lista_ranking", "reputacao", "enciclopedia", "forum",
-                       "video", "rede_social", "governo_academia", "agencia")
+                       "video", "rede_social", "governo_academia", "agencia", "agencia_marketing",
+                       "ferramenta", "associacao")
 TIPOS_DE_FONTE = ("site_proprio", "concorrente", *TIPOS_DO_DICIONARIO, "nao_classificado", "sem_dominio")
 TIPOS_DE_LINK = ("materia", "conteudo_de_marca", "release")
 _DOMINIO = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")

@@ -13,16 +13,24 @@
 # Trocar qualquer linha muda a versão: atualize o campo abaixo junto.
 #
 # Tipos aceitos: jornalismo, sala_de_imprensa, lista_ranking, reputacao,
-# enciclopedia, forum, video, rede_social, governo_academia, agencia.
+# enciclopedia, forum, video, rede_social, governo_academia, agencia,
+# agencia_marketing, ferramenta, associacao.
 #
 # "agencia" é o site de uma agência de comunicação, de assessoria de imprensa
 # ou de RP. Quando a agência está no pool como concorrente, o pool vence e ela
 # aparece como concorrente; o dicionário cobre as agências fora da lista.
 #
+# "agencia_marketing" é a agência de marketing digital, growth, SEO, GEO,
+# publicidade ou performance, quando assessoria de imprensa e RP não são o
+# principal do que ela oferece. "ferramenta" é software ou plataforma
+# (monitoramento de mídia, marketing, CRM, dados, vendas). "associacao" é
+# associação, entidade ou conselho profissional do setor (decisão do Felipe
+# em 16/12, para a 2ª leva).
+#
 # Cada domínio entra só depois de conferido no próprio site (título e
 # descrição da página inicial).
 
-versao = "2026-12-16"
+versao = "2026-12-16b"
 
 [dominios]
 # Jornalismo: grandes veículos brasileiros e agências de notícia.
@@ -54,12 +62,29 @@ versao = "2026-12-16"
 # Portais regionais, vistos nas respostas de teste de 15 e 16/12.
 "cabrobonews.com.br" = "jornalismo"
 "al1.com.br" = "jornalismo"
+# 2ª leva, vista na rodada de 16/12 (conferida no site em 16/12): imprensa do
+# setor de comunicação e marketing, portais e revistas.
+"grandesnomesdapropaganda.com.br" = "jornalismo"
+"megabrasil.com.br" = "jornalismo"
+"portaldosjornalistas.com.br" = "jornalismo"
+"abcdacomunicacao.com.br" = "jornalismo"
+"adnews.com.br" = "jornalismo"
+"portaldacomunicacao.com.br" = "jornalismo"
+"assessoresdeimprensa.com.br" = "jornalismo"
+"startups.com.br" = "jornalismo"
+"portalrmc.net" = "jornalismo"
+"time.com" = "jornalismo"
+"techradar.com" = "jornalismo"
+"marketing-interactive.com" = "jornalismo"
+"socialmediatoday.com" = "jornalismo"
+"natlawreview.com" = "jornalismo"
 
 # Sala de imprensa e distribuição de release.
 "prnewswire.com" = "sala_de_imprensa"
 "businesswire.com" = "sala_de_imprensa"
 "globenewswire.com" = "sala_de_imprensa"
 "dino.com.br" = "sala_de_imprensa"
+"online.pr" = "sala_de_imprensa"
 
 # Lista ou ranking de terceiros (diretório de agências com ranking).
 "clutch.co" = "lista_ranking"
@@ -67,6 +92,8 @@ versao = "2026-12-16"
 "techbehemoths.com" = "lista_ranking"
 "agencies.semrush.com" = "lista_ranking"
 "guiaparamelhorcontratar.com" = "lista_ranking"
+"agencylist.com" = "lista_ranking"
+"edvido.com" = "lista_ranking"
 
 # Reputação e avaliações.
 "reclameaqui.com.br" = "reputacao"
@@ -93,6 +120,7 @@ versao = "2026-12-16"
 "x.com" = "rede_social"
 "twitter.com" = "rede_social"
 "tiktok.com" = "rede_social"
+"slideshare.net" = "rede_social"
 
 # Agências de comunicação fora da lista de concorrentes, vistas nas respostas de
 # teste de 15 e 16/12 (conferidas no site em 16/12).
@@ -104,6 +132,97 @@ versao = "2026-12-16"
 "tramaweb.com.br" = "agencia"
 "camp1.co" = "agencia"
 "prlab.co" = "agencia"
+# 2ª leva, vista na rodada de 16/12 (conferida no site em 16/12).
+# A Edelman bloqueia leitura automática: conferida no Chrome do Felipe, com o OK dele.
+"edelman.com" = "agencia"
+"likeleads.com.br" = "agencia"
+"tnsagency.com" = "agencia"
+"approach.com.br" = "agencia"
+"publikaai.com.br" = "agencia"
+"queissada.com.br" = "agencia"
+"alliancecomunicacao.com.br" = "agencia"
+"coworkcomunicacao.com.br" = "agencia"
+"tamer.com.br" = "agencia"
+"vempradescomplica.com.br" = "agencia"
+"azpress.com.br" = "agencia"
+"brotocomunicacao.com.br" = "agencia"
+"singcomunica.com.br" = "agencia"
+"veramoreira.com.br" = "agencia"
+"assessoriadeimprensanw.com.br" = "agencia"
+"xcom.net.br" = "agencia"
+"edelmandxi.com" = "agencia"
+"miracomunica.com.br" = "agencia"
+"bondepr.com.br" = "agencia"
+"wearesmart.com.br" = "agencia"
+"sherlockcomms.com" = "agencia"
+"thebcprgroup.com" = "agencia"
+"sterlingpr.com" = "agencia"
+"nqm.com.br" = "agencia"
+"mvpr.io" = "agencia"
+"castinfluence.com" = "agencia"
+"cracklepr.com" = "agencia"
+"scalepress.com.br" = "agencia"
+"fleishmanhillard.com.br" = "agencia"
+"corporaterelacoespublicas.com.br" = "agencia"
+"vocali.com.br" = "agencia"
+"febcomunicacao.com.br" = "agencia"
+"assimptur.com.br" = "agencia"
+"rotascomunicacao.com.br" = "agencia"
+"identitecomunica.com.br" = "agencia"
+"pixelepress.com" = "agencia"
+"letraa.com.br" = "agencia"
+"tropicocomunicacao.com.br" = "agencia"
+"partnerscom.com.br" = "agencia"
+"informamidia.com.br" = "agencia"
+"webershandwick.com" = "agencia"
+"thebestreputation.com" = "agencia"
+
+# Agências de marketing digital, growth, SEO, GEO e publicidade (2ª leva,
+# conferidas no site em 16/12).
+"outmarketing.com.br" = "agencia_marketing"
+"geostack.com.br" = "agencia_marketing"
+"grupokop.com.br" = "agencia_marketing"
+"intelligenzia.com.br" = "agencia_marketing"
+"netlinks.com.br" = "agencia_marketing"
+"triwi.com.br" = "agencia_marketing"
+"trilion.com.br" = "agencia_marketing"
+"motimcriativo.com" = "agencia_marketing"
+"divia.com.br" = "agencia_marketing"
+"cmlo.co" = "agencia_marketing"
+"conversa.tech" = "agencia_marketing"
+"directiveconsulting.com" = "agencia_marketing"
+"thebusinessrover.com" = "agencia_marketing"
+"255adv.com" = "agencia_marketing"
+"b20.com.br" = "agencia_marketing"
+"webestrategica.com.br" = "agencia_marketing"
+"typic.com.br" = "agencia_marketing"
+"stratlab.com.br" = "agencia_marketing"
+# Também vendem PR, mas o site põe SEO, GEO e marketing primeiro (Felipe, 16/12).
+"conversion.com.br" = "agencia_marketing"
+"brsa.com.br" = "agencia_marketing"
+
+# Ferramentas e plataformas (2ª leva, conferidas no site em 16/12).
+"simpling.com.br" = "ferramenta"
+"rdstation.com" = "ferramenta"
+"meltwater.com" = "ferramenta"
+"cortex-intelligence.com" = "ferramenta"
+"revenuebase.ai" = "ferramenta"
+"cision.com" = "ferramenta"
+"contactout.com" = "ferramenta"
+"knewin.com" = "ferramenta"
+"comunique-se.com.br" = "ferramenta"
+"ranktracker.com" = "ferramenta"
+"reputation.com" = "ferramenta"
+"yellowtokens.com" = "ferramenta"
+"leapshq.com" = "ferramenta"
+"oassessor.com.br" = "ferramenta"
+"embedsocial.com" = "ferramenta"
+"ploot.ai" = "ferramenta"
+
+# Associações do setor (2ª leva, conferida no site em 16/12).
+"amecorg.com" = "associacao"
+# Bloqueia leitura automática: conferida no Chrome do Felipe, com o OK dele.
+"prsa.org" = "associacao"
 
 # Governo e academia.
 "gov.br" = "governo_academia"
@@ -111,3 +230,8 @@ versao = "2026-12-16"
 "leg.br" = "governo_academia"
 "usp.br" = "governo_academia"
 "scielo.br" = "governo_academia"
+"uts.edu.au" = "governo_academia"
+"ncbi.nlm.nih.gov" = "governo_academia"
+"academic.oup.com" = "governo_academia"
+"fdc.org.br" = "governo_academia"
+"fiocruz.br" = "governo_academia"
