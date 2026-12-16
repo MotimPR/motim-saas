@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Acesso, Estado } from "./acesso";
 import { App } from "./App";
 import { LEITURA_DEMO } from "./demo/dados";
-import type { Fonte, Painel, Rodada } from "./fonte";
+import { compararRodadas, type Fonte, type Painel, type Rodada } from "./fonte";
+import { diaEmBrasilia } from "./painel/PresencaEmIa";
 import { pct } from "./painel/numeros";
 
 function acessoFixo(estado: Estado): Acesso & { saidas: number } {
@@ -155,6 +156,114 @@ describe("casca e módulo Presença em IA", () => {
     await act(async () => {
       window.history.back();
     });
+  });
+});
+
+
+describe("o painel que veio diferente do esperado (revisão da #66)", () => {
+  const membro: Estado = { tipo: "membro", nome: "Pessoa do time", email: "pessoa@motim.cc" };
+
+  async function abrirMenuDaConta() {
+    await userEvent.click(screen.getByRole("button", { name: "Conta de Pessoa do time" }));
+    return screen.getByRole("button", { name: "Sair" });
+  }
+
+  it("painel v3 sem uma chave de textos.pagina: aviso com a chave, e a casca e o Sair ficam de pé", async () => {
+    const leitura = structuredClone(LEITURA_DEMO) as unknown as { textos: { pagina: { presenca: { metricas: Record<string, unknown> } } } };
+    delete leitura.textos.pagina.presenca.metricas.link_pr;
+    const acesso = acessoFixo(membro);
+    render(<App acesso={acesso} fonte={fonteCom(leitura)} />);
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain('falta "textos.pagina.presenca.metricas.link_pr.nome"');
+    expect(document.getElementById("presenca")).toBeNull();
+    await userEvent.click(await abrirMenuDaConta());
+    expect(acesso.saidas).toBe(1);
+  });
+
+  it("uma seção que quebra ao desenhar fica no limite de erro: aviso no lugar do painel, casca de pé", async () => {
+    const leitura = structuredClone(LEITURA_DEMO) as unknown as { leitura: Record<string, Record<string, Record<string, { secoes: { presenca: Record<string, unknown> } }>>> };
+    delete leitura.leitura["4sem"]!["sem_marca"]!["soma"]!.secoes.presenca.sinal;
+    const erroDoConsole = console.error;
+    console.error = () => {};
+    try {
+      render(<App acesso={acessoFixo(membro)} fonte={fonteCom(leitura)} />);
+      const alerta = await screen.findByRole("alert");
+      expect(alerta.textContent).toBe("O painel gravado veio num formato que este app não sabe mostrar.");
+    } finally {
+      console.error = erroDoConsole;
+    }
+    expect(screen.getByRole("navigation", { name: "Módulos" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Conta de Pessoa do time" })).toBeTruthy();
+  });
+
+  it("painel sem versão: aviso sem 'undefined'", async () => {
+    const { versao: _versao, ...semVersao } = LEITURA_DEMO;
+    render(<App acesso={acessoFixo(membro)} fonte={fonteCom(semVersao)} />);
+    expect((await screen.findByRole("alert")).textContent).toBe("O painel gravado não diz a versão do formato.");
+  });
+
+  it("as frases vêm do JSON: com moldes marcados, a tela mostra exatamente os moldes preenchidos", async () => {
+    const L = structuredClone(LEITURA_DEMO);
+    const P = L.textos.pagina;
+    P.mudanca.sobe = "SOBE<{pontos}>";
+    P.mudanca.desce = "DESCE<{pontos}>";
+    P.mudanca.estavel = "ESTAVEL_X";
+    P.mudanca.sem_anterior = "SEM_ANTERIOR_X";
+    P.regua.sem_medida = "SEM_MEDIDA_X";
+    P.regua.somadas = "SOMADAS_X";
+    P.presenca.troca_modelo = { chatgpt: "TROCA_X" };
+    P.presenca.tabela.oscilacao = "|OSC_X";
+    P.unidades.ponto = ["PT", "PTS"];
+    render(<App acesso={acessoFixo(membro)} fonte={fonteCom(L)} />);
+    await screen.findByRole("heading", { name: "As IAs falam da Marca Exemplo?" });
+    const secao = document.getElementById("presenca")!;
+    const mudanca = (ia: string) => secao.querySelector(`.regua[data-ia="${ia}"] .mudanca`)!.textContent;
+    expect(mudanca("perplexity")).toBe("SOBE<7 PTS>");
+    expect(mudanca("claude")).toBe("DESCE<6 PTS>");
+    expect(mudanca("chatgpt")).toBe("ESTAVEL_X");
+    expect(secao.querySelector('.regua[data-ia="soma"] strong')!.textContent).toBe("SOMADAS_X");
+    expect(within(secao).getByText("TROCA_X")).toBeTruthy();
+    const celulas = [...secao.querySelectorAll("td")].map((td) => td.textContent ?? "");
+    expect(celulas.some((t) => t.endsWith("|OSC_X"))).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: P.presenca.metricas.link_pr.nome }));
+    expect(secao.querySelector('.regua[data-ia="gemini"] .sem-medida')!.textContent).toBe("SEM_MEDIDA_X");
+    await userEvent.selectOptions(screen.getByLabelText("Período"), "tudo");
+    expect(mudanca("perplexity")).toBe("SEM_ANTERIOR_X");
+  });
+});
+
+describe("ordem das rodadas, a mesma do Python (revisão da #66, adendo)", () => {
+  it("compararRodadas: dia mais novo, a sem sufixo antes das de conferência", () => {
+    const lista = ["2026-12-16-teste", "2026-12-15", "2026-12-16-2", "2026-12-16-10", "2026-12-16"];
+    expect([...lista].sort(compararRodadas)).toEqual(["2026-12-16", "2026-12-16-teste", "2026-12-16-2", "2026-12-16-10", "2026-12-15"]);
+  });
+
+  it("o app abre na rodada sem sufixo do dia mais novo", async () => {
+    const rodadas = ["2026-12-16-teste", "2026-12-16-2", "2026-12-16-10", "2026-12-16", "2026-12-15"].map((rodada) => ({
+      marca: "marca-exemplo",
+      rodada,
+      gravada_em: "2026-12-16T12:00:00Z",
+      painel_gerado_em: "2026-12-16T12:30:00Z",
+    }));
+    const fonte = fonteCom(LEITURA_DEMO, rodadas);
+    render(<App acesso={acessoFixo({ tipo: "membro", nome: "Pessoa do time", email: "pessoa@motim.cc" })} fonte={fonte} />);
+    await screen.findByRole("heading", { name: "As IAs falam da Marca Exemplo?" });
+    expect(fonte.pedidos).toEqual(["listar", "ler marca-exemplo 2026-12-16"]);
+  });
+});
+
+describe("tela de erro e data", () => {
+  it("erro ao conferir o acesso: Tentar de novo e Sair", async () => {
+    const acesso = acessoFixo({ tipo: "erro", mensagem: "Não deu para conferir o seu acesso agora." });
+    render(<App acesso={acesso} fonte={fonteCom(LEITURA_DEMO)} />);
+    expect(await screen.findByRole("button", { name: "Tentar de novo" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Sair" }));
+    expect(acesso.saidas).toBe(1);
+  });
+
+  it("'Atualizado em' usa o dia de Brasília", () => {
+    expect(diaEmBrasilia("2026-12-17T01:30:00Z")).toBe("2026-12-16");
+    expect(diaEmBrasilia("2026-12-17T03:30:00Z")).toBe("2026-12-17");
   });
 });
 

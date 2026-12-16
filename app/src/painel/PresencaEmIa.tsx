@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { rodadasComPainel, type Fonte, type Painel, type Rodada } from "../fonte";
+import { LimiteDeErro } from "../LimiteDeErro";
 import { ddmm, ddmmaaaa } from "./numeros";
 import { recorteInicial, SeletoresDoRecorte, type Recorte } from "./Recorte";
 import { Secao1 } from "./Secao1";
@@ -17,6 +18,13 @@ function nomeDaMarca(painel: Carga<Painel | null>, marca: string): string {
   if (painel.tipo !== "pronto" || !painel.valor || painel.valor.marca !== marca) return marca;
   const conferido = conferirLeitura(painel.valor.leitura);
   return conferido.ok ? conferido.leitura.marca.nome : marca;
+}
+
+// "Atualizado em" no dia de Brasília, como o painel estático (toLocaleDateString); o gerado_em vem em UTC.
+export function diaEmBrasilia(instante: string): string {
+  const d = new Date(instante);
+  if (Number.isNaN(d.getTime())) return instante.slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
 
 // O nome da rodada é a data (AAAA-MM-DD), às vezes com um sufixo (rodadas.py); a data vem na frente.
@@ -110,7 +118,7 @@ export function PresencaEmIa({ fonte }: { fonte: Fonte }) {
             </select>
           </label>
           {painel.tipo === "pronto" && painel.valor ? (
-            <span className="dado">Atualizado em {ddmmaaaa(painel.valor.gerado_em.slice(0, 10))}</span>
+            <span className="dado">Atualizado em {ddmmaaaa(diaEmBrasilia(painel.valor.gerado_em))}</span>
           ) : null}
         </>,
       )}
@@ -137,7 +145,12 @@ function CorpoDoPainel({ painel }: { painel: Carga<Painel | null> }) {
       </p>
     );
   }
-  return <PainelDesenhado key={painel.valor.marca + "/" + painel.valor.rodada + "/" + painel.valor.gerado_em} leitura={conferido.leitura} />;
+  const chave = painel.valor.marca + "/" + painel.valor.rodada + "/" + painel.valor.gerado_em;
+  return (
+    <LimiteDeErro key={chave}>
+      <PainelDesenhado leitura={conferido.leitura} />
+    </LimiteDeErro>
+  );
 }
 
 function PainelDesenhado({ leitura }: { leitura: Leitura }) {

@@ -122,23 +122,112 @@ function objeto(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-// Confere o mínimo que a seção 1 precisa antes de desenhar. Não confere número por número: o que falta no meio vira
-// "sem dado" na tela, como no painel estático.
+const JANELAS: Janela[] = ["ultima", "4sem", "tudo"];
+const FILTROS: Filtro[] = ["sem_marca", "com_marca", "todas"];
+
+class Falta extends Error {}
+
+// Lê um caminho do JSON e exige o tipo; a falta vira Falta com o caminho, nunca uma exceção na hora de desenhar.
+function em(raiz: unknown, caminho: string): unknown {
+  let v: unknown = raiz;
+  for (const parte of caminho.split(".")) {
+    if (!objeto(v) || !(parte in v)) throw new Falta(caminho);
+    v = v[parte];
+  }
+  return v;
+}
+function texto(raiz: unknown, caminho: string): void {
+  if (typeof em(raiz, caminho) !== "string") throw new Falta(caminho);
+}
+function textos(raiz: unknown, base: string, chaves: readonly string[]): void {
+  for (const c of chaves) texto(raiz, `${base}.${c}`);
+}
+function obj(raiz: unknown, caminho: string): Record<string, unknown> {
+  const v = em(raiz, caminho);
+  if (!objeto(v)) throw new Falta(caminho);
+  return v;
+}
+function listaDeTextos(raiz: unknown, caminho: string, tamanho?: number): void {
+  const v = em(raiz, caminho);
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string") || (tamanho !== undefined && v.length !== tamanho)) {
+    throw new Falta(caminho);
+  }
+}
+function pares(raiz: unknown, caminho: string): void {
+  const v = em(raiz, caminho);
+  if (!Array.isArray(v) || !v.length || v.some((x) => !Array.isArray(x) || x.length !== 2 || x.some((y) => typeof y !== "string"))) {
+    throw new Falta(caminho);
+  }
+}
+
+// As métricas que aparecem em algum recorte da visão geral (na conta ou no "sem medida"): para cada uma, a seção 1 lê
+// o nome e os textos de textos.pagina.presenca.metricas.
+function metricasUsadas(vg: Record<string, unknown>): Set<Metrica> {
+  const usadas = new Set<Metrica>(["mencionada"]);
+  for (const porFiltro of Object.values(vg)) {
+    if (!objeto(porFiltro)) continue;
+    for (const porMotor of Object.values(porFiltro)) {
+      if (!objeto(porMotor)) continue;
+      for (const item of Object.values(porMotor)) {
+        if (!objeto(item)) continue;
+        const nomes = [...(objeto(item.metricas) ? Object.keys(item.metricas) : []), ...(Array.isArray(item.sem_medida) ? item.sem_medida : [])];
+        for (const m of nomes) if ((METRICAS as string[]).includes(m as string)) usadas.add(m as Metrica);
+      }
+    }
+  }
+  return usadas;
+}
+
+// Confere, antes de desenhar, toda chave que os seletores e a seção 1 leem. Não confere número por número: número que
+// falta no meio vira "sem dado" na tela, como no painel estático. Texto que falta vira aviso, nunca tela em branco
+// (revisão da #66, achado 1).
 export function conferirLeitura(bruta: unknown): Conferencia {
   if (!objeto(bruta)) return { ok: false, motivo: "O painel gravado não é um objeto." };
   const versao = bruta.versao;
+  if (versao === undefined) return { ok: false, motivo: "O painel gravado não diz a versão do formato." };
   if (typeof versao !== "number" || !VERSOES_CONHECIDAS.includes(versao)) {
     return { ok: false, motivo: `O painel gravado está na versão ${String(versao)}, que este app ainda não sabe mostrar.` };
   }
-  const textos = bruta.textos;
-  if (!objeto(textos) || !objeto(textos.pagina) || !objeto(textos.perguntas) || !objeto(textos.ias)) {
-    return { ok: false, motivo: "O painel gravado não traz os textos da página." };
-  }
-  for (const chave of ["janelas", "visao_geral", "leitura", "marca", "cobertura"]) {
-    if (!objeto(bruta[chave])) return { ok: false, motivo: `O painel gravado não traz "${chave}".` };
-  }
-  if (!Array.isArray(bruta.motores) || bruta.motores.some((m) => typeof m !== "string")) {
-    return { ok: false, motivo: 'O painel gravado não traz a lista de IAs ("motores").' };
+  try {
+    for (const chave of ["janelas", "visao_geral", "leitura", "cobertura"]) obj(bruta, chave);
+    texto(bruta, "marca.nome");
+    if (!Array.isArray(bruta.motores) || bruta.motores.some((m) => typeof m !== "string")) throw new Falta("motores");
+    texto(bruta, "textos.perguntas.presenca");
+    obj(bruta, "textos.ias");
+
+    const R = "textos.pagina.recorte";
+    texto(bruta, `${R}.frase`);
+    textos(bruta, `${R}.rotulos`, ["janela", "filtro", "motor"]);
+    for (const c of ["janela", "filtro", "motor"]) pares(bruta, `${R}.opcoes.${c}`);
+    textos(bruta, `${R}.periodo`, JANELAS);
+    const janela = em(bruta, `${R}.padrao.janela`);
+    const filtro = em(bruta, `${R}.padrao.filtro`);
+    if (!JANELAS.includes(janela as Janela)) throw new Falta(`${R}.padrao.janela`);
+    if (!FILTROS.includes(filtro as Filtro)) throw new Falta(`${R}.padrao.filtro`);
+    texto(bruta, `${R}.padrao.motor`);
+    textos(bruta, `${R}.por_que`, ["titulo", "texto"]);
+
+    const P = "textos.pagina.presenca";
+    texto(bruta, `${P}.aba_rotulo`);
+    for (const m of metricasUsadas(obj(bruta, "visao_geral"))) {
+      textos(bruta, `${P}.metricas.${m}`, ["nome", "definicao", "mede", "conta", "fazer"]);
+    }
+    textos(bruta, `${P}.nota`, JANELAS);
+    const troca = obj(bruta, `${P}.troca_modelo`);
+    for (const [ia, t] of Object.entries(troca)) if (typeof t !== "string") throw new Falta(`${P}.troca_modelo.${ia}`);
+    textos(bruta, `${P}.como_ler`, ["titulo", "mede", "conta", "fazer", "aqui"]);
+    textos(bruta, `${P}.tabela`, ["titulo", "sem_modelo", "sem_medida", "oscilacao", "valor", "faixa", "mudanca", "anterior"]);
+    listaDeTextos(bruta, `${P}.tabela.colunas`, 8);
+
+    textos(bruta, "textos.pagina.regua", ["unidade", "aria", "sem_recorte", "sem_medida", "sem_valida", "somadas"]);
+    textos(bruta, "textos.pagina.mudanca", ["sobe", "desce", "estavel", "sem_anterior", "sem_comparacao", "dica"]);
+    listaDeTextos(bruta, "textos.pagina.unidades.ponto", 2);
+    listaDeTextos(bruta, "textos.pagina.unidades.pergunta", 2);
+  } catch (e) {
+    if (e instanceof Falta) {
+      return { ok: false, motivo: `O painel gravado veio num formato que este app não sabe mostrar (falta "${e.message}").` };
+    }
+    throw e;
   }
   return { ok: true, leitura: bruta as unknown as Leitura };
 }

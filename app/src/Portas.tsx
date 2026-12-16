@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Logo } from "./Logo";
 
 // As duas telas de fora da casca: Entrar e Sem acesso (design/front_saas.md, seções 1.1 e 1.2).
@@ -74,13 +74,14 @@ export function SemAcesso({
   );
 }
 
-export function Aviso({ titulo, texto }: { titulo: string; texto: string }) {
+export function Aviso({ titulo, texto, children }: { titulo: string; texto: string; children?: ReactNode }) {
   return (
     <main className="porta" aria-labelledby="t-aviso">
       <div className="cartao">
         <Logo />
         <h1 id="t-aviso">{titulo}</h1>
         <p>{texto}</p>
+        {children ? <div className="acoes">{children}</div> : null}
       </div>
     </main>
   );

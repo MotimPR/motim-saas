@@ -28,6 +28,7 @@ summary::-webkit-details-marker { display: none; }
 .cartao { width: 100%; max-width: 420px; }
 .cartao h1 { font-size: 32px; line-height: 1.2; margin: 24px 0 8px; font-weight: 900; }
 .cartao p { margin: 0 0 24px; }
+.cartao .acoes { display: flex; gap: 12px; flex-wrap: wrap; }
 .botao { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 24px; border: 0; border-radius: var(--raio-medio); background: var(--roxo-motim); color: var(--branco); font: inherit; font-weight: 700; cursor: pointer; text-decoration: none; }
 .botao:disabled { opacity: 0.6; cursor: progress; }
 .botao.secundario { background: var(--branco); color: var(--tinta); border: 2px solid var(--tinta); }

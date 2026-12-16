@@ -4,7 +4,9 @@
 //     outros hosts da lista só aparecem como texto dentro das bibliotecas, nunca como requisição);
 //   - o build leva os dados de demonstração (src/demo), que são só do modo dev:demo;
 //   - o build leva alguma chave secreta do Supabase;
-//   - falta o _headers com a política de conteúdo que fecha as requisições no navegador.
+//   - falta o _headers, ou a política de conteúdo dele não é exatamente a esperada (CSP_ESPERADA);
+//   - aparece JWT cujo "role" é service_role ou supabase_admin, token de acesso pessoal (sbp_) ou endereço postgres://.
+// Lê todo arquivo do dist que não é imagem ou fonte (inclusive .map e .svg, se aparecerem).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,12 +20,28 @@ const HOST_DO_APP = "ouljcwujlcbjfbcguesa.supabase.co";
 // SUPABASE_URL. Host novo aqui exige conferir onde aparece; a prova de que a página só fala com o Supabase é a lista de
 // requisições do navegador, no corpo da PR.
 const HOSTS_SO_TEXTO = new Set(["www.w3.org", "react.dev", "reactjs.org", "supabase.com", "github.com", "localhost"]);
+const CSP_ESPERADA =
+  "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
+  `connect-src https://${HOST_DO_APP}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+const BINARIOS = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|eot)$/i;
 const PROIBIDOS = [
   [/Marca Exemplo|dados de demonstra|DEMONSTRA[ÇC][ÃA]O|demonstracao/i, "dados de demonstração no build"],
   // O supabase-js traz o prefixo "sb_secret_" sozinho, no validador de chave; uma chave de verdade tem o corpo depois.
   [/sb_secret_[A-Za-z0-9_-]{8,}/, "chave secreta do Supabase (sb_secret_…)"],
   [/"role"\s*:\s*"service_role"|cm9sZSI6InNlcnZpY2Vfcm9sZS/, "JWT da service_role"],
+  [/\bsbp_[A-Za-z0-9]{20,}/, "token de acesso pessoal do Supabase (sbp_…)"],
+  [/postgres(?:ql)?:\/\/[^\s"'`]+/i, "endereço de banco postgres://"],
 ];
+
+// Todo JWT (eyJ….eyJ….…) é decodificado e o "role" conferido, em qualquer alinhamento do base64.
+function papelDoJwt(jwt) {
+  try {
+    const corpo = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(Buffer.from(corpo, "base64").toString("utf8")).role;
+  } catch {
+    return undefined;
+  }
+}
 
 function arquivos(pasta) {
   return readdirSync(pasta).flatMap((nome) => {
@@ -36,16 +54,21 @@ const problemas = [];
 const hostsVistos = new Map();
 const todos = arquivos(raiz);
 for (const arquivo of todos) {
-  if (!/\.(js|css|html|txt|json|webmanifest)$/.test(arquivo) && !arquivo.endsWith("_headers")) continue;
+  if (BINARIOS.test(arquivo)) continue;
   const texto = readFileSync(arquivo, "utf8");
   const rel = relative(raiz, arquivo);
-  for (const m of texto.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) {
+  // O usuário antes do @ (https://github.com@outro.host) não engana: o host é o que vem depois dele.
+  for (const m of texto.matchAll(/(?:https?|wss?):\/\/(?:[^\/\s"'`@]*@)?([a-z0-9.-]+)/gi)) {
     const host = m[1].toLowerCase();
     hostsVistos.set(host, (hostsVistos.get(host) ?? 0) + 1);
     if (host !== HOST_DO_APP && !HOSTS_SO_TEXTO.has(host)) problemas.push(`${rel}: endereço de host não permitido: ${host}`);
   }
   if (!rel.endsWith("_headers")) {
     for (const [re, motivo] of PROIBIDOS) if (re.test(texto)) problemas.push(`${rel}: ${motivo}`);
+    for (const m of texto.matchAll(/eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g)) {
+      const papel = papelDoJwt(m[0]);
+      if (papel === "service_role" || papel === "supabase_admin") problemas.push(`${rel}: JWT com role ${papel}`);
+    }
   }
 }
 
@@ -55,10 +78,10 @@ try {
 } catch {
   problemas.push("falta dist/_headers");
 }
-if (headers && !headers.includes(`connect-src https://${HOST_DO_APP};`)) {
-  problemas.push("dist/_headers sem connect-src fechado no Supabase do motim-editor");
+if (headers) {
+  const csp = headers.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("Content-Security-Policy:"));
+  if (csp.length !== 1 || csp[0] !== CSP_ESPERADA) problemas.push("dist/_headers com a política de conteúdo diferente da esperada");
 }
-if (headers && !headers.includes("default-src 'none'")) problemas.push("dist/_headers sem default-src 'none'");
 
 console.log(`conferir_build: ${todos.length} arquivos; hosts vistos: ${[...hostsVistos].map(([h, n]) => `${h} (${n})`).join(", ") || "nenhum"}`);
 if (problemas.length) {

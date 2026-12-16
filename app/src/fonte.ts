@@ -39,8 +39,20 @@ export const fonteSupabase: Fonte = {
   },
 };
 
-// As rodadas que têm painel, agrupadas por marca, cada lista da mais nova para a mais velha. O banco já devolve nessa
-// ordem; a ordenação aqui só garante, caso a ordem mude.
+// A ordem das rodadas, a mesma do Python (leitura.ultima_rodada) e de geo.listar_rodadas: dia mais novo primeiro; no
+// mesmo dia, a sem sufixo (AAAA-MM-DD, a oficial) antes das de sufixo (conferência); entre as de sufixo, o texto em
+// ordem decrescente, como o max do Python. A primeira da lista é a que o app abre.
+export function compararRodadas(a: string, b: string): number {
+  const da = a.slice(0, 10);
+  const db = b.slice(0, 10);
+  if (da !== db) return da < db ? 1 : -1;
+  const oa = a.length === 10;
+  const ob = b.length === 10;
+  if (oa !== ob) return oa ? -1 : 1;
+  return a < b ? 1 : a > b ? -1 : 0;
+}
+
+// As rodadas que têm painel, agrupadas por marca, cada lista na ordem de compararRodadas.
 export function rodadasComPainel(rodadas: Rodada[]): Map<string, Rodada[]> {
   const porMarca = new Map<string, Rodada[]>();
   for (const r of rodadas) {
@@ -49,6 +61,6 @@ export function rodadasComPainel(rodadas: Rodada[]): Map<string, Rodada[]> {
     lista.push(r);
     porMarca.set(r.marca, lista);
   }
-  for (const lista of porMarca.values()) lista.sort((a, b) => (a.rodada < b.rodada ? 1 : a.rodada > b.rodada ? -1 : 0));
+  for (const lista of porMarca.values()) lista.sort((a, b) => compararRodadas(a.rodada, b.rodada));
   return porMarca;
 }
