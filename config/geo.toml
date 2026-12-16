@@ -60,8 +60,12 @@ preco_busca = 0.010
 # real (15/12/2026) a busca obrigada funcionou com o teto de uma chamada.
 opcoes = { forcar_busca = true }
 
+# Conferido em chamada real em 16/12/2026 (execução 49687990284 do Actions),
+# com crédito comprado na conta: a Agent API não aceita o crédito de cadastro
+# nem a assinatura Pro. A resposta cita as fontes como link no texto, e não
+# em anotação. O custo vem da própria API (US$ 0,005 na pergunta conferida).
 [motores.perplexity]
-ativo = false
+ativo = true
 modelo = "perplexity/sonar"
 selo = "decisão"
 buscas_max = 1

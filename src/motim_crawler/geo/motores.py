@@ -65,6 +65,8 @@ _CORTAR_DO_CRU = frozenset({"encrypted_content", "encrypted_index", "signature",
 _HOST_REDIRECIONADOR_GEMINI = "vertexaisearch.cloud.google.com"
 _DOMINIO = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
 _MARCADOR_PERPLEXITY = re.compile(r"\[(?:web:)?(\d{1,3})\]")
+# O link em Markdown do texto, [nome](endereço): é como a Perplexity cita na resposta real (16/12/2026).
+_LINK_NO_TEXTO = re.compile(r"\]\((https?://[^\s()<>\"]+)\)")
 
 
 @dataclass(frozen=True)
@@ -413,6 +415,10 @@ def perguntar_perplexity(pedido: Pedido, transporte: Transporte) -> Resposta:
                         if isinstance(nota, dict) and nota.get("type") == "url_citation":
                             fontes.juntar(nota.get("url"), nota.get("title"), citada=True)
     inteiro = "".join(texto)
+    # Na resposta real as anotações vêm vazias e a citação é um link no texto. O link que não está entre os
+    # resultados da busca entra como fonte citada do mesmo jeito: a IA mandou o leitor para lá.
+    for endereco in _LINK_NO_TEXTO.findall(inteiro):
+        fontes.juntar(endereco.rstrip(".,;:"), citada=True)
     # O marcador [n] do texto aponta para o resultado de número n.
     for numero in _MARCADOR_PERPLEXITY.findall(inteiro):
         if int(numero) in por_numero and int(numero) not in ambiguos:

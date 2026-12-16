@@ -16,9 +16,9 @@
 #   passo.
 #
 # Para conferir um motor desligado sem ligá-lo na rotina: disparo manual com
-# motores "perplexity" (ou "gemini"), limite 1 e rodada com sufixo
-# (2026-12-16-teste). Em 15/12/2026 os dois recusaram a chave por falta de
-# crédito pago na conta.
+# motores "gemini", limite 1 e rodada com sufixo (2026-12-16-teste). O Gemini
+# segue desligado: em 15/12/2026 recusou a chave por cota (a busca do Google
+# não existe no plano gratuito). A Perplexity foi conferida assim em 16/12.
 #
 # Limite conhecido: cada execução começa sem as respostas da anterior. Rodar de
 # novo no mesmo dia refaz o pool inteiro (e paga de novo); para uma segunda

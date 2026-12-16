@@ -247,3 +247,30 @@ def test_a_mascara_de_chave_nao_come_palavra_comum_nem_nome_de_modelo():
     colada = perguntar("gemini", falso.TransporteGeoFalso(gemini=[falso.erro(
         403, "PERMISSION_DENIED", "chavesk-Sint3tica0Aa e api_key_sk-proj-Sint3tica-Bb1 e keyAIzaSint3tica-Cc2")]))
     assert "Sint3tica" not in colada.detalhe and colada.detalhe.count("[oculto]") == 3
+
+
+def test_perplexity_na_forma_da_resposta_real_conta_o_link_do_texto_como_fonte_citada():
+    """A forma da primeira resposta real (16/12/2026), com conteúdo sintético: anotações vazias, link no texto."""
+    texto = ("A Acme é uma boa opção, e a Rival também.\n\n**Fontes:** [Acme](https://www.acme.example/sobre/) · "
+             "[Guia de agências](https://guia.example/agencias?utm_source=perplexity).")
+    resultados = [{"id": i, "url": u, "title": f"Resultado {i}", "snippet": "trecho", "source": "web",
+                   "date": "2026-11-01", "last_updated": "2026-12-01"}
+                  for i, u in enumerate(("https://acme.example/sobre", "https://rival.example/"), 1)]
+    corpo = {"id": "resp_sintetica", "object": "response", "status": "completed", "model": "perplexity/sonar",
+             "error": None, "incomplete_details": None, "tools": [{"type": "web_search"}],
+             "output": [{"type": "search_results", "queries": ["agência sintética", "melhor agência"],
+                         "results": resultados},
+                        {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+                         "content": [{"type": "output_text", "text": texto, "annotations": []}]}],
+             "usage": {"input_tokens": 5096, "output_tokens": 504, "total_tokens": 5600,
+                       "tool_calls_details": {"search_web": {"cost_usd": 0.0025, "invocation": 1}},
+                       "cost": {"currency": "USD", "input_cost": 0.00014, "output_cost": 0.00126,
+                                "cache_creation_cost": 0.00113, "tool_calls_cost": 0.0025, "total_cost": 0.00503}}}
+    resposta = perguntar("perplexity", falso.TransporteGeoFalso(perplexity=[falso._http(corpo)]))
+
+    assert resposta.desfecho == motores.RECEBIDA and resposta.buscas == 1 and resposta.custo_informado == 0.00503
+    assert resposta.consultas == ("agência sintética", "melhor agência")
+    # O link para a página que a busca achou marca a fonte como citada (com www e barra final de diferença); a
+    # página só consultada fica como consultada; o link que não veio da busca entra como fonte citada.
+    assert [(f.dominio, f.citada) for f in resposta.fontes] == [
+        ("acme.example", True), ("rival.example", False), ("guia.example", True)]
