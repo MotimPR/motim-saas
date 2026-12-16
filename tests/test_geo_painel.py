@@ -253,6 +253,15 @@ def test_configuracao_de_tipos_e_de_links(tmp_path: Path):
     assert tipos.tipo("g1.globo.com") == "jornalismo" and tipos.tipo("pt.wikipedia.org") == "enciclopedia"
     assert tipos.tipo("www.gov.br") == "governo_academia" and tipos.tipo("desconhecido.example") is None
     assert tipos.tipo("folha.uol.com.br") == "jornalismo"  # o domínio mais longo vence
+    # Agência fora da lista de concorrentes tem tipo próprio; a que está no pool aparece como concorrente.
+    assert tipos.tipo("www.grupoinpress.com.br") == "agencia"
+    assert tipos.tipo("agencies.semrush.com") == "lista_ranking" and tipos.tipo("semrush.com") is None
+    pool = next(p for p in carregar_pools(PASTA_POOLS_PADRAO) if p.slug == "motim")
+    assert painel._tipo("www.grupoinpress.com.br", pool, tipos) == "agencia"
+    assert painel._tipo("dialetto.com.br", pool, tipos) == "concorrente"
+    # Todo tipo que o painel conhece tem nome na página: um tipo novo sem nome apareceria cru ("agencia").
+    from motim_crawler.geo import painel_leitura
+    assert set(painel.TIPOS_DE_FONTE) == set(painel_leitura.TIPOS)
     # O cadastro de links do repositório é legível pelo painel (o leitor recusa campo faltando e link repetido),
     # e o dicionário não é lido como pool.
     cadastro = painel.carregar_links(PASTA_POOLS_PADRAO / "links" / "motim.toml")

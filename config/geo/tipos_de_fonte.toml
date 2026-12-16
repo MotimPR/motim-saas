@@ -13,9 +13,16 @@
 # Trocar qualquer linha muda a versão: atualize o campo abaixo junto.
 #
 # Tipos aceitos: jornalismo, sala_de_imprensa, lista_ranking, reputacao,
-# enciclopedia, forum, video, rede_social, governo_academia.
+# enciclopedia, forum, video, rede_social, governo_academia, agencia.
+#
+# "agencia" é o site de uma agência de comunicação, de assessoria de imprensa
+# ou de RP. Quando a agência está no pool como concorrente, o pool vence e ela
+# aparece como concorrente; o dicionário cobre as agências fora da lista.
+#
+# Cada domínio entra só depois de conferido no próprio site (título e
+# descrição da página inicial).
 
-versao = "2026-12-15"
+versao = "2026-12-16"
 
 [dominios]
 # Jornalismo: grandes veículos brasileiros e agências de notícia.
@@ -44,6 +51,9 @@ versao = "2026-12-15"
 "braziljournal.com" = "jornalismo"
 "neofeed.com.br" = "jornalismo"
 "agenciabrasil.ebc.com.br" = "jornalismo"
+# Portais regionais, vistos nas respostas de teste de 15 e 16/12.
+"cabrobonews.com.br" = "jornalismo"
+"al1.com.br" = "jornalismo"
 
 # Sala de imprensa e distribuição de release.
 "prnewswire.com" = "sala_de_imprensa"
@@ -53,6 +63,10 @@ versao = "2026-12-15"
 
 # Lista ou ranking de terceiros (diretório de agências com ranking).
 "clutch.co" = "lista_ranking"
+"designrush.com" = "lista_ranking"
+"techbehemoths.com" = "lista_ranking"
+"agencies.semrush.com" = "lista_ranking"
+"guiaparamelhorcontratar.com" = "lista_ranking"
 
 # Reputação e avaliações.
 "reclameaqui.com.br" = "reputacao"
@@ -79,6 +93,17 @@ versao = "2026-12-15"
 "x.com" = "rede_social"
 "twitter.com" = "rede_social"
 "tiktok.com" = "rede_social"
+
+# Agências de comunicação fora da lista de concorrentes, vistas nas respostas de
+# teste de 15 e 16/12 (conferidas no site em 16/12).
+"agenciacontatto.com.br" = "agencia"
+"grupoinpress.com.br" = "agencia"
+"pressup.com.br" = "agencia"
+"mclair.com.br" = "agencia"
+"lapresse.com.br" = "agencia"
+"tramaweb.com.br" = "agencia"
+"camp1.co" = "agencia"
+"prlab.co" = "agencia"
 
 # Governo e academia.
 "gov.br" = "governo_academia"

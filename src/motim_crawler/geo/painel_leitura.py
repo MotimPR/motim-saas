@@ -57,6 +57,7 @@ TIPOS = {
     "video": ("Vídeo", "de vídeos"),
     "rede_social": ("Redes sociais", "de redes sociais"),
     "governo_academia": ("Governo e universidades", "de sites de governo e de universidades"),
+    "agencia": ("Agências de comunicação", "de sites de agências de comunicação"),
     "nao_classificado": ("Ainda sem tipo", "de sites ainda sem tipo"),
     "sem_dominio": ("Sem endereço legível", "de fontes sem endereço legível"),
 }
