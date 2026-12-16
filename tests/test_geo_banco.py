@@ -104,7 +104,7 @@ class PostgrestFalso:
 def linha(prompt: str = "acme-01", motor: str = "claude", marca: str = "acme", rodada: str = "2026-12-16",
           fontes: list | None = None, **extra) -> dict:
     base = {"v": 1, "rodada": rodada, "marca": marca, "prompt_id": prompt, "motor": motor,
-            "coletado_em": "2026-12-16T03:12:00+00:00", "origem": "api", "desfecho": "ok", "texto": TEXTO_SECRETO,
+            "coletado_em": "2026-12-16T03:12:00+00:00", "origem": "api", "desfecho": "recebida", "texto": TEXTO_SECRETO,
             "fontes": [{"url": "https://rival.example/a", "titulo": "A", "dominio": "rival.example", "citada": True},
                        {"url": "https://outro.example/b", "titulo": None, "dominio": "outro.example", "citada": False}]
             if fontes is None else fontes,
@@ -158,7 +158,7 @@ def test_grava_rodada_respostas_e_fontes(dados, rodar):
         ("claude", "acme-01", 1), ("chatgpt", "acme-01", 1), ("claude", "acme-02", 1)]
     primeira = respostas[0]
     assert primeira["registro"] == linha("acme-01", "claude")  # a linha inteira, com o cru
-    assert primeira["texto"] == TEXTO_SECRETO and primeira["desfecho"] == "ok"
+    assert primeira["texto"] == TEXTO_SECRETO and primeira["desfecho"] == "recebida"
     assert primeira["coletado_em"] == "2026-12-16T03:12:00+00:00" and primeira["custo_usd"] == 0.0123
     fontes = servidor.tabelas["fontes"]
     assert [(f["resposta_id"], f["posicao"], f["url"], f["citada"]) for f in fontes] == [
@@ -461,3 +461,111 @@ def test_limpo_nao_mexe_no_que_ja_vale():
     valor = {"a": [1, 2.5, True, None, "texto com acento é ç"], "b": {"c": "ok"}}
     trocas = [0]
     assert banco._limpo(valor, trocas) == valor and trocas == [0]
+
+
+def gravar_falhas(dados: Path, rodada: str, *linhas: dict) -> None:
+    pasta = dados / "rodadas"
+    pasta.mkdir(parents=True, exist_ok=True)
+    with (pasta / f"{rodada}.falhas.jsonl").open("a", encoding="utf-8", newline="\n") as arquivo:
+        for l in linhas:
+            arquivo.write(json.dumps(l, ensure_ascii=False) + "\n")
+
+
+def falha(prompt: str = "acme-02", motor: str = "chatgpt", desfecho: str = "erro_conta", **extra) -> dict:
+    """A linha do arquivo de falhas, como a ``coleta`` escreve: sem texto, sem fontes e sem o corpo cru."""
+    campos = {"desfecho": desfecho, "texto": None, "fontes": [], "detalhe": "HTTP 401 invalid_api_key",
+              "custo_usd": None, "coletado_em": "2026-12-16T03:13:00+00:00", **extra}
+    base = linha(prompt, motor, **campos)
+    del base["cru"]
+    return base
+
+
+def test_pergunta_sem_resposta_do_arquivo_de_falhas_entra_com_o_desfecho(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01", "claude"))
+    gravar_falhas(dados, "2026-12-16", falha("acme-01", "chatgpt"),
+                  falha("acme-02", "claude", "erro", custo_usd=0.034, detalhe="resposta sem texto"))
+    servidor = PostgrestFalso()
+    codigo, saida, erro = rodar(servidor)
+    assert codigo == SAIDA_OK, erro
+    respostas = servidor.tabelas["respostas"]
+    assert [(r["prompt_id"], r["motor"], r["desfecho"], r["texto"], r["custo_usd"]) for r in respostas] == [
+        ("acme-01", "claude", "recebida", TEXTO_SECRETO, 0.0123), ("acme-01", "chatgpt", "erro_conta", None, None),
+        ("acme-02", "claude", "erro", None, 0.034)]
+    assert respostas[1]["registro"]["detalhe"] == "HTTP 401 invalid_api_key"
+    assert {f["resposta_id"] for f in servidor.tabelas["fontes"]} == {respostas[0]["id"]}
+    assert "2 perguntas sem resposta no arquivo de falhas" in saida
+    assert "3 coletas no banco (3 novas), 2 fontes conferidas" in saida
+
+
+def test_rodada_so_com_falhas_tambem_vai_ao_banco(dados, rodar):
+    gravar_falhas(dados, "2026-12-16", falha("acme-01", "claude", "transitorio"))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert rodar(PostgrestFalso(), "--rodada", "2026-12-16")[0] == SAIDA_OK
+    assert [r["desfecho"] for r in servidor.tabelas["respostas"]] == ["transitorio"]
+
+
+def test_falha_ilegivel_tambem_e_saida_5(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha())
+    gravar_falhas(dados, "2026-12-16", falha())
+    with (dados / "rodadas" / "2026-12-16.falhas.jsonl").open("ab") as arquivo:
+        arquivo.write(b'{"marca": "acme", "prompt_id": "acme-03", "motor": "cla')
+    codigo, _, erro = rodar(PostgrestFalso())
+    assert codigo == SAIDA_DESCARTOU and "1 ilegíveis" in erro
+
+
+def test_linha_cortada_no_meio_de_um_caractere_e_ilegivel_e_as_outras_sao_gravadas(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"))
+    with (dados / "rodadas" / "2026-12-16.jsonl").open("ab") as arquivo:
+        arquivo.write('{"marca": "acme", "texto": "atençã'.encode("utf-8")[:-1] + b"\n")
+    gravar_arquivo(dados, "2026-12-16", linha("acme-02"))
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_DESCARTOU and "1 ilegíveis" in erro
+    assert [r["prompt_id"] for r in servidor.tabelas["respostas"]] == ["acme-01", "acme-02"]
+
+
+def test_erro_da_api_numa_marca_nao_para_as_outras(dados, rodar):
+    gravar_arquivo(dados, "2026-12-16", linha("acme-01"), linha("beta-01", marca="beta"))
+    gravar_arquivo(dados, "2026-12-17", linha("acme-01", rodada="2026-12-17"))
+    servidor = PostgrestFalso()
+    servidor.falhas = [RespostaHttp(400, {}, b'{"code": "PGRST100", "message": "pedido recusado"}')]
+    codigo, saida, erro = rodar(servidor)
+    assert codigo == SAIDA_FALHA
+    assert "erro: acme 2026-12-16: " in erro and "1 marcas e rodadas não foram gravadas por inteiro" in erro
+    assert [(r["marca"], r["rodada"]) for r in servidor.tabelas["rodadas"]] == [
+        ("beta", "2026-12-16"), ("acme", "2026-12-17")]
+    # Gravar de novo completa a que faltou, sem duplicar as outras.
+    assert rodar(servidor)[0] == SAIDA_OK
+    assert len(servidor.tabelas["rodadas"]) == 3 and len(servidor.tabelas["respostas"]) == 3
+
+
+def test_da_coleta_ao_banco_erro_falta_de_credito_e_motor_parado_entram(tmp_path, dados, rodar, relogio,
+                                                                       monkeypatch):
+    """O achado da revisão da #65: a rodada com erro saía parcial e o gravador saía 0 com uma resposta só."""
+    import geo_falso as falso
+    from motim_crawler.geo.__main__ import SAIDA_FALHA as RODADA_FALHA
+    from motim_crawler.geo.__main__ import main as geo
+    from motim_crawler.geo.config import CAMINHO_PADRAO
+
+    falso.escrever_pool(tmp_path / "pools")
+    for variavel in ("MOTIM_ANTHROPIC_TOKEN", "MOTIM_OPENAI_TOKEN"):
+        monkeypatch.setenv(variavel, falso.CHAVE_FALSA)
+    config = tmp_path / "geo.toml"
+    config.write_text(CAMINHO_PADRAO.read_text(encoding="utf-8").replace("paralelo = 4", "paralelo = 1"),
+                      encoding="utf-8")
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude(), falso.claude("  ", citadas=())],
+                                          chatgpt=[falso.erro(401, "invalid_api_key")])
+    codigo = geo(["rodada", "--pools", str(tmp_path / "pools"), "--dados", str(dados), "--apply", "--motor",
+                  "claude", "--motor", "chatgpt", "--config", str(config)], transporte=transporte, relogio=relogio,
+                 saida=io.StringIO(), erro=io.StringIO(), dormir=lambda _: None)
+    assert codigo == RODADA_FALHA  # o ChatGPT parou: a rodada é falha, e não parcial
+    servidor = PostgrestFalso()
+    codigo, _, erro = rodar(servidor)
+    assert codigo == SAIDA_OK, erro
+    respostas = sorted((r["prompt_id"][-2:], r["motor"], r["desfecho"]) for r in servidor.tabelas["respostas"])
+    assert respostas == [("01", "chatgpt", "erro_conta"), ("01", "claude", "recebida"),
+                         ("02", "chatgpt", "parado"), ("02", "claude", "erro")]
+    vazia = next(r for r in servidor.tabelas["respostas"] if r["desfecho"] == "erro")
+    assert vazia["custo_usd"] == pytest.approx(0.034) and vazia["registro"]["custo_origem"] == "estimado"
+    assert vazia["texto"] is None and "cru" not in vazia["registro"]

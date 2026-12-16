@@ -1,6 +1,7 @@
 """Junta o histórico das rodadas a partir dos artefatos do GitHub Actions.
 
-``python -m motim_crawler.geo.historico --destino DIR [--juntar DIR_LOCAL] [--ignorar-artefato NOME]``
+``python -m motim_crawler.geo.historico --destino DIR [--juntar DIR_LOCAL] [--ignorar-artefato NOME]
+[--so-da-main] [--com-falhas]``
 
 Cada execução do workflow começa sem as respostas das anteriores. Este comando
 reconstrói o histórico do zero: lista os artefatos ``geo-rodada-*`` do
@@ -25,6 +26,11 @@ Regras:
   redirecionamento é seguido à mão, sem o cabeçalho de autorização;
 - do zip só sai arquivo cujo nome base é rodada válida. O caminho que vem no
   zip nunca decide onde gravar;
+- ``--com-falhas`` traz também o arquivo de falhas de cada rodada
+  (``<rodada>.falhas.jsonl``), para o gravador do banco. O painel não usa;
+- ``--so-da-main`` aceita só artefato de execução da branch ``main``: é o modo
+  do gravador do banco, para coleta de teste numa branch não entrar como
+  coleta real;
 - nunca imprime o token, a consulta da URL assinada nem o conteúdo das
   respostas.
 
@@ -177,20 +183,30 @@ def _nome_base(nome: str) -> str:
     return re.split(r"[/\\]", nome)[-1]
 
 
+def _classificar(base: str, com_falhas: bool) -> tuple[str, bool] | None:
+    """A rodada e se é arquivo de falhas, para ``AAAA-MM-DD[-sufixo].jsonl`` e, com ``com_falhas``,
+    ``AAAA-MM-DD[-sufixo].falhas.jsonl``, pela mesma validação do nome de rodada de ``rodadas.py``."""
+    if not base.endswith(".jsonl"):
+        return None
+    nome, falhas = base[: -len(".jsonl")], False
+    if com_falhas and nome.endswith(rodadas.SUFIXO_FALHAS):
+        nome, falhas = nome[: -len(rodadas.SUFIXO_FALHAS)], True
+    try:
+        rodadas.conferir_rodada(nome)
+    except rodadas.ErroRodada:
+        return None
+    return nome, falhas
+
+
 def _e_rodada(base: str) -> bool:
     """``AAAA-MM-DD[-sufixo].jsonl``, pela mesma validação do nome de rodada de ``rodadas.py``."""
-    if not base.endswith(".jsonl"):
-        return False
-    try:
-        rodadas.conferir_rodada(base[: -len(".jsonl")])
-    except rodadas.ErroRodada:
-        return False
-    return True
+    return _classificar(base, False) is not None
 
 
-def _rodadas_do_zip(conteudo: bytes, onde: str) -> tuple[list[tuple[str, bytes]], int]:
-    """As rodadas de um zip, na ordem do zip, e quantas entradas foram ignoradas por não serem rodada."""
-    achadas: list[tuple[str, bytes]] = []
+def _rodadas_do_zip(conteudo: bytes, onde: str, com_falhas: bool = False) -> tuple[list[tuple[str, bool, bytes]], int]:
+    """As rodadas de um zip (nome, se é arquivo de falhas, conteúdo), na ordem do zip, e quantas entradas foram
+    ignoradas por não serem rodada."""
+    achadas: list[tuple[str, bool, bytes]] = []
     ignoradas = total = 0
     try:
         with zipfile.ZipFile(io.BytesIO(conteudo)) as arquivo:
@@ -198,7 +214,8 @@ def _rodadas_do_zip(conteudo: bytes, onde: str) -> tuple[list[tuple[str, bytes]]
                 if info.is_dir():
                     continue
                 base = _nome_base(info.filename)
-                if not _e_rodada(base):
+                classe = _classificar(base, com_falhas)
+                if classe is None:
                     ignoradas += 1
                     continue
                 if info.file_size > TETO_ENTRADA:
@@ -212,7 +229,7 @@ def _rodadas_do_zip(conteudo: bytes, onde: str) -> tuple[list[tuple[str, bytes]]
                 total += len(dados)
                 if total > TETO_DESCOMPACTADO:
                     raise ErroHistorico(f"{onde}: zip acima do teto de {TETO_DESCOMPACTADO} bytes descompactados")
-                achadas.append((base[: -len(".jsonl")], dados))
+                achadas.append((classe[0], classe[1], dados))
     except ErroHistorico:
         raise
     except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError,
@@ -221,9 +238,9 @@ def _rodadas_do_zip(conteudo: bytes, onde: str) -> tuple[list[tuple[str, bytes]]
     return achadas, ignoradas
 
 
-def _anexar(pasta: Path, rodada: str, dados: bytes) -> None:
+def _anexar(pasta: Path, rodada: str, dados: bytes, falhas: bool = False) -> None:
     """Acrescenta ao arquivo da rodada; uma linha sem quebra no fim não cola na primeira do próximo pedaço."""
-    caminho = rodadas.arquivo_da_rodada(pasta, rodada)
+    caminho = (rodadas.arquivo_de_falhas if falhas else rodadas.arquivo_da_rodada)(pasta, rodada)
     caminho.parent.mkdir(parents=True, exist_ok=True)
     falta_quebra = caminho.is_file() and caminho.stat().st_size > 0
     if falta_quebra:
@@ -234,14 +251,24 @@ def _anexar(pasta: Path, rodada: str, dados: bytes) -> None:
         arquivo.write((b"\n" if falta_quebra else b"") + dados)
 
 
-def _escolher(artefatos: list[dict], ignorar: str | None) -> list[dict]:
-    """Os ``geo-rodada-*`` não expirados, fora o artefato ignorado (nome exato), do mais antigo para o mais novo."""
+def _da_main(artefato: dict) -> bool:
+    execucao = artefato.get("workflow_run")
+    return isinstance(execucao, dict) and execucao.get("head_branch") == "main"
+
+
+def _escolher(artefatos: list[dict], ignorar: str | None, so_da_main: bool = False) -> list[dict]:
+    """Os ``geo-rodada-*`` não expirados, fora o artefato ignorado (nome exato), do mais antigo para o mais novo.
+
+    Com ``so_da_main``, só os de execução da branch ``main``.
+    """
     escolhidos = []
     for artefato in artefatos:
         nome = artefato.get("name")
         if not isinstance(nome, str) or not nome.startswith(PREFIXO) or artefato.get("expired") is not False:
             continue
         if ignorar is not None and nome == ignorar:
+            continue
+        if so_da_main and not _da_main(artefato):
             continue
         escolhidos.append(artefato)
     return sorted(escolhidos, key=lambda a: (str(a.get("created_at", "")), int(a.get("id") or 0)))
@@ -254,6 +281,10 @@ def _argumentos() -> argparse.ArgumentParser:
     analisador.add_argument("--juntar", help="pasta local cujas rodadas/ entram por último (a rodada do dia)")
     analisador.add_argument("--ignorar-artefato",
                             help="nome exato do artefato que fica de fora (o da rodada do dia, que entra por --juntar)")
+    analisador.add_argument("--so-da-main", action="store_true",
+                            help="só artefatos de execução da branch main (o modo do gravador do banco)")
+    analisador.add_argument("--com-falhas", action="store_true",
+                            help="traz também os arquivos de falhas das rodadas (<rodada>.falhas.jsonl)")
     return analisador
 
 
@@ -270,9 +301,12 @@ def _juntar(args: argparse.Namespace, repositorio: str, token: str, transporte: 
     obra = Path(tempfile.mkdtemp(prefix=".historico-", dir=destino.parent))
     try:
         cliente = _Cliente(token, transporte, dormir)
-        artefatos = _escolher(cliente.listar(repositorio), args.ignorar_artefato)
+        listados = cliente.listar(repositorio)
+        artefatos = _escolher(listados, args.ignorar_artefato, args.so_da_main)
+        fora_da_main = len(_escolher(listados, args.ignorar_artefato)) - len(artefatos) if args.so_da_main else 0
         print(f"{len(artefatos)} artefatos {PREFIXO}* não expirados a baixar"
-              + (f" (fora o {args.ignorar_artefato})" if args.ignorar_artefato is not None else ""),
+              + (f" (fora o {args.ignorar_artefato})" if args.ignorar_artefato is not None else "")
+              + (f"; {fora_da_main} de outra branch ficaram de fora" if fora_da_main else ""),
               file=saida)
         ignoradas = 0
         for artefato in artefatos:
@@ -283,18 +317,23 @@ def _juntar(args: argparse.Namespace, repositorio: str, token: str, transporte: 
             url = artefato.get("archive_download_url")
             if not isinstance(url, str):
                 raise ErroHistorico(f"{onde}: sem endereço de download")
-            achadas, fora = _rodadas_do_zip(cliente.baixar(url, onde), onde)
+            achadas, fora = _rodadas_do_zip(cliente.baixar(url, onde), onde, args.com_falhas)
             ignoradas += fora
             if not achadas:
                 print(f"aviso: {onde} não tem nenhum arquivo de rodada", file=erro)
-            for rodada, dados in achadas:
-                _anexar(obra, rodada, dados)
+            for rodada, de_falhas, dados in achadas:
+                _anexar(obra, rodada, dados, de_falhas)
         locais = 0
         if args.juntar:
             for rodada in rodadas.listar_rodadas(Path(args.juntar)):
                 _anexar(obra, rodada, rodadas.arquivo_da_rodada(Path(args.juntar), rodada).read_bytes())
                 locais += 1
+            if args.com_falhas:
+                for rodada in rodadas.listar_falhas(Path(args.juntar)):
+                    _anexar(obra, rodada, rodadas.arquivo_de_falhas(Path(args.juntar), rodada).read_bytes(), True)
         gravadas = rodadas.listar_rodadas(obra)
+        so_falhas = sorted(set(rodadas.listar_falhas(obra)) - set(gravadas)) if args.com_falhas else []
+        gravadas = sorted(set(gravadas) | set(so_falhas))
         if not gravadas:
             print("nenhuma rodada encontrada: nem artefato com rodada, nem rodada local para juntar", file=erro)
             return SAIDA_FALHA

@@ -10,6 +10,12 @@ que foi pedido (texto da pergunta, modelo, versão da configuração e do pool).
 Menção de marca não é gravada: é calculada na leitura, com o pool de hoje,
 para que um apelido novo valha também para as respostas antigas.
 
+A pergunta que terminou sem resposta (erro, falta de crédito, erro passageiro
+esgotado, motor parado) ganha uma linha em ``<dados>/rodadas/<rodada>.falhas.jsonl``,
+com o desfecho, o motivo e o custo perdido, para que tudo vá ao banco (regra do
+Felipe de 16/12/2026). Esse arquivo não entra na leitura nem na retomada: a
+pergunta que falhou é refeita na próxima execução da rodada.
+
 A pasta de dados fica fora do git (``data/``). É dado coletado de cliente.
 """
 
@@ -25,6 +31,7 @@ VERSAO_LINHA = 1
 BRASILIA = timezone(timedelta(hours=-3))
 _RODADA = re.compile(r"^\d{4}-\d{2}-\d{2}(?:-[a-z0-9]{1,12})?$")
 Chave = tuple[str, str, str]  # marca, id da pergunta, motor
+SUFIXO_FALHAS = ".falhas"
 
 
 class ErroRodada(ValueError):
@@ -47,6 +54,10 @@ def arquivo_da_rodada(dados: Path, rodada: str) -> Path:
     return Path(dados) / "rodadas" / f"{conferir_rodada(rodada)}.jsonl"
 
 
+def arquivo_de_falhas(dados: Path, rodada: str) -> Path:
+    return Path(dados) / "rodadas" / f"{conferir_rodada(rodada)}{SUFIXO_FALHAS}.jsonl"
+
+
 def listar_rodadas(dados: Path) -> list[str]:
     """As rodadas gravadas, da mais antiga para a mais nova."""
     pasta = Path(dados) / "rodadas"
@@ -55,19 +66,38 @@ def listar_rodadas(dados: Path) -> list[str]:
     return sorted(p.stem for p in pasta.glob("*.jsonl") if _RODADA.match(p.stem))
 
 
+def listar_falhas(dados: Path) -> list[str]:
+    """As rodadas que têm arquivo de falhas, da mais antiga para a mais nova."""
+    pasta = Path(dados) / "rodadas"
+    if not pasta.is_dir():
+        return []
+    fim = f"{SUFIXO_FALHAS}.jsonl"
+    nomes = (p.name[: -len(fim)] for p in pasta.glob(f"*{fim}"))
+    return sorted(n for n in nomes if _RODADA.match(n))
+
+
 def ler_rodada(dados: Path, rodada: str) -> tuple[list[dict], int]:
     """As linhas da rodada e quantas estavam ilegíveis (processo morto no meio de uma gravação)."""
-    caminho = arquivo_da_rodada(dados, rodada)
+    return _ler(arquivo_da_rodada(dados, rodada))
+
+
+def ler_falhas(dados: Path, rodada: str) -> tuple[list[dict], int]:
+    """As linhas de falha da rodada e quantas estavam ilegíveis."""
+    return _ler(arquivo_de_falhas(dados, rodada))
+
+
+def _ler(caminho: Path) -> tuple[list[dict], int]:
     if not caminho.is_file():
         return [], 0
     linhas, ilegiveis = [], 0
-    with caminho.open(encoding="utf-8") as arquivo:
+    # Lido em bytes e decodificado linha a linha: a linha cortada no meio de um caractere conta só como ilegível.
+    with caminho.open("rb") as arquivo:
         for bruta in arquivo:
             if not bruta.strip():
                 continue
             try:
-                linha = json.loads(bruta)
-            except ValueError:
+                linha = json.loads(bruta.decode("utf-8"))
+            except ValueError:  # o UnicodeDecodeError também é ValueError
                 ilegiveis += 1
                 continue
             if isinstance(linha, dict) and all(isinstance(linha.get(c), str) for c in ("marca", "prompt_id", "motor")):
@@ -84,8 +114,8 @@ def chave(linha: dict) -> Chave:
 class Gravador:
     """Acrescenta linhas ao arquivo da rodada. Seguro para várias threads; grava no disco a cada linha."""
 
-    def __init__(self, dados: Path, rodada: str) -> None:
-        self.caminho = arquivo_da_rodada(dados, rodada)
+    def __init__(self, dados: Path, rodada: str, *, falhas: bool = False) -> None:
+        self.caminho = (arquivo_de_falhas if falhas else arquivo_da_rodada)(dados, rodada)
         self._trava = threading.Lock()
 
     def gravar(self, linha: dict) -> None:

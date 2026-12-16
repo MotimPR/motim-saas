@@ -2,23 +2,28 @@
 
 ``python -m motim_crawler.geo.banco --dados DIR [--rodada NOME ...]``
 
-Lê ``DIR/rodadas/<rodada>.jsonl`` (o formato de ``rodadas.py``) e grava, por
-marca e rodada, uma linha em ``geo.rodadas``, uma em ``geo.respostas`` por
-coleta (pergunta, motor e hora da coleta, com a linha inteira do arquivo em
-``registro``) e as fontes de cada resposta em ``geo.fontes``. Sem
-``--rodada``, grava todas as rodadas da pasta. A leitura do painel
+Lê ``DIR/rodadas/<rodada>.jsonl`` e ``DIR/rodadas/<rodada>.falhas.jsonl`` (o
+formato de ``rodadas.py``) e grava, por marca e rodada, uma linha em
+``geo.rodadas``, uma em ``geo.respostas`` por coleta (pergunta, motor e hora da
+coleta, com a linha inteira do arquivo em ``registro``) e as fontes de cada
+resposta em ``geo.fontes``. Sem ``--rodada``, grava todas as rodadas da pasta. A leitura do painel
 (``geo.paineis``) fica para a PR 3b (MOT-418).
 
 Regra do Felipe (16/12/2026): tudo sempre é gravado no banco. Por isso:
-- toda coleta entra, com qualquer desfecho (erro e falta de crédito também) e
-  o custo. Uma reexecução da mesma rodada paga as IAs de novo e vira outra
+- toda coleta entra, com qualquer desfecho e o custo. A pergunta que ficou sem
+  resposta (erro, falta de crédito, erro passageiro esgotado, motor parado,
+  erro interno) vem do arquivo de falhas da rodada e entra com o desfecho
+  dela, sem texto e sem fontes: quem lê ``geo.respostas`` conta como resposta
+  só ``recebida``, ``truncada`` e ``recusada``. Uma reexecução da mesma rodada paga as IAs de novo e vira outra
   linha, porque a chave única de ``geo.respostas`` inclui a hora da coleta
   (migração ``saas_geo_2``). A primeira coleta de cada pergunta é a de menor
   ``coletado_em``, como na leitura do painel;
-- linha que o banco não consegue guardar (JSON cortado, sem marca, pergunta,
-  motor, desfecho ou hora com fuso) não para a gravação das outras, mas a
-  saída é 5, e o workflow fica vermelho. Rodada sem nenhuma linha gravável é
-  falha (1).
+- linha que o banco não consegue guardar (JSON cortado, mesmo no meio de um
+  caractere, sem marca, pergunta, motor, desfecho ou hora com fuso) não para a
+  gravação das outras, mas a saída é 5, e o workflow fica vermelho. Rodada sem
+  nenhuma linha gravável é falha (1);
+- erro da API numa marca não para as outras marcas e rodadas: elas são
+  gravadas, e a saída é 1 no fim.
 
 Outras regras:
 - gravar de novo a mesma linha do arquivo não duplica nada e não muda o que
@@ -185,6 +190,7 @@ class Leitura:
     ilegiveis: int = 0
     repetidas: int = 0
     trocas: int = 0
+    falhas: int = 0
 
 
 def ler_lotes(dados: Path, rodada: str) -> Leitura:
@@ -194,7 +200,10 @@ def ler_lotes(dados: Path, rodada: str) -> Leitura:
     artefato juntado duas vezes) conta como repetida. Duas coletas da mesma pergunta (reexecução) entram as duas.
     """
     linhas, ilegiveis = rodadas.ler_rodada(dados, rodada)
-    leitura = Leitura([], ilegiveis=ilegiveis)
+    falhas, ilegiveis_falhas = rodadas.ler_falhas(dados, rodada)
+    # As respostas vêm antes das falhas: na mesma coleta repetida, vale a resposta.
+    linhas = linhas + falhas
+    leitura = Leitura([], ilegiveis=ilegiveis + ilegiveis_falhas, falhas=len(falhas))
     por_marca: dict[str, Lote] = {}
     vistas: set[tuple[str, str, str, datetime]] = set()
     for linha in linhas:
@@ -411,7 +420,7 @@ def _gravar(args: argparse.Namespace, url: str, chave: str, execucao: int | None
     except rodadas.ErroRodada as exc:
         print(f"erro: {exc}", file=erro)
         return SAIDA_ARGUMENTO
-    disponiveis = rodadas.listar_rodadas(dados)
+    disponiveis = sorted(set(rodadas.listar_rodadas(dados)) | set(rodadas.listar_falhas(dados)))
     faltam = [r for r in pedidas if r not in disponiveis]
     if faltam:
         print(f"erro: rodada sem arquivo em {dados}: {', '.join(faltam)}", file=erro)
@@ -421,24 +430,31 @@ def _gravar(args: argparse.Namespace, url: str, chave: str, execucao: int | None
         print(f"erro: nenhuma rodada para gravar em {dados}", file=erro)
         return SAIDA_FALHA
     cliente = _Cliente(url, chave, transporte, dormir)
-    de_fora = lotes = 0
-    try:
-        for rodada in dict.fromkeys(escolhidas):
-            leitura = ler_lotes(dados, rodada)
-            de_fora += leitura.descartadas + leitura.ilegiveis
-            lotes += len(leitura.lotes)
-            avisos = [f"{n} {nome}" for n, nome in ((leitura.descartadas, "descartadas sem o mínimo"),
-                                                    (leitura.ilegiveis, "ilegíveis"),
-                                                    (leitura.repetidas, "repetidas (vale a primeira)"),
-                                                    (leitura.trocas, "com valor trocado (U+FFFD ou nulo)")) if n]
-            if avisos:
-                print(f"aviso: rodada {rodada}: linhas " + "; ".join(avisos), file=erro)
-            if not leitura.lotes:
-                print(f"aviso: rodada {rodada} sem nenhuma resposta para gravar", file=erro)
-            for lote in leitura.lotes:
+    de_fora = lotes = com_erro = 0
+    for rodada in dict.fromkeys(escolhidas):
+        leitura = ler_lotes(dados, rodada)
+        de_fora += leitura.descartadas + leitura.ilegiveis
+        lotes += len(leitura.lotes)
+        avisos = [f"{n} {nome}" for n, nome in ((leitura.descartadas, "descartadas sem o mínimo"),
+                                                (leitura.ilegiveis, "ilegíveis"),
+                                                (leitura.repetidas, "repetidas (vale a primeira)"),
+                                                (leitura.trocas, "com valor trocado (U+FFFD ou nulo)")) if n]
+        if avisos:
+            print(f"aviso: rodada {rodada}: linhas " + "; ".join(avisos), file=erro)
+        if leitura.falhas:
+            print(f"rodada {rodada}: {leitura.falhas} perguntas sem resposta no arquivo de falhas", file=saida)
+        if not leitura.lotes:
+            print(f"aviso: rodada {rodada} sem nenhuma resposta para gravar", file=erro)
+        for lote in leitura.lotes:
+            try:
                 gravar_lote(cliente, lote, execucao, saida)
-    except ErroBanco as exc:
-        print(f"erro: {exc}. O que já foi gravado fica no banco; gravar de novo completa sem duplicar.", file=erro)
+            except ErroBanco as exc:
+                # A próxima marca e a próxima rodada são gravadas do mesmo jeito; a saída é falha no fim.
+                com_erro += 1
+                print(f"erro: {lote.marca} {lote.rodada}: {exc}", file=erro)
+    if com_erro:
+        print(f"erro: {com_erro} marcas e rodadas não foram gravadas por inteiro. O que já foi gravado fica no banco; "
+              "gravar de novo completa sem duplicar.", file=erro)
         return SAIDA_FALHA
     if not lotes:
         print("erro: nenhuma linha gravável nas rodadas escolhidas", file=erro)

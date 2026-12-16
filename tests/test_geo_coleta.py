@@ -245,3 +245,68 @@ def test_na_retomada_o_motor_que_ja_tinha_resposta_na_rodada_nao_e_mudo(ambiente
     codigo, _, erro = ambiente("rodada", "--apply", "--config", em_serie,
                                transporte=falso.TransporteGeoFalso(claude=[falso.erro(503)] * 3))
     assert codigo == SAIDA_PARCIAL and "motor sem nenhuma resposta" not in erro
+
+
+def test_pergunta_sem_resposta_ganha_linha_no_arquivo_de_falhas_que_vai_ao_banco(ambiente):
+    """Regra do Felipe (16/12/2026): tudo sempre é gravado no banco, inclusive erro e falta de crédito."""
+    transporte = falso.TransporteGeoFalso(claude=[falso.erro(503)] * 3 + [falso.claude("  ", citadas=())],
+                                          chatgpt=[falso.erro(401, "invalid_api_key")])
+    codigo, saida, erro = ambiente("rodada", "--apply", "--motor", "claude", "--motor", "chatgpt",
+                                   "--config", str(_config_em_serie(ambiente.pools.parent)), transporte=transporte)
+    assert codigo == SAIDA_FALHA and "4 perguntas sem resposta registradas em 2026-11-13.falhas.jsonl" in saida
+    assert rodadas.ler_rodada(ambiente.dados, RODADA) == ([], 0)  # nenhuma resposta, e a leitura não vê as falhas
+    assert rodadas.listar_rodadas(ambiente.dados) == [] and rodadas.listar_falhas(ambiente.dados) == [RODADA]
+    falhas, ilegiveis = rodadas.ler_falhas(ambiente.dados, RODADA)
+    assert ilegiveis == 0
+    por_chave = {(l["prompt_id"][-2:], l["motor"]): l for l in falhas}
+    assert {k: v["desfecho"] for k, v in por_chave.items()} == {
+        ("01", "claude"): "transitorio", ("01", "chatgpt"): "erro_conta", ("02", "claude"): "erro",
+        ("02", "chatgpt"): coleta.PARADO}
+    esgotada, conta = por_chave[("01", "claude")], por_chave[("01", "chatgpt")]
+    assert esgotada["tentativas"] == 3 and esgotada["detalhe"].endswith("(3 tentativas)")
+    assert conta["detalhe"] == "HTTP 401 invalid_api_key" and falso.CHAVE_FALSA not in json.dumps(falhas)
+    vazia = por_chave[("02", "claude")]
+    assert (vazia["custo_usd"], vazia["custo_origem"]) == (pytest.approx(0.034), "estimado")
+    parada = por_chave[("02", "chatgpt")]
+    assert parada["tentativas"] == 0 and parada["custo_usd"] is None and parada["modelo"] is None
+    for l in falhas:
+        assert (l["v"], l["rodada"], l["marca"], l["origem"]) == (1, RODADA, "acme", "api")
+        assert l["texto"] is None and l["fontes"] == [] and "cru" not in l and l["coletado_em"].endswith("Z")
+        assert l["prompt"]["texto"] and l["modelo_pedido"] and len(l["config_versao"]) == 12
+
+    # A retomada não lê o arquivo de falhas: as quatro perguntas são refeitas.
+    codigo, saida, _ = ambiente("rodada", "--motor", "claude", "--motor", "chatgpt")
+    assert codigo == SAIDA_OK and "4 chamadas a fazer, 0 já gravadas" in saida
+
+
+def test_erro_do_proprio_codigo_tambem_ganha_linha_de_falha(ambiente, monkeypatch):
+    def quebra(*_args, **_kwargs):
+        raise KeyError("formato inesperado")
+
+    monkeypatch.setattr(coleta, "_linha", quebra)
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude()])
+    codigo, saida, _ = ambiente("rodada", "--apply", "--limite", "1", transporte=transporte)
+    assert codigo == SAIDA_FALHA and "1 perguntas sem resposta registradas" in saida
+    falhas, _ = rodadas.ler_falhas(ambiente.dados, RODADA)
+    assert [(l["desfecho"], l["detalhe"]) for l in falhas] == [(coleta.ERRO_INTERNO, "erro interno: KeyError")]
+
+
+def test_linha_de_falha_que_nao_foi_escrita_deixa_a_rodada_em_falha(ambiente, monkeypatch):
+    def quebra(*_args, **_kwargs):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(coleta, "_linha_de_falha", quebra)
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude(), falso.erro(418)])
+    codigo, _, erro = ambiente("rodada", "--apply", transporte=transporte)
+    # Sem a linha de falha, seria parcial (verde no workflow) e a pergunta não chegaria ao banco.
+    assert codigo == SAIDA_FALHA and "1 delas não ganharam linha no arquivo de falhas" in erro
+
+
+def test_linha_cortada_no_meio_de_um_caractere_e_so_ilegivel(tmp_path: Path):
+    gravador = rodadas.Gravador(tmp_path, RODADA)
+    gravador.gravar({"marca": "acme", "prompt_id": "acme-01", "motor": "claude"})
+    with rodadas.arquivo_da_rodada(tmp_path, RODADA).open("ab") as arquivo:
+        arquivo.write('{"marca": "acme", "texto": "atençã'.encode("utf-8")[:-1] + b"\n")
+    gravador.gravar({"marca": "acme", "prompt_id": "acme-02", "motor": "claude"})
+    linhas, ilegiveis = rodadas.ler_rodada(tmp_path, RODADA)
+    assert ilegiveis == 1 and [l["prompt_id"] for l in linhas] == ["acme-01", "acme-02"]
