@@ -177,6 +177,28 @@ def _sem_repetir(itens: list[object]) -> tuple[str, ...]:
     return tuple(vistos)
 
 
+def _cota_do_erro(erro: dict) -> str:
+    """Qual cota estourou, quando a API diz (o Google manda em ``details``): o nome da cota e o limite.
+
+    A mensagem do 429 do Gemini é a mesma para cota gratuita zerada e para limite por minuto; o nome da cota é o
+    que separa as duas.
+    """
+    achados: list[str] = []
+    for item in _lista(erro.get("details")):
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("reason"), str):
+            achados.append(item["reason"])
+        for violacao in _lista(item.get("violations")):
+            if not isinstance(violacao, dict):
+                continue
+            nome = violacao.get("quotaId") or violacao.get("quotaMetric") or violacao.get("subject")
+            if isinstance(nome, str) and nome:
+                limite = violacao.get("quotaValue")
+                achados.append(f"{nome} (limite {limite})" if isinstance(limite, (str, int)) else nome)
+    return "; ".join(_sem_repetir(achados))[:240]
+
+
 def _falha_http(resposta: RespostaHttp) -> Resposta:
     """Classifica uma resposta que não é 200. A mensagem da API entra no detalhe, menos no erro de chave (401)."""
     try:
@@ -187,6 +209,9 @@ def _falha_http(resposta: RespostaHttp) -> Resposta:
     detalhe = f"HTTP {resposta.status} {tipo}".strip()
     if resposta.status in _COM_MENSAGEM and isinstance(erro.get("message"), str):
         detalhe += ": " + _PARECE_CHAVE.sub("[oculto]", " ".join(erro["message"].split()))[:300]
+    cota = _cota_do_erro(erro) if resposta.status == 429 else ""
+    if cota:
+        detalhe += " [cota: " + _PARECE_CHAVE.sub("[oculto]", cota) + "]"
     espera = ler_retry_after(cabecalho(resposta.cabecalhos, "retry-after"))
     de_saldo = any(codigo in tipo for codigo in _CODIGOS_DE_SALDO)
     if (resposta.status in _TRANSITORIOS or resposta.status >= 500) and not de_saldo:

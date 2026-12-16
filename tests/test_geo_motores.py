@@ -274,3 +274,17 @@ def test_perplexity_na_forma_da_resposta_real_conta_o_link_do_texto_como_fonte_c
     # página só consultada fica como consultada; o link que não veio da busca entra como fonte citada.
     assert [(f.dominio, f.citada) for f in resposta.fontes] == [
         ("acme.example", True), ("rival.example", False), ("guia.example", True)]
+
+
+def test_o_429_do_google_diz_qual_cota_estourou():
+    corpo = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "You exceeded your current quota.",
+                       "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+                           {"quotaMetric": "generativelanguage.googleapis.com/metrica_sintetica",
+                            "quotaId": "PedidosPorDiaPorProjeto-FreeTier", "quotaValue": "0"}]},
+                           {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "30s"}, "lixo"]}}
+    falha = perguntar("gemini", falso.TransporteGeoFalso(gemini=[falso._http(corpo, 429)]))
+    assert falha.desfecho == motores.TRANSITORIO
+    assert falha.detalhe.endswith("[cota: PedidosPorDiaPorProjeto-FreeTier (limite 0)]")
+    # Sem os detalhes, o texto fica como era.
+    simples = perguntar("gemini", falso.TransporteGeoFalso(gemini=[falso.erro(429, "RESOURCE_EXHAUSTED")]))
+    assert "[cota" not in simples.detalhe
