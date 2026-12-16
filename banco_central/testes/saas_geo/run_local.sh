@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Ensaio das migrações saas_geo num Postgres 17 descartável (Docker), sem tocar o Supabase.
 # Uso, da raiz do repositório: bash banco_central/testes/saas_geo/run_local.sh
-# Etapa 1: aplica a saas_geo_1 e roda o ensaio 1. Etapa 2: aplica por cima a saas_geo_2 e roda o ensaio 2.
-# MIGRACAO=<arquivo> troca a saas_geo_1 ensaiada e MIGRACAO2=<arquivo> troca a saas_geo_2 (usados para conferir que o
-# ensaio pega erro). Sai 0 só se todos os casos das duas etapas derem "ok". O container sai sozinho (--rm) no fim, com
-# ou sem erro.
+# Etapa 1: aplica a saas_geo_1 e a saas_geo_2 e roda os ensaios 1 e 2. Etapa 2: aplica por cima a saas_geo_3 e roda o
+# ensaio 3 (depois da saas_geo_3 o ensaio 1 não vale mais: a conta logada perde o select direto).
+# MIGRACAO=<arquivo> troca a saas_geo_1 ensaiada, MIGRACAO2=<arquivo> troca a saas_geo_2 (MIGRACAO2=<arquivo vazio> ensaia
+# sem ela) e MIGRACAO3=<arquivo> troca a saas_geo_3: usados para conferir que o ensaio pega erro. Sai 0 só se todos os
+# casos dos três ensaios derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
@@ -46,11 +47,17 @@ sys.exit(1 if falhas or faltam else 0)
 rodar < "$aqui/0_auth_minimo_local.sql"
 
 rodar < "${MIGRACAO:-$raiz/banco_central/migracoes/20261216183622_saas_geo_1_membros_e_presenca_em_ia.sql}"
+rodar < "${MIGRACAO2:-$raiz/banco_central/migracoes/a_aplicar/saas_geo_2_toda_coleta_em_respostas.sql}"
+codigo=0
 saida1="$(rodar < "$aqui/1_acesso_por_membro.sql" 2>&1 || true)"
 echo "$saida1"
-conferir saas_geo_1 "$saida1" "a1,a2,a3,b1,b2,b3,b4,b5,b6,b7,b8,b9,b10,c1,c2,c3,d1,f1,e1"
-
-rodar < "${MIGRACAO2:-$raiz/banco_central/migracoes/a_aplicar/saas_geo_3_leitura_por_funcao.sql}"
-saida2="$(rodar < "$aqui/3_leitura_por_funcao.sql" 2>&1 || true)"
+conferir saas_geo_1 "$saida1" "a1,a2,a3,b1,b2,b3,b4,b5,b6,b7,b8,b9,b10,c1,c2,c3,d1,f1,e1" || codigo=1
+saida2="$(rodar < "$aqui/2_toda_coleta.sql" 2>&1 || true)"
 echo "$saida2"
-conferir saas_geo_3 "$saida2" "g1,g2,g3,g4,g5,g6,g7,g8,g9,g10,e1"
+conferir saas_geo_2 "$saida2" "g1,g2,g3,g4,g5" || codigo=1
+
+rodar < "${MIGRACAO3:-$raiz/banco_central/migracoes/a_aplicar/saas_geo_3_leitura_por_funcao.sql}"
+saida3="$(rodar < "$aqui/3_leitura_por_funcao.sql" 2>&1 || true)"
+echo "$saida3"
+conferir saas_geo_3 "$saida3" "g1,g2,g3,g4,g5,g6,g7,g8,g9,g10,e1" || codigo=1
+exit "$codigo"
