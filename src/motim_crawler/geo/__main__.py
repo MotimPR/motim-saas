@@ -3,10 +3,11 @@
 - ``validar``: lê a configuração e os pools e mostra o que seria rodado;
 - ``rodada``: roda o pool nas IAs. Simulação por padrão; ``--apply`` chama as
   APIs, que são pagas;
-- ``resumo``: a presença de cada marca numa rodada gravada.
+- ``resumo``: a presença de cada marca numa rodada gravada;
+- ``painel``: o painel em HTML, um arquivo só, com todas as rodadas gravadas.
 
 Códigos de saída: 0 certo; 1 falha (na rodada: nada gravado, motor parado ou
-motor sem nenhuma resposta na rodada); 2 argumento, inclusive rodada inválida;
+motor sem nenhuma resposta na rodada; no painel: nenhuma rodada legível); 2 argumento, inclusive rodada inválida;
 5 rodada parcial (todo motor tem resposta e parte das perguntas ficou sem); 7
 chave de API ausente.
 """
@@ -19,11 +20,13 @@ import sys
 import threading
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TextIO
 
 from motim_crawler.geo import coleta, leitura, rodadas
 from motim_crawler.geo.config import (MOTORES, PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, ConfigGeo, ErroConfigGeo,
                                       carregar_config, pasta_dados)
+from motim_crawler.geo.painel import ErroPainel
 from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.relogio import Relogio, relogio_sistema
@@ -48,7 +51,50 @@ def _argumentos() -> argparse.ArgumentParser:
     rodada.add_argument("--apply", action="store_true", help="chama as APIs de verdade (pagas)")
     resumo = comandos.add_parser("resumo", parents=[comum], help="a presença numa rodada gravada")
     resumo.add_argument("--rodada", help="nome da rodada (padrão: a última gravada)")
+    painel = comandos.add_parser("painel", parents=[comum], help="gera o painel em HTML")
+    painel.add_argument("--saida", required=True, help="arquivo HTML a gravar")
+    painel.add_argument("--aviso", help="faixa fixa no topo da página (por exemplo, para dados de demonstração)")
     return analisador
+
+
+def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relogio) -> int:
+    from motim_crawler.geo import painel
+
+    marcas = tuple(dict.fromkeys(args.marca))
+    if len(marcas) > 1:
+        print("o painel é de uma marca só: passe um --marca", file=erro)
+        return SAIDA_ARGUMENTO
+    pasta_pools = Path(args.pools) if args.pools else PASTA_POOLS_PADRAO
+    if marcas and not (pasta_pools / f"{marcas[0]}.toml").is_file():
+        print(f"marca sem pool em {pasta_pools}: {marcas[0]}", file=erro)
+        return SAIDA_ARGUMENTO
+    pools = carregar_pools(pasta_pools, marcas)
+    if len(pools) != 1:
+        print(f"há {len(pools)} pools em {pasta_pools}: escolha a marca com --marca", file=erro)
+        return SAIDA_ARGUMENTO
+    pool = pools[0]
+    destino = Path(args.saida)
+    if destino.suffix.lower() not in (".html", ".htm"):
+        print("--saida precisa terminar em .html", file=erro)
+        return SAIDA_ARGUMENTO
+    tipos = painel.carregar_tipos(pasta_pools / "tipos_de_fonte.toml")
+    links = painel.carregar_links(pasta_pools / "links" / f"{pool.slug}.toml")
+    dados = pasta_dados(args.dados)
+    try:
+        conteudo = painel.montar_dados(dados, pool, tipos, links, relogio=relogio, aviso=args.aviso)
+    except painel.SemRodada as exc:
+        print(f"{exc}. Nenhuma página foi gerada.", file=erro)
+        return SAIDA_FALHA
+    html = painel.montar_html(conteudo)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    temporario = destino.with_name(destino.name + ".parcial")
+    temporario.write_text(html, encoding="utf-8", newline="\n")
+    temporario.replace(destino)
+    cobertura = conteudo["cobertura"]
+    print(f"painel de {pool.marca.nome} gravado em {destino}: {cobertura['rodadas']} rodada{'s' if cobertura['rodadas'] != 1 else ''}, de "
+          f"{cobertura['primeira']} a {cobertura['ultima']}, {cobertura['respostas_validas']} respostas válidas, "
+          f"{len(html.encode('utf-8')) // 1024} KB", file=saida)
+    return SAIDA_OK
 
 
 def _carregar(args: argparse.Namespace) -> tuple[ConfigGeo, tuple[Pool, ...]]:
@@ -180,6 +226,8 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     except SystemExit as exc:
         return SAIDA_OK if exc.code in (0, None) else SAIDA_ARGUMENTO
     try:
+        if args.comando == "painel":
+            return _painel(args, saida, erro, relogio)
         config, pools = _carregar(args)
         if args.comando == "validar":
             return _validar(config, pools, saida)
@@ -189,7 +237,7 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     except rodadas.ErroRodada as exc:
         print(f"erro: {exc}", file=erro)
         return SAIDA_ARGUMENTO
-    except (ErroConfigGeo, ErroPool) as exc:
+    except (ErroConfigGeo, ErroPool, ErroPainel) as exc:
         print(f"erro: {exc}", file=erro)
         return SAIDA_FALHA
 

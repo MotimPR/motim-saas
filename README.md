@@ -684,7 +684,62 @@ python -m motim_crawler.geo resumo
 
 O workflow `.github/workflows/geo-monitor.yml` roda o pool nos dias úteis e por disparo manual, com as chaves nos segredos do repositório (`CLAUDE_API_KEY`, `CHATGPT_API_KEY`, `PERPLEXITY_API_KEY` e `GEMINI_API_KEY`). As respostas saem como artefato da execução, guardado por 90 dias.
 
-O que já foi conferido numa chamada real, com uma pergunta da MOTIM cada: o Claude e o ChatGPT (15/12/2026) e a Perplexity e o Gemini (16/12/2026). Os quatro estão ligados. A Perplexity e o Gemini só responderam com crédito pago na conta: a API de agente da Perplexity não aceita o crédito de cadastro nem a assinatura Pro, e a busca do Google não existe no plano gratuito dos modelos 3.x do Gemini (a API devolve 429 de cota). Na Perplexity o formato bateu com a documentação menos num ponto: a resposta cita as fontes como link no texto, e não em anotação nem em marcador numerado, e a leitura passou a contar o link como fonte citada. No Gemini o formato bateu; o endereço de cada fonte vem como redirecionador do Google e o domínio de verdade vem no título. A busca do Gemini entra a custo zero na estimativa porque a rotina fica dentro da franquia mensal do projeto (5 mil consultas; a conta está em `config/geo.toml`). Para conferir um motor sem rodar o pool inteiro: disparo manual do workflow com o motor, limite 1 e uma rodada com sufixo. O que falta: gravar no banco central (hoje é arquivo), o painel de leitura, a classificação de recomendação e tom, e o AI Overviews do Google.
+O que já foi conferido numa chamada real, com uma pergunta da MOTIM cada: o Claude e o ChatGPT (15/12/2026) e a Perplexity e o Gemini (16/12/2026). Os quatro estão ligados. A Perplexity e o Gemini só responderam com crédito pago na conta: a API de agente da Perplexity não aceita o crédito de cadastro nem a assinatura Pro, e a busca do Google não existe no plano gratuito dos modelos 3.x do Gemini (a API devolve 429 de cota). Na Perplexity o formato bateu com a documentação menos num ponto: a resposta cita as fontes como link no texto, e não em anotação nem em marcador numerado, e a leitura passou a contar o link como fonte citada. No Gemini o formato bateu; o endereço de cada fonte vem como redirecionador do Google e o domínio de verdade vem no título. A busca do Gemini entra a custo zero na estimativa porque a rotina fica dentro da franquia mensal do projeto (5 mil consultas; a conta está em `config/geo.toml`). Para conferir um motor sem rodar o pool inteiro: disparo manual do workflow com o motor, limite 1 e uma rodada com sufixo. O que falta: gravar no banco central (hoje é arquivo), a classificação de recomendação e tom, e o AI Overviews do Google.
+
+### Painel
+
+```
+python -m motim_crawler.geo painel --dados data/geo --saida painel.html
+python -m motim_crawler.geo painel --dados <pasta> --saida demo.html --aviso "Dados de demonstração"
+```
+
+Gera uma página HTML, num arquivo só, com todas as rodadas gravadas de uma marca (`--marca` quando houver mais de um pool). A página não faz nenhuma requisição externa: os gráficos são SVG desenhados por JavaScript puro, a fonte Lato vai embutida e a política de conteúdo bloqueia qualquer acesso de fora. A estatística e a agregação são feitas no Python (`painel.py` e `estatistica.py`, testadas); o JavaScript só desenha e filtra. `--aviso` põe uma faixa fixa no topo (para dados de demonstração). Códigos de saída: 0 gerou; 2 argumento inválido (inclusive `--saida` sem `.html`, marca sem pool ou mais de uma marca); 1 nenhuma rodada legível da marca, e nesse caso nenhuma página é gravada.
+
+O que mostra, com filtros de janela (última rodada, 4 semanas, todo o período), de perguntas (sem o nome da marca, que é o padrão; com o nome; todas) e de motor:
+
+1. **Visão geral**: por motor, presença no texto, site consultado e site citado, com a comparação com a janela anterior de mesmo tamanho, pareada por pergunta.
+2. **Evolução**: um quadro por motor, com o ponto de cada dia, a média móvel de 5 dias úteis com faixa, e as linhas de evento (troca do campo `modelo` do motor, mudança de `pool_versao` e de `config_versao`). Com link de PR cadastrado, uma segunda linha "com link de PR".
+3. **Perguntas**: mapa pergunta por dia de cada motor (apareceu, não apareceu, sem resposta, recusada, com forma além da cor) e tabela por pergunta com a taxa, a classe (sempre, às vezes, nunca), os concorrentes que aparecem quando a marca não aparece, as consultas de busca e a resposta mais recente de cada motor.
+4. **Concorrentes**: fatia de menções de cada marca acompanhada e a posição como dado secundário.
+5. **Fontes**: mix por tipo de fonte (consultada e citada), fatia de citações, tabela por domínio, tabela por link e os quatro quadrantes de marca mencionada x site citado, com a razão de chances.
+6. **Saúde da coleta**: por rodada e motor, respostas esperadas e recebidas, sem resposta, recusadas, truncadas, sem fonte, sem busca, modelo, consultas, tokens e custo; dias úteis sem rodada; rodadas de teste; linhas ilegíveis.
+
+Definições (todas sobre as respostas válidas, que são as gravadas menos as recusadas; pergunta sem resposta fica fora do denominador e aparece na saúde da coleta):
+
+| Métrica | Numerador | Denominador |
+|---|---|---|
+| Presença no texto | respostas com a marca no texto | respostas válidas |
+| Site consultado | respostas com o domínio da marca entre as fontes | respostas válidas |
+| Site citado | respostas com o domínio da marca entre as fontes citadas | respostas válidas |
+| Com link de PR | respostas com a marca no texto e algum link do cadastro entre as fontes | respostas válidas (as mesmas da presença) |
+| Fatia de menções | respostas em que a marca aparece | soma, sobre a marca e os concorrentes do pool, das respostas em que cada um aparece (no máximo 1 por resposta) |
+| Fatia de citações | fontes citadas do domínio da marca | todas as fontes citadas (cada página conta uma vez por resposta) |
+| Posição | ordem da marca entre as marcas do pool no texto | respostas em que ela aparece; só com 10 aparições e mais de 10% de presença |
+
+A faixa de 95% de uma taxa de um dia é o intervalo de Wilson; de qualquer janela com mais de um dia, bootstrap por pergunta (2.000 reamostras das perguntas, com reposição e semente fixa), porque as mesmas perguntas se repetem todo dia. A comparação entre janelas é a média, entre as perguntas com resposta nas duas, da diferença de taxa de cada pergunta, com bootstrap pareado; ela só ganha cor quando a faixa da diferença não inclui zero, e avisa quando o modelo do motor mudou entre as janelas. A razão de chances usa o intervalo de Woolf, com 0,5 somado a cada célula quando alguma é zero. A série usa só as rodadas sem sufixo; a rodada com sufixo é teste manual e aparece só na saúde. Com poucos dados a tela diz "dados insuficientes" e quanto falta, nunca zero. Os números da última rodada são os mesmos do `resumo`: o painel usa `leitura.celulas_da_rodada` e `leitura.placar`.
+
+Configuração lida pelo painel:
+
+- `config/geo/tipos_de_fonte.toml`: dicionário domínio → tipo, versionado. Site próprio e concorrente saem dos domínios do pool; domínio fora do dicionário aparece como "não classificado", com a contagem. O arquivo fica na pasta dos pools e é ignorado como pool.
+- `config/geo/links/<marca>.toml`: cadastro dos links de PR da marca (`url`, `veiculo`, `tipo` = materia, conteudo_de_marca ou release, `publicado`, `titulo`). Fica fora do pool de propósito: mexer no pool muda o `pool_versao` e criaria uma falsa mudança de pool. O da MOTIM nasce vazio. O tempo entre a publicação e a primeira citação só é medido para link publicado depois da primeira rodada da série.
+
+Visual: os tokens do design system da MOTIM (`MotimPR/motim-design-system`), copiados em `src/motim_crawler/geo/painel_tokens.css` com a versão e o commit de origem, e a Lato em `src/motim_crawler/geo/fontes/` (licença OFL). O que o painel precisou e o design system ainda não tem está em `design/painel_geo.md`. Só tema claro, porque o design system não tem tema escuro.
+
+Limites, que a página também mostra: a coleta é pela API, com busca na web, e pode diferir do que a pessoa vê no aplicativo; 25 perguntas dão resultado exploratório; uma execução por pergunta por dia pede leitura de tendência de 4 semanas; a posição entre marcas é instável; troca de modelo reinicia a comparação. "Recomendada" não entra: depende de classificar se a IA recomenda ou só menciona. No Gemini a URL de cada fonte é um redirecionador do Google, diferente a cada resposta: a tabela por domínio usa o domínio do título, e a tabela por link não inclui o Gemini. As tabelas por domínio e por link mostram os 120 domínios e os 150 links mais frequentes.
+
+Para ver a página com dados de demonstração (sorteados, com textos fictícios, gravados fora do repositório):
+
+```
+python tests/geo_demo.py <pasta>
+python -m motim_crawler.geo painel --dados <pasta>/dados --pools <pasta>/pools --saida <pasta>/painel.html --aviso "Dados de demonstração, gerados por sorteio. Não são resultado real."
+```
+
+**Histórico no workflow.** Cada execução do workflow começa sem as respostas das anteriores, então o histórico é remontado do zero a cada dia, sem estado e sem dado no git: `python -m motim_crawler.geo.historico --destino historico_geo --juntar saida_geo --ignorar-artefato "geo-rodada-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"` lista pela API do GitHub os artefatos `geo-rodada-*` do repositório que ainda não expiraram, baixa cada um em ordem de criação, grava as rodadas em `historico_geo/rodadas/` e junta a rodada do dia por último (a da tentativa corrente entra pela pasta local, e não pelo artefato dela; o artefato de uma tentativa anterior da mesma execução entra). A mesma rodada em mais de um artefato (reexecução do mesmo dia) é anexada, e a leitura fica com a primeira resposta de cada marca, pergunta e motor, como na retomada de uma rodada na mesma pasta: só resposta (recebida, truncada ou recusada) vira linha, pergunta que falhou não grava nada. Em seguida `python -m motim_crawler.geo painel` gera um HTML por marca, que sobe como artefato `geo-painel-<execução>-<tentativa>`, por 90 dias. O workflow precisa da permissão `actions: read` para isso.
+
+- **Horizonte de 90 dias**: é a validade dos artefatos. O que tem mais de 90 dias expirou e some do painel. A série longa depende do banco central, que ainda não existe.
+- **Quando um download falha**: erro passageiro (429, 5xx, rede) tem até 3 tentativas. Se ainda assim um artefato não baixa, ou vem com zip inválido, o comando sai com 1 e não deixa histórico nenhum: o painel não é gerado naquele dia, porque um painel com dias faltando passaria por completo. Como não há estado, a execução seguinte reconstrói tudo. A falha do histórico não esconde a da rodada: o job fica vermelho nos dois casos.
+- **Segurança**: o token só vai para `api.github.com`. O download do artefato redireciona para o armazenamento do GitHub com URL assinada, e esse segundo pedido sai sem o token. Do zip só sai arquivo com nome de rodada (`AAAA-MM-DD[-sufixo].jsonl`), gravado pelo nome, e nunca pelo caminho que veio no zip. O log mostra contagens e datas, nunca o token, a assinatura da URL nem o texto das respostas.
+- **Códigos de saída do histórico**: 0, certo; 1, falha de listagem, download ou zip, ou nenhuma rodada no fim (zero artefatos não é erro: no primeiro dia o histórico é só a rodada local); 2, argumento ou `--destino` que não está vazio; 7, `GITHUB_REPOSITORY` ou `GITHUB_TOKEN` ausente.
 
 ## Estrutura
 
@@ -740,7 +795,7 @@ src/motim_crawler/
   lapide.py        HMAC-SHA256 das chaves da lápide
   motivos.py       status e motivos em enum fechado
   relogio.py       relógio injetável
-  geo/             monitor de GEO: config (config.py), pool de perguntas (pool.py), clientes das quatro IAs (motores.py), menção (mencao.py), rodadas em JSONL (rodadas.py), coleta (coleta.py), presença (leitura.py)
+  geo/             monitor de GEO: config (config.py), pool de perguntas (pool.py), clientes das quatro IAs (motores.py), menção (mencao.py), rodadas em JSONL (rodadas.py), coleta (coleta.py), presença (leitura.py), estatística (estatistica.py), painel HTML (painel.py, painel_pagina.html, painel_tokens.css, fontes/)
 config/hubspot.toml  critérios de exclusão, propriedades, pipeline e estágio do HubSpot (versionado, sem chave)
 config/importadores.toml  pisos, limites e o layout da CVM, a conferir (versionado, sem dado de pessoa)
 config/brave.toml    limites da API, cota do mês e padrões da sondagem (provisórios, sem chave)
@@ -748,7 +803,7 @@ config/consultas.toml  registro de consultas (sem nomes)
 config/paginas.toml  páginas fora do LinkedIn: ligada ou não (decisão 27) e a URL do User-Agent, "a definir" (decisão 28)
 config/ia.toml       modelo da IA (decisão 25), com o selo "hipótese" até a medição (versionado, sem chave)
 config/geo.toml      motores, modelos, preços e instrução do monitor de GEO (versionado, sem chave)
-config/geo/          um pool de perguntas por marca do monitor de GEO (versionado, sem dado de pessoa); propostas/ fica fora da rotina
+config/geo/          um pool de perguntas por marca do monitor de GEO (versionado, sem dado de pessoa); propostas/ fica fora da rotina; tipos_de_fonte.toml e links/ são do painel
 config/agenda.toml   tetos do ciclo, prazo do verificador, janela do alerta e horários das tarefas (versionado, sem segredo)
 tests/             suíte pytest
 ```

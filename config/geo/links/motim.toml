@@ -1,0 +1,4581 @@
+# Links de PR da MOTIM, lidos pelo painel do monitor de GEO.
+#
+# Um bloco [[links]] por matéria, conteúdo de marca ou release publicado. O
+# painel marca o link quando ele aparece entre as fontes das respostas, mostra
+# a linha "com link de PR" na evolução e mede o tempo entre a publicação e a
+# primeira citação (só para link publicado depois da primeira rodada da série).
+#
+# Fica fora do arquivo do pool de propósito: mexer no pool muda a versão do
+# pool e marcaria uma mudança de pool na série.
+#
+# Campos, todos obrigatórios:
+#   url        endereço completo, com http ou https
+#   veiculo    nome do veículo ou do site
+#   tipo       materia, conteudo_de_marca ou release
+#   publicado  data da publicação, sem aspas (AAAA-MM-DD)
+#   titulo     título da página
+#
+# Origem (carga de 15/12/2026): as planilhas de resultados de PR da própria
+# MOTIM, de 2021 a 2026 (abas de mensuração e clipping), como o time de PR as
+# preencheu. Nenhum link foi aberto para conferir se a página ainda existe.
+#   - "artigo" na planilha (assinado por porta-voz) entra como conteudo_de_marca;
+#     matéria, nota, entrevista, citação e menção entram como materia.
+#   - Ficaram de fora: post de rede social do veículo, link do Drive, encurtador,
+#     linha sem título e link repetido. Parâmetros de rastreio saíram da URL.
+#   - 23 linhas de dezembro da planilha de 2021 trazem o ano 2022 na data;
+#     entram aqui com o ano da planilha (2021).
+#   - A exportação do drive usada na carga estava sem 3 dos 40 arquivos; se
+#     faltar matéria, a fonte é a planilha RESULTADOS MOTIM do ano.
+
+[[links]]
+url = "https://exame.com/tecnologia/aceleradora-de-reputacao-quer-colocar-startups-na-briga-contra-gigantes/"
+veiculo = "Exame"
+tipo = "materia"
+publicado = 2021-06-14
+titulo = "Aceleradora de reputação quer colocar startups na briga contra gigantes"
+
+[[links]]
+url = "https://meioenegocio.com.br/aceleradora-de-reputacao-quer-colocar-startups-na-briga-contra-gigantes/"
+veiculo = "Meio & Negócio"
+tipo = "materia"
+publicado = 2021-06-14
+titulo = "Aceleradora de reputação quer colocar startups na briga contra gigantes"
+
+[[links]]
+url = "http://tecsin.com.br/noticia.php?idn=102591"
+veiculo = "Tecsin Tecnologia"
+tipo = "materia"
+publicado = 2021-06-14
+titulo = "Aceleradora de reputação quer colocar startups na briga contra gigantes"
+
+[[links]]
+url = "https://conteudo.polinize.com/motim-se-torna-a-primeira-aceleradora-de-reputacao-do-mundo-e-estima-crescimento-de-150-ainda-em-2021/"
+veiculo = "Polinize"
+tipo = "materia"
+publicado = 2021-06-30
+titulo = "MOTIM se torna a primeira aceleradora de reputação do mundo e estima crescimento de 150% ainda em 2021"
+
+[[links]]
+url = "https://www1.folha.uol.com.br/amp/mercado/2021/07/campanhas-com-diversidade-geram-mais-retorno-do-que-criticas-afirmam-analistas.shtml"
+veiculo = "Folha de S;Paulo"
+tipo = "materia"
+publicado = 2021-07-02
+titulo = "Campanhas com diversidade geram mais retorno do que críticas, afirmam analistas"
+
+[[links]]
+url = "https://www.folhape.com.br/noticia/amp/189202/campanha-com-diversidade-gera-mais-retorno-que-criticas-afirmam/"
+veiculo = "Folha PE"
+tipo = "materia"
+publicado = 2021-07-03
+titulo = "Campanha com diversidade gera mais retorno que críticas, afirmam analistas"
+
+[[links]]
+url = "https://www.jornaldocomercio.com/_conteudo/cadernos/empresas_e_negocios/2021/07/800342-campanha-com-diversidade-gera-mais-retorno-que-criticas-as-marcas.html"
+veiculo = "Jornal do Comércio"
+tipo = "materia"
+publicado = 2021-07-12
+titulo = "Campanha com diversidade gera mais retorno que críticas às marcas"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/outras-colunas/news-ti/como-as-empresas-podem-transformar-a-reputacao-na-nova-moeda-para-o-crescimento/"
+veiculo = "Jornal Empresas & Negócios"
+tipo = "materia"
+publicado = 2021-07-15
+titulo = "Como as empresas podem transformar a reputação na nova moeda para o crescimento"
+
+[[links]]
+url = "https://conteudo.polinize.com/webinar-mostra-como-as-empresas-podem-transformar-a-reputacao-na-nova-moeda-para-o-crescimento-dos-negocios/"
+veiculo = "Polinize"
+tipo = "materia"
+publicado = 2021-07-15
+titulo = "Webinar mostra como as empresas podem transformar a reputação na nova moeda para o crescimento dos negócios"
+
+[[links]]
+url = "https://www.segs.com.br/eventos/300081-webinar-mostra-como-as-empresas-podem-transformar-a-reputacao-na-nova-moeda-para-o-crescimento-dos-negocios"
+veiculo = "Segs"
+tipo = "materia"
+publicado = 2021-07-15
+titulo = "Webinar mostra como as empresas podem transformar a reputação na nova moeda para o crescimento dos negócios"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-se-torna-a-primeira-aceleradora-de-reputacao-do-mundo-e-estima-crescimento-de-150-ainda-em-2021/"
+veiculo = "ABC Da Comunicação"
+tipo = "materia"
+publicado = 2021-07-19
+titulo = "MOTIM se torna a primeira aceleradora de reputação do mundo e estima crescimento de 150% ainda em 2021"
+
+[[links]]
+url = "https://exame.com/pme/eventos-empreendedores-desta-semana/"
+veiculo = "Exame"
+tipo = "materia"
+publicado = 2021-07-19
+titulo = "Webinar: Reputação é a nova moeda"
+
+[[links]]
+url = "https://noticiasdomundo.org/marketing-de-comercio-eletronico-expoimovel-summit-e-muito-mais/"
+veiculo = "Notícias do Mundo"
+tipo = "materia"
+publicado = 2021-07-19
+titulo = "Webinar: Reputação é a nova moeda"
+
+[[links]]
+url = "https://br.coingape.com/brasil-tera-criptomoeda-da-reputacao-para-marcas-e-hathor-participa-de-evento-sobre-ethereum/"
+veiculo = "Coingape"
+tipo = "materia"
+publicado = 2021-07-20
+titulo = "Brasil terá ‘Criptomoeda da Reputação’ para Marcas e Hathor Participa de Evento Sobre Ethereum"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/home/comunicacao/2021/07/20/motim-lanca-criptomoeda-baseada-em-reputacao-de-marcas.html"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2021-07-20
+titulo = "Motim lança criptomoeda baseada em reputação de marcas"
+
+[[links]]
+url = "https://newtrade.com.br/carreira/26-eventos-online-para-empreendedores-que-acontecem-nesta-semana/"
+veiculo = "Newtrade"
+tipo = "materia"
+publicado = 2021-07-20
+titulo = "26 eventos online para empreendedores que acontecem nesta semana"
+
+[[links]]
+url = "https://noticiasp.org/marketing-de-comercio-eletronico-expoimovel-summit-e-muito-mais/"
+veiculo = "Notícias do Mundo"
+tipo = "materia"
+publicado = 2021-07-20
+titulo = "Webinar: Reputação é a nova moeda"
+
+[[links]]
+url = "https://pordentrodetudo.com.br/26-eventos-online-para-empreendedores-que-acontecem-nesta-semana/"
+veiculo = "Por Dentro de Tudo"
+tipo = "materia"
+publicado = 2021-07-20
+titulo = "Webinar: Reputação é a nova moeda"
+
+[[links]]
+url = "https://propmark.com.br/agencias/por-que-agencias-estao-aceitando-criptomoedas-como-fee/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2021-07-20
+titulo = "Por que agências estão aceitando criptomoedas como fee?"
+
+[[links]]
+url = "https://www.sinaprosp.org.br/agencias-passam-a-aceitar-criptomoedas-como-pagamento-de-fee/"
+veiculo = "Sinapro"
+tipo = "materia"
+publicado = 2021-07-20
+titulo = "Agências passam a aceitar criptomoedas como pagamento de fee"
+
+[[links]]
+url = "https://www.blocknews.com.br/corporativo/agencia-de-relacoes-publicas-motim-lanca-moeda-para-projetos-sociais/"
+veiculo = "BlockNews"
+tipo = "materia"
+publicado = 2021-07-21
+titulo = "Agência de relações públicas Motim lança moeda para projetos sociais"
+
+[[links]]
+url = "https://cointelegraph.com.br/news/brazilian-company-launches-the-first-cryptocurrency-linked-to-brand-reputation-value"
+veiculo = "Cointelegraph"
+tipo = "materia"
+publicado = 2021-07-21
+titulo = "Empresa brasileira lança a primeira criptomoeda atrelada ao valor de reputação de marcas"
+
+[[links]]
+url = "https://digme.com.br/aceleradora-lanca-primeira-criptomoeda-do-brasil-com-valor-agregado-a-reputacao-das-marcas/"
+veiculo = "Digme"
+tipo = "materia"
+publicado = 2021-07-21
+titulo = "Aceleradora lança primeira criptomoeda do Brasil com valor agregado à reputação das marcas"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/tecnologia/criptomoeda-com-valor-agregado-a-reputacao-das-marcas/"
+veiculo = "Jornal Empresas & Negócios"
+tipo = "materia"
+publicado = 2021-07-21
+titulo = "Criptomoeda com valor agregado à reputação das marcas"
+
+[[links]]
+url = "https://www.paraibatotal.com.br/2021/07/21/82903-confira-26-eventos-online-para-empreendedores-que-acontecem-nesta-semana/"
+veiculo = "Paraiba Total"
+tipo = "materia"
+publicado = 2021-07-21
+titulo = "19- Webinar: Reputação é a nova moeda"
+
+[[links]]
+url = "https://tiinside.com.br/21/07/2021/aceleradora-lanca-primeira-criptomoeda-do-brasil-com-valor-agregado-a-reputacao-das-marcas/?amp="
+veiculo = "TI Inside"
+tipo = "materia"
+publicado = 2021-07-21
+titulo = "Aceleradora lança primeira criptomoeda do Brasil com valor agregado à reputação das marcas"
+
+[[links]]
+url = "https://mandee.com.br/blog/brazilian-company-launches-the-first-cryptocurrency-linked-to-brand-reputation-value/"
+veiculo = "Mandee"
+tipo = "materia"
+publicado = 2021-07-22
+titulo = "Empresa brasileira lança a primeira criptomoeda atrelada ao valor de reputação de marcas"
+
+[[links]]
+url = "https://conteudo.polinize.com/aceleradora-lanca-primeira-criptomoeda-do-brasil-com-valor-agregado-a-reputacao-das-marcas/"
+veiculo = "Polinize"
+tipo = "materia"
+publicado = 2021-07-22
+titulo = "Aceleradora lança primeira criptomoeda do Brasil com valor agregado à reputação das marcas"
+
+[[links]]
+url = "https://techcripto.com.br/empresa-brasileira-lanca-a-primeira-criptomoeda-atrelada-ao-valor-de-reputacao-de-marcas/"
+veiculo = "TechCripto"
+tipo = "materia"
+publicado = 2021-07-23
+titulo = "Empresa brasileira lança a primeira criptomoeda atrelada ao valor de reputação de marcas"
+
+[[links]]
+url = "https://propmark.com.br/opiniao/na-era-do-proposito-a-reputacao-e-a-nova-moeda/"
+veiculo = "Propmark"
+tipo = "conteudo_de_marca"
+publicado = 2021-08-27
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "https://abnoticianews.com.br/noticia/49351/na-era-do-proposito-a-reputacao-e-a-nova-moeda"
+veiculo = "AB Notícias"
+tipo = "conteudo_de_marca"
+publicado = 2021-09-27
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "https://gazetadasemana.com.br/noticia/47891/na-era-do-proposito-a-reputacao-e-a-nova-moeda"
+veiculo = "Gazeta da Semana"
+tipo = "conteudo_de_marca"
+publicado = 2021-09-27
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "https://itaqueraemnoticias.com.br/noticia/4443/na-era-do-proposito-a-reputacao-e-a-nova-moeda"
+veiculo = "Itaquera Em Noticias"
+tipo = "conteudo_de_marca"
+publicado = 2021-09-27
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "https://dcmais.com.br/blogs/na-era-do-proposito-a-reputacao-e-a-nova-moeda/"
+veiculo = "DC Mais"
+tipo = "conteudo_de_marca"
+publicado = 2021-09-28
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "http://www.difundir.com.br/site/c_mostra_release.php?emp=5731&num_release=256001&ori=V"
+veiculo = "Difundir"
+tipo = "conteudo_de_marca"
+publicado = 2021-09-28
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "http://www.jornow.com.br/jornow/noticia.php?idempresa=5731&num_release=256001&ori=C"
+veiculo = "JorNow"
+tipo = "conteudo_de_marca"
+publicado = 2021-09-28
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "https://abnoticianews.com.br/noticia/49787/motim-conquista-contas-da-nomad-obabox-e-meetz"
+veiculo = "AB Notícias"
+tipo = "materia"
+publicado = 2021-09-29
+titulo = "MOTIM conquista contas da Nomad, Obabox e Meetz"
+
+[[links]]
+url = "https://gazetadasemana.com.br/noticia/48308/motim-conquista-contas-da-nomad-obabox-e-meetz"
+veiculo = "Gazeta da Semana"
+tipo = "materia"
+publicado = 2021-09-29
+titulo = "MOTIM conquista contas da Nomad, Obabox e Meetz"
+
+[[links]]
+url = "https://itaqueraemnoticias.com.br/noticia/4762/motim-conquista-contas-da-nomad-obabox-e-meetz"
+veiculo = "Itaquera Em Noticias"
+tipo = "materia"
+publicado = 2021-09-29
+titulo = "MOTIM conquista contas da Nomad, Obabox e Meetz"
+
+[[links]]
+url = "https://portalnegocios.com.br/blog/na-era-do-proposito-reputacao-e-nova-moeda"
+veiculo = "Portal Negócios"
+tipo = "conteudo_de_marca"
+publicado = 2021-09-29
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "https://saladanoticia.com.br/noticia/10528/motim-conquista-contas-da-nomad-obabox-e-meetz"
+veiculo = "Sala da Notícia"
+tipo = "materia"
+publicado = 2021-09-29
+titulo = "MOTIM conquista contas da Nomad, Obabox e Meetz"
+
+[[links]]
+url = "https://teclandoweb.com.br/noticia/10606/motim-conquista-contas-da-nomad-obabox-e-meetz"
+veiculo = "TeclandoWeb"
+tipo = "materia"
+publicado = 2021-09-29
+titulo = "MOTIM conquista contas da Nomad, Obabox e Meetz"
+
+[[links]]
+url = "https://valeonnoticias.com.br/2021/10/07/na-era-do-proposito-a-reputacao-e-a-nova-moeda/"
+veiculo = "Vale On"
+tipo = "conteudo_de_marca"
+publicado = 2021-10-07
+titulo = "Na era do propósito, a reputação é a nova moeda"
+
+[[links]]
+url = "http://www.difundir.com.br/site/c_mostra_release.php?emp=5731&num_release=258650&ori=V"
+veiculo = "Difunfir"
+tipo = "materia"
+publicado = 2021-11-26
+titulo = "MOTIM conquista contas da Flex Interativa, Novatics e Wepod"
+
+[[links]]
+url = "https://gazetadasemana.com.br/noticia/55014/motim-conquista-contas-da-flex-interativa-novatics-e-wepod"
+veiculo = "Gazeta da Semana"
+tipo = "materia"
+publicado = 2021-11-26
+titulo = "MOTIM conquista contas da Flex Interativa, Novatics e Wepod"
+
+[[links]]
+url = "http://www.jornow.com.br/jornow/noticia.php?idempresa=5731&num_release=258650&ori=C"
+veiculo = "Jornow"
+tipo = "materia"
+publicado = 2021-11-26
+titulo = "MOTIM conquista contas da Flex Interativa, Novatics e Wepod"
+
+[[links]]
+url = "https://abnoticianews.com.br/noticia/59498/motim-conquista-contas-da-flex-interativa-novatics-e-wepod"
+veiculo = "AB Notícia"
+tipo = "materia"
+publicado = 2021-11-29
+titulo = "MOTIM conquista contas da Flex Interativa, Novatics e Wepod"
+
+[[links]]
+url = "http://www.direitoenegocios.com/motim-conquista-contas-da-flex-interativa-novatics-e-wepod/"
+veiculo = "Direitos & Negócio"
+tipo = "materia"
+publicado = 2021-11-29
+titulo = "MOTIM conquista contas da Flex Interativa, Novatics e Wepod - 26/11/21"
+
+[[links]]
+url = "https://marcosimprensa.com/noticia/5917/motim-conquista-contas-da-flex-interativa-novatics-e-wepod"
+veiculo = "Marcos Imprensa"
+tipo = "materia"
+publicado = 2021-11-29
+titulo = "MOTIM conquista contas da Flex Interativa, Novatics e Wepod"
+
+[[links]]
+url = "https://saladanoticia.com.br/noticia/15377/motim-conquista-contas-da-flex-interativa-novatics-e-wepod"
+veiculo = "Sala da Notícia"
+tipo = "materia"
+publicado = 2021-11-29
+titulo = "MOTIM conquista contas da Flex Interativa, Novatics e Wepod"
+
+[[links]]
+url = "https://exame.com/bussola/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras/"
+veiculo = "Exame"
+tipo = "materia"
+publicado = 2021-12-10
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://indicesbovespa.com.br/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras/"
+veiculo = "Índices Bovespa"
+tipo = "materia"
+publicado = 2021-12-10
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://abnoticianews.com.br/noticia/61880/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras"
+veiculo = "AB Notícia"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://abnoticianews.com.br/noticia/61891/motim-conquista-contas-da-blaze-information-security-toda-frida-e-arquivei"
+veiculo = "AB Notícia"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "MOTIM conquista contas da Blaze Information Security, Toda Frida e Arquivei"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-conquista-contas-da-blaze-information-security-toda-frida-e-arquivei/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "MOTIM conquista contas da Blaze Information Security, Toda Frida e Arquivei"
+
+[[links]]
+url = "https://amazonasemdia.com.br/noticia/113/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras"
+veiculo = "Amazonas em dia"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "http://www.difundir.com.br/site/c_mostra_release.php?emp=5731&num_release=259493&ori=V"
+veiculo = "Difundir"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "MOTIM conquista contas da Blaze Information Security, Toda Frida e Arquivei"
+
+[[links]]
+url = "https://gazetadasemana.com.br/noticia/56722/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras"
+veiculo = "Gazeta da Semana"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://gazetadasemana.com.br/noticia/56729/motim-conquista-contas-da-blaze-information-security-toda-frida-e-arquivei"
+veiculo = "Gazeta da Semana"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "MOTIM conquista contas da Blaze Information Security, Toda Frida e Arquivei"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/home/comunicacao/2021/12/13/danca-das-contas-cidade-center-norte-flash-e-outras.html"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "Dança das contas: Cidade Center Norte, Flash e outras"
+
+[[links]]
+url = "https://rpnews.com.br/noticia/6577/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras"
+veiculo = "Rio Preto News"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://rpnews.com.br/noticia/6591/motim-conquista-contas-da-blaze-information-security-toda-frida-e-arquivei"
+veiculo = "Rio Preto News"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "MOTIM conquista contas da Blaze Information Security, Toda Frida e Arquivei"
+
+[[links]]
+url = "https://saladanoticia.com.br/noticia/16492/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras"
+veiculo = "Sala da Notícia"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/324164-reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras"
+veiculo = "Segs"
+tipo = "materia"
+publicado = 2021-12-13
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "http://www.difundir.com.br/site/c_mostra_release.php?emp=5731&num_release=259494&ori=V"
+veiculo = "Difundir"
+tipo = "materia"
+publicado = 2021-12-14
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/manchete-principal/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras/"
+veiculo = "Jornal Empresas e Negócios"
+tipo = "materia"
+publicado = 2021-12-14
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://conteudo.polinize.com/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras/"
+veiculo = "Polinize"
+tipo = "materia"
+publicado = 2021-12-14
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "http://www.direitoenegocios.com/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras/"
+veiculo = "Direito & Negócios"
+tipo = "materia"
+publicado = 2021-12-15
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "http://www.jornow.com.br/jornow/noticia.php?idempresa=5731&num_release=259493&ori=C"
+veiculo = "JorNow"
+tipo = "materia"
+publicado = 2021-12-15
+titulo = "MOTIM conquista contas da Blaze Information Security, Toda Frida e Arquivei"
+
+[[links]]
+url = "http://www.jornow.com.br/jornow/noticia.php?idempresa=5731&num_release=259494&ori=C"
+veiculo = "JorNow"
+tipo = "materia"
+publicado = 2021-12-15
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/wp-content/uploads/2021/12/pagina_06_ed_4507.pdf"
+veiculo = "Jornal Empresas e Negócios"
+tipo = "materia"
+publicado = 2021-12-15
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://www.jornalistasecia.com.br/edicoes/jornalistasecia1338.pdf"
+veiculo = "Jornalistas & Cia"
+tipo = "materia"
+publicado = 2021-12-15
+titulo = "Dança das contas"
+
+[[links]]
+url = "https://startupi.com.br/2021/12/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras/"
+veiculo = "Statupi"
+tipo = "materia"
+publicado = 2021-12-24
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras/"
+veiculo = "ABC da Comunicação"
+tipo = "conteudo_de_marca"
+publicado = 2022-01-04
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://www.jornalistasecia.com.br/edicoes/jornalistasecia1339.pdf"
+veiculo = "Jornalistas & cia"
+tipo = "materia"
+publicado = 2022-01-04
+titulo = "Nomad agora dá benefícios em aluguéis, seguros e até no Decolar"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/326669-reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras"
+veiculo = "Segs"
+tipo = "conteudo_de_marca"
+publicado = 2022-01-04
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/wp-content/uploads/2022/01/pagina_04_ed_4525.pdf"
+veiculo = "Jornal Empresas e Negócios"
+tipo = "conteudo_de_marca"
+publicado = 2022-01-12
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "https://ohoje.com/noticia/artigo/n/1371867/t/reputacao-por-que-algumas-techs-dependem-mais-dela-do-que-outras/"
+veiculo = "O Hoje"
+tipo = "conteudo_de_marca"
+publicado = 2022-01-15
+titulo = "Reputação: por que algumas techs dependem mais dela do que outras?"
+
+[[links]]
+url = "http://addviser.com.br/new/noticias.php"
+veiculo = "ADDVISER"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://brinforme.com.br/noticia/37748/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista.html"
+veiculo = "BR Informe"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://exame.com/bussola/estagio-pj-e-clt-confira-100-vagas-disponiveis-no-setor-de-inovacao/"
+veiculo = "Exame"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Estágio, PJ e CLT: confira 100 vagas disponíveis no setor de inovação"
+
+[[links]]
+url = "https://g1.globo.com/trabalho-e-carreira/noticia/2022/01/17/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista.ghtml"
+veiculo = "G1"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://jornaldematogrosso.com.br/noticia/65773/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista.html"
+veiculo = "Jornal do Mato Grosso"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://leiseletrasdigital.com/noticia/34171/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista.html"
+veiculo = "Leis & Letras"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://mbfcorretora.com.br/default.html"
+veiculo = "MBF"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://blog.mercavejobrasil.com.br/2022/01/17/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista-trabalho-e-carreira-3/"
+veiculo = "Mercavejo Brasil"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista | Trabalho e Carreira"
+
+[[links]]
+url = "https://www.nbreporter.com/@externo/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista-625474"
+veiculo = "NB Repórter"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://www.newlifeseguros.com/portoRSS.html"
+veiculo = "NewLife"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://feestverlichtinggroothandel.com/bussola/estagio-pj-e-clt-confira-100-vagas-disponiveis-no-setor-de-inovacao/"
+veiculo = "Nova Feest"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Estágio, PJ e CLT: confira 100 vagas disponíveis no setor de inovação"
+
+[[links]]
+url = "https://osantarritensedigital.com.br/noticia/42059/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista.html"
+veiculo = "O Santarritense"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://r7brasil.com.br/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista-trabalho-e-carreira-2/"
+veiculo = "R7 Brasil"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista | Trabalho e Carreira"
+
+[[links]]
+url = "https://redebcn.com.br/2022/01/17/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista-3/"
+veiculo = "Rede BCN"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "http://www.solucaocontabilidademg.com.br/lista-de-noticias"
+veiculo = "Solução Contabilidade"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://www.tekplan.com.br/lista-de-noticias"
+veiculo = "Teckplan"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://visionart.news/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista-trabalho-e-carreira/"
+veiculo = "Visionart"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista | Trabalho e Carreira"
+
+[[links]]
+url = "https://indicesbovespa.com.br/estagio-pj-e-clt-confira-100-vagas-disponiveis-no-setor-de-inovacao/"
+veiculo = "Índices Bovespa"
+tipo = "materia"
+publicado = 2022-01-17
+titulo = "Estágio, PJ e CLT: confira 100 vagas disponíveis no setor de inovação"
+
+[[links]]
+url = "https://canaltech.com.br/empregos/xp-inc-vivo-lenovo-e-outras-tem-oportunidades-com-salarios-de-ate-r-18-mil-207899/"
+veiculo = "Canaltech"
+tipo = "materia"
+publicado = 2022-01-29
+titulo = "XP Inc, Vivo, Lenovo e outras têm oportunidades com salários de até R$ 18 mil"
+
+[[links]]
+url = "https://blog.cursosdequalidade.com.br/xp-inc-vivo-lenovo-e-outras-tem-oportunidades-com-salarios-de-ate-r-18-mil/"
+veiculo = "Concursos de Qualidade"
+tipo = "materia"
+publicado = 2022-01-29
+titulo = "XP Inc, Vivo, Lenovo e outras têm oportunidades com salários de até R$ 18 mil"
+
+[[links]]
+url = "https://br.noticias.yahoo.com/xp-inc-vivo-lenovo-e-200000195.html"
+veiculo = "Yahoo! Notícias"
+tipo = "materia"
+publicado = 2022-01-29
+titulo = "XP Inc, Vivo, Lenovo e outras têm oportunidades com salários de até R$ 18 mil"
+
+[[links]]
+url = "https://br.vida-estilo.yahoo.com/style/xp-inc-vivo-lenovo-e-200000195.html"
+veiculo = "Yahoo! Vida e Estilo"
+tipo = "materia"
+publicado = 2022-01-29
+titulo = "XP Inc, Vivo, Lenovo e outras têm oportunidades com salários de até R$ 18 mil"
+
+[[links]]
+url = "https://indicesbovespa.com.br/xp-inc-vivo-lenovo-e-outras-tem-oportunidades-com-salarios-de-ate-r-18-mil/"
+veiculo = "Índices Bovespa"
+tipo = "materia"
+publicado = 2022-01-29
+titulo = "XP Inc, Vivo, Lenovo e outras têm oportunidades com salários de até R$ 18 mil"
+
+[[links]]
+url = "https://www.dmbtecnologia.com.br/xp-inc-vivo-lenovo-e-outras-tem-oportunidades-com-salarios-de-ate-r-18-mil/"
+veiculo = "DMB Tecnologia"
+tipo = "materia"
+publicado = 2022-01-31
+titulo = "XP Inc, Vivo, Lenovo e outras têm oportunidades com salários de até R$ 18 mil"
+
+[[links]]
+url = "https://propmark.com.br/motim-anuncia-expansao-para-colombia-mexico-e-argentina/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2022-03-21
+titulo = "Motim anuncia expansão para Colômbia, México e Argentina"
+
+[[links]]
+url = "https://www.yumpu.com/pt/embed/view/a2D1gABoqIupVjO7"
+veiculo = "Revista Live Marketing"
+tipo = "materia"
+publicado = 2022-03-25
+titulo = "Castelo de Cartas da Reputação das Empresas"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/4916/motim-expande-operacoes"
+veiculo = "Mega Brasil Comunicação"
+tipo = "materia"
+publicado = 2022-03-30
+titulo = "MOTIM expande operações"
+
+[[links]]
+url = "https://g1.globo.com/trabalho-e-carreira/noticia/2022/04/08/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista.ghtml"
+veiculo = "G1"
+tipo = "materia"
+publicado = 2022-04-08
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/empreendedorismo/2022-04-12/motim-abre-novas-vagas-remotas-para-2022.html"
+veiculo = "iG"
+tipo = "materia"
+publicado = 2022-04-12
+titulo = "MOTIM abre novas vagas remotas para 2022"
+
+[[links]]
+url = "https://www.segs.com.br/mais/vagas/342454-apos-anunciar-expansao-na-america-latina-motim-abre-novas-vagas-remotas-para-2022"
+veiculo = "Segs"
+tipo = "materia"
+publicado = 2022-04-18
+titulo = "Após anunciar expansão na América Latina, MOTIM abre novas vagas remotas para 2022"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/home/opiniao/2022/05/06/crise-de-reputacao.html"
+veiculo = "Meio e Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2022-05-06
+titulo = "Crise de reputação"
+
+[[links]]
+url = "https://osegredo.com.br/por-que-casal-gay-do-vw-polo-e-so-inicio-de-comerciais-de-carros-para-lgbts/"
+veiculo = "O Segredo"
+tipo = "materia"
+publicado = 2022-05-14
+titulo = "Por que casal gay do VW Polo é só início de comerciais de carros para LGBTs"
+
+[[links]]
+url = "https://www.uol.com.br/carros/noticias/redacao/2022/05/14/por-que-casal-gay-do-vw-polo-e-so-inicio-de-comerciais-de-carros-para-lgbts.htm"
+veiculo = "UOL"
+tipo = "materia"
+publicado = 2022-05-14
+titulo = "Por que casal gay do VW Polo é só início de comerciais de carros para LGBTs"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/home/comunicacao/2022/05/16/danca-das-contas-omo-grupo-jovem-pan-e-outras.html"
+veiculo = "Meio e Mensagem"
+tipo = "materia"
+publicado = 2022-05-16
+titulo = "Dança das contas: Omo, Grupo Jovem Pan e outras"
+
+[[links]]
+url = "https://www.jornalistasecia.com.br/edicoes/jornalistasecia1359.pdf"
+veiculo = "Jornalistas & Cia"
+tipo = "materia"
+publicado = 2022-05-18
+titulo = "Cléa Stolear"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-conquista-contas-da-smilink-movidesk-alura-e-integralmedica/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2022-05-25
+titulo = "MOTIM conquista contas da Smilink, Movidesk, Alura e Integralmédica"
+
+[[links]]
+url = "https://digitais.net.br/2022/05/mercado-de-trabalho-e-tema-de-palestra-na-puc-campinas/"
+veiculo = "Digitais Puc-Campinas"
+tipo = "materia"
+publicado = 2022-05-25
+titulo = "Mercado de trabalho é tema de palestra na PUC-Campinas"
+
+[[links]]
+url = "https://www.jornalistasecia.com.br/edicoes/jornalistasecia1360.pdf"
+veiculo = "Jornalistas & Cia"
+tipo = "materia"
+publicado = 2022-05-25
+titulo = "Hadassa Nunes"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/agencias/motim-conquista-smilink-movidesk-alura-e-integralmedica/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2022-05-26
+titulo = "MOTIM conquista Smilink, Movidesk, Alura e Integralmédica"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/5354/motim-expande-portfolio"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2022-05-26
+titulo = "MOTIM expande portfólio"
+
+[[links]]
+url = "https://bahiaeconomica.com.br/wp/2022/06/06/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista-2/"
+veiculo = "Bahia Econômica"
+tipo = "materia"
+publicado = 2022-06-06
+titulo = "EMPRESAS ABREM VAGAS DE EMPREGO E ESTÁGIO; VEJA LISTA"
+
+[[links]]
+url = "https://brasil123.com.br/10-empresas-com-processo-seletivo-para-vagas-de-emprego-e-estagio/"
+veiculo = "Brasil 123"
+tipo = "materia"
+publicado = 2022-06-06
+titulo = "10 empresas com processo seletivo para vagas de emprego e estágio"
+
+[[links]]
+url = "https://g1.globo.com/google/amp/trabalho-e-carreira/noticia/2022/06/06/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista.ghtml"
+veiculo = "G1"
+tipo = "materia"
+publicado = 2022-06-06
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://orebate.com.br/brasil/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista"
+veiculo = "O Rebate"
+tipo = "materia"
+publicado = 2022-06-06
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://www.osnucleos.net/web2/index.php/15-news/concursos/217-empresas-abrem-vagas-de-emprego-e-estagio-veja-lista-2"
+veiculo = "Os Núcleos"
+tipo = "materia"
+publicado = 2022-06-06
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://www.ehtrend.com.br/news/1975701/empresas-abrem-vagas-de-emprego-e-estagio-veja-lista.html"
+veiculo = "Eh Trend"
+tipo = "materia"
+publicado = 2022-06-07
+titulo = "Empresas abrem vagas de emprego e estágio; veja lista"
+
+[[links]]
+url = "https://www.leoaruiva.com/2022/06/crise-de-reputacao-5-aprendizados-que.html"
+veiculo = "Leoa Ruiva"
+tipo = "conteudo_de_marca"
+publicado = 2022-06-08
+titulo = "CRISE DE REPUTAÇÃO: 5 APRENDIZADOS QUE AS STARTUPS PODEM EXTRAIR DA SÉRIE WECRASHED"
+
+[[links]]
+url = "https://escolaeducacao.com.br/23-empresas-abrem-vagas-efetivas-e-de-estagio-confira-as-oportunidades/"
+veiculo = "Escola Educação"
+tipo = "materia"
+publicado = 2022-06-09
+titulo = "23 Empresas abrem vagas efetivas e de estágio; confira as oportunidades"
+
+[[links]]
+url = "https://harisewell.com/2022/06/10/scale-ups-de-trabalho-veja-algumas-vagas-abertas/"
+veiculo = "Harisewell"
+tipo = "materia"
+publicado = 2022-06-10
+titulo = "Scale-ups de trabalho: veja algumas vagas abertas"
+
+[[links]]
+url = "https://noticiasdoes.com.br/noticia/8435/oportunidades-de-trabalho-nas-scale-ups-veja-algumas-vagas-abertas"
+veiculo = "Notícias do ES"
+tipo = "materia"
+publicado = 2022-06-10
+titulo = "Oportunidades de trabalho nas scale-ups: veja algumas vagas abertas"
+
+[[links]]
+url = "https://olhardigital.com.br/2022/06/10/tira-duvidas/oportunidades-de-trabalho-nas-scale-ups-veja-algumas-vagas-abertas/"
+veiculo = "Olhar Digital"
+tipo = "materia"
+publicado = 2022-06-10
+titulo = "Oportunidades de trabalho nas scale-ups: veja algumas vagas abertas"
+
+[[links]]
+url = "https://plantaodoslagos.com.br/categoria/educacao-empregos/23-empresas-abrem-vagas-efetivas-e-de-estagio-confira-as-oportunidades/"
+veiculo = "Plantão dos Lagos"
+tipo = "materia"
+publicado = 2022-06-10
+titulo = "23 Empresas abrem vagas efetivas e de estágio; confira as oportunidades"
+
+[[links]]
+url = "https://startupi.com.br/2022/06/por-que-o-linkedin-esta-ganhando-destaque-nas-estrategias-de-comunicacao-para-startups/"
+veiculo = "Startupi"
+tipo = "conteudo_de_marca"
+publicado = 2022-06-24
+titulo = "Por que o LinkedIn está ganhando destaque nas estratégias de comunicação para startups?"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/artigos/ana-laura-motta-vaz/39948/a-importancia-do-planejamento-para-os-influenciadores-nas-redes-sociais.html"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2022-06-27
+titulo = "A importância do planejamento para os influenciadores nas redes sociais"
+
+[[links]]
+url = "https://www.channel360.com.br/varias-oportunidades-nas-startups-goomer-meu-crediario-e-motim/"
+veiculo = "Channel 360º"
+tipo = "materia"
+publicado = 2022-06-29
+titulo = "Startups Goomer, Meu Crediário e Motim ampliam quadro de funcionários"
+
+[[links]]
+url = "https://www.metropoles.com/colunas/m-buzz/por-que-o-linkedin-esta-ganhando-destaque-nas-estrategias-de-rp"
+veiculo = "Metrópoles"
+tipo = "conteudo_de_marca"
+publicado = 2022-07-04
+titulo = "Por que o LinkedIn está ganhando destaque nas estratégias de RP?"
+
+[[links]]
+url = "https://www.redegn.com.br/?sessao=noticia&cod_noticia=165207"
+veiculo = "Rede GN"
+tipo = "conteudo_de_marca"
+publicado = 2022-07-04
+titulo = "Por que o LinkedIn está ganhando destaque nas estratégias de comunicação para startups?"
+
+[[links]]
+url = "https://www.promoview.com.br/blog/opiniao/digital/linkedin-destaque-estrategias-comunicacao-startups.html"
+veiculo = "Promoview"
+tipo = "conteudo_de_marca"
+publicado = 2022-07-06
+titulo = "Por que o LinkedIn está ganhando destaque nas estratégias de comunicação para startups?"
+
+[[links]]
+url = "https://flipboard.com/article/brasileiros-s-o-os-que-mais-escutam-opini-o-de-influencers-na-hora-de-comprar/a-uS-SjVqDSaC3KiexmtoBBw%3Aa%3A39599696-092b997323%2Fcom.br"
+veiculo = "Flipboard"
+tipo = "materia"
+publicado = 2022-07-28
+titulo = "Brasileiros são os que mais escutam opinião de influencers na hora de comprar"
+
+[[links]]
+url = "https://gazetaregional.com.br/brasil-e-primeiro-colocado-em-ranking-de-mais-influenciavel-por-criadores-de-conteudo/"
+veiculo = "Gazeta Regional"
+tipo = "materia"
+publicado = 2022-07-28
+titulo = "Brasil é primeiro colocado em ranking de mais influenciável por criadores de conteúdo"
+
+[[links]]
+url = "https://jgmpublicidades.com.br/brasileiros-sao-os-que-mais-escutam-opiniao-de-influencers-na-hora-de-comprar/"
+veiculo = "JGM Publicidades"
+tipo = "materia"
+publicado = 2022-07-28
+titulo = "Brasileiros são os que mais escutam opinião de influencers na hora de comprar"
+
+[[links]]
+url = "https://olhardigital.com.br/2022/07/28/pro/brasileiros-influencers-comprar/"
+veiculo = "Olhar Digital"
+tipo = "materia"
+publicado = 2022-07-28
+titulo = "Brasileiros são os que mais escutam opinião de influencers na hora de comprar"
+
+[[links]]
+url = "https://alemdoclicktech.com.br/especialistas-explicam-como-a-opiniao-de-influenciadores-digitais-sao-determinantes-na-decisao-de-compra-dos-brasileiros/"
+veiculo = "Além do Click Tech"
+tipo = "materia"
+publicado = 2022-07-29
+titulo = "Especialistas explicam como a opinião de influenciadores digitais são determinantes na decisão de compra dos brasileiros"
+
+[[links]]
+url = "https://www.blogdobg.com.br/brasileiros-sao-os-que-mais-escutam-opiniao-de-influencers-na-hora-de-comprar/"
+veiculo = "Blog do BG"
+tipo = "materia"
+publicado = 2022-07-29
+titulo = "Brasileiros são os que mais escutam opinião de influencers na hora de comprar"
+
+[[links]]
+url = "https://observatoriodacomunicacao.org.br/notas/divulgacao-de-ranking-aponta-o-brasil-como-pais-mais-influenciavel-por-criadores-de-conteudo-no-momento-de-adquirir-um-produto-ou-servico/"
+veiculo = "Observatório da Comunicação"
+tipo = "materia"
+publicado = 2022-07-29
+titulo = "Divulgação de 'ranking' aponta o Brasil como país mais influenciável por criadores de conteúdo no momento de adquirir um produto ou serviço."
+
+[[links]]
+url = "https://plantaodoslagos.com.br/categoria/info-games/brasileiros-sao-os-que-mais-escutam-opiniao-de-influencers-ao-comprar/"
+veiculo = "Plantão dos Lagos"
+tipo = "materia"
+publicado = 2022-07-29
+titulo = "Brasileiros são os que mais escutam opinião de influencers ao comprar"
+
+[[links]]
+url = "https://revistalivemarketing.com.br/especialistas-explicam-como-a-opiniao-de-influenciadores-digitais-sao-determinantes-na-decisao-de-compra-dos-brasileiros/"
+veiculo = "Revista Live Marketing"
+tipo = "materia"
+publicado = 2022-07-29
+titulo = "Especialistas explicam como a opinião de influenciadores digitais são determinantes na decisão de compra dos brasileiros"
+
+[[links]]
+url = "https://www.tvfuturo.com.br/2022/07/29/brasileiros-sao-os-que-mais-escutam-opiniao-de-influencers-na-hora-de-comprar/"
+veiculo = "TV Futuro"
+tipo = "materia"
+publicado = 2022-07-29
+titulo = "Brasileiros são os que mais escutam opinião de influencers ao comprar"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/empreendedorismo/2022-07-30/influencers-sao-determinantes-na-decisao-de-compra-dos-brasileiros.html"
+veiculo = "iG"
+tipo = "materia"
+publicado = 2022-07-30
+titulo = "Influencers são determinantes na decisão de compra dos brasileiros"
+
+[[links]]
+url = "https://valeonnoticias.com.br/2022/08/05/brasil-e-primeiro-colocado-em-ranking-de-mais-influenciavel-por-criadores-de-conteudo/"
+veiculo = "Vale On Notícias"
+tipo = "materia"
+publicado = 2022-08-05
+titulo = "Brasil é primeiro colocado em ranking de mais influenciável por criadores de conteúdo"
+
+[[links]]
+url = "https://www.metropoles.com/colunas/m-buzz/especialista-destaca-desafios-ao-interromper-investimento-em-marca"
+veiculo = "Metrópoles"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-08
+titulo = "Especialista destaca desafios ao interromper investimento em marca"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/wp-content/uploads/2022/08/pagina_03_ed_4667.pdf"
+veiculo = "Empresas e Negócios"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-09
+titulo = "Na crise, investimento em marca some e leva chance de boas captações"
+
+[[links]]
+url = "https://administradores.com.br/artigos/especialistas-explicam-como-a-opini%C3%A3o-de-influenciadores-digitais-s%C3%A3o-determinantes-na-decis%C3%A3o-de-compra-dos-brasileiros"
+veiculo = "Administradores"
+tipo = "materia"
+publicado = 2022-08-10
+titulo = "Especialistas explicam como a opinião de influenciadores digitais são determinantes na decisão de compra dos brasileiros"
+
+[[links]]
+url = "https://akibomba.com.br/na-crise-investimento-em-marca-some-e-leva-junto-chance-de-boas-captacoes-futuras/"
+veiculo = "Aki Bomba"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-10
+titulo = "Na crise, investimento em marca some e leva junto chance de boas captações futuras"
+
+[[links]]
+url = "https://www.ggospel.com.br/noticia/108730/na-crise-investimento-em-marca-some-e-leva-junto-chance-de-boas-captacoes-futuras.html"
+veiculo = "G Gospel"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-10
+titulo = "Na crise, investimento em marca some e leva junto chance de captações futuras"
+
+[[links]]
+url = "https://jgmpublicidades.com.br/na-crise-investimento-em-marca-some-e-leva-junto-chance-de-boas-captacoes-futuras/"
+veiculo = "JGM Publicidade"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-10
+titulo = "Na crise, investimento em marca some e leva junto chance de captações futuras"
+
+[[links]]
+url = "https://noticiasdoes.com.br/noticia/12883/na-crise-investimento-em-marca-some-e-leva-junto-chance-de-boas-captacoes-futuras"
+veiculo = "Notícias do ES"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-10
+titulo = "Na crise, investimento em marca some e leva junto chance de boas captações futuras"
+
+[[links]]
+url = "https://osantarritensedigital.com.br/noticia/64070/na-crise-investimento-em-marca-some-e-leva-junto-chance-de-boas-captacoes-futuras.html"
+veiculo = "O Santarritense Digital"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-10
+titulo = "Na crise, investimento em marca some e leva junto chance de boas captações futuras"
+
+[[links]]
+url = "https://olhardigital.com.br/2022/08/10/colunistas/na-crise-investimento-em-marca-some-e-leva-junto-chance-de-boas-captacoes-futuras/"
+veiculo = "Olhar Digital"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-10
+titulo = "Na crise, investimento em marca some e leva junto chance de boas captações futuras"
+
+[[links]]
+url = "https://startups.com.br/artigo/artigo-na-crise-investimento-em-marca-some-e-leva-junto-chance-de-captacoes-futuras/"
+veiculo = "Startups"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-10
+titulo = "Na crise, investimento em marca some e leva junto chance de captações futuras"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/artigos/-redacao/40072/na-crise-investimento-em-marca-some-e-leva-junto-chance-de-boas-captacoes-futuras.html"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-12
+titulo = "Na crise, investimento em marca some e leva junto chance de boas captações futuras"
+
+[[links]]
+url = "https://digitalks.com.br/artigos/na-crise-investimento-em-marca-some-e-leva-junto-chance-de-boas-captacoes-futuras/"
+veiculo = "Digitalks"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-15
+titulo = "Na crise, investimento em marca some e leva junto chance de boas captações futuras"
+
+[[links]]
+url = "http://www.direitoenegocios.com/especialistas-explicam-como-a-opiniao-de-influenciadores-digitais-sao-determinantes-na-decisao-de-compra-dos-brasileiros/"
+veiculo = "Direito & Negócios"
+tipo = "materia"
+publicado = 2022-08-16
+titulo = "Especialistas explicam como a opinião de influenciadores digitais são determinantes na decisão de compra dos brasileiros"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/artigos/na-crise-investimento-em-marca-some-e-dificulta-captacao-futura/"
+veiculo = "Empresas e Negócios"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-16
+titulo = "Na crise, investimento em marca some e dificulta captação futura"
+
+[[links]]
+url = "https://www.jornaldosudoeste.com/wp-content/uploads/2022/08/Jornal-Digital-8.pdf"
+veiculo = "Jornal do Sudoeste"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-16
+titulo = "Na crise, investimento em marca some e leva junto chance de boas captações futuras"
+
+[[links]]
+url = "https://conteudo.polinize.com/especialistas-explicam-como-a-opiniao-de-influenciadores-digitais-sao-determinantes-na-decisao-de-compra-dos-brasileiros/"
+veiculo = "Polinize"
+tipo = "materia"
+publicado = 2022-08-16
+titulo = "Especialistas explicam como a opinião de influenciadores digitais são determinantes na decisão de compra dos brasileiros"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/home/opiniao/2022/08/17/inverno-das-startups-os-investimentos-vao-a-reputacao-fica.html"
+veiculo = "Meio & Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-17
+titulo = "Inverno das startups: os investimentos vão, a reputação fica"
+
+[[links]]
+url = "https://jornaltribuna.com.br/2022/08/especialistas-explicam-como-a-opiniao-de-influenciadores-digitais-sao-determinantes-na-decisao-de-compra-dos-brasileiros/"
+veiculo = "Jornal a Tribuna"
+tipo = "materia"
+publicado = 2022-08-18
+titulo = "Especialistas explicam como a opinião de influenciadores digitais são determinantes na decisão de compra dos brasileiros"
+
+[[links]]
+url = "https://startups.com.br/artigo/artigo-inverno-das-startups-os-investimentos-vao-a-reputacao-fica/"
+veiculo = "Startups"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-18
+titulo = "Inverno das startups; os investimentos vão, a reputação fica"
+
+[[links]]
+url = "https://www.revistabaiacu.com.br/artigo-inverno-das-startups-os-investimentos-vao-a-reputacao-fica/"
+veiculo = "Revista Baiacu"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-19
+titulo = "Inverno das startups; os investimentos vão, a reputação fica"
+
+[[links]]
+url = "https://revistalivemarketing.com.br/reputacao-o-tripe-de-sucesso-para-construcao-solida-de-um-negocio/"
+veiculo = "Revista Live Marketing"
+tipo = "materia"
+publicado = 2022-08-19
+titulo = "Reputação: o tripé de sucesso para construção sólida de um negócio"
+
+[[links]]
+url = "https://www.terra.com.br/economia/dinheiro-em-dia/meu-negocio/artigo-inverno-das-startups-os-investimentos-vao-a-reputacao-fica,3b4a2fdd278d47ad0f88fc9e488e4676gtumn3k8.html"
+veiculo = "Terra"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-19
+titulo = "Inverno das startups; os investimentos vão, a reputação fica"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/2022-08-19/reputacao--o-tripe-de-sucesso-para-construcao-solida-de-um-negocio.html"
+veiculo = "iG"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-19
+titulo = "Reputação: o tripé de sucesso para construção sólida de um negócio"
+
+[[links]]
+url = "https://br.investing.com/analysis/inverno-das-startups-os-investimentos-vao-a-reputacao-fica-200451489"
+veiculo = "Investing.com"
+tipo = "conteudo_de_marca"
+publicado = 2022-08-21
+titulo = "Inverno das startups; os investimentos vão, a reputação fica"
+
+[[links]]
+url = "https://feninjer.com.br/brasileiros-sao-os-que-mais-escutam-opiniao-de-influencers-na-hora-de-comprar/"
+veiculo = "Feninjer"
+tipo = "materia"
+publicado = 2022-08-25
+titulo = "Brasileiros são os que mais escutam opinião de influencers na hora de comprar"
+
+[[links]]
+url = "https://www.mktesportivo.com/2022/08/motim-anuncia-patrocinio-ao-t-mosqueteiros-time-de-futebol-para-homens-trans/"
+veiculo = "MKT Esportivo"
+tipo = "materia"
+publicado = 2022-08-25
+titulo = "MOTIM anuncia patrocínio ao T Mosqueteiros, time de futebol para homens trans"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-anuncia-patrocinio-ao-t-mosqueteiros-time-de-futebol-para-homens-trans/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2022-08-26
+titulo = "MOTIM anuncia patrocínio ao T Mosqueteiros, time de futebol para homens trans"
+
+[[links]]
+url = "https://propmark.com.br/agencia-de-rp-patrocina-a-equipe-de-futebol-t-mosqueteiros-formada-por-homens-trans/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2022-08-26
+titulo = "Agência de PR patrocina a equipe de futebol T Mosqueteiros, formada por homens trans"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/ultimas-noticias/40109/instagram-versus-tiktok-entenda-o-motivo-da-rede-social-da-meta-ter-quase-tres-vezes-mais-investimentos-.html"
+veiculo = "Mundo do Marketing"
+tipo = "materia"
+publicado = 2022-08-29
+titulo = "Instagram versus TikTok: entenda o motivo da rede social da Meta ter quase três vezes mais investimentos"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/mercado-digital/instagram-vs-tiktok-entenda-o-motivo-da-rede-social-da-meta-ter-mais-investimentos/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2022-08-30
+titulo = "Instagram vs TikTok: entenda o motivo da rede social da Meta ter mais investimentos"
+
+[[links]]
+url = "https://www.blogdoesporte.net/2022/08/motim-anuncia-patrocinio-ao-t.html"
+veiculo = "Blog do Esporte"
+tipo = "materia"
+publicado = 2022-08-31
+titulo = "MOTIM anuncia patrocínio ao T Mosqueteiros, time de futebol para homens trans"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/empreendedorismo/2022-08-31/entenda-o-motivo-do-instagram-ter-mais-investimento-que-o-tik-tok.html"
+veiculo = "iG"
+tipo = "materia"
+publicado = 2022-08-31
+titulo = "Entenda o motivo do Instagram ter mais investimento que o TikTok"
+
+[[links]]
+url = "https://kryptonbpo.com.br/instagram-versus-tiktok-entenda-o-motivo-da-rede-social-da-meta-ter-quase-tres-vezes-mais-investimentos/"
+veiculo = "Krypton BPO"
+tipo = "materia"
+publicado = 2022-09-01
+titulo = "Instagram versus TikTok: entenda o motivo da rede social da Meta ter quase três vezes mais investimentos"
+
+[[links]]
+url = "https://www.consumidormoderno.com.br/2022/09/06/instagram-tiktok-redes-sociais/"
+veiculo = "Consumidor Moderno"
+tipo = "materia"
+publicado = 2022-09-06
+titulo = "Instagram vs TikTok: quem atrai mais investimentos em marketing de influência?"
+
+[[links]]
+url = "https://www.anselmosantana.com.br/2022/09/07/reputacao-o-tripe-de-sucesso-para-construcao-solida-de-um-negocio/"
+veiculo = "Blog Anselmo Santana"
+tipo = "materia"
+publicado = 2022-09-07
+titulo = "Reputação: o tripé de sucesso para construção sólida de um negócio"
+
+[[links]]
+url = "https://administradores.com.br/noticias/por-que-o-instagram-ainda-recebe-tres-vezes-mais-investimentos-que-o-tiktok"
+veiculo = "Administradores"
+tipo = "materia"
+publicado = 2022-09-12
+titulo = "Por que o Instagram recebe 3 vezes mais investimentos em marketing que o TikTok"
+
+[[links]]
+url = "https://tecnolera.com/instagram-vs-tiktok-entenda-o-motivo-da-rede-social-da-meta-ter-quase-tres-vezes-mais-investimentos/"
+veiculo = "Tecnolera"
+tipo = "materia"
+publicado = 2022-09-12
+titulo = "Instagram vs TikTok: entenda o motivo da rede social da Meta ter quase três vezes mais investimentos"
+
+[[links]]
+url = "https://www.segs.com.br/info-ti/358267-instagram-vs-tiktok-entenda-o-motivo-da-rede-social-da-meta-ter-quase-tres-vezes-mais-investimentos"
+veiculo = "Segs"
+tipo = "materia"
+publicado = 2022-09-13
+titulo = "Instagram vs TikTok: entenda o motivo da rede social da Meta ter quase três vezes mais investimentos"
+
+[[links]]
+url = "https://economiasp.com/2022/09/15/inverno-das-startups-os-investimentos-vao-a-reputacao-fica/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2022-09-15
+titulo = "Inverno das startups: os investimentos vão, a reputação fica"
+
+[[links]]
+url = "https://portalmakingof.com.br/inverno-das-startups-os-investimentos-vao-a-reputacao-fica-por-luis-de-magalhaes/"
+veiculo = "Portal Making Of"
+tipo = "conteudo_de_marca"
+publicado = 2022-09-15
+titulo = "Inverno das startups: os investimentos vão, a reputação fica – Por Luís de Magalhães"
+
+[[links]]
+url = "https://revistalivemarketing.com.br/instagram-vs-tiktok-entenda-o-motivo-da-rede-social-da-meta-ter-quase-tres-vezes-mais-investimentos/"
+veiculo = "Revista Live Marketing"
+tipo = "materia"
+publicado = 2022-09-16
+titulo = "Instagram vs TikTok: entenda o motivo da rede social da Meta ter quase três vezes mais investimentos"
+
+[[links]]
+url = "https://www.mercadocomum.com/inverno-das-startups-os-investimentos-vao-a-reputacao-fica/"
+veiculo = "Mercado Comum"
+tipo = "conteudo_de_marca"
+publicado = 2022-09-17
+titulo = "Inverno das startups: os investimentos vão, a reputação fica"
+
+[[links]]
+url = "https://administradores.com.br/noticias/inverno-das-startups-os-investimentos-vao-a-reputacao-fica"
+veiculo = "Administradores"
+tipo = "conteudo_de_marca"
+publicado = 2022-09-19
+titulo = "Inverno das startups: os investimentos vão, a reputação fica"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/reportagens/planejamento-estrategico/40159/como-a-motim-apostou-na-comunicacao-integrada-para-acelerar-a-expansao-da-notco-no-brasil.html"
+veiculo = "Mundo do Marketing"
+tipo = "materia"
+publicado = 2022-09-19
+titulo = "Como a Motim apostou na comunicação integrada para acelerar a expansão da NotCo no Brasil"
+
+[[links]]
+url = "https://canaltech.com.br/mercado/5-tendencias-de-comunicacao-e-marketing-para-alavancar-o-seu-negocio-225921/"
+veiculo = "Canaltech"
+tipo = "materia"
+publicado = 2022-09-22
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://mrochanews.com.br/5-tendencias-de-comunicacao-e-marketing-para-alavancar-o-seu-negocio/"
+veiculo = "Rocha News"
+tipo = "materia"
+publicado = 2022-09-22
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://tecnologiaecriptomoedas.com.br/2022/09/22/5-tendencias-de-comunicacao-e-marketing-para-alavancar-o-seu-negocio/"
+veiculo = "Tecnologia e Criptomoedas"
+tipo = "materia"
+publicado = 2022-09-22
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://www.terra.com.br/byte/5-tendencias-de-comunicacao-e-marketing-para-alavancar-o-seu-negocio,ef3b8339869314ca99aa7f3b75bec3681rey0kmk.html"
+veiculo = "Terra"
+tipo = "materia"
+publicado = 2022-09-22
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://todasasnoticias.com.br/5-tendencias-de-comunicacao-e-marketing-para-alavancar-o-seu-negocio/"
+veiculo = "Todas as Notícias"
+tipo = "materia"
+publicado = 2022-09-22
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://br.financas.yahoo.com/noticias/5-tend%C3%AAncias-comunica%C3%A7%C3%A3o-e-marketing-232000786.html"
+veiculo = "Yahoo! Finanças"
+tipo = "materia"
+publicado = 2022-09-22
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://br.noticias.yahoo.com/5-tend%C3%AAncias-comunica%C3%A7%C3%A3o-e-marketing-232000786.html"
+veiculo = "Yahoo! Notícias"
+tipo = "materia"
+publicado = 2022-09-22
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://indicesbovespa.com.br/5-tendencias-de-comunicacao-e-marketing-para-alavancar-o-seu-negocio/"
+veiculo = "Índices Bovespa"
+tipo = "materia"
+publicado = 2022-09-22
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://www.mundopositivo.com.br/carreira-educacao/empreendedorismo/5-tendencias-de-comunicacao-e-marketing-para-alavancar-o-seu-negocio/"
+veiculo = "Mundo Positivo"
+tipo = "materia"
+publicado = 2022-09-23
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/5-tendencias-de-comunicacao-e-marketing-que-podem-alavancar-os-negocios-de-uma-empresa/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2022-09-27
+titulo = "5 tendências de comunicação e marketing que podem alavancar os negócios de uma empresa"
+
+[[links]]
+url = "https://digitalks.com.br/noticias/5-tendencias-de-comunicacao-e-marketing-que-podem-alavancar-os-negocios-de-uma-empresa/"
+veiculo = "Digitalks"
+tipo = "materia"
+publicado = 2022-10-05
+titulo = "5 tendências de comunicação e marketing que podem alavancar os negócios de uma empresa"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/ultimas-noticias/40217/12-anos-de-instagram-o-que-faz-da-rede-social-um-negocio-rentavel-e-duradouro.html"
+veiculo = "Mundo do Marketing"
+tipo = "materia"
+publicado = 2022-10-06
+titulo = "12 anos de Instagram: o que faz da rede social um negócio rentável e duradouro"
+
+[[links]]
+url = "https://www.consumidormoderno.com.br/2022/10/07/tendencias-comunicacao-marketing-negocios/"
+veiculo = "Consumidor Moderno"
+tipo = "materia"
+publicado = 2022-10-07
+titulo = "5 tendências de comunicação e marketing para alavancar os negócios"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/empreendedorismo/2022-10-09/5-tendencias-de-comunicacao-que-podem-alavancar-seus-negocios.html"
+veiculo = "iG"
+tipo = "materia"
+publicado = 2022-10-09
+titulo = "5 tendências de comunicação que podem alavancar seus negócios"
+
+[[links]]
+url = "https://cndl.org.br/varejosa/5-tendencias-de-comunicacao-e-marketing-para-alavancar-os-negocios/"
+veiculo = "Varejo S.A."
+tipo = "materia"
+publicado = 2022-10-14
+titulo = "5 tendências de comunicação e marketing para alavancar os negócios"
+
+[[links]]
+url = "http://www.cdlitapetinga.com.br/v1/2022/10/17/5-tendencias-de-comunicacao-e-marketing-para-alavancar-os-negocios/"
+veiculo = "CDL Itapetininga"
+tipo = "materia"
+publicado = 2022-10-17
+titulo = "5 tendências de comunicação e marketing para alavancar os negócios"
+
+[[links]]
+url = "https://www.mundorh.com.br/como-a-cultura-contribui-para-o-engajamento-e-reputacao-de-uma-empresa/"
+veiculo = "Mundo RH"
+tipo = "materia"
+publicado = 2022-10-24
+titulo = "Como a cultura contribui para o engajamento e reputação de uma empresa"
+
+[[links]]
+url = "https://empreendedor.com.br/noticia/como-a-cultura-contribui-para-o-engajamento-e-reputacao-de-uma-empresa/"
+veiculo = "Empreendedor"
+tipo = "materia"
+publicado = 2022-10-25
+titulo = "Como a cultura contribui para o engajamento e reputação de uma empresa"
+
+[[links]]
+url = "https://gazetadasemana.com.br/noticia/90975/5-tendencias-de-comunicacao-e-marketing-que-podem-alavancar-os-negocios-de-uma-empresa"
+veiculo = "Gazeta da Semana"
+tipo = "materia"
+publicado = 2022-10-25
+titulo = "5 tendências de comunicação e marketing que podem alavancar os negócios de uma empresa"
+
+[[links]]
+url = "http://portaldoaltotiete.com.br/Empreendedor/2022/10/25/como-a-cultura-contribui-para-o-engajamento-e-reputacao-de-uma-empresa/"
+veiculo = "Portal do Alto Tiete"
+tipo = "materia"
+publicado = 2022-10-25
+titulo = "Como a cultura contribui para o engajamento e reputação de uma empresa"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-conquista-contas-da-diferente-1sti-italents-building-8-dattos-educa-e-vogel-health/"
+veiculo = "ABC Da Comunicação"
+tipo = "materia"
+publicado = 2022-10-26
+titulo = "MOTIM conquista contas da Diferente, 1sti, iTalents, Building 8, Dattos, Educa e Vogel Health"
+
+[[links]]
+url = "https://saladanoticia.com.br/noticia/41008/instagram-vs-tiktok-entenda-o-motivo-da-rede-social-da-meta-ter-quase-tres-vezes-mais-investimentos"
+veiculo = "Sala da Notícia"
+tipo = "materia"
+publicado = 2022-10-27
+titulo = "Instagram vs TikTok: entenda o motivo da rede social da Meta ter quase três vezes mais investimentos"
+
+[[links]]
+url = "https://jornaltribuna.com.br/2022/10/5-tendencias-de-comunicacao-e-marketing-que-podem-alavancar-os-negocios-de-uma-empresa/"
+veiculo = "Jornal Tribuna"
+tipo = "materia"
+publicado = 2022-10-28
+titulo = "5 tendências de comunicação e marketing que podem alavancar os negócios de uma empresa"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/mercado/5-tendencias-de-comunicacao-e-marketing-que-podem-alavancar-os-negocios-de-uma-empresa/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2022-10-29
+titulo = "5 tendências de comunicação e marketing que podem alavancar os negócios de uma empresa"
+
+[[links]]
+url = "https://portalcustomer.com.br/5-tendencias-de-comunicacao-e-marketing-que-podem-alavancar-os-negocios-de-uma-empresa/"
+veiculo = "Portal Costumer"
+tipo = "materia"
+publicado = 2022-10-31
+titulo = "5 tendências de comunicação e marketing que podem alavancar os negócios de uma empresa"
+
+[[links]]
+url = "https://abnoticianews.com.br/noticia/107310/5-tendencias-de-comunicacao-e-marketing-que-podem-alavancar-os-negocios-de-uma-empresa"
+veiculo = "AB Notícia News"
+tipo = "materia"
+publicado = 2022-11-01
+titulo = "5 tendências de comunicação e marketing que podem alavancar os negócios de uma empresa"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/home/opiniao/2022/11/03/como-as-maiores-marcas-do-brasil-vao-direcionar-suas-estrategias-em-2023.html"
+veiculo = "Meio & Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2022-11-03
+titulo = "Como as maiores marcas do Brasil vão direcionar suas estratégias em 2023"
+
+[[links]]
+url = "https://economiasp.com/2022/11/07/como-as-marcas-vao-direcionar-suas-estrategias-de-comunicacao-no-proximo-ano/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2022-11-07
+titulo = "Como as marcas vão direcionar suas estratégias de comunicação no próximo ano"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/home/comunicacao/2022/11/07/danca-das-contas-hersheys-iogurtes-nestle-e-outras.html"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2022-11-07
+titulo = "Dança das Contas: Hershey’s, Iogurtes Nestlé e outras"
+
+[[links]]
+url = "https://blogdolago.com.br/como-as-maiores-marcas-do-brasil-vao-direcionar-suas-estrategias-de-comunicacao-em-2023-por-luis-de-magalhaes/"
+veiculo = "Blog do lago"
+tipo = "conteudo_de_marca"
+publicado = 2022-11-09
+titulo = "Como As Maiores Marcas Do Brasil Vão Direcionar Suas Estratégias De Comunicação Em 2023, Por Luís De Magalhães"
+
+[[links]]
+url = "https://www.nube.com.br/blog/2022/11/14/fortaleca-uma-cultura-organizacional-e-mire-no-sucesso"
+veiculo = "Nube"
+tipo = "materia"
+publicado = 2022-11-14
+titulo = "Fortaleça uma cultura organizacional e mire no sucesso"
+
+[[links]]
+url = "https://jornalgrandeabc.com/programa-de-estagio-motim-busca-jovens-talentos/"
+veiculo = "Jornal Grande ABC"
+tipo = "materia"
+publicado = 2022-11-21
+titulo = "Programa de Estágio MOTIM busca jovens talentos"
+
+[[links]]
+url = "https://www.portaldecamaqua.com.br/noticias/55873/motim-busca-jovens-talentos-de-comunicacao-em-seu-segundo-programa-de-estagio.html"
+veiculo = "Portal Camaquã"
+tipo = "materia"
+publicado = 2022-11-21
+titulo = "MOTIM busca jovens talentos de comunicação em seu segundo Programa de Estágio"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/empreendedorismo/2022-11-21/motim-busca-jovens-talentos-para-seu-segundo-programa-de-estagio.html"
+veiculo = "iG"
+tipo = "materia"
+publicado = 2022-11-21
+titulo = "MOTIM busca jovens talentos de comunicação em seu segundo Programa de Estágio"
+
+[[links]]
+url = "https://digitalks.com.br/noticias/5-tendencias-de-comunicacao-e-marketing-que-podem-alavancar-os-negocios-de-uma-empresa-2/"
+veiculo = "Digitalks"
+tipo = "materia"
+publicado = 2022-11-22
+titulo = "5 TENDÊNCIAS DE COMUNICAÇÃO E MARKETING QUE PODEM ALAVANCAR OS NEGÓCIOS DE UMA EMPRESA"
+
+[[links]]
+url = "https://naoperdenao.com/2022/11/23/motim-busca-jovens-talentos-de-comunicacao-em-seu-segundo-programa-de-estagio-inscricoes-encerram-hoje-23/"
+veiculo = "Não Perde Não"
+tipo = "materia"
+publicado = 2022-11-23
+titulo = "MOTIM busca jovens talentos de comunicação em seu segundo Programa de Estágio, inscrições encerram hoje, 23"
+
+[[links]]
+url = "https://gazetadasemana.com.br/noticia/94794/como-a-cultura-contribui-para-o-engajamento-e-reputacao-de-uma-empresa"
+veiculo = "Gazeta da Semana"
+tipo = "materia"
+publicado = 2022-11-25
+titulo = "Como a cultura contribui para o engajamento e reputação de uma empresa"
+
+[[links]]
+url = "https://rpnews.com.br/noticia/57292/como-a-cultura-contribui-para-o-engajamento-e-reputacao-de-uma-empresa"
+veiculo = "RP News"
+tipo = "materia"
+publicado = 2022-11-25
+titulo = "Como a cultura contribui para o engajamento e reputação de uma empresa"
+
+[[links]]
+url = "https://www.gazetadopovo.com.br/vozes/gazzconecta-colab/estrategia-grandes-marcas-tecnologia-gerar-mais-negocios/"
+veiculo = "Gazeta do Povo"
+tipo = "materia"
+publicado = 2022-12-02
+titulo = "A estratégia das marcas da tecnologia para gerar mais negócios"
+
+[[links]]
+url = "https://www.pqn.com.br/portal/credibilizacao-de-marcas-na-imprensa-tem-se-tornado-arma-secreta-para-o-setor-de-tecnologia-durante-a-crise/"
+veiculo = "Pão de Queijo Notícias"
+tipo = "materia"
+publicado = 2022-12-05
+titulo = "Credibilização de marcas na imprensa tem se tornado arma secreta para o setor de tecnologia durante a crise"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/365075-a-nova-estrategia-das-grandes-marcas-que-usam-a-reputacao-para-gerar-mais-de-400-em-negocios"
+veiculo = "SEGS"
+tipo = "materia"
+publicado = 2022-12-05
+titulo = "A nova estratégia das grandes marcas que usam a reputação para gerar mais de 400% em negócios"
+
+[[links]]
+url = "https://startupi.com.br/agencias-de-pr/"
+veiculo = "Startupi"
+tipo = "conteudo_de_marca"
+publicado = 2022-12-06
+titulo = "Agências de PR, o que observar antes de contratar em 2023?"
+
+[[links]]
+url = "https://abeinfobrasil.com.br/a-nova-estrategia-das-grandes-marcas-que-usam-a-reputacao-para-gerar-mais-de-400-em-negocios/"
+veiculo = "AbeInfo"
+tipo = "materia"
+publicado = 2022-12-12
+titulo = "A nova estratégia das grandes marcas que usam a reputação para gerar mais de 400% em negócios"
+
+[[links]]
+url = "https://gazetamt.com.br/12/12/2022/o-que-observar-ao-contratar-uma-agencia-de-pr/"
+veiculo = "Gazeta MT"
+tipo = "conteudo_de_marca"
+publicado = 2022-12-12
+titulo = "O que observar ao contratar uma agência de PR?"
+
+[[links]]
+url = "https://gazetadasemana.com.br/noticia/97016/a-nova-estrategia-das-grandes-marcas-que-usam-a-reputacao-para-gerar-mais-de-400-em-negocios"
+veiculo = "Gazeta da Semana"
+tipo = "materia"
+publicado = 2022-12-12
+titulo = "A nova estratégia das grandes marcas que usam a reputação para gerar mais de 400% em negócios"
+
+[[links]]
+url = "https://docmanagement.com.br/12/12/2022/a-nova-estrategia-das-grandes-marcas-que-usam-a-reputacao-para-gerar-mais-de-400-em-negocios/"
+veiculo = "Instituto Information Management"
+tipo = "materia"
+publicado = 2022-12-12
+titulo = "A nova estratégia das grandes marcas que usam a reputação para gerar mais de 400% em negócios"
+
+[[links]]
+url = "https://rpnews.com.br/noticia/59430/a-nova-estrategia-das-grandes-marcas-que-usam-a-reputacao-para-gerar-mais-de-400-em-negocios"
+veiculo = "RP News"
+tipo = "materia"
+publicado = 2022-12-12
+titulo = "A nova estratégia das grandes marcas que usam a reputação para gerar mais de 400% em negócios"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/365632-o-que-observar-ao-contratar-uma-agencia-de-pr"
+veiculo = "SEGS"
+tipo = "conteudo_de_marca"
+publicado = 2022-12-12
+titulo = "O que observar ao contratar uma agência de PR?"
+
+[[links]]
+url = "https://saladanoticia.com.br/noticia/44319/a-nova-estrategia-das-grandes-marcas-que-usam-a-reputacao-para-gerar-mais-de-400-em-negocios"
+veiculo = "Sala da Notícia"
+tipo = "materia"
+publicado = 2022-12-12
+titulo = "A nova estratégia das grandes marcas que usam a reputação para gerar mais de 400% em negócios"
+
+[[links]]
+url = "https://teclandoweb.com.br/noticia/24532/a-nova-estrategia-das-grandes-marcas-que-usam-a-reputacao-para-gerar-mais-de-400-em-negocios"
+veiculo = "Teclando Web"
+tipo = "materia"
+publicado = 2022-12-12
+titulo = "A nova estratégia das grandes marcas que usam a reputação para gerar mais de 400% em negócios"
+
+[[links]]
+url = "https://portal.clientesa.com.br/cliente-sa/positivo-e-eleita-case-do-ano-no-incentive-awards/"
+veiculo = "Cliente SA"
+tipo = "materia"
+publicado = 2022-12-14
+titulo = "Positivo é eleita “Case do Ano” no Incentive Awards"
+
+[[links]]
+url = "https://marcaspelomundo.com.br/anunciantes/positivo-e-eleita-o-case-do-ano-na-1a-edicao-do-incentive-awards/"
+veiculo = "Marcas Pelo Mundo"
+tipo = "materia"
+publicado = 2022-12-14
+titulo = "Positivo é eleita o Case do Ano na 1ª edição do Incentive Awards"
+
+[[links]]
+url = "https://jbanoticias.com.br/positivo-e-eleita-o-case-do-ano-na-1a-edicao-do-incentive-awards/"
+veiculo = "JBA Notícias"
+tipo = "materia"
+publicado = 2022-12-16
+titulo = "Positivo é eleita o Case do Ano na 1ª edição do Incentive Awards"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/6804/o-que-observar-ao-contratar-uma-agencia-de-pr"
+veiculo = "Mega Brasil"
+tipo = "conteudo_de_marca"
+publicado = 2022-12-19
+titulo = "O que observar ao contratar uma agência de PR?"
+
+[[links]]
+url = "https://canaltech.com.br/mercado/instagram-x-tiktok-anunciantes-investem-3-vezes-mais-na-rede-social-da-meta-233726/"
+veiculo = "Canaltech"
+tipo = "materia"
+publicado = 2022-12-22
+titulo = "Instagram X TikTok: anunciantes investem 3 vezes mais na rede social da Meta"
+
+[[links]]
+url = "https://www.estadaomatogrosso.com.br/opiniao/como-as-maiores-marcas-do-brasil-vao-direcionar-suas-estrategias-de-comunicacao-em-2023/67414"
+veiculo = "Estadão Mato Grosso"
+tipo = "conteudo_de_marca"
+publicado = 2023-01-11
+titulo = "Como as maiores marcas do Brasil vão direcionar suas estratégias de comunicação em 2023"
+
+[[links]]
+url = "https://www.oimpressomt.com.br/opiniao/como-as-maiores-marcas-do-brasil-vao-direcionar-suas-estrategias-de-comunicacao-em-2023/32804"
+veiculo = "O Impresso MT"
+tipo = "conteudo_de_marca"
+publicado = 2023-01-11
+titulo = "Como as maiores marcas do Brasil vão direcionar suas estratégias de comunicação em 2023 | O Impresso MT"
+
+[[links]]
+url = "https://www.gazetadopovo.com.br/vozes/gazzconecta-colab/como-maiores-marcas-do-brasil-vao-direcionar-estrategias-de-comunicacao-em-2023/"
+veiculo = "Gazeta do Povo"
+tipo = "conteudo_de_marca"
+publicado = 2023-01-13
+titulo = "Como as maiores marcas do Brasil vão direcionar suas estratégias de comunicação em 2023"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-abre-vagas-afirmativas-para-pessoas-trans/"
+veiculo = "ABC Da Comunicação"
+tipo = "materia"
+publicado = 2023-01-31
+titulo = "MOTIM abre vagas afirmativas para pessoas trans"
+
+[[links]]
+url = "https://www.nossomeio.com.br/como-as-maiores-marcas-do-brasil-vao-direcionar-suas-estrategias-de-comunicacao-em-2023/"
+veiculo = "Nosso Meio"
+tipo = "conteudo_de_marca"
+publicado = 2023-01-31
+titulo = "Como as maiores marcas do Brasil vão direcionar suas estratégias de comunicação em 2023"
+
+[[links]]
+url = "http://www.doistercos.com.br/motim-abre-vagas-afirmativas-para-pessoas-trans/"
+veiculo = "Dois Terços"
+tipo = "materia"
+publicado = 2023-02-06
+titulo = "MOTIM abre vagas afirmativas para pessoas trans"
+
+[[links]]
+url = "https://jcconcursos.com.br/noticia/empregos/motim-abre-vagas-afirmativas-para-pessoas-trans-saiba-como-se-inscrever-107183"
+veiculo = "JC Concursos"
+tipo = "materia"
+publicado = 2023-02-06
+titulo = "Motim abre vagas afirmativas para pessoas trans; saiba como se inscrever"
+
+[[links]]
+url = "https://pheeno.com.br/2023/02/motim-aceleradora-de-reputacao-anuncia-abertura-de-vagas-afirmativas-para-pessoas-trans/"
+veiculo = "Pheeno"
+tipo = "materia"
+publicado = 2023-02-06
+titulo = "MOTIM: Aceleradora de reputação anuncia abertura de vagas afirmativas para pessoas trans"
+
+[[links]]
+url = "https://rainov.com.br/5-tendencias-de-comunicacao-e-marketing-para-alavancar-o-seu-negocio/"
+veiculo = "Rainov"
+tipo = "materia"
+publicado = 2023-02-11
+titulo = "5 tendências de comunicação e marketing para alavancar o seu negócio"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/opiniao/se-o-brasil-fosse-uma-marca-como-seria-sua-gestao-de-crise-reputacional"
+veiculo = "Meio & Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2023-02-23
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional?"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/gente/motim-promove-diretora-para-criacao-de-nova-area"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2023-02-24
+titulo = "Motim promove diretora para criação de nova área"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/se-o-brasil-fosse-uma-marca-como-seria-sua-gestao-de-crise-reputacional/"
+veiculo = "ABC da Comunicação"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-01
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional?"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/ana-laura-motta-assume-diretoria-de-linkedin-pr-na-motim-para-colocar-executivos-no-centro-das-estrategias-de-marca/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2023-03-01
+titulo = "Ana Laura Motta assume diretoria de LinkedIn PR na MOTIM para colocar executivos no centro das estratégias de marca"
+
+[[links]]
+url = "https://economiasp.com/2023/03/01/se-o-brasil-fosse-uma-marca-como-seria-sua-gestao-de-crise-reputacional/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-01
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional? - via https://economiasp.com"
+
+[[links]]
+url = "https://revistaempresarios.net/web/2023/03/01/se-o-brasil-fosse-uma-marca-como-seria-sua-gestao-de-crise-reputacional-por-luis-de-magalhaes-e-socio-e-head-de-pr-da-motim-com-mais-de-10-anos-de-mercado-ja-trabalhou-na-reputacao-de-grandes-ma/"
+veiculo = "Revista Empresários"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-01
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional? Por: Luís de Magalhães"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/370478-se-o-brasil-fosse-uma-marca-como-seria-sua-gestao-de-crise-reputacional"
+veiculo = "SEGS"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-01
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional?"
+
+[[links]]
+url = "https://www.portalsplishsplash.com/2023/03/se-o-brasil-fosse-uma-marca-como-seria.html"
+veiculo = "Splish Splash"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-01
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional?"
+
+[[links]]
+url = "https://www.clubedecriacao.com.br/ultimas/contratacoes-e-promocoes-535/"
+veiculo = "Clube de Criação"
+tipo = "materia"
+publicado = 2023-03-02
+titulo = "Contratações e Promoções: W+K; CNN; Motim"
+
+[[links]]
+url = "https://administradores.com.br/noticias/se-o-brasil-fosse-uma-marca-como-seria-sua-gestao-de-crise-reputacional"
+veiculo = "Administradores"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-03
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional?"
+
+[[links]]
+url = "https://www.bpmoney.com.br/noticias/mercado/motim-novo-nucleo-trabalho"
+veiculo = "BP Money"
+tipo = "materia"
+publicado = 2023-03-03
+titulo = "MOTIM cresce 101% e mira novas frentes de negócio"
+
+[[links]]
+url = "http://www.revistafatorbrasil.com.br/ver_noticia.php?not=428487"
+veiculo = "Fator Brasil"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-03
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional?"
+
+[[links]]
+url = "https://www.em.com.br/app/noticia/opiniao/2023/03/06/interna_opiniao,1464999/gestao-de-crise-reputacional-da-marca-brasil.shtml"
+veiculo = "Estado de Minas"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-06
+titulo = "Gestão de crise reputacional da marca Brasil"
+
+[[links]]
+url = "https://justmi.jor.br/artigos/ana-laura-motta-assume-diretoria-de-linkedin-pr-na-motim-para-colocar-executivos-no-centro-das-estrategias-de-marca"
+veiculo = "Just Mi"
+tipo = "materia"
+publicado = 2023-03-06
+titulo = "Ana Laura Motta assume diretoria de LinkedIn PR na MOTIM para colocar executivos no centro das estratégias de marca"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/mercado-digital/ana-laura-motta-assume-diretoria-de-linkedin-pr-na-motim/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2023-03-10
+titulo = "Ana Laura Motta assume diretoria de LinkedIn PR na MOTIM"
+
+[[links]]
+url = "https://www.nossomeio.com.br/se-o-brasil-fosse-uma-marca-como-seria-sua-gestao-de-crise-reputacional/"
+veiculo = "Nosso Meio"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-13
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional?"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/7256/no-centro-do-motim"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2023-03-14
+titulo = "No centro do MOTIM"
+
+[[links]]
+url = "https://exame.com/tecnologia/a-aceleradora-de-reputacao-motim-vai-na-contra-mao-do-inverno-das-startups-e-dobra-de-tamanho/"
+veiculo = "Exame"
+tipo = "materia"
+publicado = 2023-03-15
+titulo = "A aceleradora de reputação Motim vai na contra mão do inverno das startups e dobra de tamanho"
+
+[[links]]
+url = "https://www.istoedinheiro.com.br/linkedin-como-turbinar-o-perfil-e-ter-melhor-colocacao-na-carreira/"
+veiculo = "Istoé Dinheiro"
+tipo = "materia"
+publicado = 2023-03-15
+titulo = "LinkedIn: como turbinar o perfil e ter melhor colocação na carreira"
+
+[[links]]
+url = "https://jornalfloripa.com.br/2023/03/15/linkedin-como-turbinar-o-perfil-e-ter-melhor-colocacao-na-carreira/"
+veiculo = "Jonal Floripa"
+tipo = "materia"
+publicado = 2023-03-15
+titulo = "LinkedIn: como turbinar o perfil e ter melhor colocação na carreira"
+
+[[links]]
+url = "https://www.msn.com/pt-br/noticias/ciencia-e-tecnologia/linkedin-como-turbinar-o-perfil-e-ter-melhor-coloca%C3%A7%C3%A3o-na-carreira/ar-AA18FZNt"
+veiculo = "MSN"
+tipo = "materia"
+publicado = 2023-03-15
+titulo = "LinkedIn: como turbinar o perfil e ter melhor colocação na carreira"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/7328/se-o-brasil-fosse-uma-marca-como-seria-sua-gestao-de-crise-reputacional"
+veiculo = "Mega Brasil"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-24
+titulo = "Se o Brasil fosse uma marca, como seria sua gestão de crise reputacional?"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/linkedin-e-o-local-ideal-para-a-construcao-de-relacionamento-entre-executivos-e-o-publico-da-sua-marca/"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2023-03-30
+titulo = "LinkedIn é o local ideal para a construção de relacionamento entre executivos e o público da sua marca"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/tech/artigo-linkedin-e-o-local-ideal-para-a-construcao-de-relacionamento-entre-executivos-e-o-publico-da-sua-marca/"
+veiculo = "Acontecendo Aqui"
+tipo = "conteudo_de_marca"
+publicado = 2023-04-06
+titulo = "LinkedIn é o local ideal para a construção de relacionamento entre executivos e o público da sua marca"
+
+[[links]]
+url = "https://diariodacapital.com/lugar-ideal-para-estreitar-relacionamentos-entre-executivos-e-o-publico-de-uma-marca/"
+veiculo = "Diário da Capital"
+tipo = "conteudo_de_marca"
+publicado = 2023-04-06
+titulo = "Lugar ideal para estreitar relacionamentos entre executivos e o público de uma marca"
+
+[[links]]
+url = "https://portaldonetwork.com.br/2023/04/06/linkedin-e-o-local-ideal-para-a-construcao-de-relacionamento-entre-executivos-e-o-publico-da-sua-marca/"
+veiculo = "Portal Network"
+tipo = "conteudo_de_marca"
+publicado = 2023-04-06
+titulo = "LinkedIn é o local ideal para a construção de relacionamento entre executivos e o público da sua marca"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/372978-linkedin-e-o-local-ideal-para-a-construcao-de-relacionamento-entre-executivos-e-o-publico-da-sua-marca"
+veiculo = "SEGS"
+tipo = "conteudo_de_marca"
+publicado = 2023-04-06
+titulo = "LinkedIn é o local ideal para a construção de relacionamento entre executivos e o público da sua marca"
+
+[[links]]
+url = "https://www.pqn.com.br/portal/linkedin-e-o-local-ideal-para-a-construcao-de-relacionamento-entre-executivos-e-o-publico-da-sua-marca/"
+veiculo = "Pão de Queijo Notícias"
+tipo = "conteudo_de_marca"
+publicado = 2023-04-07
+titulo = "LinkedIn é o local ideal para a construção de relacionamento entre executivos e o público da sua marca"
+
+[[links]]
+url = "https://administradores.com.br/noticias/linkedin-e-oportunidade-de-construir-relacionamento-entre-executivos-e-publico-da-sua-marca"
+veiculo = "Administradores"
+tipo = "conteudo_de_marca"
+publicado = 2023-04-12
+titulo = "LinkedIn é oportunidade de construir relacionamento entre executivos e público da sua marca"
+
+[[links]]
+url = "https://www.baguete.com.br/noticias/12/04/2023/linkedin-torna-as-marcas-reais"
+veiculo = "Baguete"
+tipo = "conteudo_de_marca"
+publicado = 2023-04-12
+titulo = "LinkedIn torna as marcas reais | Notícias | Baguete"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/na-contramao-do-mercado-motim-segue-crescendo-e-conquista-contas-da-yandeh-izioco-hubify-levo-app-mob2con-mission-brasil-e-conta-simples/"
+veiculo = "ABC Da Comunicação"
+tipo = "materia"
+publicado = 2023-04-19
+titulo = "Na contramão do mercado, MOTIM segue crescendo e conquista contas da Yandeh, IZIO&Co, Hubify, Levo App, Mob2Con, Mission Brasil e Conta Simples"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/comunicacao/danca-das-contas-11-2"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2023-04-24
+titulo = "Dança das Contas: NotCo, Frooty e outras"
+
+[[links]]
+url = "https://www.clubedecriacao.com.br/ultimas/contas-que-circulam-722/"
+veiculo = "Clube de Criação"
+tipo = "materia"
+publicado = 2023-04-28
+titulo = "Contas que circulam | Clube de Criação"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/7576/linkedin-e-o-local-ideal-para-a-construcao-de-relacionamento-entre-executivos-e-o-publico-da-sua-marca"
+veiculo = "Mega Brasil"
+tipo = "conteudo_de_marca"
+publicado = 2023-04-28
+titulo = "LinkedIn é o local ideal para a construção de relacionamento entre executivos e o público da sua marca"
+
+[[links]]
+url = "https://economiasp.com/2023/05/02/linkedin-e-ideal-para-a-construcao-de-relacionamento-entre-executivos-e-o-publico/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2023-05-02
+titulo = "LinkedIn é ideal para a construção de relacionamento entre executivos e o público"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/7696/e-o-motim-so-cresce"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2023-05-15
+titulo = "E o MOTIM só cresce..."
+
+[[links]]
+url = "https://www.meioemensagem.com.br/opiniao/a-inteligencia-artificial-vai-construir-a-reputacao-da-sua-marca"
+veiculo = "Meio & Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2023-05-17
+titulo = "A inteligência artificial vai construir a reputação da sua marca"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/tech/artigo-a-inteligencia-artificial-vai-construir-a-reputacao-da-sua-marca/"
+veiculo = "Acontecendo Aqui"
+tipo = "conteudo_de_marca"
+publicado = 2023-05-18
+titulo = "A inteligência artificial vai construir a reputação da sua marca"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/gente/motim-reforca-time-estrategico-de-pr"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2023-05-18
+titulo = "Motim reforça time estratégico de PR"
+
+[[links]]
+url = "https://revistae.com.br/noticias/a-inteligencia-artificial-vai-construir-a-reputacao-da-sua-marca/"
+veiculo = "Revista E"
+tipo = "conteudo_de_marca"
+publicado = 2023-05-22
+titulo = "A inteligência artificial vai construir a reputação da sua marca"
+
+[[links]]
+url = "https://propmark.com.br/contratacoes-e-promocoes-movimentaram-o-mercado-nesta-semana/"
+veiculo = "PropMark"
+tipo = "materia"
+publicado = 2023-05-26
+titulo = "Contratações e promoções movimentaram o mercado nesta semana"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-reforca-time-estrategico-de-pr-com-novas-nomeacoes-de-lideranca/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2023-05-30
+titulo = "MOTIM reforça time estratégico de PR com novas nomeações de liderança - ABC da Comunicação"
+
+[[links]]
+url = "https://www.em.com.br/app/noticia/opiniao/2023/06/02/interna_opiniao,1502040/a-ia-vai-construir-a-reputacao-da-sua-marca.shtml"
+veiculo = "Estado de Minas"
+tipo = "conteudo_de_marca"
+publicado = 2023-06-02
+titulo = "A IA vai construir a reputação da sua marca - Opinião - Estado de Minas"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/376646-a-inteligencia-artificial-vai-construir-a-reputacao-da-sua-marca"
+veiculo = "SEGS"
+tipo = "conteudo_de_marca"
+publicado = 2023-06-02
+titulo = "A inteligência artificial vai construir a reputação da sua marca"
+
+[[links]]
+url = "https://www.nube.com.br/tv-nube/2023/06/12/tv-nube-como-mandar-bem-em-uma-entrevista-de-emprego"
+veiculo = "Nube"
+tipo = "materia"
+publicado = 2023-06-12
+titulo = "TV Nube: como mandar bem em uma entrevista de emprego?"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/opiniao/a-guinada-tech-do-pr-para-ajudar-startups-a-voltarem-a-crescer-de-forma-sustentavel"
+veiculo = "Meio & Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2023-06-14
+titulo = "A guinada tech do PR para ajudar startups a voltarem a crescer (de forma sustentável)"
+
+[[links]]
+url = "https://economiasc.com/2023/06/23/a-guinada-tech-do-pr-para-ajudar-startups-a-voltarem-a-crescer/"
+veiculo = "Economia SC"
+tipo = "conteudo_de_marca"
+publicado = 2023-06-23
+titulo = "A guinada tech do PR para ajudar startups a voltarem a crescer - Economia SC"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/empreendedorismo/artigo-a-guinada-tech-do-pr-para-ajudar-startups-a-voltarem-a-crescer-de-forma-sustentavel/"
+veiculo = "Acontecendo Aqui"
+tipo = "conteudo_de_marca"
+publicado = 2023-06-28
+titulo = "A guinada tech do PR para ajudar startups a voltarem a crescer (de forma sustentável)"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/como-o-posicionamento-da-lideranca-influencia-na-captacao-ou-nao-de-investimentos/"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2023-06-29
+titulo = "Como o posicionamento da liderança influencia na captação – ou não – de investimentos"
+
+[[links]]
+url = "https://consumidormoderno.com.br/2023/07/06/posicionamento-lideranca-captacao-investimentos/"
+veiculo = "Consumidor Moderno"
+tipo = "conteudo_de_marca"
+publicado = 2023-07-06
+titulo = "CEO ou influenciador? O impacto do posicionamento da liderança na captação de investimentos"
+
+[[links]]
+url = "https://economiasp.com/2023/07/06/como-o-posicionamento-da-lideranca-influencia-na-captacao-de-investimentos/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2023-07-06
+titulo = "Como o posicionamento da liderança influencia na captação de investimentos"
+
+[[links]]
+url = "https://gazetamt.com.br/6/7/2023/como-o-posicionamento-da-lideranca-influencia-na-captacao-ou-nao-de-investimentos/"
+veiculo = "Gazeta MT"
+tipo = "conteudo_de_marca"
+publicado = 2023-07-06
+titulo = "Como o posicionamento da liderança influencia na captação - ou não - de investimento"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/espaco-empresarial/como-o-posicionamento-da-lideranca-influencia-na-captacao-ou-nao-de-investimentos/"
+veiculo = "Empresas & Negócios"
+tipo = "conteudo_de_marca"
+publicado = 2023-07-10
+titulo = "Como o posicionamento da liderança influencia na captação – ou não – de investimentos"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/comunicacao/danca-das-contas-johnny-rockets-cuor-di-crema-e-outras"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2023-07-10
+titulo = "Dança das Contas: Johnny Rockets, Cuor di Crema e outras"
+
+[[links]]
+url = "https://assets.jornalempresasenegocios.com.br/uploads/2023/07/pagina_05_ed_4892.pdf"
+veiculo = "Empresas & Negócios"
+tipo = "conteudo_de_marca"
+publicado = 2023-07-11
+titulo = "Como o posicionamento da liderança influencia na captação – ou não – de investimentos"
+
+[[links]]
+url = "https://www.jornalcontabil.com.br/impacto-do-posicionamento-da-lideranca-na-captacao-de-investimentos/"
+veiculo = "Jornal Contábil"
+tipo = "conteudo_de_marca"
+publicado = 2023-07-11
+titulo = "Impacto Do Posicionamento Da Liderança Na Captação De Investimentos"
+
+[[links]]
+url = "https://noticiasradar.com.br/impacto-do-posicionamento-da-lideranca-na-captacao-de-investimentos/"
+veiculo = "Notícias Radar"
+tipo = "conteudo_de_marca"
+publicado = 2023-07-11
+titulo = "Impacto do posicionamento da liderança na captação de investimentos"
+
+[[links]]
+url = "https://www.baguete.com.br/noticias/20/07/2023/lideranca-e-a-voz-da-empresa"
+veiculo = "Baguete"
+tipo = "conteudo_de_marca"
+publicado = 2023-07-20
+titulo = "Liderança é a voz da empresa"
+
+[[links]]
+url = "https://propmark.com.br/motim-conquista-conta-da-id-tbwa/"
+veiculo = "PropMark"
+tipo = "materia"
+publicado = 2023-08-07
+titulo = "Motim conquista conta da iD\\TBWA"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/comunicacao/danca-das-contas-cufa-petrobras-empregueafro-e-mais"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2023-08-14
+titulo = "Dança das Contas: Cufa, Petrobras, EmpregueAfro e mais"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-amplia-portfolio-de-reputacao-com-contas-de-creamy-77sol-cumbuca-mindsight-e-dynasty/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2023-08-15
+titulo = "MOTIM amplia portfólio de reputação com contas de Creamy, 77Sol, Cumbuca, Mindsight e Dynasty - ABC da Comunicação"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/2023-08-16/remoto-e-hibrido--motim-abre-4-vagas-em-comunicacao-e-marketing.html"
+veiculo = "iG"
+tipo = "materia"
+publicado = 2023-08-16
+titulo = "Remoto e híbrido: MOTIM abre 4 vagas em comunicação e marketing"
+
+[[links]]
+url = "https://concursonews.com/2023/08/remoto-e-hibrido-motim-abre-4-vagas-em-comunicacao-e-marketing/"
+veiculo = "Concurso News"
+tipo = "materia"
+publicado = 2023-08-17
+titulo = "Remoto e híbrido: MOTIM abre 4 vagas em comunicação e marketing"
+
+[[links]]
+url = "https://portaldacomunicacao.com.br/2023/08/motim-amplia-portfolio-de-reputacao-com-novas-contas/"
+veiculo = "Portal da Comunicação"
+tipo = "materia"
+publicado = 2023-08-17
+titulo = "MOTIM amplia portfólio de reputação com novas contas"
+
+[[links]]
+url = "https://jcconcursos.com.br/noticia/empregos/motim-abre-processo-seletivo-para-vagas-nas-areas-de-comunicacao-e-marketing-115062"
+veiculo = "JC Concursos"
+tipo = "materia"
+publicado = 2023-08-18
+titulo = "Motim abre processo seletivo para vagas nas áreas de comunicação e marketing"
+
+[[links]]
+url = "https://www.clubedecriacao.com.br/ultimas/contas-que-circulam-749/"
+veiculo = "Clube de Criação"
+tipo = "materia"
+publicado = 2023-08-30
+titulo = "Contas que circulam"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/comunicacao/danca-das-contas-21"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2023-09-04
+titulo = "Dança das Contas: Terra, Sorrisologia e outras"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/pr-sem-dados-e-achismo-e-irresponsavel-com-marcas-em-crescimento/"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2023-09-06
+titulo = "PR sem dados é “achismo” e irresponsável com marcas em crescimento - Mundo do Marketing"
+
+[[links]]
+url = "https://economiasp.com/2023/09/07/unicornios-camelos-golfinhos-e-o-papel-das-agencias-de-comunicacao-no-novo-mercado-de-inovacao/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2023-09-07
+titulo = "Unicórnios, camelos, golfinhos e o papel das agências de comunicação no novo mercado de inovação"
+
+[[links]]
+url = "https://portal.clientesa.com.br/cliente-sa/unicornios-camelos-golfinhos-e-o-papel-das-agencias-de-comunicacao-no-novo-mercado-de-inovacao/"
+veiculo = "Cliente S/A"
+tipo = "conteudo_de_marca"
+publicado = 2023-09-11
+titulo = "Unicórnios, camelos, golfinhos e o papel das agências de comunicação no novo mercado de inovaçãoo"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/383921-pr-sem-dados-e-achismo-e-irresponsavel-com-marcas-em-crescimento"
+veiculo = "SEGS"
+tipo = "conteudo_de_marca"
+publicado = 2023-09-19
+titulo = "PR sem dados é \"achismo\" e irresponsável com marcas em crescimento | SEGS"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/opiniao/zoologico-da-disrupcao"
+veiculo = "Meio & Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2023-09-22
+titulo = "Zoológico da disrupção"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/8639/mais-cliente-para-o-motim"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2023-09-29
+titulo = "Mais cliente para o MOTIM"
+
+[[links]]
+url = "https://startups.com.br/danca-das-cadeiras/agencia-motim-reforca-time-comercial-com-contratacao-de-ex-itau-e-banco-safra/"
+veiculo = "Startups"
+tipo = "materia"
+publicado = 2023-10-04
+titulo = "Agência MOTIM reforça time comercial com contratação de ex-Itaú e Banco Safra"
+
+[[links]]
+url = "https://app.rdstation.email/mail/8afbaa86-fcfc-4c9f-adb4-2b39d813ca5d"
+veiculo = "Startups"
+tipo = "materia"
+publicado = 2023-10-05
+titulo = "Loggi contrata, Loggi demite | Newsletter Startups 05 de outubro"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/8731/pr-sem-dados-e-achismo-e-irresponsavel-com-marcas-em-crescimento"
+veiculo = "Mega Brasil"
+tipo = "conteudo_de_marca"
+publicado = 2023-10-16
+titulo = "PR sem dados é “achismo” e irresponsável com marcas em crescimento"
+
+[[links]]
+url = "https://www.clubedecriacao.com.br/ultimas/contratacoes-1474/"
+veiculo = "Clube de Criação"
+tipo = "materia"
+publicado = 2023-10-23
+titulo = "» Contratações"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/gente/motim-efetiva-head-of-business-development"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2023-10-26
+titulo = "Motim efetiva head of business development"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/8860/mais-uma-para-o-motim"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2023-10-31
+titulo = "Mais uma para o MOTIM"
+
+[[links]]
+url = "https://economiaempauta.com/estudo-aponta-impacto-de-investimento-em-rp-da-startups-em-2024/?isPwa=true"
+veiculo = "Economia em Pauta"
+tipo = "materia"
+publicado = 2023-11-06
+titulo = "Estudo aponta impacto de investimento em RP da startups em 2024"
+
+[[links]]
+url = "https://exame.com/tecnologia/porta-vozes-na-mira-63-dos-lideres-de-empresa-trabalham-a-propria-imagem/"
+veiculo = "Exame"
+tipo = "materia"
+publicado = 2023-11-06
+titulo = "Porta-vozes na mira: 63% dos líderes de empresa trabalham a própria imagem | Exame"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/marketing/pesquisa-aponta-crescimento-em-investimentos-em-rp-para-2024"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2023-11-06
+titulo = "Pesquisa aponta crescimento em investimentos em RP para 2024"
+
+[[links]]
+url = "https://www.noticiasdabolsa.com.br/estudo-aponta-impacto-de-investimento-em-rp-da-startups-em-2024-123226.html"
+veiculo = "Notícias da Bolsa"
+tipo = "materia"
+publicado = 2023-11-06
+titulo = "Estudo aponta impacto de investimento em RP da startups em 2024 - Notícias da Bolsa"
+
+[[links]]
+url = "https://startupi.com.br/estudo-investimento-em-relacionamento/"
+veiculo = "Startupi"
+tipo = "materia"
+publicado = 2023-11-06
+titulo = "Estudo aponta impacto de investimento em RP da startups em 2024 | Startupi"
+
+[[links]]
+url = "https://propmark.com.br/73-das-startups-vao-aumentar-budget-para-reputacao-em-2024/"
+veiculo = "PropMark"
+tipo = "materia"
+publicado = 2023-11-07
+titulo = "73% das startups vão aumentar budget para reputação em 2024"
+
+[[links]]
+url = "https://nossomeio.com.br/em-busca-de-credibilidade-startups-visam-aumentar-budget-para-reputacao-em-2024/"
+veiculo = "Nosso Meio"
+tipo = "materia"
+publicado = 2023-11-10
+titulo = "Em busca de credibilidade, startups visam aumentar budget para reputação em 2024 - Portal Nosso Meio"
+
+[[links]]
+url = "https://digitalks.com.br/noticias/em-busca-de-credibilidade-startups-vao-aumentar-budget-para-reputacao-em-2024/"
+veiculo = "Digitalks"
+tipo = "materia"
+publicado = 2023-11-13
+titulo = "Em busca de credibilidade, startups vão aumentar budget para reputação em 2024"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/73-das-empresas-de-inovacao-devem-aumentar-investimento-em-reputacao-para-2024/"
+veiculo = "Mundo do Marketing"
+tipo = "materia"
+publicado = 2023-11-13
+titulo = "73% das empresas de inovação devem aumentar investimento em reputação para 2024"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/marketing/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao/"
+veiculo = "Acontecendo Aqui"
+tipo = "materia"
+publicado = 2023-11-17
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputaçãoo"
+
+[[links]]
+url = "https://www.redepress.com.br/noticias/2023/11/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao/"
+veiculo = "Rede Press"
+tipo = "materia"
+publicado = 2023-11-17
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://www.techdrop.news/p/google-e-apple-driblando-privacidade-em-ads"
+veiculo = "TechDrop"
+tipo = "materia"
+publicado = 2023-11-17
+titulo = "A inflação chegou no mundo dos ads"
+
+[[links]]
+url = "https://balaelastica.com/branding-73-das-empresas-de-inovacao-branding-73-das-empresas-de-inovacao-devem-investir-em-reputacao-de-marca-em-2024devem-investir-em-reputacao-de-marca-em-2024/"
+veiculo = "Bala Elástica"
+tipo = "materia"
+publicado = 2023-11-20
+titulo = "BRANDING: 73% DAS EMPRESAS DE INOVAÇÃO DEVEM INVESTIR EM REPUTAÇÃO DE MARCA EM 2024"
+
+[[links]]
+url = "https://marcascrescem.com.br/73-das-empresas-de-inovacao-devem-aumentar-investimento-em-reputacao-para-2024/"
+veiculo = "Marcas Crescem"
+tipo = "materia"
+publicado = 2023-11-20
+titulo = "73% das empresas de inovação devem aumentar investimento em reputação para 2024 - Marcas Crescem -"
+
+[[links]]
+url = "https://inovativos.com.br/startups-aumentarao-investimentos-em-reputacao-em-2024/"
+veiculo = "Inovativos"
+tipo = "materia"
+publicado = 2023-11-22
+titulo = "Startups aumentarão investimentos em reputação em 2024 | Inovativos"
+
+[[links]]
+url = "https://economiasp.com/2023/11/23/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao/"
+veiculo = "Economia SP"
+tipo = "materia"
+publicado = 2023-11-23
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://www.leiagora.com.br/noticia/146695/conheca-quatro-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao"
+veiculo = "Leia Agora"
+tipo = "materia"
+publicado = 2023-11-23
+titulo = "Conheça quatro estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://revistalivemarketing.com.br/como-garantir-o-crescimento-de-marca-a-partir-de-reputacao/"
+veiculo = "Revista Live Marketing"
+tipo = "materia"
+publicado = 2023-11-23
+titulo = "Como garantir o crescimento de marca a partir de reputação?"
+
+[[links]]
+url = "https://alemdoclicktech.com.br/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao/"
+veiculo = "Além do Click Tech"
+tipo = "materia"
+publicado = 2023-11-24
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/2023-11-24/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao.html"
+veiculo = "iG"
+tipo = "materia"
+publicado = 2023-11-24
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2023-11-28
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://cidadafm.com.br/2023/11/28/4-dicas-para-aumentar-a-reputacao-das-marcas-de-tecnologia-e-inovacao/"
+veiculo = "Cidadã FM"
+tipo = "materia"
+publicado = 2023-11-28
+titulo = "4 dicas para aumentar a reputação das marcas de tecnologia e inovação"
+
+[[links]]
+url = "https://digitado.com.br/4-dicas-para-aumentar-a-reputacao-das-marcas-de-tecnologia-e-inovacao/"
+veiculo = "Digitado"
+tipo = "materia"
+publicado = 2023-11-28
+titulo = "4 dicas para aumentar a reputação das marcas de tecnologia e inovação"
+
+[[links]]
+url = "https://do1.com.br/gazetadeosasco/2023/11/28/4-dicas-para-aumentar-a-reputacao-das-marcas-de-tecnologia-e-inovacao/"
+veiculo = "Gazeta de Osasco"
+tipo = "materia"
+publicado = 2023-11-28
+titulo = "4 dicas para aumentar a reputação das marcas de tecnologia e inovação"
+
+[[links]]
+url = "https://www.jornalmetropolis.com.br/noticia/33834/tecnologia/4-dicas-para-aumentar-a-reputacao-das-marcas-de-tecnologia-e-inovacao.html"
+veiculo = "Jornal Metropolis"
+tipo = "materia"
+publicado = 2023-11-28
+titulo = "4 dicas para aumentar a reputação das marcas de tecnologia e inovação"
+
+[[links]]
+url = "https://www.juniortakamoto.com.br/4-dicas-para-aumentar-a-reputacao-das-marcas-de-tecnologia-e-inovacao/"
+veiculo = "Junior Takamoto"
+tipo = "materia"
+publicado = 2023-11-28
+titulo = "4 dicas para aumentar a reputação das marcas de tecnologia e inovação - Blog do Takamoto"
+
+[[links]]
+url = "https://olhardigital.com.br/2023/11/28/pro/4-dicas-para-aumentar-a-reputacao-das-marcas-de-tecnologia-e-inovacao/"
+veiculo = "Olhar Digital"
+tipo = "materia"
+publicado = 2023-11-28
+titulo = "4 dicas para aumentar a reputação das marcas de tecnologia e inovação"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/opiniao/cmos-sao-de-marte-ceos-sao-de-venus"
+veiculo = "Meio & Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2023-12-07
+titulo = "CMOs são de Marte, CEOs são de Vênus"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/mercado/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2023-12-09
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://33giga.com.br/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao/"
+veiculo = "33Giga"
+tipo = "materia"
+publicado = 2023-12-12
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://www.dgabc.com.br/Mobile/Noticia/4080810/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao"
+veiculo = "Diário do Grande ABC"
+tipo = "materia"
+publicado = 2023-12-12
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://www.msn.com/pt-br/dinheiro/other/4-estrat%C3%A9gias-para-garantir-crescimento-de-marca-a-partir-de-reputa%C3%A7%C3%A3o/ar-AA1lpeZA"
+veiculo = "MSN"
+tipo = "materia"
+publicado = 2023-12-12
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://timnews.com.br/media/news_stories/tecnologia/33giga/4-estrategias-para-garantir-crescimento-de-marca-a-partir-de-reputacao/43857728"
+veiculo = "Tim News"
+tipo = "materia"
+publicado = 2023-12-12
+titulo = "4 estratégias para garantir crescimento de marca a partir de reputação"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/cmos-sao-de-marte-ceos-sao-de-venus/"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2023-12-13
+titulo = "CMOs são de Marte, CEOs são de Vênus"
+
+[[links]]
+url = "https://blogdolago.com.br/%F0%9F%8C%90-estrategias-empresariais-lideres-investem-na-imagem-para-o-sucesso/"
+veiculo = "Blog do Lago"
+tipo = "materia"
+publicado = 2023-12-14
+titulo = "Estratégias Empresariais: Líderes Investem na Imagem para o Sucesso! » Portal Blog do Lago"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/opiniao/reputacao-e-legado-as-licoes-do-rebranding-do-itau"
+veiculo = "Meio & Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2023-12-14
+titulo = "Reputação e legado: as lições do rebranding do Itaú"
+
+[[links]]
+url = "https://economiasp.com/2024/01/09/cmos-sao-de-marte-ceos-sao-de-venus/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2024-01-09
+titulo = "CMOs são de Marte, CEOs são de Vênus"
+
+[[links]]
+url = "https://propmark.com.br/opiniao/cmos-sao-de-marte-ceos-sao-de-venus/"
+veiculo = "Propmark"
+tipo = "conteudo_de_marca"
+publicado = 2024-01-10
+titulo = "CMOs são de Marte, CEOs são de Vênus"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-amplia-portfolio-com-chegada-de-lotus-sofya-ploomes-transcriativa-e-270b-2/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2024-01-29
+titulo = "MOTIM amplia portfólio com chegada de Lotus, Sofya, Ploomes, Transcriativa e 270B"
+
+[[links]]
+url = "https://portalcafebrasil.com.br/lidercast-313-silas-colombo/"
+veiculo = "Portal Café Brasil - LiderCast"
+tipo = "materia"
+publicado = 2024-03-07
+titulo = "LíderCast 313 – Silas Colombo"
+
+[[links]]
+url = "https://www.18g.com.br/noticia/novidades-no-linkedin-prometem-melhorar-a-experiencia-dos-usuarios/"
+veiculo = "18G"
+tipo = "materia"
+publicado = 2024-03-09
+titulo = "Novidades no LinkedIn prometem melhorar a experiência dos usuários"
+
+[[links]]
+url = "https://podcast.canaltech.com.br/podcast/podcast-canaltech/novidades-no-linkedin-prometem-melhorar-a-experiencia-dos-usuarios-5201/"
+veiculo = "Canaltech"
+tipo = "materia"
+publicado = 2024-03-09
+titulo = "Novidades no LinkedIn prometem melhorar a experiência dos usuários"
+
+[[links]]
+url = "https://www.itechnews.com.br/noticias/2024/03/09/novidades-no-linkedin-prometem-melhorar-a-experiencia-dos-usuarios/"
+veiculo = "ITech News"
+tipo = "materia"
+publicado = 2024-03-09
+titulo = "Novidades no LinkedIn prometem melhorar a experiência dos usuários"
+
+[[links]]
+url = "https://agencia5.jornalfloripa.com.br/agencia5jf/5969"
+veiculo = "Jornal Floripa"
+tipo = "materia"
+publicado = 2024-03-09
+titulo = "Novidades no LinkedIn prometem melhorar a experiência dos usuários"
+
+[[links]]
+url = "https://kiran69.in/novidades-no-linkedin-prometem-melhorar-a-experiencia-dos-usuarios-podcasts/"
+veiculo = "Kiran 69"
+tipo = "materia"
+publicado = 2024-03-09
+titulo = "Novidades no LinkedIn prometem melhorar a experiência dos usuários – Podcasts"
+
+[[links]]
+url = "https://notadiaria.com.br/novidades-no-linkedin-prometem-melhorar-a-experiencia-dos-usuarios/"
+veiculo = "Nota Diária"
+tipo = "materia"
+publicado = 2024-03-09
+titulo = "Novidades no LinkedIn prometem melhorar a experiência dos usuários"
+
+[[links]]
+url = "https://redesocialmedia.com.br/noticias/2024/03/09/novidades-no-linkedin-prometem-melhorar-a-experiencia-dos-usuarios/"
+veiculo = "Rede Social Media"
+tipo = "materia"
+publicado = 2024-03-09
+titulo = "Novidades no LinkedIn prometem melhorar a experiência dos usuários"
+
+[[links]]
+url = "https://sudoestems.com.br/novidades-no-linkedin-prometem-melhorar-a-experiencia-dos-usuarios/"
+veiculo = "Sudoeste MS"
+tipo = "materia"
+publicado = 2024-03-09
+titulo = "Novidades no LinkedIn prometem melhorar a experiência dos usuários"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/empresas-de-inovacao-estao-em-busca-de-maior-visibilidade-no-mercado/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2024-03-18
+titulo = "Empresas de inovação estão em busca de maior visibilidade no mercado"
+
+[[links]]
+url = "https://digitado.com.br/empresas-de-tecnologia-oferecem-mais-de-170-vagas-de-emprego/"
+veiculo = "Digitado"
+tipo = "materia"
+publicado = 2024-03-18
+titulo = "Empresas de tecnologia oferecem mais de 170 vagas de emprego"
+
+[[links]]
+url = "https://olhardigital.com.br/2024/03/19/pro/empresas-de-tecnologia-oferecem-mais-de-170-vagas-de-emprego/"
+veiculo = "Olhar Digital"
+tipo = "materia"
+publicado = 2024-03-18
+titulo = "Empresas de tecnologia oferecem mais de 170 vagas de emprego"
+
+[[links]]
+url = "https://overbr.com.br/empreendedorismo/empresas-de-inovacao-buscam-maior-visibilidade"
+veiculo = "Over BR"
+tipo = "materia"
+publicado = 2024-03-18
+titulo = "Empresas de inovação buscam maior visibilidade"
+
+[[links]]
+url = "https://portalnine.com.br/empresas-de-tecnologia-oferecem-mais-de-170-vagas-de-emprego/"
+veiculo = "Portal Nine"
+tipo = "materia"
+publicado = 2024-03-18
+titulo = "Empresas de tecnologia oferecem mais de 170 vagas de emprego"
+
+[[links]]
+url = "https://www.juniortakamoto.com.br/empresas-de-tecnologia-oferecem-mais-de-170-vagas-de-emprego/"
+veiculo = "Takamoto Notícias"
+tipo = "materia"
+publicado = 2024-03-18
+titulo = "Empresas de tecnologia oferecem mais de 170 vagas de emprego"
+
+[[links]]
+url = "https://www.viparaguaia.com.br/noticia/122249/ciencia-e-tecnologia/empresas-de-tecnologia-oferecem-mais-de-170-vagas-de-emprego.html"
+veiculo = "Vip Araguaia"
+tipo = "materia"
+publicado = 2024-03-18
+titulo = "Empresas de tecnologia oferecem mais de 170 vagas de emprego"
+
+[[links]]
+url = "https://www.nube.com.br/clipping/2024/03/19/empresas-de-tecnologia-oferecem-mais-de-170-vagas-de-emprego-olhar-digital"
+veiculo = "Nube"
+tipo = "materia"
+publicado = 2024-03-19
+titulo = "Empresas de tecnologia oferecem mais de 170 vagas de emprego"
+
+[[links]]
+url = "https://rodrigostoledo.com/2024/03/21/startups-e-empresas-de-inovacao-estao-com-cerca-de-200-vagas-abertas/"
+veiculo = "RodrigoSToledo.com"
+tipo = "materia"
+publicado = 2024-03-21
+titulo = "Startups e empresas de inovação estão com cerca de 200 vagas abertas"
+
+[[links]]
+url = "https://www.tecmundo.com.br/mercado/281157-startups-empresas-inovacao-400-vagas-abertas.htm"
+veiculo = "Tecmundo"
+tipo = "materia"
+publicado = 2024-03-21
+titulo = "Startups e empresas de inovação estão com mais de 400 vagas abertas"
+
+[[links]]
+url = "https://33giga.com.br/startups-vagas-abertas/"
+veiculo = "33 Giga"
+tipo = "materia"
+publicado = 2024-04-01
+titulo = "Startups e empresas de inovação estão com mais de 170 vagas abertas"
+
+[[links]]
+url = "https://acessowi-fi.com/2024/04/startups-e-empresas-de-inovacao-estao-com-cerca-de-200-vagas-abertas/"
+veiculo = "Acesso Wifi"
+tipo = "materia"
+publicado = 2024-04-01
+titulo = "Startups e empresas de inovação estão com cerca de 200 vagas abertas"
+
+[[links]]
+url = "https://circuitoaberto.com/noticia/965/startups-e-empresas-de-inovacao-estao-com-cerca-de-200-vagas-abertas"
+veiculo = "Circuito Aberto"
+tipo = "materia"
+publicado = 2024-04-01
+titulo = "Startups e empresas de inovação estão com mais de 170 vagas abertas"
+
+[[links]]
+url = "https://jcconcursos.uol.com.br/noticia/empregos/empresas-de-tecnologia-anunciam-processos-seletivos-para-preencher-centenas-de-vagas-123823"
+veiculo = "JC Concursos"
+tipo = "materia"
+publicado = 2024-04-01
+titulo = "Empresas de tecnologia anunciam processos seletivos para preencher centenas de vagas"
+
+[[links]]
+url = "https://www.msn.com/pt-br/dinheiro/other/startups-e-empresas-de-inova%C3%A7%C3%A3o-est%C3%A3o-com-mais-de-170-vagas-abertas/ar-BB1kTg2l"
+veiculo = "MSN"
+tipo = "materia"
+publicado = 2024-04-01
+titulo = "Startups e empresas de inovação estão com mais de 170 vagas abertas"
+
+[[links]]
+url = "https://portalplena.com/destaques/empregos-startups-e-empresas-de-inovacao-estao-com-cerca-de-200-vagas-abertas/"
+veiculo = "Portal Plena"
+tipo = "materia"
+publicado = 2024-04-01
+titulo = "Startups e empresas de inovação estão com mais de 170 vagas abertas"
+
+[[links]]
+url = "https://tecflow.com.br/2024/04/01/startups-e-empresas-de-inovacao-estao-com-cerca-de-200-vagas-abertas/"
+veiculo = "Tecflow"
+tipo = "materia"
+publicado = 2024-04-01
+titulo = "Startups e empresas de inovação estão com mais de 170 vagas abertas"
+
+[[links]]
+url = "https://timnews.com.br/media/news_stories/noticias/33giga/startups-e-empresas-de-inovacao-estao-com-mais-de-170-vagas-abertas/44122582"
+veiculo = "Tim News"
+tipo = "materia"
+publicado = 2024-04-01
+titulo = "Startups e empresas de inovação estão com mais de 170 vagas abertas"
+
+[[links]]
+url = "https://concursoeapostilas.com.br/empresas-de-tecnologia-anunciam-processos-seletivos-para-preencher-centenas-de-vagas/"
+veiculo = "Concurso e Apostila"
+tipo = "materia"
+publicado = 2024-04-02
+titulo = "Empresas de tecnologia anunciam processos seletivos para preencher centenas de vagas"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/2024-04-02/startups-e-empresas-estao-com-mais-de-170-vagas-de-emprego-abertas.html"
+veiculo = "IG"
+tipo = "materia"
+publicado = 2024-04-02
+titulo = "Startups e empresas estão com mais de 170 vagas de emprego abertas"
+
+[[links]]
+url = "https://tecno4me.com/startups-e-empresas-de-inovacao-estao-com-cerca-de-200-vagas-de-emprego-abertas/"
+veiculo = "Tecno4Me"
+tipo = "materia"
+publicado = 2024-04-02
+titulo = "Startups e empresas de inovação estão com cerca de 200 vagas de emprego abertas"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/motim-acompanha-movimento-do-mercado-de-comunicacao-e-anuncia-ampliacao-de-portfolio/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2024-04-14
+titulo = "MOTIM acompanha movimento do mercado de comunicação e anuncia ampliação de portfólio"
+
+[[links]]
+url = "https://economiaempauta.com/veja-as-vagas-disponiveis-no-mercado-de-trabalho/"
+veiculo = "Economia em Pauta"
+tipo = "materia"
+publicado = 2024-04-15
+titulo = "Veja as vagas disponíveis no mercado de trabalho"
+
+[[links]]
+url = "https://portaldacomunicacao.com.br/2024/04/motim-anuncia-ampliacao-de-portfolio/"
+veiculo = "Portal da Comunicação"
+tipo = "materia"
+publicado = 2024-04-15
+titulo = "MOTIM anuncia ampliação de portfólio"
+
+[[links]]
+url = "https://startupi.com.br/vagas-disponiveis-no-mercado-4/"
+veiculo = "Startupi"
+tipo = "materia"
+publicado = 2024-04-15
+titulo = "Veja as vagas disponíveis no mercado de trabalho"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/mercado-digital/motim-acompanha-movimento-do-mercado-de-comunicacao/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2024-04-23
+titulo = "MOTIM acompanha movimento do mercado de comunicação"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/opiniao/com-investimentos-em-reputacao-crescendo-diversidade-de-ferramentas-de-comunicacao-viram-trunfo"
+veiculo = "Meio&Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2024-04-29
+titulo = "Com investimentos em reputação crescendo, diversidade de ferramentas de comunicação viram trunfo"
+
+[[links]]
+url = "https://noticias.r7.com/jr-24h/conteudo-exclusivo/jr-trade/video/jr-trade-cco-da-motim-analisa-desafios-do-mercado-financeiro-01052024/"
+veiculo = "R7"
+tipo = "materia"
+publicado = 2024-05-01
+titulo = "JR Trade: CCO da Motim analisa desafios do mercado financeiro"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/gente/motim-contrata-manager-de-relacoes-publicas"
+veiculo = "Meio&Mensagem"
+tipo = "materia"
+publicado = 2024-05-07
+titulo = "Motim contrata manager de relações públicas"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/a-ascensao-do-founder-led-marketing-e-o-impacto-no-pr-das-startups-em-2024/"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2024-05-10
+titulo = "A ascensão do Founder Led Marketing e o impacto no PR das startups em 2024"
+
+[[links]]
+url = "https://brhoje.com.br/zuckerberg-o-segredo-do-sucesso-em-marketing-fundador-liderado-noticias-baguete/"
+veiculo = "BR Hoje"
+tipo = "materia"
+publicado = 2024-05-15
+titulo = "Zuckerberg: O Segredo do Sucesso em Marketing Fundador-Liderado | Notícias | Baguete"
+
+[[links]]
+url = "https://www.baguete.com.br/noticias/15/05/2024/zuckerberg-e-case-de-founder-led-marketing"
+veiculo = "Baguete"
+tipo = "conteudo_de_marca"
+publicado = 2024-05-15
+titulo = "Zuckerberg é case de founder-led marketing"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/10145/cmos-sao-de-marte-ceos-sao-de-venus"
+veiculo = "JCC - Mega Brasil"
+tipo = "conteudo_de_marca"
+publicado = 2024-06-14
+titulo = "CMOs são de Marte, CEOs são de Vênus"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/2024-06-24/masterclass-inedita-fala-sobre-reputacao-para-negocios-de-inovacao.html"
+veiculo = "IG"
+tipo = "materia"
+publicado = 2024-06-24
+titulo = "MasterClass inédita fala sobre reputação para negócios de inovação"
+
+[[links]]
+url = "https://startupi.com.br/calendario-de-eventos/"
+veiculo = "Startupi"
+tipo = "materia"
+publicado = 2024-06-24
+titulo = "CALENDÁRIO DE EVENTOS MasterClass sobre reputação para negócios de inovação"
+
+[[links]]
+url = "https://startups.com.br/agenda/masterclass-reputacao-para-negocios-de-inovacao/"
+veiculo = "Startups"
+tipo = "materia"
+publicado = 2024-06-27
+titulo = "Masterclass “Reputação para Negócios de Inovação”"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/alem-das-conexoes-o-papel-do-linkedin-como-catalisador-de-reputacao-e-prestigio-para-marcas/"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2024-07-12
+titulo = "Além das conexões: o papel do LinkedIn como catalisador de reputação e prestígio para marcas"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/marketing/artigo-alem-das-conexoes-o-papel-do-linkedin-como-catalisador-de-reputacao-e-prestigio-para-marcas/"
+veiculo = "Acontecendo Aqui"
+tipo = "conteudo_de_marca"
+publicado = 2024-07-15
+titulo = "Além das conexões: o papel do LinkedIn como catalisador de reputação e prestígio para marcas"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/comunicacao/danca-das-contas-sephora-levis-itau-shop-e-outras"
+veiculo = "Meio&Mensagem"
+tipo = "materia"
+publicado = 2024-07-15
+titulo = "Dança das Contas: Sephora, Levi’s, Itaú Shop e outras"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/agencias/motim-dobra-carteira-de-clientes-em-6-meses/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2024-07-16
+titulo = "MOTIM dobra carteira de clientes em 6 meses"
+
+[[links]]
+url = "https://www.clubedecriacao.com.br/ultimas/contratacoes-e-promocoes-2-8/"
+veiculo = "Clube de Criação"
+tipo = "materia"
+publicado = 2024-07-30
+titulo = "Contratações e Promoções 2"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/danca-das-cadeiras/fernanda-maranha-assume-conteudo-de-marca-na-motim/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2024-07-31
+titulo = "Fernanda Maranha assume Conteúdo de Marca na MOTIM"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/gente/motim-promove-lider-de-conteudo-de-marca"
+veiculo = "Meio&Mensagem"
+tipo = "materia"
+publicado = 2024-07-31
+titulo = "Motim promove líder de conteúdo de marca"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/fernanda-maranha-assume-como-lider-de-conteudo-de-marca-na-motim/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2024-08-01
+titulo = "Fernanda Maranha assume como Líder de Conteúdo de Marca na MOTIM"
+
+[[links]]
+url = "https://ecommerceupdate.com.br/fernanda-maranha-assume-como-lider-de-conteudo-de-marca-na-motim/"
+veiculo = "E-commerce Update"
+tipo = "materia"
+publicado = 2024-08-01
+titulo = "Fernanda Maranha assume como Líder de Conteúdo de Marca na MOTIM"
+
+[[links]]
+url = "https://propmark.com.br/motim-apresenta-nova-lider-de-conteudo-de-marca/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2024-08-01
+titulo = "Motim apresenta nova líder de conteúdo de marca"
+
+[[links]]
+url = "https://propmark.com.br/diretor-de-ia-no-magalu-e-movimentacoes-nas-agencias-a-semana-do-mercado/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2024-08-02
+titulo = "Promoção"
+
+[[links]]
+url = "https://concursonews.com/2024/08/motim-esta-com-vagas-abertas-em-diferentes-areas/amp/"
+veiculo = "Concurso News"
+tipo = "materia"
+publicado = 2024-08-13
+titulo = "MOTIM está com vagas abertas em diferentes áreas"
+
+[[links]]
+url = "https://jcconcursos.uol.com.br/noticia/empregos/processo-seletivo-na-motim-abre-vagas-em-diferentes-areas-saiba-como-se-candidatar-128038"
+veiculo = "JC Concursos"
+tipo = "materia"
+publicado = 2024-08-13
+titulo = "Processo seletivo na MOTIM abre vagas em diferentes áreas; saiba como se candidatar"
+
+[[links]]
+url = "https://www.mundodomarketing.com.br/os-caminhos-para-evitar-frustracao-e-garantir-o-real-impacto-com-projetos-de-pr/"
+veiculo = "Mundo do Marketing"
+tipo = "materia"
+publicado = 2024-08-16
+titulo = "Os caminhos para evitar frustração e garantir o real impacto com projetos de PR"
+
+[[links]]
+url = "https://startupi.com.br/empresas-de-destaque-abrem-vagas-de-emprego/"
+veiculo = "Startupi"
+tipo = "materia"
+publicado = 2024-08-19
+titulo = "Empresas de destaque abrem vagas de emprego com benefícios competitivos"
+
+[[links]]
+url = "https://www.clubedecriacao.com.br/ultimas/contratacoes-e-promocoes-995/"
+veiculo = "Clube de Criação"
+tipo = "materia"
+publicado = 2024-09-16
+titulo = "Contratações e Promoções"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/gente/motim-promove-chief-brand-strategy-officer"
+veiculo = "Meio&Mensagem"
+tipo = "materia"
+publicado = 2024-09-16
+titulo = "Motim promove chief brand strategy officer"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/ana-laura-motta-assume-como-chief-brand-strategy-officer-na-motim/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2024-09-17
+titulo = "Ana Laura Motta assume como Chief Brand Strategy Officer na MOTIM"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/danca-das-cadeiras/ana-laura-motta-assume-como-chief-brand-strategy-officer-na-motim/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2024-09-17
+titulo = "Ana Laura Motta assume como Chief Brand Strategy Officer na MOTIM"
+
+[[links]]
+url = "https://propmark.com.br/motim-apresenta-nova-chief-brand-strategy-officer/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2024-09-17
+titulo = "Motim apresenta nova Chief Brand Strategy Officer"
+
+[[links]]
+url = "https://voxnews.com.br/promocao-na-motim/"
+veiculo = "Vox News"
+tipo = "materia"
+publicado = 2024-09-17
+titulo = "Promoção na MOTIM"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/10779/motim-de-sucesso"
+veiculo = "JCC - Mega Brasil"
+tipo = "materia"
+publicado = 2024-09-19
+titulo = "MOTIM de sucesso"
+
+[[links]]
+url = "https://mail.google.com/chat/u/0/"
+veiculo = "Meio&Mensagem"
+tipo = "materia"
+publicado = 2024-09-20
+titulo = "A Motim promoveu Ana Laura Motta"
+
+[[links]]
+url = "https://propmark.com.br/semana-movimentada-veja-quem-chegou-nas-agencias-e-produtoras/"
+veiculo = "Propmark"
+tipo = "conteudo_de_marca"
+publicado = 2024-09-20
+titulo = "Semana movimentada: veja quem chegou nas agências e produtoras"
+
+[[links]]
+url = "https://app.rdstation.email/mail/11057df2-f1f8-4865-9401-aef53796ae48"
+veiculo = "JCC - Mega Brasil"
+tipo = "materia"
+publicado = 2024-10-02
+titulo = "MOTIM de sucesso"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/opiniao/o-roi-em-rp-nao-e-tao-intangivel-quanto-o-mercado-prega"
+veiculo = "Meio&Mensagem"
+tipo = "conteudo_de_marca"
+publicado = 2024-10-03
+titulo = "O ROI em RP não é tão intangível quanto o mercado prega"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/10874/motim-de-novidades"
+veiculo = "JCC - Mega Brasil"
+tipo = "materia"
+publicado = 2024-10-09
+titulo = "MOTIM de novidades"
+
+[[links]]
+url = "https://view.comunicacao-exame.com/?qs=55da92680062eb3a04bceb1b1f252fc7086a5134bc9ef0a34623ab1cf61c544c77f2bb2b2d75485c34ebec97f156d8ad4c19337a0e6e539d601951862b5dd2e44514aaed8314c1b2d6bd9e7a1c519af1"
+veiculo = "Desperta Exame"
+tipo = "materia"
+publicado = 2024-10-31
+titulo = "O que levam os principais investidores do Brasil a dizer 'sim' na hora do aporte?"
+
+[[links]]
+url = "https://economiaempauta.com.br/marcas-que-comunicam-bem-sua-proposta-de-valor-tem-mais-chance-de-receber-investimento-revela-pesquisa/"
+veiculo = "Economia em Pauta"
+tipo = "materia"
+publicado = 2024-10-31
+titulo = "Marcas que comunicam bem sua proposta de valor tem mais chance de receber investimento, revela pesquisa - Economia em Pauta"
+
+[[links]]
+url = "https://exame.com/negocios/o-que-pensam-os-principais-investidores-do-brasil-na-hora-do-aporte-startups/"
+veiculo = "Exame"
+tipo = "materia"
+publicado = 2024-10-31
+titulo = "O que levam os principais investidores do Brasil a dizer 'sim' na hora do aporte? | Exame"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/comunicacao/relevancia-investimentos"
+veiculo = "Meio&Mensagem"
+tipo = "materia"
+publicado = 2024-10-31
+titulo = "Relevância tem relação com captação de investimentos, indica pesquisa"
+
+[[links]]
+url = "http://mover.emp.br/2024/10/31/marcas-que-comunicam-bem-sua-proposta-de-valor-tem-mais-chance-de-receber-investimento-revela-pesquisa/"
+veiculo = "Mover"
+tipo = "materia"
+publicado = 2024-10-31
+titulo = "Marcas que comunicam bem sua proposta de valor tem mais chance de receber investimento, revela pesquisa – MOVER"
+
+[[links]]
+url = "https://startupi.com.br/relacoes-publicas-e-inovacao-pesquisa-motim/"
+veiculo = "Startupi"
+tipo = "materia"
+publicado = 2024-10-31
+titulo = "65% dos investidores brasileiros veem relações públicas como essenciais para o sucesso de startups"
+
+[[links]]
+url = "https://empreendasc.com.br/comunicacao-proposta-valor/"
+veiculo = "Empreenda SC"
+tipo = "materia"
+publicado = 2024-11-01
+titulo = "Marcas com Boa Comunicação Atraem Mais Investimentos, Aponta Estudo"
+
+[[links]]
+url = "https://propmark.com.br/qual-a-relevancia-da-comunicacao-da-marca-para-investidores/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2024-11-01
+titulo = "Qual a relevância da comunicação da marca para investidores?"
+
+[[links]]
+url = "https://mundodomarketing.com.br/reputacao-e-o-novo-capital-imagem-de-fundadores-e-marcas-influencia-investidores"
+veiculo = "Mundo do Marketing"
+tipo = "materia"
+publicado = 2024-11-05
+titulo = "Reputação é o novo capital: imagem de fundadores e marcas influencia investidores - Mundo do Marketing"
+
+[[links]]
+url = "https://www.ecommerceupdate.com.br/mes-do-empreendedorismo-femino-c-levels-destacam-os-impactos-que-mulheres-em-cargo-de-lideranca-geram-na-sociedade/"
+veiculo = "E-commerce Update"
+tipo = "materia"
+publicado = 2024-11-08
+titulo = "Mês do Empreendedorismo Femino: C-levels destacam os impactos que mulheres em cargo de liderança geram na sociedade"
+
+[[links]]
+url = "https://ecommerceupdate.com.br/diversos/13-livros-essenciais-recomendados-por-grandes-ceos-e-lideres/"
+veiculo = "E-commerce Update"
+tipo = "materia"
+publicado = 2024-11-12
+titulo = "13 Livros Essenciais Recomendados por Grandes CEOs e Líderes - E-Commerce Update"
+
+[[links]]
+url = "https://www.raimundofloriano.com.br/views/Colunista/327/1"
+veiculo = "Almanaque Raimundo"
+tipo = "materia"
+publicado = 2024-11-13
+titulo = "13 Livros Essenciais Recomendados por Grandes CEOs e Líderes"
+
+[[links]]
+url = "https://dorispinheiro.com.br/conheca-13-livros-essenciais-recomendados-por-grandes-ceos-e-lideres/"
+veiculo = "Doris Pinheiro"
+tipo = "materia"
+publicado = 2024-11-13
+titulo = "Conheça 13 Livros Essenciais Recomendados por Grandes CEOs e Líderes - Doris Pinheiro"
+
+[[links]]
+url = "https://alemdoclicktech.com.br/mes-do-empreendedorismo-femino-c-levels-destacam-os-impactos-que-mulheres-em-cargo-de-lideranca-geram-na-sociedade/"
+veiculo = "Além do Click Tech"
+tipo = "materia"
+publicado = 2024-11-14
+titulo = "Mês do Empreendedorismo Femino: C-levels destacam os impactos que mulheres em cargo de liderança geram na sociedade | Além do Click Tech"
+
+[[links]]
+url = "https://podcast.canaltech.com.br/podcast/podcast-canaltech/qual-o-impacto-das-relacoes-publicas-no-mercado-de-inovacao-5643/?_gl=1%2A1orlkpj%2A_gcl_au%2AMTIzMzgyNjIwMy4xNzMxNTg1Mjg3"
+veiculo = "Canaltech"
+tipo = "materia"
+publicado = 2024-11-14
+titulo = "Qual o impacto das relações públicas no mercado de inovação?"
+
+[[links]]
+url = "https://www.itechnews.com.br/noticias/2024/11/14/qual-o-impacto-das-relacoes-publicas-no-mercado-de-inovacao/"
+veiculo = "ITech News"
+tipo = "materia"
+publicado = 2024-11-14
+titulo = "Qual o impacto das relações públicas no mercado de inovação? - iTech News"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/2024-11-17/marcas-que-comunicam-proposta-de-valor-tem-mais-chance-de-receber-investimento--revela-estudo.html"
+veiculo = "IG"
+tipo = "materia"
+publicado = 2024-11-17
+titulo = "Marcas que comunicam proposta de valor têm mais chance de investimento, revela estudo"
+
+[[links]]
+url = "https://trendreport.com.br/p/18-11-2024?_bhlid=ddc6ef9d5d558fba4d3981734de95a70a971ac46"
+veiculo = "Trend Report"
+tipo = "materia"
+publicado = 2024-11-18
+titulo = "Marcas, na verdade não existem"
+
+[[links]]
+url = "https://33giga.com.br/mes-do-empreendedorismo-feminino-2024"
+veiculo = "33 Giga"
+tipo = "materia"
+publicado = 2024-11-19
+titulo = "Mês do Empreendedorismo Feminino: CEOs revelam como driblam desafios"
+
+[[links]]
+url = "https://economiasp.com/2024/11/19/c-levels-destacam-os-impactos-que-mulheres-em-cargo-de-lideranca-geram-na-sociedade/"
+veiculo = "Economia SP"
+tipo = "materia"
+publicado = 2024-11-19
+titulo = "C-levels destacam os impactos que mulheres em cargo de liderança geram na sociedade - Economia SP"
+
+[[links]]
+url = "https://www.msn.com/pt-br/dinheiro/outro/m%C3%AAs-do-empreendedorismo-feminino-ceos-revelam-como-driblam-desafios/ar-AA1ulZMV"
+veiculo = "MSN"
+tipo = "materia"
+publicado = 2024-11-19
+titulo = "Mês do Empreendedorismo Feminino: CEOs revelam como driblam desafios"
+
+[[links]]
+url = "https://empreendaexito.ig.com.br/2024-11-29/c-levels-destacam-os-impactos-que-mulheres-em-cargo-de-lideranca-geram-na-sociedade.html"
+veiculo = "IG"
+tipo = "materia"
+publicado = 2024-11-29
+titulo = "C-levels destacam os impactos que mulheres em cargo de liderança geram na sociedade"
+
+[[links]]
+url = "https://agencia35.jornalfloripa.com.br/agencia35/271953"
+veiculo = "Agência 35"
+tipo = "materia"
+publicado = 2024-11-30
+titulo = "Mês do Empreendedorismo Feminino: como as mulheres estão redefinindo o mercado?"
+
+[[links]]
+url = "https://akibomba.com.br/mes-do-empreendedorismo-feminino-como-as-mulheres-estao-redefinindo-o-mercado/"
+veiculo = "Aki Bomba"
+tipo = "materia"
+publicado = 2024-11-30
+titulo = "Mês do Empreendedorismo Feminino: como as mulheres estão redefinindo o mercado?"
+
+[[links]]
+url = "https://euclidesdiario.com/mes-do-empreendedorismo-feminino-como-as-mulheres-estao-redefinindo-o-mercado/"
+veiculo = "Euclides Diário"
+tipo = "materia"
+publicado = 2024-11-30
+titulo = "Mês do Empreendedorismo Feminino: como as mulheres estão redefinindo o mercado? - Euclides Diário"
+
+[[links]]
+url = "https://gazetadoleste.com/tecnologia/mes-do-empreendedorismo-feminino-como-as-mulheres-estao-redefinindo-o-mercado/"
+veiculo = "Gazeta do Leste"
+tipo = "materia"
+publicado = 2024-11-30
+titulo = "Mês do Empreendedorismo Feminino: como as mulheres estão redefinindo o mercado?"
+
+[[links]]
+url = "https://mvminformatica.net/mes-do-empreendedorismo-feminino-como-as-mulheres-estao-redefinindo-o-mercado/?amp=1"
+veiculo = "MVM Informática"
+tipo = "materia"
+publicado = 2024-11-30
+titulo = "Mês do Empreendedorismo Feminino: como as mulheres estão redefinindo o mercado?"
+
+[[links]]
+url = "https://noticiasdahorars.com.br/mes-do-empreendedorismo-feminino-como-as-mulheres-estao-redefinindo-o-mercado/"
+veiculo = "Noticias da Hora RS"
+tipo = "materia"
+publicado = 2024-11-30
+titulo = "Mês do Empreendedorismo Feminino: como as mulheres estão redefinindo o mercado?"
+
+[[links]]
+url = "https://ogestordoamanha.com/mes-do-empreendedorismo-feminino-como-as-mulheres-estao-redefinindo-o-mercado/"
+veiculo = "O gestor do Amanhã"
+tipo = "materia"
+publicado = 2024-11-30
+titulo = "Mês do Empreendedorismo Feminino: como as mulheres estão redefinindo o mercado? - O Gestor do Amanhã"
+
+[[links]]
+url = "https://olhardigital.com.br/2024/11/30/pro/mes-do-empreendedorismo-feminino-como-as-mulheres-estao-redefinindo-o-mercado/"
+veiculo = "Olhar Digital"
+tipo = "materia"
+publicado = 2024-11-30
+titulo = "Mês do Empreendedorismo Feminino: como as mulheres estão redefinindo o mercado?"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/11211/premio-jatoba-pr-divulga-os-vencedores-da-edicao-2024"
+veiculo = "Mega Brasil JCC"
+tipo = "materia"
+publicado = 2024-12-03
+titulo = "Prêmio Jatobá PR divulga os vencedores da edição 2024"
+
+[[links]]
+url = "https://www.virapagina.com.br/gecom/jatoba2024/revista02/29/"
+veiculo = "Revista Jatobá"
+tipo = "materia"
+publicado = 2024-12-09
+titulo = "Revista JATOBÁ 2024"
+
+[[links]]
+url = "https://radiomegabrasilonline.com.br/site/motim-lanca-pesquisa-sobre-mercado-de-inovacao/"
+veiculo = "Rádio Mega Brasil"
+tipo = "materia"
+publicado = 2024-12-11
+titulo = "MOTIM lança pesquisa sobre PR e Inovação"
+
+[[links]]
+url = "https://app.rdstation.email/mail/c14fe4ca-514d-4f3e-b6cb-b507f7628e54"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2024-12-12
+titulo = "HOJE NA TV MEGA BRASIL"
+
+[[links]]
+url = "https://bpmoney.com.br/bpm-escuta/entrevistas/quanto-e-quando-a-marca-e-relevante-para-os-investidores/"
+veiculo = "BP Money"
+tipo = "materia"
+publicado = 2024-12-22
+titulo = "Quanto e quando a marca é relevante para os investidores?"
+
+[[links]]
+url = "https://agencia17.jornalfloripa.com.br/agencia17/45928"
+veiculo = "Jornal Floripa"
+tipo = "materia"
+publicado = 2024-12-22
+titulo = "Quanto e quando a marca é relevante para os investidores?"
+
+[[links]]
+url = "https://mundodomarketing.com.br/reputation-led-growth-e-o-novo-paradigma-de-crescimento-das-startups"
+veiculo = "Mundo do Marketing"
+tipo = "conteudo_de_marca"
+publicado = 2025-02-03
+titulo = "Reputation Led Growth e o novo paradigma de crescimento das startups"
+
+[[links]]
+url = "https://startupi.com.br/investidores-priorizam-reputacao/"
+veiculo = "Startupi"
+tipo = "materia"
+publicado = 2025-02-07
+titulo = "Investidores priorizam reputação, mas apoio a marcas do portfólio ainda é limitado"
+
+[[links]]
+url = "https://bpmoney.com.br/negocios/reputacao-e-confianca-sao-fatores-decisivos-para-3-em-cada-4-investidores/"
+veiculo = "BP Money"
+tipo = "materia"
+publicado = 2025-02-09
+titulo = "Reputação e confiança são fatores decisivos para 3 em cada 4 investidores"
+
+[[links]]
+url = "https://startupi.com.br/reputation-led-growth-novo-paradigma-startups/"
+veiculo = "Startupi"
+tipo = "conteudo_de_marca"
+publicado = 2025-02-12
+titulo = "Reputation Led Growth e o novo paradigma de crescimento das startups"
+
+[[links]]
+url = "https://portal.clientesa.com.br/cliente-sa/investidores-consideram-relevante-apostar-na-reputacao-para-potencializar-negocios/"
+veiculo = "Cliente S/A"
+tipo = "materia"
+publicado = 2025-02-17
+titulo = "Investidores consideram relevante apostar na reputação para potencializar negócios"
+
+[[links]]
+url = "https://nossomeio.com.br/3-em-cada-4-investidores-consideram-relevante-apostar-na-propria-reputacao-para-potencializar-negocios/"
+veiculo = "Nosso Meio"
+tipo = "materia"
+publicado = 2025-02-17
+titulo = "3 em cada 4 investidores consideram relevante apostar na própria reputação para potencializar negócios"
+
+[[links]]
+url = "https://www.terra.com.br/economia/meu-negocio/3-dicas-de-comunicacao-certeiras-para-startups-atrairem-investidores,32a4ab6fee15e0173f397fcdad115913yju1ixs3.html"
+veiculo = "Terra"
+tipo = "materia"
+publicado = 2025-02-19
+titulo = "3 dicas de comunicação certeiras para startups atraírem investidores"
+
+[[links]]
+url = "https://33giga.com.br/apostar-na-propria-reputacao"
+veiculo = "33 Giga"
+tipo = "materia"
+publicado = 2025-02-20
+titulo = "3 em cada 4 investidores consideram relevante apostar na própria reputação para potencializar negócios"
+
+[[links]]
+url = "https://www.msn.com/pt-br/dinheiro/economia-e-negocios/3-em-cada-4-investidores-consideram-relevante-apostar-na-pr%C3%B3pria-reputa%C3%A7%C3%A3o-para-potencializar-neg%C3%B3cios/ar-AA1zrZlf"
+veiculo = "MSN"
+tipo = "materia"
+publicado = 2025-02-20
+titulo = "3 em cada 4 investidores consideram relevante apostar na própria reputação para potencializar negócios"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/empreendedorismo/artigo-reputation-led-growth-e-o-novo-paradigma-de-crescimento-das-startups/"
+veiculo = "Acontecendo Aqui"
+tipo = "conteudo_de_marca"
+publicado = 2025-03-18
+titulo = "Reputation-Led Growth e o novo paradigma de crescimento das startups"
+
+[[links]]
+url = "https://exame.com/revista-exame/pensamento-acelerado/"
+veiculo = "Exame"
+tipo = "materia"
+publicado = 2025-03-20
+titulo = "Ele viu a receita da empresa cair 64% em um mês, mas recuperou tudo com essa estratégia"
+
+[[links]]
+url = "https://alemdoclicktech.com.br/artigo-reputation-led-growth-e-o-novo-paradigma-de-crescimento-das-startups/"
+veiculo = "Além do Click Tech"
+tipo = "conteudo_de_marca"
+publicado = 2025-03-27
+titulo = "[Artigo] Reputation Led Growth e o novo paradigma de crescimento das startups"
+
+[[links]]
+url = "https://alemdoclicktech.com.br/confianca-vale-ouro-3-em-cada-4-investidores-consideram-relevante-apostar-na-propria-reputacao-para-potencializar-negocios/"
+veiculo = "Além do Click Tech"
+tipo = "materia"
+publicado = 2025-03-27
+titulo = "Confiança vale ouro: 3 em cada 4 investidores consideram relevante apostar na própria reputação para potencializar negócios"
+
+[[links]]
+url = "https://www.ofarroupilha.com.br/ultimas-noticias/reputation-led-growth-e-o-novo-paradigma-de-crescimento-das-startups/"
+veiculo = "O Farroupilha"
+tipo = "conteudo_de_marca"
+publicado = 2025-03-27
+titulo = "Reputation Led Growth e o novo paradigma de crescimento das startups"
+
+[[links]]
+url = "https://www.ofarroupilha.com.br/ultimas-noticias/confianca-vale-ouro-tres-em-cada-quatro-investidores-consideram-relevante-apostar-na-propria-reputacao-para-potencializar-negocios/"
+veiculo = "O Farroupilha"
+tipo = "materia"
+publicado = 2025-03-27
+titulo = "Confiança vale ouro: três em cada quatro investidores consideram relevante apostar na própria reputação para potencializar negócios"
+
+[[links]]
+url = "https://monitormercantil.com.br/reputation-led-growth-e-o-novo-paradigma-de-crescimento-das-startups/"
+veiculo = "Monitor Mercantil"
+tipo = "conteudo_de_marca"
+publicado = 2025-03-31
+titulo = "Reputation Led Growth e o novo paradigma de crescimento das startups/"
+
+[[links]]
+url = "https://economiasp.com/2025/04/02/3-em-cada-4-investidores-consideram-relevante-apostar-na-propria-reputacao-para-potencializar-negocios/"
+veiculo = "Economia SP"
+tipo = "materia"
+publicado = 2025-04-02
+titulo = "3 em cada 4 investidores consideram relevante apostar na própria reputação para potencializar negócios"
+
+[[links]]
+url = "https://acionista.com.br/como-as-startups-b2b-monetizam-sua-reputacao-para-crescer/"
+veiculo = "Acionista"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-12
+titulo = "Como as startups B2B monetizam sua reputação para crescer"
+
+[[links]]
+url = "https://bpmoney.com.br/bpm-escuta/opinioes/como-as-startups-b2b-monetizam-sua-reputacao-para-crescer/"
+veiculo = "BP Money"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-12
+titulo = "Como as startups B2B monetizam sua reputação para crescer"
+
+[[links]]
+url = "https://alemdoclicktech.com.br/artigo-reputation-led-growth-e-a-monetizacao-da-reputacao-por-startups-b2b/"
+veiculo = "Além do Click Tech"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-17
+titulo = "[Artigo] Reputation-Led Growth e a monetização da reputação por startups B2B"
+
+[[links]]
+url = "https://www.ecommerceupdate.org/artigos/reputation-led-growth-e-a-monetizacao-da-reputacao-por-startups-b2b/"
+veiculo = "E-commerce Update"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-17
+titulo = "Reputation-Led Growth e a monetização da reputação por startups B2B"
+
+[[links]]
+url = "https://plenax.com.br/reputation-led-growth-e-a-monetizacao-da-reputacao-por-startups-b2b/"
+veiculo = "Plenax"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-17
+titulo = "Reputation-Led Growth e a monetização da reputação por startups B2B"
+
+[[links]]
+url = "https://tiinside.com.br/17/04/2025/reputation-led-growth-e-a-monetizacao-da-reputacao-por-startups-b2b/"
+veiculo = "TI Inside"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-17
+titulo = "Reputation-Led Growth e a monetização da reputação por startups B2B"
+
+[[links]]
+url = "https://businessweek.com.br/2025/04/20/reputation-led-growth-e-a-monetizacao-da-reputacao-por-startups-b2b/"
+veiculo = "Business Week"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-20
+titulo = "Reputation-Led Growth e a monetização da reputação por startups"
+
+[[links]]
+url = "https://startupi.com.br/reputation-led-growth-monetizacao-startups-b2b/"
+veiculo = "Startupi"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-20
+titulo = "Reputation-Led Growth e a monetização da reputação por startups B2B"
+
+[[links]]
+url = "https://vitoriaagora.com.br/crescimento-baseado-na-reputacao-monetizacao-startups-b2b/"
+veiculo = "Vitória Agora"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-20
+titulo = "Como o Reputation-Led Growth está transformando a monetização de startups B2B"
+
+[[links]]
+url = "https://economiasp.com/2025/04/21/reputation-led-growth-e-a-monetizacao-da-reputacao-por-startups-b2b/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2025-04-21
+titulo = "Reputation-Led Growth e a monetização da reputação por startups B2B"
+
+[[links]]
+url = "https://economiasp.com/2025/04/21/aceleradora-de-reputacao-e-posicionamento-promove-masterclass-no-web-summit-rio/"
+veiculo = "Economia SP"
+tipo = "materia"
+publicado = 2025-04-21
+titulo = "Aceleradora de reputação e posicionamento promove masterclass no Web Summit Rio"
+
+[[links]]
+url = "https://economiaempauta.com.br/reputation-led-growth-e-a-monetizacao-da-reputacao-por-startups-b2b/"
+veiculo = "Economia em Pauta"
+tipo = "materia"
+publicado = 2025-04-21
+titulo = "Reputation-Led Growth e a monetização da reputação por startups B2B"
+
+[[links]]
+url = "https://economiaempauta.com.br/reputacao-e-crescimento-de-startups-no-web-summit-rio/"
+veiculo = "Economia em Pauta"
+tipo = "materia"
+publicado = 2025-04-23
+titulo = "Reputação e crescimento de startups no Web Summit Rio"
+
+[[links]]
+url = "https://startupi.com.br/reputacao-crescimento-startups-web-summit-rio/"
+veiculo = "Startupi"
+tipo = "materia"
+publicado = 2025-04-23
+titulo = "Reputação e crescimento de startups no Web Summit Rio"
+
+[[links]]
+url = "https://alemdoclicktech.com.br/motim-promove-masterclass-sobre-construcao-de-autoridade-no-web-summit-rio-2025/"
+veiculo = "Além do Click Tech"
+tipo = "materia"
+publicado = 2025-04-24
+titulo = "MOTIM promove masterclass sobre construção de autoridade no Web Summit Rio 2025"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/startups-no-centro-da-conversa-motim-promove-masterclass-sobre-construcao-de-autoridade-no-web-summit-rio-2025/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2025-04-25
+titulo = "Startups no centro da conversa: MOTIM promove masterclass sobre construção de autoridade no Web Summit Rio 2025 – ABC da Comunicação"
+
+[[links]]
+url = "https://assessoresdeimprensa.com.br/startups-no-centro-da-conversa-motim-promove-masterclass-sobre-construcao-de-autoridade-no-web-summit-rio-2025/"
+veiculo = "Assessores de Imprensa"
+tipo = "materia"
+publicado = 2025-04-25
+titulo = "Startups no centro da conversa: MOTIM promove masterclass sobre construção de autoridade no Web Summit Rio 2025"
+
+[[links]]
+url = "https://www.deolhonomercado.com.br/web-summit-rio/web-summit-o-poder-da-consistencia-das-marcas-em-tempos-de-mudancas-aceleradas"
+veiculo = "De Olho no Mercado (RPC PR)"
+tipo = "materia"
+publicado = 2025-04-30
+titulo = "Web Summit: o poder da consistência das marcas em tempos de mudanças aceleradas"
+
+[[links]]
+url = "https://bpmoney.com.br/bpm-escuta/opinioes/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "BP Money"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-24
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://acionista.com.br/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "O Acionista"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-24
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://monitormercantil.com.br/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "Monitor Mercantil"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-26
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/destaques/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "Empresas & Negócios"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-28
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/empreendedorismo/artigo-entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "Acontecendo Aqui"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-29
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://alemdoclicktech.com.br/artigo-entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "Além do Click Tech"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-29
+titulo = "[Artigo] Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://www.baguete.com.br/noticias/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal"
+veiculo = "Baguete"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-29
+titulo = "Entropia da reputação e o erro que virou o novo normal"
+
+[[links]]
+url = "https://www.ofarroupilha.com.br/ultimas-noticias/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "O Farroupilha"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-29
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups – O Farroupilha"
+
+[[links]]
+url = "https://businessweek.com.br/2025/05/31/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "Business Week"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-31
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://www.dev-inksites.com.br/2025/05/entropia-da-reputacao-e-o-erro-que.html"
+veiculo = "Dev-Ink"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-31
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "http://mover.emp.br/2025/05/31/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "Mover"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-31
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://startupi.com.br/entropia-da-reputacao-novo-normal-startups/"
+veiculo = "Startupi"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-31
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://vitoriaagora.com.br/reputacao-startups-erro-se-tornou-normal/"
+veiculo = "Vitória Agora"
+tipo = "conteudo_de_marca"
+publicado = 2025-05-31
+titulo = "Reputação em Startups: Como o Erro se Tornou Normal"
+
+[[links]]
+url = "https://economiasp.com/2025/06/02/entropia-da-reputacao-e-o-erro-que-virou-o-novo-normal-nas-startups/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2025-06-02
+titulo = "Entropia da reputação e o erro que virou o novo normal nas startups"
+
+[[links]]
+url = "https://propmark.com.br/opiniao/reputacao-como-alavanca-de-crescimento/"
+veiculo = "Propmark"
+tipo = "conteudo_de_marca"
+publicado = 2025-08-08
+titulo = "Reputação como alavanca de crescimento"
+
+[[links]]
+url = "https://www.jornaldocomercio.com/opiniao/2025/08/1215456-reputacao-como-alavanca-de-crescimento.html"
+veiculo = "Jornal do Comercio"
+tipo = "conteudo_de_marca"
+publicado = 2025-08-22
+titulo = "Reputação como alavanca de crescimento"
+
+[[links]]
+url = "https://economiasp.com/2025/08/22/reputacao-como-alavanca-de-crescimento/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2025-08-26
+titulo = "Reputação como alavanca de crescimento"
+
+[[links]]
+url = "https://economiasa.com.br/blog/reputacao-como-alavanca-de-crescimento/"
+veiculo = "Economia SA"
+tipo = "conteudo_de_marca"
+publicado = 2025-08-29
+titulo = "Reputação como alavanca de crescimento"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/danca-das-cadeiras/motim-reforca-time-de-liderancas-e-anuncia-promocoes/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2025-09-19
+titulo = "MOTIM reforça liderança e anuncia promoções"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/gente/motim-fortalece-time-de-lideranca"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2025-09-19
+titulo = "Motim fortalece time de liderança"
+
+[[links]]
+url = "https://www.clubedecriacao.com.br/ultimas/contratacoes-e-promocoes-1125/"
+veiculo = "Clube de Criação"
+tipo = "materia"
+publicado = 2025-09-22
+titulo = "Contratações e Promoções"
+
+[[links]]
+url = "https://portalmarketing.com.br/motim-reforca-time-de-liderancas/"
+veiculo = "Portal Marketing"
+tipo = "materia"
+publicado = 2025-09-22
+titulo = "Motim reforça time de lideranças"
+
+[[links]]
+url = "https://propmark.com.br/motim-reforca-time-de-liderancas/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2025-09-22
+titulo = "Motim reforça time de lideranças"
+
+[[links]]
+url = "https://canalexecutivoblog.wordpress.com/2025/09/23/motim-reforca-time-de-liderancas-e-anuncia-promocoes/"
+veiculo = "Canal Executivo"
+tipo = "materia"
+publicado = 2025-09-23
+titulo = "MOTIM reforça time de lideranças e anuncia promoções"
+
+[[links]]
+url = "https://mundodomarketing.com.br/vai-e-vem/motim-anuncia-arthur-pradella-como-diretor-de-operacoes-e-michel-marechal-como-lider-de-produto"
+veiculo = "Mundo do Marketing"
+tipo = "materia"
+publicado = 2025-09-24
+titulo = "MOTIM anuncia Arthur Pradella como Diretor de Operações e Michel Marechal como Líder de Produto"
+
+[[links]]
+url = "https://startups.com.br/danca-das-cadeiras/motim-anuncia-a-chegada-de-novos-executivos-ao-time-de-liderancas/"
+veiculo = "Startups"
+tipo = "materia"
+publicado = 2025-09-24
+titulo = "MOTIM anuncia a chegada de novos executivos ao time de lideranças"
+
+[[links]]
+url = "https://startupscombr.beehiiv.com/p/fundo-da-b3-volta-a-atacar-em-2025"
+veiculo = "Startups"
+tipo = "materia"
+publicado = 2025-09-25
+titulo = "MOTIM anuncia a chegada de novos executivos ao time de lideranças"
+
+[[links]]
+url = "https://mercadoeconsumo.com.br/27/09/2025/gestao/ericsson-tem-nova-cto-confira-outras-mudancas/"
+veiculo = "Mercado & Consumo"
+tipo = "materia"
+publicado = 2025-09-27
+titulo = "Ericsson tem nova CTO; confira outras mudanças"
+
+[[links]]
+url = "https://www.estadao.com.br/midia-mkt/alma-do-negocio/dove-reposiciona-linha-capilar-em-maior-investimento-da-marca-ja-feito-no-brasil/?srsltid=AfmBOooy_iYhCnw4n2IrIji8zbD5anY8b6yCm6y01qcqieOTrciUTRT1"
+veiculo = "Estadão"
+tipo = "materia"
+publicado = 2025-09-29
+titulo = "Marcas & pessoas"
+
+[[links]]
+url = "https://jornalistasecia.com.br/Jornalistasecia2025/1531/16/"
+veiculo = "Jornalista e Cia"
+tipo = "materia"
+publicado = 2025-09-29
+titulo = "MOTIM anuncia Arthur Pradella como Diretor de Operações e Michel Marechal como Líder de Produto"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/agencias/motim-anuncia-novas-contas-com-foco-em-impacto/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2025-10-15
+titulo = "MOTIM anuncia novas contas com foco em impacto"
+
+[[links]]
+url = "https://marcaspelomundo.com.br/anunciantes/motim-anuncia-novas-contas-e-reforca-foco-em-reputacao-e-impacto/"
+veiculo = "Marcas Pelo Mundo"
+tipo = "materia"
+publicado = 2025-10-15
+titulo = "MOTIM anuncia novas contas e reforça foco em reputação e impacto"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/anuario/noticias/ler/13231/motim-de-talentos"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2025-10-18
+titulo = "MOTIM de talentos"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/comunicacao/danca-das-contas-prime-video-azul-aliexpress-e-outras"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2025-10-20
+titulo = "Dança das Contas: Prime Video, Azul, Aliexpress e outras"
+
+[[links]]
+url = "https://revistakdea360.com.br/noticia/26262/motim-anuncia-novas-contas-e-reforca-foco-em-reputacao-impacto"
+veiculo = "Revista K Idea"
+tipo = "materia"
+publicado = 2025-10-20
+titulo = "MOTIM anuncia novas contas e reforça foco em reputação e impacto"
+
+[[links]]
+url = "https://app.rdstation.email/mail/010f8dde-fb79-4499-94f7-51538d98512f"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2025-10-27
+titulo = "MOTIM de talentos"
+
+[[links]]
+url = "https://jornow.com/2025/11/04/motim-anuncia-novas-contas-com-foco-em-reputacao-e-impacto/"
+veiculo = "Jornow"
+tipo = "materia"
+publicado = 2025-11-11
+titulo = "MOTIM anuncia novas contas com foco em reputação e impacto"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/13439/acelerando-os-trabalhos-dentro-do-motim"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2025-11-17
+titulo = "Acelerando os trabalhos dentro do MOTIM"
+
+[[links]]
+url = "https://amazoniapress.com.br/motim-reforca-time-de-liderancas-e-anuncia-promocoes/"
+veiculo = "Amazonia Press"
+tipo = "materia"
+publicado = 2025-11-25
+titulo = "MOTIM reforça time de lideranças e anuncia promoções"
+
+[[links]]
+url = "https://jornalistasecia.com.br/Jornalistasecia2025/1538/12/"
+veiculo = "Jornalitas & Cia"
+tipo = "materia"
+publicado = 2025-11-25
+titulo = "MOTIM anuncia novas contas com foco em reputação e impacto"
+
+[[links]]
+url = "https://jornow.com/2025/11/25/motim-anuncia-promocoes-e-reforca-liderancas-para-nova-fase/"
+veiculo = "Jornow"
+tipo = "materia"
+publicado = 2025-11-25
+titulo = "Motim anuncia promoções e reforça lideranças para nova fase"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/13497/liderancas-da-nova-fase"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2025-11-28
+titulo = "Lideranças da nova fase"
+
+[[links]]
+url = "https://adnews.com.br/post/motim-amplia-portfolio-e-anuncia-tres-novos-clientes"
+veiculo = "ADNews"
+tipo = "materia"
+publicado = 2025-12-05
+titulo = "MOTIM amplia portfólio e anuncia três novos clientes"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/agencias/motim-anuncia-a-conquista-de-novas-contas/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2025-12-05
+titulo = "MOTIM anuncia a conquista de novas contas"
+
+[[links]]
+url = "https://propmark.com.br/motim-passa-a-atender-caf-ukamsoft-e-unlock-commerce/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2025-12-08
+titulo = "Motim passa a atender Caf, Ukamsoft e Unlock Commerce"
+
+[[links]]
+url = "https://www.meioemensagem.com.br/comunicacao/danca-das-contas-dengo-the-magnum-ice-cream-company-e-outros"
+veiculo = "Meio & Mensagem"
+tipo = "materia"
+publicado = 2025-12-09
+titulo = "A Motim, empresa aceleradora de reputação e gestora de posicionamento, conquistou a conta de três novos clientes"
+
+[[links]]
+url = "https://jornow.com/2025/12/10/motim-anuncia-caf-ukamsoft-e-unlock-commerce-como-novos-clientes/"
+veiculo = "Jornow"
+tipo = "materia"
+publicado = 2025-12-10
+titulo = "MOTIM anuncia Caf, Ukamsoft e Unlock Commerce como novos clientes"
+
+[[links]]
+url = "https://tecflow.com.br/2025/12/11/retomada-da-contratacao-empresas-abrem-mais-de-340-vagas-nacionais-e-internacionais-em-tecnologia-e-inovacao/"
+veiculo = "TecFlow"
+tipo = "materia"
+publicado = 2025-12-11
+titulo = "Retomada da contratação: Empresas abrem mais de 340 vagas nacionais e internacionais em tecnologia e inovação"
+
+[[links]]
+url = "https://app.rdstation.email/mail/0de6967d-b2bf-436c-8250-cd562fdd78ba"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2025-12-12
+titulo = "Lideranças da nova fase"
+
+[[links]]
+url = "https://akibomba.com.br/confira-centenas-de-vagas-de-emprego-em-tecnologia-e-inovacao/"
+veiculo = "Aki Bomba"
+tipo = "materia"
+publicado = 2025-12-15
+titulo = "Confira: centenas de vagas de emprego em tecnologia e inovação"
+
+[[links]]
+url = "https://gazetadoleste.com/tecnologia/confira-centenas-de-vagas-de-emprego-em-tecnologia-e-inovacao/"
+veiculo = "Gazeta do Leste"
+tipo = "materia"
+publicado = 2025-12-15
+titulo = "Confira: centenas de vagas de emprego em tecnologia e inovação"
+
+[[links]]
+url = "https://mttnews.com.br/2025/12/15/centenas-de-vagas-de-emprego-em-tecnologia-e-inovacao/"
+veiculo = "MTT News"
+tipo = "materia"
+publicado = 2025-12-15
+titulo = "Centenas de vagas de emprego em tecnologia e inovação"
+
+[[links]]
+url = "https://newstotal.com.br/centenas-de-vagas-de-emprego-em-tecnologia-e-inovacao/"
+veiculo = "News Total"
+tipo = "materia"
+publicado = 2025-12-15
+titulo = "Centenas de vagas de emprego em tecnologia e inovação"
+
+[[links]]
+url = "https://olhardigital.com.br/2025/12/15/pro/confira-centenas-de-vagas-de-emprego-em-tecnologia-e-inovacao/"
+veiculo = "Olhar Digital"
+tipo = "materia"
+publicado = 2025-12-15
+titulo = "Confira: centenas de vagas de emprego em tecnologia e inovação"
+
+[[links]]
+url = "https://portalveredao.com.br/setor-tecnologia-anuncia-mais-de-340-vagas-de-emprego/"
+veiculo = "Portal Veredão"
+tipo = "materia"
+publicado = 2025-12-15
+titulo = "Setor de tecnologia anuncia mais de 340 vagas de emprego no Brasil e no exterior"
+
+[[links]]
+url = "https://portalvozdosertao.com/tecnologia/confira-centenas-de-vagas-de-emprego-em-tecnologia-e-inovacao.html"
+veiculo = "Voz do Sertão"
+tipo = "materia"
+publicado = 2025-12-15
+titulo = "Confira: centenas de vagas de emprego em tecnologia e inovação"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/agencias/motim-anuncia-chegada-de-novos-clientes/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2026-01-05
+titulo = "MOTIM anuncia chegada de novos clientes"
+
+[[links]]
+url = "https://bolsaemercado.com.br/a-visao-das-empresas-brasileiras-sobre-o-trabalho-das-agencias-de-relacoes-publicas/"
+veiculo = "Bolsa e Mercado"
+tipo = "materia"
+publicado = 2026-01-07
+titulo = "A Visão das Empresas Brasileiras sobre o Trabalho das Agências de Relações Públicas"
+
+[[links]]
+url = "https://www1.brasilemfolhas.com.br/2026/01/setenta-por-cento-das-empresas-brasileiras-valorizam-agencias-de-pr-em-2025/"
+veiculo = "Brasil em Folhas"
+tipo = "materia"
+publicado = 2026-01-07
+titulo = "Setenta por cento das empresas brasileiras valorizam agências de PR em 2025"
+
+[[links]]
+url = "https://propmark.com.br/opiniao/reputacao-e-construida-no-cotidiano/"
+veiculo = "Propmark"
+tipo = "conteudo_de_marca"
+publicado = 2026-01-07
+titulo = "Reputação é construída no cotidiano"
+
+[[links]]
+url = "https://veja.abril.com.br/coluna/radar-economico/como-as-empresas-brasileiras-percebem-o-trabalho-de-agencias-de-pr/"
+veiculo = "Veja"
+tipo = "materia"
+publicado = 2026-01-07
+titulo = "Como as empresas brasileiras percebem o trabalho de agências de PR"
+
+[[links]]
+url = "https://adnews.com.br/post/motim-amplia-carteira-de-clientes-e-reforca-atuacao-em-tecnologia-e-financas"
+veiculo = "ADNews"
+tipo = "materia"
+publicado = 2026-01-09
+titulo = "MOTIM amplia carteira de clientes e reforça atuação em tecnologia e finanças"
+
+[[links]]
+url = "https://afinamenina.com.br/2026/01/09/7-em-cada-10-empresas-brasileiras-destacam-impacto-positivo-do-pr-em-2025-revela-pesquisa/"
+veiculo = "Afina Menina"
+tipo = "materia"
+publicado = 2026-01-09
+titulo = "7 em cada 10 empresas brasileiras destacam impacto positivo do PR em 2025, revela pesquisa"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/13670/mais-clientes-nesse-motim"
+veiculo = "Mega Brasil"
+tipo = "materia"
+publicado = 2026-01-12
+titulo = "Mais clientes nesse MOTIM"
+
+[[links]]
+url = "https://www.correiodamanha.com.br/colunistas/martha-imenes/2026/01/249409-correio-economico-pr-eleva-reputacao-de-empresas.html"
+veiculo = "Jornal da Manhã"
+tipo = "materia"
+publicado = 2026-01-13
+titulo = "Relações públicas"
+
+[[links]]
+url = "https://jornow.com/2026/01/13/pr-impulsiona-negocios-70-veem-impacto-positivo-em-2025/"
+veiculo = "Jornow"
+tipo = "materia"
+publicado = 2026-01-13
+titulo = "PR impulsiona negócios: 70% veem impacto positivo em 2025"
+
+[[links]]
+url = "https://adnews.com.br/post/reputacao-e-construida-no-cotidiano-pequenas-decisoes-que-moldam-grandes-resultados"
+veiculo = "ADNews"
+tipo = "conteudo_de_marca"
+publicado = 2026-01-14
+titulo = "Reputação é construída no cotidiano: pequenas decisões que moldam grandes resultados"
+
+[[links]]
+url = "https://andsantosrj.blogspot.com/2026/01/7-em-cada-10-empresas-brasileiras.html"
+veiculo = "Andre Santos RJ"
+tipo = "materia"
+publicado = 2026-01-14
+titulo = "7 em cada 10 empresas brasileiras perceberam impacto positivo do trabalho de PR em 2025, aponta levantamento"
+
+[[links]]
+url = "https://www.crsaopaulo.com.br/noticia/VPlKsZ"
+veiculo = "Correio Regional de São Paulo"
+tipo = "materia"
+publicado = 2026-01-14
+titulo = "7 em cada 10 empresas brasileiras perceberam impacto positivo do trabalho de PR em 2025, aponta levantamento"
+
+[[links]]
+url = "https://jornaldoservidor.com.br/relacoes-publicas/"
+veiculo = "Jornal do Servidor"
+tipo = "materia"
+publicado = 2026-01-14
+titulo = "Relações públicas"
+
+[[links]]
+url = "https://www.ousadosmoda.com/2026/01/7-em-cada-10-empresas-brasileiras.html"
+veiculo = "Ousados Moda"
+tipo = "materia"
+publicado = 2026-01-14
+titulo = "7 em cada 10 empresas brasileiras perceberam impacto positivo do trabalho de PR em 2025, aponta levantamento"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/438680-pr-em-alta-70-das-empresas-brasileiras-perceberam-impacto-positivo-em-2025"
+veiculo = "SEGS"
+tipo = "materia"
+publicado = 2026-01-14
+titulo = "PR em alta: 70% das empresas brasileiras perceberam impacto positivo em 2025"
+
+[[links]]
+url = "https://www.tudodoms.com.br/noticia/149933/7-em-cada-10-empresas-brasileiras-perceberam-impacto-positivo-do-trabalho-de-pr-em-2025--aponta-levantamento"
+veiculo = "Tudo MS"
+tipo = "materia"
+publicado = 2026-01-14
+titulo = "7 em cada 10 empresas brasileiras perceberam impacto positivo do trabalho de PR em 2025, aponta levantamento"
+
+[[links]]
+url = "https://mastermaverick.com.br/2026/01/empresas-brasileiras-impacto-positivo-pr-2025/"
+veiculo = "Master Maverick"
+tipo = "materia"
+publicado = 2026-01-19
+titulo = "7 em cada 10 empresas brasileiras perceberam impacto positivo do trabalho de PR em 2025, aponta levantamento"
+
+[[links]]
+url = "https://revistaespeciais.com.br/noticia/5873/pr-ganha-protagonismo-e-impacta-resultados-de-7-em-cada-10-empresas-em-2025"
+veiculo = "Revista Especiais"
+tipo = "materia"
+publicado = 2026-01-22
+titulo = "PR ganha protagonismo e impacta resultados de 7 em cada 10 empresas em 2025"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/empreendedorismo/relacoes-publicas-passa-a-ser-visto-como-ativo-de-negocios-e-reputacao/"
+veiculo = "Acontecendo Aqui"
+tipo = "materia"
+publicado = 2026-01-23
+titulo = "Relações públicas passa a ser visto como ativo de negócios e reputação"
+
+[[links]]
+url = "https://www.tudodoms.com.br/noticia/150226/7-em-cada-10-empresas-brasileiras-perceberam-impacto-positivo-do-trabalho-de-pr-em-2025--aponta-levantamento"
+veiculo = "Tudo MS"
+tipo = "materia"
+publicado = 2026-01-23
+titulo = "7 em cada 10 empresas brasileiras perceberam impacto positivo do trabalho de PR em 2025, aponta levantamento"
+
+[[links]]
+url = "https://observatoriodacomunicacao.org.br/colunas/quem-nao-se-comunica-mercado-aquecido-e-a-hora-da-assessoria-colocar-sua-roupa-mais-sexy-por-milena-carolina-de-almeida/"
+veiculo = "Observatório da Comunicação"
+tipo = "materia"
+publicado = 2026-01-25
+titulo = "Mercado aquecido: é a hora da assessoria colocar sua roupa mais sexy"
+
+[[links]]
+url = "https://propmark.com.br/opiniao/os-varios-papeis-do-pr/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2026-01-31
+titulo = "Os vários papéis do PR"
+
+[[links]]
+url = "https://propmark.com.br/gestao-de-reputacao-ganha-peso-estrategico-no-ambiente-de-negocios/"
+veiculo = "Propmark"
+tipo = "materia"
+publicado = 2026-02-02
+titulo = "Gestão de reputação ganha peso estratégico no ambiente de negócios"
+
+[[links]]
+url = "https://www.jornaldocomercio.com/opiniao/2026/02/1234938-reputacao-e-construida-no-cotidiano-pequenas-decisoes-que-moldam-grandes-resultados.html"
+veiculo = "Jornal do Comércio"
+tipo = "materia"
+publicado = 2026-02-04
+titulo = "Reputação é construída no cotidiano: pequenas decisões que moldam grandes resultados"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/reputacao-e-construida-no-cotidiano-pequenas-decisoes-que-moldam-grandes-resultados/"
+veiculo = "ABC da Comunicação"
+tipo = "conteudo_de_marca"
+publicado = 2026-02-13
+titulo = "Reputação é construída no cotidiano: pequenas decisões que moldam grandes resultados"
+
+[[links]]
+url = "https://www.segs.com.br/seguros/441217-levantamento-aponta-que-pr-impulsionou-resultados-em-7-de-cada-10-empresas-no-brasil"
+veiculo = "SEGS"
+tipo = "materia"
+publicado = 2026-02-23
+titulo = "Levantamento aponta que PR impulsionou resultados em 7 de cada 10 empresas no Brasil"
+
+[[links]]
+url = "https://economiasp.com/2026/02/24/reputacao-e-construida-no-cotidiano-pequenas-decisoes-que-moldam-resultados/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2026-02-24
+titulo = "Reputação é construída no cotidiano: pequenas decisões que moldam resultados"
+
+[[links]]
+url = "https://adnews.com.br/post/reputacao-e-construida-no-cotidiano-pequenas-decisoes-que-moldam-grandes-resultados-1"
+veiculo = "ADNews"
+tipo = "conteudo_de_marca"
+publicado = 2026-02-25
+titulo = "Reputação é construída no cotidiano: pequenas decisões que moldam grandes resultados"
+
+[[links]]
+url = "https://portal.clientesa.com.br/porque-reputacao-cultura-e-ia-serao-os-pilares-de-crescimento-em-2026/"
+veiculo = "Cliente SA"
+tipo = "conteudo_de_marca"
+publicado = 2026-02-27
+titulo = "Porque reputação, cultura e IA serão os pilares de crescimento em 2026"
+
+[[links]]
+url = "https://www.correiodopovo.com.br/colunistas/guaracy-andrade/respeito-a-vida-1.1693831"
+veiculo = "Correio do Povo"
+tipo = "materia"
+publicado = 2026-02-28
+titulo = "Competitividade nas empresas"
+
+[[links]]
+url = "https://www.ecommerceupdate.com.br/por-que-reputacao-cultura-e-ia-serao-os-verdadeiros-pilares-de-crescimento-em-2026/"
+veiculo = "E-commerce Update"
+tipo = "conteudo_de_marca"
+publicado = 2026-03-02
+titulo = "Por que reputação, cultura e IA serão os verdadeiros pilares de crescimento em 2026"
+
+[[links]]
+url = "https://www.revistafatorbrasil.com.br/2026/03/03/por-que-reputacao-cultura-e-ia-serao-os-verdadeiros-pilares-de-crescimento-em-2026/"
+veiculo = "Fator Brasil"
+tipo = "conteudo_de_marca"
+publicado = 2026-03-03
+titulo = "Por que reputação, cultura e IA serão os verdadeiros pilares de crescimento em 2026"
+
+[[links]]
+url = "https://docmanagement.com.br/02/26/2026/reputacao-e-construida-no-cotidiano-pequenas-decisoes-que-moldam-grandes-resultados/"
+veiculo = "Instituto Information Management"
+tipo = "materia"
+publicado = 2026-03-10
+titulo = "Reputação é construída no cotidiano: pequenas decisões que moldam grandes resultados"
+
+[[links]]
+url = "https://colunadonene.com.br/kantar-ibope-media-adota-marca-ibope-na-america-latina-e-outros-artigos-da-semana-25-02-2026/"
+veiculo = "Coluna do Nenê"
+tipo = "materia"
+publicado = 2026-03-18
+titulo = "Reputação é construída no cotidiano: pequenas decisões que moldam grandes resultados"
+
+[[links]]
+url = "https://mundodomarketing.com.br/reputacao-que-vende-por-que-o-pr-virou-prioridade-estrategica-para-o-marketing-em-2026"
+veiculo = "Mundo do Marketing"
+tipo = "materia"
+publicado = 2026-03-19
+titulo = "Reputação que vende: por que o PR virou prioridade estratégica para o Marketing em 2026?"
+
+[[links]]
+url = "https://universodoseguro.com.br/7-em-cada-10-empresas-brasileiras-perceberam-impacto-positivo-do-trabalho-de-relacoes-publicas-em-2025-aponta-levantamento/"
+veiculo = "Universo do Seguro"
+tipo = "materia"
+publicado = 2026-03-19
+titulo = "7 em cada 10 empresas brasileiras perceberam impacto positivo do trabalho de relações públicas em 2025, aponta levantamento"
+
+[[links]]
+url = "https://www.agrolink.com.br/colunistas/coluna/quem-controla-reputacao-controla-narrativa-no-mercado-agro_511201.html"
+veiculo = "Agro Link"
+tipo = "materia"
+publicado = 2026-03-30
+titulo = "Quem controla reputação, controla narrativa no agro"
+
+[[links]]
+url = "https://raomkt.com/blog/reputacao-que-vende-por-que-o-pr-virou-prioridade-estrategica-para-o-marketing-em-2026/"
+veiculo = "Rao Marketing"
+tipo = "materia"
+publicado = 2026-03-30
+titulo = "Reputação que vende? po que o PR virou prioridade estratégica para o Marketing em 2026?"
+
+[[links]]
+url = "https://cdlcampina.org.br/2026/04/02/70-das-empresas-brasileiras-perceberam-impacto-positivo-do-trabalho-de-pr-em-2025-aponta-levantamento/"
+veiculo = "CNDL Campina Grande"
+tipo = "materia"
+publicado = 2026-04-02
+titulo = "70% das empresas brasileiras perceberam impacto positivo do trabalho de PR em 2025, aponta levantamento"
+
+[[links]]
+url = "https://cndl.org.br/varejosa/70-das-empresas-brasileiras-perceberam-impacto-positivo-do-trabalho-de-pr-em-2025-aponta-levantamento/"
+veiculo = "Varejo S.A"
+tipo = "materia"
+publicado = 2026-04-02
+titulo = "70% das empresas brasileiras perceberam impacto positivo do trabalho de PR em 2025, aponta levantamento"
+
+[[links]]
+url = "https://acontecendoaqui.com.br/marketing/artigo-o-fim-do-pr-baseado-em-volume-de-publicacoes/"
+veiculo = "Acontecendo Aqui"
+tipo = "conteudo_de_marca"
+publicado = 2026-05-14
+titulo = "ARTIGO | O fim do PR baseado em volume de publicações"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/o-fim-do-pr-baseado-em-volume-de-publicacoes/"
+veiculo = "ABC Da Comunicação"
+tipo = "conteudo_de_marca"
+publicado = 2026-05-15
+titulo = "O fim do PR baseado em volume de publicações"
+
+[[links]]
+url = "https://www.baguete.com.br/noticias/o-fim-do-pr-baseado-em-volume-de-publicacoes"
+veiculo = "Baguete"
+tipo = "conteudo_de_marca"
+publicado = 2026-05-26
+titulo = "O fim do PR baseado em volume de publicações"
+
+[[links]]
+url = "https://portalnovarejo.com.br/noticias/a-evolucao-das-relacoes-publicas-menos-volume-mais-impacto/"
+veiculo = "Portal Novo Varejo"
+tipo = "conteudo_de_marca"
+publicado = 2026-05-26
+titulo = "A Evolução das Relações Públicas: Menos Volume, Mais Impacto"
+
+[[links]]
+url = "https://observatoriodacomunicacao.org.br/artigos/o-fim-do-pr-baseado-em-volume-de-publicacoes/"
+veiculo = "Observatorio da Comunicação"
+tipo = "conteudo_de_marca"
+publicado = 2026-05-27
+titulo = "O fim do PR baseado em volume de publicações"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/reputacao-ja-virou-variavel-de-negocio-mas-empresas-ainda-nao-sabem-calcular-o-impacto-da-falta-de-confianca/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2026-06-01
+titulo = "Reputação já virou variável de negócio, mas empresas ainda não sabem calcular o impacto da falta de confiança"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/agencias/motim-anuncia-a-chegada-de-cinco-novas-contas/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2026-06-09
+titulo = "MOTIM anuncia a chegada de cinco novas contas"
+
+[[links]]
+url = "https://forbes.com.br/forbes-mkt/2026/06/os-principais-desafios-das-marcas-para-se-manter-relevante-durante-a-copa-do-mundo/"
+veiculo = "Forbes"
+tipo = "materia"
+publicado = 2026-06-12
+titulo = "Os Principais Desafios das Marcas Para se Manter Relevantes Durante a Copa do Mundo"
+
+[[links]]
+url = "https://www.portaltela.com/noticias/economia/2026/06/12/principais-desafios-das-marcas-para-manter-relevancia-na-copa-do-mundo/"
+veiculo = "Portal Tela"
+tipo = "materia"
+publicado = 2026-06-12
+titulo = "Principais desafios das marcas para manter relevância na Copa do Mundo"
+
+[[links]]
+url = "https://adnews.com.br/post/copa-de-2026-amplia-disputa-entre-marcas-por-atencao-em-ambiente-de-midia-fragmentado"
+veiculo = "AdNews"
+tipo = "materia"
+publicado = 2026-06-15
+titulo = "Copa de 2026 amplia disputa entre marcas por atenção em ambiente de mídia fragmentado"
+
+[[links]]
+url = "https://varejodemoda.com.br/copa-2026-amplia-disputa-entre-marcas-midia-fragmentada"
+veiculo = "Varejo de Moda"
+tipo = "materia"
+publicado = 2026-06-15
+titulo = "Copa 2026 amplia disputa entre marcas em ambiente de mídia fragmentado"
+
+[[links]]
+url = "https://jornalbrasil.com.br/economia/empresas-negocios/motim-expande-portfolio-com-cinco-novos-clientes-e-consolida-pr-como-estrategia-de-crescimento-de-negocios/"
+veiculo = "Jornal Brasil"
+tipo = "materia"
+publicado = 2026-06-28
+titulo = "MOTIM expande portfólio com cinco novos clientes e consolida PR como estratégia de crescimento de negócios"
+
+[[links]]
+url = "https://mundorh.com.br/copa-desafia-rh-a-unir-engajamento-e-resultado/"
+veiculo = "Mundo RH"
+tipo = "materia"
+publicado = 2026-07-03
+titulo = "Copa desafia RH a unir engajamento e resultado"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/14833/a-inovacao-chega-ao-motim"
+veiculo = "Mega Brasil (Jornal da Comunicação Corporativa)"
+tipo = "materia"
+publicado = 2026-07-20
+titulo = "A inovação chega ao MOTIM"
+
+[[links]]
+url = "https://www.otempo.com.br/opiniao/2026/8/7/a-gestao-ainda-nao-entende-o-valor-da-reputacao"
+veiculo = "O Tempo"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-07
+titulo = "Reputação empresarial: valor que a gestão ainda ignora"
+
+[[links]]
+url = "https://www.bra1.com.br/economia/id-676598/reputa__o_vale_mais_que_dinheiro__entenda_o_que_isso_significa_para_as_empresas"
+veiculo = "Bra1"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-10
+titulo = "Reputação vale mais que dinheiro: entenda o que isso significa para as empresas - BRA 1"
+
+[[links]]
+url = "https://economiasp.com/2026/08/10/o-mercado-ja-entende-o-valor-da-reputacao-a-gestao-ainda-nao/"
+veiculo = "Economia SP"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-10
+titulo = "O mercado já entende o valor da reputação, a gestão ainda não"
+
+[[links]]
+url = "https://www.revistafatorbrasil.com.br/2026/08/11/o-mercado-ja-entende-o-valor-da-reputacao-a-gestao-ainda-nao/"
+veiculo = "Revista Fator Brasil"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-11
+titulo = "O mercado já entende o valor da reputação. A gestão ainda não"
+
+[[links]]
+url = "https://docmanagement.com.br/08/17/2026/o-mercado-ja-entende-o-valor-da-reputacao-a-gestao-ainda-nao/"
+veiculo = "Doc Management"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-17
+titulo = "O mercado já entende o valor da reputação. A gestão ainda não. - Portal Information Management"
+
+[[links]]
+url = "https://www.bra1.com.br/economia/id-682640/reputacao_vale_bilhoes__mas_empresas_ainda_a_ignoram_na_gestao"
+veiculo = "Bra1"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-21
+titulo = "Reputação vale bilhões, mas empresas ainda a ignoram na gestão"
+
+[[links]]
+url = "https://portal.megabrasil.com.br/jcc/noticias/ler/15056/o-mercado-ja-entende-o-valor-da-reputacao-a-gestao-ainda-nao"
+veiculo = "Mega Brasil (Jornal da Comunicação Corporativa)"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-24
+titulo = "O mercado já entende o valor da reputação. A gestão ainda não."
+
+[[links]]
+url = "https://www.silvanatoazza.com.br/opiniao/detalhe/o-mercado-ja-entende-o-valor-da-reputacao"
+veiculo = "Silvana Toazza"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-25
+titulo = "O mercado já entende o valor da reputação"
+
+[[links]]
+url = "https://economiasa.com.br/blog/o-mercado-ja-entende-o-valor-da-reputacao-a-gestao-ainda-nao/"
+veiculo = "Economia SA"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-28
+titulo = "O mercado já entende o valor da reputação. A gestão ainda não. - Economia S/A"
+
+[[links]]
+url = "https://plenax.com.br/o-mercado-ja-entende-o-valor-da-reputacao-a-gestao-ainda-nao/"
+veiculo = "Plenax"
+tipo = "conteudo_de_marca"
+publicado = 2026-08-28
+titulo = "O mercado já entende o valor da reputação. A gestão ainda não. - Plenax"
+
+[[links]]
+url = "https://onorteonline.com/colunas/o-mercado-ja-entende-o-valor-da-reputacao-a-gestao-ainda-nao/"
+veiculo = "O Norte Online"
+tipo = "conteudo_de_marca"
+publicado = 2026-09-05
+titulo = "O mercado já entende o valor da reputação. A gestão ainda não. - ON"
+
+[[links]]
+url = "https://cndl.org.br/varejosa/confianca-como-moeda-em-tempos-de-concorrencia-acirrada/"
+veiculo = "Varejo S.A"
+tipo = "conteudo_de_marca"
+publicado = 2026-09-18
+titulo = "Confiança como moeda em tempos de concorrência acirrada - Varejo S.A"
+
+[[links]]
+url = "https://www.abcdacomunicacao.com.br/estrategia-de-marca-e-os-sinais-que-separam-um-rebranding-de-sucesso-de-um-fracasso-de-identidade/"
+veiculo = "ABC da Comunicação"
+tipo = "materia"
+publicado = 2026-09-24
+titulo = "Estratégia de marca e os sinais que separam um rebranding de sucesso de um fracasso de identidade – ABC da Comunicação"
+
+[[links]]
+url = "https://brasilinovador.com.br/gestao-de-marca-corporativa-exige-coerencia-operacional-para-evitar-rupturas-de-valor-no-mercado/"
+veiculo = "Brasil Inovador"
+tipo = "materia"
+publicado = 2026-10-05
+titulo = "Gestão de marca corporativa exige coerência operacional para evitar rupturas de valor no mercado"
+
+[[links]]
+url = "https://jornalempresasenegocios.com.br/destaques/estrategia-de-marca-e-os-sinais-que-separam-um-rebranding-de-sucesso-de-um-fracasso-de-identidade/"
+veiculo = "Jornal Empresas & Negócios"
+tipo = "materia"
+publicado = 2026-10-05
+titulo = "Estratégia de marca e os sinais que separam um rebranding de sucesso de um fracasso de identidade | Jornal Empresas & Negócios"
+
+[[links]]
+url = "https://ctgcontabilidade.com.br/noticias/artigos/2026/10/07/estrategia-de-marca-e-os-sinais-que-separam-um-rebranding-de-sucesso-de-um-fracasso-de-identidade.html"
+veiculo = "CTG Contabilidade"
+tipo = "materia"
+publicado = 2026-10-07
+titulo = "Estratégia de marca e os sinais que separam um rebranding de sucesso de um fracasso de identidade | Contagem Contabilidade"
+
+[[links]]
+url = "https://www.macconsultoria.com.br/noticias/artigos/2026/10/07/estrategia-de-marca-e-os-sinais-que-separam-um-rebranding-de-sucesso-de-um-fracasso-de-identidade.html"
+veiculo = "Mac Consultoria"
+tipo = "materia"
+publicado = 2026-10-07
+titulo = "Estratégia de marca e os sinais que separam um rebranding de sucesso de um fracasso de identidade | Mac Consultoria Contábil"
+
+[[links]]
+url = "https://www.padrao.cnt.br/noticias/artigos/2026/10/07/estrategia-de-marca-e-os-sinais-que-separam-um-rebranding-de-sucesso-de-um-fracasso-de-identidade.html"
+veiculo = "Padrão Contabil"
+tipo = "materia"
+publicado = 2026-10-07
+titulo = "Estratégia de marca e os sinais que separam um rebranding de sucesso de um fracasso de identidade | Padrao Contabilidade"
+
+[[links]]
+url = "https://venturincontabil.com.br/noticias/artigos/2026/10/07/estrategia-de-marca-e-os-sinais-que-separam-um-rebranding-de-sucesso-de-um-fracasso-de-identidade.html"
+veiculo = "Venturin Contabil"
+tipo = "materia"
+publicado = 2026-10-07
+titulo = "Estratégia de marca e os sinais que separam um rebranding de sucesso de um fracasso de identidade"
+
+[[links]]
+url = "https://assessoresdeimprensa.com.br/rebranding-nao-e-so-mudar-o-logo-o-que-esta-em-jogo-quando-uma-marca-decide-se-reinventar/"
+veiculo = "Assessores de Imprensa"
+tipo = "materia"
+publicado = 2026-10-20
+titulo = "Rebranding não é só mudar o logo: o que está em jogo quando uma marca decide se reinventar?"
+
+# Duas matérias de 2026 que não estão na planilha do time e vieram do relatório
+# da Knewin. As duas páginas foram abertas em 15/12/2026 e citam a MOTIM.
+
+[[links]]
+url = "https://camaralog.com/?p=25230"
+veiculo = "Câmara Log"
+tipo = "materia"
+publicado = 2026-01-23
+titulo = "Reputação como alavanca de crescimento"
+
+[[links]]
+url = "https://grandesnomesdapropaganda.com.br/agencias/motim-expande-portfolio-com-cinco-novos-clientes-e-consolida-pr/"
+veiculo = "Grandes Nomes da Propaganda"
+tipo = "materia"
+publicado = 2026-06-23
+titulo = "MOTIM expande portfólio com cinco novos clientes e consolida PR"

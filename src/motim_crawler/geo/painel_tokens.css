@@ -1,0 +1,38 @@
+/* Cópia dos tokens do design system da MOTIM para o painel do monitor de GEO. NÃO EDITAR À MÃO.
+   Origem: MotimPR/motim-design-system, dist/tokens.css, versão 1.3.0 (package.json), commit
+   fb49aaf95d65c59aac6e54957fb777afe3a914e7 (04/12/2026). Mudou o design system: copie de novo deste arquivo
+   e troque a versão e o commit aqui.
+   A página é um arquivo só, sem requisição externa, e este repositório não usa npm: por isso a cópia.
+   Os @font-face da Lato são montados por painel.py com os WOFF2 de fontes/ embutidos (licença OFL em
+   fontes/OFL.txt); aqui fica só a fonte de reserva, igual à do design system. */
+@font-face { font-family: "Lato Reserva"; src: local("Arial"), local("ArialMT"), local("Liberation Sans"); size-adjust: 95.87%; ascent-override: 102.95%; descent-override: 22.22%; line-gap-override: 0%; }
+
+:root {
+  --branco: #ffffff;
+  --fundo-cinza: #e7e7e7;
+  --tinta: #0f0f0f;
+  --roxo-motim: #8a0bfc;
+  --rosa-canto: #ff00fb;
+  --roxo-foto: #2a085e;
+  --detalhe-verde: #00ffa7;
+  --cinza-texto: #999999;
+  --cinza-claro: #b7b7b7;
+  --cinza-legenda: #6b6b6b;
+  --grafite: #2a2a2a;
+  --lilas-faixa: #f3e8ff;
+  --fonte-lato: Lato, "Lato Reserva", "Helvetica Neue", Arial, sans-serif;
+  --espaco-1: 4px;
+  --espaco-2: 8px;
+  --espaco-3: 16px;
+  --espaco-4: 32px;
+  --raio-reto: 0px;
+  --raio-medio: 12px;
+  --raio-simbolo: 28%;
+  --degrade-marca: linear-gradient(90deg, var(--roxo-motim), var(--rosa-canto));
+}
+
+.titulo { font-family: var(--fonte-lato); font-size: 32px; line-height: 38px; font-weight: 900; }
+.rotulo { font-family: var(--fonte-lato); font-size: 12px; line-height: 16px; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; }
+.corpo { font-family: var(--fonte-lato); font-size: 15px; line-height: 22px; font-weight: 400; }
+.corpo-forte { font-family: var(--fonte-lato); font-size: 15px; line-height: 22px; font-weight: 700; }
+.legenda { font-family: var(--fonte-lato); font-size: 11px; line-height: 15px; font-weight: 400; }

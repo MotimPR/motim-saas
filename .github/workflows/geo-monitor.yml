@@ -13,7 +13,9 @@
 #   resumo da execução;
 # - as respostas (JSONL), como artefato da execução, guardado por 90 dias. É
 #   dado coletado de cliente: a casa definitiva é o banco central, no próximo
-#   passo.
+#   passo;
+# - o painel (HTML por marca), montado com o histórico dos artefatos de
+#   rodada dos últimos 90 dias, como artefato da execução, por 90 dias.
 #
 # Para conferir um motor sem rodar o pool inteiro: disparo manual com o motor
 # em "motores", limite 1 e rodada com sufixo (2026-12-16-teste). A Perplexity
@@ -51,6 +53,8 @@ on:
 
 permissions:
   contents: read
+  # Para listar e baixar os artefatos geo-rodada-* das execuções anteriores e montar o histórico do painel.
+  actions: read
 
 concurrency:
   group: geo-monitor
@@ -114,5 +118,47 @@ jobs:
           # A tentativa entra no nome: reexecutar o mesmo run não pode perder as respostas por nome repetido.
           name: geo-rodada-${{ github.run_id }}-${{ github.run_attempt }}
           path: saida_geo/rodadas/*.jsonl
+          retention-days: 90
+          if-no-files-found: error
+      # O histórico e o painel rodam mesmo com a rodada vermelha (o painel mostra os dias que existem), e a falha da
+      # rodada continua no job. Sem estado: cada execução reconstrói o histórico dos artefatos geo-rodada-* que ainda
+      # não expiraram (90 dias) e junta a rodada do dia por último. Falha num download derruba o histórico inteiro,
+      # para um painel com dias faltando não passar por completo.
+      - name: Juntar o histórico
+        id: historico
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m motim_crawler.geo.historico --destino historico_geo --juntar saida_geo --ignorar-artefato "geo-rodada-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Gerar o painel
+        id: painel
+        if: ${{ !cancelled() && steps.historico.outcome == 'success' }}
+        env:
+          MARCA: ${{ github.event.inputs.marca }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          marcas=()
+          if [ -n "$MARCA" ]; then
+            marcas=("$MARCA")
+          else
+            # A lista sai do próprio leitor de pools: a pasta também guarda arquivo que não é pool (o dicionário de fontes do painel).
+            lista="$(python -c "from motim_crawler.geo.pool import carregar_pools; print(*[p.slug for p in carregar_pools('config/geo')], sep='\n')")"
+            mapfile -t marcas <<< "$lista"
+          fi
+          [ "${#marcas[@]}" -gt 0 ] || { echo "nenhuma marca em config/geo"; exit 1; }
+          mkdir -p painel_geo
+          for slug in "${marcas[@]}"; do
+            # A mesma conferência de formato da entrada "marca" no passo da rodada.
+            [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }
+            python -m motim_crawler.geo painel --dados historico_geo --marca "$slug" --saida "painel_geo/$slug.html"
+          done
+      - name: Guardar o painel
+        if: ${{ !cancelled() && steps.painel.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # O painel pode trazer trecho de resposta, que é dado de cliente: fica no artefato, com a validade das rodadas.
+          name: geo-painel-${{ github.run_id }}-${{ github.run_attempt }}
+          path: painel_geo/*.html
           retention-days: 90
           if-no-files-found: error
