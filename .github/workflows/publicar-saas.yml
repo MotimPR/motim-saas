@@ -27,7 +27,7 @@ permissions:
 
 # Dois merges seguidos: o segundo espera o primeiro terminar, e o último a publicar é o mais novo.
 concurrency:
-  group: publicar-saas
+  group: publicar-saas-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -67,32 +67,40 @@ jobs:
     needs: construir
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           sparse-checkout: app/publicar
-      # Um "Re-run" de um run antigo publicaria o dist velho por cima do novo: só publica o commit que é o topo do main.
-      # Fora do topo, os passos seguintes não rodam e o run fica verde (o run do commit mais novo publica).
-      - name: Conferir que este commit é o topo do main
+      # Um "Re-run" de um run antigo publicaria um dist velho por cima do novo. Por isso só publica se o que vai ao ar é
+      # igual ao topo do main: a mesma árvore app/ e o mesmo arquivo deste workflow. Comparar só o sha do commit perderia
+      # a publicação quando outro merge, sem app/, entra logo depois (ele não dispara run; revisão da PR 70, achado 1).
+      # Diferente = um merge mais novo mexeu em app/ ou no workflow e tem o próprio run: os passos seguintes não rodam.
+      - name: Conferir que app/ e o workflow deste commit são os do topo do main
         id: topo
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           topo="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          if [ "$topo" = "$GITHUB_SHA" ]; then
+          arvore_app() { gh api "repos/$GITHUB_REPOSITORY/git/trees/$1" --jq '.tree[] | select(.path == "app") | .sha'; }
+          blob_workflow() { gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/publicar-saas.yml?ref=$1" --jq .sha; }
+          app_este="$(arvore_app "$GITHUB_SHA")"; app_topo="$(arvore_app "$topo")"
+          wf_este="$(blob_workflow "$GITHUB_SHA")"; wf_topo="$(blob_workflow "$topo")"
+          test -n "$app_este" && test -n "$wf_este" || { echo "não achei app/ ou o workflow em $GITHUB_SHA"; exit 1; }
+          if [ "$app_este" = "$app_topo" ] && [ "$wf_este" = "$wf_topo" ]; then
             echo "publicar=sim" >> "$GITHUB_OUTPUT"
+            [ "$topo" = "$GITHUB_SHA" ] || echo "O topo do main ($topo) é outro commit, com o mesmo app/ e o mesmo workflow: publica."
           else
             echo "publicar=nao" >> "$GITHUB_OUTPUT"
-            echo "::warning::$GITHUB_SHA não é o topo do main ($topo): nada é publicado neste run."
+            echo "::warning::app/ ou o workflow de $GITHUB_SHA diferem do topo do main ($topo): nada é publicado neste run."
           fi
       # A cadeia de publicação é só o lockfile do wrangler: um .npmrc, wrangler.* ou functions/ em app/publicar mudaria o
       # que roda com o token sem tocar neste workflow.
       - name: Conferir que app/publicar só tem o package.json e o lockfile
         if: steps.topo.outputs.publicar == 'sim'
         run: |
-          lista="$(git ls-files app/publicar | sort | tr '\n' ' ')"
+          lista="$(git ls-files app/publicar | LC_ALL=C sort | tr '\n' ' ')"
           test "$lista" = "app/publicar/package-lock.json app/publicar/package.json " || { echo "app/publicar com arquivo a mais: $lista"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: steps.topo.outputs.publicar == 'sim'
@@ -129,27 +137,34 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "falta o segredo CLOUDFLARE_API_TOKEN"; exit 1; }
           wrangler="$GITHUB_WORKSPACE/app/publicar/node_modules/.bin/wrangler"
+          # versao.txt prova a publicação mesmo quando o index.html não muda (só _headers, robots.txt, um asset).
+          printf '%s\n' "$GITHUB_SHA" > "$GITHUB_WORKSPACE/dist/versao.txt"
           cd "$(mktemp -d)"
           "$wrangler" pages deploy "$GITHUB_WORKSPACE/dist" \
             --project-name=motim-saas --branch=main \
             --commit-hash="$GITHUB_SHA" --commit-message="main $GITHUB_SHA" --commit-dirty=true
-      # Prova pelo que o site serve, não pelo que o wrangler diz: o index.html byte a byte (sha256) e a política de
-      # conteúdo dos cabeçalhos igual à do _headers deste dist. Leva de 2 a 5 minutos.
+      # Prova pelo que o site serve, não pelo que o wrangler diz: o versao.txt com este commit, o index.html byte a byte
+      # (sha256) e a política de conteúdo dos cabeçalhos igual à do _headers deste dist. Leva de 2 a 5 minutos; no pior
+      # caso, 24 tentativas de até 30 s (12 minutos), dentro do timeout do job.
       - name: Conferir que saas.motim.cc serve este commit
         if: steps.topo.outputs.publicar == 'sim'
         run: |
           esperado="$(sha256sum dist/index.html | cut -d' ' -f1)"
           csp="$(grep -m1 -E '^[[:space:]]*Content-Security-Policy:' dist/_headers | sed -E 's/^[[:space:]]*Content-Security-Policy:[[:space:]]*//; s/[[:space:]]+$//')"
           test -n "$csp" || { echo "_headers sem Content-Security-Policy"; exit 1; }
-          for tentativa in $(seq 1 30); do
-            url="https://saas.motim.cc/?publicado=$GITHUB_SHA-$tentativa"
-            servido="$(curl -fsS --max-time 15 "$url" | sha256sum | cut -d' ' -f1 || true)"
-            csp_servida="$(curl -fsSI --max-time 15 "$url" | tr -d '\r' | sed -nE 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy:[[:space:]]*//p' | sed -E 's/[[:space:]]+$//' || true)"
-            if [ "$servido" = "$esperado" ] && [ "$csp_servida" = "$csp" ]; then
-              echo "saas.motim.cc serve o index.html e a CSP deste commit (tentativa $tentativa)"; exit 0
+          tmp="$(mktemp -d)"
+          for tentativa in $(seq 1 24); do
+            versao="$(curl -fsS --max-time 10 "https://saas.motim.cc/versao.txt?publicado=$GITHUB_SHA-$tentativa" | tr -d '[:space:]' || true)"
+            # Uma requisição só para o corpo e os cabeçalhos do index.html.
+            curl -fsS --max-time 10 -D "$tmp/cabecalhos" -o "$tmp/index.html" "https://saas.motim.cc/?publicado=$GITHUB_SHA-$tentativa" || true
+            servido="$(sha256sum "$tmp/index.html" 2>/dev/null | cut -d' ' -f1)"
+            csp_servida="$(tr -d '\r' < "$tmp/cabecalhos" 2>/dev/null | sed -nE 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy:[[:space:]]*//p' | sed -E 's/[[:space:]]+$//')"
+            if [ "$versao" = "$GITHUB_SHA" ] && [ "$servido" = "$esperado" ] && [ "$csp_servida" = "$csp" ]; then
+              echo "saas.motim.cc serve o versao.txt, o index.html e a CSP deste commit (tentativa $tentativa)"; exit 0
             fi
+            rm -f "$tmp/cabecalhos" "$tmp/index.html"
             sleep 10
           done
-          echo "saas.motim.cc não serve o index.html e a CSP deste commit depois de 5 minutos."
+          echo "saas.motim.cc não serve o versao.txt, o index.html e a CSP deste commit depois de 24 tentativas."
           echo "O deploy pode já ter saído: confira o site e veja 'Voltar uma versão' em app/README.md."
           exit 1
