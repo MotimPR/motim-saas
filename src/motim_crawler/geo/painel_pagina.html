@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>__TITULO__</title>
+<style>
+__ESTILO_DS__
+/* Extensões do painel de GEO: o que um painel de dados precisa e o design system ainda não tem.
+   Proposta para subir ao design system, descrita em design/painel_geo.md, com o token de origem e o contraste. */
+:root {
+  --painel-faixa-incerteza: #ecd8ff;   /* roxo-motim a 16% sobre branco: faixa de 95% */
+  --painel-queda: #930791;             /* rosa-canto 55% + tinta 45%: texto de queda, 7,8:1 sobre branco */
+  --painel-titulo-secao: 900 20px/28px var(--fonte-lato);
+  --painel-texto-tabela: 400 13px/18px var(--fonte-lato);
+  /* Papéis do painel, sobre os tokens do design system. */
+  --pagina: var(--branco); --superficie: var(--branco); --superficie-2: var(--fundo-cinza);
+  --texto: var(--tinta); --texto-2: var(--cinza-legenda); --grade: var(--fundo-cinza); --eixo: var(--cinza-claro);
+  --borda: var(--cinza-claro);
+  --serie-1: var(--roxo-motim); --serie-1-faixa: var(--painel-faixa-incerteza); --serie-2: var(--rosa-canto);
+  --sobe: var(--roxo-motim); --desce: var(--painel-queda);
+  --celula-sim: var(--roxo-motim); --celula-nao: var(--fundo-cinza); --celula-sem: var(--branco); --celula-rec: var(--cinza-legenda);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--pagina); color: var(--texto); font-family: var(--fonte-lato); font-size: 15px; line-height: 22px; }
+.aviso { position: sticky; top: 0; z-index: 30; background: var(--lilas-faixa); color: var(--tinta);
+  padding: var(--espaco-2) var(--espaco-4); font-weight: 700; border-left: 6px solid var(--roxo-motim); }
+header, main, nav.filtros { max-width: 1280px; margin: 0 auto; padding: 0 var(--espaco-4); }
+header { padding-top: var(--espaco-4); }
+header .marca-faixa { height: 4px; width: 120px; background: var(--degrade-marca); margin-bottom: var(--espaco-3); }
+h1 { margin: 0 0 var(--espaco-1); }
+h2 { font: var(--painel-titulo-secao); margin: 0 0 var(--espaco-1); color: var(--tinta); }
+h3 { font-family: var(--fonte-lato); font-size: 15px; line-height: 22px; font-weight: 700; margin: var(--espaco-3) 0 var(--espaco-2); }
+.sub { color: var(--texto-2); margin: 2px 0; }
+.frase { margin: var(--espaco-2) 0 0; max-width: 820px; }
+nav.filtros { position: sticky; top: 0; z-index: 20; background: var(--pagina); padding-top: var(--espaco-2); padding-bottom: var(--espaco-2);
+  display: flex; flex-wrap: wrap; gap: var(--espaco-3); align-items: flex-end; border-bottom: 1px solid var(--borda); }
+body.com-aviso nav.filtros { top: 38px; }
+.grupo-chips { display: flex; flex-direction: column; gap: var(--espaco-1); }
+.grupo-chips .rotulo { color: var(--texto-2); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--espaco-1); }
+.chip { font: var(--painel-texto-tabela); color: var(--tinta); background: var(--branco); border: 1px solid var(--cinza-claro);
+  border-radius: var(--raio-medio); padding: 3px 10px; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--roxo-motim); color: var(--branco); border-color: var(--roxo-motim); font-weight: 700; }
+.chip:focus-visible, select:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--roxo-motim); outline-offset: 2px; }
+select { font: var(--painel-texto-tabela); color: var(--tinta); background: var(--branco); border: 1px solid var(--cinza-claro);
+  border-radius: var(--raio-medio); padding: 3px 8px; }
+.ancoras { display: flex; flex-wrap: wrap; gap: var(--espaco-2) var(--espaco-3); margin-left: auto; font-size: 13px; }
+a { color: var(--roxo-motim); }
+section { background: var(--superficie); border: 1px solid var(--borda); border-radius: var(--raio-medio); padding: var(--espaco-3) 20px;
+  margin: var(--espaco-3) 0; scroll-margin-top: 220px; }
+.limites { background: var(--superficie-2); border-color: var(--superficie-2); }
+.limites ul { margin: 6px 0 0; padding-left: 20px; }
+.nota { color: var(--texto-2); font: var(--painel-texto-tabela); margin: 6px 0; max-width: 900px; }
+.insuficiente { color: var(--texto-2); font-style: italic; }
+table { border-collapse: collapse; width: 100%; font: var(--painel-texto-tabela); font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px var(--espaco-2); border-bottom: 1px solid var(--grade); vertical-align: top; }
+th { color: var(--texto-2); }
+td.num, th.num { text-align: right; }
+.rolagem { overflow-x: auto; }
+.valor { font-size: 20px; line-height: 26px; font-weight: 900; color: var(--tinta); }
+.pequeno { font: var(--painel-texto-tabela); color: var(--texto-2); }
+.delta-sobe { color: var(--sobe); font-weight: 700; }
+.delta-desce { color: var(--desce); font-weight: 700; }
+.delta-neutro { color: var(--texto-2); }
+.grade-quadros { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: var(--espaco-3); }
+.quadro { border: 1px solid var(--grade); border-radius: var(--raio-medio); padding: 10px 12px; }
+.quadro h3 { margin-top: 0; }
+svg text { fill: var(--texto-2); font-size: 11px; font-family: var(--fonte-lato); }
+.legenda-grafico { display: flex; flex-wrap: wrap; gap: 14px; font: var(--painel-texto-tabela); color: var(--texto-2); margin: var(--espaco-1) 0 var(--espaco-2); align-items: center; }
+.chave { display: inline-flex; align-items: center; gap: 5px; }
+#dica { position: fixed; pointer-events: none; z-index: 50; background: var(--branco); color: var(--tinta);
+  border: 1px solid var(--cinza-claro); border-radius: var(--raio-medio); padding: 6px var(--espaco-2); font: var(--painel-texto-tabela); max-width: 360px;
+  display: none; white-space: pre-line; }
+details { margin: var(--espaco-1) 0; }
+summary { cursor: pointer; color: var(--roxo-motim); }
+.resposta { white-space: pre-wrap; background: var(--superficie-2); border-radius: var(--raio-medio); padding: var(--espaco-2); margin: 6px 0;
+  max-height: 320px; overflow: auto; font: var(--painel-texto-tabela); }
+.etiqueta { display: inline-block; border: 1px solid var(--cinza-claro); border-radius: var(--raio-medio); padding: 0 7px; font-size: 12px;
+  color: var(--texto-2); white-space: nowrap; }
+.quadrantes { display: grid; grid-template-columns: auto 1fr 1fr; gap: var(--espaco-1); max-width: 520px; font: var(--painel-texto-tabela); }
+.quadrantes div { padding: var(--espaco-2); background: var(--superficie-2); color: var(--tinta); }
+.quadrantes .cab { background: none; color: var(--texto-2); }
+.marca-linha td { font-weight: 700; }
+dl.glossario dt { font-weight: 700; margin-top: var(--espaco-2); }
+dl.glossario dd { margin: 2px 0 0 0; max-width: 900px; }
+.url { word-break: break-all; }
+</style>
+</head>
+<body>
+<script type="application/json" id="dados">__DADOS__</script>
+<div id="raiz"></div>
+<div id="dica" role="status" aria-live="polite"></div>
+<script>
+(function () {
+"use strict";
+var D = JSON.parse(document.getElementById("dados").textContent);
+var SVG = "http://www.w3.org/2000/svg";
+var MOTORES_NOMES = {claude: "Claude", chatgpt: "ChatGPT", perplexity: "Perplexity", gemini: "Gemini",
+  soma: "Todos os motores (soma)"};
+var METRICAS_NOMES = {mencionada: "Presença no texto", nas_fontes: "Site consultado", citada: "Site citado",
+  link_pr: "Com link de PR"};
+var JANELAS_NOMES = {ultima: "Última rodada", "4sem": "Últimas 4 semanas", tudo: "Todo o período"};
+var FILTROS_NOMES = {sem_marca: "Sem o nome da marca", com_marca: "Com o nome da marca", todas: "Todas as perguntas"};
+var TIPOS_NOMES = {site_proprio: "Site próprio", concorrente: "Site de concorrente", jornalismo: "Jornalismo",
+  sala_de_imprensa: "Sala de imprensa ou release", lista_ranking: "Lista ou ranking de terceiros",
+  reputacao: "Reputação e avaliações", enciclopedia: "Enciclopédia", forum: "Fórum", video: "Vídeo",
+  rede_social: "Rede social", governo_academia: "Governo e academia", nao_classificado: "Não classificado",
+  sem_dominio: "Sem domínio legível"};
+var LINK_TIPOS = {materia: "matéria", conteudo_de_marca: "conteúdo de marca", release: "release"};
+var estado = {janela: "4sem", filtro: "sem_marca", motor: "cada", metrica: "mencionada"};
+
+// ------------------------------------------------------------------ utilidades seguras
+function el(tag, attrs, filhos) {
+  var no = document.createElement(tag);
+  aplicar(no, attrs, filhos);
+  return no;
+}
+function sv(tag, attrs, filhos) {
+  var no = document.createElementNS(SVG, tag);
+  aplicar(no, attrs, filhos);
+  return no;
+}
+function aplicar(no, attrs, filhos) {
+  if (attrs) {
+    Object.keys(attrs).forEach(function (k) {
+      if (attrs[k] === null || attrs[k] === undefined || attrs[k] === false) return;
+      if (k === "texto") { no.textContent = String(attrs[k]); return; }
+      if (/^on/i.test(k)) return;  // nunca atributo de evento a partir de dado
+      no.setAttribute(k, String(attrs[k]));
+    });
+  }
+  (filhos || []).forEach(function (f) {
+    if (f === null || f === undefined || f === false) return;
+    no.appendChild(typeof f === "string" || typeof f === "number" ? document.createTextNode(String(f)) : f);
+  });
+}
+function linkSeguro(url, texto) {
+  var u = null;
+  try { u = new URL(String(url)); } catch (e) { u = null; }
+  if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) {
+    return el("span", {"class": "url", title: "endereço sem http ou https: não vira link", texto: texto || String(url)});
+  }
+  return el("a", {href: u.href, rel: "noopener noreferrer", target: "_blank", "class": "url", texto: texto || u.href});
+}
+function pct(v) {
+  if (v === null || v === undefined) return "sem dado";
+  if (v > 0 && v < 0.001) return "menos de 0,1%";
+  return (v * 100).toLocaleString("pt-BR", {maximumFractionDigits: v * 100 < 10 && v > 0 ? 1 : 0}) + "%";
+}
+function pp(v) {
+  var s = (v * 100).toLocaleString("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  return (v > 0 ? "+" : "") + s + " p.p.";
+}
+function num(v) { return v === null || v === undefined ? "sem dado" : Number(v).toLocaleString("pt-BR"); }
+function ddmm(dia) { return dia.slice(8, 10) + "/" + dia.slice(5, 7); }
+function ddmmaa(dia) { return dia.slice(8, 10) + "/" + dia.slice(5, 7) + "/" + dia.slice(0, 4); }
+function motoresVisiveis(incluiSoma) {
+  if (estado.motor === "cada") return D.motores.slice();
+  if (estado.motor === "soma") return incluiSoma ? ["soma"] : D.motores.slice();
+  return [estado.motor];
+}
+function faixa(iv) {
+  if (!iv || iv.est === null || iv.est === undefined) return "sem resposta válida";
+  return "faixa de 95%: " + pct(iv.baixo) + " a " + pct(iv.alto);
+}
+function contagem(iv, unidade) {
+  if (!iv || !iv.n) return "0 " + unidade;
+  return num(iv.x) + " de " + num(iv.n) + " " + unidade;
+}
+
+// Barra de intervalo: ponto na estimativa, traço da faixa, eixo de 0 a 100%.
+function barraIntervalo(iv, largura) {
+  largura = largura || 140;
+  var s = sv("svg", {width: largura, height: 16, viewBox: "0 0 " + largura + " 16", role: "img",
+    "aria-label": iv && iv.est !== null ? pct(iv.est) + ", " + faixa(iv) : "sem dado"});
+  s.appendChild(sv("line", {x1: 0, x2: largura, y1: 8, y2: 8, stroke: "var(--grade)", "stroke-width": 1}));
+  if (iv && iv.est !== null && iv.est !== undefined) {
+    var x = function (v) { return 4 + v * (largura - 8); };
+    s.appendChild(sv("rect", {x: x(iv.baixo), y: 5, width: Math.max(1, x(iv.alto) - x(iv.baixo)), height: 6,
+      fill: "var(--serie-1-faixa)", stroke: "var(--serie-1)", "stroke-width": 1}));
+    s.appendChild(sv("circle", {cx: x(iv.est), cy: 8, r: 4, fill: "var(--serie-1)", stroke: "var(--superficie)",
+      "stroke-width": 2}));
+  }
+  return s;
+}
+
+var dica = document.getElementById("dica");
+function mostrarDica(evento, texto) {
+  dica.textContent = texto;
+  dica.style.display = "block";
+  var x = evento.clientX + 14, y = evento.clientY + 14;
+  if (evento.clientX === undefined) {  // foco por teclado
+    var r = evento.target.getBoundingClientRect();
+    x = r.right + 8; y = r.top;
+  }
+  var w = dica.offsetWidth, h = dica.offsetHeight;
+  if (x + w > window.innerWidth - 8) x = Math.max(8, x - w - 28);
+  if (y + h > window.innerHeight - 8) y = Math.max(8, y - h - 28);
+  dica.style.left = x + "px"; dica.style.top = y + "px";
+}
+function esconderDica() { dica.style.display = "none"; }
+function comDica(no, texto) {
+  no.addEventListener("pointermove", function (e) { mostrarDica(e, typeof texto === "function" ? texto(e) : texto); });
+  no.addEventListener("pointerleave", esconderDica);
+  no.addEventListener("focus", function (e) { mostrarDica(e, typeof texto === "function" ? texto(e) : texto); });
+  no.addEventListener("blur", esconderDica);
+  return no;
+}
+
+// ------------------------------------------------------------------ cabeçalho, filtros e limites
+var raiz = document.getElementById("raiz");
+function cabecalho() {
+  var c = D.cobertura;
+  var partes = [];
+  if (D.aviso) { partes.push(el("div", {"class": "aviso", role: "note", texto: D.aviso})); document.body.classList.add("com-aviso"); }
+  var gerado = new Date(D.gerado_em);
+  partes.push(el("header", null, [
+    el("div", {"class": "marca-faixa", "aria-hidden": "true"}),
+    el("h1", {"class": "titulo", texto: "Monitor de GEO · " + D.marca.nome}),
+    el("p", {"class": "sub", texto: num(c.rodadas) + (c.rodadas === 1 ? " rodada, de " : " rodadas, de ") + ddmm(c.primeira) +
+      " a " + ddmm(c.ultima) + ", " + num(c.respostas_validas) + " respostas válidas" +
+      (c.recusadas ? " e " + num(c.recusadas) + " recusadas" : "") + "."}),
+    el("p", {"class": "sub", texto: "Gerado em " + gerado.toLocaleString("pt-BR") + ". Pool " + D.marca.pool_versao +
+      ", dicionário de fontes " + D.tipos_de_fonte.versao + "."}),
+    el("p", {"class": "frase", texto: "Esta tela mede, por motor de IA, em quantas respostas a " + D.marca.nome +
+      " aparece no texto, quando o site dela é fonte e quais marcas e fontes aparecem nas respostas. As mesmas " +
+      "perguntas são feitas todo dia útil, pela API e com busca na web."})
+  ]));
+  return partes;
+}
+function chips(rotulo, chave, opcoes, aoMudar) {
+  var grupo = el("div", {"class": "chips", role: "group", "aria-label": rotulo});
+  opcoes.forEach(function (o) {
+    var b = el("button", {type: "button", "class": "chip", "aria-pressed": o[0] === estado[chave] ? "true" : "false", texto: o[1]});
+    b.addEventListener("click", function () {
+      estado[chave] = o[0];
+      Array.prototype.forEach.call(grupo.children, function (c) { c.setAttribute("aria-pressed", c === b ? "true" : "false"); });
+      if (aoMudar) aoMudar(); else desenhar();
+    });
+    grupo.appendChild(b);
+  });
+  return el("div", {"class": "grupo-chips"}, [el("span", {"class": "rotulo", texto: rotulo}), grupo]);
+}
+function filtros() {
+  var motores = [["cada", "Cada motor"]].concat(D.motores.map(function (m) { return [m, MOTORES_NOMES[m] || m]; }));
+  motores.push(["soma", "Todos, somados (só tabelas)"]);
+  var contaGrupo = function (g) { return FILTROS_NOMES[g] + " (" + D.grupos[g].length + ")"; };
+  return el("nav", {"class": "filtros", "aria-label": "Filtros"}, [
+    chips("Janela", "janela", [["ultima", "Última rodada"], ["4sem", "Últimas 4 semanas"], ["tudo", "Todo o período"]]),
+    chips("Perguntas", "filtro", [["sem_marca", contaGrupo("sem_marca")], ["com_marca", contaGrupo("com_marca")],
+      ["todas", contaGrupo("todas")]]),
+    chips("Motor", "motor", motores),
+    el("div", {"class": "ancoras"}, [
+      el("a", {href: "#geral", texto: "Visão geral"}), el("a", {href: "#evolucao", texto: "Evolução"}),
+      el("a", {href: "#perguntas", texto: "Perguntas"}), el("a", {href: "#concorrentes", texto: "Concorrentes"}),
+      el("a", {href: "#fontes", texto: "Fontes"}), el("a", {href: "#saude", texto: "Saúde da coleta"}),
+      el("a", {href: "#glossario", texto: "Glossário"})])
+  ]);
+}
+function limites() {
+  return el("section", {"class": "limites", id: "limites", "aria-label": "Limites"}, [
+    el("h2", {texto: "Limites desta medição"}),
+    el("ul", null, D.limites.map(function (t) { return el("li", {texto: t}); }))
+  ]);
+}
+function descricaoRecorte() {
+  var j = D.janelas[estado.janela].dias;
+  var periodo = j.length === 1 ? "rodada de " + ddmm(j[0]) : j.length + " rodadas, de " + ddmm(j[0]) + " a " + ddmm(j[j.length - 1]);
+  return JANELAS_NOMES[estado.janela] + " (" + periodo + "). " + FILTROS_NOMES[estado.filtro] + " (" +
+    D.grupos[estado.filtro].length + " perguntas).";
+}
+
+// ------------------------------------------------------------------ 1. visão geral
+function celulaComparacao(comp, metrica) {
+  if (!comp || comp.insuficiente) return el("div", {"class": "insuficiente", texto: comp ? comp.insuficiente : "sem comparação"});
+  var c = comp[metrica];
+  if (!c) return el("div", {"class": "insuficiente", texto: "sem comparação"});
+  if (c.insuficiente) return el("div", {"class": "insuficiente", texto: c.insuficiente});
+  var texto, classe;
+  if (c.significativa && c.est > 0) { texto = "▲ subiu " + pp(c.est); classe = "delta-sobe"; }
+  else if (c.significativa && c.est < 0) { texto = "▼ caiu " + pp(c.est); classe = "delta-desce"; }
+  else { texto = "sem mudança clara (" + pp(c.est) + ")"; classe = "delta-neutro"; }
+  return el("div", null, [
+    el("div", {"class": classe, texto: texto}),
+    el("div", {"class": "pequeno", texto: "faixa da diferença: " + pp(c.baixo) + " a " + pp(c.alto) + "; " + c.n +
+      " perguntas pareadas, contra " + c.anterior.dias.split(" a ").map(ddmm).join(" a ")})
+  ]);
+}
+function visaoGeral() {
+  var sec = el("section", {id: "geral"}, [el("h2", {texto: "1. Visão geral"}), el("p", {"class": "nota", texto: descricaoRecorte()})]);
+  var metodo = D.janelas[estado.janela].dias.length === 1 ? "Faixa de 95% pelo intervalo de Wilson (um dia)." :
+    "Faixa de 95% por bootstrap das perguntas (mais de um dia).";
+  sec.appendChild(el("p", {"class": "nota", texto: metodo + " A comparação é com a janela anterior de mesmo tamanho, " +
+    "pergunta a pergunta; a variação só ganha cor e seta quando a faixa da diferença não inclui zero."}));
+  var tabela = el("table");
+  var cab = el("tr", null, [el("th", {texto: "Motor"}), el("th", {"class": "num", texto: "Respostas válidas"})]);
+  ["mencionada", "nas_fontes", "citada"].forEach(function (m) { cab.appendChild(el("th", {texto: METRICAS_NOMES[m]})); });
+  tabela.appendChild(el("thead", null, [cab]));
+  var corpo = el("tbody");
+  motoresVisiveis(true).forEach(function (motor) {
+    var item = D.visao_geral[estado.janela][estado.filtro][motor];
+    if (!item) return;
+    var tr = el("tr", null, [
+      el("td", null, [el("strong", {texto: MOTORES_NOMES[motor] || motor}),
+        el("div", {"class": "pequeno", texto: "modelo: " + (item.modelos.join(", ") || "sem resposta")})]),
+      el("td", {"class": "num"}, [num(item.respostas), item.recusadas ? el("div", {"class": "pequeno", texto: item.recusadas + " recusadas, fora da conta"}) : null])
+    ]);
+    ["mencionada", "nas_fontes", "citada"].forEach(function (m) {
+      var iv = item.metricas[m];
+      tr.appendChild(el("td", null, [
+        el("div", {"class": "valor", texto: iv.est === null ? "sem dado" : pct(iv.est)}),
+        el("div", {"class": "pequeno", texto: contagem(iv, "respostas")}),
+        barraIntervalo(iv), el("div", {"class": "pequeno", texto: faixa(iv)}),
+        celulaComparacao(item.comparacao, m)
+      ]));
+    });
+    corpo.appendChild(tr);
+    if (item.comparacao && item.comparacao.aviso_modelo) {
+      corpo.appendChild(el("tr", null, [el("td", {colspan: 5, "class": "pequeno", texto: "⚠ " + (MOTORES_NOMES[motor] || motor) + ": " + item.comparacao.aviso_modelo})]));
+    }
+  });
+  tabela.appendChild(corpo);
+  sec.appendChild(el("div", {"class": "rolagem"}, [tabela]));
+  if (estado.motor === "soma") sec.appendChild(el("p", {"class": "nota", texto: "Soma dos motores: o denominador é a soma das respostas de todos os motores. Os motores medem coisas diferentes; leia cada um separado antes de ler a soma."}));
+  return sec;
+}
+
+// ------------------------------------------------------------------ 2. evolução
+function graficoSerie(motor, dadosMotor) {
+  var largura = 540, altura = 230, m = {e: 40, d: 12, t: 26, b: 28};
+  var dias = D.dias, n = dias.length;
+  var x = function (i) { return m.e + (n === 1 ? (largura - m.e - m.d) / 2 : i * (largura - m.e - m.d) / (n - 1)); };
+  var y = function (v) { return m.t + (1 - v) * (altura - m.t - m.b); };
+  var s = sv("svg", {width: "100%", viewBox: "0 0 " + largura + " " + altura, role: "img",
+    "aria-label": METRICAS_NOMES[estado.metrica] + ", " + (MOTORES_NOMES[motor] || motor) + ", por dia"});
+  [0, 0.25, 0.5, 0.75, 1].forEach(function (v) {
+    s.appendChild(sv("line", {x1: m.e, x2: largura - m.d, y1: y(v), y2: y(v), stroke: v === 0 ? "var(--eixo)" : "var(--grade)", "stroke-width": 1}));
+    s.appendChild(sv("text", {x: m.e - 6, y: y(v) + 4, "text-anchor": "end", texto: (v * 100) + "%"}));
+  });
+  var passo = Math.max(1, Math.ceil(n / 8));
+  dias.forEach(function (d, i) {
+    if ((i % passo === 0 && n - 1 - i >= passo / 2) || i === n - 1) s.appendChild(sv("text", {x: x(i), y: altura - 8, "text-anchor": n > 1 && i === n - 1 ? "end" : "middle", texto: ddmm(d)}));
+  });
+  // Linhas de evento: troca de modelo do motor, mudança de pool e de configuração.
+  var eventos = (D.eventos.por_motor[motor] || []).concat(D.eventos.gerais);
+  var siglas = {modelo: "M", pool_versao: "P", config_versao: "C"};
+  var porDia = {};
+  eventos.forEach(function (ev) { if (dias.indexOf(ev.dia) >= 0) (porDia[ev.dia] = porDia[ev.dia] || []).push(ev); });
+  Object.keys(porDia).forEach(function (dia) {
+    var i = dias.indexOf(dia), lista = porDia[dia];
+    var xe = x(i) - (n > 1 ? (x(1) - x(0)) / 2 : 0);
+    s.appendChild(sv("line", {x1: xe, x2: xe, y1: m.t - 6, y2: altura - m.b, stroke: "var(--texto-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4"}));
+    var rotulo = lista.map(function (ev) { return siglas[ev.tipo]; }).join(" ") + " " + ddmm(dia);
+    var rot = sv("text", {x: xe + 3, y: m.t - 10, "text-anchor": xe > largura - 80 ? "end" : "start", texto: rotulo, tabindex: 0});
+    s.appendChild(comDica(rot, lista.map(function (ev) { return ev.texto; }).join("\n") + " (" + ddmmaa(dia) + ")"));
+  });
+  var metricas = [estado.metrica];
+  var temLink = D.metricas_evolucao.indexOf("link_pr") >= 0 && estado.metrica === "mencionada";
+  if (temLink) metricas.push("link_pr");
+  metricas.forEach(function (metrica, k) {
+    var cor = k === 0 ? "var(--serie-1)" : "var(--serie-2)";
+    var medias = dadosMotor.medias[metrica] || [];
+    if (k === 0) {
+      // Faixa da média móvel, por trechos contínuos.
+      var trecho = [];
+      var fechar = function () {
+        if (trecho.length > 1) {
+          var ida = trecho.map(function (p) { return x(p[0]) + "," + y(p[1][2]); });
+          var volta = trecho.slice().reverse().map(function (p) { return x(p[0]) + "," + y(p[1][1]); });
+          s.appendChild(sv("polygon", {points: ida.concat(volta).join(" "), fill: "var(--serie-1-faixa)", stroke: "none"}));
+        }
+        trecho = [];
+      };
+      medias.forEach(function (v, i) { if (v) trecho.push([i, v]); else fechar(); });
+      fechar();
+    }
+    var caminho = "", aberto = false;
+    medias.forEach(function (v, i) {
+      if (!v) { aberto = false; return; }
+      caminho += (aberto ? "L" : "M") + x(i) + "," + y(v[0]);
+      aberto = true;
+    });
+    if (caminho) s.appendChild(sv("path", {d: caminho, fill: "none", stroke: cor, "stroke-width": 2, "stroke-linejoin": "round",
+      "stroke-linecap": "round", "stroke-dasharray": k === 1 ? "5 3" : null}));
+    dadosMotor.pontos.forEach(function (p, i) {
+      var v = p[metrica];
+      if (!p.n || !v || v[1] === null) {
+        if (k === 0) s.appendChild(sv("text", {x: x(i), y: y(0) - 3, "text-anchor": "middle", texto: "×"}));
+        return;
+      }
+      if (k === 0) s.appendChild(sv("circle", {cx: x(i), cy: y(v[1]), r: 4, fill: cor, "fill-opacity": 0.55, stroke: "var(--superficie)", "stroke-width": 2}));
+      else s.appendChild(sv("rect", {x: x(i) - 3.5, y: y(v[1]) - 3.5, width: 7, height: 7, fill: "var(--superficie)", stroke: cor, "stroke-width": 1.5}));
+    });
+  });
+  // Mira: uma linha vertical que segue o ponteiro e mostra o dia inteiro.
+  var mira = sv("line", {x1: 0, x2: 0, y1: m.t, y2: altura - m.b, stroke: "var(--texto-2)", "stroke-width": 1, visibility: "hidden"});
+  s.appendChild(mira);
+  var area = sv("rect", {x: m.e, y: m.t, width: largura - m.e - m.d, height: altura - m.t - m.b, fill: "transparent", tabindex: 0});
+  var textoDia = function (i) {
+    var p = dadosMotor.pontos[i], linhas = [ddmmaa(dias[i]) + " · " + (MOTORES_NOMES[motor] || motor)];
+    metricas.forEach(function (metrica) {
+      var v = p[metrica];
+      linhas.push(METRICAS_NOMES[metrica] + ": " + (p.n ? pct(v[1]) + " (" + v[0] + " de " + p.n + " respostas; Wilson " + pct(v[2]) + " a " + pct(v[3]) + ")" : "sem resposta válida"));
+      var mm = (dadosMotor.medias[metrica] || [])[i];
+      linhas.push("  média de " + D.parametros.media_movel + " dias: " + (mm ? pct(mm[0]) + " (" + mm[3] + " de " + mm[4] + "; faixa " + pct(mm[1]) + " a " + pct(mm[2]) + ")" : "dados insuficientes"));
+    });
+    if (p.recusadas) linhas.push(p.recusadas + " recusadas, fora da conta");
+    eventos.forEach(function (ev) { if (ev.dia === dias[i]) linhas.push("evento: " + ev.texto); });
+    return linhas.join("\n");
+  };
+  var indice = function (e) {
+    var r = s.getBoundingClientRect();
+    var px = (e.clientX - r.left) * largura / r.width;
+    var i = n === 1 ? 0 : Math.round((px - m.e) / ((largura - m.e - m.d) / (n - 1)));
+    return Math.max(0, Math.min(n - 1, i));
+  };
+  var foco = n - 1;
+  area.addEventListener("pointermove", function (e) {
+    var i = indice(e); foco = i;
+    mira.setAttribute("x1", x(i)); mira.setAttribute("x2", x(i)); mira.setAttribute("visibility", "visible");
+    mostrarDica(e, textoDia(i));
+  });
+  area.addEventListener("pointerleave", function () { mira.setAttribute("visibility", "hidden"); esconderDica(); });
+  area.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowLeft") foco = Math.max(0, foco - 1); else if (e.key === "ArrowRight") foco = Math.min(n - 1, foco + 1); else return;
+    e.preventDefault();
+    mira.setAttribute("x1", x(foco)); mira.setAttribute("x2", x(foco)); mira.setAttribute("visibility", "visible");
+    var r = area.getBoundingClientRect();
+    mostrarDica({clientX: r.left + (x(foco) - m.e) * r.width / (largura - m.e - m.d), clientY: r.top + 10}, textoDia(foco));
+  });
+  area.addEventListener("focus", function () { mira.setAttribute("x1", x(foco)); mira.setAttribute("x2", x(foco)); mira.setAttribute("visibility", "visible"); });
+  area.addEventListener("blur", function () { mira.setAttribute("visibility", "hidden"); esconderDica(); });
+  s.appendChild(area);
+  return {svg: s, temLink: temLink};
+}
+function tabelaSerie(motor, dadosMotor) {
+  var t = el("table", null, [el("thead", null, [el("tr", null, [el("th", {texto: "Dia"}), el("th", {"class": "num", texto: "Respostas válidas"}),
+    el("th", {texto: METRICAS_NOMES[estado.metrica]}), el("th", {texto: "Média de " + D.parametros.media_movel + " dias"})])])]);
+  var corpo = el("tbody");
+  dadosMotor.pontos.forEach(function (p, i) {
+    var v = p[estado.metrica], mm = dadosMotor.medias[estado.metrica][i];
+    corpo.appendChild(el("tr", null, [el("td", {texto: ddmmaa(p.dia)}), el("td", {"class": "num", texto: num(p.n)}),
+      el("td", {texto: p.n ? pct(v[1]) + " (" + v[0] + " de " + p.n + "), Wilson " + pct(v[2]) + " a " + pct(v[3]) : "sem resposta válida"}),
+      el("td", {texto: mm ? pct(mm[0]) + ", faixa " + pct(mm[1]) + " a " + pct(mm[2]) : "dados insuficientes"})]));
+  });
+  t.appendChild(corpo);
+  return el("details", null, [el("summary", {texto: "Tabela dos dias"}), el("div", {"class": "rolagem"}, [t])]);
+}
+function evolucao() {
+  var sec = el("section", {id: "evolucao"}, [el("h2", {texto: "2. Evolução"}),
+    el("p", {"class": "nota", texto: "Um quadro por motor, com todo o período. Pontos: o dia. Linha: média móvel de " +
+      D.parametros.media_movel + " dias úteis com rodada, com a faixa de 95% sombreada; a média reinicia na troca de modelo. " +
+      "Linhas tracejadas verticais: M troca de modelo do motor, P mudança do pool de perguntas, C mudança da configuração. × no eixo: dia sem resposta válida. " +
+      FILTROS_NOMES[estado.filtro] + "."})]);
+  sec.appendChild(chips("Métrica", "metrica", ["mencionada", "nas_fontes", "citada"].map(function (mt) { return [mt, METRICAS_NOMES[mt]]; }),
+    function () { desenhar("evolucao"); }));
+  if (estado.motor === "soma") sec.appendChild(el("p", {"class": "nota", texto: "A série nunca soma motores: com o filtro de soma, os quadros mostram cada motor."}));
+  var temLink = D.metricas_evolucao.indexOf("link_pr") >= 0;
+  var legenda = el("div", {"class": "legenda-grafico"}, [
+    el("span", {"class": "chave"}, [svgChave("var(--serie-1)", false), METRICAS_NOMES[estado.metrica]])]);
+  if (temLink && estado.metrica === "mencionada") {
+    legenda.appendChild(el("span", {"class": "chave"}, [svgChave("var(--serie-2)", true), "Com link de PR (tracejada, quadrado vazado)"]));
+    legenda.appendChild(el("span", {texto: "As duas linhas dividem pelas mesmas respostas válidas."}));
+  } else if (!temLink) {
+    legenda.appendChild(el("span", {texto: "Linha “com link de PR”: nenhum link cadastrado."}));
+  }
+  sec.appendChild(legenda);
+  var grade = el("div", {"class": "grade-quadros"});
+  motoresVisiveis(false).forEach(function (motor) {
+    var dm = D.evolucao[estado.filtro][motor];
+    if (!dm) return;
+    var g = graficoSerie(motor, dm);
+    var quadro = el("div", {"class": "quadro"}, [el("h3", {texto: MOTORES_NOMES[motor] || motor}), g.svg]);
+    if (dm.falta_media) quadro.appendChild(el("p", {"class": "insuficiente", texto: "Média móvel: dados insuficientes, faltam " + dm.falta_media + " dias com rodada" + ((D.eventos.por_motor[motor] || []).length ? " desde a troca de modelo" : "") + "."}));
+    quadro.appendChild(tabelaSerie(motor, dm));
+    grade.appendChild(quadro);
+  });
+  sec.appendChild(grade);
+  return sec;
+}
+function svgChave(cor, tracejada) {
+  return sv("svg", {width: 22, height: 10, "aria-hidden": "true"}, [sv("line", {x1: 1, x2: 21, y1: 5, y2: 5, stroke: cor, "stroke-width": 2,
+    "stroke-dasharray": tracejada ? "5 3" : null})]);
+}
+
+// ------------------------------------------------------------------ 3. perguntas
+var ESTADOS_MAPA = {S: "apareceu", N: "não apareceu", "-": "sem resposta", R: "recusada"};
+function celulaMapa(g, x, y, t, estadoCelula) {
+  var tamanho = 12;
+  if (estadoCelula === "S") {
+    g.appendChild(sv("rect", {x: x, y: y, width: tamanho, height: tamanho, fill: "var(--celula-sim)"}));
+    g.appendChild(sv("circle", {cx: x + 6, cy: y + 6, r: 2.2, fill: "var(--superficie)"}));
+  } else if (estadoCelula === "N") {
+    g.appendChild(sv("rect", {x: x + 0.5, y: y + 0.5, width: tamanho - 1, height: tamanho - 1, fill: "var(--celula-nao)", stroke: "var(--eixo)", "stroke-width": 1}));
+  } else if (estadoCelula === "R") {
+    g.appendChild(sv("rect", {x: x, y: y, width: tamanho, height: tamanho, fill: "var(--celula-rec)"}));
+    g.appendChild(sv("text", {x: x + 6, y: y + 9.5, "text-anchor": "middle", "font-size": 9, style: "fill: var(--superficie)", texto: "R"}));
+  } else {
+    g.appendChild(sv("rect", {x: x + 0.5, y: y + 0.5, width: tamanho - 1, height: tamanho - 1, fill: "var(--celula-sem)", stroke: "var(--eixo)", "stroke-width": 1}));
+    g.appendChild(sv("line", {x1: x + 3, y1: y + 9, x2: x + 9, y2: y + 3, stroke: "var(--texto-2)", "stroke-width": 1}));
+  }
+}
+function mapaDeCalor(motor, perguntas) {
+  var dias = D.dias, passo = 14, esquerda = 78, topo = 26;
+  var largura = esquerda + dias.length * passo + 4, altura = topo + perguntas.length * passo + 4;
+  var s = sv("svg", {width: largura, height: altura, viewBox: "0 0 " + largura + " " + altura, role: "img",
+    "aria-label": "Mapa pergunta por dia, " + (MOTORES_NOMES[motor] || motor)});
+  var rotulos = Math.max(1, Math.ceil(dias.length / 10));
+  dias.forEach(function (d, j) { if (j % rotulos === 0) s.appendChild(sv("text", {x: esquerda + j * passo, y: 16, texto: ddmm(d)})); });
+  perguntas.forEach(function (p, i) {
+    var y = topo + i * passo;
+    s.appendChild(sv("text", {x: esquerda - 6, y: y + 10, "text-anchor": "end", texto: p.id}));
+    var linha = (D.mapa[motor] || {})[p.id] || "";
+    for (var j = 0; j < dias.length; j++) {
+      var est = linha.charAt(j) || "-";
+      var g = sv("g", {"class": "mapa-celula", tabindex: j === dias.length - 1 ? 0 : -1});
+      celulaMapa(g, esquerda + j * passo, y, passo, est);
+      g.appendChild(sv("rect", {x: esquerda + j * passo, y: y, width: passo, height: passo, fill: "transparent"}));
+      comDica(g, p.id + " · " + ddmmaa(dias[j]) + " · " + (MOTORES_NOMES[motor] || motor) + "\n" + ESTADOS_MAPA[est] + "\n" + p.texto);
+      s.appendChild(g);
+    }
+  });
+  return s;
+}
+function legendaMapa() {
+  var itens = [["S", "apareceu"], ["N", "não apareceu"], ["-", "sem resposta (erro na coleta)"], ["R", "recusada"]];
+  return el("div", {"class": "legenda-grafico"}, itens.map(function (it) {
+    var s = sv("svg", {width: 14, height: 14, "aria-hidden": "true"});
+    celulaMapa(s, 1, 1, 12, it[0]);
+    return el("span", {"class": "chave"}, [s, it[1]]);
+  }));
+}
+function perguntasDoFiltro() {
+  var ids = D.grupos[estado.filtro];
+  return D.perguntas.filter(function (p) { return ids.indexOf(p.id) >= 0; });
+}
+function perguntasSecao() {
+  var sec = el("section", {id: "perguntas"}, [el("h2", {texto: "3. Perguntas"}), el("p", {"class": "nota", texto: descricaoRecorte()})]);
+  var lista = perguntasDoFiltro();
+  sec.appendChild(el("h3", {texto: "Mapa pergunta por dia"}));
+  sec.appendChild(el("p", {"class": "nota", texto: "Todo o período, uma linha por pergunta. Forma e rótulo distinguem os estados, além da cor."}));
+  sec.appendChild(legendaMapa());
+  motoresVisiveis(false).forEach(function (motor) {
+    sec.appendChild(el("div", {"class": "quadro rolagem"}, [el("h3", {texto: MOTORES_NOMES[motor] || motor}), mapaDeCalor(motor, lista)]));
+  });
+  sec.appendChild(el("h3", {texto: "Tabela por pergunta"}));
+  sec.appendChild(el("p", {"class": "nota", texto: "Presença no texto por pergunta, na janela escolhida. Faixa pelo Wilson, tratando os dias da mesma pergunta como sorteios independentes. Classe: sempre, às vezes ou nunca; “às vezes” é onde há espaço para ganhar."}));
+  var motores = motoresVisiveis(true);
+  var t = el("table");
+  var cab = el("tr", null, [el("th", {texto: "Pergunta"}), el("th", {texto: "Função e tipo"})]);
+  motores.forEach(function (m) { cab.appendChild(el("th", {texto: MOTORES_NOMES[m] || m})); });
+  cab.appendChild(el("th", {texto: "Concorrentes quando a marca não aparece"}));
+  t.appendChild(el("thead", null, [cab]));
+  var corpo = el("tbody");
+  lista.forEach(function (p) {
+    var tr = el("tr", null, [
+      el("td", null, [el("strong", {texto: p.id}), p.ativa ? null : el("span", {"class": "etiqueta", texto: "fora do pool atual"}), el("div", {texto: p.texto})]),
+      el("td", null, [el("span", {"class": "etiqueta", texto: p.funcao || "?"}), " ", el("span", {"class": "etiqueta", texto: p.tipo || "?"}),
+        p.com_marca ? el("div", {"class": "pequeno", texto: "com o nome da marca"}) : null])]);
+    var concorrentes = {};
+    motores.forEach(function (m) {
+      var iv = p.por_janela[estado.janela][m];
+      (iv.concorrentes_sem_marca || []).forEach(function (c) { concorrentes[c[0]] = (concorrentes[c[0]] || 0) + c[1]; });
+      tr.appendChild(el("td", null, iv.n ? [el("div", {texto: pct(iv.est) + " · " + iv.classe}), el("div", {"class": "pequeno", texto: iv.x + " de " + iv.n + "; " + pct(iv.baixo) + " a " + pct(iv.alto)}),
+        iv.recusadas ? el("div", {"class": "pequeno", texto: iv.recusadas + " recusadas"}) : null] : [el("span", {"class": "insuficiente", texto: "sem resposta"})]));
+    });
+    var nomes = Object.keys(concorrentes).sort(function (a, b) { return concorrentes[b] - concorrentes[a]; });
+    tr.appendChild(el("td", {"class": "pequeno", texto: nomes.length ? nomes.map(function (n) { return n + " (" + concorrentes[n] + ")"; }).join(", ") : "nenhum"}));
+    corpo.appendChild(tr);
+    var detalhes = el("details", null, [el("summary", {texto: "Consultas de busca e resposta mais recente de cada motor"})]);
+    D.motores.forEach(function (m) {
+      if (motores.indexOf(m) < 0 && estado.motor !== "soma") return;
+      var r = p.recentes[m];
+      var bloco = el("div", null, [el("h3", {texto: MOTORES_NOMES[m] || m})]);
+      var freq = p.consultas_frequentes[m] || [];
+      bloco.appendChild(el("div", {"class": "pequeno", texto: "Consultas mais frequentes no período: " + (freq.length ? freq.map(function (q) { return "“" + q[0] + "” (" + q[1] + ")"; }).join("; ") : "nenhuma")}));
+      if (!r) { bloco.appendChild(el("p", {"class": "insuficiente", texto: "Sem resposta na série."})); detalhes.appendChild(bloco); return; }
+      bloco.appendChild(el("div", {"class": "pequeno", texto: "Resposta de " + ddmmaa(r.dia) + ", modelo " + r.modelo + ", " + r.desfecho + (r.mencionada ? ", com a marca no texto" : ", sem a marca no texto") +
+        ". Consultas: " + (r.consultas.length ? r.consultas.join("; ") : "nenhuma") + "."}));
+      bloco.appendChild(el("div", {"class": "resposta", texto: r.texto || "(sem texto)"}));
+      var fontes = el("ul");
+      r.fontes.forEach(function (f) {
+        fontes.appendChild(el("li", null, [linkSeguro(f.url, f.titulo || f.url), " ", el("span", {"class": "etiqueta", texto: TIPOS_NOMES[f.tipo] || f.tipo}),
+          " ", el("span", {"class": "pequeno", texto: (f.dominio || "sem domínio") + (f.citada ? " · citada" : " · consultada")})]));
+      });
+      bloco.appendChild(r.fontes.length ? fontes : el("p", {"class": "insuficiente", texto: "Nenhuma fonte."}));
+      detalhes.appendChild(bloco);
+    });
+    corpo.appendChild(el("tr", null, [el("td", {colspan: motores.length + 3}, [detalhes])]));
+  });
+  t.appendChild(corpo);
+  sec.appendChild(el("div", {"class": "rolagem"}, [t]));
+  return sec;
+}
+
+// ------------------------------------------------------------------ 4. concorrentes
+function concorrentesSecao() {
+  var sec = el("section", {id: "concorrentes"}, [el("h2", {texto: "4. Concorrentes"}), el("p", {"class": "nota", texto: descricaoRecorte()})]);
+  var nMarcas = 1 + D.marca.concorrentes.length;
+  sec.appendChild(el("h3", {texto: "Fatia de menções"}));
+  sec.appendChild(el("p", {"class": "nota", texto: "Respostas em que a marca aparece, sobre a soma das aparições das " + nMarcas +
+    " marcas acompanhadas; no máximo 1 por resposta. O denominador tem só a " + D.marca.nome + " e os concorrentes cadastrados no pool, e não todas as marcas que a IA menciona. " +
+    "Faixa por bootstrap das perguntas. Diferenças de até 5 a 7 pontos entre marcas costumam ser ruído."}));
+  motoresVisiveis(true).forEach(function (motor) {
+    var dado = D.concorrentes[estado.janela][estado.filtro][motor];
+    if (!dado) return;
+    var quadro = el("div", {"class": "quadro"}, [el("h3", {texto: MOTORES_NOMES[motor] || motor}),
+      el("p", {"class": "pequeno", texto: num(dado.respostas) + " respostas válidas, " + num(dado.aparicoes_total) + " aparições de marcas acompanhadas; " + num(dado.sem_nenhuma_marca) + " respostas sem nenhuma delas."})]);
+    var t = el("table", null, [el("thead", null, [el("tr", null, [el("th", {texto: "Marca"}), el("th", {"class": "num", texto: "Aparições"}),
+      el("th", {texto: "Fatia de menções"}), el("th", {texto: ""}), el("th", {texto: "Posição entre as marcas (secundário)"})])])]);
+    var corpo = el("tbody");
+    dado.marcas.slice().sort(function (a, b) { return b.aparicoes - a.aparicoes || (a.papel === "marca" ? -1 : 1); }).forEach(function (mc) {
+      var f = mc.fatia_de_mencoes;
+      var pos = mc.posicao.insuficiente ? el("span", {"class": "insuficiente", texto: mc.posicao.insuficiente}) :
+        el("span", {texto: "média " + mc.posicao.media.toLocaleString("pt-BR", {maximumFractionDigits: 1}) + " em " + mc.posicao.n + " respostas; primeira em " + mc.posicao.primeiro});
+      corpo.appendChild(el("tr", {"class": mc.papel === "marca" ? "marca-linha" : null}, [
+        el("td", {texto: mc.nome + (mc.papel === "marca" ? " (marca)" : "")}),
+        el("td", {"class": "num", texto: mc.aparicoes + " de " + mc.respostas}),
+        el("td", null, [el("div", {texto: f.est === null ? "sem dado" : pct(f.est)}), el("div", {"class": "pequeno", texto: f.est === null ? "" : contagem(f, "aparições") + "; " + faixa(f)})]),
+        el("td", null, [barraIntervalo(f, 120)]), el("td", {"class": "pequeno"}, [pos])]));
+    });
+    t.appendChild(corpo);
+    quadro.appendChild(el("div", {"class": "rolagem"}, [t]));
+    sec.appendChild(quadro);
+  });
+  return sec;
+}
+
+// ------------------------------------------------------------------ 5. fontes
+function fontesSecao() {
+  var F = D.fontes;
+  var sec = el("section", {id: "fontes"}, [el("h2", {texto: "5. Fontes"}), el("p", {"class": "nota", texto: descricaoRecorte()})]);
+  // (a) mix por tipo
+  sec.appendChild(el("h3", {texto: "Mix por tipo de fonte"}));
+  sec.appendChild(el("p", {"class": "nota", texto: "Cada página numa resposta conta uma vez. Consultada: todas as fontes que a IA buscou. Citada: as que ela citou no texto. Site próprio e concorrente saem dos domínios do pool; os outros tipos saem do dicionário (versão " + D.tipos_de_fonte.versao + "). Domínio fora do dicionário aparece como não classificado."}));
+  var grade = el("div", {"class": "grade-quadros"});
+  motoresVisiveis(true).forEach(function (motor) {
+    var mx = F.mix[estado.janela][estado.filtro][motor];
+    var t = el("table", null, [el("thead", null, [el("tr", null, [el("th", {texto: "Tipo"}), el("th", {texto: "Consultadas"}), el("th", {texto: "Citadas"})])])]);
+    var corpo = el("tbody");
+    D.tipos_de_fonte.tipos.forEach(function (tipo) {
+      var par = mx.tipos[tipo];
+      if (!par) return;
+      corpo.appendChild(el("tr", null, [el("td", {texto: TIPOS_NOMES[tipo] || tipo}), celulaParte(par[0], mx.total[0]), celulaParte(par[1], mx.total[1])]));
+    });
+    corpo.appendChild(el("tr", null, [el("td", {texto: "Total"}), el("td", {texto: num(mx.total[0])}), el("td", {texto: num(mx.total[1])})]));
+    t.appendChild(corpo);
+    grade.appendChild(el("div", {"class": "quadro"}, [el("h3", {texto: MOTORES_NOMES[motor] || motor}), el("p", {"class": "pequeno", texto: num(mx.respostas) + " respostas válidas"}), t]));
+  });
+  sec.appendChild(grade);
+  // Fatia de citações
+  sec.appendChild(el("h3", {texto: "Fatia de citações"}));
+  sec.appendChild(el("p", {"class": "nota", texto: "Fontes citadas do domínio da marca, sobre todas as fontes citadas na janela. Ao lado, a mesma conta para cada concorrente com domínio cadastrado no pool. Faixa por bootstrap das perguntas."}));
+  var grade2 = el("div", {"class": "grade-quadros"});
+  motoresVisiveis(true).forEach(function (motor) {
+    var fc = F.fatias_de_citacoes[estado.janela][estado.filtro][motor];
+    var t = el("table", null, [el("thead", null, [el("tr", null, [el("th", {texto: "Marca"}), el("th", {texto: "Fatia de citações"}), el("th", {texto: ""})])])]);
+    var corpo = el("tbody");
+    fc.linhas.forEach(function (l) {
+      var f = l.fatia_de_citacoes;
+      corpo.appendChild(el("tr", {"class": l.papel === "marca" ? "marca-linha" : null}, [el("td", {texto: l.nome + " (" + l.dominios.join(", ") + ")"}),
+        el("td", null, [el("div", {texto: f.est === null ? "sem citação" : pct(f.est)}), el("div", {"class": "pequeno", texto: f.est === null ? "" : contagem(f, "citações") + "; " + faixa(f)})]),
+        el("td", null, [barraIntervalo(f, 120)])]));
+    });
+    t.appendChild(corpo);
+    grade2.appendChild(el("div", {"class": "quadro"}, [el("h3", {texto: MOTORES_NOMES[motor] || motor}),
+      el("p", {"class": "pequeno", texto: num(fc.citacoes) + " fontes citadas" + (fc.sem_dominio ? "; " + fc.sem_dominio + " sem domínio legível, que não casam com nenhuma marca" : "")}), t]));
+  });
+  sec.appendChild(grade2);
+  // (b) por domínio
+  var dom = F.dominios[estado.janela][estado.filtro];
+  sec.appendChild(el("h3", {texto: "Por domínio"}));
+  sec.appendChild(el("p", {"class": "nota", texto: "Respostas em que o domínio foi fonte (consultada / citada), por motor. No Gemini o domínio vem do título da fonte. " + num(dom.total) + " domínios na janela, " + num(dom.nao_classificados) + " não classificados" + (dom.total > dom.linhas.length ? "; a tabela mostra os " + dom.linhas.length + " mais frequentes." : ".")}));
+  var td = el("table");
+  var cabD = el("tr", null, [el("th", {texto: "Domínio"}), el("th", {texto: "Tipo"})]);
+  D.motores.forEach(function (m) { cabD.appendChild(el("th", {"class": "num", texto: MOTORES_NOMES[m] || m})); });
+  cabD.appendChild(el("th", {"class": "num", texto: "Respostas"})); cabD.appendChild(el("th", {"class": "num", texto: "Com a marca no texto"}));
+  td.appendChild(el("thead", null, [cabD]));
+  var corpoD = el("tbody");
+  dom.linhas.forEach(function (l) {
+    var tr = el("tr", null, [el("td", {"class": "url", texto: l.dominio}), el("td", null, [el("span", {"class": "etiqueta", texto: TIPOS_NOMES[l.tipo] || l.tipo})])]);
+    D.motores.forEach(function (m) { var p = l.motores[m]; tr.appendChild(el("td", {"class": "num", texto: p ? p[0] + " / " + p[1] : "0"})); });
+    tr.appendChild(el("td", {"class": "num", texto: num(l.respostas)})); tr.appendChild(el("td", {"class": "num", texto: num(l.com_marca)}));
+    corpoD.appendChild(tr);
+  });
+  td.appendChild(corpoD);
+  sec.appendChild(el("details", null, [el("summary", {texto: "Tabela por domínio (" + dom.linhas.length + " linhas)"}), el("div", {"class": "rolagem"}, [td])]));
+  // (c) por link
+  sec.appendChild(el("h3", {texto: "Por link"}));
+  var L = F.links;
+  sec.appendChild(el("p", {"class": "nota", texto: "Todo o período e todas as perguntas, sem os filtros do topo. O Gemini fica fora desta tabela: a URL de cada fonte dele é um redirecionador do Google, diferente a cada resposta. " +
+    num(L.total) + " links; a tabela mostra os " + Math.min(L.total, D.parametros.limite_links) + " mais frequentes e todo link cadastrado que apareceu. " +
+    (L.cadastro_vazio ? "Nenhum link de PR cadastrado (config/geo/links/" + D.marca.slug + ".toml)." : D.links_cadastrados + " links de PR cadastrados.")}));
+  var tl = el("table");
+  var cabL = el("tr", null, [el("th", {texto: "Link"}), el("th", {texto: "Tipo"})]);
+  D.motores.forEach(function (m) { if (m !== "gemini") cabL.appendChild(el("th", {"class": "num", texto: MOTORES_NOMES[m] || m})); });
+  [["Respostas", 1], ["Com a marca", 1], ["Primeira vez", 0], ["Por semana", 0], ["Cadastro de PR", 0]].forEach(function (c) { cabL.appendChild(el("th", {"class": c[1] ? "num" : null, texto: c[0]})); });
+  tl.appendChild(el("thead", null, [cabL]));
+  var corpoL = el("tbody");
+  var maxSemana = 1;
+  L.linhas.forEach(function (l) { (l.semanas || []).forEach(function (v) { if (v > maxSemana) maxSemana = v; }); });
+  L.linhas.forEach(function (l) {
+    var tr = el("tr", null, [el("td", null, [linkSeguro(l.url, l.url), l.titulo ? el("div", {"class": "pequeno", texto: l.titulo}) : null]),
+      el("td", null, [el("span", {"class": "etiqueta", texto: TIPOS_NOMES[l.tipo] || l.tipo})])]);
+    D.motores.forEach(function (m) { if (m !== "gemini") tr.appendChild(el("td", {"class": "num", texto: num(l.motores[m] || 0)})); });
+    tr.appendChild(el("td", {"class": "num", texto: num(l.respostas)}));
+    tr.appendChild(el("td", {"class": "num", texto: num(l.com_marca)}));
+    tr.appendChild(el("td", {texto: ddmmaa(l.primeira_vez) + (l.primeira_citacao ? "; citado em " + ddmmaa(l.primeira_citacao) : "; nunca citado")}));
+    tr.appendChild(el("td", null, [barrasSemana(l.semanas, maxSemana, L.inicio_semanas)]));
+    tr.appendChild(el("td", {"class": "pequeno"}, l.cadastro ? [el("div", {texto: l.cadastro.veiculo + " · " + (LINK_TIPOS[l.cadastro.tipo] || l.cadastro.tipo) + " · publicado em " + ddmmaa(l.cadastro.publicado)}), el("div", {texto: l.cadastro.tempo})] : ["não cadastrado"]));
+    corpoL.appendChild(tr);
+  });
+  tl.appendChild(corpoL);
+  sec.appendChild(el("details", null, [el("summary", {texto: "Tabela por link (" + L.linhas.length + " linhas)"}), el("div", {"class": "rolagem"}, [tl])]));
+  if (L.cadastrados_sem_aparicao.length) {
+    sec.appendChild(el("p", {"class": "nota", texto: "Links cadastrados que nunca apareceram como fonte:"}));
+    sec.appendChild(el("ul", null, L.cadastrados_sem_aparicao.map(function (l) { return el("li", null, [linkSeguro(l.url, l.titulo), " · " + l.cadastro.tempo]); })));
+  }
+  // (d) quadrantes
+  sec.appendChild(el("h3", {texto: "Marca mencionada x site da marca citado"}));
+  sec.appendChild(el("p", {"class": "nota", texto: "Contagem de respostas válidas em cada combinação e a razão de chances com o intervalo de Woolf. É associação: não diz que citar o site faz a marca aparecer, nem o contrário."}));
+  var grade3 = el("div", {"class": "grade-quadros"});
+  motoresVisiveis(true).forEach(function (motor) {
+    var q = F.quadrantes[estado.janela][estado.filtro][motor];
+    var tab = q.tabela;
+    var or = q.razao === null ? "Razão de chances: sem estimativa (uma linha ou coluna da tabela está vazia)." :
+      "Razão de chances: " + q.razao.toLocaleString("pt-BR", {maximumFractionDigits: 2}) + " (faixa de 95%: " + q.baixo.toLocaleString("pt-BR", {maximumFractionDigits: 2}) + " a " +
+      q.alto.toLocaleString("pt-BR", {maximumFractionDigits: 2}) + "; n = " + q.n + (q.corrigida ? "; 0,5 somado a cada célula porque havia célula zero" : "") + ").";
+    grade3.appendChild(el("div", {"class": "quadro"}, [el("h3", {texto: MOTORES_NOMES[motor] || motor}),
+      el("div", {"class": "quadrantes"}, [
+        el("div", {"class": "cab", texto: ""}), el("div", {"class": "cab", texto: "Site citado"}), el("div", {"class": "cab", texto: "Site não citado"}),
+        el("div", {"class": "cab", texto: "Marca no texto"}), el("div", {texto: num(tab[0]) + " respostas"}), el("div", {texto: num(tab[1]) + " respostas"}),
+        el("div", {"class": "cab", texto: "Marca fora do texto"}), el("div", {texto: num(tab[2]) + " respostas"}), el("div", {texto: num(tab[3]) + " respostas"})]),
+      el("p", {"class": "pequeno", texto: or})]));
+  });
+  sec.appendChild(grade3);
+  return sec;
+}
+function celulaParte(parte, total) {
+  var fracao = total ? parte / total : 0;
+  var s = sv("svg", {width: 80, height: 10, "aria-hidden": "true"}, [sv("rect", {x: 0, y: 2, width: 80, height: 6, fill: "var(--grade)"}),
+    sv("rect", {x: 0, y: 2, width: Math.max(fracao > 0 ? 2 : 0, 80 * fracao), height: 6, fill: "var(--serie-1)"})]);
+  return el("td", null, [el("div", {texto: num(parte) + (total ? " (" + pct(fracao) + ")" : "")}), s]);
+}
+function barrasSemana(semanas, maximo, inicios) {
+  var w = 6, s = sv("svg", {width: semanas.length * (w + 2), height: 22, role: "img", "aria-label": "por semana: " + semanas.join(", ")});
+  semanas.forEach(function (v, i) {
+    var h = v ? Math.max(2, 20 * v / maximo) : 0;
+    s.appendChild(sv("rect", {x: i * (w + 2), y: 21 - h, width: w, height: h, fill: "var(--serie-1)"}));
+    var alvo = sv("rect", {x: i * (w + 2), y: 0, width: w + 2, height: 22, fill: "transparent"});
+    comDica(alvo, "semana de " + ddmmaa(inicios[i]) + ": " + v + " respostas");
+    s.appendChild(alvo);
+  });
+  s.appendChild(sv("line", {x1: 0, x2: semanas.length * (w + 2), y1: 21.5, y2: 21.5, stroke: "var(--eixo)", "stroke-width": 1}));
+  return s;
+}
+
+// ------------------------------------------------------------------ 6. saúde
+function saudeSecao() {
+  var S = D.saude;
+  var sec = el("section", {id: "saude"}, [el("h2", {texto: "6. Saúde da coleta"}),
+    el("p", {"class": "nota", texto: "Antes de ler uma queda de presença, confira aqui: queda de respostas é falha de coleta, e não da marca. Esperadas: " + S.esperadas_por_motor + " perguntas ativas do pool, por motor e rodada. A janela do topo vale aqui; o filtro de perguntas não."})]);
+  var avisos = el("ul");
+  avisos.appendChild(el("li", {texto: S.dias_uteis_sem_rodada.length ? "Dias úteis sem rodada: " + S.dias_uteis_sem_rodada.map(ddmmaa).join(", ") + "." : "Nenhum dia útil sem rodada entre a primeira e a última."}));
+  avisos.appendChild(el("li", {texto: S.rodadas_de_teste.length ? "Rodadas de teste, fora da série: " + S.rodadas_de_teste.join(", ") + "." : "Nenhuma rodada de teste."}));
+  avisos.appendChild(el("li", {texto: S.ilegiveis ? "Linhas ilegíveis: " + S.ilegiveis + " de " + num(S.linhas_lidas) + " (" + pct(S.taxa_ilegiveis) + "). Ficam fora de todas as contas." : "Nenhuma linha ilegível."}));
+  sec.appendChild(avisos);
+  var dias = D.janelas[estado.janela].dias;
+  var t = el("table");
+  var cols = ["Rodada", "Motor", "Esperadas", "Recebidas", "Sem resposta", "Recusadas", "Truncadas", "Sem fonte", "Sem busca", "Modelo", "Consultas", "Tokens de entrada", "Tokens de saída", "Custo (US$)"];
+  t.appendChild(el("thead", null, [el("tr", null, cols.map(function (c, i) { return el("th", {"class": i >= 2 && i !== 9 ? "num" : null, texto: c}); }))]));
+  var corpo = el("tbody");
+  var motores = motoresVisiveis(false);
+  S.rodadas.forEach(function (r) {
+    var naJanela = r.serie ? dias.indexOf(r.rodada) >= 0 : estado.janela === "tudo" || dias.indexOf(r.rodada.slice(0, 10)) >= 0;
+    if (!naJanela) return;
+    r.motores.forEach(function (m) {
+      if (motores.indexOf(m.motor) < 0) return;
+      var falha = m.sem_resposta ? "⚠ " + m.sem_resposta : "0";
+      corpo.appendChild(el("tr", null, [el("td", {texto: r.serie ? ddmmaa(r.rodada) : r.rodada + " (teste)"}), el("td", {texto: MOTORES_NOMES[m.motor] || m.motor}),
+        el("td", {"class": "num", texto: m.esperadas === null ? "teste" : m.esperadas}), el("td", {"class": "num", texto: m.recebidas}),
+        el("td", {"class": "num", texto: m.sem_resposta === null ? "" : falha}), el("td", {"class": "num", texto: m.recusadas}),
+        el("td", {"class": "num", texto: m.truncadas}), el("td", {"class": "num", texto: m.sem_fonte}), el("td", {"class": "num", texto: m.sem_busca}),
+        el("td", {texto: m.modelos.join(", ") || "sem resposta"}), el("td", {"class": "num", texto: num(m.consultas)}),
+        el("td", {"class": "num", texto: num(m.tokens_entrada) + (m.sem_tokens ? " (" + m.sem_tokens + " sem contagem)" : "")}), el("td", {"class": "num", texto: num(m.tokens_saida)}),
+        el("td", {"class": "num", texto: m.custo_usd.toLocaleString("pt-BR", {minimumFractionDigits: 4, maximumFractionDigits: 4}) + (m.sem_custo ? " (" + m.sem_custo + " sem estimativa)" : "")})]));
+    });
+    if (r.ilegiveis || r.sem_pool) corpo.appendChild(el("tr", null, [el("td", {colspan: cols.length, "class": "pequeno", texto: r.rodada + ": " + (r.ilegiveis ? r.ilegiveis + " linhas ilegíveis. " : "") + (r.sem_pool ? r.sem_pool + " linhas de outra marca." : "")})]));
+  });
+  t.appendChild(corpo);
+  sec.appendChild(el("div", {"class": "rolagem"}, [t]));
+  return sec;
+}
+
+// ------------------------------------------------------------------ glossário e montagem
+function glossario() {
+  var dl = el("dl", {"class": "glossario"});
+  D.glossario.forEach(function (g) { dl.appendChild(el("dt", {texto: g.termo})); dl.appendChild(el("dd", {texto: g.definicao})); });
+  return el("section", {id: "glossario"}, [el("h2", {texto: "Glossário"}), el("p", {"class": "nota", texto: "O numerador e o denominador de cada número da tela."}), dl]);
+}
+var secoes = {};
+var corpoPagina;
+function desenhar(somente) {
+  esconderDica();
+  var construtores = {geral: visaoGeral, evolucao: evolucao, perguntas: perguntasSecao, concorrentes: concorrentesSecao, fontes: fontesSecao, saude: saudeSecao};
+  Object.keys(construtores).forEach(function (chave) {
+    if (somente && chave !== somente) return;
+    var nova = construtores[chave]();
+    if (secoes[chave]) corpoPagina.replaceChild(nova, secoes[chave]); else corpoPagina.appendChild(nova);
+    secoes[chave] = nova;
+  });
+}
+cabecalho().forEach(function (p) { raiz.appendChild(p); });
+raiz.appendChild(filtros());
+corpoPagina = el("main");
+raiz.appendChild(corpoPagina);
+corpoPagina.appendChild(limites());
+desenhar();
+corpoPagina.appendChild(glossario());
+})();
+</script>
+</body>
+</html>

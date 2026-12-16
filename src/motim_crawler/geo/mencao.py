@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 from motim_crawler.geo.pool import Nome, Pool
@@ -24,14 +25,20 @@ from motim_crawler.geo.pool import Nome, Pool
 _LETRA = "0-9A-Za-zÀ-ÖØ-öø-ÿ"
 
 
+@lru_cache(maxsize=8192)
+def _normalizar_caractere(caractere: str) -> str:
+    base = unicodedata.normalize("NFD", caractere)
+    sem_marca = "".join(c for c in base if unicodedata.category(c) != "Mn")
+    return (sem_marca or caractere)[0].lower() if len(sem_marca) != 1 else sem_marca.lower()
+
+
+@lru_cache(maxsize=64)
 def normalizar(texto: str) -> str:
-    """Minúsculas e sem acento, com o mesmo número de caracteres do original."""
-    saida = []
-    for caractere in texto:
-        base = unicodedata.normalize("NFD", caractere)
-        sem_marca = "".join(c for c in base if unicodedata.category(c) != "Mn")
-        saida.append((sem_marca or caractere)[0].lower() if len(sem_marca) != 1 else sem_marca.lower())
-    return "".join(saida)
+    """Minúsculas e sem acento, com o mesmo número de caracteres do original.
+
+    Com memória: a mesma resposta é normalizada uma vez por marca do pool, e o painel lê todas as rodadas.
+    """
+    return "".join(map(_normalizar_caractere, texto))
 
 
 def dominio_de(url: str) -> str:

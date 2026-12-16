@@ -26,6 +26,8 @@ from pathlib import Path
 FUNCOES = ("placar", "radar")
 TIPOS = ("indicacao", "duvida", "defesa", "marca")
 GRUPOS = ("", "exposicao", "controle")
+# Arquivos da pasta dos pools que não são pool: o dicionário de tipos de fonte do painel.
+ARQUIVOS_DE_APOIO = frozenset({"tipos_de_fonte.toml"})
 
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _DOMINIO = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
@@ -179,7 +181,7 @@ def carregar_pools(pasta: Path | str, marcas: tuple[str, ...] = ()) -> tuple[Poo
     marcas = tuple(dict.fromkeys(marcas))  # marca repetida no pedido é uma marca só
     if not base.is_dir():
         raise ErroPool(f"pasta de pools não encontrada: {base}")
-    disponiveis = {p.stem: p for p in sorted(base.glob("*.toml"))}
+    disponiveis = {p.stem: p for p in sorted(base.glob("*.toml")) if p.name not in ARQUIVOS_DE_APOIO}
     if not disponiveis:
         raise ErroPool(f"nenhum pool em {base}")
     faltam = [m for m in marcas if m not in disponiveis]

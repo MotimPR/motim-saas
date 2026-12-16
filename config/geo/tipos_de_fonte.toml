@@ -1,0 +1,88 @@
+# Dicionário de tipos de fonte do painel do monitor de GEO.
+#
+# Lido por motim_crawler/geo/painel.py. Cada domínio vale também para os
+# subdomínios dele ("globo.com" cobre "g1.globo.com"); o domínio mais longo que
+# casar vence. Os tipos "site_proprio" e "concorrente" não entram aqui: saem
+# dos domínios do pool de cada marca, automaticamente. Domínio fora desta lista
+# aparece no painel como "não classificado", com a contagem.
+#
+# Só entra domínio de tipo certo. Na dúvida, fica de fora. Lista ou ranking de
+# terceiros quase sempre é uma página, e não um domínio inteiro: por isso o
+# tipo tem poucos domínios.
+#
+# Trocar qualquer linha muda a versão: atualize o campo abaixo junto.
+#
+# Tipos aceitos: jornalismo, sala_de_imprensa, lista_ranking, reputacao,
+# enciclopedia, forum, video, rede_social, governo_academia.
+
+versao = "2026-12-15"
+
+[dominios]
+# Jornalismo: grandes veículos brasileiros e agências de notícia.
+"globo.com" = "jornalismo"
+"folha.uol.com.br" = "jornalismo"
+"uol.com.br" = "jornalismo"
+"estadao.com.br" = "jornalismo"
+"exame.com" = "jornalismo"
+"infomoney.com.br" = "jornalismo"
+"cnnbrasil.com.br" = "jornalismo"
+"metropoles.com" = "jornalismo"
+"terra.com.br" = "jornalismo"
+"veja.abril.com.br" = "jornalismo"
+"istoedinheiro.com.br" = "jornalismo"
+"istoe.com.br" = "jornalismo"
+"forbes.com.br" = "jornalismo"
+"correiobraziliense.com.br" = "jornalismo"
+"gazetadopovo.com.br" = "jornalismo"
+"band.uol.com.br" = "jornalismo"
+"r7.com" = "jornalismo"
+"bbc.com" = "jornalismo"
+"reuters.com" = "jornalismo"
+"nytimes.com" = "jornalismo"
+"meioemensagem.com.br" = "jornalismo"
+"propmark.com.br" = "jornalismo"
+"braziljournal.com" = "jornalismo"
+"neofeed.com.br" = "jornalismo"
+"agenciabrasil.ebc.com.br" = "jornalismo"
+
+# Sala de imprensa e distribuição de release.
+"prnewswire.com" = "sala_de_imprensa"
+"businesswire.com" = "sala_de_imprensa"
+"globenewswire.com" = "sala_de_imprensa"
+"dino.com.br" = "sala_de_imprensa"
+
+# Lista ou ranking de terceiros (diretório de agências com ranking).
+"clutch.co" = "lista_ranking"
+
+# Reputação e avaliações.
+"reclameaqui.com.br" = "reputacao"
+"glassdoor.com" = "reputacao"
+"glassdoor.com.br" = "reputacao"
+"trustpilot.com" = "reputacao"
+
+# Enciclopédia.
+"wikipedia.org" = "enciclopedia"
+
+# Fórum e conteúdo de usuário.
+"reddit.com" = "forum"
+"quora.com" = "forum"
+
+# Vídeo.
+"youtube.com" = "video"
+"youtu.be" = "video"
+"vimeo.com" = "video"
+
+# Rede social.
+"linkedin.com" = "rede_social"
+"instagram.com" = "rede_social"
+"facebook.com" = "rede_social"
+"x.com" = "rede_social"
+"twitter.com" = "rede_social"
+"tiktok.com" = "rede_social"
+
+# Governo e academia.
+"gov.br" = "governo_academia"
+"jus.br" = "governo_academia"
+"leg.br" = "governo_academia"
+"usp.br" = "governo_academia"
+"scielo.br" = "governo_academia"
