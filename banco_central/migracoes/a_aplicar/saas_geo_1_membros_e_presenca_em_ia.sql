@@ -12,9 +12,13 @@
 --   - a primeira linha de membros: felipe.morgan@motim.cc, papel admin (decisão do Felipe em 16/12/2026).
 --
 -- Quem é membro (saas.e_membro): a conta logada tem uma identidade do Google com o e-mail verificado pelo Google, esse
--- e-mail é @motim.cc e há uma linha ativa em saas.membros com ele. O e-mail confirmado do auth.users não basta: o
--- projeto já tem contas por e-mail e senha (4 em 16/12/2026), e, se a confirmação de e-mail for desligada nas
--- configurações do Auth, qualquer um cria a conta felipe.morgan@motim.cc por e-mail e senha, já confirmada.
+-- e-mail é @motim.cc (só ASCII) e há uma linha ativa em saas.membros com ele, e a conta não tem identidade de nenhum
+-- outro provedor. O e-mail confirmado do auth.users não basta: o projeto já tem contas por e-mail e senha (4 em
+-- 16/12/2026), e, se a confirmação de e-mail for desligada nas configurações do Auth, qualquer um cria a conta
+-- felipe.morgan@motim.cc por e-mail e senha, já confirmada. A exigência de "só Google" fecha o caminho em que essa
+-- conta por senha, criada antes, recebe a identidade do Google do Felipe no primeiro login dele (o Auth liga a
+-- identidade nova à conta de mesmo e-mail): a conta passa a ter duas identidades e deixa de ser membro, e quem tem a
+-- senha não entra. Revisão adversarial da PR 61, achado 1.
 --
 -- Quem lê e quem escreve:
 --   - anon (a chave pública sem login): nada, em nenhum objeto dos dois esquemas;
@@ -83,13 +87,18 @@ as $$
     where i.user_id = auth.uid()
       and i.provider = 'google'
       and lower(i.identity_data ->> 'email_verified') = 'true'
+      and (i.identity_data ->> 'email') ~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$'
       and m.ativo
+      and not exists (
+        select 1 from auth.identities outra
+        where outra.user_id = i.user_id and outra.provider <> 'google'
+      )
     limit 1
   ), false);
 $$;
 
 comment on function saas.e_membro() is
-  'Verdadeiro só para a conta logada com identidade do Google, e-mail verificado pelo Google e linha ativa em saas.membros. Base de toda regra de acesso de saas e geo.';
+  'Verdadeiro só para a conta logada que só tem identidade do Google, com e-mail verificado pelo Google, só ASCII, e linha ativa em saas.membros. Base de toda regra de acesso de saas e geo.';
 
 revoke all on function saas.e_membro() from public, anon;
 grant execute on function saas.e_membro() to authenticated, service_role;
@@ -185,7 +194,22 @@ create policy membros_leem on geo.respostas for select to authenticated using ((
 create policy membros_leem on geo.fontes    for select to authenticated using ((select saas.e_membro()));
 create policy membros_leem on geo.paineis   for select to authenticated using ((select saas.e_membro()));
 
--- A rodada grava com a chave de serviço (service_role tem bypassrls no Supabase). Com force row level security, o dono
--- das tabelas também passa pelas regras; a função saas.e_membro é security definer e lê saas.membros como dono, por
--- isso a política abaixo deixa o dono (postgres) ler membros, sem abrir nada a outro papel.
-create policy dono_le_membros on saas.membros for select to postgres using (true);
+-- A rodada grava com a chave de serviço (service_role tem bypassrls no Supabase). O dono (postgres) também tem
+-- bypassrls no Supabase, e é assim que a saas.e_membro, security definer, lê saas.membros; se um dia o dono perder o
+-- bypassrls, a função passa a devolver falso para todos (falha fechada).
+
+-- Estimativa de contagem: o PostgREST devolve a quem pede "Prefer: count=planned" a estimativa do planejador, que é
+-- calculada antes da regra de acesso por linha. Sem isto, uma conta logada que não é membro descobre se uma marca,
+-- um domínio ou um e-mail existe e quantas linhas tem, chutando valores. Com as estatísticas destas colunas zeradas, a
+-- estimativa para um valor é a mesma para qualquer valor. O total de linhas de cada tabela ainda aparece (revisão
+-- adversarial da PR 61, achado 2; fechar de vez exige leitura só por função, decisão pendente).
+alter table saas.membros alter column email set statistics 0;
+alter table geo.rodadas  alter column marca set statistics 0;
+alter table geo.rodadas  alter column rodada set statistics 0;
+alter table geo.fontes   alter column dominio set statistics 0;
+alter table geo.fontes   alter column url set statistics 0;
+alter table geo.fontes   alter column titulo set statistics 0;
+alter table geo.respostas alter column prompt_id set statistics 0;
+
+-- Função nova nestes esquemas nasce com execute para public e vira rota /rpc para quem está logado: toda função nova
+-- leva "revoke all on function ... from public, anon" e só o grant que precisa. O ensaio (caso a3) confere a lista.

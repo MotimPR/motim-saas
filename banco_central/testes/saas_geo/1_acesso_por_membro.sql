@@ -15,10 +15,15 @@
 --   b6 Google, e-mail em caixa alta (Felipe.Morgan@Motim.cc), verificado  e_membro=true
 --   b7 membro inativo (Google, inativo@motim.cc)        e_membro=false
 --   b8 conta com duas identidades: e-mail e senha felipe.morgan + Google de outra@motim.cc  e_membro=false
+--   b9 conta por senha de felipe.morgan@motim.cc que recebeu depois a identidade do Google dele  e_membro=false
+--   b10 Google, e-mail com letra fora do ASCII que vira o do Felipe no lower (felİpe.morgan@motim.cc)  e_membro=false
 --   c1 membro logado: insert em geo.rodadas            permission denied
 --   c2 membro logado: update em saas.membros           permission denied
 --   c3 membro logado: chamar saas.membros_atualizado_em() não existe como rota (sem execute)
 --   d1 service_role grava rodada, resposta, fonte e painel, e lê tudo sem conta
+--   a3 as únicas funções de saas e geo que authenticated executa são saas.e_membro (toda função nova revoga public)
+--   f1 logado que não é membro: a estimativa do planejador para marca existente (300 rodadas) é igual à de marca
+--      inexistente (sem oráculo por "Prefer: count=planned")
 --   e1 nenhuma política para anon ou public nos dois esquemas; RLS ligada e forçada em todas as tabelas
 do $t$
 declare
@@ -32,6 +37,9 @@ declare
   u_caixa_alta    uuid := '00000000-0000-4000-8000-0000000000a5';
   u_inativo       uuid := '00000000-0000-4000-8000-0000000000a6';
   u_duas          uuid := '00000000-0000-4000-8000-0000000000a7';
+  u_senha_e_google uuid := '00000000-0000-4000-8000-0000000000a8';
+  u_unicode       uuid := '00000000-0000-4000-8000-0000000000a9';
+  j1 jsonb; j2 jsonb;
 begin
   -- dados de teste, como dono
   insert into geo.rodadas (marca, rodada, execucao) values ('teste-saas-geo', '2026-12-16-t', 1) returning id into v_rodada;
@@ -50,7 +58,9 @@ begin
     (u_nao_verif,     'teste-nao-verif@teste.invalid', now(), 'authenticated', 'authenticated'),
     (u_caixa_alta,    'teste-caixa@teste.invalid', now(), 'authenticated', 'authenticated'),
     (u_inativo,       'inativo@motim.cc', now(), 'authenticated', 'authenticated'),
-    (u_duas,          'teste-duas@teste.invalid', now(), 'authenticated', 'authenticated');
+    (u_duas,          'teste-duas@teste.invalid', now(), 'authenticated', 'authenticated'),
+    (u_senha_e_google,'teste-senha-google@teste.invalid', now(), 'authenticated', 'authenticated'),
+    (u_unicode,       'teste-unicode@teste.invalid', now(), 'authenticated', 'authenticated');
   insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at) values
     (gen_random_uuid(), u_felipe_google, 'google', 'teste-g-a1', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
     (gen_random_uuid(), u_felipe_senha,  'email',  'teste-e-a2', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
@@ -59,7 +69,10 @@ begin
     (gen_random_uuid(), u_caixa_alta,    'google', 'teste-g-a5', '{"email": "Felipe.Morgan@Motim.cc", "email_verified": true}', now(), now()),
     (gen_random_uuid(), u_inativo,       'google', 'teste-g-a6', '{"email": "inativo@motim.cc", "email_verified": true}', now(), now()),
     (gen_random_uuid(), u_duas,          'email',  'teste-e-a7', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
-    (gen_random_uuid(), u_duas,          'google', 'teste-g-a7', '{"email": "outra@motim.cc", "email_verified": true}', now(), now());
+    (gen_random_uuid(), u_duas,          'google', 'teste-g-a7', '{"email": "outra@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_senha_e_google,'email',  'teste-e-a8', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_senha_e_google,'google', 'teste-g-a8', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_unicode,       'google', 'teste-g-a9', jsonb_build_object('email', 'fel' || chr(304) || 'pe.morgan@motim.cc', 'email_verified', true), now(), now());
 
   -- a1: privilégios do anon
   r := r || jsonb_build_object('a1', case when
@@ -93,7 +106,9 @@ begin
       jsonb_build_array('b5', u_nao_verif, false),
       jsonb_build_array('b6', u_caixa_alta, true),
       jsonb_build_array('b7', u_inativo, false),
-      jsonb_build_array('b8', u_duas, false));
+      jsonb_build_array('b8', u_duas, false),
+      jsonb_build_array('b9', u_senha_e_google, false),
+      jsonb_build_array('b10', u_unicode, false));
     caso jsonb; esperado boolean; n_total int;
   begin
     for caso in select * from jsonb_array_elements(casos) loop
@@ -153,6 +168,26 @@ begin
     execute 'reset role';
     r := r || jsonb_build_object('d1', 'FALHOU: ' || sqlerrm);
   end;
+
+  -- a3: funções que authenticated executa
+  r := r || jsonb_build_object('a3', case when (
+      select coalesce(array_agg(n.nspname || '.' || p.proname order by 1), '{}')
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname in ('saas', 'geo') and has_function_privilege('authenticated', p.oid, 'execute')
+    ) = array['saas.e_membro'] then 'ok' else 'FALHOU' end);
+
+  -- f1: estimativa do planejador para quem não é membro
+  insert into geo.rodadas (marca, rodada)
+    select 'teste-saas-geo-a', '2026-12-16-x' || lpad(g::text, 3, '0') from generate_series(1, 300) g;
+  analyze geo.rodadas;
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', u_outra_google, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  execute 'explain (format json) select * from geo.rodadas where marca = ''teste-saas-geo-a''' into j1;
+  execute 'explain (format json) select * from geo.rodadas where marca = ''zz-nao-existe-zz''' into j2;
+  execute 'reset role';
+  r := r || jsonb_build_object('f1', case
+    when (j1 -> 0 -> 'Plan' ->> 'Plan Rows') = (j2 -> 0 -> 'Plan' ->> 'Plan Rows') then 'ok'
+    else format('FALHOU: existente=%s inexistente=%s', j1 -> 0 -> 'Plan' ->> 'Plan Rows', j2 -> 0 -> 'Plan' ->> 'Plan Rows') end);
 
   -- e1: políticas e RLS
   r := r || jsonb_build_object('e1', case when

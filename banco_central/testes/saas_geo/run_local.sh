@@ -34,7 +34,7 @@ fi
 printf '%s' "$json" | python -I -c '
 import json, sys
 r = json.load(sys.stdin)
-esperado = ["a1","a2","b1","b2","b3","b4","b5","b6","b7","b8","c1","c2","c3","d1","e1"]
+esperado = ["a1","a2","a3","b1","b2","b3","b4","b5","b6","b7","b8","b9","b10","c1","c2","c3","d1","f1","e1"]
 faltam = [k for k in esperado if k not in r]
 falhas = {k: v for k, v in r.items() if v != "ok"}
 print(f"casos: {len(r)} de {len(esperado)}; falhas: {falhas or 0}; faltam: {faltam or 0}")
