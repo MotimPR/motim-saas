@@ -1,0 +1,167 @@
+{
+ "marca": "US Media",
+ "nomeCompleto": "US Media Consulting",
+ "oQueFaz": "Hub de mídia que conecta anunciantes e agências a plataformas globais de publicidade digital nos Estados Unidos e na América Latina desde 2003.",
+ "fonteDaFicha": "Briefing de conteúdo SEO / GEO - Blog Post e cronograma do projeto SEO / GEO, no drive de Operações (pasta da US Media), lidos em 25/11/2026.",
+ "pendente": "Faltam: os endereços finais das páginas do site novo (o cronograma só traz os do protótipo; por isso a lista 'paginas' tem só os três confirmados no briefing e os links não são barrados); os termos e as palavras que o cliente não usa; as fontes de dados aprovadas. Confirmar com o atendimento da conta e com o Rodrigo.",
+ "dominio": "usmediaconsulting.com",
+ "idiomaDoBlog": "pt-br; o site também tem /en/ e /es/",
+ "sufixoDoTitulo": " | US Media",
+ "limites": {
+  "titulo": 60,
+  "descricaoMin": 140,
+  "descricaoMax": 160,
+  "faq": 3
+ },
+ "regrasDoModelo": [
+  "Autoria pela marca: 'US Media Consulting', sem assinatura de pessoas. No rascunho, o campo autor é 'US Media Consulting'.",
+  "Título da página de 50 a 60 caracteres, com a palavra principal no início.",
+  "Descrição de 140 a 160 caracteres, diferente do título.",
+  "O campo resumo do rascunho é a linha fina do post: 1 a 2 frases.",
+  "Bloco 'Em resumo' com 3 a 4 tópicos.",
+  "No corpo, só subtítulos de nível 2, 3 e 4, sem pular nível.",
+  "Sumário, perguntas frequentes e fontes ficam dentro do artigo.",
+  "Endereço novo em português, curto e sem palavras de ligação.",
+  "A chamada 'Fale com um especialista' e o bloco 'Sobre a US Media' são fixos do modelo: não precisam estar no texto."
+ ],
+ "emResumo": {
+  "min": 3,
+  "max": 4
+ },
+ "exigirFontes": true,
+ "autoriaSoPelaMarca": true,
+ "exigirDado": true,
+ "fontesDeDados": [],
+ "linksInternosMinimos": 2,
+ "paginasDeConversao": [],
+ "paginas": [],
+ "paginasConfirmadas": [
+  {
+   "url": "/pt-br/",
+   "titulo": "Home"
+  },
+  {
+   "url": "/pt-br/about/",
+   "titulo": "Quem somos"
+  },
+  {
+   "url": "/pt-br/news-pr/",
+   "titulo": "Hub de conteúdo"
+  }
+ ],
+ "paginasDeReferencia": [
+  {
+   "titulo": "Insights"
+  },
+  {
+   "titulo": "Experiences"
+  },
+  {
+   "titulo": "Quem somos"
+  },
+  {
+   "titulo": "Honras e prêmios"
+  },
+  {
+   "titulo": "Solutions"
+  },
+  {
+   "titulo": "Exclusive Ad Partners"
+  },
+  {
+   "titulo": "Cases"
+  },
+  {
+   "titulo": "Trabalhe conosco"
+  },
+  {
+   "titulo": "Vevo"
+  },
+  {
+   "titulo": "WeTransfer"
+  },
+  {
+   "titulo": "Tinder"
+  },
+  {
+   "titulo": "Fandom"
+  },
+  {
+   "titulo": "Sojern"
+  },
+  {
+   "titulo": "OneFootball"
+  },
+  {
+   "titulo": "Cencosud Media"
+  },
+  {
+   "titulo": "Contato"
+  },
+  {
+   "titulo": "Premium Ad Solutions"
+  },
+  {
+   "titulo": "Netflix"
+  },
+  {
+   "titulo": "ChatGPT"
+  },
+  {
+   "titulo": "Moovit"
+  },
+  {
+   "titulo": "Compra de Mídia Internacional"
+  },
+  {
+   "titulo": "Media Ad Performance"
+  },
+  {
+   "titulo": "Clearing House para compradores"
+  },
+  {
+   "titulo": "Representação comercial exclusiva"
+  },
+  {
+   "titulo": "Terceirização de processos de negócios"
+  },
+  {
+   "titulo": "Clearing House para vendedores"
+  },
+  {
+   "titulo": "Brand Activation"
+  },
+  {
+   "titulo": "Creative Lab"
+  }
+ ],
+ "termos": {},
+ "termosProibidos": [],
+ "jargao": [],
+ "conferirQuandoAparecer": [
+  {
+   "termos": [
+    "Vevo",
+    "WeTransfer",
+    "Tinder",
+    "Fandom",
+    "Sojern",
+    "OneFootball",
+    "Cencosud",
+    "Netflix",
+    "ChatGPT",
+    "Moovit"
+   ],
+   "oQueConferir": "O texto cita plataforma parceira da US Media: confirme com o atendimento como o parceiro pode ser citado e marque a tag de parceiro do post."
+  },
+  {
+   "termos": [
+    "cliente",
+    "anunciante",
+    "case"
+   ],
+   "oQueConferir": "O texto cita cliente, anunciante ou case: confirme a autorização de uso do nome e dos números."
+  }
+ ],
+ "proibirTravessao": false
+}
