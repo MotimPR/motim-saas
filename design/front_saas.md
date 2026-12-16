@@ -1,6 +1,7 @@
 # Front do SaaS da MOTIM: casca e módulo Presença em IA
 
-> Última atualização: 16/12/2026, decisão do Felipe pelo caminho B (seção 2): as sete perguntas em React, lendo do banco a leitura calculada pelo Python.
+> Última atualização: 16/12/2026, respostas do Felipe à seção 5: a primeira lista de membros é só ele; o endereço é `saas.motim.cc`, no ar desde 16/12.
+> 16/12/2026, decisão do Felipe pelo caminho B (seção 2): as sete perguntas em React, lendo do banco a leitura calculada pelo Python.
 > 16/12/2026, criação (MOT-417). Desenho das telas da primeira versão do front, com o protótipo em `design/front_saas_prototipo.html`.
 
 O SaaS da MOTIM (PRD no vault-motim, `Produto/PRD do SaaS da MOTIM - visão única e módulos.md`) junta quatro módulos: Cockpit de pré-vendas, Presença em IA, Links de PR e Radar de pautas. Até aqui não havia front: só o painel do monitor de GEO, um HTML gerado a cada rodada e guardado como artefato do GitHub.
@@ -105,6 +106,7 @@ Esboço para a PR do banco (a PR terá o desenho completo e a revisão adversari
 - **Leitura:** toda tabela de `geo` e `saas` com regra de acesso por linha: só lê quem passa em `saas.e_membro()`. A chave pública do Supabase fica no navegador, então essa regra é a única barreira; o teste da PR tenta ler com uma conta de fora e com a chave pública direto na API.
 - **Escrita:** só a rodada agendada, com a chave de serviço como segredo do GitHub. Nenhuma tela escreve no `geo`.
 - **Cadastro:** só o Felipe inclui e tira pessoas de `membros` (primeira versão por SQL; tela de membros depois).
+- **Primeira lista (decisão do Felipe, 16/12/2026):** só `felipe.morgan@motim.cc`, com o papel `admin`. Os outros papéis e o fechamento de módulo por papel ficam para quando a segunda pessoa entrar; até lá, todo membro vê todos os módulos.
 - **Esquema `banco_central`:** não se mexe nesta frente.
 
 ## 4. Visual
@@ -115,8 +117,8 @@ Esboço para a PR do banco (a PR terá o desenho completo e a revisão adversari
 - Foco visível em todo controle; a casca funciona só com o teclado (menu, sair, troca de módulo).
 - Português, sem travessão, para público não técnico.
 
-## 5. Em aberto com o Felipe
+## 5. Decidido com o Felipe
 
-1. Quem entra na primeira lista de `membros` e com que papel.
-2. Se algum módulo fica fechado para algum papel (por exemplo, o Cockpit só para pré-vendas e vendas).
-3. Endereço: `motim-saas.pages.dev` agora; o domínio próprio fica para quando o DNS do motim.cc for para a Cloudflare (MOT-416, MOT-236).
+1. **Painel no app:** caminho B (seção 2), 16/12/2026.
+2. **Primeira lista de membros:** só `felipe.morgan@motim.cc`, papel `admin` (seção 3), 16/12/2026. Fechar módulo por papel fica para quando houver mais de uma pessoa.
+3. **Endereço:** `saas.motim.cc`, um CNAME no DNS atual do motim.cc para o projeto `motim-saas` do Cloudflare Pages, no ar desde 16/12/2026 com uma página de teste (MOT-416). O Access da Cloudflare não é usado: quem protege os dados é o login do Supabase com as regras de acesso no banco.
