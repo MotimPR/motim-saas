@@ -117,7 +117,10 @@ def test_fatias_de_mencoes_e_de_citacoes(demo):
         assert f["x"] == m["aparicoes"] and f["n"] == soma and f["baixo"] <= f["est"] <= f["alto"]
         assert ("insuficiente" in m["posicao"]) == (m["aparicoes"] < 10 or m["aparicoes"] / m["respostas"] <= 0.10)
     linhas = dados["fontes"]["fatias_de_citacoes"]["4sem"]["todas"]["perplexity"]["linhas"]
-    assert [l["nome"] for l in linhas] == ["MOTIM", "Dialetto", "FSB", "MGAPress"]  # só quem tem domínio no pool
+    # Só quem tem domínio no pool (desde a #64, também Pine PR, NB Press, PiaR Group e Press Works).
+    assert [l["nome"] for l in linhas] == [pool.marca.nome] + [c.nome for c in pool.concorrentes if c.dominios]
+    assert {"Dialetto", "FSB", "MGAPress", "NB Press"} <= {l["nome"] for l in linhas}
+    assert "Ideal Axicom" not in {l["nome"] for l in linhas}  # ainda sem domínio
     assert linhas[0]["fatia_de_citacoes"]["n"] == dados["fontes"]["fatias_de_citacoes"]["4sem"]["todas"]["perplexity"]["citacoes"]
     q = dados["fontes"]["quadrantes"]["tudo"]["todas"]["soma"]
     assert sum(q["tabela"]) == dados["visao_geral"]["tudo"]["todas"]["soma"]["respostas"]
@@ -261,9 +264,17 @@ def test_configuracao_de_tipos_e_de_links(tmp_path: Path):
     assert tipos.tipo("conversion.com.br") == "agencia_marketing"
     # Páginas do Google seguem fora do dicionário: cada uma é de um tipo diferente.
     assert tipos.tipo("sites.google.com") is None and tipos.tipo("services.google.com") is None
-    pool =next(p for p in carregar_pools(PASTA_POOLS_PADRAO) if p.slug == "motim")
+    pool = next(p for p in carregar_pools(PASTA_POOLS_PADRAO) if p.slug == "motim")
     assert painel._tipo("www.grupoinpress.com.br", pool, tipos) == "agencia"
     assert painel._tipo("dialetto.com.br", pool, tipos) == "concorrente"
+    # Achado A da revisão da #64: concorrente do pool sem domínio saía como "agência". O site dele mora no pool.
+    for host in ("nbpress.com.br", "www.pinepr.com.br", "piar.group", "pressworks.com.br"):
+        assert painel._tipo(host, pool, tipos) == "concorrente", host
+    # E o dicionário não repete domínio de concorrente de nenhum pool: quem é concorrente se cadastra no pool.
+    for p in carregar_pools(PASTA_POOLS_PADRAO):
+        for c in p.concorrentes:
+            for d in c.dominios:
+                assert tipos.tipo(d) is None, (p.slug, c.nome, d)
     # Todo tipo que o painel conhece tem nome na página: um tipo novo sem nome apareceria cru ("agencia").
     from motim_crawler.geo import painel_leitura
     assert set(painel.TIPOS_DE_FONTE) == set(painel_leitura.TIPOS)

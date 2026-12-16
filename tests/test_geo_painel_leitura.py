@@ -247,6 +247,20 @@ def test_materias_concordancia(demo, lidas, citadas, inicio):
     assert s["resposta"] == inicio.format(n=pl.num(len(d["materias"]["cadastro"])))
 
 
+@pytest.mark.parametrize(("lidas", "citadas", "resposta"), [
+    (1, 1, "Chega: a única matéria do cadastro foi lida e citada."),
+    (1, 0, "Só como leitura: a única matéria do cadastro foi lida e não foi citada."),
+    (0, 0, "Ainda não: a única matéria do cadastro não apareceu entre as fontes."),
+])
+def test_materias_cadastro_de_uma_so(demo, lidas, citadas, resposta):
+    # Achado B da revisão da #64: "1 das 1 matérias".
+    d = copy.deepcopy(demo["dados"])
+    d["materias"]["cadastro"] = d["materias"]["cadastro"][:1]
+    d["materias"]["recortes"]["4sem"]["todas"]["soma"].update({"lidas": lidas, "citadas": citadas,
+                                                               "usos": [[0, 1, 1, ["claude"], 0]] if citadas else []})
+    assert pl.frase_materias(d, pl.Recorte("4sem", "todas", "soma"), MOTIM)["resposta"] == resposta
+
+
 # --------------------------------------------------------------------------- casos montados à mão
 
 

@@ -608,7 +608,11 @@ def frase_materias(dados: dict, r: Recorte, t: TextoDaMarca) -> dict:
     n, lidas, citadas = len(cadastro), rec["lidas"], rec["citadas"]
     # Concordância: "1 das 650 matérias foi lida", "2 das 650 matérias foram lidas" (leitura real de 16/12).
     lidas_txt = f"{num(lidas)} das {num(n)} matérias {'foi lida' if lidas == 1 else 'foram lidas'}"
-    if citadas:
+    if n == 1:  # cadastro de uma matéria só: "1 das 1 matérias" não se lê
+        resposta = ("Chega: a única matéria do cadastro foi lida e citada." if citadas else
+                    "Só como leitura: a única matéria do cadastro foi lida e não foi citada." if lidas else
+                    "Ainda não: a única matéria do cadastro não apareceu entre as fontes.")
+    elif citadas:
         resposta = f"Chega: {lidas_txt}, {num(citadas)} {'citada' if citadas == 1 else 'citadas'}."
     elif lidas:
         resposta = f"Só como leitura: {lidas_txt} e nenhuma citada."

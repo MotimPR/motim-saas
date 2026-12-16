@@ -8,7 +8,8 @@
 #
 # Concorrentes: os que as IAs citaram no lugar da MOTIM na sondagem da Knewin
 # de 11/11/2026. Domínio vazio = ainda não conferido; a menção no texto
-# funciona sem ele.
+# funciona sem ele. Pine PR, NB Press, PiaR Group e Press Works conferidos no
+# próprio site em 16/12 (MOT-415).
 
 [marca]
 slug = "motim"
@@ -20,7 +21,7 @@ apelidos_exatos = ["MOTIM", "Motim"]
 
 [[concorrentes]]
 nome = "Pine PR"
-dominios = []
+dominios = ["pinepr.com.br", "pine.br.com"]
 apelidos = ["Pine PR", "Agência Pine"]
 apelidos_exatos = ["Pine"]
 
@@ -44,19 +45,19 @@ apelidos_exatos = []
 
 [[concorrentes]]
 nome = "NB Press"
-dominios = []
+dominios = ["nbpress.com.br"]
 apelidos = ["NB Press", "NBPress"]
 apelidos_exatos = []
 
 [[concorrentes]]
 nome = "PiaR Group"
-dominios = []
+dominios = ["piar.group", "piarcomunicacao.com.br"]
 apelidos = ["PiaR Group", "PiaR Comunicação"]
 apelidos_exatos = ["PiaR"]
 
 [[concorrentes]]
 nome = "Press Works"
-dominios = []
+dominios = ["pressworks.com.br"]
 apelidos = ["Press Works", "PressWorks"]
 apelidos_exatos = []
 
