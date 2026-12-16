@@ -1,6 +1,6 @@
--- Ensaio da migração saas_geo_2_leitura_por_funcao (MOT-419): o app lê o GEO só por geo.listar_rodadas() e
+-- Ensaio da migração saas_geo_3_leitura_por_funcao (MOT-422): o app lê o GEO só por geo.listar_rodadas() e
 -- geo.ler_painel(), e a conta logada não tem mais select direto em tabela nenhuma de saas e geo.
--- Roda num banco com a saas_geo_1 e a saas_geo_2, numa chamada só; o raise do fim desfaz tudo e devolve o resultado
+-- Roda num banco com a saas_geo_1, a saas_geo_2 e a saas_geo_3, numa chamada só; o raise do fim desfaz tudo e devolve o resultado
 -- de cada caso. Usa só registros de teste (e-mails *@teste.invalid, outra@motim.cc e a marca "teste-saas-geo"), mais a
 -- conta do Google de felipe.morgan@motim.cc criada e desfeita aqui, como o ensaio 1. No Supabase, a conta de teste do
 -- Felipe colide com a dele de verdade (provider_id único): lá, troque o provider_id 'teste-g-g1' se precisar, ou rode só
@@ -141,6 +141,6 @@ begin
                       where n.nspname in ('saas', 'geo') and c.relkind = 'r' and not (c.relrowsecurity and c.relforcerowsecurity))
     then 'ok' else 'FALHOU' end);
 
-  raise exception 'ENSAIO saas_geo_2: %', r;
+  raise exception 'ENSAIO saas_geo_3: %', r;
 end;
 $t$;

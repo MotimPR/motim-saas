@@ -1,5 +1,5 @@
--- SaaS da MOTIM, parte 2: o app lê o GEO só por funções (MOT-419).
--- Nome no Supabase: saas_geo_2_leitura_por_funcao
+-- SaaS da MOTIM, parte 3: o app lê o GEO só por funções (MOT-422, para o app do MOT-419).
+-- Nome no Supabase: saas_geo_3_leitura_por_funcao. Vem depois da saas_geo_2 (MOT-418, chave única de geo.respostas).
 --
 -- Por quê: na saas_geo_1, a conta logada tinha select nas tabelas de saas e geo, e a regra de acesso por linha
 -- devolvia linha só para membro. Uma conta logada que não é membro ainda via o total de linhas de cada tabela pela
@@ -9,7 +9,8 @@
 -- perde o select direto.
 --
 -- O que muda:
---   - authenticated perde o select em toda tabela de saas e geo (anon já não tinha nada);
+--   - authenticated perde o select nas cinco tabelas de saas e geo que a saas_geo_1 liberou, uma por uma, sem
+--     revoke amplo (anon já não tinha nada);
 --   - duas funções novas, as únicas rotas de leitura do app:
 --       geo.listar_rodadas()            as rodadas gravadas, por marca, com a data do painel mais novo de cada uma;
 --       geo.ler_painel(marca, rodada)   o painel mais novo (por gerado_em) da rodada, com a leitura em JSON;
@@ -19,7 +20,11 @@
 --
 -- Quem grava não muda: só a rodada agendada, com a chave secreta (service_role). O esquema banco_central não é tocado.
 
-revoke select on all tables in schema saas, geo from authenticated;
+revoke select on table saas.membros from authenticated;
+revoke select on table geo.rodadas from authenticated;
+revoke select on table geo.respostas from authenticated;
+revoke select on table geo.fontes from authenticated;
+revoke select on table geo.paineis from authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- geo.listar_rodadas()
