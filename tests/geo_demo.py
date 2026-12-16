@@ -92,6 +92,8 @@ def gerar(pasta: Path) -> dict:
     (pools / "links").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(RAIZ / "config" / "geo" / "motim.toml", pools / "motim.toml")
     shutil.copyfile(RAIZ / "config" / "geo" / "tipos_de_fonte.toml", pools / "tipos_de_fonte.toml")
+    (pools / "painel").mkdir(exist_ok=True)
+    shutil.copyfile(RAIZ / "config" / "geo" / "painel" / "motim.toml", pools / "painel" / "motim.toml")
     dias = _dias()
     serie = [d for i, d in enumerate(dias) if i != DIA_SEM_RODADA]
     (pools / "links" / "motim.toml").write_text(

@@ -27,6 +27,7 @@ from motim_crawler.geo import coleta, leitura, rodadas
 from motim_crawler.geo.config import (MOTORES, PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, ConfigGeo, ErroConfigGeo,
                                       carregar_config, pasta_dados)
 from motim_crawler.geo.painel import ErroPainel
+from motim_crawler.geo.painel_leitura import ErroTextoDaMarca, carregar_texto_da_marca
 from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.relogio import Relogio, relogio_sistema
@@ -79,9 +80,10 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
         return SAIDA_ARGUMENTO
     tipos = painel.carregar_tipos(pasta_pools / "tipos_de_fonte.toml")
     links = painel.carregar_links(pasta_pools / "links" / f"{pool.slug}.toml")
+    texto = carregar_texto_da_marca(pasta_pools / "painel" / f"{pool.slug}.toml", pool.marca.nome)
     dados = pasta_dados(args.dados)
     try:
-        conteudo = painel.montar_dados(dados, pool, tipos, links, relogio=relogio, aviso=args.aviso)
+        conteudo = painel.montar_dados(dados, pool, tipos, links, relogio=relogio, aviso=args.aviso, texto=texto)
     except painel.SemRodada as exc:
         print(f"{exc}. Nenhuma página foi gerada.", file=erro)
         return SAIDA_FALHA
@@ -237,7 +239,7 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     except rodadas.ErroRodada as exc:
         print(f"erro: {exc}", file=erro)
         return SAIDA_ARGUMENTO
-    except (ErroConfigGeo, ErroPool, ErroPainel) as exc:
+    except (ErroConfigGeo, ErroPool, ErroPainel, ErroTextoDaMarca) as exc:
         print(f"erro: {exc}", file=erro)
         return SAIDA_FALHA
 

@@ -61,6 +61,11 @@ def _padrao(apelido: str) -> re.Pattern[str]:
 
 def posicoes(texto: str, nome: Nome) -> list[int]:
     """As posições, em caracteres, de cada menção do nome no texto, sem contar duas vezes o mesmo trecho."""
+    return [inicio for inicio, _ in trechos(texto, nome)]
+
+
+def trechos(texto: str, nome: Nome) -> list[tuple[int, int]]:
+    """Início e fim de cada menção do nome no texto em NFC, com a mesma regra de ``posicoes``."""
     trechos: set[tuple[int, int]] = set()
     # Acento decomposto (NFD) vira o caractere composto, para casar com o apelido escrito no pool.
     texto = unicodedata.normalize("NFC", texto)
@@ -73,7 +78,7 @@ def posicoes(texto: str, nome: Nome) -> list[int]:
     achados, fim_anterior = [], -1
     for inicio, fim in sorted(trechos, key=lambda t: (t[0], -t[1])):
         if inicio >= fim_anterior:
-            achados.append(inicio)
+            achados.append((inicio, fim))
             fim_anterior = fim
     return achados
 

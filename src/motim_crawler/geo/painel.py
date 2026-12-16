@@ -20,6 +20,7 @@ import base64
 import json
 import re
 import tomllib
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -29,13 +30,18 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from motim_crawler.geo import estatistica as est
 from motim_crawler.geo import leitura
-from motim_crawler.geo.mencao import dominio_casa, dominio_de, posicoes
-from motim_crawler.geo.pool import Pool
+from motim_crawler.geo.mencao import dominio_casa, dominio_de, posicoes, trechos
+from motim_crawler.geo import painel_leitura
+from motim_crawler.geo.painel_leitura import TextoDaMarca, montar_leitura, textos_da_pagina
+from motim_crawler.geo.pool import Nome, Pool
 from motim_crawler.geo.rodadas import listar_rodadas
 from motim_crawler.relogio import Relogio, iso
 
-VERSAO_DADOS = 1
+VERSAO_DADOS = 2
 REDIRECIONADOR_GEMINI = "vertexaisearch.cloud.google.com"
+# IA cuja fonte chega por redirecionador: o link de PR não é reconhecido nela, e a métrica fica sem medida.
+MOTORES_SEM_URL = ("gemini",)
+METRICA_PR = "link_pr"
 JANELAS = ("ultima", "4sem", "tudo")
 FILTROS = ("sem_marca", "com_marca", "todas")
 METRICAS = ("mencionada", "nas_fontes", "citada")
@@ -342,7 +348,23 @@ def _insuficiente_comparacao(base: _Base, janela: str) -> str | None:
             "corridos de coleta")
 
 
-def _visao_geral(base: _Base) -> dict:
+def _sem_medida(motor: str, metrica: str) -> bool:
+    return metrica == METRICA_PR and motor in MOTORES_SEM_URL
+
+
+def _medidos(registros: list[Registro], metrica: str) -> list[Registro]:
+    """Os registros que entram na conta da métrica: o link de PR deixa de fora as IAs sem URL."""
+    if metrica != METRICA_PR:
+        return registros
+    return [r for r in registros if r.motor not in MOTORES_SEM_URL]
+
+
+def _taxa(registros: list[Registro], metrica: str) -> float | None:
+    validos = [r for r in _medidos(registros, metrica) if not r.recusada]
+    return sum(getattr(r, metrica) for r in validos) / len(validos) if validos else None
+
+
+def _visao_geral(base: _Base, metricas: tuple[str, ...]) -> dict:
     saida: dict = {}
     for janela in JANELAS:
         dias = base.janelas[janela]
@@ -357,15 +379,20 @@ def _visao_geral(base: _Base) -> dict:
                 item: dict = {
                     "respostas": len(validas), "recusadas": len(atuais) - len(validas),
                     "dias": len({r.dia for r in atuais}), "modelos": _modelos(atuais),
-                    "metricas": {m: _intervalo(atuais, m, len(dias)) for m in METRICAS},
+                    "metricas": {m: _intervalo(_medidos(atuais, m), m, len(dias)) for m in metricas
+                                 if not _sem_medida(motor, m)},
+                    "sem_medida": [m for m in metricas if _sem_medida(motor, m)],
                 }
                 comparacao: dict = {}
                 if falta:
                     comparacao = {"insuficiente": falta}
                 else:
                     antigos = base.recorte(anteriores, filtro, motor)
-                    for metrica in METRICAS:
-                        a, b = _por_pergunta(antigos, metrica), _por_pergunta(atuais, metrica)
+                    for metrica in metricas:
+                        if _sem_medida(motor, metrica):
+                            continue
+                        a = _por_pergunta(_medidos(antigos, metrica), metrica)
+                        b = _por_pergunta(_medidos(atuais, metrica), metrica)
                         pares = {k: (*a[k], *b[k]) for k in a.keys() & b.keys()}
                         dif = est.bootstrap_diferenca(pares)
                         if dif.estimativa is None:
@@ -375,7 +402,8 @@ def _visao_geral(base: _Base) -> dict:
                         d = dif.como_dict()
                         d["significativa"] = dif.baixo > 0 or dif.alto < 0
                         d["anterior"] = {"dias": anteriores[0] if len(anteriores) == 1 else
-                                         f"{anteriores[0]} a {anteriores[-1]}"}
+                                         f"{anteriores[0]} a {anteriores[-1]}",
+                                         "taxa": _taxa(antigos, metrica), "rodadas": len(anteriores)}
                         comparacao[metrica] = d
                     modelos_antes, modelos_agora = _modelos(antigos), _modelos(atuais)
                     if antigos and modelos_antes != modelos_agora:
@@ -489,7 +517,15 @@ def _classe(x: int, n: int) -> str:
     return "às vezes"
 
 
-def _perguntas(base: _Base, info: dict[str, dict]) -> tuple[list[dict], dict]:
+def _utf16(texto: str, indice: int) -> int:
+    return len(texto[:indice].encode("utf-16-le")) // 2
+
+
+def _trechos_js(texto: str, marca: Nome) -> list[list[int]]:
+    return [[_utf16(texto, a), _utf16(texto, b)] for a, b in trechos(texto, marca)]
+
+
+def _perguntas(base: _Base, info: dict[str, dict], marca: Nome) -> tuple[list[dict], dict]:
     tabela = []
     mapa: dict[str, dict[str, str]] = {m: {} for m in base.motores}
     for pid in sorted(info):
@@ -515,9 +551,10 @@ def _perguntas(base: _Base, info: dict[str, dict]) -> tuple[list[dict], dict]:
             consultas[motor] = frequentes.most_common(5)
             if registros:
                 r = registros[-1]
+                texto = unicodedata.normalize("NFC", str(r.linha.get("texto") or ""))
                 recentes[motor] = {
                     "dia": r.dia, "modelo": r.modelo, "desfecho": r.linha.get("desfecho"),
-                    "texto": str(r.linha.get("texto") or ""), "mencionada": r.mencionada,
+                    "texto": texto, "mencionada": r.mencionada, "trechos_marca": _trechos_js(texto, marca),
                     "consultas": [c for c in (r.linha.get("consultas") or []) if isinstance(c, str)],
                     "fontes": [{"url": f.url, "titulo": f.titulo, "dominio": f.host, "citada": f.citada,
                                 "tipo": f.tipo} for f in r.fontes]}
@@ -584,10 +621,17 @@ def _fontes(base: _Base, pool: Pool, links: tuple[LinkDePr, ...], primeira_serie
                 validos = [r for r in base.recorte(base.janelas[janela], filtro, motor) if not r.recusada]
                 consultadas: Counter = Counter(f.tipo for r in validos for f in r.fontes)
                 citadas: Counter = Counter(f.tipo for r in validos for f in r.fontes if f.citada)
+                imprensa: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+                for r in validos:
+                    imprensa[r.pid][0] += sum(1 for f in r.fontes if f.tipo == "jornalismo")
+                    imprensa[r.pid][1] += len(r.fontes)
                 mix[janela][filtro][motor] = {
                     "tipos": {t: [consultadas[t], citadas[t]] for t in TIPOS_DE_FONTE if consultadas[t] or citadas[t]},
                     "total": [sum(consultadas.values()), sum(citadas.values())],
-                    "respostas": len(validos)}
+                    "respostas": len(validos),
+                    # Parte da imprensa nas páginas lidas, com faixa por bootstrap das perguntas: é o número que
+                    # dá a força do sinal da pergunta "de onde as IAs tiram as respostas".
+                    "imprensa_iv": est.bootstrap_razao({k: (v[0], v[1]) for k, v in imprensa.items()}).como_dict()}
                 linhas_fatia = []
                 total_citacoes: Counter = Counter()
                 for r in validos:
@@ -620,9 +664,10 @@ def _fontes(base: _Base, pool: Pool, links: tuple[LinkDePr, ...], primeira_serie
                     item = contagem.setdefault(host, {"dominio": host, "tipo": "", "motores": {}, "respostas": 0,
                                                       "com_marca": 0})
                     item["tipo"] = next(f.tipo for f in r.fontes if f.host == host)
-                    par = item["motores"].setdefault(r.motor, [0, 0])
-                    par[0] += 1
-                    par[1] += foi_citada
+                    trio = item["motores"].setdefault(r.motor, [0, 0, 0])
+                    trio[0] += 1
+                    trio[1] += foi_citada
+                    trio[2] += r.mencionada
                     item["respostas"] += 1
                     item["com_marca"] += r.mencionada
             ordenados = sorted(contagem.values(), key=lambda i: (-i["respostas"], i["dominio"]))
@@ -672,12 +717,88 @@ def _links(base: _Base, links: tuple[LinkDePr, ...], primeira_serie: str) -> dic
         link = cadastro.get(chave_de_url(item["url"]))
         if link:
             item["cadastro"] = _cadastro(link, item.get("primeira_citacao"), primeira_serie)
-    nunca_vistos = [{"url": l.url, "titulo": l.titulo, "dominio": dominio_de(l.url), "respostas": 0,
-                     "cadastro": _cadastro(l, None, primeira_serie)}
-                    for chave, l in cadastro.items() if chave not in contagem]
-    return {"total": len(ordenados), "linhas": mostrar, "cadastrados_sem_aparicao": nunca_vistos,
+    # Os cadastrados que nunca apareceram saem de ``materias.cadastro`` (sem repetir 650 links no arquivo).
+    return {"total": len(ordenados), "linhas": mostrar,
             "semanas": [f"{a}-S{s:02d}" for a, s in semanas], "cadastro_vazio": not links,
             "inicio_semanas": [date.fromisocalendar(a, s, 1).isoformat() for a, s in semanas]}
+
+
+def _materias(base: _Base, links: tuple[LinkDePr, ...], primeira_serie: str) -> dict:
+    """O cadastro de PR, em ordem de publicação, e quais matérias cada recorte leu e citou.
+
+    Lida: a página estava entre as fontes de uma resposta válida (consultada ou citada). Citada: a IA a mostrou
+    como fonte ao menos uma vez. As IAs sem URL ficam fora: nelas o link não é reconhecido.
+    """
+    ordem = sorted(links, key=lambda l: (l.publicado, l.url))
+    indice = {chave_de_url(l.url): i for i, l in enumerate(ordem)}
+    primeira_citacao: dict[int, str] = {}
+    for r in base.registros:
+        if r.recusada or r.motor in MOTORES_SEM_URL:
+            continue
+        for f in r.fontes:
+            i = indice.get(f.chave) if f.chave else None
+            if i is not None and f.citada and (i not in primeira_citacao or r.dia < primeira_citacao[i]):
+                primeira_citacao[i] = r.dia
+    cadastro = []
+    for i, l in enumerate(ordem):
+        item = _cadastro(l, primeira_citacao.get(i), primeira_serie)
+        item.update({"url": l.url, "ano": l.publicado.year})
+        cadastro.append(item)
+    recortes: dict = {}
+    for janela in JANELAS:
+        recortes[janela] = {}
+        for filtro in FILTROS:
+            recortes[janela][filtro] = {}
+            for motor in [*base.motores, SOMA]:
+                if motor in MOTORES_SEM_URL:
+                    recortes[janela][filtro][motor] = {"sem_medida": True}
+                    continue
+                usos: dict[int, list] = {}
+                validos = [r for r in base.recorte(base.janelas[janela], filtro, motor)
+                           if not r.recusada and r.motor not in MOTORES_SEM_URL]
+                for r in validos:
+                    vistos: dict[int, bool] = {}
+                    for f in r.fontes:
+                        i = indice.get(f.chave) if f.chave else None
+                        if i is not None:
+                            vistos[i] = vistos.get(i, False) or f.citada
+                    for i, citada in vistos.items():
+                        uso = usos.setdefault(i, [i, 0, 0, set(), 0])
+                        uso[1] += 1
+                        uso[2] = uso[2] or int(citada)
+                        uso[3].add(r.motor)
+                        uso[4] += r.mencionada
+                linhas = sorted(([i, n, c, sorted(m), com] for i, n, c, m, com in usos.values()),
+                                key=lambda u: (-u[1], u[0]))
+                recortes[janela][filtro][motor] = {
+                    "respostas": len(validos), "lidas": len(linhas), "citadas": sum(u[2] for u in linhas),
+                    "usos": linhas}
+    return {"cadastro": cadastro, "recortes": recortes, "sem_url": list(MOTORES_SEM_URL)}
+
+
+def _concorrentes_semanas(base: _Base, pool: Pool) -> dict:
+    """Presença no texto de cada marca acompanhada, semana a semana: [respostas com a marca, respostas válidas]."""
+    semanas = sorted({date.fromisoformat(d).isocalendar()[:2] for d in base.dias})
+    posicao = {s: i for i, s in enumerate(semanas)}
+    nomes = [pool.marca.nome, *(c.nome for c in pool.concorrentes)]
+    saida: dict = {"semanas": [date.fromisocalendar(a, s, 1).isoformat() for a, s in semanas], "por": {}}
+    for filtro in FILTROS:
+        saida["por"][filtro] = {}
+        for motor in [*base.motores, SOMA]:
+            totais = [0] * len(semanas)
+            contas = {nome: [0] * len(semanas) for nome in nomes}
+            for r in base.recorte(base.dias, filtro, motor):
+                if r.recusada:
+                    continue
+                k = posicao[date.fromisoformat(r.dia).isocalendar()[:2]]
+                totais[k] += 1
+                if r.mencionada:
+                    contas[pool.marca.nome][k] += 1
+                for nome in set(r.concorrentes):
+                    contas[nome][k] += 1
+            saida["por"][filtro][motor] = {"respostas": totais, "marcas": [contas[n] for n in nomes]}
+    saida["nomes"] = nomes
+    return saida
 
 
 def _cadastro(link: LinkDePr, primeira_citacao: str | None, primeira_serie: str) -> dict:
@@ -738,53 +859,74 @@ def _saude(rodadas_lidas: list[dict], pool: Pool, motores: list[str], dias_serie
 
 
 TEXTO_LIMITES = (
-    "Coleta pelas APIs com busca na web, sem login e sem a localização do usuário. Pode diferir do que a pessoa vê "
-    "no aplicativo.",
-    "Pool de {perguntas} perguntas: resultado exploratório.",
-    "Uma execução por pergunta por dia. Leia a tendência de 4 semanas, não o dia.",
-    "A posição entre as marcas é instável. Serve só como dado secundário.",
-    "Troca de modelo, marcada nos gráficos, reinicia a comparação.",
+    "A coleta é feita pelas APIs, com a busca na web ligada, sem login e sem a localização de quem pergunta. Pode "
+    "ser diferente do que uma pessoa vê no aplicativo.",
+    "São {perguntas} perguntas: o resultado é exploratório.",
+    "Cada pergunta vai uma vez por dia a cada IA. Leia a tendência de 4 semanas, e não o dia.",
+    "A posição entre as marcas muda muito de uma resposta para outra. Serve só como dado secundário.",
+    "Quando uma IA troca de modelo, a comparação recomeça. A troca está marcada nos gráficos.",
 )
 
 
 def _glossario(n_marcas: int) -> list[dict]:
+    """Cada termo em palavras simples (``definicao``) e a conta exata, para quem quer conferir (``conta``)."""
     return [
-        {"termo": "Resposta válida", "definicao": "Resposta gravada que não é recusa. Pergunta sem resposta (erro "
-         "na coleta) e recusa da IA ficam fora do denominador; a recusa é contada à parte."},
-        {"termo": "Presença no texto", "definicao": "Respostas válidas em que a marca aparece no texto, sobre as "
-         "respostas válidas do motor."},
-        {"termo": "Site consultado", "definicao": "Respostas válidas com o domínio da marca entre as fontes que a "
-         "IA consultou, sobre as respostas válidas."},
-        {"termo": "Site citado", "definicao": "Respostas válidas com o domínio da marca entre as fontes que a IA "
-         "citou no texto, sobre as respostas válidas."},
-        {"termo": "Com link de PR", "definicao": "Respostas válidas em que a marca aparece e alguma fonte é um link "
-         "do cadastro de PR, sobre as mesmas respostas válidas da presença."},
-        {"termo": "Fatia de menções", "definicao": f"Respostas em que a marca aparece, sobre a soma das aparições "
-         f"das {n_marcas} marcas acompanhadas (a marca e os concorrentes do pool), contando no máximo 1 por "
-         "resposta. Marca que a IA cita e não está no pool não entra no denominador."},
-        {"termo": "Fatia de citações", "definicao": "Fontes citadas do domínio da marca, sobre todas as fontes "
-         "citadas na janela. Cada página citada numa resposta conta uma vez."},
-        {"termo": "Fatia de recomendações", "definicao": "Ainda não existe: depende de classificar se a IA "
-         "recomenda a marca ou só a menciona."},
-        {"termo": "Posição", "definicao": "Ordem da marca entre as marcas do pool que aparecem no texto, só nas "
-         f"respostas em que ela aparece. Só aparece com {POSICAO_MIN_APARICOES} aparições ou mais e presença acima "
-         f"de {POSICAO_MIN_PRESENCA:.0%}."},
-        {"termo": "Faixa de 95%", "definicao": "Um dia: intervalo de Wilson. Mais de um dia: bootstrap por "
-         f"pergunta ({est.REAMOSTRAS} reamostras das perguntas, semente fixa). Na tabela por pergunta os dias "
-         "da mesma pergunta entram no Wilson como sorteios independentes."},
-        {"termo": "Comparação com a janela anterior", "definicao": "Média, entre as perguntas com resposta nas "
-         "duas janelas, da diferença de taxa de cada pergunta, com bootstrap pareado. Só ganha cor quando a faixa "
-         "da diferença não inclui zero."},
-        {"termo": "Média móvel", "definicao": f"Razão somada dos últimos {DIAS_MEDIA_MOVEL} dias úteis com "
-         "rodada, com faixa por bootstrap por pergunta. Reinicia na troca de modelo do motor."},
-        {"termo": "Razão de chances", "definicao": "Associação entre a marca ser mencionada e o site ser citado "
-         "na mesma resposta, com o intervalo de Woolf (0,5 somado a cada célula quando alguma é zero). Mostra "
-         "associação, sem leitura de causa."},
+        {"termo": "Resposta válida", "definicao": "Resposta que a IA deu de fato. Recusa e pergunta sem resposta "
+         "ficam fora da conta.",
+         "conta": "Pergunta sem resposta (erro na coleta) e recusa da IA saem do denominador; as recusas são "
+         "contadas à parte."},
+        {"termo": "Presença no texto", "definicao": "Respostas em que a marca aparece pelo nome.",
+         "conta": "Respostas válidas com a marca no texto, sobre as respostas válidas da IA."},
+        {"termo": "Site consultado", "definicao": "Respostas em que o site da marca estava entre as páginas que a "
+         "IA abriu para responder.",
+         "conta": "Respostas válidas com o domínio da marca entre as fontes consultadas, sobre as respostas "
+         "válidas."},
+        {"termo": "Site citado", "definicao": "Respostas em que a IA mostrou o site da marca como fonte.",
+         "conta": "Respostas válidas com o domínio da marca entre as fontes citadas, sobre as respostas válidas."},
+        {"termo": "Com matéria de PR", "definicao": "Respostas em que a marca aparece e alguma fonte é uma matéria "
+         "do cadastro de PR.",
+         "conta": "Divide pelas mesmas respostas válidas da presença no texto. Não existe no Gemini, que não mostra "
+         "o endereço das páginas que lê."},
+        {"termo": "Fatia de menções", "definicao": f"De todas as aparições das {n_marcas} marcas acompanhadas, "
+         "quanto ficou com cada uma.",
+         "conta": "Cada marca conta no máximo uma vez por resposta. Marca que a IA cita e não está na lista "
+         "acompanhada fica fora da conta."},
+        {"termo": "Fatia de citações", "definicao": "Das fontes que a IA mostrou, quantas eram do site da marca.",
+         "conta": "Fontes citadas do domínio da marca, sobre todas as fontes citadas no período. Cada página "
+         "citada numa resposta conta uma vez."},
+        {"termo": "Fatia de recomendações", "definicao": "Ainda não existe. Depende de classificar se a IA "
+         "recomendou a marca ou só a citou."},
+        {"termo": "Posição", "definicao": "Ordem da marca entre as marcas acompanhadas que aparecem na mesma "
+         "resposta. Muda muito e vale só como dado secundário.",
+         "conta": f"Só nas respostas em que a marca aparece, e só com {POSICAO_MIN_APARICOES} aparições ou mais "
+         f"e presença acima de {POSICAO_MIN_PRESENCA:.0%}."},
+        {"termo": "Faixa provável", "definicao": "O intervalo em que o número verdadeiro deve estar, com 95% de "
+         "confiança. Com poucas respostas, a faixa fica larga.",
+         "conta": f"Um dia: intervalo de Wilson. Mais de um dia: sorteio das perguntas com reposição "
+         f"(bootstrap, {est.REAMOSTRAS} sorteios, semente fixa). Na tabela por pergunta, os dias da mesma "
+         "pergunta entram no Wilson como sorteios independentes."},
+        {"termo": "Força do sinal", "definicao": "Firme, indicativo ou cedo para dizer: a faixa provável e o "
+         "número de rodadas resumidos em palavras.",
+         "conta": f"Firme: a faixa vai até {painel_leitura.FIRME_MARGEM * 100:.0f} pontos para cada lado, com "
+         f"{painel_leitura.FIRME_RODADAS} rodadas ou mais. Indicativo: até {painel_leitura.INDICATIVO_MARGEM * 100:.0f} pontos, "
+         f"com {painel_leitura.INDICATIVO_RODADAS} rodadas ou mais. Fora disso, cedo para dizer."},
+        {"termo": "Mudança no período", "definicao": "Diferença para o período anterior de mesmo tamanho, "
+         "comparando pergunta com pergunta.",
+         "conta": "Média da diferença de cada pergunta com resposta nos dois períodos, com sorteio pareado das "
+         "perguntas. Só ganha cor quando a faixa da diferença não passa por zero."},
+        {"termo": f"Média de {DIAS_MEDIA_MOVEL} dias", "definicao": f"Média dos últimos {DIAS_MEDIA_MOVEL} dias "
+         "de coleta. Tira o sobe e desce de um dia para o outro.",
+         "conta": "Soma das respostas dos dias, com faixa pelo sorteio das perguntas. Recomeça quando a IA troca "
+         "de modelo."},
+        {"termo": "Razão de chances", "definicao": "Quanto a marca aparece mais quando o site dela é citado. "
+         "Acima de 1, as duas coisas andam juntas.",
+         "conta": "Intervalo de Woolf, com 0,5 somado a cada célula quando alguma é zero. Mostra associação, e "
+         "não causa."},
     ]
 
 
 def montar_dados(dados: Path | str, pool: Pool, tipos: TiposDeFonte, links: tuple[LinkDePr, ...] = (), *,
-                 relogio: Relogio, aviso: str | None = None) -> dict:
+                 relogio: Relogio, aviso: str | None = None, texto: TextoDaMarca | None = None) -> dict:
     """Lê todas as rodadas de ``dados`` e devolve o dicionário da tela. Sem rodada legível, ``SemRodada``."""
     pasta = Path(dados)
     nomes = listar_rodadas(pasta)
@@ -821,10 +963,10 @@ def montar_dados(dados: Path | str, pool: Pool, tipos: TiposDeFonte, links: tupl
 
     base = _Base(registros, dias, motores, grupos)
     eventos = _eventos(base)
-    metricas_evolucao = (*METRICAS, "link_pr") if links else METRICAS
-    perguntas, mapa = _perguntas(base, info)
+    metricas_evolucao = (*METRICAS, METRICA_PR) if links else METRICAS
+    perguntas, mapa = _perguntas(base, info, pool.marca)
     validas = sum(1 for r in registros if not r.recusada)
-    return _enxugar({
+    saida = {
         "versao": VERSAO_DADOS,
         "gerado_em": iso(relogio()),
         "aviso": aviso or None,
@@ -838,20 +980,28 @@ def montar_dados(dados: Path | str, pool: Pool, tipos: TiposDeFonte, links: tupl
         "grupos": {k: sorted(v) for k, v in grupos.items()},
         "tipos_de_fonte": {"versao": tipos.versao, "tipos": list(TIPOS_DE_FONTE)},
         "links_cadastrados": len(links),
-        "visao_geral": _visao_geral(base),
+        "visao_geral": _visao_geral(base, metricas_evolucao),
         "eventos": eventos,
         "evolucao": _evolucao(base, eventos, metricas_evolucao),
         "metricas_evolucao": list(metricas_evolucao),
         "perguntas": perguntas,
         "mapa": mapa,
         "concorrentes": _concorrentes(base, pool),
+        "concorrentes_semanas": _concorrentes_semanas(base, pool),
         "fontes": _fontes(base, pool, links, dias[0]),
+        "materias": _materias(base, links, dias[0]),
         "saude": _saude(lidas, pool, motores, dias),
         "limites": [t.format(perguntas=len(pool.ativos())) for t in TEXTO_LIMITES],
         "glossario": _glossario(1 + len(pool.concorrentes)),
         "parametros": {"reamostras": est.REAMOSTRAS, "semente": est.SEMENTE, "media_movel": DIAS_MEDIA_MOVEL,
                        "limite_dominios": LIMITE_DOMINIOS, "limite_links": LIMITE_LINKS},
-    })
+    }
+    # As frases leem os números já arredondados, os mesmos que a página mostra.
+    saida = _enxugar(saida)
+    texto = texto or TextoDaMarca(pool.marca.nome)
+    saida["textos"] = textos_da_pagina(saida, texto)
+    saida["leitura"] = _enxugar(montar_leitura(saida, texto))
+    return saida
 
 
 def json_embutido(dados: dict) -> str:
@@ -892,7 +1042,7 @@ def pagina() -> str:
 
 
 def montar_html(dados: dict) -> str:
-    titulo = f"Monitor de GEO, {dados['marca']['nome']}"
+    titulo = dados.get("textos", {}).get("titulo") or f"Monitor de GEO, {dados['marca']['nome']}"
     titulo = titulo.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     # Os trocos são feitos em ordem: o JSON entra por último, para nenhum texto dele ser lido como marcador.
     return (pagina().replace("__ESTILO_DS__", estilo_do_design_system()).replace("__TITULO__", titulo)
