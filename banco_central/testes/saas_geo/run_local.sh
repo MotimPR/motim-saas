@@ -47,7 +47,7 @@ sys.exit(1 if falhas or faltam else 0)
 rodar < "$aqui/0_auth_minimo_local.sql"
 
 rodar < "${MIGRACAO:-$raiz/banco_central/migracoes/20261216183622_saas_geo_1_membros_e_presenca_em_ia.sql}"
-rodar < "${MIGRACAO2:-$raiz/banco_central/migracoes/a_aplicar/saas_geo_2_toda_coleta_em_respostas.sql}"
+rodar < "${MIGRACAO2:-$raiz/banco_central/migracoes/20261216200755_saas_geo_2_toda_coleta_em_respostas.sql}"
 codigo=0
 saida1="$(rodar < "$aqui/1_acesso_por_membro.sql" 2>&1 || true)"
 echo "$saida1"
