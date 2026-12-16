@@ -56,7 +56,7 @@ saida2="$(rodar < "$aqui/2_toda_coleta.sql" 2>&1 || true)"
 echo "$saida2"
 conferir saas_geo_2 "$saida2" "g1,g2,g3,g4,g5" || codigo=1
 
-rodar < "${MIGRACAO3:-$raiz/banco_central/migracoes/a_aplicar/saas_geo_3_leitura_por_funcao.sql}"
+rodar < "${MIGRACAO3:-$raiz/banco_central/migracoes/20261216220343_saas_geo_3_leitura_por_funcao.sql}"
 saida3="$(rodar < "$aqui/3_leitura_por_funcao.sql" 2>&1 || true)"
 echo "$saida3"
 conferir saas_geo_3 "$saida3" "g1,g2,g3,g4,g5,g6,g7,g8,g9,g10,e1" || codigo=1
