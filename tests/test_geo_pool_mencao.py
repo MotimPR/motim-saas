@@ -133,3 +133,11 @@ def test_mencao_le_posicao_entre_as_marcas_e_o_dominio_nas_fontes(tmp_path: Path
     ausente, _ = ler_mencoes("Nenhuma das duas.", [{"url": "https://blog.acme.example/", "citada": False}], pool)
     assert (ausente.ocorrencias, ausente.posicao, ausente.nas_fontes, ausente.citada) == (0, None, True, False)
     assert dominio_de("HTTPS://WWW.Acme.Example./x?y") == "acme.example" and dominio_de("sem esquema") == ""
+
+
+def test_mencao_casa_texto_com_acento_decomposto():
+    import unicodedata
+    # Só o apelido acentuado, sem apelido exato que casaria de qualquer jeito.
+    nome = Nome("Acme", (), ("Agência Acme",), ())
+    decomposto = unicodedata.normalize("NFD", "A Agência Acme é boa.")
+    assert decomposto != "A Agência Acme é boa." and posicoes(decomposto, nome) == [2]

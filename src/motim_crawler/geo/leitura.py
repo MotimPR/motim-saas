@@ -6,8 +6,13 @@ consultadas e entre as fontes citadas. A menção é calculada aqui, com o pool
 de hoje.
 
 A presença é contada sobre as respostas que existem. Pergunta sem resposta
-(falhou, ou o motor não rodou) não entra no denominador e é contada à parte:
-"sem resposta" não é "não aparece".
+(falhou, ou o motor não rodou) não entra no denominador: "sem resposta" não é
+"não aparece". A recusa também não entra: a IA não respondeu, e contá-la seria
+contar "a marca não aparece". Ela é contada à parte. A resposta truncada no
+teto de saída entra, porque tem o texto que a IA escreveu até ali.
+
+Cada (marca, pergunta, motor) conta uma vez por rodada: se o arquivo tiver a
+mesma chave em duas linhas, vale a primeira.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ from pathlib import Path
 
 from motim_crawler.geo.mencao import Mencao, ler_mencoes
 from motim_crawler.geo.pool import Pool
-from motim_crawler.geo.rodadas import ler_rodada, listar_rodadas
+from motim_crawler.geo.rodadas import chave, ler_rodada, listar_rodadas
 
 
 @dataclass(frozen=True)
@@ -47,14 +52,17 @@ def celula(linha: dict, pool: Pool) -> Celula:
 
 def celulas_da_rodada(dados: Path, rodada: str, pools: Mapping[str, Pool]) -> tuple[list[Celula], int, int]:
     """As células da rodada, quantas linhas eram de marca sem pool hoje e quantas estavam ilegíveis."""
-    linhas, ilegiveis = ler_rodada(dados, rodada)
+    todas, ilegiveis = ler_rodada(dados, rodada)
+    linhas = list({chave(l): l for l in reversed(todas)}.values())[::-1]
     celulas = [celula(l, pools[l["marca"]]) for l in linhas if l["marca"] in pools]
     return celulas, len(linhas) - len(celulas), ilegiveis
 
 
 def ultima_rodada(dados: Path) -> str | None:
+    """A rodada mais recente. A do dia (AAAA-MM-DD) vence a de sufixo, que é conferência ou segunda rodada."""
     rodadas = listar_rodadas(dados)
-    return rodadas[-1] if rodadas else None
+    do_dia = [r for r in rodadas if len(r) == 10]
+    return (do_dia or rodadas)[-1] if rodadas else None
 
 
 @dataclass(frozen=True)
@@ -62,6 +70,7 @@ class Placar:
     """A presença de uma marca num recorte (um motor, uma rodada, ou tudo)."""
 
     respostas: int
+    recusadas: int
     mencionada: int
     nas_fontes: int
     citada: int
@@ -74,13 +83,14 @@ class Placar:
 
 
 def placar(celulas: Iterable[Celula]) -> Placar:
-    lista = list(celulas)
+    todas = list(celulas)
+    lista = [c for c in todas if c.linha.get("desfecho") != "recusada"]
     concorrentes: Counter = Counter()
     for c in lista:
         concorrentes.update(m.nome for m in c.concorrentes)
     return Placar(
-        respostas=len(lista), mencionada=sum(c.mencionada for c in lista),
+        respostas=len(lista), recusadas=len(todas) - len(lista), mencionada=sum(c.mencionada for c in lista),
         nas_fontes=sum(c.marca.nas_fontes for c in lista), citada=sum(c.marca.citada for c in lista),
         sem_busca=sum(1 for c in lista if not c.linha.get("buscas")),
-        custo_usd=round(sum(c.linha.get("custo_usd") or 0.0 for c in lista), 4),
+        custo_usd=round(sum(c.linha.get("custo_usd") or 0.0 for c in todas), 4),
         concorrentes=tuple(concorrentes.most_common()))

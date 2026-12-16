@@ -10,17 +10,16 @@
 # - "SEO e GEO/Fichas de clientes/Ficha de SEO e GEO - Uliving.md": domínio,
 #   territórios (página de cada tipo de pergunta) e concorrentes (seção 11).
 #
-# Os 26 prompts que a agência anterior roda hoje (só no ChatGPT, segundo a
-# reunião de 07/12) NÃO estão no vault: foram pedidos à Uliving na passagem de
-# bastão. Quando chegarem, entram aqui como série histórica.
+# Os prompts da série anterior do cliente NÃO estão no vault: foram pedidos à
+# Uliving. Quando chegarem, entram aqui como série histórica.
 #
 # Função: o vault não divide placar e radar para a Uliving. A divisão é nossa:
 # placar = U1 a U7, a única rodada medida (linha de base de 03/12); radar = os
 # exemplos do apêndice A9, que ainda não rodaram.
 #
-# A Share Student Living é do mesmo grupo e vira Uliving em 2027. Entra como
-# concorrente porque as IAs a citam como rede concorrente (14 de 35 respostas no
-# 4C); decisão do Felipe se fica assim, se sai ou se passa a apelido da marca.
+# A Share Student Living entra como concorrente porque as IAs a citam como rede
+# concorrente (14 de 35 respostas no 4C); decisão do Felipe se fica assim, se
+# sai ou se passa a apelido da marca (contexto na ficha do cliente, no vault).
 
 [marca]
 slug = "uliving"

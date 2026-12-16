@@ -9,7 +9,7 @@ from pathlib import Path
 import geo_falso as falso
 import pytest
 
-from motim_crawler.geo import leitura, rodadas
+from motim_crawler.geo import coleta, leitura, rodadas
 from motim_crawler.geo.__main__ import (SAIDA_ARGUMENTO, SAIDA_FALHA, SAIDA_OK, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR,
                                         main)
 from motim_crawler.geo.pool import carregar_pool
@@ -76,7 +76,9 @@ def test_transitorio_tem_nova_tentativa_e_erro_de_conta_para_o_motor(ambiente):
         chatgpt=[falso.erro(401, "invalid_api_key")])
     codigo, saida, erro = ambiente("rodada", "--apply", "--motor", "claude", "--motor", "chatgpt",
                                    "--config", str(_config_em_serie(ambiente.pools.parent)), transporte=transporte)
-    assert codigo == SAIDA_PARCIAL and "gravadas 2 de 4" in saida
+    # O Claude gravou tudo, mas o ChatGPT não rodou: a rodada é falha, e não parcial.
+    assert codigo == SAIDA_FALHA and "gravadas 2 de 4" in saida
+    assert "motor sem nenhuma resposta nesta execução: chatgpt" in erro
     # A espera pedida pela API e depois a espera crescente; o ChatGPT parou na primeira recusa da chave.
     assert ambiente.esperas == [3.0, 8.0]
     assert transporte.chamadas("chatgpt") == 1 and "motor parado: chatgpt: HTTP 401 invalid_api_key" in erro
@@ -104,7 +106,7 @@ def test_chave_ausente_argumento_ruim_e_rodada_invalida(ambiente, monkeypatch):
     assert ambiente("rodada", "--limite", "0")[0] == SAIDA_ARGUMENTO
     assert ambiente("rodada", "--motor", "copilot")[0] == SAIDA_ARGUMENTO
     codigo, _, erro = ambiente("rodada", "--rodada", "../fora")
-    assert codigo == SAIDA_FALHA and "rodada inválida" in erro
+    assert codigo == SAIDA_ARGUMENTO and "rodada inválida" in erro
     monkeypatch.delenv("MOTIM_ANTHROPIC_TOKEN")
     codigo, _, erro = ambiente("rodada", "--apply")
     assert codigo == SAIDA_SEM_CONFIGURAR and "MOTIM_ANTHROPIC_TOKEN" in erro and falso.CHAVE_FALSA not in erro
@@ -132,7 +134,7 @@ def test_os_quatro_motores_gravam_na_mesma_forma_e_o_resumo_conta_a_presenca(amb
     assert placar.sem_busca == 1 and placar.concorrentes == (("Rival", 1),)
 
     codigo, saida, _ = ambiente("resumo")
-    assert codigo == SAIDA_OK and f"rodada {RODADA}: 4 respostas" in saida
+    assert codigo == SAIDA_OK and f"rodada {RODADA}: 4 linhas" in saida
     assert "claude: respostas 1; marca no texto 0/1 (0%)" in saida
     assert "chatgpt: respostas 1; marca no texto 1/1 (100%)" in saida and "concorrentes no texto: Rival 1" in saida
     assert ambiente("validar")[0] == SAIDA_OK
@@ -153,3 +155,60 @@ def test_linha_cortada_no_arquivo_e_contada_e_nao_cola_na_proxima(tmp_path: Path
     assert rodadas.listar_rodadas(tmp_path) == [RODADA] and leitura.ultima_rodada(tmp_path) == RODADA
     with pytest.raises(rodadas.ErroRodada):
         rodadas.arquivo_da_rodada(tmp_path, "2026-11-13/../x")
+
+
+# --- Achados da revisão da PR (15/12/2026) -----------------------------------
+
+
+def test_motor_ou_marca_repetido_no_pedido_nao_dobra_as_chamadas(ambiente):
+    _, saida, _ = ambiente("rodada", "--motor", "claude", "--motor", "claude")
+    assert "2 chamadas a fazer" in saida
+    _, saida, _ = ambiente("rodada", "--marca", "acme", "--marca", "acme")
+    assert "2 chamadas a fazer" in saida
+
+
+def test_motor_pedido_sem_secao_na_configuracao_e_erro_de_argumento(ambiente):
+    from motim_crawler.geo.config import CAMINHO_PADRAO
+    caminho = ambiente.pools.parent / "sem_gemini.toml"
+    caminho.write_text(CAMINHO_PADRAO.read_text(encoding="utf-8").split("[motores.gemini]")[0], encoding="utf-8")
+    codigo, saida, erro = ambiente("rodada", "--motor", "gemini", "--config", str(caminho))
+    # Antes o motor pedido sumia e a rodada caía, calada, nos motores ligados.
+    assert codigo == SAIDA_ARGUMENTO and "motor sem seção na configuração: gemini" in erro and "chamadas" not in saida
+
+
+def test_cota_vencida_para_o_motor_e_motor_mudo_deixa_a_rodada_em_falha(ambiente, monkeypatch):
+    monkeypatch.setattr(coleta, "FALHAS_SEGUIDAS_MAX", 1)
+    cota = falso.erro(429, "RESOURCE_EXHAUSTED", "You exceeded your current quota")
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude(), falso.claude()], gemini=[cota] * 3)
+    codigo, saida, erro = ambiente("rodada", "--apply", "--motor", "claude", "--motor", "gemini",
+                                   "--config", str(_config_em_serie(ambiente.pools.parent)), transporte=transporte)
+    # A primeira pergunta esgota as três tentativas; a segunda nem sai, porque o motor parou.
+    assert transporte.chamadas("gemini") == 3 and "motor parado: gemini: 1 perguntas seguidas sem resposta" in erro
+    assert "motor sem nenhuma resposta nesta execução: gemini" in erro
+    assert codigo == SAIDA_FALHA and "gravadas 2 de 4" in saida
+
+
+def test_chamada_cobrada_sem_resposta_aparece_no_balanco(ambiente):
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude("  ", citadas=())])
+    codigo, saida, _ = ambiente("rodada", "--apply", "--limite", "1", transporte=transporte)
+    assert codigo == SAIDA_FALHA and "chamadas cobradas que não viraram resposta: US$ 0.0340" in saida
+
+
+def test_recusa_fica_fora_do_denominador_linha_repetida_conta_uma_vez_e_a_rodada_do_dia_vence(ambiente):
+    recusa = falso.claude("", stop="refusal", resultados=(), citadas=(), buscas=0)
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude(), recusa])
+    codigo, _, _ = ambiente("rodada", "--apply", "--config", str(_config_em_serie(ambiente.pools.parent)),
+                            transporte=transporte)
+    assert codigo == SAIDA_OK
+    arquivo = rodadas.arquivo_da_rodada(ambiente.dados, RODADA)
+    primeira = arquivo.read_text(encoding="utf-8").splitlines()[0]
+    with arquivo.open("a", encoding="utf-8") as destino:
+        destino.write(primeira + "\n")
+    # A rodada de conferência, com sufixo, não toma o lugar da rodada do dia no resumo.
+    rodadas.arquivo_da_rodada(ambiente.dados, f"{RODADA}-teste").write_text(primeira + "\n", encoding="utf-8")
+    assert leitura.ultima_rodada(ambiente.dados) == RODADA
+
+    _, saida, _ = ambiente("resumo")
+    # Três linhas no arquivo, duas chaves; a recusa não é "a marca não aparece".
+    assert f"rodada {RODADA}: 2 linhas" in saida
+    assert "claude: respostas 1; marca no texto 1/1 (100%)" in saida and "recusadas 1" in saida

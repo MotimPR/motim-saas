@@ -176,6 +176,7 @@ def carregar_pool(caminho: Path | str) -> Pool:
 def carregar_pools(pasta: Path | str, marcas: tuple[str, ...] = ()) -> tuple[Pool, ...]:
     """Os pools da pasta, em ordem de slug. Com ``marcas``, só os pedidos; marca sem arquivo é erro."""
     base = Path(pasta)
+    marcas = tuple(dict.fromkeys(marcas))  # marca repetida no pedido é uma marca só
     if not base.is_dir():
         raise ErroPool(f"pasta de pools não encontrada: {base}")
     disponiveis = {p.stem: p for p in sorted(base.glob("*.toml"))}

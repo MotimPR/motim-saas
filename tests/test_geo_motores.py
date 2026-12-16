@@ -175,3 +175,71 @@ def test_gemini_sem_busca_cortada_e_bloqueada():
     bloqueada = uma(falso.gemini(bloqueio="SAFETY"))
     assert bloqueada.desfecho == motores.RECUSADA and bloqueada.tokens_entrada == 450
     assert uma(falso.gemini(parada="MALFORMED_FUNCTION_CALL")).desfecho == motores.ERRO
+
+
+# --- Achados da revisão da PR (15/12/2026) -----------------------------------
+
+
+def _corpo(preparada) -> dict:
+    return json.loads(preparada.corpo.decode("utf-8"))
+
+
+def test_claude_busca_que_nao_termina_nao_vira_resposta_e_leva_o_que_foi_cobrado():
+    pausas = [falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=())] * (motores.RETOMADAS_MAX + 1)
+    transporte = falso.TransporteGeoFalso(claude=pausas)
+    resposta = perguntar("claude", transporte)
+    # Texto preliminar não é resposta: sem linha, a pergunta volta na próxima rodada.
+    assert transporte.chamadas("claude") == 3 and resposta.desfecho == motores.ERRO
+    assert "pausou" in resposta.detalhe and (resposta.tokens_saida, resposta.buscas) == (1800, 3)
+
+    # Falha no meio da retomada: a primeira chamada já foi cobrada.
+    meio = perguntar("claude", falso.TransporteGeoFalso(
+        claude=[falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=()), falso.erro(529, "overloaded_error")]))
+    assert meio.desfecho == motores.TRANSITORIO and (meio.tokens_entrada, meio.tokens_saida) == (9000, 600)
+
+
+def test_fonte_com_endereco_malformado_e_campo_de_texto_nulo_nao_derrubam_nem_viram_texto():
+    resposta = perguntar("claude", falso.TransporteGeoFalso(claude=[falso.claude(
+        resultados=(("https://[abc/x", "Malformada"), ("https://acme.example/sobre", "Sobre a Acme")))]))
+    assert resposta.desfecho == motores.RECEBIDA and [f.dominio for f in resposta.fontes] == ["", "acme.example"]
+
+    # "text": null não pode virar a palavra "None" gravada como resposta.
+    for motor, preparada in (("gemini", falso.gemini(None)), ("claude", falso.claude(None, citadas=())),
+                             ("chatgpt", falso.chatgpt(None, citadas=())), ("perplexity", falso.perplexity(None))):
+        nula = perguntar(motor, falso.TransporteGeoFalso(**{motor: [preparada]}))
+        assert (nula.desfecho, nula.detalhe, nula.texto) == (motores.ERRO, "resposta sem texto", ""), motor
+    # A chamada sem texto foi cobrada: os tokens seguem na falha.
+    assert nula.tokens_entrada == 1200 and nula.custo_informado == 0.0042
+
+
+def test_claude_sem_contagem_de_busca_no_uso_conta_os_pedidos_de_busca():
+    corpo = _corpo(falso.claude())
+    del corpo["usage"]["server_tool_use"]
+    resposta = perguntar("claude", falso.TransporteGeoFalso(claude=[falso._http(corpo)]))
+    assert resposta.desfecho == motores.RECEBIDA and resposta.buscas == 1
+
+
+def test_chatgpt_cortado_pelo_filtro_de_conteudo_e_recusa():
+    corpo = _corpo(falso.chatgpt(situacao="incomplete"))
+    corpo["incomplete_details"] = {"reason": "content_filter"}
+    resposta = perguntar("chatgpt", falso.TransporteGeoFalso(chatgpt=[falso._http(corpo)]))
+    assert resposta.desfecho == motores.RECUSADA and "content_filter" in resposta.detalhe
+
+
+def test_perplexity_numero_repetido_em_dois_blocos_de_busca_nao_marca_citada():
+    corpo = _corpo(falso.perplexity("A Acme é boa [1]. A outra também [2]."))
+    corpo["output"].insert(1, {"type": "search_results", "queries": ["segunda busca"], "results": [
+        {"id": 1, "url": "https://terceira.example/", "title": "Terceira"}]})
+    resposta = perguntar("perplexity", falso.TransporteGeoFalso(perplexity=[falso._http(corpo)]))
+    citadas = {f.dominio: f.citada for f in resposta.fontes}
+    # O [1] aponta para duas páginas diferentes: não dá para dizer qual foi citada. O [2] é de uma só.
+    assert citadas == {"acme.example": False, "rival.example": True, "terceira.example": False}
+
+
+def test_a_mascara_de_chave_nao_come_palavra_comum_nem_nome_de_modelo():
+    falha = perguntar("claude", falso.TransporteGeoFalso(claude=[falso.erro(
+        404, "not_found_error", "model: claude-sonnet-4-5-20250929 not found for task-specific disk-usage")]))
+    assert "claude-sonnet-4-5-20250929 not found for task-specific disk-usage" in falha.detalhe
+    vazou = perguntar("gemini", falso.TransporteGeoFalso(gemini=[falso.erro(
+        403, "PERMISSION_DENIED", "API key api_key:AIzaSintetica0123456789_-abc ou sk-ant-sintetica-0123 recusada")]))
+    assert "Sintetica" not in vazou.detalhe and "sintetica" not in vazou.detalhe and vazou.detalhe.count("[oculto]") == 2

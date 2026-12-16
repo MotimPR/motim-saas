@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from motim_crawler.geo.config import ConfigGeo, ConfigMotor
@@ -57,7 +57,10 @@ _CODIGOS_DE_SALDO = ("insufficient_quota", "credit_balance_exhausted", "spend_li
 # A mensagem da API entra no detalhe quando explica a recusa (corpo, permissão, modelo, cota). No 401 não: é a
 # chave errada, e a mensagem pode repeti-la. Nas outras, o que parece chave é trocado antes de gravar.
 _COM_MENSAGEM = frozenset({400, 403, 404, 429})
-_PARECE_CHAVE = re.compile(r"(?:sk-|pplx-|AIza)\S+|\S*\*{3,}\S*|(?=[A-Za-z_\-]*\d)(?=[\d_\-]*[A-Za-z])[A-Za-z0-9_\-]{20,}")
+# Três formas: o prefixo de chave de cada provedor (no começo de palavra, para não comer "task-specific"), o
+# trecho mascarado com asteriscos, e a sequência longa de letras e números sem hífen (o identificador de modelo
+# tem hífen e fica).
+_PARECE_CHAVE = re.compile(r"\b(?:sk-|pplx-|AIza)\S+|\S*\*{3,}\S*|(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])[A-Za-z0-9_]{24,}")
 _CORTAR_DO_CRU = frozenset({"encrypted_content", "encrypted_index", "signature", "renderedContent", "sdkBlob"})
 _HOST_REDIRECIONADOR_GEMINI = "vertexaisearch.cloud.google.com"
 _DOMINIO = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
@@ -108,7 +111,10 @@ class _Fontes:
 
     @staticmethod
     def _chave(url: str) -> str:
-        partes = urlsplit(url)
+        try:
+            partes = urlsplit(url)
+        except ValueError:  # endereço malformado numa fonte não derruba a resposta
+            return url
         consulta = urlencode([(k, v) for k, v in parse_qsl(partes.query, keep_blank_values=True)
                               if not k.lower().startswith("utm_")])
         return f"{dominio_de(url)}{partes.path.rstrip('/')}?{consulta}"
@@ -145,6 +151,11 @@ def _lista(valor: object) -> list:
 
 def _dict(valor: object) -> dict:
     return valor if isinstance(valor, dict) else {}
+
+
+def _texto(valor: object) -> str:
+    """O texto de um campo da API; campo nulo ou de outro tipo é vazio, e não a palavra "None"."""
+    return valor if isinstance(valor, str) else ""
 
 
 def _inteiro(valor: object) -> int | None:
@@ -207,7 +218,10 @@ def _fechar(desfecho: str, texto: str, **campos: object) -> Resposta:
     """Resposta sem texto não é resposta: vira erro, para a pergunta não contar como 'não aparece'."""
     limpo = texto.strip()
     if desfecho in (RECEBIDA, TRUNCADA) and not limpo:
-        return Resposta(ERRO, status=200, detalhe="resposta sem texto", cru=campos.get("cru"))
+        # A chamada foi cobrada: os tokens seguem na falha, para o gasto aparecer no balanço.
+        return Resposta(ERRO, status=200, detalhe="resposta sem texto", cru=campos.get("cru"),
+                        tokens_entrada=campos.get("tokens_entrada"), tokens_saida=campos.get("tokens_saida"),  # type: ignore[arg-type]
+                        buscas=campos.get("buscas"), custo_informado=campos.get("custo_informado"))  # type: ignore[arg-type]
     return Resposta(desfecho, limpo, **campos)  # type: ignore[arg-type]
 
 
@@ -235,7 +249,8 @@ def perguntar_claude(pedido: Pedido, transporte: Transporte) -> Resposta:
         dados, falha = _enviar(transporte, URL_CLAUDE, cabecalhos, {**corpo, "messages": mensagens},
                                config.timeout_segundos)
         if falha is not None:
-            return falha
+            # As chamadas anteriores desta resposta já foram cobradas.
+            return replace(falha, tokens_entrada=entrada, tokens_saida=saida, buscas=buscas) if crus else falha
         assert dados is not None
         conteudo = [b for b in _lista(dados.get("content")) if isinstance(b, dict)]
         blocos.extend(conteudo)
@@ -252,7 +267,7 @@ def perguntar_claude(pedido: Pedido, transporte: Transporte) -> Resposta:
     for bloco in blocos:
         tipo = bloco.get("type")
         if tipo == "text":
-            texto.append(str(bloco.get("text", "")))
+            texto.append(_texto(bloco.get("text")))
             for citacao in _lista(bloco.get("citations")):
                 if isinstance(citacao, dict):
                     fontes.juntar(citacao.get("url"), citacao.get("title"), citada=True)
@@ -266,16 +281,21 @@ def perguntar_claude(pedido: Pedido, transporte: Transporte) -> Resposta:
                 if isinstance(item, dict):
                     fontes.juntar(item.get("url"), item.get("title"))
     parada = dados.get("stop_reason")
-    desfecho = {"end_turn": RECEBIDA, "stop_sequence": RECEBIDA, "max_tokens": TRUNCADA, "pause_turn": TRUNCADA,
+    if buscas is None:
+        # Sem a contagem no uso, cada pedido de busca do modelo vale como piso.
+        buscas = sum(1 for b in blocos if b.get("type") == "server_tool_use")
+    if parada == "pause_turn":
+        # A busca não terminou: o texto é só o começo. Não é resposta, e a pergunta volta na próxima rodada.
+        return Resposta(ERRO, status=200, detalhe="a busca pausou mais vezes do que o limite de retomadas",
+                        tokens_entrada=entrada, tokens_saida=saida, buscas=buscas, cru=crus)
+    desfecho = {"end_turn": RECEBIDA, "stop_sequence": RECEBIDA, "max_tokens": TRUNCADA,
                 "refusal": RECUSADA}.get(str(parada))
     if desfecho is None:
         return Resposta(ERRO, status=200, detalhe=f"parada desconhecida: {parada}", cru=crus[-1])
     if parada == "refusal":
         avisos.append(f"recusa: {_dict(dados.get('stop_details')).get('category', 'sem categoria')}")
-    if parada == "pause_turn":
-        avisos.append("a busca pausou mais vezes do que o limite de retomadas")
     return _fechar(desfecho, "".join(texto), fontes=fontes.lista(), consultas=_sem_repetir(consultas),
-                   buscas=buscas if buscas is not None else 0, modelo=str(dados.get("model", "")),
+                   buscas=buscas, modelo=str(dados.get("model", "")),
                    tokens_entrada=entrada, tokens_saida=saida, status=200, detalhe="; ".join(avisos),
                    cru=crus[0] if len(crus) == 1 else crus)
 
@@ -325,9 +345,9 @@ def perguntar_chatgpt(pedido: Pedido, transporte: Transporte) -> Resposta:
                     continue
                 if parte.get("type") == "refusal":
                     recusa = True
-                    texto.append(str(parte.get("refusal", "")))
+                    texto.append(_texto(parte.get("refusal")))
                 elif parte.get("type") == "output_text":
-                    texto.append(str(parte.get("text", "")))
+                    texto.append(_texto(parte.get("text")))
                     for nota in _lista(parte.get("annotations")):
                         if isinstance(nota, dict) and nota.get("type") == "url_citation":
                             fontes.juntar(nota.get("url"), nota.get("title"), citada=True)
@@ -340,7 +360,9 @@ def perguntar_chatgpt(pedido: Pedido, transporte: Transporte) -> Resposta:
         return _fechar(RECUSADA, "".join(texto), detalhe="recusa", **comuns)
     if situacao == "incomplete":
         motivo = _dict(dados.get("incomplete_details")).get("reason", "sem motivo")
-        return _fechar(TRUNCADA, "".join(texto), detalhe=f"incompleta: {motivo}", **comuns)
+        # Cortada pelo filtro de conteúdo é recusa; cortada no teto de saída é resposta truncada.
+        return _fechar(RECUSADA if motivo == "content_filter" else TRUNCADA, "".join(texto),
+                       detalhe=f"incompleta: {motivo}", **comuns)
     if situacao != "completed":
         codigo = _dict(dados.get("error")).get("code", "sem código")
         return Resposta(ERRO, status=200, detalhe=f"situação {situacao}: {codigo}", cru=comuns["cru"])
@@ -367,6 +389,7 @@ def perguntar_perplexity(pedido: Pedido, transporte: Transporte) -> Resposta:
     assert dados is not None
     fontes, texto, consultas, blocos_de_busca = _Fontes(), [], [], 0
     por_numero: dict[int, tuple[object, object]] = {}
+    ambiguos: set[int] = set()
     for item in _lista(dados.get("output")):
         if not isinstance(item, dict):
             continue
@@ -376,19 +399,23 @@ def perguntar_perplexity(pedido: Pedido, transporte: Transporte) -> Resposta:
             for resultado in _lista(item.get("results")):
                 if isinstance(resultado, dict):
                     fontes.juntar(resultado.get("url"), resultado.get("title"))
-                    if _inteiro(resultado.get("id")) is not None:
-                        por_numero[resultado["id"]] = (resultado.get("url"), resultado.get("title"))
+                    numero = _inteiro(resultado.get("id"))
+                    if numero is not None:
+                        # Dois blocos de busca podem repetir o número: aí o marcador não diz qual página é.
+                        if numero in por_numero and por_numero[numero][0] != resultado.get("url"):
+                            ambiguos.add(numero)
+                        por_numero.setdefault(numero, (resultado.get("url"), resultado.get("title")))
         elif item.get("type") == "message":
             for parte in _lista(item.get("content")):
                 if isinstance(parte, dict) and parte.get("type") == "output_text":
-                    texto.append(str(parte.get("text", "")))
+                    texto.append(_texto(parte.get("text")))
                     for nota in _lista(parte.get("annotations")):
                         if isinstance(nota, dict) and nota.get("type") == "url_citation":
                             fontes.juntar(nota.get("url"), nota.get("title"), citada=True)
     inteiro = "".join(texto)
     # O marcador [n] do texto aponta para o resultado de número n.
     for numero in _MARCADOR_PERPLEXITY.findall(inteiro):
-        if int(numero) in por_numero:
+        if int(numero) in por_numero and int(numero) not in ambiguos:
             fontes.juntar(*por_numero[int(numero)], citada=True)
     uso = _dict(dados.get("usage"))
     invocacoes = _inteiro(_dict(_dict(uso.get("tool_calls_details")).get("search_web")).get("invocation"))
@@ -436,7 +463,7 @@ def perguntar_gemini(pedido: Pedido, transporte: Transporte) -> Resposta:
             return Resposta(RECUSADA, detalhe=f"recusa: {bloqueio}", buscas=0, **comuns)  # type: ignore[arg-type]
         return Resposta(ERRO, status=200, detalhe="resposta sem candidato", cru=comuns["cru"])
     candidato = candidatos[0]
-    texto = "".join(str(p.get("text", "")) for p in _lista(_dict(candidato.get("content")).get("parts"))
+    texto = "".join(_texto(p.get("text")) for p in _lista(_dict(candidato.get("content")).get("parts"))
                     if isinstance(p, dict) and not p.get("thought"))
     base = _dict(candidato.get("groundingMetadata"))
     citados = {i for apoio in _lista(base.get("groundingSupports")) if isinstance(apoio, dict)

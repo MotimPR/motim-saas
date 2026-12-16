@@ -78,7 +78,13 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
     if args.limite is not None and args.limite < 1:
         print("--limite precisa ser 1 ou mais", file=erro)
         return SAIDA_ARGUMENTO
-    escolhidos = tuple(config.motores[m] for m in args.motor if m in config.motores) or config.ativos()
+    pedidos = tuple(dict.fromkeys(args.motor))
+    fora = [m for m in pedidos if m not in config.motores]
+    if fora:
+        # Sem isto o motor pedido sumia e a rodada caía, calada, em todos os motores ligados.
+        print(f"motor sem seção na configuração: {', '.join(fora)}", file=erro)
+        return SAIDA_ARGUMENTO
+    escolhidos = tuple(config.motores[m] for m in pedidos) or config.ativos()
     if not escolhidos:
         print("nenhum motor ligado na configuração", file=erro)
         return SAIDA_FALHA
@@ -91,7 +97,8 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
           + (f", {ilegiveis} linhas ilegíveis no arquivo" if ilegiveis else ""), file=saida)
     for motor in escolhidos:
         print(f"  {motor.nome} ({motor.modelo}): {sum(1 for t in tarefas if t.motor.nome == motor.nome)}", file=saida)
-    print(f"  teto de busca: US$ {coleta.teto_de_busca(tarefas):.2f} (os tokens entram por cima)", file=saida)
+    print(f"  busca prevista: US$ {coleta.teto_de_busca(tarefas):.2f} (uma tentativa por pergunta; os tokens e as "
+          "novas tentativas entram por cima)", file=saida)
     if not tarefas:
         return SAIDA_OK
     if not args.apply:
@@ -115,11 +122,20 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
     print(f"gravadas {balanco.gravadas} de {len(tarefas)} ({desfechos}); {balanco.sem_busca} sem busca; "
           f"custo estimado US$ {balanco.custo_usd:.4f}"
           + (f" ({balanco.sem_custo} sem estimativa)" if balanco.sem_custo else ""), file=saida)
+    if balanco.custo_sem_resposta:
+        print(f"chamadas cobradas que não viraram resposta: US$ {balanco.custo_sem_resposta:.4f} estimados", file=saida)
     for nome, motivo in balanco.motores_parados.items():
         print(f"motor parado: {nome}: {motivo}", file=erro)
+    mudos = [m.nome for m in escolhidos
+             if any(t.motor.nome == m.nome for t in tarefas) and not balanco.por_motor[m.nome]]
+    for nome in mudos:
+        print(f"motor sem nenhuma resposta nesta execução: {nome}", file=erro)
     if balanco.falhas:
-        print(f"{len(balanco.falhas)} perguntas ficaram sem resposta. Repetir a rodada faz só o que falta.", file=erro)
-        return SAIDA_PARCIAL if balanco.gravadas else SAIDA_FALHA
+        print(f"{len(balanco.falhas)} perguntas ficaram sem resposta. Repetir a rodada, com as respostas gravadas na "
+              "pasta de dados, faz só o que falta.", file=erro)
+        # Parcial é só quando todo motor respondeu alguma coisa e nenhum parou: motor que não rodou é falha, para
+        # não passar por rodada sem menção.
+        return SAIDA_PARCIAL if balanco.gravadas and not mudos and not balanco.motores_parados else SAIDA_FALHA
     return SAIDA_OK
 
 
@@ -131,7 +147,7 @@ def _resumo(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
         return SAIDA_FALHA
     por_slug = {p.slug: p for p in pools}
     celulas, sem_pool, ilegiveis = leitura.celulas_da_rodada(dados, rodadas.conferir_rodada(rodada), por_slug)
-    print(f"rodada {rodada}: {len(celulas)} respostas"
+    print(f"rodada {rodada}: {len(celulas)} linhas"
           + (f", {sem_pool} de marca sem pool" if sem_pool else "")
           + (f", {ilegiveis} linhas ilegíveis" if ilegiveis else ""), file=saida)
     for pool in pools:
@@ -141,7 +157,8 @@ def _resumo(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
             p = leitura.placar(c for c in da_marca if c.linha["motor"] == nome)
             print(f"  {nome}: respostas {p.respostas}; marca no texto {_porcento(p.mencionada, p.respostas)}; "
                   f"site nas fontes {_porcento(p.nas_fontes, p.respostas)}; site citado "
-                  f"{_porcento(p.citada, p.respostas)}; sem busca {p.sem_busca}; US$ {p.custo_usd:.4f}", file=saida)
+                  f"{_porcento(p.citada, p.respostas)}; sem busca {p.sem_busca}; recusadas {p.recusadas}; "
+                  f"US$ {p.custo_usd:.4f}", file=saida)
         geral = leitura.placar(da_marca)
         if geral.concorrentes:
             print("  concorrentes no texto: " + ", ".join(f"{n} {q}" for n, q in geral.concorrentes[:8]), file=saida)
@@ -165,7 +182,10 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
         if args.comando == "rodada":
             return _rodada(args, config, pools, saida, erro, transporte, relogio, dormir or time.sleep)
         return _resumo(args, config, pools, saida, erro)
-    except (ErroConfigGeo, ErroPool, rodadas.ErroRodada) as exc:
+    except rodadas.ErroRodada as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_ARGUMENTO
+    except (ErroConfigGeo, ErroPool) as exc:
         print(f"erro: {exc}", file=erro)
         return SAIDA_FALHA
 

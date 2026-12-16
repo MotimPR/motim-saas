@@ -96,18 +96,23 @@ jobs:
           if [ -d saida_geo/rodadas ]; then
             { echo '```'; python -m motim_crawler.geo resumo --dados saida_geo ${MARCA:+--marca "$MARCA"}; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          # 5 é rodada parcial: parte das perguntas ficou sem resposta. As respostas gravadas valem, e o aviso fica no resumo.
+          # 5 é rodada parcial: todo motor respondeu alguma coisa e parte das perguntas ficou sem resposta. As respostas
+          # gravadas valem; a execução fica verde, com aviso.
           if [ "$codigo" -eq 5 ]; then
+            echo "::warning::Rodada parcial: parte das perguntas ficou sem resposta (ver o log do passo)."
             echo "Rodada parcial: parte das perguntas ficou sem resposta (ver o log do passo)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # Qualquer outro código diferente de zero deixa a execução vermelha, inclusive 7 (chave ausente): rodada que não rodou não pode passar por rodada sem menção.
+          # Qualquer outro código diferente de zero deixa a execução vermelha: 1 (nada gravado, motor parado ou motor sem
+          # nenhuma resposta) e 7 (chave ausente). Rodada ou motor que não rodou não pode passar por rodada sem menção.
+          # As respostas que foram gravadas sobem como artefato do mesmo jeito.
           exit "$codigo"
       - name: Guardar as respostas
         if: always() && hashFiles('saida_geo/rodadas/*.jsonl') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: geo-rodada-${{ github.run_id }}
+          # A tentativa entra no nome: reexecutar o mesmo run não pode perder as respostas por nome repetido.
+          name: geo-rodada-${{ github.run_id }}-${{ github.run_attempt }}
           path: saida_geo/rodadas/*.jsonl
           retention-days: 90
           if-no-files-found: error

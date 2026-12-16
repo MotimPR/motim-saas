@@ -5,6 +5,11 @@
   pedir ou uma espera crescente;
 - erro de conta (chave, saldo, corpo recusado) para o motor na rodada: as
   outras perguntas dele não são tentadas, porque dariam o mesmo erro;
+- o motor também para depois de algumas perguntas seguidas esgotarem as
+  tentativas sem nenhuma resposta: cota vencida chega como erro passageiro
+  (o 429 do Gemini), e insistir só gasta tempo;
+- chamada cobrada que não virou resposta (resposta vazia, busca que não
+  terminou) entra no balanço como custo sem resposta;
 - pergunta que falhou não ganha linha. Ela aparece na lista de falhas e a
   rodada sai como parcial.
 """
@@ -26,6 +31,8 @@ from motim_crawler.http import Transporte
 from motim_crawler.relogio import Relogio, iso
 
 ESPERA_MAXIMA = 60.0
+# Perguntas seguidas de um motor que esgotam as tentativas, sem resposta no meio, antes de o motor parar na rodada.
+FALHAS_SEGUIDAS_MAX = 3
 
 
 @dataclass(frozen=True)
@@ -48,25 +55,35 @@ class Balanco:
     sem_custo: int = 0
     falhas: list[tuple[Chave, str]] = field(default_factory=list)
     motores_parados: dict[str, str] = field(default_factory=dict)
+    por_motor: Counter = field(default_factory=Counter)
+    custo_sem_resposta: float = 0.0
 
 
 def planejar(pools: Iterable[Pool], motores_da_rodada: Iterable[ConfigMotor], feitas: set[Chave],
              limite: int | None = None) -> list[Tarefa]:
-    """As chamadas que faltam. ``limite`` corta o pool nas N primeiras perguntas ativas de cada marca."""
+    """As chamadas que faltam, uma por (marca, pergunta, motor), mesmo que um motor ou uma marca venha repetido.
+
+    ``limite`` corta o pool nas N primeiras perguntas ativas de cada marca.
+    """
     lista_motores = list(motores_da_rodada)
     tarefas = []
+    vistas = set(feitas)
     for pool in pools:
         ativos = pool.ativos()[:limite] if limite else pool.ativos()
         for prompt in ativos:
             for motor in lista_motores:
                 tarefa = Tarefa(pool, prompt, motor)
-                if tarefa.chave not in feitas:
+                if tarefa.chave not in vistas:
+                    vistas.add(tarefa.chave)
                     tarefas.append(tarefa)
     return tarefas
 
 
 def teto_de_busca(tarefas: Iterable[Tarefa]) -> float:
-    """O gasto máximo com busca do plano, em dólar. Os tokens entram por cima e dependem da resposta."""
+    """O gasto com busca do plano, em dólar, com uma tentativa por pergunta.
+
+    Os tokens entram por cima e dependem da resposta; nova tentativa e retomada de busca pausada também.
+    """
     return round(sum(t.motor.buscas_max * t.motor.preco_busca for t in tarefas), 4)
 
 
@@ -97,6 +114,7 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
           avisar: Callable[[str], None] | None = None) -> Balanco:
     balanco = Balanco()
     trava = threading.Lock()
+    seguidas: Counter = Counter()
 
     def falhou(tarefa: Tarefa, motivo: str) -> None:
         with trava:
@@ -112,12 +130,21 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
         inicio = time.monotonic()
         for tentativa in range(1, config.tentativas + 1):
             resposta = perguntar(pedido, transporte)
+            if resposta.desfecho not in motores.GRAVAVEIS:
+                perdido = resposta.custo_informado
+                if perdido is None:
+                    perdido = tarefa.motor.custo(resposta.tokens_entrada, resposta.tokens_saida, resposta.buscas or 0)
+                if perdido:
+                    with trava:
+                        balanco.custo_sem_resposta += perdido
             if resposta.desfecho in motores.GRAVAVEIS:
                 linha = _linha(tarefa, rodada, config, resposta, iso(relogio()), tentativa,
                                int((time.monotonic() - inicio) * 1000))
                 gravador.gravar(linha)
                 with trava:
                     balanco.gravadas += 1
+                    balanco.por_motor[nome] += 1
+                    seguidas[nome] = 0
                     balanco.desfechos[resposta.desfecho] += 1
                     balanco.sem_busca += 1 if not resposta.buscas else 0
                     if linha["custo_usd"] is None:
@@ -136,6 +163,11 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
             if tentativa < config.tentativas:
                 espera = resposta.espera if resposta.espera is not None else 2.0 ** (tentativa + 1)
                 dormir(min(espera, ESPERA_MAXIMA))
+        with trava:
+            seguidas[nome] += 1
+            if seguidas[nome] >= FALHAS_SEGUIDAS_MAX:
+                balanco.motores_parados.setdefault(
+                    nome, f"{seguidas[nome]} perguntas seguidas sem resposta; a última: {resposta.detalhe}")
         return falhou(tarefa, f"{resposta.detalhe} ({config.tentativas} tentativas)")
 
     def protegida(tarefa: Tarefa) -> None:
@@ -147,4 +179,5 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
     with ThreadPoolExecutor(max_workers=config.paralelo) as executor:
         list(executor.map(protegida, tarefas))
     balanco.custo_usd = round(balanco.custo_usd, 4)
+    balanco.custo_sem_resposta = round(balanco.custo_sem_resposta, 4)
     return balanco

@@ -55,6 +55,8 @@ def _padrao(apelido: str) -> re.Pattern[str]:
 def posicoes(texto: str, nome: Nome) -> list[int]:
     """As posições, em caracteres, de cada menção do nome no texto, sem contar duas vezes o mesmo trecho."""
     trechos: set[tuple[int, int]] = set()
+    # Acento decomposto (NFD) vira o caractere composto, para casar com o apelido escrito no pool.
+    texto = unicodedata.normalize("NFC", texto)
     plano = normalizar(texto)
     for apelido in nome.apelidos:
         trechos.update(m.span() for m in _padrao(normalizar(apelido)).finditer(plano))
