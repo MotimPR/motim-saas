@@ -1,0 +1,8 @@
+{
+  "name": "motim-saas-publicar",
+  "private": true,
+  "description": "Só o wrangler, com versão e lockfile fixos, para o workflow publicar-saas.yml (MOT-421). Não entra no build do app.",
+  "devDependencies": {
+    "wrangler": "4.175.0"
+  }
+}
