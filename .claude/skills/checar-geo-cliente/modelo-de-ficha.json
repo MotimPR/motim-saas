@@ -1,0 +1,56 @@
+{
+ "marca": "Nome do cliente",
+ "oQueFaz": "Uma frase: o que a empresa faz e para quem.",
+ "dominio": "exemplo.com.br",
+ "sufixoDoTitulo": " | Nome do cliente",
+ "limites": {
+  "titulo": 65,
+  "descricaoMin": 120,
+  "descricaoMax": 160,
+  "faq": 3
+ },
+ "exigirDado": true,
+ "emResumo": null,
+ "exigirFontes": false,
+ "autoriaSoPelaMarca": false,
+ "fontesDeDados": [
+  "Relatório ou pesquisa que o cliente aprovou como fonte"
+ ],
+ "linksInternosMinimos": 2,
+ "paginasDeConversao": [
+  "/contato/"
+ ],
+ "paginas": [
+  {
+   "url": "/",
+   "titulo": "Título da página inicial"
+  },
+  {
+   "url": "/contato/",
+   "titulo": "Contato"
+  }
+ ],
+ "paginasDeReferencia": [
+  {
+   "titulo": "Página de que só se sabe o título, sem o endereço final"
+  }
+ ],
+ "termos": {
+  "Termo certo": [
+   "variação errada 1",
+   "variação errada 2"
+  ]
+ },
+ "termosProibidos": [],
+ "jargao": [],
+ "conferirQuandoAparecer": [
+  {
+   "termos": [
+    "cliente",
+    "parceiro"
+   ],
+   "oQueConferir": "O texto cita cliente ou parceiro: confirme a autorização de uso do nome."
+  }
+ ],
+ "proibirTravessao": false
+}
