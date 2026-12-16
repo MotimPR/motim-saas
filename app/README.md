@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 16/12/2026, criação (MOT-419, parte de MOT-417): casca com login do Google, menu dos módulos, seletores e a seção 1 do módulo Presença em IA.
+> Última atualização: 16/12/2026, seção "Publicação" (MOT-421).
+> 16/12/2026, criação (MOT-419, parte de MOT-417): casca com login do Google, menu dos módulos, seletores e a seção 1 do módulo Presença em IA.
 
 App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://saas.motim.cc`). Não tem servidor próprio: lê o Supabase do `motim-editor` direto do navegador. Desenho em `design/front_saas.md`, protótipo em `design/front_saas_prototipo.html`.
 
@@ -31,3 +32,12 @@ No modo de demonstração, `?tela=entrar` e `?tela=sem-acesso` (com `&motivo=for
 A rodada do monitor de GEO calcula a leitura em Python e grava em `geo.paineis` (MOT-418). O app pega a rodada mais nova da marca que tem painel e, nela, o painel de `gerado_em` mais novo, e desenha sem refazer conta nem frase: as frases vêm prontas no JSON (`leitura.secoes` e `textos.pagina`), e o app só formata número igual ao painel estático (`src/painel/numeros.ts`). Uma `versao` do JSON que o app não conhece aparece como aviso, sem desenhar. O contrato do JSON está no corpo da PR do MOT-419.
 
 Os dados de `src/demo/` são inventados (marca fictícia "Marca Exemplo") e só servem ao modo de demonstração e aos testes. Resposta coletada de verdade é dado de cliente e não entra no git.
+
+## Publicação (MOT-421)
+
+O workflow `.github/workflows/publicar-saas.yml` publica no projeto Pages `motim-saas` (branch de produção `main`, domínio `saas.motim.cc`) a cada merge no `main` que mexe em `app/`, e também por disparo manual a partir do `main`. PR nenhuma publica.
+
+- O job `construir` roda `npm ci`, os testes e o build, sem segredo nenhum, e guarda o `dist`.
+- O job `publicar` instala só o wrangler, com a versão e o lockfile de `app/publicar/` e sem scripts de instalação. Ele publica o `dist` com o segredo `CLOUDFLARE_API_TOKEN` (um token só com "Cloudflare Pages: Edit" na conta da MOTIM, criado pelo Felipe). No fim, confere que `saas.motim.cc` serve o bundle deste commit.
+
+Para subir a versão do wrangler, troque a versão em `app/publicar/package.json` e regenere o lockfile com `npm install --package-lock-only`.

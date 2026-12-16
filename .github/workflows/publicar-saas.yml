@@ -1,0 +1,111 @@
+# Publica o app do SaaS (app/) no Cloudflare Pages, projeto motim-saas (saas.motim.cc), a cada merge no main que
+# mexe no app (MOT-421, caminho B, decisão do Felipe em 16/12/2026).
+#
+# - Só do main: push no main ou disparo manual a partir do main. PR nenhuma publica, nem em prévia.
+# - Dois jobs. "construir" roda os testes e o build do app SEM segredo nenhum e guarda o dist. "publicar" recebe o
+#   dist pronto, instala só o wrangler (versão e lockfile fixos em app/publicar/, sem scripts de instalação) e é o
+#   único que lê o segredo CLOUDFLARE_API_TOKEN. Nenhuma dependência do app roda com o token por perto.
+# - O token é do Felipe: só "Cloudflare Pages: Edit" na conta da MOTIM. O id da conta não é segredo.
+# - Nada de segredo vai para o build: a única configuração no navegador é a chave pública do Supabase, que está no
+#   código (app/src/config.ts), e o build termina com app/scripts/conferir_build.mjs.
+# - No fim, confere que saas.motim.cc serve o index.html deste commit (o mesmo bundle com hash do dist).
+
+name: Publicar o app do SaaS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/publicar-saas.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Dois merges seguidos: o segundo espera o primeiro terminar, e o último a publicar é o mais novo.
+concurrency:
+  group: publicar-saas
+  cancel-in-progress: false
+
+jobs:
+  construir:
+    name: construir (testes e build, sem segredo)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Instalar as dependências do lockfile
+        run: npm ci --no-audit --no-fund
+      - name: Rodar os testes
+        run: npm test
+      - name: Build de produção e conferência
+        run: npm run build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: saas-dist
+          path: app/dist
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
+
+  publicar:
+    name: publicar no Pages (motim-saas, main)
+    needs: construir
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: app/publicar
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: saas-dist
+          path: dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Instalar só o wrangler (lockfile, sem scripts)
+        working-directory: app/publicar
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Conferir o dist antes de publicar
+        run: |
+          test -f dist/index.html
+          grep -q "default-src 'none'" dist/_headers
+          if grep -rIlE 'sb_secret_[A-Za-z0-9_-]{8,}' dist; then echo "chave secreta no dist"; exit 1; fi
+      - name: Publicar
+        working-directory: app/publicar
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 80cce494e400ae9aab68827c8e2f6409
+          WRANGLER_SEND_METRICS: "false"
+          WRANGLER_HIDE_BANNER: "true"
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "falta o segredo CLOUDFLARE_API_TOKEN"; exit 1; }
+          npx --no-install wrangler pages deploy "$GITHUB_WORKSPACE/dist" \
+            --project-name=motim-saas --branch=main \
+            --commit-hash="$GITHUB_SHA" --commit-message="main $GITHUB_SHA" --commit-dirty=true
+      - name: Conferir que saas.motim.cc serve este commit
+        run: |
+          esperado="$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' dist/index.html | head -1)"
+          test -n "$esperado" || { echo "index.html sem o bundle"; exit 1; }
+          for tentativa in $(seq 1 12); do
+            if curl -fsS --max-time 15 "https://saas.motim.cc/?publicado=$GITHUB_SHA" | grep -qF "$esperado"; then
+              echo "saas.motim.cc serve $esperado (tentativa $tentativa)"; exit 0
+            fi
+            sleep 10
+          done
+          echo "saas.motim.cc não serve $esperado depois de 2 minutos"; exit 1
