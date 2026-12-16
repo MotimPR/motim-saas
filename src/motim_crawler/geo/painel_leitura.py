@@ -58,6 +58,9 @@ TIPOS = {
     "rede_social": ("Redes sociais", "de redes sociais"),
     "governo_academia": ("Governo e universidades", "de sites de governo e de universidades"),
     "agencia": ("Agências de comunicação", "de sites de agências de comunicação"),
+    "agencia_marketing": ("Agências de marketing", "de sites de agências de marketing"),
+    "ferramenta": ("Ferramentas e plataformas", "de sites de ferramentas e plataformas"),
+    "associacao": ("Associações do setor", "de sites de associações do setor"),
     "nao_classificado": ("Ainda sem tipo", "de sites ainda sem tipo"),
     "sem_dominio": ("Sem endereço legível", "de fontes sem endereço legível"),
 }
@@ -603,10 +606,12 @@ def frase_materias(dados: dict, r: Recorte, t: TextoDaMarca) -> dict:
                 "sinal": _sinal("sem_dado", "sem medida nesta IA"),
                 "apoio": "Escolha outra IA, ou todas, para ver as matérias de PR."}
     n, lidas, citadas = len(cadastro), rec["lidas"], rec["citadas"]
+    # Concordância: "1 das 650 matérias foi lida", "2 das 650 matérias foram lidas" (leitura real de 16/12).
+    lidas_txt = f"{num(lidas)} das {num(n)} matérias {'foi lida' if lidas == 1 else 'foram lidas'}"
     if citadas:
-        resposta = f"Chega: {lidas} das {num(n)} matérias foram lidas, {citadas} citadas."
+        resposta = f"Chega: {lidas_txt}, {num(citadas)} {'citada' if citadas == 1 else 'citadas'}."
     elif lidas:
-        resposta = f"Só como leitura: {lidas} das {num(n)} matérias foram lidas e nenhuma citada."
+        resposta = f"Só como leitura: {lidas_txt} e nenhuma citada."
     else:
         resposta = f"Ainda não: nenhuma das {num(n)} matérias apareceu entre as fontes."
     item = dados["visao_geral"][r.janela][r.filtro][r.chave]
@@ -695,16 +700,22 @@ def frase_confianca(dados: dict, r: Recorte, t: TextoDaMarca, coleta: dict) -> d
     sem_rodada = len(coleta["sem_rodada"])
     periodo = f"em {plural(rodadas, 'dia', 'dias')} de coleta" if rodadas > 1 else "na rodada de " + ddmm(
         dados["janelas"][r.janela]["dias"][0])
-    if faltas == 0 and not sem_rodada:
+    partes = []
+    if faltas:
+        partes.append(f"{'faltou' if faltas == 1 else 'faltaram'} {num(faltas)} de {num(esperadas)} respostas")
+    if sem_rodada:
+        partes.append(f"{plural(sem_rodada, 'dia útil ficou', 'dias úteis ficaram')} sem coleta")
+    if rodadas < INDICATIVO_RODADAS:
+        # A frase segue o selo: com poucas rodadas o selo é "cedo para dizer", e um "Dá" ao lado dele se
+        # contradiz (Felipe, 16/12). A coleta completa vira a segunda frase.
+        coleta_txt = (f"A coleta veio completa, {num(coleta['recebidas'])} de {num(esperadas)} respostas."
+                      if not partes else f"Na coleta, {lista(partes)}.")
+        resposta = f"Ainda é cedo: {plural(rodadas, 'rodada', 'rodadas')} no período. {coleta_txt}"
+    elif faltas == 0 and not sem_rodada:
         resposta = f"Dá. Nenhuma resposta faltou {periodo}."
     elif taxa <= FALTA_ACEITAVEL and not sem_rodada:
         resposta = f"Dá. {'Faltou' if faltas == 1 else 'Faltaram'} só {num(faltas)} de {num(esperadas)} respostas."
     else:
-        partes = []
-        if faltas:
-            partes.append(f"{'faltou' if faltas == 1 else 'faltaram'} {num(faltas)} de {num(esperadas)} respostas")
-        if sem_rodada:
-            partes.append(f"{plural(sem_rodada, 'dia útil ficou', 'dias úteis ficaram')} sem coleta")
         resposta = f"Com cuidado: {lista(partes)}."
     detalhe = f"{num(coleta['recebidas'])} de {num(esperadas)} respostas"
     if rodadas < INDICATIVO_RODADAS:

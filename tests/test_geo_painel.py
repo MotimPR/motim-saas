@@ -256,7 +256,12 @@ def test_configuracao_de_tipos_e_de_links(tmp_path: Path):
     # Agência fora da lista de concorrentes tem tipo próprio; a que está no pool aparece como concorrente.
     assert tipos.tipo("www.grupoinpress.com.br") == "agencia"
     assert tipos.tipo("agencies.semrush.com") == "lista_ranking" and tipos.tipo("semrush.com") is None
-    pool = next(p for p in carregar_pools(PASTA_POOLS_PADRAO) if p.slug == "motim")
+    # Os 3 tipos da 2ª leva (Felipe, 16/12), com subdomínio coberto pelo domínio.
+    assert tipos.tipo("jobs.prsa.org") == "associacao" and tipos.tipo("learn.meltwater.com") == "ferramenta"
+    assert tipos.tipo("conversion.com.br") == "agencia_marketing"
+    # Páginas do Google seguem fora do dicionário: cada uma é de um tipo diferente.
+    assert tipos.tipo("sites.google.com") is None and tipos.tipo("services.google.com") is None
+    pool =next(p for p in carregar_pools(PASTA_POOLS_PADRAO) if p.slug == "motim")
     assert painel._tipo("www.grupoinpress.com.br", pool, tipos) == "agencia"
     assert painel._tipo("dialetto.com.br", pool, tipos) == "concorrente"
     # Todo tipo que o painel conhece tem nome na página: um tipo novo sem nome apareceria cru ("agencia").
