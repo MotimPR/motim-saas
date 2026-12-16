@@ -1,6 +1,7 @@
 # Front do SaaS da MOTIM: casca e módulo Presença em IA
 
-> Última atualização: 16/12/2026, seção 3 alinhada à migração da PR do banco (quem é membro exige identidade do Google).
+> Última atualização: 16/12/2026, seção 3: o app lê só por funções do banco (decisão do Felipe, MOT-419).
+> 16/12/2026, seção 3 alinhada à migração da PR do banco (quem é membro exige identidade do Google).
 > 16/12/2026, respostas do Felipe à seção 5: a primeira lista de membros é só ele; o endereço é `saas.motim.cc`, no ar desde 16/12.
 > 16/12/2026, decisão do Felipe pelo caminho B (seção 2): as sete perguntas em React, lendo do banco a leitura calculada pelo Python.
 > 16/12/2026, criação (MOT-417). Desenho das telas da primeira versão do front, com o protótipo em `design/front_saas_prototipo.html`.
@@ -105,6 +106,7 @@ Esboço para a PR do banco (a PR terá o desenho completo e a revisão adversari
 - **Esquema `saas`:** a tabela `membros` (e-mail, nome, papel, ativo, desde quando) e a função `saas.e_membro()`, que devolve verdadeiro só para conta logada com identidade do Google, e-mail verificado pelo Google, @motim.cc e com linha ativa em `membros`. O e-mail confirmado da conta não basta: o projeto já tem contas por e-mail e senha. A migração está em `banco_central/migracoes/a_aplicar/saas_geo_1_membros_e_presenca_em_ia.sql`.
 - **Esquema `geo`:** `rodadas`, `respostas` (com a linha inteira do `.jsonl` da rodada), `fontes` e `paineis` (rodada, versão do cálculo, leitura em JSON, gerado em).
 - **Leitura:** toda tabela de `geo` e `saas` com regra de acesso por linha: só lê quem passa em `saas.e_membro()`. A chave pública do Supabase fica no navegador, então essa regra é a única barreira; o teste da PR tenta ler com uma conta de fora e com a chave pública direto na API.
+- **Leitura só por funções (decisão do Felipe em 16/12/2026, MOT-419):** a conta logada não tem select direto em tabela nenhuma de `saas` e `geo`. O app lê só por `geo.listar_rodadas()` e `geo.ler_painel(marca, rodada)`, que devolvem zero linhas para quem não é membro, e chama `saas.e_membro()` para decidir entre a casca e a tela "Sem acesso". Assim, a estimativa de contagem do PostgREST não mostra nem o total de linhas a quem não é membro (achado 2 da revisão da PR 61). Migração `saas_geo_2_leitura_por_funcao`.
 - **Escrita:** só a rodada agendada, com a chave de serviço como segredo do GitHub. Nenhuma tela escreve no `geo`.
 - **Cadastro:** só o Felipe inclui e tira pessoas de `membros` (primeira versão por SQL; tela de membros depois).
 - **Primeira lista (decisão do Felipe, 16/12/2026):** só `felipe.morgan@motim.cc`, com o papel `admin`. Os outros papéis e o fechamento de módulo por papel ficam para quando a segunda pessoa entrar; até lá, todo membro vê todos os módulos.
