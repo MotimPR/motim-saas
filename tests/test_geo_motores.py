@@ -288,3 +288,38 @@ def test_o_429_do_google_diz_qual_cota_estourou():
     # Sem os detalhes, o texto fica como era.
     simples = perguntar("gemini", falso.TransporteGeoFalso(gemini=[falso.erro(429, "RESOURCE_EXHAUSTED")]))
     assert "[cota" not in simples.detalhe
+
+
+def test_gemini_na_forma_da_resposta_real():
+    """A forma das duas primeiras respostas reais (16/12/2026), com conteúdo sintético.
+
+    Sem parte de raciocínio e sem contagem de raciocínio no uso; a parte de texto traz ``thoughtSignature``; o mesmo
+    endereço aparece em mais de um trecho; todo trecho é citado por algum apoio.
+    """
+    redirecionador = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/"
+    trechos = [("a1", "acme.example"), ("b2", "rival.example"), ("a1", "acme.example"), ("c3", "guia.example")]
+    corpo = {"candidates": [{"index": 0, "finishReason": "STOP",
+                             "content": {"role": "model", "parts": [{"text": "A Acme é uma boa opção.",
+                                                                     "thoughtSignature": "s" * 224}]},
+                             "groundingMetadata": {
+                                 "webSearchQueries": ["melhor agência sintética", "agências sintéticas destaque"],
+                                 "searchEntryPoint": {"renderedContent": "<div>" + "w" * 50 + "</div>"},
+                                 "groundingChunks": [{"web": {"uri": redirecionador + c, "title": t}}
+                                                     for c, t in trechos],
+                                 "groundingSupports": [
+                                     {"segment": {"startIndex": 0, "endIndex": 6, "text": "A Acme"},
+                                      "groundingChunkIndices": [0, 1]},
+                                     {"segment": {"startIndex": 7, "endIndex": 20, "text": "é uma boa"},
+                                      "groundingChunkIndices": [2, 3]}]}}],
+             "usageMetadata": {"promptTokenCount": 27, "candidatesTokenCount": 862, "totalTokenCount": 889,
+                               "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 27}],
+                               "serviceTier": "standard"},
+             "modelVersion": "gemini-3.5-flash-lite", "responseId": "resposta-sintetica"}
+    resposta = perguntar("gemini", falso.TransporteGeoFalso(gemini=[falso._http(corpo)]))
+
+    assert resposta.desfecho == motores.RECEBIDA and resposta.texto == "A Acme é uma boa opção."
+    assert (resposta.tokens_entrada, resposta.tokens_saida, resposta.buscas) == (27, 862, 2)
+    # Quatro trechos, três páginas: o endereço repetido é uma fonte só.
+    assert [(f.dominio, f.citada) for f in resposta.fontes] == [
+        ("acme.example", True), ("rival.example", True), ("guia.example", True)]
+    assert "renderedContent" not in json.dumps(resposta.cru)
