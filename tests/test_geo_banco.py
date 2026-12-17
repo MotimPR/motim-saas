@@ -756,18 +756,43 @@ def test_main_sha_ausente_ou_fora_do_formato_nao_chama_nada(dados, paineis, topo
     assert codigo == SAIDA_SEM_CONFIGURAR and "MAIN_SHA" in erro and servidor.requisicoes == []
 
 
-def test_reexecucao_de_commit_que_nao_e_o_topo_da_main_nao_grava_o_painel(dados, rodar, paineis):
+@pytest.mark.parametrize("calculo", ["diferente", "", None, "IGUAL"])
+def test_reexecucao_com_calculo_velho_nao_grava_o_painel_e_fica_vermelha(dados, rodar, paineis, calculo):
     """O "Re-run" de uma execução antiga: as respostas vão ao banco, e o painel do código velho não passa à frente."""
     servidor = com_rodada(dados, rodar)
     escrever_painel(paineis, painel_json(aviso="cálculo novo"))
     assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
     escrever_painel(paineis, painel_json(aviso="cálculo velho"))
-    velho = {**AMBIENTE_PAINEL, "GITHUB_SHA": "a" * 40}
+    velho = {**AMBIENTE_PAINEL, "GITHUB_SHA": "a" * 40, **({} if calculo is None else {"CALCULO_DO_TOPO": calculo})}
     codigo, saida, erro = gravar_paineis(servidor, paineis, "--dados", str(dados), ambiente=velho, agora=T2)
-    assert codigo == SAIDA_OK and "não é o topo da main" in erro and "aaaaaaaaaaaa" in erro
+    assert codigo == SAIDA_FALHA and "o cálculo do painel mudou na main" in erro and "aaaaaaaaaaaa" in erro
+    assert '"só gravar"' in erro
     assert [(p["versao_calculo"], p["leitura"]["aviso"]) for p in servidor.tabelas["paineis"]] == [
         (VERSAO_CALCULO, "cálculo novo")]
     assert "acme 2026-12-16: 1 coletas no banco" in saida, "as respostas da reexecução vão ao banco do mesmo jeito"
+
+
+def test_outro_commit_com_o_mesmo_calculo_grava_o_painel(dados, rodar, paineis):
+    """Um merge que não mexe no cálculo entrou durante a execução: o painel dela grava e vira o que o app lê."""
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json(aviso="topo"))
+    assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
+    escrever_painel(paineis, painel_json(aviso="mesmo cálculo"))
+    mesmo = {**AMBIENTE_PAINEL, "GITHUB_SHA": "a" * 40, "CALCULO_DO_TOPO": "igual"}
+    codigo, saida, _ = gravar_paineis(servidor, paineis, ambiente=mesmo, agora=T2)
+    assert codigo == SAIDA_OK and "mas o cálculo do painel é o mesmo: grava" in saida
+    assert [(p["versao_calculo"], p["leitura"]["aviso"]) for p in servidor.tabelas["paineis"]] == [
+        (VERSAO_CALCULO, "topo"), ("v2-aaaaaaaaaaaa", "mesmo cálculo")]
+
+
+def test_sha_com_o_mesmo_prefixo_do_topo_nao_e_o_topo(dados, rodar, paineis):
+    """O versao_calculo leva só 12 caracteres do sha; a trava compara os 40."""
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json())
+    vizinho = {**AMBIENTE_PAINEL, "GITHUB_SHA": SHA[:12] + "f" * 28, "CALCULO_DO_TOPO": "diferente"}
+    codigo, _, erro = gravar_paineis(servidor, paineis, ambiente=vizinho)
+    assert codigo == SAIDA_FALHA and "o cálculo do painel mudou na main" in erro
+    assert servidor.posts("paineis") == []
 
 
 def test_painel_fora_do_formato_nao_para_o_das_outras_marcas(dados, rodar, paineis):
