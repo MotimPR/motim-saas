@@ -25,12 +25,16 @@ _CONFLITO = {t: ",".join(c) for t, c in _UNICAS.items()}
 
 
 class PostgrestFalso:
-    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, order, limit e offset.
+    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, gt, order e limit.
 
     Em ``paineis``, o POST é upsert (merge-duplicates: a linha que existe é atualizada). O select aceita apelido
     (``instante:coletado_em``) e caminho JSON (``versao:leitura->versao``, ``texto:registro->texto``). Com
     ``prefer: count=exact``, devolve o ``content-range`` com o total do filtro (``contagem_a_mais`` o falseia e
     ``sem_contagem`` o omite).
+
+    Como o Postgres, sem ``order`` não há ordem garantida: o GET sem ``order=id`` é recusado (revisão da #91, achado
+    25), e as linhas são devolvidas na ordem inversa da inserção antes de ordenar. ``registros_lidos`` conta, como o
+    plano Seq Scan + Sort, cada linha do filtro cujo ``registro`` o select pede, antes de cortar no ``limit`` (achado 75).
     """
 
     def __init__(self) -> None:
@@ -43,6 +47,7 @@ class PostgrestFalso:
         self.contagem_a_mais = 0  # negativo: o servidor conta menos linhas do que devolve
         self.contagem_so_em: str | None = None  # a contagem errada só nesta tabela (None: em todas)
         self.sem_contagem = False
+        self.registros_lidos = 0
 
     def __call__(self, req: Requisicao) -> RespostaHttp:
         self.requisicoes.append(req)
@@ -89,13 +94,14 @@ class PostgrestFalso:
     def _get(self, tabela: str, consulta: list[tuple[str, str]], req: Requisicao) -> RespostaHttp:
         assert req.cabecalhos["accept-profile"] == "geo"
         assert req.corpo is None
-        linhas = list(self.tabelas[tabela])
-        colunas, limite, deslocamento = None, None, 0
+        linhas = list(reversed(self.tabelas[tabela]))
+        colunas, limite, deslocamento, ordem = None, None, 0, None
         for nome, valor in consulta:
             if nome == "select":
                 colunas = valor.split(",")
             elif nome == "order":
                 assert valor == "id"
+                ordem = valor
             elif nome == "limit":
                 limite = int(valor)
             elif nome == "offset":
@@ -109,8 +115,11 @@ class PostgrestFalso:
                 linhas = [l for l in linhas if str(l[nome]) in lista]
             else:
                 raise AssertionError(f"filtro não suportado: {nome}={valor}")
+        assert ordem == "id", "GET sem order=id: o Postgres não garante ordem nenhuma"
         linhas.sort(key=lambda l: l["id"])
         total = len(linhas)
+        if any("registro->" in c for c in colunas):
+            self.registros_lidos += total
         linhas = linhas[deslocamento:deslocamento + min(limite or self.teto, self.teto)]
         corpo = [{c.split(":")[0]: self._coluna(l, c) for c in colunas} for l in linhas]
         cabecalhos = {"content-type": "application/json"}
@@ -423,17 +432,36 @@ def test_erro_passageiro_tenta_de_novo(dados, rodar):
     assert len(servidor.tabelas["respostas"]) == 1
 
 
-def test_erro_da_api_mostra_codigo_e_mensagem_sem_detalhes(dados, rodar):
+def test_erro_da_api_mostra_so_o_status_e_o_codigo(dados, rodar):
     gravar_arquivo(dados, "2026-12-16", linha())
     servidor = PostgrestFalso()
     corpo = {"code": "42501", "message": "permission denied for table rodadas sb_secret_Abc123Def456Ghi789Jkl",
-             "details": "Failing row contains (DETALHE-COM-VALOR)", "hint": None}
+             "details": "Failing row contains (DETALHE-COM-VALOR)", "hint": "DICA-COM-VALOR"}
     servidor.falhas = [RespostaHttp(403, {}, json.dumps(corpo).encode())]
     codigo, _, erro = rodar(servidor)
     assert codigo == SAIDA_FALHA
-    assert "acme 2026-12-16: gravar a rodada: HTTP 403 42501: permission denied for table rodadas [oculto]" in erro
-    assert "DETALHE-COM-VALOR" not in erro and "Abc123" not in erro
+    assert "erro: acme 2026-12-16: acme 2026-12-16: gravar a rodada: HTTP 403 42501\n" in erro
+    for trecho in ("permission denied", "DETALHE-COM-VALOR", "DICA-COM-VALOR", "Abc123"):
+        assert trecho not in erro
     assert len(servidor.requisicoes) == 1  # 4xx não tenta de novo
+
+
+@pytest.mark.parametrize("status", [400, 500])
+def test_valor_ecoado_pelo_postgres_nao_vai_ao_log_publico(dados, status, capsys):
+    # MOT-434: o 22P02 cita o valor recusado, que pode ser trecho de resposta de cliente. O log do Actions é público.
+    valor = "TRECHO-DE-RESPOSTA-DE-CLIENTE"
+    corpo = {"code": "22P02", "message": f'invalid input syntax for type integer: "{valor}"',
+             "details": f"Token \"{valor}\" is invalid.", "hint": f"valor: {valor}"}
+    gravar_arquivo(dados, "2026-12-16", linha())
+    servidor = PostgrestFalso()
+    servidor.falhas = [RespostaHttp(status, {}, json.dumps(corpo).encode())] * banco.TENTATIVAS
+    # A saída padrão do comando (sys.stdout e sys.stderr), como no passo do workflow.
+    codigo = main(["--dados", str(dados)], transporte=servidor, ambiente=AMBIENTE, dormir=lambda _: None)
+    capturado = capsys.readouterr()
+    assert codigo == SAIDA_FALHA
+    assert f"HTTP {status} 22P02" in capturado.err
+    for texto in (capturado.out, capturado.err):
+        assert valor not in texto and "invalid input syntax" not in texto
 
 
 def test_redirecionamento_e_falha_sem_seguir(dados, rodar):
@@ -845,7 +873,7 @@ def test_erro_da_api_no_painel_e_falha(dados, rodar, paineis):
     escrever_painel(paineis, painel_json())
     servidor.falhas = [RespostaHttp(400, {}, b'{"code": "PGRST100", "message": "pedido recusado"}')]
     codigo, _, erro = gravar_paineis(servidor, paineis)
-    assert codigo == SAIDA_FALHA and "HTTP 400 PGRST100: pedido recusado" in erro
+    assert codigo == SAIDA_FALHA and "HTTP 400 PGRST100" in erro and "pedido recusado" not in erro
     assert servidor.tabelas["paineis"] == []
 
 
@@ -874,3 +902,71 @@ def test_dados_e_paineis_na_mesma_chamada(dados, paineis):
     servidor.tabelas["paineis"][0]["gerado_em"] = "2030-01-01T00:00:00+00:00"
     servidor.tabelas["paineis"][0]["versao_calculo"] = "v2-outro"
     assert gravar_paineis(servidor, paineis, "--dados", str(dados))[0] == SAIDA_FALHA
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A leitura paginada (_Cliente.ler) e a leitura por id (_Cliente.ler_por_ids), com páginas forjadas
+
+
+def _cliente(paginas: list[list[dict]], requisicoes: list[Requisicao] | None = None) -> banco._Cliente:
+    """Um cliente cujo servidor devolve as páginas dadas, uma por GET, e depois página vazia."""
+    fila = list(paginas)
+
+    def transporte(req: Requisicao) -> RespostaHttp:
+        if requisicoes is not None:
+            requisicoes.append(req)
+        corpo = fila.pop(0) if fila else []
+        return RespostaHttp(200, {"content-type": "application/json"}, json.dumps(corpo).encode())
+
+    return banco._Cliente(URL, CHAVE, transporte, lambda _: None)
+
+
+@pytest.mark.parametrize("paginas", [
+    # N4: a 2ª página não anda para a frente (id repetido ou menor): leria em laço ou perderia linhas.
+    [[{"id": 1}, {"id": 5}], [{"id": 5}]],
+    [[{"id": 1}, {"id": 5}], [{"id": 3}]],
+    # N5: id que não é inteiro (texto, número quebrado, booleano, ausente) não serve de chave para id=gt.
+    [[{"id": "7"}]],
+    [[{"id": 7.0}]],
+    [[{"id": True}]],
+    [[{"x": 1}]],
+], ids=["repetido", "menor", "texto", "quebrado", "booleano", "ausente"])
+def test_pagina_sem_id_inteiro_e_crescente_e_erro(paginas):
+    with pytest.raises(banco.ErroBanco, match="página sem id crescente"):
+        _cliente(paginas).ler("respostas", "id", [], "teste")
+
+
+def test_ler_pede_a_pagina_seguinte_depois_do_ultimo_id():
+    requisicoes: list[Requisicao] = []
+    lidas = _cliente([[{"id": 2}, {"id": 9}], [{"id": 11}]], requisicoes).ler("respostas", "id", [], "teste")
+    assert [l["id"] for l in lidas] == [2, 9, 11]
+    consultas = [dict(parse_qsl(urlsplit(r.url).query)) for r in requisicoes]
+    assert [c.get("id") for c in consultas] == [None, "gt.9", "gt.11"]
+    assert all(c["order"] == "id" for c in consultas)
+
+
+def test_ler_por_ids_pede_pela_chave_e_completa_o_que_o_teto_cortou():
+    requisicoes: list[Requisicao] = []
+    cliente = _cliente([[{"id": 3, "t": "c"}, {"id": 8, "t": "h"}], [{"id": 12, "t": "l"}]], requisicoes)
+    lidas = cliente.ler_por_ids("respostas", "id,t", [12, 3, 8], "teste")
+    assert [l["id"] for l in lidas] == [3, 8, 12]
+    consultas = [dict(parse_qsl(urlsplit(r.url).query)) for r in requisicoes]
+    assert [c["id"] for c in consultas] == ["in.(3,8,12)", "in.(12)"]
+    assert all(c["order"] == "id" and "offset" not in c for c in consultas)
+
+
+@pytest.mark.parametrize("paginas, trecho", [
+    ([[{"id": 3}, {"id": 4}]], "voltou uma linha que não foi pedida"),
+    ([[{"id": 3}], [{"id": 3}]], "voltou uma linha que não foi pedida"),
+    ([[{"id": 3}]], "1 de 2 linhas pedidas por id não voltaram"),
+    ([[{"id": "3"}]], "linha sem id"),
+], ids=["outro_id", "repetida", "faltou", "id_texto"])
+def test_ler_por_ids_exige_exatamente_os_ids_pedidos(paginas, trecho):
+    with pytest.raises(banco.ErroBanco, match=trecho):
+        _cliente(paginas).ler_por_ids("respostas", "id", [3, 8], "teste")
+
+
+def test_ler_por_ids_recusa_pedido_fora_do_formato():
+    for ids in ([3, 3], [3, True], [3, "8"]):
+        with pytest.raises(banco.ErroBanco, match="ids pedidos fora do formato"):
+            _cliente([]).ler_por_ids("respostas", "id", ids, "teste")

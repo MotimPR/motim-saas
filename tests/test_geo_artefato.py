@@ -34,7 +34,7 @@ def _gpg() -> str:
     return caminho
 
 
-def _par(pasta: Path, nome: str) -> tuple[str, str]:
+def _par(pasta: Path, nome: str) -> tuple[str, str, str]:
     gpg, casa = _gpg(), artefato._pasta_para_gpg(str(pasta))
     pasta.mkdir(parents=True)
     base = [gpg, "--homedir", casa, "--batch", "--pinentry-mode", "loopback", "--passphrase", ""]
@@ -42,14 +42,33 @@ def _par(pasta: Path, nome: str) -> tuple[str, str]:
                    capture_output=True)
     publica = subprocess.run([*base, "--armor", "--export"], check=True, capture_output=True).stdout.decode()
     privada = subprocess.run([*base, "--armor", "--export-secret-keys"], check=True, capture_output=True).stdout.decode()
+    colunas = subprocess.run([*base, "--with-colons", "--list-keys"], check=True, capture_output=True).stdout.decode()
+    impressao = next(l.split(":")[9] for l in colunas.splitlines() if l.startswith("fpr:"))
     subprocess.run([shutil.which("gpgconf") or "gpgconf", "--homedir", casa, "--kill", "all"], capture_output=True)
-    return publica, privada
+    return publica, privada, impressao
 
 
 @pytest.fixture(scope="module")
 def chaves(tmp_path_factory):
     pasta = tmp_path_factory.mktemp("chaves")
     return {"certa": _par(pasta / "certa", "geo-teste"), "outra": _par(pasta / "outra", "geo-outra")}
+
+
+def _fixar(arquivo: Path, impressao: str) -> Path:
+    arquivo.write_text(f'impressao_digital = "{impressao}"\n', encoding="utf-8")
+    return arquivo
+
+
+@pytest.fixture(autouse=True)
+def impressao_da_certa(request, tmp_path, monkeypatch) -> Path:
+    """O config/geo-artefato.toml dos testes fixa a chave "certa" (a do repositório fixa a chave de produção)."""
+    arquivo = tmp_path / "geo-artefato.toml"
+    if "chaves" in request.fixturenames:
+        _fixar(arquivo, request.getfixturevalue("chaves")["certa"][2])
+    else:
+        _fixar(arquivo, "0" * 40)
+    monkeypatch.setattr(artefato, "ARQUIVO_IMPRESSAO", arquivo)
+    return arquivo
 
 
 @pytest.fixture
@@ -80,11 +99,11 @@ def _decifrar(arquivo: Path, destino: Path, privada: str, **extra) -> tuple[int,
 
 
 def test_ida_e_volta(chaves, dados, tmp_path):
-    publica, privada = chaves["certa"]
+    publica, privada, _ = chaves["certa"]
     cifrado = tmp_path / "cifrado" / "geo-rodada.gpg"
     assert _cifrar(dados, cifrado, publica) == SAIDA_OK
     assert TEXTO.encode() not in cifrado.read_bytes()
-    # O Re-run failed jobs do gravar roda numa tentativa nova: a tentativa pode ser outra, a execução não.
+    # O "Re-run job" do gravar roda numa tentativa nova: a tentativa pode ser outra, a execução não.
     codigo, _ = _decifrar(cifrado, tmp_path / "volta", privada, GITHUB_RUN_ATTEMPT="2")
     assert codigo == SAIDA_OK
     for nome in ("2026-12-17.jsonl", "2026-12-17.falhas.jsonl"):
@@ -94,7 +113,7 @@ def test_ida_e_volta(chaves, dados, tmp_path):
 
 
 def test_o_gpg_nao_herda_as_chaves_do_ambiente(chaves, dados, tmp_path, monkeypatch):
-    publica, privada = chaves["certa"]
+    publica, privada, _ = chaves["certa"]
     cifrado = tmp_path / "cifrado" / "geo-rodada.gpg"
     assert _cifrar(dados, cifrado, publica) == SAIDA_OK
     monkeypatch.setenv("GEO_ARTEFATO_CHAVE_PRIVADA", privada)
@@ -137,7 +156,7 @@ def test_variavel_com_duas_chaves_e_recusada(chaves, dados, tmp_path):
 
 
 def test_artefato_adulterado_e_recusado(chaves, dados, tmp_path):
-    publica, privada = chaves["certa"]
+    publica, privada, _ = chaves["certa"]
     cifrado = tmp_path / "geo-rodada.gpg"
     assert _cifrar(dados, cifrado, publica) == SAIDA_OK
     bytes_ = bytearray(cifrado.read_bytes())
@@ -147,8 +166,10 @@ def test_artefato_adulterado_e_recusado(chaves, dados, tmp_path):
     assert codigo == SAIDA_FALHA and not (tmp_path / "volta").exists()
 
 
-def test_cifrado_para_outra_chave_e_recusado(chaves, dados, tmp_path):
+def test_cifrado_para_outra_chave_e_recusado(chaves, dados, tmp_path, impressao_da_certa):
     cifrado = tmp_path / "geo-rodada.gpg"
+    # Só para produzir o artefato cifrado para a outra: a impressão fixada passa a ser a dela.
+    _fixar(impressao_da_certa, chaves["outra"][2])
     assert _cifrar(dados, cifrado, chaves["outra"][0]) == SAIDA_OK
     codigo, _ = _decifrar(cifrado, tmp_path / "volta", chaves["certa"][1])
     assert codigo == SAIDA_FALHA and not (tmp_path / "volta").exists()
@@ -156,7 +177,7 @@ def test_cifrado_para_outra_chave_e_recusado(chaves, dados, tmp_path):
 
 @pytest.mark.parametrize("campo, valor", [("GITHUB_RUN_ID", "4343"), ("GITHUB_SHA", "b" * 40)])
 def test_pacote_de_outra_execucao_e_recusado(chaves, dados, tmp_path, campo, valor):
-    publica, privada = chaves["certa"]
+    publica, privada, _ = chaves["certa"]
     cifrado = tmp_path / "geo-rodada.gpg"
     assert _cifrar(dados, cifrado, publica, **{campo: valor}) == SAIDA_OK
     codigo, texto = _decifrar(cifrado, tmp_path / "volta", privada)
@@ -244,3 +265,48 @@ def test_empacotar_sem_rodada_ou_com_nome_invalido(tmp_path):
     (tmp_path / "rodadas" / "x.jsonl").write_text("{}\n", encoding="utf-8")
     with pytest.raises(ErroArtefato):
         empacotar(tmp_path, ESPERADO)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A impressão digital fixada no repositório (MOT-433)
+
+
+def test_chave_publica_trocada_na_variavel_e_recusada_sem_cifrar(chaves, dados, tmp_path):
+    # Quem edita a variável troca a chave pela dele: a rodada do dia sairia num artefato público que ele abre.
+    cifrado = tmp_path / "cifrado" / "geo-rodada.gpg"
+    codigo, texto = _rodar("cifrar", "--dados", str(dados), "--saida", str(cifrado),
+                           ambiente={**EXECUCAO, "GEO_ARTEFATO_CHAVE_PUBLICA": chaves["outra"][0]})
+    assert codigo == SAIDA_SEM_CONFIGURAR
+    assert "não é a fixada" in texto and chaves["outra"][2] in texto
+    assert not cifrado.parent.exists()
+
+
+def test_a_chave_fixada_cifra(chaves, dados, tmp_path, impressao_da_certa):
+    _fixar(impressao_da_certa, chaves["certa"][2])
+    assert _cifrar(dados, tmp_path / "x.gpg", chaves["certa"][0]) == SAIDA_OK
+    assert artefato.impressao_fixada(impressao_da_certa) == chaves["certa"][2]
+
+
+@pytest.mark.parametrize("conteudo", [None, "", "impressao_digital = 3\n", 'impressao_digital = "ABC"\n',
+                                      'impressao_digital = "' + "g" * 40 + '"\n',
+                                      'impressao_digital = "' + "a" * 40 + '"\n', "isto não é toml"])
+def test_impressao_fixada_ausente_ou_fora_do_formato_nao_cifra(chaves, dados, tmp_path, impressao_da_certa, conteudo):
+    if conteudo is None:
+        impressao_da_certa.unlink()
+    else:
+        impressao_da_certa.write_text(conteudo, encoding="utf-8")
+    cifrado = tmp_path / "cifrado" / "geo-rodada.gpg"
+    codigo, texto = _rodar("cifrar", "--dados", str(dados), "--saida", str(cifrado),
+                           ambiente={**EXECUCAO, "GEO_ARTEFATO_CHAVE_PUBLICA": chaves["certa"][0]})
+    assert codigo == SAIDA_SEM_CONFIGURAR
+    # O motivo certo: o arquivo, e não uma chave "diferente" de uma impressão inventada.
+    esperado = "ausente ou ilegível" if conteudo in (None, "isto não é toml") else "fora do formato"
+    assert esperado in texto and "não é a fixada" not in texto
+    assert not cifrado.parent.exists()
+
+
+def test_o_repositorio_fixa_a_chave_de_producao():
+    # A do par gerado em 17/12/2026 pelo gerar_chave_artefato.ps1 (MOT-418, PR B), e o arquivo fica fora de config/geo/,
+    # que é a pasta dos pools e entra na conferência do cálculo do painel.
+    arquivo = Path(__file__).resolve().parents[1] / "config" / "geo-artefato.toml"
+    assert artefato.impressao_fixada(arquivo) == "23880D54CF83FFA8A55CA569142296AFACA0E3AB"

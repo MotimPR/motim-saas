@@ -20,8 +20,13 @@ O que entra, para dar o mesmo painel que os arquivos davam:
 Diferença conhecida: linha ilegível e linha de outra marca não existem no banco (o gravador as descarta ou as liga à
 marca certa), então a saúde do painel passa a contar 0 nas duas.
 
-Cada leitura confere o total que o servidor contou (``Prefer: count=exact``). Qualquer erro deixa a saída vermelha e
-nada é escrito: um painel com dias faltando não passa por completo.
+A leitura das respostas é em 2 passos (MOT-442): primeiro as chaves (``id``, ``rodada_id`` e ``coletado_em``),
+paginadas por id; depois os campos do ``registro`` só dos ids de cada página (``id=in.(...)``). Assim o custo não
+depende do plano que o Postgres escolhe: os campos do jsonb são calculados só para as linhas lidas.
+
+Cada leitura de chaves confere o total que o servidor contou (``Prefer: count=exact``), e o 2º passo exige de volta
+exatamente os ids pedidos. Qualquer erro deixa a saída vermelha e nada é escrito: um painel com dias faltando não passa
+por completo.
 
 Na máquina: o antigo ``python -m motim_crawler.geo.historico`` (que baixava os artefatos e aceitava ``--juntar`` com
 uma pasta local) não existe mais. Para montar o histórico localmente agora são dois caminhos:
@@ -51,14 +56,17 @@ from motim_crawler.http import Transporte, transporte_urllib
 
 SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 7
 
-# Uma página de respostas leva o texto e as fontes (sem o cru): 100 linhas ficam bem abaixo de alguns MiB.
+# 1º passo: as chaves das respostas, só com colunas da tabela (nada do jsonb), paginadas por id.
+CHAVES_POR_PAGINA = 500
+# 2º passo: um pedido por id leva o texto e as fontes (sem o cru) de até 100 linhas, bem abaixo de alguns MiB.
 RESPOSTAS_POR_PAGINA = 100
 # Os campos da linha de resposta (coleta.py), menos o "cru". A ordem é a do arquivo que a rodada grava.
 CAMPOS = ("v", "rodada", "marca", "prompt_id", "motor", "coletado_em", "origem", "modelo_pedido", "modelo", "prompt",
           "desfecho", "detalhe", "texto", "fontes", "consultas", "buscas", "tokens_entrada", "tokens_saida",
           "custo_usd", "custo_origem", "config_versao", "pool_versao", "tentativas", "duracao_ms")
-# id e instante (a coluna coletado_em, em UTC) só ordenam; não entram na linha.
-COLUNAS = "id,rodada_id,instante:coletado_em," + ",".join(f"{c}:registro->{c}" for c in CAMPOS)
+# id, rodada_id e instante (a coluna coletado_em, em UTC) só agrupam e ordenam; não entram na linha.
+CHAVES = "id,rodada_id,instante:coletado_em"
+COLUNAS = "id," + ",".join(f"{c}:registro->{c}" for c in CAMPOS)
 
 
 def _instante(valor: object, onde: str) -> datetime:
@@ -90,18 +98,29 @@ def ler_marca(cliente: _Cliente, marca: str) -> dict[str, list[dict]]:
             nomes[_id(linha.get("id"), onde)] = rodadas.conferir_rodada(nome)
         except rodadas.ErroRodada:
             raise ErroBanco(f"{onde}: nome de rodada inválido no banco") from None
-    por_rodada: dict[int, list[tuple[datetime, int, dict]]] = {}
+    # Em 2 passos (MOT-442, achado 75 da revisão da #91). Pedir os 24 registro->campo junto com a paginação deixa o
+    # custo nas mãos do plano: com um filtro seletivo (outra marca na tabela, ou mais de IDS_POR_LEITURA rodadas), o
+    # Postgres escolhe Seq Scan + Sort e calcula os campos de todo o resto do grupo antes de cortar a página (medido:
+    # 85 ms e 9.814 buffers para limit 1). Por isso: 1º, a página de chaves, só com colunas da tabela e com a contagem
+    # conferida; 2º, os campos do registro só dos ids dessa página, pela chave primária.
+    chaves: dict[int, tuple[int, datetime]] = {}
     ids = sorted(nomes)
     desfechos = ",".join(GRAVAVEIS)
     for inicio in range(0, len(ids), IDS_POR_LEITURA):
         grupo = ids[inicio:inicio + IDS_POR_LEITURA]
         filtros = [("rodada_id", f"in.({','.join(map(str, grupo))})"), ("desfecho", f"in.({desfechos})")]
-        for linha in cliente.ler("respostas", COLUNAS, filtros, onde, por_pagina=RESPOSTAS_POR_PAGINA, contar=True):
+        for linha in cliente.ler("respostas", CHAVES, filtros, onde, por_pagina=CHAVES_POR_PAGINA, contar=True):
             rodada_id = _id(linha.get("rodada_id"), onde)
-            if rodada_id not in nomes:
+            if rodada_id not in grupo:
                 raise ErroBanco(f"{onde}: resposta de rodada fora do pedido")
-            chave = (_instante(linha.get("instante"), onde), _id(linha.get("id"), onde))
-            por_rodada.setdefault(rodada_id, []).append((*chave, {c: linha.get(c) for c in CAMPOS}))
+            chaves[_id(linha.get("id"), onde)] = (rodada_id, _instante(linha.get("instante"), onde))
+    por_rodada: dict[int, list[tuple[datetime, int, dict]]] = {}
+    ordem = sorted(chaves)
+    for inicio in range(0, len(ordem), RESPOSTAS_POR_PAGINA):
+        for linha in cliente.ler_por_ids("respostas", COLUNAS, ordem[inicio:inicio + RESPOSTAS_POR_PAGINA], onde):
+            ident = _id(linha.get("id"), onde)
+            rodada_id, instante = chaves[ident]
+            por_rodada.setdefault(rodada_id, []).append((instante, ident, {c: linha.get(c) for c in CAMPOS}))
     return {nomes[rodada_id]: [linha for _, _, linha in sorted(linhas, key=lambda t: (t[0], t[1]))]
             for rodada_id, linhas in por_rodada.items()}
 

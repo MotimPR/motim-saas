@@ -10,6 +10,11 @@ O que elas provam:
 - as chaves das IAs e a do banco nunca ficam no mesmo job, e a privada do artefato só no gravar, preso à main;
 - todo artefato que sobe é o .gpg, por 7 dias, e nenhum ``run:`` lê as pastas de texto claro;
 - nenhum passo lista artefatos do repositório nem baixa de outra execução;
+- por lista fechada (MOT-442, achado 55 da revisão da #91, que achou 11 de 13 regressões novas passando): as actions
+  são só as 4 conhecidas, cada uma com SHA; ``${{ }}`` só em ``if``, ``env``, ``outputs``, ``with.name`` e
+  ``environment``; as chaves de cada nível são só as conhecidas (nada de ``continue-on-error``, ``shell``,
+  ``container``); as linhas de ``run:`` que citam o texto claro são comparadas inteiras; os segredos são lidos só por
+  nome, sem diferença de caixa, e os do banco só no ``gravar``, preso ao environment;
 - o painel sai do banco, e só depois de a gravação da rodada dar certo;
 - o resumo da execução e o log não levam leitura de cliente (presença, concorrentes).
 """
@@ -28,9 +33,39 @@ from motim_crawler.geo import rodadas
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "geo-monitor.yml"
 CHAVES_IA = ("CLAUDE_API_KEY", "CHATGPT_API_KEY", "PERPLEXITY_API_KEY", "GEMINI_API_KEY")
 PASTAS_EM_CLARO = ("saida_geo", "historico_geo", "paineis_geo")
-# As únicas linhas de run: que podem citar as pastas de texto claro: os módulos do próprio projeto, que leem e
-# escrevem nelas sem imprimir o conteúdo, e a criação da pasta dos painéis.
-LINHAS_PERMITIDAS = ("python -m motim_crawler.", "argumentos=(--dados saida_geo ", "mkdir -p paineis_geo")
+# O que faz uma linha de run: ser conferida contra a lista fechada abaixo: uma pasta de texto claro, o nome das rodadas
+# ou dos arquivos delas, o sufixo das pastas, o caminho cifrado e qualquer glob (``*`` que não seja o ``print(*`` do
+# Python). Um "cat */rodadas/*.jsonl" ou um "; cat saida_geo/..." no fim de uma linha permitida não passa.
+_CITA_TEXTO_CLARO = re.compile(r"saida_geo|historico_geo|paineis_geo|rodadas|\.jsonl|_geo\b|cifrado|(?<!\()\*",
+                               re.IGNORECASE)
+# As únicas linhas de run: que podem citar as pastas de texto claro, comparadas INTEIRAS (MOT-442, achado 55): os
+# módulos do próprio projeto, que leem e escrevem nelas sem imprimir o conteúdo, a montagem dos argumentos e a criação
+# da pasta dos painéis. Linha nova que cite essas pastas entra aqui, numa PR revisada.
+LINHAS_PERMITIDAS = frozenset({
+    "argumentos=(--dados saida_geo --apply)",
+    "python -m motim_crawler.geo.artefato cifrar --dados saida_geo --saida cifrado/geo-rodada.gpg",
+    "python -m motim_crawler.geo.artefato decifrar --arquivo cifrado/geo-rodada.gpg --destino saida_geo",
+    "python -m motim_crawler.geo.banco --dados saida_geo",
+    'python -m motim_crawler.geo.historico_banco --destino historico_geo "${argumentos[@]}"',
+    "mkdir -p paineis_geo",
+    'python -m motim_crawler.geo painel --dados historico_geo --marca "$slug" --json "paineis_geo/$slug.json" \\',
+    "python -m motim_crawler.geo.banco --paineis paineis_geo",
+})
+# A lista fechada das actions (MOT-442, achado 55): cada uma pinada pelo SHA do commit da tag do comentário. Uma action
+# nova (cache, pages, github-script) ou uma tag no lugar do SHA não passa.
+USES_PERMITIDOS = frozenset({
+    "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",  # v4.4.0
+    "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",  # v5.6.0
+    "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",  # v4.6.2
+    "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",  # v4.3.0
+})
+# As chaves que o workflow pode ter, em cada nível. Fora delas: continue-on-error, shell, working-directory, container,
+# services, uses de job (workflow reutilizável), strategy, defaults e o que vier.
+CHAVES_DO_TOPO = frozenset({"name", "on", True, "permissions", "concurrency", "jobs"})
+CHAVES_DE_JOB = frozenset({"if", "needs", "environment", "runs-on", "timeout-minutes", "outputs", "env", "steps"})
+CHAVES_DE_PASSO = frozenset({"name", "id", "if", "uses", "with", "env", "run"})
+# Segredos que só o job gravar, preso à main pelo environment, pode ler.
+SEGREDOS_DO_BANCO = ("SUPABASE_SECRET_KEY", "GEO_ARTEFATO_CHAVE_PRIVADA")
 IF_DO_GRAVAR = ("${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event.inputs.so_gravar == 'true' "
                 "|| needs.rodar.outputs.respostas == 'success') }}")
 
@@ -149,11 +184,118 @@ def test_todo_artefato_que_sobe_e_o_gpg_por_sete_dias(jobs):
 
 
 def test_nenhum_run_le_as_pastas_de_texto_claro(jobs):
+    citadas = set()
     for nome, job in jobs.items():
         for passo in _passos(job):
             for linha in _linhas_de_run(passo.get("run", "")):
-                if any(p in linha for p in PASTAS_EM_CLARO):
-                    assert linha.startswith(LINHAS_PERMITIDAS), (nome, linha)
+                if _CITA_TEXTO_CLARO.search(linha):
+                    # Inteira: um "; cat saida_geo/rodadas/*.jsonl" no fim de uma linha permitida não passa.
+                    assert linha in LINHAS_PERMITIDAS, (nome, linha)
+                    citadas.add(linha)
+    # A lista não guarda linha que saiu do workflow: cada permissão tem que estar em uso.
+    assert citadas == LINHAS_PERMITIDAS
+    # Nenhum "with" (path de upload, cache, pages) aponta para as pastas de texto claro.
+    for nome, job in jobs.items():
+        for passo in _passos(job):
+            for valor in (passo.get("with") or {}).values():
+                assert not any(p in str(valor).lower() for p in PASTAS_EM_CLARO), (nome, passo.get("name"))
+
+
+def _strings(objeto: object, caminho: tuple = ()):
+    """Cada texto do YAML, com o caminho até ele (``("jobs", "gravar", "steps", 3, "env", "X")``)."""
+    if isinstance(objeto, dict):
+        for chave, valor in objeto.items():
+            yield from _strings(valor, (*caminho, chave))
+    elif isinstance(objeto, list):
+        for indice, valor in enumerate(objeto):
+            yield from _strings(valor, (*caminho, indice))
+    elif isinstance(objeto, str):
+        yield caminho, objeto
+
+
+def _expressao_permitida(caminho: tuple) -> bool:
+    """``${{ }}`` só em if, env, outputs do job, with.name e environment (MOT-442, achado 55)."""
+    if caminho[:1] != ("jobs",) or len(caminho) < 3:
+        return False
+    resto = caminho[2:]
+    return (resto in (("if",), ("environment",))
+            or (len(resto) == 2 and resto[0] in ("outputs", "env"))
+            or (len(resto) == 3 and resto[0] == "steps" and resto[2] == "if")
+            or (len(resto) == 4 and resto[0] == "steps" and resto[2:] == ("with", "name"))
+            or (len(resto) == 4 and resto[0] == "steps" and resto[2] == "env"))
+
+
+def test_expressao_so_nos_campos_permitidos(fluxo):
+    # Um "script: ${{ github.event.inputs.marca }}" do github-script, um "${{ }}" no run: ou no path do upload é
+    # injeção ou vazamento; nada disso passa.
+    achadas = [(caminho, valor) for caminho, valor in _strings(fluxo) if "${{" in valor.replace(" ", "")]
+    assert achadas
+    for caminho, valor in achadas:
+        assert _expressao_permitida(caminho), (caminho, valor)
+    # As chaves dos dicionários também não carregam expressão.
+    assert "${{" not in "".join(str(k) for k in _chaves(fluxo))
+
+
+def _chaves(objeto: object):
+    if isinstance(objeto, dict):
+        for chave, valor in objeto.items():
+            yield chave
+            yield from _chaves(valor)
+    elif isinstance(objeto, list):
+        for valor in objeto:
+            yield from _chaves(valor)
+
+
+def test_so_as_chaves_conhecidas_em_cada_nivel(fluxo, jobs):
+    # Fora da lista: continue-on-error (um "Decifrar" que falha e segue), shell, container, workflow reutilizável...
+    assert set(fluxo) <= CHAVES_DO_TOPO, set(fluxo) - CHAVES_DO_TOPO
+    for nome, job in jobs.items():
+        assert set(job) <= CHAVES_DE_JOB, (nome, set(job) - CHAVES_DE_JOB)
+        for passo in _passos(job):
+            assert set(passo) <= CHAVES_DE_PASSO, (nome, set(passo) - CHAVES_DE_PASSO)
+            # Um passo é uma action da lista ou um run:, nunca os dois.
+            assert ("uses" in passo) != ("run" in passo), (nome, passo.get("name"))
+    assert "continue-on-error" not in _texto().lower()
+
+
+def test_actions_so_da_lista_fechada_e_pinadas_por_sha(jobs):
+    usadas = set()
+    for nome, job in jobs.items():
+        for passo in _passos(job):
+            if "uses" in passo:
+                uses = passo["uses"]
+                assert uses in USES_PERMITIDOS, (nome, uses)
+                assert re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", uses), uses
+                usadas.add(uses)
+    assert usadas == USES_PERMITIDOS
+    # Nenhuma referência a action fora dos passos (comentário à parte).
+    for linha in _sem_comentarios(_texto()).splitlines():
+        if "uses:" in linha:
+            assert linha.split("uses:", 1)[1].split("#")[0].strip() in USES_PERMITIDOS, linha
+
+
+def _segredos_citados(texto: str) -> set[str]:
+    """Os nomes de segredo que o texto lê (``secrets.NOME``), sem diferença de caixa: o GitHub não diferencia."""
+    return {n.upper() for n in re.findall(r"secrets\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)", texto, re.IGNORECASE)}
+
+
+def test_segredos_por_nome_e_os_do_banco_so_no_gravar(jobs):
+    texto = _sem_comentarios(_texto())
+    # Os segredos só por nome: "secrets" sem ".NOME" logo depois é o objeto inteiro (toJSON(secrets), secrets[...],
+    # format(..., secrets)), em qualquer caixa.
+    assert not re.search(r"secrets(?!\s*\.\s*[A-Za-z_])", texto, re.IGNORECASE)
+    for nome, job in jobs.items():
+        lidos = _segredos_citados(yaml.safe_dump(job, allow_unicode=True))
+        do_banco = {s for s in lidos if s.startswith("SUPABASE_") or s in SEGREDOS_DO_BANCO}
+        if nome == "gravar":
+            assert do_banco == set(SEGREDOS_DO_BANCO)
+        else:
+            assert not do_banco, (nome, do_banco)
+        # Todo job que lê segredo de banco está no environment preso à main.
+        if do_banco:
+            assert job.get("environment") == "geo-banco", nome
+    # Os segredos que o workflow lê, em qualquer job: as 4 chaves das IAs e as 2 do banco. Segredo novo pede PR revisada.
+    assert _segredos_citados(texto) == set(CHAVES_IA) | set(SEGREDOS_DO_BANCO)
 
 
 def test_nada_lista_artefatos_nem_baixa_de_outra_execucao(jobs):

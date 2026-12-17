@@ -6,7 +6,10 @@
 - ``cifrar`` (job ``rodar``): empacota ``DIR/rodadas/*.jsonl`` (respostas e falhas) num tar, com um ``execucao.json``
   que prende o pacote à execução (``GITHUB_RUN_ID``, ``GITHUB_RUN_ATTEMPT`` e ``GITHUB_SHA``), e cifra com a chave
   PÚBLICA de ``GEO_ARTEFATO_CHAVE_PUBLICA`` (uma variável do repositório, não um segredo). Quem roda o pool não tem
-  como abrir o que cifrou;
+  como abrir o que cifrou. Antes de cifrar, confere que a impressão digital dessa chave é a fixada no repositório, em
+  ``config/geo-artefato.toml`` (MOT-433): quem pode editar a variável trocaria a chave pela de outra pessoa, e a rodada
+  do dia, num artefato público, sairia cifrada para ela. Chave diferente, ou arquivo ausente ou fora do formato: saída
+  7, e nada é cifrado;
 - ``decifrar`` (job ``gravar``, só na main): abre com a chave PRIVADA de ``GEO_ARTEFATO_CHAVE_PRIVADA`` (segredo do
   environment ``geo-banco``), exige que o gpg diga que decifrou com verificação de integridade, confere que o
   ``execucao.json`` é desta execução e deste commit e só aceita, dentro do tar, arquivos de rodada com nome válido.
@@ -15,8 +18,8 @@ Sem a chave, os dois falham fechados: ``cifrar`` não escreve nada (e o passo de
 tem o que subir) e ``decifrar`` não escreve nada. O gpg já vem na máquina do Actions; nada é instalado. O gpg roda
 num ``GNUPGHOME`` temporário, apagado no fim, e as chaves entram por stdin, nunca por argumento.
 
-Códigos de saída: 0 certo; 1 falha (gpg, pacote fora do formato, execução diferente); 2 argumento; 7 sem a chave ou
-sem o ambiente do Actions.
+Códigos de saída: 0 certo; 1 falha (gpg, pacote fora do formato, execução diferente); 2 argumento; 7 sem a chave, sem
+o ambiente do Actions, ou (no ``cifrar``) chave pública que não é a fixada em ``config/geo-artefato.toml``.
 """
 
 from __future__ import annotations
@@ -31,11 +34,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TextIO
 
+from motim_crawler.config import RAIZ_REPOSITORIO
 from motim_crawler.geo import rodadas
 
 SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 7
@@ -46,11 +51,32 @@ TETO_BYTES = 512 * 1024 * 1024
 TETO_ARQUIVOS = 2000
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _NUMERO = re.compile(r"^[0-9]{1,18}$")
+# A impressão digital da única chave pública que pode cifrar a rodada (MOT-433). Versionada: muda só por PR.
+ARQUIVO_IMPRESSAO = RAIZ_REPOSITORIO / "config" / "geo-artefato.toml"
+_IMPRESSAO = re.compile(r"^[0-9A-F]{40}$")
 TIMEOUT_GPG = 300
 
 
 class ErroArtefato(Exception):
     """O pacote não pode ser montado ou não pode ser aceito. A mensagem não leva chave nem conteúdo."""
+
+
+class ChaveNaoFixada(ErroArtefato):
+    """A chave pública da variável não é a fixada no repositório, ou a fixada não pôde ser lida. Saída 7."""
+
+
+def impressao_fixada(arquivo: Path) -> str:
+    """A impressão digital de ``config/geo-artefato.toml``. Ausente, ilegível ou fora do formato: ``ChaveNaoFixada``."""
+    try:
+        lido = tomllib.loads(Path(arquivo).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise ChaveNaoFixada(f"{Path(arquivo).name} ausente ou ilegível: sem a impressão digital fixada, nada é "
+                             "cifrado") from None
+    valor = lido.get("impressao_digital")
+    if not isinstance(valor, str) or not _IMPRESSAO.fullmatch(valor):
+        raise ChaveNaoFixada(f"{Path(arquivo).name}: impressao_digital fora do formato (40 hexadecimais, em "
+                             "maiúsculas)")
+    return valor
 
 
 def _gpg() -> str:
@@ -164,11 +190,16 @@ def empacotar(dados: Path, execucao: Mapping[str, str]) -> bytes:
     return memoria.getvalue()
 
 
-def cifrar(dados: Path, saida: Path, chave_publica: str, execucao: Mapping[str, str]) -> None:
+def cifrar(dados: Path, saida: Path, chave_publica: str, execucao: Mapping[str, str], impressao_esperada: str) -> None:
     pacote = empacotar(dados, execucao)
     with _pasta_gpg() as pasta:
         _importar(pasta, chave_publica, "cifrar")
         impressao = _impressao_unica(pasta, "cifrar")
+        # A impressão digital não é segredo: mostrar a da variável ajuda a achar a troca, e não abre nada.
+        if impressao.upper() != impressao_esperada.upper():
+            raise ChaveNaoFixada(f"cifrar: a chave de GEO_ARTEFATO_CHAVE_PUBLICA ({impressao}) não é a fixada em "
+                                 f"{ARQUIVO_IMPRESSAO.name}: nada foi cifrado. Se o par foi trocado, a impressão "
+                                 "nova entra no arquivo por PR")
         # Grava numa pasta temporária e só move no fim: o caminho do upload nunca vê um .gpg pela metade.
         temporario = Path(pasta) / "pacote.gpg"
         processo = _rodar_gpg(pasta, ["--trust-model", "always", "--recipient", impressao, "--cipher-algo", "AES256",
@@ -201,7 +232,8 @@ def desempacotar(pacote: bytes, execucao: Mapping[str, str], destino: Path) -> l
 
     Só passa: arquivo comum, sem pasta nem link, com nome ``execucao.json`` ou ``rodadas/<rodada válida>[.falhas].jsonl``,
     sem repetição, dentro dos tetos, e com o ``execucao.json`` desta execução (run_id e sha). A tentativa pode ser
-    outra: o "Re-run failed jobs" do gravar roda numa tentativa nova e abre o pacote da tentativa do rodar.
+    outra: o "Re-run job" do gravar (só dele; o "Re-run failed jobs" repetiria o rodar pago) roda numa tentativa nova
+    e abre o pacote da tentativa do rodar.
     """
     conteudos: dict[str, bytes] = {}
     total = 0
@@ -275,14 +307,14 @@ def main(argv: Sequence[str] | None = None, *, ambiente: Mapping[str, str] | Non
             if not args.saida.endswith(".gpg"):
                 print("erro: --saida tem que terminar em .gpg", file=erro)
                 return SAIDA_ARGUMENTO
-            cifrar(Path(args.dados), Path(args.saida), chave, execucao)
+            cifrar(Path(args.dados), Path(args.saida), chave, execucao, impressao_fixada(ARQUIVO_IMPRESSAO))
             print(f"artefato cifrado em {args.saida}", file=saida)
         else:
             nomes = desempacotar(abrir(Path(args.arquivo), chave), execucao, Path(args.destino))
             print(f"artefato desta execução decifrado: {len(nomes)} arquivos de rodada", file=saida)
     except ErroArtefato as exc:
         print(f"erro: {exc}", file=erro)
-        return SAIDA_FALHA
+        return SAIDA_SEM_CONFIGURAR if isinstance(exc, ChaveNaoFixada) else SAIDA_FALHA
     return SAIDA_OK
 
 

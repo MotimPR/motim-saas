@@ -55,9 +55,11 @@ Outras regras:
 - gravar de novo a mesma linha do arquivo não duplica nada e não muda o que
   já está no banco: cada tabela tem chave única, e o pedido diz para ignorar a
   linha que já existe. Uma gravação que caiu no meio se completa gravando
-  de novo o mesmo arquivo: no workflow, pelo "Re-run failed jobs" do job
-  gravar, enquanto existe o artefato cifrado da execução (7 dias). Com a
-  gravação vermelha, o workflow não remonta o painel;
+  de novo o mesmo arquivo: no workflow, pelo "Re-run job" só do job gravar,
+  enquanto existe o artefato cifrado da execução (7 dias). Nunca o "Re-run
+  failed jobs": com o job rodar também vermelho, ele roda as IAs de novo e
+  paga outra vez (MOT-442). Com a gravação vermelha, o workflow não remonta o
+  painel;
 - no fim de cada rodada, o que foi gravado é lido de volta e conferido: cada
   coleta e cada fonte do arquivo tem que estar no banco, presa à coleta certa.
   Faltou alguma, é falha;
@@ -69,8 +71,9 @@ Outras regras:
   (surrogate) em texto, e o jsonb não aceita ``NaN``. Os dois primeiros viram
   ``U+FFFD`` e o número vira nulo antes de gravar, e a saída diz em quantas
   linhas isso aconteceu;
-- nunca imprime a chave nem o conteúdo das respostas: só contagens, e da
-  mensagem de erro da API só o código e a mensagem, sem o que parece chave.
+- nunca imprime a chave nem o conteúdo das respostas: só contagens, e do erro
+  da API só o status HTTP e o código do PostgREST, sem a mensagem, que pode
+  citar o valor recusado (MOT-434).
 
 Códigos de saída: 0 certo; 1 falha (API, conferência, painel ilegível ou nada
 para gravar); 2 argumento; 5 gravou o resto, mas ficaram linhas de fora
@@ -97,8 +100,6 @@ from typing import TextIO
 from urllib.parse import urlencode
 
 from motim_crawler.geo import rodadas
-# O mesmo ocultador de texto com cara de chave que os clientes das IAs usam na mensagem de erro da API.
-from motim_crawler.geo.motores import _PARECE_CHAVE
 from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, Transporte, cabecalho, chave_bem_formada,
                                 ler_retry_after, transporte_urllib)
 from motim_crawler.relogio import Relogio, relogio_sistema
@@ -275,19 +276,20 @@ def linha_de_resposta(resposta: Resposta, rodada_id: int) -> dict:
 
 
 def _mensagem_da_api(resposta: RespostaHttp) -> str:
-    """``HTTP <status>``, e o código e a mensagem do PostgREST quando há. Os detalhes ficam de fora: repetem valores."""
+    """``HTTP <status>`` e, quando há, o código do PostgREST (``HTTP 400 22P02``). Nada do texto da resposta.
+
+    O log do Actions é público. A mensagem, os detalhes e a dica do Postgres podem citar o valor recusado (o 22P02 vem
+    como ``invalid input syntax for type …: "<valor>"``), e o valor pode ser trecho de dado de cliente (MOT-434). O
+    código basta para achar o erro na documentação do PostgREST e do Postgres.
+    """
     detalhe = f"HTTP {resposta.status}"
     try:
         lido = json.loads(resposta.corpo.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return detalhe
-    if not isinstance(lido, dict):
-        return detalhe
-    codigo, mensagem = lido.get("code"), lido.get("message")
+    codigo = lido.get("code") if isinstance(lido, dict) else None
     if isinstance(codigo, str) and re.fullmatch(r"[A-Z0-9]{1,10}", codigo):
         detalhe += f" {codigo}"
-    if isinstance(mensagem, str) and mensagem.strip():
-        detalhe += ": " + _PARECE_CHAVE.sub("[oculto]", " ".join(mensagem.split()))[:300]
     return detalhe
 
 
@@ -384,6 +386,41 @@ class _Cliente:
                 raise ErroBanco(f"{onde}: página sem id crescente")
             linhas.extend(pagina)
             ultimo = ultimo_da_pagina
+
+    def ler_por_ids(self, tabela: str, colunas: str, ids: Sequence[int], onde: str) -> list[dict]:
+        """As linhas destes ids (``id=in.(...)``), em ordem de id, cada id exatamente uma vez.
+
+        É o 2º passo de uma leitura cara (MOT-442, achado 75 da revisão da #91): a página de chaves sai de ``ler`` só com
+        colunas baratas, e as colunas caras (``registro->campo``) são pedidas só para os ids dela, pela chave primária.
+        Com um filtro seletivo, o Postgres pode preferir Seq Scan + Sort e calcular as colunas de todo o resto do grupo
+        antes de cortar no ``limit``; pedindo por id, ele calcula só as linhas da página. Um teto de linhas do servidor
+        menor que a página é coberto pedindo de novo os ids que faltaram. Id que volta sem ter sido pedido, repetido ou
+        que nunca volta é ``ErroBanco``.
+        """
+        pedidos = list(dict.fromkeys(ids))
+        if len(pedidos) != len(ids) or not all(isinstance(i, int) and not isinstance(i, bool) for i in pedidos):
+            raise ErroBanco(f"{onde}: ids pedidos fora do formato")
+        achadas: dict[int, dict] = {}
+        faltam = sorted(pedidos)
+        while faltam:
+            consulta = [("select", colunas), ("id", f"in.({','.join(map(str, faltam))})"), ("order", "id"),
+                        ("limit", str(len(faltam)))]
+            resposta = self._chamar("GET", tabela, consulta, None, {"accept-profile": ESQUEMA}, onde)
+            try:
+                pagina = json.loads(resposta.corpo.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                raise ErroBanco(f"{onde}: resposta que não é JSON") from None
+            if not isinstance(pagina, list) or not all(isinstance(p, dict) for p in pagina):
+                raise ErroBanco(f"{onde}: resposta fora do formato")
+            if not pagina:
+                raise ErroBanco(f"{onde}: {len(faltam)} de {len(pedidos)} linhas pedidas por id não voltaram")
+            for linha in pagina:
+                ident = _id(linha, onde)
+                if ident not in faltam or ident in achadas:
+                    raise ErroBanco(f"{onde}: voltou uma linha que não foi pedida")
+                achadas[ident] = linha
+            faltam = [i for i in faltam if i not in achadas]
+        return [achadas[i] for i in sorted(achadas)]
 
 
 def _pedacos_de_respostas(linhas: list[dict]) -> list[list[dict]]:
