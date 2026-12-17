@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import shutil
 from collections import Counter
 from pathlib import Path
 
@@ -147,9 +148,13 @@ def test_pasta_padrao_fica_fora_do_repositorio():
 def test_exportar_recusa_pasta_dentro_do_repositorio_e_nao_cria_nada():
     alvo = RAIZ_REPOSITORIO / "data" / "geo-rotulagem-teste-mot440"
     amostra = am.sortear(_candidatas({m: 30 for m in MOTORES}), "acme")
-    with pytest.raises(am.ErroAmostra, match="dentro do repositório git"):
-        am.exportar(amostra, alvo)
-    assert not alvo.exists()
+    try:
+        with pytest.raises(am.ErroAmostra, match="dentro do repositório git"):
+            am.exportar(amostra, alvo)
+        assert not alvo.exists()
+    finally:
+        # Se uma regressão criar a pasta, ela não pode sobrar e envenenar as próximas rodadas.
+        shutil.rmtree(alvo, ignore_errors=True)
 
 
 def test_exportar_recusa_pasta_dentro_de_qualquer_repositorio_git(tmp_path: Path):
