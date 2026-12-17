@@ -289,3 +289,23 @@ def test_materia_excluida_no_banco_e_no_arquivo_e_avisada_e_nao_volta(tmp_path):
     saida = io.StringIO()
     carga.relatar(resultado, 3, saida)
     assert f"ids {b['id']}" in saida.getvalue() and "excluídas no banco" in saida.getvalue()
+
+
+def test_materia_excluida_fora_do_arquivo_nao_e_avisada(tmp_path):
+    falso = PostgrestFalso()
+    carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path), "acme"), "acme")
+    c = next(m for m in falso.tabelas["materias"] if m["url_canonica"] == "https://veiculo-um.test/c")
+    c.update(excluida_em="2026-12-17T12:00:00+00:00", motivo_exclusao="saiu do clipping")
+    sem_c = TOML.split("[[links]]\nurl = \"https://veiculo-um.test/c\"")[0]
+    resultado = carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path, sem_c), "acme"), "acme")
+    assert resultado.fora_do_arquivo == () and resultado.excluidas_no_arquivo == ()
+
+
+def test_origem_fora_da_pasta_e_do_repositorio_e_so_o_nome(tmp_path, monkeypatch):
+    fora = tmp_path / "fora"
+    fora.mkdir()
+    monkeypatch.chdir(tmp_path / "fora")
+    pasta = tmp_path / "outra"
+    pasta.mkdir()
+    materias = carga.ler_cadastro(_cadastro(pasta), "acme")
+    assert {m.origem for m in materias} == {"toml:acme.toml"}

@@ -17,7 +17,6 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
-from urllib.parse import urlsplit
 
 from motim_crawler.clipping import carga, checagem
 from motim_crawler.clipping.api import ClienteApi, ErroApi, conferir_ambiente
@@ -103,7 +102,7 @@ def _checar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte: T
         return SAIDA_FALHA
     if args.limite is not None:
         links = links[:args.limite]
-    hosts = {(urlsplit(url).hostname or "").lower() for _, url in links}
+    hosts = {checagem.host_de(url) for _, url in links}
     if not args.abrir:
         print(f"simulação: {len(links)} links da marca {args.marca} seriam abertos, em {len(hosts)} hosts; nenhum foi "
               "aberto (passe --abrir e --contato para abrir)", file=saida)
