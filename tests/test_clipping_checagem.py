@@ -838,12 +838,13 @@ def test_nome_da_falha_traz_a_causa_e_nunca_a_mensagem():
 # --- MOT-484, ponto 1 da revisão da PR 90: o prazo do pedido inteiro ---------------------------------------------------
 
 class _CorpoPingado:
-    """Resposta falsa que entrega o corpo em pedaços, e cada leitura avança o relógio falso."""
+    """Resposta falsa que entrega o corpo em pedaços, e cada leitura avança o relógio falso. Só tem ``read1``, como
+    a leitura de produção usa: o ``read(n)`` do ``http.client`` junta pedaços e esconderia o pingar."""
 
     def __init__(self, pedacos: list[bytes], passo: float, relogio: list[float]):
         self.pedacos, self.passo, self.relogio, self.leituras = list(pedacos), passo, relogio, 0
 
-    def read(self, n: int) -> bytes:
+    def read1(self, n: int) -> bytes:
         self.leituras += 1
         self.relogio[0] += self.passo
         return self.pedacos.pop(0)[:n] if self.pedacos else b""
@@ -876,3 +877,48 @@ def test_ultima_leitura_depois_do_prazo_tambem_e_falha():
 def test_falha_de_prazo_vira_erro_rede_na_checagem():
     resultado = checagem._falha(checagem.FalhaRede("prazo do pedido inteiro estourado"))
     assert resultado.resultado == checagem.ERRO_REDE and "prazo" in resultado.detalhe
+
+
+@pytest.mark.parametrize("cabecalho", ["Content-Length: 100000", "Transfer-Encoding: chunked"])
+def test_prazo_vale_na_resposta_de_verdade_do_http_client_que_pinga(cabecalho):
+    # A HTTPResponse de verdade do http.client, lendo de um cano do sistema (o conftest barra socket): o "site" manda
+    # 1 byte a cada 50 ms. Com read(n) a FalhaRede só sairia depois do corpo inteiro (10 s); com read1, sai logo
+    # depois do prazo de 0,5 s (revisão da #130). Vale com Content-Length e com chunked.
+    import os
+    import threading
+    import time
+
+    leitura, escrita = os.pipe()
+    para = threading.Event()
+    chunked = "chunked" in cabecalho
+
+    class _SocketDeCano:
+        def makefile(self, modo: str):
+            return os.fdopen(leitura, "rb")
+
+    def pinga() -> None:
+        try:
+            os.write(escrita, f"HTTP/1.1 200 OK\r\n{cabecalho}\r\n\r\n".encode())
+            for _ in range(200):  # 10 s de corpo, bem mais que o prazo
+                if para.is_set():
+                    return
+                os.write(escrita, b"1\r\nx\r\n" if chunked else b"x")
+                time.sleep(0.05)
+        except OSError:
+            return
+        finally:
+            os.close(escrita)
+
+    fio = threading.Thread(target=pinga, daemon=True)
+    fio.start()
+    resposta = http.client.HTTPResponse(_SocketDeCano())
+    resposta.begin()
+    inicio = time.monotonic()
+    try:
+        with pytest.raises(checagem.FalhaRede, match="prazo do pedido inteiro"):
+            checagem.ler_com_prazo(resposta, 2_000_001, inicio + 0.5, time.monotonic)
+        assert time.monotonic() - inicio < 2.0
+    finally:
+        para.set()
+        fio.join(timeout=2)
+        resposta.close()

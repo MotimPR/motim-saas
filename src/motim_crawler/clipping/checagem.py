@@ -230,13 +230,17 @@ def nome_da_falha(exc: BaseException) -> str:
 
 def ler_com_prazo(resposta: Any, max_bytes: int, prazo: float, agora: Callable[[], float]) -> bytes:
     """O corpo em pedaços, até ``max_bytes`` ou o fim. Passado o ``prazo`` (no relógio de ``agora``), ``FalhaRede``:
-    o pedido inteiro tem teto de tempo, não só cada leitura do socket."""
+    o pedido inteiro tem teto de tempo, não só cada leitura do socket.
+
+    Lê com ``read1``: uma volta no socket por chamada. O ``read(n)`` do ``http.client`` repete o recv até juntar
+    ``n`` bytes ou chegar ao fim, e aí o prazo nunca seria conferido enquanto o site pinga (revisão da #130)."""
+    ler = getattr(resposta, "read1", None) or resposta.read
     partes: list[bytes] = []
     lidos = 0
     while lidos < max_bytes:
         if agora() > prazo:
             raise FalhaRede("prazo do pedido inteiro estourado")
-        pedaco = resposta.read(min(PEDACO_BYTES, max_bytes - lidos))
+        pedaco = ler(min(PEDACO_BYTES, max_bytes - lidos))
         if not pedaco:
             break
         partes.append(pedaco)
