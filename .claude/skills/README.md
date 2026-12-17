@@ -39,9 +39,9 @@ As skills leem a chave da variável `BRAVE_SEARCH_API_KEY`. Nunca grave a chave 
 
 # Skills da operação da Motim (cópias)
 
-As demais pastas daqui (`auditoria-seo-geo-motim`, `briefing-motim`, `cards-no-linear`, `checar-geo-cliente`, `copy-outbound-motim`, `deck-de-cases-motim`, `escrita-motim`, `espelho-direito-usp`, `handoff-motim`, `linear-registro-arquivados`, `negocios-no-hubspot`, `prd`, `proposta-seo-geo-motim`, `reuniao-para-vault-e-linear`, `share-of-voice-motim`) são **cópias**. Não edite aqui.
+As demais pastas daqui (`auditoria-seo-geo-motim`, `briefing-motim`, `cards-no-linear`, `checar-geo-cliente`, `copy-outbound-motim`, `deck-de-cases-motim`, `escrita-motim`, `espelho-direito-usp`, `linear-registro-arquivados`, `negocios-no-hubspot`, `prd`, `proposta-seo-geo-motim`, `reuniao-para-vault-e-linear`, `share-of-voice-motim`) são **cópias**. Não edite aqui.
 
-- **Fonte:** o `.claude/skills/` do vault da Motim (`MotimPR/vault-motim`). A exceção é a `handoff-motim`, que tem a fonte em `Morgan240/claude-skills`. Corrija na fonte e copie de novo.
+- **Fonte:** o `.claude/skills/` do vault da Motim (`MotimPR/vault-motim`). As pastas `fichas/` (de cliente) e a `handoff-motim` não vêm para este repositório, que é público. Corrija na fonte e copie de novo.
 - **Cópia:** pelo `_sync/sincronizar.py` da `Morgan240/claude-skills`, por PR de um clone de sessão deste repo:
   - `python -I sincronizar.py copiar --produto motim --repo <clone>`
   - `python -I sincronizar.py verificar --produto motim --repo <clone>` (sai 1 com drift)

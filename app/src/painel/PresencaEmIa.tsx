@@ -6,7 +6,7 @@ import { recorteInicial, SeletoresDoRecorte, type Recorte } from "./Recorte";
 import { Secao1 } from "./Secao1";
 import { conferirLeitura, type Leitura } from "./tipos";
 
-// O módulo Presença em IA (design/front_saas.md, seção 1.4): a linha do módulo com os seletores de marca e rodada, o
+// O módulo Presença em IA (front_saas.md, no vault-motim, seção 1.4): a linha do módulo com os seletores de marca e rodada, o
 // recorte e a seção 1. Lê só pelas funções do banco (geo.listar_rodadas e geo.ler_painel).
 
 type Carga<T> = { tipo: "carregando" } | { tipo: "erro"; mensagem: string } | { tipo: "pronto"; valor: T };

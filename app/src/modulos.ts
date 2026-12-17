@@ -1,4 +1,4 @@
-// Os quatro módulos do SaaS (design/front_saas.md, seção 1.3). Só o Presença em IA tem tela na primeira versão; os
+// Os quatro módulos do SaaS (front_saas.md, no vault-motim, seção 1.3). Só o Presença em IA tem tela na primeira versão; os
 // outros abrem a tela do módulo sem tela (seção 1.5), com o texto do desenho.
 export interface Modulo {
   caminho: string;

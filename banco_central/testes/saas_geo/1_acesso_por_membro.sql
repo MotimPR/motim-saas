@@ -3,22 +3,22 @@
 -- para no caso b1 com "permission denied". O que ele cobria do anon passou para o ensaio 3 (casos g4 e g9).
 -- Para repetir num banco com a migração: rodar este arquivo numa chamada só; o raise do fim desfaz tudo (contas de
 -- teste, rodada de teste) e devolve o resultado de cada caso. Usa só registros de teste (e-mails *@teste.invalid e a
--- marca "teste-saas-geo"), mais a conta do Google de felipe.morgan@motim.cc criada e desfeita aqui (ele ainda não entrou
+-- marca "teste-saas-geo"), mais a conta do Google de admin.teste@motim.cc criada e desfeita aqui (ele ainda não entrou
 -- no SaaS em 16/12/2026). Fora do Supabase, o run_local.sh desta pasta cria um auth mínimo antes.
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa; o raise devolve o jsonb inteiro):
 --   a1 anon não tem uso dos esquemas, select em tabela nenhuma, nem execução de saas.e_membro
 --   a2 anon: select em geo.respostas dá permission denied
 --   b1 logado sem conta (sem sub)                       e_membro=false, 0 linhas em geo.respostas e saas.membros
---   b2 Google, felipe.morgan@motim.cc, verificado       e_membro=true, 1 resposta, 2 fontes, 1 painel, 1 rodada
---   b3 e-mail e senha, felipe.morgan@motim.cc, confirmado  e_membro=false, 0 linhas
+--   b2 Google, admin.teste@motim.cc, verificado       e_membro=true, 1 resposta, 2 fontes, 1 painel, 1 rodada
+--   b3 e-mail e senha, admin.teste@motim.cc, confirmado  e_membro=false, 0 linhas
 --   b4 Google, outra@motim.cc (não está em membros)     e_membro=false, 0 linhas
---   b5 Google, felipe.morgan@motim.cc, email_verified=false  e_membro=false
---   b6 Google, e-mail em caixa alta (Felipe.Morgan@Motim.cc), verificado  e_membro=true
+--   b5 Google, admin.teste@motim.cc, email_verified=false  e_membro=false
+--   b6 Google, e-mail em caixa alta (Admin.Teste@Motim.cc), verificado  e_membro=true
 --   b7 membro inativo (Google, inativo@motim.cc)        e_membro=false
---   b8 conta com duas identidades: e-mail e senha felipe.morgan + Google de outra@motim.cc  e_membro=false
---   b9 conta por senha de felipe.morgan@motim.cc que recebeu depois a identidade do Google dele  e_membro=false
---   b10 Google, e-mail com letra fora do ASCII que vira o do Felipe no lower (felİpe.morgan@motim.cc)  e_membro=false
+--   b8 conta com duas identidades: e-mail e senha admin.teste + Google de outra@motim.cc  e_membro=false
+--   b9 conta por senha de admin.teste@motim.cc que recebeu depois a identidade do Google dele  e_membro=false
+--   b10 Google, e-mail com letra fora do ASCII que vira o do admin no lower (admİn.teste@motim.cc)  e_membro=false
 --   c1 membro logado: insert em geo.rodadas            permission denied
 --   c2 membro logado: update em saas.membros           permission denied
 --   c3 membro logado: chamar saas.membros_atualizado_em() não existe como rota (sem execute)
@@ -54,7 +54,7 @@ begin
 
   -- contas de teste
   insert into auth.users (id, email, email_confirmed_at, aud, role) values
-    (u_felipe_google, 'felipe.morgan@motim.cc', now(), 'authenticated', 'authenticated'),
+    (u_felipe_google, 'admin.teste@motim.cc', now(), 'authenticated', 'authenticated'),
     (u_felipe_senha,  'teste-senha@teste.invalid', now(), 'authenticated', 'authenticated'),
     (u_outra_google,  'outra@motim.cc', now(), 'authenticated', 'authenticated'),
     (u_nao_verif,     'teste-nao-verif@teste.invalid', now(), 'authenticated', 'authenticated'),
@@ -64,17 +64,17 @@ begin
     (u_senha_e_google,'teste-senha-google@teste.invalid', now(), 'authenticated', 'authenticated'),
     (u_unicode,       'teste-unicode@teste.invalid', now(), 'authenticated', 'authenticated');
   insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at) values
-    (gen_random_uuid(), u_felipe_google, 'google', 'teste-g-a1', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
-    (gen_random_uuid(), u_felipe_senha,  'email',  'teste-e-a2', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_felipe_google, 'google', 'teste-g-a1', '{"email": "admin.teste@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_felipe_senha,  'email',  'teste-e-a2', '{"email": "admin.teste@motim.cc", "email_verified": true}', now(), now()),
     (gen_random_uuid(), u_outra_google,  'google', 'teste-g-a3', '{"email": "outra@motim.cc", "email_verified": true}', now(), now()),
-    (gen_random_uuid(), u_nao_verif,     'google', 'teste-g-a4', '{"email": "felipe.morgan@motim.cc", "email_verified": false}', now(), now()),
-    (gen_random_uuid(), u_caixa_alta,    'google', 'teste-g-a5', '{"email": "Felipe.Morgan@Motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_nao_verif,     'google', 'teste-g-a4', '{"email": "admin.teste@motim.cc", "email_verified": false}', now(), now()),
+    (gen_random_uuid(), u_caixa_alta,    'google', 'teste-g-a5', '{"email": "Admin.Teste@Motim.cc", "email_verified": true}', now(), now()),
     (gen_random_uuid(), u_inativo,       'google', 'teste-g-a6', '{"email": "inativo@motim.cc", "email_verified": true}', now(), now()),
-    (gen_random_uuid(), u_duas,          'email',  'teste-e-a7', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_duas,          'email',  'teste-e-a7', '{"email": "admin.teste@motim.cc", "email_verified": true}', now(), now()),
     (gen_random_uuid(), u_duas,          'google', 'teste-g-a7', '{"email": "outra@motim.cc", "email_verified": true}', now(), now()),
-    (gen_random_uuid(), u_senha_e_google,'email',  'teste-e-a8', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
-    (gen_random_uuid(), u_senha_e_google,'google', 'teste-g-a8', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
-    (gen_random_uuid(), u_unicode,       'google', 'teste-g-a9', jsonb_build_object('email', 'fel' || chr(304) || 'pe.morgan@motim.cc', 'email_verified', true), now(), now());
+    (gen_random_uuid(), u_senha_e_google,'email',  'teste-e-a8', '{"email": "admin.teste@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_senha_e_google,'google', 'teste-g-a8', '{"email": "admin.teste@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_unicode,       'google', 'teste-g-a9', jsonb_build_object('email', 'adm' || chr(304) || 'n.teste@motim.cc', 'email_verified', true), now(), now());
 
   -- a1: privilégios do anon
   r := r || jsonb_build_object('a1', case when
