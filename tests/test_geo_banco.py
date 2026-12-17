@@ -994,3 +994,62 @@ def test_ler_por_ids_recusa_pedido_fora_do_formato():
     for ids in ([3, 3], [3, True], [3, "8"]):
         with pytest.raises(banco.ErroBanco, match="ids pedidos fora do formato"):
             _cliente([]).ler_por_ids("respostas", "id", ids, "teste")
+
+
+# --- banco --ja-coletadas contra lixo do servidor (MOT-475, achado 25 da revisão N3 da #111) ---
+# A lista diz ao job agendado quais dias NÃO coletar. Lixo que vira "dia coletado" perde a coleta do dia; por isso
+# toda resposta fora do formato tem que dar falha e lista vazia (o job, sem lista, coleta: decisão do Felipe, 17/12).
+
+_AGORA_LISTA = datetime(2026, 12, 17, 18, 0, tzinfo=timezone.utc)
+
+
+def _servidor_com_um_dia() -> PostgrestFalso:
+    servidor = PostgrestFalso()
+    servidor.tabelas["rodadas"].append({"id": 1, "marca": "acme", "rodada": "2026-12-17"})
+    servidor.tabelas["respostas"].append({"id": 2, "rodada_id": 1, "motor": "claude", "prompt_id": "p2",
+                                          "desfecho": "recebida"})
+    servidor.proximo_id = 3
+    return servidor
+
+
+def _lista(transporte) -> tuple[int, str]:
+    saida, erro = io.StringIO(), io.StringIO()
+    codigo = main(["--ja-coletadas"], transporte=transporte, ambiente=AMBIENTE, saida=saida, erro=erro,
+                  dormir=lambda _: None, relogio=lambda: _AGORA_LISTA)
+    return codigo, saida.getvalue()
+
+
+def _respostas_devolvem(servidor: PostgrestFalso, corpo: list):
+    """O servidor de verdade para tudo, menos o GET em ``respostas``, que devolve ``corpo``."""
+    def transporte(req: Requisicao) -> RespostaHttp:
+        if req.metodo == "GET" and urlsplit(req.url).path.endswith("/respostas"):
+            servidor.requisicoes.append(req)
+            return RespostaHttp(200, {"content-type": "application/json"}, json.dumps(corpo).encode())
+        return servidor(req)
+    return transporte
+
+
+def test_ja_coletadas_servidor_normal_lista_o_dia():
+    # O controle: sem lixo, o mesmo dia entra na lista. Os casos abaixo só mudam a resposta do servidor.
+    assert _lista(_servidor_com_um_dia()) == (SAIDA_OK, "acme:2026-12-17\n")
+
+
+@pytest.mark.parametrize("corpo", [
+    pytest.param([{}], id="K07-linha-vazia"),
+    pytest.param([{"x": 1}], id="K07-linha-sem-id"),
+    pytest.param([{"id": 2}, {"id": 3}], id="K06-mais-de-uma-linha-com-limit-1"),
+])
+def test_ja_coletadas_resposta_fora_do_formato_e_falha_sem_lista(corpo):
+    codigo, saida = _lista(_respostas_devolvem(_servidor_com_um_dia(), corpo))
+    assert (codigo, saida) == (SAIDA_FALHA, "")
+
+
+@pytest.mark.parametrize("ajuste", [
+    pytest.param({"sem_contagem": True}, id="K08-sem-content-range"),
+    pytest.param({"contagem_a_mais": 1, "contagem_so_em": "rodadas"}, id="K08-servidor-contou-mais-do-que-devolveu"),
+])
+def test_ja_coletadas_leitura_das_rodadas_sem_contagem_certa_e_falha_sem_lista(ajuste):
+    servidor = _servidor_com_um_dia()
+    for nome, valor in ajuste.items():
+        setattr(servidor, nome, valor)
+    assert _lista(servidor) == (SAIDA_FALHA, "")
