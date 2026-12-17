@@ -4,6 +4,7 @@ import { Casca, ModuloSemTela } from "./Casca";
 import type { Fonte } from "./fonte";
 import { moduloDoCaminho, type Modulo } from "./modulos";
 import { LimiteDeErro } from "./LimiteDeErro";
+import { LinksDePr } from "./links/LinksDePr";
 import { PresencaEmIa } from "./painel/PresencaEmIa";
 import { Aviso, Entrar, SemAcesso } from "./Portas";
 
@@ -57,7 +58,13 @@ export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
       return (
         <Casca nome={estado.nome} modulo={modulo} aoTrocarModulo={trocarModulo} aoSair={() => acesso.sair()}>
           <LimiteDeErro key={modulo.caminho} aviso="Este módulo não abriu. Troque de módulo ou recarregue a página.">
-            {modulo.emBreve ? <ModuloSemTela modulo={modulo} /> : <PresencaEmIa fonte={fonte} />}
+            {modulo.emBreve ? (
+              <ModuloSemTela modulo={modulo} />
+            ) : modulo.caminho === "/links-de-pr" ? (
+              <LinksDePr fonte={fonte} />
+            ) : (
+              <PresencaEmIa fonte={fonte} />
+            )}
           </LimiteDeErro>
         </Casca>
       );
