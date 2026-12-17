@@ -23,7 +23,8 @@ from __future__ import annotations
 from motim_crawler.geo import painel_leitura as pl
 from motim_crawler.geo.painel_leitura import TextoDaMarca
 
-VERSAO_RELATORIO = 1
+# 2 (PR 2 do MOT-429): os rótulos das tabelas e do gráfico da tela do relatório, em textos.rotulos.
+VERSAO_RELATORIO = 2
 JANELA = "4sem"
 FILTRO = "sem_marca"
 SOMA = "soma"
@@ -36,6 +37,13 @@ GLOSSARIO = ("Resposta válida", "Presença no texto", "Site consultado", "Site 
              "Fatia de menções", "Faixa provável", "Força do sinal", "Mudança no período", "Média de 5 dias")
 CAMPOS_DO_INTERVALO = ("est", "baixo", "alto", "x", "n")
 CAMPOS_DA_MATERIA = ("veiculo", "tipo", "publicado", "titulo", "url")
+# Frases da leitura que mandam o leitor para uma parte da tela que o PDF não tem (revisão da PR 2, MOT-429). O
+# relatório troca cada uma; tests/test_geo_painel_relatorio.py roda o relatório no começo da coleta e sem marca
+# nenhuma, os casos em que elas aparecem, e falha se sobrar "veja", "abaixo", "clique" e afins.
+TRECHOS_DA_TELA = {
+    " Veja em Fontes de onde ela tira a resposta.": "",
+    "os gráficos abaixo mostram o dia a dia": "os gráficos da evolução mostram o dia a dia",
+}
 
 
 def _intervalo(iv: dict | None) -> dict | None:
@@ -77,7 +85,12 @@ def _evolucao(dados: dict) -> dict:
     janela = dados["janelas"][JANELA]
     dias = set(janela["anteriores"]) | set(janela["dias"])
     metricas = [m for m in dados.get("metricas_evolucao", []) if m in METRICAS]
-    saida = {"metricas": metricas, "inicio_do_periodo": janela["dias"][0] if janela["dias"] else None, "ias": {}}
+    # A troca de modelo de cada IA, só o dia (um dos limites do método diz que ela está marcada nos gráficos).
+    eventos = (dados.get("eventos") or {}).get("por_motor") or {}
+    trocas = {m: sorted({e["dia"] for e in eventos.get(m, []) if e.get("tipo") == "modelo" and e.get("dia") in dias})
+              for m in dados["motores"]}
+    saida = {"metricas": metricas, "inicio_do_periodo": janela["dias"][0] if janela["dias"] else None, "ias": {},
+             "trocas_de_modelo": trocas}
     for motor in dados["motores"]:
         serie = dados["evolucao"][FILTRO].get(motor)
         if not serie:
@@ -95,23 +108,44 @@ def _evolucao(dados: dict) -> dict:
     return saida
 
 
-def _concorrentes(dados: dict) -> dict:
+def _marcas_permitidas(dados: dict, bloco: dict) -> list[dict]:
     """Só a marca e os concorrentes do pool dela: nenhum outro nome entra, venha de onde vier."""
-    permitidos = {dados["marca"]["nome"], *dados["marca"]["concorrentes"]}
+    nome = dados["marca"]["nome"]
+    permitidos = {nome, *dados["marca"]["concorrentes"]}
+    return [m for m in bloco.get("marcas", [])
+            if m.get("nome") in permitidos and (m.get("papel") == "concorrente"
+                                                 or (m.get("papel") == "marca" and m["nome"] == nome))]
+
+
+def _concorrentes(dados: dict) -> dict:
     saida = {}
     for motor in _ias(dados):
         bloco = dados["concorrentes"][JANELA][FILTRO][motor]
-        marcas = []
-        for m in bloco.get("marcas", []):
-            if m.get("nome") not in permitidos or m.get("papel") not in ("marca", "concorrente"):
-                continue
-            if m["papel"] == "marca" and m["nome"] != dados["marca"]["nome"]:
-                continue
-            marcas.append({"nome": m["nome"], "papel": m["papel"], "aparicoes": m["aparicoes"],
-                           "fatia_de_mencoes": _intervalo(m.get("fatia_de_mencoes"))})
+        marcas = [{"nome": m["nome"], "papel": m["papel"], "aparicoes": m["aparicoes"],
+                   "fatia_de_mencoes": _intervalo(m.get("fatia_de_mencoes"))} for m in _marcas_permitidas(dados, bloco)]
         saida[motor] = {"respostas": bloco["respostas"], "aparicoes_total": bloco["aparicoes_total"],
                         "marcas": marcas}
     return saida
+
+
+def _frase_concorrentes(dados: dict, t: TextoDaMarca) -> dict:
+    """A frase da seção 4 escrita de novo sobre o bloco já filtrado, para bater com a tabela. A da leitura do painel
+    sai do bloco inteiro: um nome fora do pool iria para o PDF pela frase, mesmo fora da tabela (revisão da PR 2)."""
+    bloco = dados["concorrentes"][JANELA][FILTRO][SOMA]
+    filtrado = {**dados, "concorrentes": {JANELA: {FILTRO: {SOMA: {**bloco, "marcas": _marcas_permitidas(dados, bloco)}}}}}
+    return pl.frase_concorrentes(filtrado, pl.Recorte(JANELA, FILTRO, SOMA), t)
+
+
+def _sem_trechos_da_tela(valor):
+    if isinstance(valor, str):
+        for trecho, troca in TRECHOS_DA_TELA.items():
+            valor = valor.replace(trecho, troca)
+        return valor
+    if isinstance(valor, dict):
+        return {k: _sem_trechos_da_tela(v) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [_sem_trechos_da_tela(v) for v in valor]
+    return valor
 
 
 def _materias(dados: dict) -> dict:
@@ -160,8 +194,42 @@ def _secao(leitura: dict, secao: str) -> dict:
     return saida
 
 
+def rotulos(t: TextoDaMarca) -> dict:
+    """Os rótulos das tabelas, do gráfico e das contas da coleta. A tela do relatório não escreve palavra do conteúdo."""
+    return {
+        "ia": "IA",
+        "faixa": "Faixa provável",
+        "mudanca": "Mudança sobre as 4 semanas anteriores",
+        "sem_medida": "sem medida",
+        "marca": pl.maiuscula(t.categoria),
+        "presenca": "Presença no texto",
+        "fatia": "Fatia de menções",
+        "veiculo": "Veículo",
+        "materia": "Matéria",
+        "publicado": "Publicada em",
+        "lida_em": "Respostas que leram a matéria",
+        "citada": "Citada como fonte",
+        "ias": "IAs que leram",
+        "sim": "sim",
+        "nao": "não",
+        "nenhuma_materia": "Nenhuma matéria cadastrada foi lida pelas IAs no período.",
+        "grafico": ("Presença no texto, dia a dia, em cada IA. A linha é a média de 5 dias; o fundo cinza marca as "
+                    "4 semanas do relatório; a linha tracejada, a troca de modelo da IA."),
+        "sinal": "Força do sinal",
+        "por_ia": "Em cada IA",
+        "como_ler": "Como ler",
+        "coleta": {"esperadas": "Respostas esperadas", "recebidas": "Respostas recebidas", "faltas": "Respostas que faltaram",
+                   "rodadas": "Dias de coleta"},
+        "limites": "Limites do método",
+        "glossario": "Glossário",
+        "unidades": {"ponto": ["ponto", "pontos"]},
+        # Os dois únicos textos com marcador: a tela troca {baixo}, {alto} e {mudanca} pelo número já formatado.
+        "moldes": {"faixa": "{baixo} a {alto}", "oscilacao": "{mudanca}, dentro da oscilação normal"},
+    }
+
+
 def textos_do_relatorio(dados: dict, t: TextoDaMarca) -> dict:
-    """Todas as frases do relatório, prontas. Nenhuma tem marcador: o recorte é fixo e o número já vem escrito."""
+    """Todas as frases do relatório, prontas. Só ``rotulos.moldes`` tem marcador: o recorte é fixo e o número já vem escrito."""
     janela = dados["janelas"][JANELA]
     dias, anteriores = janela["dias"], janela["anteriores"]
     leitura = dados["leitura"][JANELA][FILTRO]
@@ -178,9 +246,11 @@ def textos_do_relatorio(dados: dict, t: TextoDaMarca) -> dict:
     secoes = {s: {"titulo": perguntas[s], **_secao(leitura[SOMA], s)} for s in SECOES}
     secoes["presenca"]["por_ia"] = {m: _secao(leitura[m], "presenca") for m in dados["motores"]}
     secoes["evolucao"]["por_ia"] = {m: _secao(leitura[m], "evolucao") for m in dados["motores"]}
+    frase = _frase_concorrentes(dados, t)
+    secoes["concorrentes"].update({"resposta": frase["resposta"], "sinal": _sinal(frase["sinal"]), "apoio": frase["apoio"]})
     if not dados.get("links_cadastrados"):
         secoes["materias"]["resposta"] = f"{t.Sujeito} ainda não tem matérias de PR cadastradas para medir."
-    return {
+    return _sem_trechos_da_tela({
         "titulo": "Presença em IA",
         "marca": marca_na_capa,
         "periodo": periodo,
@@ -199,8 +269,9 @@ def textos_do_relatorio(dados: dict, t: TextoDaMarca) -> dict:
         "limites": list(dados.get("limites", [])),
         "glossario": [{"termo": g["termo"], "definicao": g["definicao"]} for g in dados.get("glossario", [])
                       if g.get("termo") in GLOSSARIO],
+        "rotulos": rotulos(t),
         "rodape": f"Medido pela MOTIM. Relatório gerado em {_ddmmaaaa(dados['gerado_em'][:10])}.",
-    }
+    })
 
 
 def montar_relatorio(dados: dict, t: TextoDaMarca) -> dict:

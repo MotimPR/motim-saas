@@ -4,6 +4,9 @@
 // dados da demonstração do repositório: nada ali vem de rodada real. Só o modo de demonstração e os testes usam isto.
 import { LEITURA_DEMO } from "./dados";
 import textosSecoes from "./textos_secoes.json";
+// O bloco do relatório para o cliente (MOT-429), saído do Python para a mesma marca fictícia e concorrentes fictícios
+// (tests/test_geo_painel_relatorio_do_app.py). Os números dele são os da demonstração do repositório, não os de cima.
+import relatorioDemo from "./relatorio.json";
 import type { Filtro, Janela, SecaoLida } from "../painel/tipos";
 import type {
   BlocoConcorrentes,
@@ -411,10 +414,11 @@ const TEXTOS = textosSecoes as unknown as {
   perguntas: Record<string, string>;
 };
 
-// O painel de demonstração na versão 4: a seção 1 de LEITURA_DEMO (inalterada) e as seções 2 a 7 acima.
-export const PAINEL_DEMO: LeituraCompleta = {
+// O painel de demonstração na versão 5: a seção 1 de LEITURA_DEMO (inalterada), as seções 2 a 7 acima e o relatório.
+export const PAINEL_DEMO: LeituraCompleta & { relatorio: unknown } = {
   ...LEITURA_DEMO,
-  versao: 4,
+  versao: 5,
+  relatorio: relatorioDemo,
   marca: { nome: MARCA, slug: "marca-exemplo" },
   janelas: { ultima: { dias: JANELA_DIAS.ultima }, "4sem": { dias: JANELA_DIAS["4sem"] }, tudo: { dias: JANELA_DIAS.tudo } },
   ...DADOS,

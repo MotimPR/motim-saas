@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { rodadasComPainel, type Fonte, type Painel, type Rodada } from "../fonte";
 import { LimiteDeErro } from "../LimiteDeErro";
 import { ddmm, ddmmaaaa } from "./numeros";
+import { TelaDoRelatorio } from "./Relatorio";
 import { recorteInicial, SeletoresDoRecorte, type Recorte } from "./Recorte";
 import { Secao1 } from "./Secao1";
 import { Secao2Evolucao } from "./Secao2Evolucao";
@@ -12,6 +13,7 @@ import { Secao6Materias } from "./Secao6Materias";
 import { Secao7Confianca } from "./Secao7Confianca";
 import { contexto, type Contexto } from "./comum";
 import { conferirLeitura, type Leitura } from "./tipos";
+import { conferirRelatorio } from "./tipos_relatorio";
 import { conferirSecoes, type LeituraCompleta } from "./tipos_secoes";
 
 // O módulo Presença em IA (front_saas.md, no vault-motim, seção 1.4): a linha do módulo com os seletores de marca e rodada, o
@@ -47,6 +49,8 @@ export function PresencaEmIa({ fonte }: { fonte: Fonte }) {
   const [marca, setMarca] = useState<string | null>(null);
   const [rodada, setRodada] = useState<string | null>(null);
   const [painel, setPainel] = useState<Carga<Painel | null>>({ tipo: "carregando" });
+  // A tela do relatório para o cliente (MOT-429) troca o painel enquanto está aberta; trocar marca ou rodada a fecha.
+  const [relatorioAberto, setRelatorioAberto] = useState(false);
   const idMarca = useId();
   const idRodada = useId();
 
@@ -74,6 +78,7 @@ export function PresencaEmIa({ fonte }: { fonte: Fonte }) {
     if (!marcaAtual || !rodadaAtual) return;
     let vivo = true;
     setPainel({ tipo: "carregando" });
+    setRelatorioAberto(false);
     fonte.lerPainel(marcaAtual, rodadaAtual).then(
       (p) => vivo && setPainel({ tipo: "pronto", valor: p }),
       () => vivo && setPainel({ tipo: "erro", mensagem: ERRO_LEITURA }),
@@ -99,6 +104,27 @@ export function PresencaEmIa({ fonte }: { fonte: Fonte }) {
         <div className="vazio">
           <p>Nenhuma rodada com painel gravado ainda. O painel aparece aqui depois da próxima rodada do monitor de GEO.</p>
         </div>
+      </>
+    );
+  }
+
+  const relatorio = painel.tipo === "pronto" && painel.valor ? conferirRelatorio(painel.valor.leitura) : null;
+  if (relatorioAberto && relatorio) {
+    return relatorio.ok ? (
+      <LimiteDeErro>
+        <TelaDoRelatorio relatorio={relatorio.relatorio} aoVoltar={() => setRelatorioAberto(false)} />
+      </LimiteDeErro>
+    ) : (
+      <>
+        {cabecalho()}
+        <p className="painel-estado" role="alert">
+          {relatorio.motivo}
+        </p>
+        <p className="painel-estado">
+          <button type="button" className="botao secundario" onClick={() => setRelatorioAberto(false)}>
+            Voltar ao painel
+          </button>
+        </p>
       </>
     );
   }
@@ -129,6 +155,11 @@ export function PresencaEmIa({ fonte }: { fonte: Fonte }) {
           </label>
           {painel.tipo === "pronto" && painel.valor ? (
             <span className="dado">Atualizado em {ddmmaaaa(diaEmBrasilia(painel.valor.gerado_em))}</span>
+          ) : null}
+          {relatorio ? (
+            <button type="button" className="botao secundario botao-relatorio" onClick={() => setRelatorioAberto(true)}>
+              Relatório para o cliente
+            </button>
           ) : null}
         </>,
       )}

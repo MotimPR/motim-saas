@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 
 import geo_demo
 import pytest
@@ -30,6 +31,37 @@ def demo(tmp_path_factory):
     dados = painel.montar_dados(pasta / "dados", pool, tipos, links, relogio=relogio_fixo(MOMENTO),
                                 aviso="Aviso interno da demonstração.")
     return {"dados": dados, "texto": TextoDaMarca(pool.marca.nome)}
+
+
+@pytest.fixture(scope="module")
+def inicio(tmp_path_factory):
+    """O painel do começo da coleta: só as 10 últimas rodadas, sem as 4 semanas anteriores para comparar."""
+    from conftest import MOMENTO
+    from motim_crawler.relogio import relogio_fixo
+
+    pasta = tmp_path_factory.mktemp("inicio_relatorio")
+    geo_demo.gerar(pasta)
+    rodadas = sorted((pasta / "dados" / "rodadas").glob("*.jsonl"))
+    for arquivo in rodadas[:-10]:
+        arquivo.unlink()
+    pool = carregar_pool(pasta / "pools" / "motim.toml")
+    tipos = painel.carregar_tipos(pasta / "pools" / "tipos_de_fonte.toml")
+    links = painel.carregar_links(pasta / "pools" / "links" / "motim.toml")
+    dados = painel.montar_dados(pasta / "dados", pool, tipos, links, relogio=relogio_fixo(MOMENTO))
+    return {"dados": dados, "texto": TextoDaMarca(pool.marca.nome)}
+
+
+# Palavra que manda o leitor para uma parte da tela (revisão da PR 2). "Os gráficos da evolução" e "marcada nos
+# gráficos" ficam: o relatório tem os gráficos da evolução, com a troca de modelo marcada.
+TELA = re.compile(r"\b(veja|confira|clique|abaixo|acima|aqui|ao lado|passe o mouse|escolha)\b", re.IGNORECASE)
+
+
+def _sem_marca_nenhuma(dados: dict) -> dict:
+    """O recorte em que nenhuma marca da lista aparece: a frase da leitura manda ver a seção de fontes."""
+    dados = copy.deepcopy(dados)
+    for m in dados["concorrentes"][J][F]["soma"]["marcas"]:
+        m["aparicoes"] = 0
+    return dados
 
 
 def _textos(valor) -> list[str]:
@@ -66,7 +98,8 @@ def test_o_bloco_tem_so_as_chaves_da_lista(demo):
                         "materias", "confianca", "textos"}
     assert rel["recorte"] == {"janela": "4sem", "filtro": "sem_marca"}
     assert set(rel["textos"]) == {"titulo", "marca", "periodo", "rodada", "recorte", "metodo", "por_que_o_recorte",
-                                  "incerteza", "ias", "metricas", "secoes", "limites", "glossario", "rodape"}
+                                  "incerteza", "ias", "metricas", "secoes", "limites", "glossario", "rotulos",
+                                  "rodape"}
     assert tuple(rel["textos"]["secoes"]) == painel_relatorio.SECOES
     assert set(rel["confianca"]) == {"esperadas", "recebidas", "faltas", "rodadas"}
     for bloco in rel["presenca"].values():
@@ -102,6 +135,10 @@ def test_a_evolucao_cobre_o_periodo_e_o_anterior(demo):
         dias = [p["dia"] for p in pontos]
         assert set(dias) <= set(janela["dias"]) | set(janela["anteriores"])
         assert dias[-1] == janela["dias"][-1] and dias == sorted(dias)
+    # A demonstração troca o modelo do ChatGPT no começo do período: o gráfico do relatório marca o dia.
+    trocas = dados["relatorio"]["evolucao"]["trocas_de_modelo"]
+    esperado = [e["dia"] for e in dados["eventos"]["por_motor"]["chatgpt"] if e["tipo"] == "modelo"]
+    assert trocas["chatgpt"] == esperado and esperado
 
 
 def test_as_materias_sao_so_as_lidas_e_os_indices_batem(demo):
@@ -154,7 +191,11 @@ def test_o_relatorio_sem_o_bloco_de_controle_tem_as_sentinelas(demo):
 
 
 def test_texto_pronto_sem_marcador_nem_caminho(demo):
-    for frase in _textos(demo["dados"]["relatorio"]["textos"]):
+    textos = copy.deepcopy(demo["dados"]["relatorio"]["textos"])
+    moldes = textos["rotulos"].pop("moldes")
+    assert {k: sorted(re.findall(r"\{([a-z_]+)\}", v)) for k, v in moldes.items()} == {
+        "faixa": ["alto", "baixo"], "oscilacao": ["mudanca"]}
+    for frase in _textos(textos):
         assert "{" not in frase and "}" not in frase, frase
         assert "config/" not in frase and ".toml" not in frase, frase
         assert "abaixo" not in frase.lower() and "clique" not in frase.lower(), frase
@@ -186,3 +227,40 @@ def test_o_bloco_e_pequeno_perto_do_painel(demo):
     dados = demo["dados"]
     rel = len(json.dumps(dados["relatorio"], ensure_ascii=False))
     assert rel < 150_000 and rel < len(json.dumps(dados, ensure_ascii=False)) / 8
+
+
+def test_nome_fora_do_pool_nao_chega_nem_pela_frase(demo):
+    """Revisão da PR 2: uma marca fora do pool injetada ANTES da leitura vai para a frase da leitura do painel. O
+    relatório escreve a frase da seção 4 de novo sobre o bloco filtrado, então ela não sai nem na tabela nem no texto."""
+    from motim_crawler.geo.painel_leitura import montar_leitura
+
+    dados = copy.deepcopy(demo["dados"])
+    for bloco in dados["concorrentes"][J][F].values():
+        bloco["marcas"].insert(0, {**copy.deepcopy(bloco["marcas"][0]), "nome": "INTRUSA", "papel": "concorrente",
+                                   "aparicoes": 10 ** 6})
+    dados["leitura"] = montar_leitura(dados, demo["texto"])
+    assert "INTRUSA" in dados["leitura"][J][F]["soma"]["secoes"]["concorrentes"]["resposta"]  # controle
+    rel = painel_relatorio.montar_relatorio(dados, demo["texto"])
+    assert "INTRUSA" not in json.dumps(rel, ensure_ascii=False)
+    tabela = [m["nome"] for m in sorted(rel["concorrentes"]["soma"]["marcas"], key=lambda m: -m["aparicoes"])]
+    assert rel["textos"]["secoes"]["concorrentes"]["resposta"].startswith(tabela[0])
+
+
+def test_ninguem_aparece_sem_mandar_ver_fontes(demo):
+    dados = _sem_marca_nenhuma(demo["dados"])
+    secao = painel_relatorio.montar_relatorio(dados, demo["texto"])["textos"]["secoes"]["concorrentes"]
+    assert secao["resposta"].startswith("Ninguém")
+    assert "Fontes" not in secao["apoio"] and secao["apoio"].startswith("A IA responde sem citar")
+
+
+@pytest.mark.parametrize("cenario", ["completo", "inicio", "sem_marca_nenhuma"])
+def test_nenhuma_frase_manda_para_a_tela(cenario, demo, inicio):
+    """O texto do relatório roda nos casos em que a leitura escreve para a tela: o começo da coleta (sem 4 semanas
+    anteriores) e o recorte sem marca nenhuma, além do painel completo."""
+    base = inicio if cenario == "inicio" else demo
+    dados = _sem_marca_nenhuma(base["dados"]) if cenario == "sem_marca_nenhuma" else base["dados"]
+    textos = painel_relatorio.montar_relatorio(dados, base["texto"])["textos"]
+    if cenario == "inicio":
+        assert textos["secoes"]["evolucao"]["resposta"].startswith("Ainda não dá para dizer")  # o caso existe
+    achados = [frase for frase in _textos(textos) if TELA.search(frase)]
+    assert achados == []

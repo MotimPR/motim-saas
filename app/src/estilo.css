@@ -1,4 +1,4 @@
-/* App do SaaS da MOTIM (MOT-419). Tokens do design system (@motim/design-system/tokens.css, v1.3.0, fb49aaf); a casca
+/* App do SaaS da MOTIM (MOT-419). Tokens do design system (@motim/design-system/tokens.css, v1.5.2, 106046a); a casca
    segue o protótipo front_saas_prototipo.html (no vault-motim) e a seção 1 segue o painel estático
    (src/motim_crawler/geo/painel_pagina.html), com os mesmos nomes de classe, para os dois ficarem iguais. */
 
@@ -304,4 +304,60 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
   .topo { padding: 0 16px; }
   .nome-pessoa { display: none; }
   .painel, .linha-modulo { padding-left: 16px; padding-right: 16px; }
+}
+
+/* Relatório para o cliente (MOT-429): a tela mostra as folhas como serão impressas, e a impressão do navegador (Salvar
+   como PDF) sai em A4, sem a casca. As letras são o grupo "Relatório" do design system (v1.5.0, classes .relatorio-*). */
+.botao-relatorio { min-height: 36px; padding: 0 16px; font-size: 14px; margin-left: auto; }
+.barra-relatorio { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 16px 24px; border-bottom: 1px solid var(--cinza-claro); }
+.barra-relatorio .dado { font-size: 14px; color: var(--grafite); margin: 0; }
+.relatorio { background: var(--fundo-cinza); padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 24px; color: var(--tinta); }
+.relatorio p, .relatorio h1, .relatorio h2, .relatorio h3, .relatorio ul, .relatorio dl, .relatorio figure { margin: 0; }
+.folha { box-sizing: border-box; width: 210mm; min-height: 297mm; padding: 18mm 16mm; background: var(--branco); display: flex; flex-direction: column; gap: 10pt; }
+.folha.capa { justify-content: flex-start; gap: 8pt; }
+.folha.capa .logo { margin-bottom: 40mm; align-self: flex-start; }
+.folha.capa .relatorio-subtitulo-capa { color: var(--roxo-motim); }
+.capa-texto { margin-top: auto; display: flex; flex-direction: column; gap: 8pt; border-top: 2px solid var(--tinta); padding-top: 12pt; }
+.relatorio .relatorio-titulo { border-bottom: 2px solid var(--tinta); padding-bottom: 6pt; }
+.relatorio .relatorio-numero-destaque { color: var(--roxo-motim); }
+.relatorio .relatorio-rotulo { margin-top: 8pt; color: var(--grafite); }
+.sinal-relatorio { color: var(--cinza-legenda); display: flex; flex-wrap: wrap; align-items: center; gap: 6pt; }
+.sinal-relatorio .barras { display: inline-flex; gap: 2px; align-items: flex-end; }
+.sinal-relatorio .barra { display: inline-block; width: 5px; height: 10px; background: var(--cinza-claro); border-radius: 1px; }
+.sinal-relatorio .barra.cheia { background: var(--roxo-motim); }
+.tabela-relatorio { width: 100%; border-collapse: collapse; margin-top: 4pt; }
+.tabela-relatorio th, .tabela-relatorio td { text-align: left; vertical-align: top; padding: 5pt 6pt; border-bottom: 1px solid var(--cinza-claro); font-weight: 400; color: var(--tinta); }
+.tabela-relatorio thead th { font-weight: 900; border-bottom: 2px solid var(--tinta); }
+.tabela-relatorio tbody th { font-weight: 700; }
+.tabela-relatorio .numero { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tabela-relatorio tr.soma th, .tabela-relatorio tr.soma td { border-top: 2px solid var(--tinta); font-weight: 700; }
+.tabela-relatorio tr.destaque th, .tabela-relatorio tr.destaque td { background: var(--lilas-faixa); font-weight: 700; }
+.tabela-relatorio a { color: var(--tinta); }
+.lista-relatorio { padding-left: 14pt; display: flex; flex-direction: column; gap: 4pt; }
+.graficos-relatorio { display: flex; flex-direction: column; gap: 6pt; }
+.pequenos-multiplos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10pt 16pt; }
+.grafico-ia svg { display: block; width: 100%; height: auto; }
+.grafico-ia .relatorio-numero { color: var(--roxo-motim); margin-left: 4pt; }
+.grafico-ia .eixo { font: 400 7.5px/1 var(--fonte-lato); fill: var(--cinza-legenda); }
+.graficos-relatorio figcaption { color: var(--cinza-legenda); }
+.coleta-relatorio { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8pt; margin: 4pt 0; }
+.coleta-relatorio dd { margin: 0; }
+.glossario-relatorio { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6pt 16pt; }
+.glossario-relatorio dt { font-weight: 700; }
+.glossario-relatorio dd { margin: 0; }
+.rodape-relatorio { margin-top: auto; padding-top: 10pt; border-top: 1px solid var(--cinza-claro); color: var(--cinza-legenda); text-align: right; }
+.relatorio .relatorio-legenda { color: var(--cinza-legenda); }
+
+@page { size: A4; margin: 0; }
+@media print {
+  body { background: var(--branco); }
+  .topo, .menu, .barra-relatorio { display: none !important; }
+  .casca-corpo { display: block; min-height: 0; }
+  .relatorio { background: none; padding: 0; gap: 0; }
+  /* Folha que não cabe em uma página continua na seguinte: nada é cortado. */
+  .folha { width: auto; min-height: 297mm; break-after: page; }
+  .folha:last-child { break-after: auto; }
+  .tabela-relatorio tr, .grafico-ia, .coleta-relatorio, .glossario-relatorio > div { break-inside: avoid; }
+  .relatorio h2, .relatorio h3 { break-after: avoid; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
