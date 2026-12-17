@@ -5,7 +5,7 @@ description: Checagem de GEO de um texto escrito para um cliente da MOTIM (blog,
 
 # Checar um texto de cliente para GEO
 
-Nasceu do pedido do Thiago na reunião de 24/11/2026 (`Reuniões/2026-11-24 Thiago e Felipe.md`; card MOT-306). A estratégia está em `SEO e GEO/Estratégia de produção de texto da Motim - site novo, SEO e GEO.md`, seção 10. O primeiro cliente é a US Media.
+Nasceu do pedido do Thiago na reunião de 24/11/2026 (`Reuniões/2026-11-24 Thiago e Felipe.md`; card MOT-306). A estratégia está em `SEO e GEO/Estratégia de produção de texto da Motim - site novo, SEO e GEO.md`, seção 10.
 
 **Lugar no processo:** é a ferramenta de um passo da operação mensal do playbook de análise (`SEO e GEO/Playbook MOTIM de análise, auditoria e relatório de SEO e GEO.md`, seção 15.1, passo 6, e seção 15.2, conferência no ar a cada publicação). O processo inteiro está lá; se esta skill e o playbook divergirem no processo, vale o playbook. A irmã para o texto da própria MOTIM é a `checar-geo` do `motim-site`.
 
@@ -17,7 +17,7 @@ A checagem do site da MOTIM lê os dados do próprio site. Esta roda sozinha, co
 
 ## 1. A ficha do cliente
 
-Cada cliente tem uma ficha em `fichas/<cliente>.json`, nesta pasta. Modelo: `modelo-de-ficha.json`.
+Cada cliente tem uma ficha em `fichas/<cliente>.json`, nesta pasta. Modelo: `modelo-de-ficha.json`. As fichas de cliente não vão para o git: o repositório é público desde 17/12/2026, e elas ficam na máquina e no vault-motim.
 
 | Campo | Para que serve |
 |---|---|

@@ -3,7 +3,7 @@ import { DOMINIO_MOTIM, enderecoDeRetorno } from "./config";
 import { supabase } from "./supabase";
 
 // Quem está diante da tela. Quem decide se a conta é do time é o banco (saas.e_membro); o domínio do e-mail só escolhe
-// qual das duas mensagens de "Sem acesso" aparece (design/front_saas.md, seção 1.2).
+// qual das duas mensagens de "Sem acesso" aparece (front_saas.md, no vault-motim, seção 1.2).
 export type Estado =
   | { tipo: "carregando" }
   | { tipo: "entrar"; erro?: string }

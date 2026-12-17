@@ -5,7 +5,7 @@ export const SUPABASE_URL = "https://ouljcwujlcbjfbcguesa.supabase.co";
 export const SUPABASE_CHAVE_PUBLICA = "sb_publishable_0GKoFWlam8rxSU8Qfo4HRg_SirCO7OB";
 
 // O login pede ao Google uma conta do domínio da MOTIM. Isso só filtra a escolha da conta; quem decide o acesso é o
-// banco (design/front_saas.md, seção 1.1).
+// banco (front_saas.md, no vault-motim, seção 1.1).
 export const DOMINIO_MOTIM = "motim.cc";
 
 // O retorno do login é a raiz do site com a barra no fim (https://saas.motim.cc/ em produção). Sem a barra, o

@@ -42,11 +42,11 @@ with base as (
    when b.papel='ponte' then 4 end as microcluster,
   -- Nota v2 (18/11/2026), pesos pelo Estudo Revenue. [M] medido, [H] hipótese.
   least(100, greatest(0,
-    case when b.relacao='conhecido' then 28 when b.grau_ceo=1 then 10 else 0 end      -- [M] indicação 21,6% a 33% x outbound 4,5%; 1º grau 12,5% de resposta; [H] piloto 3 de 4 x 1 de 7
-  + case when b.icp='sim' then 22 else 0 end                                          -- [M] 51 a 200 fecha 22-23%, 201 a 500 28,9%, enterprise 0 de 23
+    case when b.relacao='conhecido' then 28 when b.grau_ceo=1 then 10 else 0 end      -- [M] medido no Estudo Revenue; os números ficam no vault
+  + case when b.icp='sim' then 22 else 0 end                                          -- [M] medido no Estudo Revenue; os números ficam no vault
   + case when b.setor ~* '(software|tecnolog|technology|saas|internet|marketing|comunica|publicidade|advertising|m[ií]dia|media|produtora|financ|banco|bank|fintech|seguro|insurance|educa|education)' then 10
-         when b.setor ~* '(aliment|food|varejo|retail|bebida|beverage)' then -5 else 0 end -- [M] tecnologia B2B e marketing assinam mais; alimentos e varejo 0 em 12 meses
-  + case when b.papel='decisor' then 12 when b.papel='ponte' then 10 else 0 end        -- [M] quem decide identificado 32% x 12,5%; ponte abre a indicação, o melhor canal
+         when b.setor ~* '(aliment|food|varejo|retail|bebida|beverage)' then -5 else 0 end -- [M] medido no Estudo Revenue; os números ficam no vault
+  + case when b.papel='decisor' then 12 when b.papel='ponte' then 10 else 0 end        -- [M] medido no Estudo Revenue; os números ficam no vault
   + case when b.area='marketing_comunicacao' then 8 else 0 end                         -- [H] quem compra PR
   + case when b.viu_perfil_ceo then 6 else 0 end                                       -- [H]
   + case when b.interagiu_ceo_motim then 5 else 0 end                                  -- [H]
@@ -55,7 +55,7 @@ with base as (
   + case when coalesce(b.crescimento_12m,0) >= 0.15 then 2 else 0 end                  -- [H]
   + case when b.epoca='contemporaneo' then 3 else 0 end                                -- [H] mesma época do CEO
   + case when b.emails is not null then 2 else 0 end                                   -- canal disponível
-  - case when b.situacao_hubspot='negociacao_perdida' then 15 else 0 end               -- [M] repescagem 0 em 38 propostas
+  - case when b.situacao_hubspot='negociacao_perdida' then 15 else 0 end               -- [M] medido no Estudo Revenue; os números ficam no vault
   )) as nota
  from base b
 )

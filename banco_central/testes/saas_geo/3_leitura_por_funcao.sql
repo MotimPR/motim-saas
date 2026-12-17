@@ -2,15 +2,15 @@
 -- geo.ler_painel(), e a conta logada não tem mais select direto em tabela nenhuma de saas e geo.
 -- Roda num banco com a saas_geo_1, a saas_geo_2 e a saas_geo_3, numa chamada só; o raise do fim desfaz tudo e devolve o resultado
 -- de cada caso. Usa só registros de teste: contas com e-mail *@teste.invalid em auth.users, as marcas "teste-saas-geo" e
--- "teste-ordem-g" e uma identidade do Google com felipe.morgan@motim.cc só no identity_data (é o que saas.e_membro() lê).
+-- "teste-ordem-g" e uma identidade do Google com admin.teste@motim.cc só no identity_data (é o que saas.e_membro() lê).
 -- O e-mail de auth.users não pode ser o do Felipe: no Supabase existe users_email_partial_key UNIQUE (email) WHERE
 -- is_sso_user = false, e a conta de verdade dele já está lá.
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   g1 authenticated e anon sem select, insert, update ou delete em tabela nenhuma de saas e geo, nem em coluna
---   g2 membro (Google, felipe.morgan@motim.cc): listar_rodadas traz as 2 rodadas de teste, a com painel com a data do
+--   g2 membro (Google, admin.teste@motim.cc): listar_rodadas traz as 2 rodadas de teste, a com painel com a data do
 --      painel mais novo e a sem painel com nulo; ler_painel traz a leitura do painel mais novo da rodada
---   g3 logado sem conta, e-mail e senha de felipe.morgan, Google de outra@motim.cc: as duas funções devolvem 0 linhas
+--   g3 logado sem conta, e-mail e senha de admin.teste, Google de outra@motim.cc: as duas funções devolvem 0 linhas
 --   g4 anon não executa nenhuma das duas funções e não tem usage nos esquemas saas e geo (vinha do ensaio 1, que não
 --      roda depois desta migração)
 --   g5 as funções de saas e geo que authenticated executa são exatamente saas.e_membro, geo.listar_rodadas e
@@ -19,7 +19,7 @@
 --   g7 membro logado: select direto em geo.paineis dá permission denied (a estimativa do PostgREST também, pela mesma
 --      falta de grant)
 --   g8 ler_painel de rodada ou marca que não existe devolve 0 linhas para o membro
---   g9 executando como cada papel (anon, logado sem conta, senha de felipe.morgan, Google de outra@motim.cc e o
+--   g9 executando como cada papel (anon, logado sem conta, senha de admin.teste, Google de outra@motim.cc e o
 --      membro), em cada uma das 5 tabelas, "explain select count(*)" (o que o count=planned do PostgREST planeja) dá
 --      permission denied; e anon chamando as duas funções também
 --   g10 listar_rodadas na ordem do Python: dia mais novo primeiro, no mesmo dia a sem sufixo antes das de conferência
@@ -50,8 +50,8 @@ begin
     (u_felipe_senha,  'teste-senha-g@teste.invalid', now(), 'authenticated', 'authenticated'),
     (u_outra_google,  'outra@motim.cc', now(), 'authenticated', 'authenticated');
   insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at) values
-    (gen_random_uuid(), u_felipe_google, 'google', 'teste-g-g1', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
-    (gen_random_uuid(), u_felipe_senha,  'email',  'teste-e-g2', '{"email": "felipe.morgan@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_felipe_google, 'google', 'teste-g-g1', '{"email": "admin.teste@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_felipe_senha,  'email',  'teste-e-g2', '{"email": "admin.teste@motim.cc", "email_verified": true}', now(), now()),
     (gen_random_uuid(), u_outra_google,  'google', 'teste-g-g3', '{"email": "outra@motim.cc", "email_verified": true}', now(), now());
 
   -- g1: nenhum privilégio de tabela para authenticated e anon

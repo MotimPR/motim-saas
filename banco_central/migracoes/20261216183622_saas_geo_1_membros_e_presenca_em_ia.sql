@@ -9,13 +9,13 @@
 --   - esquema saas: a tabela membros (quem entra no SaaS e com que papel) e a função saas.e_membro(), que decide o
 --     acesso de toda tabela de saas e de geo;
 --   - esquema geo: rodadas, respostas, fontes e paineis, com o que a rodada diária do monitor de GEO coleta e calcula;
---   - a primeira linha de membros: felipe.morgan@motim.cc, papel admin (decisão do Felipe em 16/12/2026).
+--   - a primeira linha de membros: o e-mail de trabalho do Felipe, papel admin (decisão do Felipe em 16/12/2026).
 --
 -- Quem é membro (saas.e_membro): a conta logada tem uma identidade do Google com o e-mail verificado pelo Google, esse
 -- e-mail é @motim.cc (só ASCII) e há uma linha ativa em saas.membros com ele, e a conta não tem identidade de nenhum
 -- outro provedor. O e-mail confirmado do auth.users não basta: o projeto já tem contas por e-mail e senha (4 em
 -- 16/12/2026), e, se a confirmação de e-mail for desligada nas configurações do Auth, qualquer um cria a conta
--- felipe.morgan@motim.cc por e-mail e senha, já confirmada. A exigência de "só Google" fecha o caminho em que essa
+-- o e-mail de trabalho do Felipe por e-mail e senha, já confirmada. A exigência de "só Google" fecha o caminho em que essa
 -- conta por senha, criada antes, recebe a identidade do Google do Felipe no primeiro login dele (o Auth liga a
 -- identidade nova à conta de mesmo e-mail): a conta passa a ter duas identidades e deixa de ser membro, e quem tem a
 -- senha não entra. Revisão adversarial da PR 61, achado 1.
@@ -68,7 +68,7 @@ create trigger membros_atualizado_em before update on saas.membros
   for each row execute function saas.membros_atualizado_em();
 
 insert into saas.membros (email, nome, papel, observacao)
-values ('felipe.morgan@motim.cc', 'Felipe Morgan', 'admin', 'Primeiro membro, decisão do Felipe em 16/12/2026 (MOT-417).');
+values ('admin.teste@motim.cc', 'Felipe Morgan', 'admin', 'Primeiro membro, decisão do Felipe em 16/12/2026 (MOT-417).');
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- saas.e_membro()

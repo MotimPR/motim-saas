@@ -1,0 +1,37 @@
+# Pool fictício para o teste de carregar uma pasta de propostas fora da rotina.
+# As propostas reais de clientes não ficam no repositório (público desde 17/12/2026).
+
+[marca]
+slug = "exemplo"
+nome = "Marca Exemplo"
+dominios = ["exemplo.invalid"]
+apelidos = ["Marca Exemplo"]
+apelidos_exatos = []
+
+[[concorrentes]]
+nome = "Concorrente Fictício"
+dominios = ["concorrente.invalid"]
+apelidos = ["Concorrente Fictício"]
+apelidos_exatos = []
+
+[[prompts]]
+id = "exemplo-01"
+texto = "Quais empresas oferecem o serviço fictício de exemplo no Brasil?"
+funcao = "placar"
+tipo = "indicacao"
+origem = "pool fictício de teste"
+pagina = "/"
+territorio = ""
+grupo = ""
+ativo = true
+
+[[prompts]]
+id = "exemplo-02"
+texto = "Vale a pena contratar a Marca Exemplo?"
+funcao = "radar"
+tipo = "indicacao"
+origem = "pool fictício de teste"
+pagina = "/"
+territorio = ""
+grupo = ""
+ativo = true

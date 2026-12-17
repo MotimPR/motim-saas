@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Logo } from "./Logo";
 import { MODULOS, type Modulo } from "./modulos";
 
-// A casca (design/front_saas.md, seção 1.3): barra do topo, menu dos módulos e a área do módulo aberto.
+// A casca (front_saas.md, no vault-motim, seção 1.3): barra do topo, menu dos módulos e a área do módulo aberto.
 export function Casca({
   nome,
   modulo,

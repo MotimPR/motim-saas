@@ -30,3 +30,6 @@ dist/
 node_modules/
 app/dist/
 app/tsconfig.tsbuildinfo
+
+# Fichas de cliente do checar-geo-cliente ficam fora do git (repositório público desde 17/12/2026).
+.claude/skills/checar-geo-cliente/fichas/*.json

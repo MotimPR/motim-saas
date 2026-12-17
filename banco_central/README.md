@@ -91,7 +91,7 @@ O banco é a fonte: se o arquivo e o banco divergirem fora dos valores omitidos 
 
 Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.
 
-- `fila_s10.md`: a Fila S10, em dias úteis às 7h10, monta a planilha restrita de qualificação das operações do S10 e grava as decisões do growth (MOT-375).
+- `fila_s10.md` (saiu do repositório; está no vault-motim, ver `rotinas/LEIA-ME.md`): a Fila S10, em dias úteis às 7h10, monta a planilha restrita de qualificação das operações do S10 e grava as decisões do growth (MOT-375).
 
 ## Como desfazer
 
