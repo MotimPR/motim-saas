@@ -4,7 +4,8 @@
 - ``rodada``: roda o pool nas IAs. Simulação por padrão; ``--apply`` chama as
   APIs, que são pagas;
 - ``resumo``: a presença de cada marca numa rodada gravada;
-- ``painel``: o painel em HTML, um arquivo só, com todas as rodadas gravadas.
+- ``painel``: o painel em HTML, um arquivo só, com todas as rodadas gravadas; com
+  ``--json``, os mesmos dados em JSON, que o job ``gravar`` leva a ``geo.paineis``.
 
 Códigos de saída: 0 certo; 1 falha (na rodada: nada gravado, motor parado ou
 motor sem nenhuma resposta na rodada; no painel: nenhuma rodada legível); 2 argumento, inclusive rodada inválida;
@@ -15,6 +16,7 @@ chave de API ausente.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import threading
@@ -52,8 +54,9 @@ def _argumentos() -> argparse.ArgumentParser:
     rodada.add_argument("--apply", action="store_true", help="chama as APIs de verdade (pagas)")
     resumo = comandos.add_parser("resumo", parents=[comum], help="a presença numa rodada gravada")
     resumo.add_argument("--rodada", help="nome da rodada (padrão: a última gravada)")
-    painel = comandos.add_parser("painel", parents=[comum], help="gera o painel em HTML")
-    painel.add_argument("--saida", required=True, help="arquivo HTML a gravar")
+    painel = comandos.add_parser("painel", parents=[comum], help="gera o painel em HTML e/ou em JSON")
+    painel.add_argument("--saida", help="arquivo HTML a gravar")
+    painel.add_argument("--json", help="arquivo JSON a gravar com os dados do painel (o que vai a geo.paineis)")
     painel.add_argument("--aviso", help="faixa fixa no topo da página (por exemplo, para dados de demonstração)")
     return analisador
 
@@ -74,9 +77,16 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
         print(f"há {len(pools)} pools em {pasta_pools}: escolha a marca com --marca", file=erro)
         return SAIDA_ARGUMENTO
     pool = pools[0]
-    destino = Path(args.saida)
-    if destino.suffix.lower() not in (".html", ".htm"):
+    if not args.saida and not args.json:
+        print("passe --saida (HTML), --json ou os dois", file=erro)
+        return SAIDA_ARGUMENTO
+    destino = Path(args.saida) if args.saida else None
+    if destino is not None and destino.suffix.lower() not in (".html", ".htm"):
         print("--saida precisa terminar em .html", file=erro)
+        return SAIDA_ARGUMENTO
+    destino_json = Path(args.json) if args.json else None
+    if destino_json is not None and destino_json.suffix.lower() != ".json":
+        print("--json precisa terminar em .json", file=erro)
         return SAIDA_ARGUMENTO
     tipos = painel.carregar_tipos(pasta_pools / "tipos_de_fonte.toml")
     links = painel.carregar_links(pasta_pools / "links" / f"{pool.slug}.toml")
@@ -87,15 +97,19 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
     except painel.SemRodada as exc:
         print(f"{exc}. Nenhuma página foi gerada.", file=erro)
         return SAIDA_FALHA
-    html = painel.montar_html(conteudo)
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    temporario = destino.with_name(destino.name + ".parcial")
-    temporario.write_text(html, encoding="utf-8", newline="\n")
-    temporario.replace(destino)
     cobertura = conteudo["cobertura"]
-    print(f"painel de {pool.marca.nome} gravado em {destino}: {cobertura['rodadas']} rodada{'s' if cobertura['rodadas'] != 1 else ''}, de "
-          f"{cobertura['primeira']} a {cobertura['ultima']}, {cobertura['respostas_validas']} respostas válidas, "
-          f"{len(html.encode('utf-8')) // 1024} KB", file=saida)
+    for alvo, texto in ((destino, painel.montar_html(conteudo) if destino is not None else None),
+                        (destino_json, json.dumps(conteudo, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                         if destino_json is not None else None)):
+        if alvo is None or texto is None:
+            continue
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        temporario = alvo.with_name(alvo.name + ".parcial")
+        temporario.write_text(texto, encoding="utf-8", newline="\n")
+        temporario.replace(alvo)
+        print(f"painel de {pool.marca.nome} gravado em {alvo}: {cobertura['rodadas']} rodada{'s' if cobertura['rodadas'] != 1 else ''}, de "
+              f"{cobertura['primeira']} a {cobertura['ultima']}, {cobertura['respostas_validas']} respostas válidas, "
+              f"{len(texto.encode('utf-8')) // 1024} KB", file=saida)
     return SAIDA_OK
 
 
