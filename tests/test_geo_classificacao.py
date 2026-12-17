@@ -332,16 +332,17 @@ def test_porta_nao_passa_com_a_amostra_quase_toda_sem_valor():
     assert acerto.concordancia == 1.0 and acerto.kappa == pytest.approx(1.0)
     assert acerto.fracao_sem_valor == pytest.approx(0.9) and not acerto.passa()
     # Mesma proporção com pares bastantes: quem barra é o limite de sem valor, não o n mínimo.
-    grande = cl.medir_acerto(pares * 10)
-    assert grande.n == 40 >= cl.N_MINIMO and grande.kappa == pytest.approx(1.0) and not grande.passa()
+    grande = cl.medir_acerto(pares * 25)
+    assert grande.n == 100 >= cl.N_MINIMO and grande.kappa == pytest.approx(1.0) and not grande.passa()
 
 
 def test_porta_pede_pares_bastantes_e_aceita_ate_o_limite_de_sem_valor():
-    certos = [("recomendada", "recomendada")] * 12 + [("mencionada", "mencionada")] * 28
-    # 40 pares certos e 10 sem valor: 20%, exatamente no limite.
-    no_limite = cl.medir_acerto(certos + [(None, "recomendada")] * 10)
+    certos = [("recomendada", "recomendada")] * 30 + [("mencionada", "mencionada")] * 70
+    assert len(certos) == cl.N_MINIMO == 100
+    # 100 pares certos e 25 sem valor: 20%, exatamente no limite.
+    no_limite = cl.medir_acerto(certos + [(None, "recomendada")] * 25)
     assert no_limite.fracao_sem_valor == pytest.approx(0.2) and no_limite.passa()
-    acima = cl.medir_acerto(certos + [(None, "recomendada")] * 11)
+    acima = cl.medir_acerto(certos + [(None, "recomendada")] * 26)
     assert acima.fracao_sem_valor > cl.SEM_VALOR_MAXIMO and not acima.passa()
     poucos = cl.medir_acerto(certos[:cl.N_MINIMO - 2] + certos[-1:])
     assert poucos.n == cl.N_MINIMO - 1 and poucos.concordancia == 1.0 and not poucos.passa()
