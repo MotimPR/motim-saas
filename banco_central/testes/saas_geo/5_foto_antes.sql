@@ -4,11 +4,15 @@
 -- exatamente o que a saas_geo_5 cria. A foto cobre o que a migração cria e também mudança em objeto que já existia
 -- (revisões da PR 104):
 --   - tabelas, views, sequências e índices: acl, dono, RLS ligada e forçada, opções de armazenamento;
---   - colunas com acl; funções: acl, security definer, dono, md5 do corpo e configuração (search_path);
+--   - colunas com acl; colunas de tabelas, views e tipos compostos: tipo, not null, identidade, gerada e default;
+--   - restrições (de tabela e de domínio): tipo, validada e a definição;
+--   - funções: acl, security definer, dono, md5 do corpo, configuração (search_path), leakproof, volatilidade, strict,
+--     paralelismo e o tipo de resultado;
 --   - políticas (com o using e o with check); gatilhos (com o estado); regras; privilégios padrão;
 --   - esquemas (dono e acl); tipos fora das tabelas (domínio, enum, intervalo), com dono e acl;
 --   - publicações e o que elas publicam; gatilhos de evento; extensões; objetos grandes (dono e acl);
---   - papéis (atributos, como bypassrls), quem é membro de quem, e o acl de parâmetros.
+--   - papéis (atributos, como bypassrls), quem é membro de quem, a configuração de papel (alter role ... set) e o acl
+--     de parâmetros.
 -- O esquema ensaio_foto fica fora da foto.
 create schema ensaio_foto;
 
@@ -24,8 +28,24 @@ create function ensaio_foto.foto() returns setof text language sql stable as $f$
     from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
     where a.attacl is not null and n.nspname not in ('pg_catalog', 'information_schema', 'ensaio_foto')
   union all
-  select format('funcao %s %s %s dono=%s corpo=%s conf=%s', p.oid::regprocedure, coalesce(p.proacl::text, '-'),
-                p.prosecdef, p.proowner::regrole, md5(coalesce(p.prosrc, '')), coalesce(p.proconfig::text, '-'))
+  select format('atributo %s.%s.%s %s notnull=%s ident=%s ger=%s padrao=%s', n.nspname, c.relname, a.attname,
+                format_type(a.atttypid, a.atttypmod), a.attnotnull, coalesce(nullif(a.attidentity::text, ''), '-'),
+                coalesce(nullif(a.attgenerated::text, ''), '-'), coalesce(pg_get_expr(ad.adbin, ad.adrelid), '-'))
+    from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+    left join pg_attrdef ad on ad.adrelid = a.attrelid and ad.adnum = a.attnum
+    where a.attnum > 0 and not a.attisdropped and c.relkind in ('r', 'p', 'v', 'm', 'f', 'c')
+      and n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'ensaio_foto')
+  union all
+  select format('restricao %s %s %s validada=%s %s',
+                case when co.conrelid <> 0 then co.conrelid::regclass::text else co.contypid::regtype::text end,
+                co.conname, co.contype, co.convalidated, pg_get_constraintdef(co.oid))
+    from pg_constraint co join pg_namespace n on n.oid = co.connamespace
+    where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'ensaio_foto')
+  union all
+  select format('funcao %s %s %s dono=%s corpo=%s conf=%s leakproof=%s vol=%s strict=%s par=%s ret=%s',
+                p.oid::regprocedure, coalesce(p.proacl::text, '-'), p.prosecdef, p.proowner::regrole,
+                md5(coalesce(p.prosrc, '')), coalesce(p.proconfig::text, '-'), p.proleakproof, p.provolatile,
+                p.proisstrict, p.proparallel, coalesce(pg_get_function_result(p.oid), '-'))
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname not in ('pg_catalog', 'information_schema', 'ensaio_foto')
   union all
@@ -87,6 +107,11 @@ create function ensaio_foto.foto() returns setof text language sql stable as $f$
   union all
   select format('parametro %s %s', pa.parname, pa.paracl::text)
     from pg_parameter_acl pa
+  union all
+  -- O banco pelo nome: o oid muda a cada banco novo dos mutantes.
+  select format('config_papel %s %s %s', case when s.setrole = 0 then '*' else s.setrole::regrole::text end,
+                coalesce(d.datname, '*'), s.setconfig::text)
+    from pg_db_role_setting s left join pg_database d on d.oid = s.setdatabase
 $f$;
 
 create table ensaio_foto.antes as select linha from ensaio_foto.foto() as linha;

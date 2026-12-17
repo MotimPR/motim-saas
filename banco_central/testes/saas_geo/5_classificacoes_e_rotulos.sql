@@ -26,7 +26,8 @@
 --      apagar a resposta ou a rodada com rótulo é recusado; sem rótulo, apagar a resposta leva as chamadas e as
 --      classificações dela e não as de outra
 --   k9 a foto do catálogo depois da migração difere da de antes exatamente pelo que a saas_geo_5 cria: nada além das
---      três tabelas é criado, e nenhum objeto que já existia muda (o que a foto cobre está em 5_foto_antes.sql)
+--      três tabelas é criado, e nenhum objeto que já existia muda, naquilo que a foto cobre (a lista está em
+--      5_foto_antes.sql)
 do $t$
 declare
   r jsonb := '{}'::jsonb;
@@ -41,9 +42,36 @@ begin
   -- k9 primeiro: nada abaixo mexe no catálogo, mas a foto vale mais tirada antes de tudo.
   declare
     sobra text[]; falta text[];
-    -- As 3 tabelas (dono e service_role só com select e insert), as 3 sequências (só o dono), os 7 índices, as 3 colunas
-    -- de rótulo que a service_role corrige e as 3 políticas. Em ordem de bytes (collate "C").
+    -- As 3 tabelas (dono e service_role só com select e insert), as 26 colunas delas, as 26 restrições, as 3 sequências
+    -- (só o dono), os 7 índices, as 3 colunas de rótulo que a service_role corrige e as 3 políticas. Em ordem de bytes
+    -- (collate "C").
     esperado text[] := array[
+      'atributo geo.chamadas_classificacao.classificado_em timestamp with time zone notnull=t ident=- ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.classificador text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.custo_usd numeric(12,6) notnull=f ident=- ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.erro text notnull=f ident=- ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.id bigint notnull=t ident=a ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.modelo text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.resposta_id bigint notnull=t ident=- ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.tokens_entrada integer notnull=f ident=- ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.tokens_saida integer notnull=f ident=- ger=- padrao=-',
+      'atributo geo.chamadas_classificacao.valida boolean notnull=f ident=- ger=s padrao=(erro IS NULL)',
+      'atributo geo.chamadas_classificacao.versao_regra text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.classificacoes.chamada_id bigint notnull=t ident=- ger=- padrao=-',
+      'atributo geo.classificacoes.chamada_valida boolean notnull=t ident=- ger=- padrao=true',
+      'atributo geo.classificacoes.id bigint notnull=t ident=a ger=- padrao=-',
+      'atributo geo.classificacoes.nome text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.classificacoes.papel text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.classificacoes.recomendacao text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.classificacoes.tom text notnull=f ident=- ger=- padrao=-',
+      'atributo geo.classificacoes.trecho text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.rotulos.id bigint notnull=t ident=a ger=- padrao=-',
+      'atributo geo.rotulos.nome text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.rotulos.recomendacao text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.rotulos.resposta_id bigint notnull=t ident=- ger=- padrao=-',
+      'atributo geo.rotulos.rotulado_em timestamp with time zone notnull=t ident=- ger=- padrao=-',
+      'atributo geo.rotulos.rotulador text notnull=t ident=- ger=- padrao=-',
+      'atributo geo.rotulos.tom text notnull=f ident=- ger=- padrao=-',
       'class geo.chamadas_classificacao r {postgres=arwdDxtm/postgres,service_role=ar/postgres} dono=postgres rls=t/t opc=-',
       'class geo.chamadas_classificacao_id_seq S {postgres=rwU/postgres} dono=postgres rls=f/f opc=-',
       'class geo.chamadas_classificacao_id_valida i - dono=postgres rls=f/f opc=-',
@@ -62,7 +90,33 @@ begin
       'coluna geo.rotulos.tom {service_role=w/postgres}',
       'politica geo.chamadas_classificacao.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro) -',
       'politica geo.classificacoes.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro) -',
-      'politica geo.rotulos.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro) -'];
+      'politica geo.rotulos.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro) -',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_classificador c validada=t CHECK ((classificador ~ ''^[a-z0-9][a-z0-9._-]{0,63}$''::text))',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_custo c validada=t CHECK (((custo_usd >= (0)::numeric) AND (custo_usd <> ''NaN''::numeric)))',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_erro c validada=t CHECK (((btrim(erro) <> ''''::text) AND (char_length(erro) <= 500)))',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_id_valida u validada=t UNIQUE (id, valida)',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_modelo c validada=t CHECK ((modelo ~ ''^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$''::text))',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_pkey p validada=t PRIMARY KEY (id)',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_resposta_id_fkey f validada=t FOREIGN KEY (resposta_id) REFERENCES geo.respostas(id) ON DELETE CASCADE',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_tokens c validada=t CHECK (((tokens_entrada >= 0) AND (tokens_saida >= 0)))',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_unica u validada=t UNIQUE (resposta_id, classificador, versao_regra)',
+      'restricao geo.chamadas_classificacao chamadas_classificacao_versao_regra c validada=t CHECK ((versao_regra ~ ''^[0-9a-f]{12}$''::text))',
+      'restricao geo.classificacoes classificacoes_chamada f validada=t FOREIGN KEY (chamada_id, chamada_valida) REFERENCES geo.chamadas_classificacao(id, valida) ON DELETE CASCADE',
+      'restricao geo.classificacoes classificacoes_chamada_valida c validada=t CHECK (chamada_valida)',
+      'restricao geo.classificacoes classificacoes_nome c validada=t CHECK (((nome = btrim(nome)) AND (nome <> ''''::text) AND (char_length(nome) <= 200)))',
+      'restricao geo.classificacoes classificacoes_papel c validada=t CHECK ((papel = ANY (ARRAY[''marca''::text, ''concorrente''::text])))',
+      'restricao geo.classificacoes classificacoes_pkey p validada=t PRIMARY KEY (id)',
+      'restricao geo.classificacoes classificacoes_recomendacao c validada=t CHECK ((recomendacao = ANY (ARRAY[''recomendada''::text, ''mencionada''::text, ''desaconselhada''::text, ''nao_e_a_marca''::text])))',
+      'restricao geo.classificacoes classificacoes_tom c validada=t CHECK ((((recomendacao = ''nao_e_a_marca''::text) AND (tom IS NULL)) OR ((recomendacao <> ''nao_e_a_marca''::text) AND (tom IS NOT NULL) AND (tom = ANY (ARRAY[''positivo''::text, ''neutro''::text, ''negativo''::text, ''misto''::text])))))',
+      'restricao geo.classificacoes classificacoes_trecho c validada=t CHECK ((((char_length(trecho) >= 12) AND (char_length(trecho) <= 200)) AND (btrim(trecho) = trecho)))',
+      'restricao geo.classificacoes classificacoes_unica u validada=t UNIQUE (chamada_id, nome)',
+      'restricao geo.rotulos rotulos_nome c validada=t CHECK (((nome = btrim(nome)) AND (nome <> ''''::text) AND (char_length(nome) <= 200)))',
+      'restricao geo.rotulos rotulos_pkey p validada=t PRIMARY KEY (id)',
+      'restricao geo.rotulos rotulos_recomendacao c validada=t CHECK ((recomendacao = ANY (ARRAY[''recomendada''::text, ''mencionada''::text, ''desaconselhada''::text, ''nao_e_a_marca''::text])))',
+      'restricao geo.rotulos rotulos_resposta_id_fkey f validada=t FOREIGN KEY (resposta_id) REFERENCES geo.respostas(id) ON DELETE RESTRICT',
+      'restricao geo.rotulos rotulos_rotulador c validada=t CHECK ((rotulador ~ ''^[a-z0-9][a-z0-9_-]{1,39}$''::text))',
+      'restricao geo.rotulos rotulos_tom c validada=t CHECK ((((recomendacao = ''nao_e_a_marca''::text) AND (tom IS NULL)) OR ((recomendacao <> ''nao_e_a_marca''::text) AND (tom IS NOT NULL) AND (tom = ANY (ARRAY[''positivo''::text, ''neutro''::text, ''negativo''::text, ''misto''::text])))))',
+      'restricao geo.rotulos rotulos_unica u validada=t UNIQUE (resposta_id, nome, rotulador)'];
   begin
     select coalesce(array_agg(l order by l collate "C"), '{}') into sobra
       from (select ensaio_foto.foto() as l except select linha from ensaio_foto.antes) d;
