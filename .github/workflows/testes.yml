@@ -5,9 +5,13 @@
 # não lê nenhum segredo. Os testes do esquema Postgres são pulados sem o extra
 # [postgres] e sem os binários, como na máquina local.
 #
-# Roda no Linux e no Windows: o crawler é operado numa máquina Windows (o
-# Agendador de Tarefas, o lançador e o PYTHONUTF8), e diferença de sistema
-# aparece aqui antes de aparecer na rodada diária.
+# No push na main e no disparo manual, roda no Linux e no Windows: o crawler é
+# operado numa máquina Windows (o Agendador de Tarefas, o lançador e o
+# PYTHONUTF8), e diferença de sistema aparece aqui antes de aparecer na rodada
+# diária. No pull request, só no Linux (decisão do Felipe, 17/12/2026): a
+# franquia do Actions (plano free, 2.000 min) estourou em dezembro, e o Windows
+# foi o que mais pesou (688 min no mês). Uma diferença de Windows aparece então
+# no push na main, depois do merge.
 
 name: Testes
 
@@ -32,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
     env:
       PYTHONUTF8: "1"
     steps:
