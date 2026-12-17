@@ -323,3 +323,27 @@ def test_metrica_sem_denominador_fica_sem_valor_e_marca_fora_dos_nomes_e_erro():
     assert cl.fatia_de_recomendacoes([{}], MARCA, NOMES).razao is None
     with pytest.raises(ValueError):
         cl.fatia_de_recomendacoes(RESPOSTAS, MARCA, (QUORVO,))
+
+
+def test_porta_nao_passa_com_a_amostra_quase_toda_sem_valor():
+    # O caso da revisão da #88 (achado 60): 4 pares certos e 36 deixados para revisão.
+    pares = [("recomendada", "recomendada")] * 2 + [("mencionada", "mencionada")] * 2 + [(None, "mencionada")] * 36
+    acerto = cl.medir_acerto(pares)
+    assert acerto.concordancia == 1.0 and acerto.kappa == pytest.approx(1.0)
+    assert acerto.fracao_sem_valor == pytest.approx(0.9) and not acerto.passa()
+    # Mesma proporção com pares bastantes: quem barra é o limite de sem valor, não o n mínimo.
+    grande = cl.medir_acerto(pares * 10)
+    assert grande.n == 40 >= cl.N_MINIMO and grande.kappa == pytest.approx(1.0) and not grande.passa()
+
+
+def test_porta_pede_pares_bastantes_e_aceita_ate_o_limite_de_sem_valor():
+    certos = [("recomendada", "recomendada")] * 12 + [("mencionada", "mencionada")] * 28
+    # 40 pares certos e 10 sem valor: 20%, exatamente no limite.
+    no_limite = cl.medir_acerto(certos + [(None, "recomendada")] * 10)
+    assert no_limite.fracao_sem_valor == pytest.approx(0.2) and no_limite.passa()
+    acima = cl.medir_acerto(certos + [(None, "recomendada")] * 11)
+    assert acima.fracao_sem_valor > cl.SEM_VALOR_MAXIMO and not acima.passa()
+    poucos = cl.medir_acerto(certos[:cl.N_MINIMO - 2] + certos[-1:])
+    assert poucos.n == cl.N_MINIMO - 1 and poucos.concordancia == 1.0 and not poucos.passa()
+    assert cl.medir_acerto(certos[:cl.N_MINIMO - 1] + certos[-1:]).passa()
+    assert cl.medir_acerto([]).fracao_sem_valor is None

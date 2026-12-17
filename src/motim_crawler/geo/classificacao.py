@@ -37,6 +37,10 @@ TRECHO_MIN = 12
 # Porta para a fatia de recomendações entrar no painel (desenho de 17/12/2026, a partir do plano do MVT GEO).
 CONCORDANCIA_MINIMA = 0.90
 KAPPA_MINIMO = 0.70
+# A concordância e o kappa só contam os pares em que o leitor tem valor. Sem estes dois limites, 4 pares certos e 36
+# deixados para revisão passavam na porta, com a métrica medida só nos casos fáceis (revisão da #88, achado 60).
+SEM_VALOR_MAXIMO = 0.20  # fração máxima de pares sem valor: sem_valor / (n + sem_valor)
+N_MINIMO = 30  # pares comparáveis, no mínimo
 
 REGRA = """\
 Você classifica respostas de assistentes de IA para um monitor de presença de marcas.
@@ -289,13 +293,31 @@ class Acerto:
     precisao: Mapping[str, float | None] = field(default_factory=dict)
     cobertura: Mapping[str, float | None] = field(default_factory=dict)
 
-    def passa(self, concordancia_minima: float = CONCORDANCIA_MINIMA, kappa_minimo: float = KAPPA_MINIMO) -> bool:
-        return (self.concordancia is not None and self.kappa is not None
+    @property
+    def fracao_sem_valor(self) -> float | None:
+        total = self.n + self.sem_valor
+        return self.sem_valor / total if total else None
+
+    def passa(self, concordancia_minima: float = CONCORDANCIA_MINIMA, kappa_minimo: float = KAPPA_MINIMO,
+              sem_valor_maximo: float = SEM_VALOR_MAXIMO, n_minimo: int = N_MINIMO) -> bool:
+        """A porta para a métrica entrar no painel: acerto alto E medido em quase toda a amostra, com pares bastantes.
+
+        Os pares sem valor contam contra: a concordância e o kappa medidos só nos casos em que os modelos concordaram
+        não dizem nada dos casos difíceis, que são justamente os que ficaram sem valor.
+        """
+        fracao = self.fracao_sem_valor
+        return (self.concordancia is not None and self.kappa is not None and fracao is not None
+                and self.n >= n_minimo and fracao <= sem_valor_maximo
                 and self.concordancia >= concordancia_minima and self.kappa >= kappa_minimo)
 
 
 def medir_acerto(pares: Iterable[tuple[str | None, str]], classes: Sequence[str] = RECOMENDACOES) -> Acerto:
-    """``pares`` = (leitor, referência). O kappa é o de Cohen: concordância descontada a esperada pelo acaso."""
+    """``pares`` = (leitor, referência). O kappa é o de Cohen: concordância descontada a esperada pelo acaso.
+
+    No tom, quem chama tira antes os pares em que a referência ou a decisão é ``nao_e_a_marca``: ali o tom é ``None``
+    por definição, e não por desacordo. Sem esse filtro, a referência ``None`` é erro e o leitor ``None`` conta como
+    sem valor, contra a porta.
+    """
     contagem: Counter[tuple[str, str]] = Counter()
     sem_valor = 0
     for leitor, referencia in pares:
