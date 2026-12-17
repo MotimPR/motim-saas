@@ -486,7 +486,7 @@ def _em(raiz: dict, caminho: str):
 def test_textos_da_pagina_tem_todo_caminho_que_o_app_confere(demo):
     """Espelho de conferirLeitura (app/src/painel/tipos.ts): falta de qualquer um vira erro na tela do app."""
     d = demo["dados"]
-    assert d["versao"] == painel.VERSAO_DADOS == 4
+    assert d["versao"] == painel.VERSAO_DADOS == 5
     textos = lambda base, chaves: [_em(d, f"{base}.{c}") for c in chaves]
     assert all(isinstance(v, str) for v in [_em(d, "marca.nome"), _em(d, "textos.perguntas.presenca")])
     assert isinstance(_em(d, "textos.ias"), dict)

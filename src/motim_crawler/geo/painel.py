@@ -31,7 +31,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from motim_crawler.geo import estatistica as est
 from motim_crawler.geo import leitura
 from motim_crawler.geo.mencao import dominio_casa, dominio_de, posicoes, trechos
-from motim_crawler.geo import painel_leitura
+from motim_crawler.geo import painel_leitura, painel_relatorio
 from motim_crawler.geo.painel_leitura import TextoDaMarca, montar_leitura, textos_da_pagina
 from motim_crawler.geo.pool import Nome, Pool, versao_comparavel
 from motim_crawler.geo.rodadas import listar_rodadas
@@ -39,7 +39,9 @@ from motim_crawler.relogio import Relogio, iso
 
 # 4 (MOT-420): textos.pagina ganha os textos das seções 2 a 7. A forma das outras chaves não mudou: o app que só
 # conhece a 3 desenha a seção 1 de um painel 4 do mesmo jeito.
-VERSAO_DADOS = 4
+# 5 (MOT-429): entra o bloco ``relatorio``, o que pode ir ao cliente no PDF (painel_relatorio.py). As outras chaves
+# não mudam: o app desenha um painel 5 como um 4.
+VERSAO_DADOS = 5
 REDIRECIONADOR_GEMINI = "vertexaisearch.cloud.google.com"
 # IA cuja fonte chega por redirecionador: o link de PR não é reconhecido nela, e a métrica fica sem medida.
 MOTORES_SEM_URL = ("gemini",)
@@ -1032,6 +1034,7 @@ def montar_dados(dados: Path | str, pool: Pool, tipos: TiposDeFonte, links: tupl
     texto = texto or TextoDaMarca(pool.marca.nome)
     saida["textos"] = textos_da_pagina(saida, texto)
     saida["leitura"] = _enxugar(montar_leitura(saida, texto))
+    saida["relatorio"] = _enxugar(painel_relatorio.montar_relatorio(saida, texto))
     return saida
 
 
