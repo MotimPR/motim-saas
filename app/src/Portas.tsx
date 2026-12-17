@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Logo } from "./Logo";
 
-// As duas telas de fora da casca: Entrar e Sem acesso (design/front_saas.md, seções 1.1 e 1.2).
+// As duas telas de fora da casca: Entrar e Sem acesso (front_saas.md, no vault-motim, seções 1.1 e 1.2).
 
 export function Entrar({ aoEntrar, erro }: { aoEntrar: () => Promise<void>; erro?: string }) {
   const [indo, setIndo] = useState(false);

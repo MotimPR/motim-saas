@@ -57,6 +57,7 @@ while read -r f; do
 done < "$TMP/ordem.txt"
 echo "cadeia aplicada: $n migrações"
 # Rascunhos de migração do S10 que ainda esperam o OK entram por cima da cadeia, em ordem de nome.
+[ -d "$RAIZ/design/s10" ] || echo "aviso: a pasta design/s10 não existe; nenhum rascunho de migração do S10 aplicado"
 for f in "$RAIZ"/design/s10/*_rascunho.sql; do
   [ -f "$f" ] || continue
   $PSQL -d s10_teste -q -1 -v ON_ERROR_STOP=1 < "$f" > /dev/null 2> "$TMP/erro.txt" || { echo "FALHOU ao aplicar $(basename "$f")"; cat "$TMP/erro.txt"; exit 1; }

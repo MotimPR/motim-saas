@@ -5,7 +5,7 @@ description: Padrão da MOTIM para montar uma proposta comercial de SEO e GEO a 
 
 # Proposta de SEO e GEO na MOTIM
 
-A fonte é a nota `SEO e GEO/Playbook MOTIM de proposta de SEO e GEO.md` no vault, com os anexos na mesma pasta (catálogo de análises, erros e aprendizados, modelos prontos e o caso Greystar). Leia a nota antes de começar. **Se esta skill e a nota divergirem, vale a nota.** Os scripts que montam e conferem o deck estão no `motim-saas`, em `ferramentas/proposta-seo-geo/`.
+A fonte é a nota `SEO e GEO/Playbook MOTIM de proposta de SEO e GEO.md` no vault, com os anexos na mesma pasta (catálogo de análises, erros e aprendizados, modelos prontos e um caso real). Leia a nota antes de começar. **Se esta skill e a nota divergirem, vale a nota.** Os scripts que montam e conferem o deck saíram do `motim-saas` (público desde 17/12/2026) e estão no vault-motim, em `Tecnologia/motim-saas — tirado do repositório público (2026-12-17)/ferramentas/proposta-seo-geo/`.
 
 **Lugar no fluxo de SEO e GEO:** 1. auditoria pré-acesso no `SEO e GEO/Playbook MOTIM de análise, auditoria e relatório de SEO e GEO.md`, pela skill `auditoria-seo-geo-motim`; 2. **esta proposta**; 3. auditoria pós-acesso, no mesmo playbook de análise; 4. operação mensal, seções 14 a 17 dele.
 

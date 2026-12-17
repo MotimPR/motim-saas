@@ -1,5 +1,5 @@
 /* App do SaaS da MOTIM (MOT-419). Tokens do design system (@motim/design-system/tokens.css, v1.3.0, fb49aaf); a casca
-   segue o protótipo design/front_saas_prototipo.html e a seção 1 segue o painel estático
+   segue o protótipo front_saas_prototipo.html (no vault-motim) e a seção 1 segue o painel estático
    (src/motim_crawler/geo/painel_pagina.html), com os mesmos nomes de classe, para os dois ficarem iguais. */
 
 /* Extensões do painel de GEO que o design system ainda não tem (iguais às do painel_pagina.html). */

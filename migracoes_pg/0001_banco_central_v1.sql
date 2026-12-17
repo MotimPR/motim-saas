@@ -896,7 +896,7 @@ comment on column banco_central.pessoas.listas_apollo is 'Listas do Apollo de on
 
 comment on column banco_central.relacao_ceo.relacao is 'Só o CEO marca conhecido ou próximo demais.';
 
-comment on view banco_central.v_fila_direito_usp is 'Fila da Direito USP. Época contemporânea = esteve na faculdade entre 2006 e 2015, quando o CEO estudou (2006 a 2011) e frequentou a faculdade (vôlei, até 2015). Nota v2.2 (18/11/2026), de 0 a 100, pesos pelo Estudo Revenue; os de hipótese são relidos depois do report de 07/12.';
+comment on view banco_central.v_fila_direito_usp is 'Fila da Direito USP. Época contemporânea = esteve na faculdade na janela de época, quando o CEO estudou e frequentou a faculdade. Nota v2.2 (18/11/2026), de 0 a 100, pesos pelo Estudo Revenue; os de hipótese são relidos depois do report de 07/12.';
 
 -- Segurança, como em produção: RLS ligada e forçada em toda tabela, sem
 -- política nenhuma, e nenhum privilégio para public, anon, authenticated e
