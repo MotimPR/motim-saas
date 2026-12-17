@@ -18,8 +18,8 @@ Conduta, a mesma do cliente de feeds do S10 (``s10.cliente``), com o seguimento 
 - 403 ou 429 (também no robots.txt) desliga o host na rodada inteira, sem nova tentativa e sem troca de User-Agent;
 - ritmo baixo: intervalo mínimo por host (10 s, ou o Crawl-delay do robots.txt quando maior) e entre dois pedidos
   quaisquer (1 s); os links são abertos alternando os hosts, para o intervalo por host não virar fila;
-- só GET, sem cookie, sem Referer, sem disfarce de navegador; timeout explícito; teto de bytes por página e tetos de
-  pedidos e de bytes da rodada. Batido o teto, nenhum pedido sai;
+- só GET, sem cookie, sem Referer, sem disfarce de navegador; timeout explícito por operação e prazo do corpo inteiro
+  (60 s, contados da abertura); teto de bytes por página e tetos de pedidos e de bytes da rodada. Batido o teto, nenhum pedido sai;
 - redirecionamento é seguido aqui, um salto por vez (até 5), cada salto passando pelas mesmas regras.
 
 O que se guarda de cada página (decisão do Felipe, 17/12/2026): só metadados. O status HTTP, a URL final, o título lido
@@ -55,7 +55,7 @@ import urllib.request
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TextIO
+from typing import Any, TextIO
 from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
@@ -67,6 +67,11 @@ from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagi
 from motim_crawler.relogio import Relogio
 
 TIMEOUT_SEGUNDOS = 20.0
+# O prazo do pedido inteiro (MOT-484, ponto 1 da revisão da PR 90). O TIMEOUT_SEGUNDOS vale por operação no socket: um
+# site que manda um byte a cada 19 s segurava o pedido até o teto de bytes. O corpo é lido em pedaços e, passado este
+# prazo desde a abertura, o pedido vira falha de rede.
+PRAZO_PEDIDO_SEGUNDOS = 60.0
+PEDACO_BYTES = 65_536
 INTERVALO_MINIMO_HOST_SEGUNDOS = 10.0
 INTERVALO_MINIMO_GERAL_SEGUNDOS = 1.0
 CRAWL_DELAY_MAXIMO_SEGUNDOS = 120.0
@@ -230,13 +235,36 @@ def nome_da_falha(exc: BaseException) -> str:
     return f"{nome} ({', '.join(partes)})" if partes else nome
 
 
+def ler_com_prazo(resposta: Any, max_bytes: int, prazo: float, agora: Callable[[], float]) -> bytes:
+    """O corpo em pedaços, até ``max_bytes`` ou o fim. Passado o ``prazo`` (no relógio de ``agora``), ``FalhaRede``:
+    o pedido inteiro tem teto de tempo, não só cada leitura do socket.
+
+    Lê com ``read1``: uma volta no socket por chamada. O ``read(n)`` do ``http.client`` repete o recv até juntar
+    ``n`` bytes ou chegar ao fim, e aí o prazo nunca seria conferido enquanto o site pinga (revisão da #130)."""
+    ler = getattr(resposta, "read1", None) or resposta.read
+    partes: list[bytes] = []
+    lidos = 0
+    while lidos < max_bytes:
+        if agora() > prazo:
+            raise FalhaRede("prazo do pedido inteiro estourado")
+        pedaco = ler(min(PEDACO_BYTES, max_bytes - lidos))
+        if not pedaco:
+            break
+        partes.append(pedaco)
+        lidos += len(pedaco)
+    if agora() > prazo:
+        raise FalhaRede("prazo do pedido inteiro estourado")
+    return b"".join(partes)
+
+
 def transporte_checagem(requisicao: Requisicao) -> RespostaPagina:
     """O GET de produção da checagem. Como o ``paginas.transporte``, mais a regra de endereço público e sem proxy.
     Nunca roda nos testes (a fixture barra a rede)."""
     pedido = urllib.request.Request(requisicao.url, headers=dict(requisicao.cabecalhos), method="GET")
     try:
+        inicio = time.monotonic()
         with abridor().open(pedido, timeout=requisicao.timeout) as resposta:
-            corpo = resposta.read(requisicao.max_bytes + 1)
+            corpo = ler_com_prazo(resposta, requisicao.max_bytes + 1, inicio + PRAZO_PEDIDO_SEGUNDOS, time.monotonic)
             return RespostaPagina(resposta.status, resposta.geturl(), dict(resposta.headers.items()),
                                   corpo[:requisicao.max_bytes], len(corpo) > requisicao.max_bytes)
     except urllib.error.HTTPError as exc:
