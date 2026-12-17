@@ -104,9 +104,17 @@ def test_o_painel_do_banco_e_igual_ao_painel_dos_arquivos(demo, tmp_path, monkey
     _gravar_no_banco(servidor, dados)
     # Páginas pequenas e um teto do servidor abaixo da página: a leitura tem que juntar tudo e conferir o total.
     monkeypatch.setattr(historico_banco, "RESPOSTAS_POR_PAGINA", 7)
+    # Grupos de rodadas menores que a série: a leitura tem que passar por todos, e não só pelo primeiro.
+    monkeypatch.setattr(historico_banco, "IDS_POR_LEITURA", 3)
     servidor.teto = 5
+    servidor.requisicoes.clear()
     codigo, saida, _ = _ler(servidor, tmp_path / "historico", "motim")
     assert codigo == SAIDA_OK and f"histórico de motim: {RODADAS_DA_PROVA} rodadas" in saida
+    # Paginação por chave (revisão da #91, achado 70): offset relê as linhas puladas e o custo cresce ao quadrado.
+    pedidos = [parse_qsl(urlsplit(r.url).query) for r in servidor.requisicoes if "/respostas" in r.url]
+    seguintes = [p for p in pedidos if any(n == "id" for n, _ in p)]
+    assert len(pedidos) > 2 and seguintes and all(dict(p)["id"].startswith("gt.") for p in seguintes)
+    assert not any(n == "offset" for p in pedidos for n, _ in p)
 
     do_banco = _painel_json(tmp_path / "historico", demo / "pools", tmp_path / "banco.json")
     dos_arquivos = _painel_json(so_respostas, demo / "pools", tmp_path / "arquivos.json")
@@ -130,20 +138,21 @@ def test_nunca_pede_o_cru_nem_o_registro_inteiro(tmp_path):
 
 def test_so_desfecho_de_resposta_e_em_ordem_de_coleta(tmp_path):
     dados = tmp_path / "dados"
-    # No arquivo, a coleta mais nova vem primeiro (id menor no banco): a leitura tem que reordenar pelo instante.
+    # No arquivo, a coleta mais tarde vem primeiro (id menor no banco): a leitura tem que reordenar pelo instante,
+    # e ordenar só por id daria a ordem errada (revisão da #91, achado 35).
     gravar_arquivo(dados, "2026-12-16",
-                   linha(texto="NOVA", coletado_em="2026-12-16T05:00:00+00:00"),
-                   linha(texto="ANTIGA", coletado_em="2026-12-16T04:00:00-03:00"))  # 07:00 UTC: depois da NOVA
+                   linha(texto="TARDE", coletado_em="2026-12-16T09:00:00+00:00"),
+                   linha(texto="CEDO", coletado_em="2026-12-16T04:00:00-03:00"))  # 07:00 UTC: antes da TARDE
     gravar_arquivo(dados, "2026-12-16.falhas",
                    linha(desfecho="transitorio", texto=None, coletado_em="2026-12-16T01:00:00+00:00"))
     servidor = PostgrestFalso()
     _gravar_no_banco(servidor, dados)
     assert _ler(servidor, tmp_path / "h", "acme")[0] == SAIDA_OK
     lidas = _linhas(tmp_path / "h", "2026-12-16")
-    assert [l["texto"] for l in lidas] == ["NOVA", "ANTIGA"]
+    assert [l["texto"] for l in lidas] == ["CEDO", "TARDE"]
     assert all(l["desfecho"] == "recebida" for l in lidas)
     # A linha volta com o coletado_em como foi coletado (o do registro), e não o da coluna, em UTC.
-    assert lidas[1]["coletado_em"] == "2026-12-16T04:00:00-03:00"
+    assert lidas[0]["coletado_em"] == "2026-12-16T04:00:00-03:00"
 
 
 def test_rodada_so_com_falhas_nao_ganha_arquivo(tmp_path):
@@ -168,14 +177,19 @@ def test_so_a_marca_pedida(tmp_path):
     assert sorted(l["marca"] for l in _linhas(tmp_path / "h2", "2026-12-16")) == ["acme", "outra"]
 
 
-@pytest.mark.parametrize("defeito", ["contagem_a_mais", "sem_contagem", "erro_no_meio"])
+@pytest.mark.parametrize("defeito", ["contagem_a_mais", "contagem_a_menos", "contagem_errada_nas_rodadas",
+                                     "sem_contagem", "erro_no_meio"])
 def test_leitura_incompleta_fica_vermelha_e_nao_escreve_nada(tmp_path, defeito):
     dados = tmp_path / "dados"
     gravar_arquivo(dados, "2026-12-16", *(linha(prompt=f"acme-{i:02d}") for i in range(12)))
     servidor = PostgrestFalso()
     _gravar_no_banco(servidor, dados)
     if defeito == "contagem_a_mais":
-        servidor.contagem_a_mais = 1
+        servidor.contagem_a_mais, servidor.contagem_so_em = 1, "respostas"
+    elif defeito == "contagem_a_menos":
+        servidor.contagem_a_mais, servidor.contagem_so_em = -1, "respostas"
+    elif defeito == "contagem_errada_nas_rodadas":
+        servidor.contagem_a_mais, servidor.contagem_so_em = 1, "rodadas"
     elif defeito == "sem_contagem":
         servidor.sem_contagem = True
     else:

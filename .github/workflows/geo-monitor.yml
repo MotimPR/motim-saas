@@ -24,8 +24,8 @@
 #   custo, e o tipo de cada falha. Nada de presença, concorrente ou trecho de
 #   resposta (MOT-418, PR B; a leitura é do app);
 # - as respostas (JSONL) e o arquivo de falhas da rodada, num único artefato
-#   CIFRADO (.gpg), guardado por 1 dia, só para irem do job "rodar" ao job
-#   "gravar" da mesma execução. Cifra com a chave pública da variável
+#   CIFRADO (.gpg), guardado por 7 dias, para irem do job "rodar" ao job
+#   "gravar" da mesma execução e para o "Re-run failed jobs" do gravar. Cifra com a chave pública da variável
 #   GEO_ARTEFATO_CHAVE_PUBLICA; só o "gravar" tem a privada
 #   (GEO_ARTEFATO_CHAVE_PRIVADA, no environment geo-banco). Sem a chave, nada
 #   sobe e a execução fica vermelha;
@@ -57,7 +57,8 @@
 # disparo manual na main com "so_gravar" marcado. As outras entradas não valem
 # nesse disparo. Uma rodada cuja gravação falhou se grava pelo "Re-run failed
 # jobs" do job "gravar" na mesma execução, enquanto o artefato cifrado existe
-# (1 dia). Fora da main, o disparo "so_gravar" fica vermelho sem fazer nada.
+# (7 dias): passado isso, as respostas pagas que ficaram fora se perdem. Com a
+# gravação vermelha, o painel não é remontado (sairia de uma rodada pela metade). Fora da main, o disparo "so_gravar" fica vermelho sem fazer nada.
 
 name: Monitor de GEO
 
@@ -184,7 +185,8 @@ jobs:
           name: geo-rodada-${{ github.run_id }}-${{ github.run_attempt }}
           # Só o .gpg: o texto claro fica em saida_geo/, fora deste caminho.
           path: cifrado/*.gpg
-          retention-days: 1
+          # 7 dias: é a janela do "Re-run failed jobs" do gravar. O arquivo é cifrado; guardar mais não vaza nada.
+          retention-days: 7
           if-no-files-found: error
 
   # "so_gravar" fora da main: os outros dois jobs não rodam, e a execução ficaria verde sem fazer nada.
@@ -231,6 +233,7 @@ jobs:
           GEO_ARTEFATO_CHAVE_PRIVADA: ${{ secrets.GEO_ARTEFATO_CHAVE_PRIVADA }}
         run: python -m motim_crawler.geo.artefato decifrar --arquivo cifrado/geo-rodada.gpg --destino saida_geo
       - name: Gravar no banco
+        id: gravar
         if: ${{ github.event.inputs.so_gravar != 'true' }}
         env:
           # O endereço do projeto motim-editor não é segredo; a chave é.
@@ -239,13 +242,15 @@ jobs:
         # Qualquer saída diferente de zero deixa a execução vermelha, inclusive 5 (gravou o resto, mas ficaram linhas
         # fora do banco).
         run: python -m motim_crawler.geo.banco --dados saida_geo
-      # O painel vai depois das respostas, e roda mesmo com a gravação delas vermelha: um painel que não se monta não
-      # pode impedir as respostas de irem ao banco. O histórico sai do banco, já com a rodada do dia: o painel é montado
+      # O painel vai depois das respostas, e só com a gravação delas verde (ou no "so_gravar", que não grava respostas):
+      # o gravador grava em lotes, e uma gravação que caiu no meio deixaria no banco metade da rodada do dia, e um
+      # painel montado dela mostraria motor sem resposta. A recuperação é o "Re-run failed jobs" do gravar, dentro da
+      # retenção do artefato cifrado (7 dias). O histórico sai do banco, já com a rodada do dia: o painel é montado
       # com o que o app vai ler. Ele vai preso à última rodada da série da marca; rodada com sufixo (2026-12-16-b) não
       # muda isso. Erro de leitura (inclusive contagem que não bate) deixa o passo vermelho, sem painel.
       - name: Ler o histórico do banco
         id: historico
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.gravar.outcome == 'success' || github.event.inputs.so_gravar == 'true') }}
         env:
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}

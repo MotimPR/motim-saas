@@ -18,6 +18,8 @@ teste = [
     "iniconfig==2.3.1",
     "packaging==26.3",
     "pluggy==1.7.0",
+    # Só para ler a estrutura do workflow público nas guardas (tests/test_geo_workflow_publico.py).
+    "PyYAML==6.0.3",
 ]
 
 # O Postgres do banco_central (migracoes_pg/ e o aplicador pg_migracoes).

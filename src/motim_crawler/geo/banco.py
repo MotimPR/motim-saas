@@ -54,7 +54,10 @@ Regra do Felipe (16/12/2026): tudo sempre é gravado no banco. Por isso:
 Outras regras:
 - gravar de novo a mesma linha do arquivo não duplica nada e não muda o que
   já está no banco: cada tabela tem chave única, e o pedido diz para ignorar a
-  linha que já existe. Uma gravação que caiu no meio se completa na seguinte;
+  linha que já existe. Uma gravação que caiu no meio se completa gravando
+  de novo o mesmo arquivo: no workflow, pelo "Re-run failed jobs" do job
+  gravar, enquanto existe o artefato cifrado da execução (7 dias). Com a
+  gravação vermelha, o workflow não remonta o painel;
 - no fim de cada rodada, o que foi gravado é lido de volta e conferido: cada
   coleta e cada fonte do arquivo tem que estar no banco, presa à coleta certa.
   Faltou alguma, é falha;
@@ -347,15 +350,17 @@ class _Cliente:
             por_pagina: int = POR_PAGINA, contar: bool = False) -> list[dict]:
         """Todas as linhas do filtro, página por página, em ordem de id.
 
-        Com ``contar``, a primeira página pede ao servidor o total (``Prefer: count=exact``), e o lido tem que bater
+        A página seguinte pede ``id=gt.<último id lido>``, e não ``offset``: com offset o Postgres calcula as colunas de
+        todas as linhas puladas (cada ``registro->campo`` relê o jsonb), e o custo da leitura cresce ao quadrado. Por
+        isso toda leitura seleciona ``id``. Com ``contar``, a primeira página pede ao servidor o total (``Prefer: count=exact``), e o lido tem que bater
         com ele: um teto de linhas do servidor ou uma página perdida no meio viram erro, e não um histórico mais curto.
         """
         linhas: list[dict] = []
-        deslocamento = 0
+        ultimo: object = None
         total: int | None = None
         while True:
-            consulta = [("select", colunas), *filtros, ("order", "id"), ("limit", str(por_pagina)),
-                        ("offset", str(deslocamento))]
+            depois = [] if ultimo is None else [("id", f"gt.{ultimo}")]
+            consulta = [("select", colunas), *filtros, *depois, ("order", "id"), ("limit", str(por_pagina))]
             extra = {"accept-profile": ESQUEMA}
             if contar and total is None:
                 extra["prefer"] = "count=exact"
@@ -373,8 +378,12 @@ class _Cliente:
                 if total is not None and len(linhas) != total:
                     raise ErroBanco(f"{onde}: o servidor contou {total} linhas e vieram {len(linhas)}")
                 return linhas
+            ultimo_da_pagina = pagina[-1].get("id")
+            if not isinstance(ultimo_da_pagina, int) or isinstance(ultimo_da_pagina, bool) or (
+                    ultimo is not None and ultimo_da_pagina <= ultimo):
+                raise ErroBanco(f"{onde}: página sem id crescente")
             linhas.extend(pagina)
-            deslocamento += len(pagina)
+            ultimo = ultimo_da_pagina
 
 
 def _pedacos_de_respostas(linhas: list[dict]) -> list[list[dict]]:

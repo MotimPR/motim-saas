@@ -40,7 +40,8 @@ class PostgrestFalso:
         self.falhas: list[RespostaHttp | Exception] = []  # devolvidas antes de atender, uma por chamada
         self.engolir: set[str] = set()  # tabelas cujo POST responde 201 sem gravar
         self.teto = 1000  # max_rows do PostgREST: linhas por GET, mesmo com limit maior
-        self.contagem_a_mais = 0
+        self.contagem_a_mais = 0  # negativo: o servidor conta menos linhas do que devolve
+        self.contagem_so_em: str | None = None  # a contagem errada só nesta tabela (None: em todas)
         self.sem_contagem = False
 
     def __call__(self, req: Requisicao) -> RespostaHttp:
@@ -98,7 +99,9 @@ class PostgrestFalso:
             elif nome == "limit":
                 limite = int(valor)
             elif nome == "offset":
-                deslocamento = int(valor)
+                raise AssertionError("a leitura pagina por id=gt., nunca por offset (custo quadrático)")
+            elif valor.startswith("gt."):
+                linhas = [l for l in linhas if l[nome] > int(valor[3:])]
             elif valor.startswith("eq."):
                 linhas = [l for l in linhas if str(l[nome]) == valor[3:]]
             elif valor.startswith("in.(") and valor.endswith(")"):
@@ -113,7 +116,8 @@ class PostgrestFalso:
         cabecalhos = {"content-type": "application/json"}
         if req.cabecalhos.get("prefer") == "count=exact" and not self.sem_contagem:
             faixa = f"{deslocamento}-{deslocamento + len(linhas) - 1}" if linhas else "*"
-            cabecalhos["content-range"] = f"{faixa}/{total + self.contagem_a_mais}"
+            erro = self.contagem_a_mais if self.contagem_so_em in (None, tabela) else 0
+            cabecalhos["content-range"] = f"{faixa}/{total + erro}"
         return RespostaHttp(200, cabecalhos, json.dumps(corpo).encode())
 
     @staticmethod

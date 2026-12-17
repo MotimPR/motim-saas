@@ -23,6 +23,12 @@ marca certa), então a saúde do painel passa a contar 0 nas duas.
 Cada leitura confere o total que o servidor contou (``Prefer: count=exact``). Qualquer erro deixa a saída vermelha e
 nada é escrito: um painel com dias faltando não passa por completo.
 
+Na máquina: o antigo ``python -m motim_crawler.geo.historico`` (que baixava os artefatos e aceitava ``--juntar`` com
+uma pasta local) não existe mais. Para montar o histórico localmente agora são dois caminhos:
+- do banco, com este módulo, o que pede ``SUPABASE_URL`` e a chave de serviço ``SUPABASE_SECRET_KEY`` no ambiente;
+- sem banco, de uma pasta com ``rodadas/<rodada>.jsonl`` que já esteja na máquina: ``python -m motim_crawler.geo
+  painel --dados <pasta> --marca <slug>`` continua lendo os arquivos direto, como antes.
+
 Códigos de saída: 0 certo; 1 falha na leitura; 2 argumento; 7 sem a configuração do banco.
 """
 
