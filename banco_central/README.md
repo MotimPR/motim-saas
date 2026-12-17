@@ -100,11 +100,22 @@ O módulo 3 do SaaS guarda as matérias conquistadas pelo time de PR no esquema 
 
 O acesso segue o de `geo` desde a `saas_geo_3`: RLS ligada e forçada, nenhum grant de tabela a `anon` ou `authenticated`, e a `service_role` sem delete. As tabelas de `clipping` não ligam a auditoria de `banco_central` (`ligar_auditoria`), para a migração não tocar aquele esquema; a exclusão é marcação e a checagem é histórico.
 
+**O app grava, por cliente** (`saas_clipping_2_gravar_por_cliente`, MOT-479; em `migracoes/a_aplicar/` até ser aplicada):
+
+- `clipping.clientes`: um por cliente atendido, com o slug (`marca`) e o nome que a tela mostra. Nasce com a MOTIM; cliente novo entra por dado (a carga dele, com a chave secreta), nunca pelo repositório, que é público. `clipping.materias.marca` aponta para ele;
+- `clipping.materias` ganha `criado_por` e `atualizado_por` (a conta que lançou e a da última correção pelo app; nulos nas linhas da carga) e um teto de tamanho nos campos de texto livre;
+- `clipping.listar_clientes()`: os clientes, com quantas matérias não excluídas cada um tem;
+- `clipping.incluir_materia(...)` e `clipping.corrigir_materia(...)`: as rotas de escrita do app, security definer, só para membro (senão 42501). Calculam a URL canônica, acham o veículo pelo nome sem diferenciar maiúscula (ou criam) e recusam o mesmo link no mesmo cliente (23505, com o id no detalhe), excluída ou não. A correção não muda o cliente, a origem nem os campos fora do formulário, e não corrige matéria excluída (P0002);
+- `clipping.url_canonica(url)`: a mesma chave da carga em Python (`clipping/carga.py`, `url_canonica`), consulta recodificada como no `urlencode`. A tabela `testes/saas_clipping/casos_url_canonica.json` é lida pelos dois lados: `tests/test_clipping_url_canonica.py` confere o Python e o ensaio 2 confere o SQL.
+
+Todo membro vê e lança as matérias de todos os clientes (decisão do Felipe, 17/12/2026).
+
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 
 ```bash
-bash banco_central/testes/saas_clipping/run_local.sh
+bash banco_central/testes/saas_clipping/run_local.sh          # ensaio 1 (saas_clipping_1) e ensaio 2 (saas_clipping_2)
 python -I banco_central/testes/saas_clipping/mutantes_1.py
+python -I banco_central/testes/saas_clipping/mutantes_2.py
 ```
 
 O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar.

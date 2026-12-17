@@ -1,0 +1,109 @@
+{
+ "comentario": "Casos de URL canônica: a carga em Python (src/motim_crawler/clipping/carga.py, url_canonica) e clipping.url_canonica (saas_clipping_2) dão a mesma saída. tests/test_clipping_url_canonica.py confere o Python; o ensaio 2 confere o SQL.",
+ "casos": [
+  {
+   "url": "https://exemplo.test/a",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "http://www.Exemplo.TEST/a/",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "HTTPS://WWW.EXEMPLO.TEST/Caminho/Com/Maiuscula/",
+   "canonica": "https://exemplo.test/Caminho/Com/Maiuscula"
+  },
+  {
+   "url": "https://exemplo.test:8443/a",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "https://usuario:senha@exemplo.test/a",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "https://exemplo.test./a",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "  https://exemplo.test/a  ",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "https://exemplo.test/a#secao",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "https://exemplo.test/a?",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "https://exemplo.test/a?utm_source=x&utm_medium=y",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "https://exemplo.test/a?id=10&utm_campaign=z&p=2",
+   "canonica": "https://exemplo.test/a?id=10&p=2"
+  },
+  {
+   "url": "https://exemplo.test/a?UTM_Source=x&id=1",
+   "canonica": "https://exemplo.test/a?id=1"
+  },
+  {
+   "url": "https://exemplo.test/a?utm%5Fsource=x&id=1",
+   "canonica": "https://exemplo.test/a?id=1"
+  },
+  {
+   "url": "https://exemplo.test/a?q=a+b&r=a%20b",
+   "canonica": "https://exemplo.test/a?q=a+b&r=a+b"
+  },
+  {
+   "url": "https://exemplo.test/a?u=http://outro.test/x&k=1,2",
+   "canonica": "https://exemplo.test/a?u=http%3A%2F%2Foutro.test%2Fx&k=1%2C2"
+  },
+  {
+   "url": "https://exemplo.test/a?x=%2f&y=%7E&z=~",
+   "canonica": "https://exemplo.test/a?x=%2F&y=~&z=~"
+  },
+  {
+   "url": "https://exemplo.test/a?flag&&id=3&",
+   "canonica": "https://exemplo.test/a?flag=&id=3"
+  },
+  {
+   "url": "https://exemplo.test/a?nome=S%C3%A3o+Paulo",
+   "canonica": "https://exemplo.test/a?nome=S%C3%A3o+Paulo"
+  },
+  {
+   "url": "https://exemplo.test/a?nome=São Paulo",
+   "canonica": "https://exemplo.test/a?nome=S%C3%A3o+Paulo"
+  },
+  {
+   "url": "https://exemplo.test/a?x=%zz",
+   "canonica": "https://exemplo.test/a?x=%25zz"
+  },
+  {
+   "url": "https://exemplo.test/a?a=1=2",
+   "canonica": "https://exemplo.test/a?a=1%3D2"
+  },
+  {
+   "url": "https://exemplo.test/not%C3%ADcia/",
+   "canonica": "https://exemplo.test/not%C3%ADcia"
+  },
+  {
+   "url": "https://exemplo.test",
+   "canonica": "https://exemplo.test"
+  },
+  {
+   "url": "https://exemplo.test/",
+   "canonica": "https://exemplo.test"
+  },
+  {
+   "url": "https://sub.www.exemplo.test/a",
+   "canonica": "https://sub.www.exemplo.test/a"
+  },
+  {
+   "url": "https://www.exemplo.test/2025/12/materia-x.html?amp=1",
+   "canonica": "https://exemplo.test/2025/12/materia-x.html?amp=1"
+  }
+ ]
+}
