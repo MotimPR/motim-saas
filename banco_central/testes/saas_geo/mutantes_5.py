@@ -21,7 +21,7 @@ import time
 AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
-ARQ = MIG / "a_aplicar/saas_geo_5_classificacoes_e_rotulos.sql"
+ARQ = MIG / "20261217163405_saas_geo_5_classificacoes_e_rotulos.sql"
 NOME = f"saas-geo5-mutantes-{os.getpid()}"
 CASOS = 9
 

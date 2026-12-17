@@ -6,7 +6,7 @@
 # a saas_geo_4 e roda o ensaio 4 (depois da saas_geo_4 o ensaio 3 não vale mais: o membro de teste dele tem e-mail de conta
 # fora de @motim.cc). Etapa 4: sobe o privilégio padrão hostil (saas_clipping/0_privilegio_padrao_hostil.sql) e o da
 # service_role (5_privilegio_padrao_hostil_service_role.sql), tira a foto do catálogo (5_foto_antes.sql), aplica a
-# saas_geo_5 (MOT-436, ainda em a_aplicar/) e roda o ensaio 5.
+# saas_geo_5 (MOT-436, aplicada em 17/12/2026, versão 20261217163405) e roda o ensaio 5.
 # MIGRACAO=<arquivo> troca a saas_geo_1 ensaiada, MIGRACAO2=<arquivo> troca a saas_geo_2 (MIGRACAO2=<arquivo vazio> ensaia
 # sem ela) MIGRACAO3=<arquivo> troca a saas_geo_3 e MIGRACAO4=<arquivo> troca a saas_geo_4 e MIGRACAO5=<arquivo> troca a saas_geo_5: usados para conferir que o ensaio pega erro. Sai 0 só se todos os
 # casos dos cinco ensaios derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
@@ -73,7 +73,7 @@ conferir saas_geo_4 "$saida4" "h1,h2,h3,h4,h5,h6,h7,h8,h9,e1" || codigo=1
 rodar < "$raiz/banco_central/testes/saas_clipping/0_privilegio_padrao_hostil.sql"
 rodar < "$aqui/5_privilegio_padrao_hostil_service_role.sql"
 rodar < "$aqui/5_foto_antes.sql"
-rodar < "${MIGRACAO5:-$raiz/banco_central/migracoes/a_aplicar/saas_geo_5_classificacoes_e_rotulos.sql}"
+rodar < "${MIGRACAO5:-$raiz/banco_central/migracoes/20261217163405_saas_geo_5_classificacoes_e_rotulos.sql}"
 saida5="$(rodar < "$aqui/5_classificacoes_e_rotulos.sql" 2>&1 || true)"
 echo "$saida5"
 conferir saas_geo_5 "$saida5" "k1,k2,k3,k4,k5,k6,k7,k8,k9" || codigo=1

@@ -124,7 +124,7 @@ A checagem só pede endereço público: host que é IP interno (loopback, rede p
 
 ## Classificador de recomendação e tom (`geo.chamadas_classificacao`, `geo.classificacoes` e `geo.rotulos`, MOT-436)
 
-O classificador do monitor de GEO (`src/motim_crawler/geo/classificacao.py`, MOT-431) grava no esquema `geo`, pela `saas_geo_5_classificacoes_e_rotulos` (em `migracoes/a_aplicar/` até ser aplicada):
+O classificador do monitor de GEO (`src/motim_crawler/geo/classificacao.py`, MOT-431) grava no esquema `geo`, pela `saas_geo_5_classificacoes_e_rotulos` (aplicada em 17/12/2026, versão `20261217163405`):
 
 - `geo.chamadas_classificacao`: uma chamada de um classificador a uma resposta, numa versão da regra, com o modelo que a API devolveu, os tokens e o custo. Quando a saída inteira foi recusada, a chamada guarda o erro e não tem classificação. Uma linha por resposta, classificador e versão da regra: gravar de novo não duplica, e mudar a regra escrita permite classificar de novo sem apagar a anterior;
 - `geo.classificacoes`: o que a chamada disse de cada nome do pool (recomendação, tom e o trecho que justifica). Só aponta para chamada sem erro: a chave estrangeira é por `(id, valida)`, e `valida` é calculada como `erro is null`. A decisão combinada dos dois modelos não se grava; o Python calcula;
@@ -139,7 +139,7 @@ bash banco_central/testes/saas_geo/run_local.sh            # etapa 4: a saas_geo
 python -I banco_central/testes/saas_geo/mutantes_5.py
 ```
 
-O ensaio 5 sobe com o privilégio padrão hostil de `saas_clipping/` e com um segundo, do formato do Supabase, que dá tudo à `service_role` (`5_privilegio_padrao_hostil_service_role.sql`). Antes da migração, `5_foto_antes.sql` tira uma foto do catálogo, e o caso k9 confere que a migração criou exatamente as três tabelas, as sequências, os índices, os grants e as políticas, e nada mais. O PR que move o arquivo para `migracoes/` depois de aplicado troca o caminho no `run_local.sh` e no `mutantes_5.py`.
+O ensaio 5 sobe com o privilégio padrão hostil de `saas_clipping/` e com um segundo, do formato do Supabase, que dá tudo à `service_role` (`5_privilegio_padrao_hostil_service_role.sql`). Antes da migração, `5_foto_antes.sql` tira uma foto do catálogo, e o caso k9 confere que a migração criou exatamente as três tabelas, as sequências, os índices, os grants e as políticas, e nada mais.
 
 ## Rotinas (`rotinas/`)
 
