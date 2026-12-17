@@ -435,7 +435,7 @@ begin
   perform set_config('request.jwt.claims', '{"role": "service_role"}', true);
   begin
     execute 'set local role service_role';
-    insert into clipping.clientes (marca, nome) values ('teste-clip2-s', 'Teste clip2 S');
+    insert into clipping.clientes (marca, nome) values ('teste-clip2-s', 'Teste clip2 S'), ('teste-clip2-t', 'Teste clip2 T');
     insert into clipping.materias (marca, veiculo_id, url_original, url_canonica, titulo, publicado_em, tipo_conteudo, origem)
       values ('teste-clip2-s', v_a, 'https://exemplo2.test/s', 'https://exemplo2.test/s', 'S', '2026-01-01', 'materia', 'ensaio');
     update clipping.clientes set nome = 'Teste clip2 S2' where marca = 'teste-clip2-s';
@@ -452,13 +452,17 @@ begin
   exception when insufficient_privilege then
     execute 'reset role';
   end;
+  -- o cliente sem matérias, para a chave estrangeira não esconder um delete liberado
   begin
     execute 'set local role service_role';
-    delete from clipping.clientes where marca = 'teste-clip2-s';
+    delete from clipping.clientes where marca = 'teste-clip2-t';
     execute 'reset role';
     falhas := falhas || ' service_role apagou cliente;';
   exception when insufficient_privilege then
     execute 'reset role';
+  when others then
+    execute 'reset role';
+    falhas := falhas || ' delete de cliente deu ' || sqlerrm || ';';
   end;
   r := r || jsonb_build_object('c12', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
