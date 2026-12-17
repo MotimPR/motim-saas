@@ -7,7 +7,8 @@ Conduta, a mesma do cliente de feeds do S10 (``s10.cliente``), com o seguimento 
 - o robots.txt de cada origem (esquema, host e porta) é lido antes do primeiro pedido e obedecido, também na origem
   para onde um redirecionamento leva. O pedido do robots.txt segue até 5 redirecionamentos (RFC 9309), cada salto
   pelas mesmas regras; robots.txt ilegível (erro de rede, 5xx, redirecionamento demais ou para fora) conta como
-  proibido, e o link fica sem ser pedido;
+  proibido, e o link fica sem ser pedido. O detalhe diz por que o robots.txt foi ilegível (MOT-472), e o proíbe que
+  veio de um 401 no robots.txt diz isso também;
 - só endereço público: antes de cada pedido e de cada salto, o do robots.txt incluído, host que é IP de loopback, de
   rede privada, link-local, reservado ou multicast, ou ``localhost``, não é pedido (``nao_pedida``). Nome de host passa
   pela mesma regra na hora da conexão (``transporte_checagem``): todo endereço que o DNS devolve é conferido, e a
@@ -205,6 +206,23 @@ def abridor() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _Http, _Https, _SemRedirecionar)
 
 
+def nome_da_falha(exc: BaseException) -> str:
+    """O nome da falha de rede para o detalhe: o tipo, e a causa de dentro do ``URLError`` quando houver (o
+    ``URLError`` sozinho não diz se foi DNS, conexão recusada ou certificado). Do certificado, só o código numérico do
+    OpenSSL: a mensagem pode repetir o nome do host."""
+    nome = type(exc).__name__
+    causa = getattr(exc, "reason", None)
+    partes = []
+    if isinstance(causa, BaseException):
+        partes.append(type(causa).__name__)
+    else:
+        causa = exc
+    codigo = getattr(causa, "verify_code", None)
+    if type(codigo) is int:
+        partes.append(f"código {codigo}")
+    return f"{nome} ({', '.join(partes)})" if partes else nome
+
+
 def transporte_checagem(requisicao: Requisicao) -> RespostaPagina:
     """O GET de produção da checagem. Como o ``paginas.transporte``, mais a regra de endereço público e sem proxy.
     Nunca roda nos testes (a fixture barra a rede)."""
@@ -220,7 +238,7 @@ def transporte_checagem(requisicao: Requisicao) -> RespostaPagina:
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         if isinstance(getattr(exc, "reason", None), EnderecoNaoPublico):
             raise EnderecoNaoPublico("endereço que não é público") from None
-        raise FalhaRede(type(exc).__name__) from None
+        raise FalhaRede(nome_da_falha(exc)) from None
 
 
 # O que um site consegue fazer o transporte levantar: falha de rede, protocolo HTTP fora do padrão (IncompleteRead,
@@ -355,6 +373,8 @@ class ClienteLinks:
         self.bytes_lidos = 0
         self.desligados: dict[str, str] = {}
         self._robots: dict[Origem, RobotFileParser | None] = {}
+        # Por que o robots.txt da origem não serviu (ilegível) ou proibiu tudo (401): vai para o detalhe (MOT-472).
+        self._motivo_robots: dict[Origem, str] = {}
         self._intervalo: dict[str, float] = {}
         self._ultimo: dict[str, float] = {}
         self._ultimo_geral: float | None = None
@@ -381,52 +401,62 @@ class ClienteLinks:
         self.bytes_lidos += len(resposta.corpo)
         return resposta
 
-    def _ler_robots(self, origem: Origem, netloc: str) -> RobotFileParser | None:
-        """O robots.txt da origem, seguindo até 5 redirecionamentos, cada salto com as regras de endereço e de ritmo.
-        ``None`` quando ilegível: falha, 5xx, salto demais, salto barrado, ou 403/429 (que também desliga o host)."""
+    def _ler_robots(self, origem: Origem, netloc: str) -> tuple[RobotFileParser | None, str | None]:
+        """O robots.txt da origem, seguindo até 5 redirecionamentos, cada salto com as regras de endereço e de ritmo, e
+        o motivo para o detalhe. Parser ``None`` quando ilegível: falha, 5xx, salto demais, salto barrado, ou 403/429
+        (que também desliga o host). O motivo nunca traz o endereço nem a mensagem do site."""
         esquema, host, _ = origem
         alvo = urlunsplit((esquema, netloc, "/robots.txt", "", ""))
         for _ in range(MAX_REDIRECIONAMENTOS + 1):
             partes = urlsplit(alvo)
             salto = (partes.hostname or "").lower()
-            if _barrado(partes) is not None or salto in self.desligados or self.pedidos >= self.teto_pedidos:
-                return None
+            if _barrado(partes) is not None:
+                return None, "redirecionamento para endereço barrado"
+            if salto in self.desligados:
+                return None, "redirecionamento para host desligado"
+            if self.pedidos >= self.teto_pedidos:
+                return None, "teto de pedidos da rodada"
             try:
                 resposta = self._pedir(alvo, salto, TETO_BYTES_ROBOTS)
-            except _FALHAS_DO_SITE:
-                return None
+            except FalhaRede as exc:
+                return None, f"falha de rede: {exc}"[:200]
+            except _FALHAS_DO_SITE as exc:
+                return None, f"falha de rede: {type(exc).__name__}"
             status = resposta.status
             if 300 <= status < 400:
                 destino = _cabecalho(resposta, "location").strip()
+                if not destino:
+                    return None, f"http {status} sem destino"
                 try:
-                    alvo = _limpa(urljoin(alvo, destino)) if destino else ""
+                    alvo = _limpa(urljoin(alvo, destino))
                 except ValueError:
-                    alvo = ""
-                if not alvo:
-                    return None
+                    return None, f"http {status} com destino que não se lê"
                 continue
             if status in (403, 429):
                 # Desliga a origem e o host que respondeu, quando o salto levou a outro.
                 for desligar in {host, salto}:
                     self.desligados.setdefault(desligar, f"http {status} no robots.txt")
-                return None
+                return None, f"http {status}"
             parser = RobotFileParser()
             if status == 200:
                 parser.parse(resposta.corpo.decode("utf-8", errors="replace").splitlines())
             elif status == 401:
                 parser.disallow_all = True
+                return parser, "http 401 no robots.txt"
             elif 400 <= status < 500:
                 parser.allow_all = True
             else:
-                return None  # 5xx e status fora da faixa: ilegível, conta como proibido
-            return parser
-        return None
+                return None, f"http {status}"  # 5xx e status fora da faixa: ilegível, conta como proibido
+            return parser, None
+        return None, "redirecionamentos demais"
 
     def _robots_da_origem(self, partes: SplitResult) -> RobotFileParser | None:
         origem = _origem(partes)
         if origem in self._robots:
             return self._robots[origem]
-        parser = self._ler_robots(origem, partes.netloc)
+        parser, motivo = self._ler_robots(origem, partes.netloc)
+        if motivo:
+            self._motivo_robots[origem] = motivo
         if parser is not None:
             atraso = parser.crawl_delay(NOME_ROBO)
             if atraso:
@@ -459,10 +489,12 @@ class ClienteLinks:
             if host in self.desligados:
                 status = 429 if "429" in self.desligados[host] else 403
                 return Checagem(BLOQUEADA, status, detalhe=self.desligados[host])
+            motivo = self._motivo_robots.get(_origem(partes))
             if robots is None:
-                return Checagem(NAO_PEDIDA, detalhe="robots.txt ilegível: na dúvida, não pede")
+                return Checagem(NAO_PEDIDA,
+                                detalhe=f"robots.txt ilegível ({motivo or 'sem motivo'}): na dúvida, não pede")
             if not robots.can_fetch(NOME_ROBO, atual):
-                return Checagem(ROBOTS_PROIBE, detalhe="robots.txt proíbe")
+                return Checagem(ROBOTS_PROIBE, detalhe=f"robots.txt proíbe ({motivo})" if motivo else "robots.txt proíbe")
             if self.pedidos >= self.teto_pedidos:
                 # O robots.txt pode ter gasto mais de um pedido (redirecionamento): o teto vale mesmo assim.
                 return Checagem(NAO_PEDIDA, detalhe="teto de pedidos ou de bytes da rodada")
