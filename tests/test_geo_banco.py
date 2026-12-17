@@ -25,7 +25,7 @@ _CONFLITO = {t: ",".join(c) for t, c in _UNICAS.items()}
 
 
 class PostgrestFalso:
-    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, gt, order e limit.
+    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, gt, gte, order e limit.
 
     Em ``paineis``, o POST é upsert (merge-duplicates: a linha que existe é atualizada). O select aceita apelido
     (``instante:coletado_em``) e caminho JSON (``versao:leitura->versao``, ``texto:registro->texto``). Com
@@ -108,6 +108,9 @@ class PostgrestFalso:
                 raise AssertionError("a leitura pagina por id=gt., nunca por offset (custo quadrático)")
             elif valor.startswith("gt."):
                 linhas = [l for l in linhas if l[nome] > int(valor[3:])]
+            elif valor.startswith("gte."):
+                # Como o Postgres em coluna text: comparação de texto (a rodada AAAA-MM-DD ordena como data).
+                linhas = [l for l in linhas if str(l[nome]) >= valor[4:]]
             elif valor.startswith("eq."):
                 linhas = [l for l in linhas if str(l[nome]) == valor[3:]]
             elif valor.startswith("in.(") and valor.endswith(")"):
@@ -451,6 +454,8 @@ def test_erro_da_api_mostra_so_o_status_e_o_codigo(dados, rodar):
     # O code vem do servidor: só o formato de código (maiúsculas e dígitos, até 10) vai ao log (revisão da #106, 35).
     ("TRECHO-DE-DADO", "HTTP 400"), ("valor do cliente", "HTTP 400"), ("ABCDEFGHIJK", "HTTP 400"),
     ("22p02", "HTTP 400"), ("22P02\n", "HTTP 400"), ("", "HTTP 400"), (42501, "HTTP 400"), (None, "HTTP 400"),
+    # Hífen e espaço ficam fora da classe (MOT-454): "AB-CD" e "AB CD" cabem em 10 e são maiúsculas, e não passam.
+    ("AB-CD", "HTTP 400"), ("AB CD", "HTTP 400"),
 ])
 def test_so_um_codigo_no_formato_vai_ao_log(codigo, esperado):
     corpo = json.dumps({"code": codigo, "message": "m"}).encode()

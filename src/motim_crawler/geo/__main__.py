@@ -9,6 +9,7 @@
 
 Códigos de saída: 0 certo; 1 falha (na rodada: nada gravado, motor parado ou
 motor sem nenhuma resposta na rodada; no painel: nenhuma rodada legível); 2 argumento, inclusive rodada inválida;
+3 nada coletado porque a rodada do dia já tem resposta no banco em toda marca (``--ja-coletadas``, MOT-452);
 5 rodada parcial (todo motor tem resposta e parte das perguntas ficou sem); 7
 chave de API ausente.
 """
@@ -18,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -34,7 +36,9 @@ from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.relogio import Relogio, relogio_sistema
 
-SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 5, 7
+SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_JA_COLETADA, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 3, 5, 7
+# "marca:rodada", a rodada sem sufixo: o que ``python -m motim_crawler.geo.banco --ja-coletadas`` imprime.
+_JA_COLETADA = re.compile(r"([a-z0-9-]+):([0-9]{4}-[0-9]{2}-[0-9]{2})", re.ASCII)
 
 
 def _argumentos() -> argparse.ArgumentParser:
@@ -54,6 +58,9 @@ def _argumentos() -> argparse.ArgumentParser:
     rodada.add_argument("--agenda", help="o cron da execução agendada (github.event.schedule): a rodada leva o "
                         "dia, em Brasília, da hora marcada, e não o da hora em que roda")
     rodada.add_argument("--apply", action="store_true", help="chama as APIs de verdade (pagas)")
+    rodada.add_argument("--ja-coletadas", default="",
+                        help="marca:rodada separadas por espaço, as que já têm resposta no banco (o job conferir): a "
+                        "rodada sem sufixo dessas marcas não é coletada de novo (MOT-452)")
     resumo = comandos.add_parser("resumo", parents=[comum], help="a presença numa rodada gravada")
     resumo.add_argument("--rodada", help="nome da rodada (padrão: a última gravada)")
     painel = comandos.add_parser("painel", parents=[comum], help="gera o painel em HTML e/ou em JSON")
@@ -164,6 +171,22 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
     else:
         nome = args.rodada or rodadas.rodada_do_dia(relogio())
     rodada = rodadas.conferir_rodada(nome)
+    ja = set()
+    for item in args.ja_coletadas.split():
+        achado = _JA_COLETADA.fullmatch(item)
+        if not achado:
+            print(f"--ja-coletadas fora do formato marca:AAAA-MM-DD: {item!r}", file=erro)
+            return SAIDA_ARGUMENTO
+        ja.add((achado.group(1), achado.group(2)))
+    # Só a rodada sem sufixo: o sufixo (2026-12-17-b) é o caminho para coletar de novo de propósito (MOT-452).
+    puladas = [p.slug for p in pools if (p.slug, rodada) in ja]
+    if puladas:
+        print(f"rodada {rodada} já tem resposta no banco, não é coletada de novo: {', '.join(puladas)}. Para coletar "
+              "de novo de propósito, dispare à mão com sufixo (por exemplo, "
+              f"{rodada}-b).", file=saida)
+        pools = tuple(p for p in pools if p.slug not in puladas)
+        if not pools:
+            return SAIDA_JA_COLETADA
     dados = pasta_dados(args.dados)
     gravadas, ilegiveis = rodadas.ler_rodada(dados, rodada)
     feitas = {rodadas.chave(l) for l in gravadas}

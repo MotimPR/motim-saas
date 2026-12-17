@@ -1,6 +1,7 @@
 """Grava as rodadas do monitor de GEO no Supabase, no esquema ``geo``.
 
 ``python -m motim_crawler.geo.banco [--dados DIR [--rodada NOME ...]] [--paineis DIR_PAINEIS]``
+``python -m motim_crawler.geo.banco --ja-coletadas``
 
 Com ``--dados``, lê ``DIR/rodadas/<rodada>.jsonl`` e
 ``DIR/rodadas/<rodada>.falhas.jsonl`` (o formato de ``rodadas.py``) e grava, por
@@ -75,6 +76,14 @@ Outras regras:
   da API só o status HTTP e o código do PostgREST, sem a mensagem, que pode
   citar o valor recusado (MOT-434).
 
+Com ``--ja-coletadas`` (MOT-452), só lê: imprime numa linha só, separadas por
+espaço, as ``marca:rodada`` dos últimos ``JANELA_JA_COLETADAS`` dias (rodada sem
+sufixo, a data pura) que já têm ao menos uma resposta recebida, truncada ou
+recusada no banco. É o que o job ``conferir`` passa ao ``rodar``, para a
+execução agendada (e a manual sem sufixo) não pagar as IAs de novo por um dia
+que já foi coletado. Rodada só com falhas não conta: o dia em que tudo falhou
+pode ser coletado de novo.
+
 Códigos de saída: 0 certo; 1 falha (API, conferência, painel ilegível ou nada
 para gravar); 2 argumento; 5 gravou o resto, mas ficaram linhas de fora
 (ilegíveis ou sem o mínimo); 7 variável de ambiente ausente ou fora do formato
@@ -94,12 +103,12 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TextIO
 from urllib.parse import urlencode
 
-from motim_crawler.geo import rodadas
+from motim_crawler.geo import motores, rodadas
 from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, Transporte, cabecalho, chave_bem_formada,
                                 ler_retry_after, transporte_urllib)
 from motim_crawler.relogio import Relogio, relogio_sistema
@@ -124,6 +133,9 @@ DOMINIO_MAXIMO = 253
 _TROCAR = re.compile("[\x00\ud800-\udfff]")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _SLUG = re.compile(r"^[a-z0-9-]+$")
+# A rodada agendada leva o dia da hora marcada, no máximo 7 dias antes (rodadas.rodada_agendada): 8 cobre a virada do dia.
+JANELA_JA_COLETADAS = 8
+_DATA_PURA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 
 
 class ErroBanco(Exception):
@@ -387,6 +399,20 @@ class _Cliente:
             linhas.extend(pagina)
             ultimo = ultimo_da_pagina
 
+    def algum(self, tabela: str, filtros: Sequence[tuple[str, str]], onde: str) -> bool:
+        """Se o filtro acha ao menos uma linha: um pedido só, com ``limit=1``, sem ler o resto."""
+        consulta = [("select", "id"), *filtros, ("order", "id"), ("limit", "1")]
+        resposta = self._chamar("GET", tabela, consulta, None, {"accept-profile": ESQUEMA}, onde)
+        try:
+            pagina = json.loads(resposta.corpo.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise ErroBanco(f"{onde}: resposta que não é JSON") from None
+        if not isinstance(pagina, list) or len(pagina) > 1 or not all(isinstance(p, dict) for p in pagina):
+            raise ErroBanco(f"{onde}: resposta fora do formato")
+        if pagina:
+            _id(pagina[0], onde)
+        return bool(pagina)
+
     def ler_por_ids(self, tabela: str, colunas: str, ids: Sequence[int], onde: str) -> list[dict]:
         """As linhas destes ids (``id=in.(...)``), em ordem de id, cada id exatamente uma vez.
 
@@ -457,6 +483,28 @@ def _respostas_no_banco(cliente: _Cliente, rodada_id: int, onde: str) -> dict[tu
             raise ErroBanco(f"{onde}: resposta fora do formato")
         mapa[(motor, prompt_id, instante)] = _id(linha, onde)
     return mapa
+
+
+def ja_coletadas(cliente: _Cliente, agora: datetime) -> list[tuple[str, str]]:
+    """As (marca, rodada) sem sufixo dos últimos ``JANELA_JA_COLETADAS`` dias com ao menos uma resposta gravável.
+
+    Ordenadas. Linha do banco fora do formato é ``ErroBanco``: quem chama decide o que fazer sem a lista (o job
+    ``conferir`` deixa a rodada coletar, decisão do Felipe de 17/12/2026).
+    """
+    onde = "rodadas já coletadas"
+    desde = (agora - timedelta(days=JANELA_JA_COLETADAS)).astimezone(rodadas.BRASILIA).strftime("%Y-%m-%d")
+    achadas: list[tuple[str, str]] = []
+    for linha in cliente.ler("rodadas", "id,marca,rodada", [("rodada", f"gte.{desde}")], onde, contar=True):
+        marca, rodada, ident = linha.get("marca"), linha.get("rodada"), _id(linha, onde)
+        # fullmatch: o "$" do match aceitaria um "\n" no fim, e a lista vai a uma linha só do GITHUB_OUTPUT.
+        if not isinstance(marca, str) or not _SLUG.fullmatch(marca) or not isinstance(rodada, str):
+            raise ErroBanco(f"{onde}: rodada fora do formato")
+        if not _DATA_PURA.fullmatch(rodada):
+            continue  # com sufixo: coletar de novo de propósito continua valendo
+        if cliente.algum("respostas", [("rodada_id", f"eq.{ident}"),
+                                       ("desfecho", f"in.({','.join(motores.GRAVAVEIS)})")], onde):
+            achadas.append((marca, rodada))
+    return sorted(set(achadas))
 
 
 def gravar_lote(cliente: _Cliente, lote: Lote, execucao: int | None, saida: TextIO) -> None:
@@ -608,6 +656,8 @@ def _argumentos() -> argparse.ArgumentParser:
     analisador.add_argument("--rodada", action="append", default=[],
                             help="só esta rodada (pode repetir). Sem ela, todas as rodadas da pasta")
     analisador.add_argument("--paineis", help="pasta com <marca>.json, o painel de cada marca (painel --json)")
+    analisador.add_argument("--ja-coletadas", action="store_true",
+                            help="só lê: as marca:rodada sem sufixo dos últimos dias que já têm resposta no banco")
     return analisador
 
 
@@ -711,7 +761,10 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
         args = _argumentos().parse_args(argv)
     except SystemExit as exc:
         return SAIDA_OK if exc.code in (0, None) else SAIDA_ARGUMENTO
-    if args.dados is None and args.paineis is None:
+    if args.ja_coletadas and (args.dados is not None or args.paineis is not None or args.rodada):
+        print("erro: --ja-coletadas só lê e não anda com --dados, --paineis nem --rodada", file=erro)
+        return SAIDA_ARGUMENTO
+    if args.dados is None and args.paineis is None and not args.ja_coletadas:
         print("erro: passe --dados, --paineis ou os dois", file=erro)
         return SAIDA_ARGUMENTO
     if args.rodada and args.dados is None:
@@ -720,6 +773,14 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
     if cliente is None:
         return SAIDA_SEM_CONFIGURAR
+    if args.ja_coletadas:
+        try:
+            lista = ja_coletadas(cliente, relogio())
+        except ErroBanco as exc:
+            print(f"erro: {exc}", file=erro)
+            return SAIDA_FALHA
+        print(" ".join(f"{marca}:{rodada}" for marca, rodada in lista), file=saida)
+        return SAIDA_OK
     sha = ambiente.get("GITHUB_SHA", "").strip()
     if args.paineis is not None and not _SHA.match(sha):
         print("GITHUB_SHA ausente ou fora do formato (40 caracteres hexadecimais): o painel vai ao banco com a versão "

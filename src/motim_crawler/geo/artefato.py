@@ -13,17 +13,24 @@
   7, e nada é cifrado;
 - ``conferir-chave`` (job ``rodar``, ANTES de chamar as IAs): a mesma conferência da impressão digital, sem cifrar
   nada. Com a chave trocada, a execução para antes da rodada paga, e não só no ``cifrar``, depois de pagar
-  (revisão da #106, achado 40). Saída 7 se a chave não é a fixada;
+  (revisão da #106, achado 40). Saída 7 se a chave não é a fixada, ou se ela não cifra mais (MOT-454);
+- nos dois (``cifrar`` e ``conferir-chave``), a chave fixada também tem que poder cifrar HOJE: expirada, revogada ou
+  sem subchave de cifra válida, a conferência para com saída 7 (MOT-454, decisão do Felipe de 17/12/2026: falhar
+  antes de pagar). Quem decide é o próprio gpg: o ``E`` maiúsculo nas capacidades da chave principal, que ele só
+  põe quando a chave inteira tem como cifrar;
 - ``decifrar`` (job ``gravar``, só na main): abre com a chave PRIVADA de ``GEO_ARTEFATO_CHAVE_PRIVADA`` (segredo do
   environment ``geo-banco``), exige que o gpg diga que decifrou com verificação de integridade, confere que o
   ``execucao.json`` é desta execução e deste commit e só aceita, dentro do tar, arquivos de rodada com nome válido.
 
-Sem a chave, os dois falham fechados: ``cifrar`` não escreve nada (e o passo de upload, que só sobe ``*.gpg``, não
-tem o que subir) e ``decifrar`` não escreve nada. O gpg já vem na máquina do Actions; nada é instalado. O gpg roda
-num ``GNUPGHOME`` temporário, apagado no fim, e as chaves entram por stdin, nunca por argumento.
+Sem a chave, os três falham fechados: ``cifrar`` não escreve nada (e o passo de upload, que só sobe ``*.gpg``, não
+tem o que subir), ``decifrar`` não escreve nada e ``conferir-chave`` para a rodada antes das IAs. O gpg já vem na
+máquina do Actions; nada é instalado. O gpg roda num ``GNUPGHOME`` temporário, apagado no fim, e as chaves entram por
+stdin, nunca por argumento.
 
-Códigos de saída: 0 certo; 1 falha (gpg, pacote fora do formato, execução diferente); 2 argumento; 7 sem a chave, sem
-o ambiente do Actions, ou (no ``cifrar``) chave pública que não é a fixada em ``config/geo-artefato.toml``.
+Códigos de saída: 0 certo; 1 falha (gpg, pacote fora do formato, execução diferente; no ``conferir-chave``, chave
+que o gpg não importa ou variável com mais de uma chave); 2 argumento; 7 sem a chave, sem o ambiente do Actions (só
+``cifrar`` e ``decifrar``), ou (no ``cifrar`` e no ``conferir-chave``) chave pública que não é a fixada em
+``config/geo-artefato.toml`` ou que não cifra mais.
 """
 
 from __future__ import annotations
@@ -66,7 +73,8 @@ class ErroArtefato(Exception):
 
 
 class ChaveNaoFixada(ErroArtefato):
-    """A chave pública da variável não é a fixada no repositório, ou a fixada não pôde ser lida. Saída 7."""
+    """A chave pública da variável não é a fixada no repositório, a fixada não pôde ser lida, ou ela não cifra mais
+    (expirada, revogada, sem subchave de cifra). Saída 7, no ``cifrar`` e no ``conferir-chave``."""
 
 
 def impressao_fixada(arquivo: Path) -> str:
@@ -75,7 +83,7 @@ def impressao_fixada(arquivo: Path) -> str:
         lido = tomllib.loads(Path(arquivo).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         raise ChaveNaoFixada(f"{Path(arquivo).name} ausente ou ilegível: sem a impressão digital fixada, nada é "
-                             "cifrado") from None
+                             "cifrado e a rodada não roda") from None
     valor = lido.get("impressao_digital")
     if not isinstance(valor, str) or not _IMPRESSAO.fullmatch(valor):
         raise ChaveNaoFixada(f"{Path(arquivo).name}: impressao_digital fora do formato (40 hexadecimais, em "
@@ -194,6 +202,24 @@ def empacotar(dados: Path, execucao: Mapping[str, str]) -> bytes:
     return memoria.getvalue()
 
 
+def _cifra_hoje(pasta: str, onde: str, consequencia: str) -> None:
+    """A chave importada tem como cifrar agora; senão, ``ChaveNaoFixada`` (MOT-454).
+
+    Lê o ``E`` maiúsculo nas capacidades da linha ``pub``: o gpg só o põe quando a chave inteira tem uma (sub)chave de
+    cifra utilizável. Some na chave expirada, na revogada, na sem subchave de cifra e na que só tem a subchave de cifra
+    expirada (medido no gpg 2.4.9 em 17/12/2026: ``scESC`` numa chave boa, ``sc`` ou ``scSC`` nas outras).
+    """
+    processo = _rodar_gpg(pasta, ["--with-colons", "--list-keys"], b"")
+    if processo.returncode != 0:
+        raise ErroArtefato(f"{onde}: o gpg não listou a chave (código {processo.returncode})")
+    linhas = processo.stdout.decode("utf-8", "replace").splitlines()
+    capacidades = [campos[11] for campos in (linha.split(":") for linha in linhas)
+                   if campos[0] == "pub" and len(campos) > 11]
+    if len(capacidades) != 1 or "E" not in capacidades[0]:
+        raise ChaveNaoFixada(f"{onde}: a chave fixada não cifra mais (expirada, revogada ou sem subchave de cifra "
+                             f"válida): {consequencia}. Gere um par novo e troque a variável e a impressão por PR")
+
+
 def _impressao_conferida(pasta: str, chave_publica: str, impressao_esperada: str, onde: str, consequencia: str) -> str:
     """Importa a chave pública e devolve a impressão dela, se for a fixada; senão, ``ChaveNaoFixada``."""
     _importar(pasta, chave_publica, onde)
@@ -203,6 +229,7 @@ def _impressao_conferida(pasta: str, chave_publica: str, impressao_esperada: str
         raise ChaveNaoFixada(f"{onde}: a chave de GEO_ARTEFATO_CHAVE_PUBLICA ({impressao}) não é a fixada em "
                              f"{ARQUIVO_IMPRESSAO.name}: {consequencia}. Se o par foi trocado, a impressão nova entra "
                              "no arquivo por PR")
+    _cifra_hoje(pasta, onde, consequencia)
     return impressao
 
 
@@ -290,7 +317,8 @@ def desempacotar(pacote: bytes, execucao: Mapping[str, str], destino: Path) -> l
 
 def _argumentos() -> argparse.ArgumentParser:
     analisador = argparse.ArgumentParser(prog="python -m motim_crawler.geo.artefato",
-                                         description="Cifra e decifra o artefato do dia do monitor de GEO.")
+                                         description="Cifra e decifra o artefato do dia do monitor de GEO e confere a chave que "
+                                                     "cifra (conferir-chave).")
     comandos = analisador.add_subparsers(dest="comando", required=True)
     cifra = comandos.add_parser("cifrar", help="empacota e cifra as rodadas (job rodar)")
     cifra.add_argument("--dados", required=True, help="pasta com rodadas/")
