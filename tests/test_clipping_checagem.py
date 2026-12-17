@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import io
+import ipaddress
 import socket
 import urllib.request
 import re
@@ -503,7 +504,10 @@ def test_transporte_que_recusa_endereco_e_nao_pedida():
                                          ("64:ff9b::a9fe:a9fe", False), ("::a9fe:a9fe", False),
                                          ("::ffff:0:a9fe:a9fe", False), ("fec0::1", False),
                                          ("2002:a9fe:a9fe::1", False), ("2001:0:a9fe:a9fe::1", False),
-                                         ("64:ff9b::808:808", False)])
+                                         ("64:ff9b::808:808", False),
+                                         # 6to4 e Teredo recusados pela forma, não pela versão do Python
+                                         ("2002:7f00:1::", False), ("2002:808:808::1", False),
+                                         ("2001:0:7f00:1::1", False), ("2001:0:808:808::1", False)])
 def test_endereco_publico(ip, publico):
     assert checagem.endereco_publico(ip) is publico
 
@@ -728,3 +732,22 @@ def test_titulo_em_pagina_hostil_e_linear():
     inicio = relogio_real.perf_counter()
     assert checagem.titulo_da_pagina(resposta) is None
     assert relogio_real.perf_counter() - inicio < 1.0
+
+
+def test_6to4_e_teredo_recusados_mesmo_se_o_python_os_contar_como_globais(monkeypatch):
+    """Simula a 3.12 antiga, em que o 6to4 contava como global: a recusa não pode depender disso."""
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_global", property(lambda self: True))
+    for ip in ("2002:7f00:1::", "2001:0:7f00:1::1"):
+        assert not checagem.endereco_publico(ip)
+    assert checagem.endereco_publico("2606:4700:4700::1111")
+
+
+def test_titulo_com_titlea_repetido_e_linear():
+    """(15) "<titlea" repetido sem ">" até o fim: cada ocorrência não pode varrer o resto da página."""
+    import time as relogio_real
+    corpo = ("<titlea" * 42_000 + ">").encode()
+    resposta = pagina("https://veiculo.test/m", corpo=corpo)
+    inicio = relogio_real.perf_counter()
+    assert checagem.titulo_da_pagina(resposta) is None
+    # Medido: cerca de 22 ms agora, 450 ms com o ">" procurado antes do teste do caractere seguinte.
+    assert relogio_real.perf_counter() - inicio < 0.2

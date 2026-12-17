@@ -128,7 +128,9 @@ def endereco_publico(ip: str) -> bool:
     if isinstance(endereco, ipaddress.IPv6Address):
         if endereco.ipv4_mapped is not None:
             endereco = endereco.ipv4_mapped
-        elif endereco not in _UNICAST_GLOBAL_V6:
+        elif endereco not in _UNICAST_GLOBAL_V6 or endereco.sixtofour is not None or endereco.teredo is not None:
+            # 6to4 (2002::/16) e Teredo (2001::/32) carregam um IPv4 qualquer: recusados aqui, sem depender de a
+            # versão do Python os contar como não globais (versões antigas da 3.12 contavam o 6to4 como global).
             return False
     return endereco.is_global and not endereco.is_multicast
 
@@ -284,11 +286,13 @@ def _trecho_do_titulo(texto: str) -> str | None:
     baixo = texto.translate(_MINUSCULA_ASCII)
     inicio = baixo.find("<title")
     while inicio != -1:
-        fim_da_tag = baixo.find(">", inicio)
-        if fim_da_tag == -1:
-            return None
+        # O caractere seguinte é testado antes de procurar o ">": "<titlea" repetido não faz cada ocorrência varrer
+        # o resto da página.
         seguinte = baixo[inicio + 6:inicio + 7]
         if seguinte in (">", "/") or seguinte.isspace():
+            fim_da_tag = baixo.find(">", inicio)
+            if fim_da_tag == -1:
+                return None
             fecha = baixo.find("</title", fim_da_tag + 1)
             return None if fecha == -1 else texto[fim_da_tag + 1:fecha]
         inicio = baixo.find("<title", inicio + 6)
