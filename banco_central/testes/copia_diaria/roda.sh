@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Testes da cópia diária da Central no banco (banco_central.carga_central_diaria), num Postgres local e descartável,
+# sobre a cadeia real de migrações (com as de migracoes/a_aplicar/). Não conecta no Supabase; só dado inventado.
+#
+# A cadeia é montada pelo roda.sh do S01 (que também roda os testes do S01) e mantida com MANTER=1; cada teste daqui
+# roda numa cópia dela.
+#
+# Uso, da raiz do repositório: bash banco_central/testes/roda_no_docker.sh copia_diaria
+#   ou, com um Postgres local: PSQL="psql -h /caminho/do/socket" bash banco_central/testes/copia_diaria/roda.sh
+set -euo pipefail
+
+PSQL=${PSQL:-psql}
+AQUI=$(cd "$(dirname "$0")" && pwd)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+MANTER=1 PSQL="$PSQL" bash "$AQUI/../s01/roda.sh" > "$TMP/s01.txt" 2>&1 || { cat "$TMP/s01.txt"; echo "FALHOU a cadeia (roda.sh do S01)"; exit 1; }
+grep -E "^cadeia aplicada" "$TMP/s01.txt"
+
+falhas=0
+for t in "$AQUI"/[1-9]_*.sql; do
+  [ -f "$t" ] || continue
+  nome=$(basename "$t" .sql)
+  $PSQL -d postgres -q -v ON_ERROR_STOP=1 -c "drop database if exists copia_teste_caso" -c "create database copia_teste_caso template s01_teste_base" 2> /dev/null
+  if $PSQL -d copia_teste_caso -q -v ON_ERROR_STOP=1 < "$t" > "$TMP/saida.txt" 2>&1; then
+    grep -E "^(psql:.*)?NOTICE" "$TMP/saida.txt" | sed 's/^.*NOTICE: */  /' || true
+    echo "passou: $nome"
+  else
+    cat "$TMP/saida.txt"; echo "FALHOU: $nome"; falhas=$((falhas + 1))
+  fi
+done
+$PSQL -d postgres -q -c "drop database if exists copia_teste_caso" -c "drop database if exists s01_teste_base" 2> /dev/null
+[ "$falhas" -eq 0 ] && echo "todos os testes da cópia diária passaram" || { echo "$falhas arquivo(s) com falha"; exit 1; }
