@@ -12,13 +12,14 @@
     "https://m.facebook.com/veiculo/posts/1": "rede_social",
     "https://x.com/veiculo/status/1": "rede_social",
     "https://www.linkedin.com/posts/veiculo_abc": "rede_social",
-    "https://youtu.be/abc": "rede_social",
+    "https://youtu.be/abc": "materia",
     "https://www.veiculo.example/economia/materia-sobre-pr": "materia",
     "https://box.example.com/noticia": "materia",
     "https://inbox.example/noticia": "materia",
     "https://site.co.example/noticia": "materia",
     "https://notbit.ly.example/noticia": "materia",
     "https://revista.example/negocios/x-com-y": "materia",
-    "nao e url": "materia"
+    "nao e url": "materia",
+    "https://www.youtube.com/watch?v=abc": "materia"
   }
 }
