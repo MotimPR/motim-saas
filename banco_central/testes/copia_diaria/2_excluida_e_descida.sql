@@ -15,7 +15,19 @@
 --     sumiu da aba.
 --   4 descida em cadência fechada: dia 1, Y com perfil na coluna F; a cadência fecha; dias 2 e 3, Y sem perfil. Sem a 18
 --     sai 'chave_mudou_em_cadencia_fechada' todo dia. Com a 18: nenhuma divergência da coluna F, nada muda.
--- Cada caso é um bloco: sem a 18, todos os 4 falham (cada um com a sua mensagem FALHOU).
+--   5 empresa grafada diferente (revisão da PR 123): dia 1, X com perfil; a empresa da inscrição ganha um sufixo no banco;
+--     dia 2, X sem perfil com o nome curto da empresa. Com a 18: a descida acha a inscrição (um nome contém o outro).
+--     Este caso passa sem a 18 (a 16 não olha a empresa): guarda a regressão que a primeira versão da 18 causou.
+--   6 linha sem empresa e pessoa com empresa (revisão da PR 123): a pessoa de X tem empresa por outra aba; na aba do
+--     caso, X entra com perfil e sem empresa (a inscrição fica com a empresa da pessoa); dia 2, sem perfil. Com a 18: a
+--     descida acha a inscrição. Passa sem a 18, pelo mesmo motivo do caso 5.
+--   7 excluída, descida: X com perfil; a inscrição é excluída; dia 2, X sem perfil na mesma coluna. Sem a 18 o contato
+--     excluído volta em silêncio (inscrição nova de chave de nome). Com a 18: divergência 'contato_de_inscricao_excluida'
+--     com o id da excluída, nenhuma inscrição ativa.
+--   8 excluída, subida: o simétrico do 7 (dia 1 sem perfil, excluída, dia 2 com perfil).
+-- Cada caso é um bloco. Pelo roda.sh (ON_ERROR_STOP=1) o primeiro bloco que falha para o arquivo, então o controle
+-- negativo se faz bloco a bloco, cada um num arquivo: sem a 18, os casos 1, 2, 3, 4, 7 e 8 falham, cada um com a sua
+-- mensagem FALHOU; os casos 5 e 6 passam (são guardas de regressão da própria 18).
 
 -- caso 1: chave de inscrição excluída volta à aba
 do $t$
@@ -51,7 +63,8 @@ begin
     raise exception 'FALHOU caso 1 (excluída): a carga inteira abortou: %', v_erro;
   end;
   select resumo->'divergencias' into v_div from banco_central.cargas where id = (r->>'carga_id')::bigint;
-  if not exists (select 1 from jsonb_array_elements(v_div) d where d->>'tipo' = 'contato_de_inscricao_excluida' and d->>'ref' = 'Aba Teste MOT-471 A!C')
+  if not exists (select 1 from jsonb_array_elements(v_div) d where d->>'tipo' = 'contato_de_inscricao_excluida' and d->>'ref' = 'Aba Teste MOT-471 A!C'
+                   and (d->>'inscricao_id')::bigint = v_ins)
      or (select count(*) from banco_central.inscricoes where cadencia_id = v_cad) <> 1
      or exists (select 1 from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null) then
     raise exception 'FALHOU caso 1 (excluída): divergências %, % inscrição(ões) na cadência', v_div,
@@ -150,4 +163,142 @@ begin
     end if;
   end loop;
   raise notice 'MOT-471: caso 4 passou (descida em cadência fechada)';
+end $t$;
+
+-- caso 5: empresa grafada diferente na descida
+do $t$
+declare
+  r jsonb; v_cad bigint; v_ins bigint; v_div jsonb;
+begin
+  r := banco_central.carga_central_diaria(jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'teste_mot471_e', 'nome', 'Teste teste_mot471_e', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 E')),
+    'abas_lidas', jsonb_build_array('Aba Teste MOT-471 E'),
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot471_e', 'cadencia_padrao', 'Cadência teste 471 E', 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 E', 'nome', 'Teste Eta', 'empresa', 'Empresa Teste Eta', 'slug', 'teste-eta-mot471', 'linkedin_url', 'https://www.linkedin.com/in/teste-eta-mot471', 'ref', 'Aba Teste MOT-471 E!C', 'toques', '[]'::jsonb)))),
+    'fotos', '[]'::jsonb), 'teste MOT-471 caso 5 dia 1');
+  select id into v_cad from banco_central.cadencias where nome = 'Cadência teste 471 E';
+  select id into v_ins from banco_central.inscricoes where cadencia_id = v_cad and fonte_ref = 'Aba Teste MOT-471 E!C';
+  update banco_central.empresas set nome = 'Empresa Teste Eta Ltda' where id = (select empresa_id from banco_central.inscricoes where id = v_ins);
+  r := banco_central.carga_central_diaria(jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'teste_mot471_e', 'nome', 'Teste teste_mot471_e', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 E')),
+    'abas_lidas', jsonb_build_array('Aba Teste MOT-471 E'),
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot471_e', 'cadencia_padrao', 'Cadência teste 471 E', 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 E', 'nome', 'Teste Eta', 'empresa', 'Empresa Teste Eta', 'slug', null, 'linkedin_url', null, 'ref', 'Aba Teste MOT-471 E!C', 'toques', '[]'::jsonb)))),
+    'fotos', '[]'::jsonb), 'teste MOT-471 caso 5 dia 2');
+  select resumo->'divergencias' into v_div from banco_central.cargas where id = (r->>'carga_id')::bigint;
+  if (select count(*) from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null) <> 1
+     or not exists (select 1 from banco_central.inscricoes where id = v_ins and excluido_em is null)
+     or jsonb_array_length(v_div) <> 0 then
+    raise exception 'FALHOU caso 5 (empresa grafada diferente): % inscrições ativas, divergências %',
+      (select count(*) from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null), v_div;
+  end if;
+  raise notice 'MOT-471: caso 5 passou (empresa grafada diferente)';
+end $t$;
+
+-- caso 6: linha sem empresa, pessoa com empresa, na descida
+do $t$
+declare
+  r jsonb; v_cad bigint; v_ins bigint; v_div jsonb;
+begin
+  r := banco_central.carga_central_diaria(jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'teste_mot471_f2', 'nome', 'Teste teste_mot471_f2', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 F2'), jsonb_build_object('codigo', 'teste_mot471_f1', 'nome', 'Teste teste_mot471_f1', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 F1')),
+    'abas_lidas', jsonb_build_array('Aba Teste MOT-471 F2', 'Aba Teste MOT-471 F1'),
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot471_f1', 'cadencia_padrao', 'Cadência teste 471 F1', 'copies', '[]'::jsonb, 'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 F1', 'nome', 'Teste Zeta', 'empresa', 'Empresa Teste Um', 'slug', 'teste-zeta-mot471', 'linkedin_url', 'https://www.linkedin.com/in/teste-zeta-mot471', 'ref', 'Aba Teste MOT-471 F1!C', 'toques', '[]'::jsonb))), jsonb_build_object('estrategia', 'teste_mot471_f2', 'cadencia_padrao', 'Cadência teste 471 F2', 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 F2', 'nome', 'Teste Zeta', 'empresa', '', 'slug', 'teste-zeta-mot471', 'linkedin_url', 'https://www.linkedin.com/in/teste-zeta-mot471', 'ref', 'Aba Teste MOT-471 F2!C', 'toques', '[]'::jsonb)))),
+    'fotos', '[]'::jsonb), 'teste MOT-471 caso 6 dia 1');
+  select id into v_cad from banco_central.cadencias where nome = 'Cadência teste 471 F2';
+  select id into v_ins from banco_central.inscricoes where cadencia_id = v_cad and fonte_ref = 'Aba Teste MOT-471 F2!C';
+  if (select empresa_id from banco_central.inscricoes where id = v_ins) is null then
+    raise exception 'FALHOU caso 6 (preparo): a inscrição ficou sem a empresa da pessoa';
+  end if;
+  r := banco_central.carga_central_diaria(jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'teste_mot471_f2', 'nome', 'Teste teste_mot471_f2', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 F2'), jsonb_build_object('codigo', 'teste_mot471_f1', 'nome', 'Teste teste_mot471_f1', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 F1')),
+    'abas_lidas', jsonb_build_array('Aba Teste MOT-471 F2', 'Aba Teste MOT-471 F1'),
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot471_f1', 'cadencia_padrao', 'Cadência teste 471 F1', 'copies', '[]'::jsonb, 'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 F1', 'nome', 'Teste Zeta', 'empresa', 'Empresa Teste Um', 'slug', 'teste-zeta-mot471', 'linkedin_url', 'https://www.linkedin.com/in/teste-zeta-mot471', 'ref', 'Aba Teste MOT-471 F1!C', 'toques', '[]'::jsonb))), jsonb_build_object('estrategia', 'teste_mot471_f2', 'cadencia_padrao', 'Cadência teste 471 F2', 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 F2', 'nome', 'Teste Zeta', 'empresa', '', 'slug', null, 'linkedin_url', null, 'ref', 'Aba Teste MOT-471 F2!C', 'toques', '[]'::jsonb)))),
+    'fotos', '[]'::jsonb), 'teste MOT-471 caso 6 dia 2');
+  select resumo->'divergencias' into v_div from banco_central.cargas where id = (r->>'carga_id')::bigint;
+  if (select count(*) from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null) <> 1
+     or not exists (select 1 from banco_central.inscricoes where id = v_ins and excluido_em is null)
+     or jsonb_array_length(v_div) <> 0 then
+    raise exception 'FALHOU caso 6 (linha sem empresa, pessoa com empresa): % inscrições ativas, divergências %',
+      (select count(*) from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null), v_div;
+  end if;
+  raise notice 'MOT-471: caso 6 passou (linha sem empresa, pessoa com empresa)';
+end $t$;
+
+-- caso 7: excluída, descida (a chave troca de forma e a inscrição do contato está excluída)
+do $t$
+declare
+  r jsonb; v_cad bigint; v_ins bigint; v_div jsonb;
+begin
+  r := banco_central.carga_central_diaria(jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'teste_mot471_g', 'nome', 'Teste teste_mot471_g', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 G')),
+    'abas_lidas', jsonb_build_array('Aba Teste MOT-471 G'),
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot471_g', 'cadencia_padrao', 'Cadência teste 471 G', 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 G', 'nome', 'Teste Teta', 'empresa', 'Empresa Teste Um', 'slug', 'teste-teta-mot471', 'linkedin_url', 'https://www.linkedin.com/in/teste-teta-mot471', 'ref', 'Aba Teste MOT-471 G!C', 'toques', '[]'::jsonb)))),
+    'fotos', '[]'::jsonb), 'teste MOT-471 caso 7 dia 1');
+  select id into v_cad from banco_central.cadencias where nome = 'Cadência teste 471 G';
+  select id into v_ins from banco_central.inscricoes where cadencia_id = v_cad and fonte_ref = 'Aba Teste MOT-471 G!C';
+  perform set_config('app.usuario', 'teste MOT-471', true);
+  perform set_config('app.motivo_exclusao', 'teste MOT-471: inscrição excluída', true);
+  delete from banco_central.inscricoes where id = v_ins;
+  perform set_config('app.motivo_exclusao', '', true);
+  r := banco_central.carga_central_diaria(jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'teste_mot471_g', 'nome', 'Teste teste_mot471_g', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 G')),
+    'abas_lidas', jsonb_build_array('Aba Teste MOT-471 G'),
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot471_g', 'cadencia_padrao', 'Cadência teste 471 G', 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 G', 'nome', 'Teste Teta', 'empresa', 'Empresa Teste Um', 'slug', null, 'linkedin_url', null, 'ref', 'Aba Teste MOT-471 G!C', 'toques', '[]'::jsonb)))),
+    'fotos', '[]'::jsonb), 'teste MOT-471 caso 7 dia 2');
+  select resumo->'divergencias' into v_div from banco_central.cargas where id = (r->>'carga_id')::bigint;
+  if not exists (select 1 from jsonb_array_elements(v_div) d where d->>'tipo' = 'contato_de_inscricao_excluida'
+                   and d->>'ref' = 'Aba Teste MOT-471 G!C' and (d->>'inscricao_id')::bigint = v_ins)
+     or exists (select 1 from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null) then
+    raise exception 'FALHOU caso 7 (excluída, descida): o contato excluído voltou; divergências %, % inscrição(ões) ativa(s)', v_div,
+      (select count(*) from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null);
+  end if;
+  raise notice 'MOT-471: caso 7 passou (excluída, descida)';
+end $t$;
+
+-- caso 8: excluída, subida (a chave troca de forma e a inscrição do contato está excluída)
+do $t$
+declare
+  r jsonb; v_cad bigint; v_ins bigint; v_div jsonb;
+begin
+  r := banco_central.carga_central_diaria(jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'teste_mot471_h', 'nome', 'Teste teste_mot471_h', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 H')),
+    'abas_lidas', jsonb_build_array('Aba Teste MOT-471 H'),
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot471_h', 'cadencia_padrao', 'Cadência teste 471 H', 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 H', 'nome', 'Teste Iota', 'empresa', 'Empresa Teste Um', 'slug', null, 'linkedin_url', null, 'ref', 'Aba Teste MOT-471 H!C', 'toques', '[]'::jsonb)))),
+    'fotos', '[]'::jsonb), 'teste MOT-471 caso 8 dia 1');
+  select id into v_cad from banco_central.cadencias where nome = 'Cadência teste 471 H';
+  select id into v_ins from banco_central.inscricoes where cadencia_id = v_cad and fonte_ref = 'Aba Teste MOT-471 H!C';
+  perform set_config('app.usuario', 'teste MOT-471', true);
+  perform set_config('app.motivo_exclusao', 'teste MOT-471: inscrição excluída', true);
+  delete from banco_central.inscricoes where id = v_ins;
+  perform set_config('app.motivo_exclusao', '', true);
+  r := banco_central.carga_central_diaria(jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'teste_mot471_h', 'nome', 'Teste teste_mot471_h', 'situacao', 'em_andamento', 'aba_central', 'Aba Teste MOT-471 H')),
+    'abas_lidas', jsonb_build_array('Aba Teste MOT-471 H'),
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot471_h', 'cadencia_padrao', 'Cadência teste 471 H', 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(
+        jsonb_build_object('cadencia', 'Cadência teste 471 H', 'nome', 'Teste Iota', 'empresa', 'Empresa Teste Um', 'slug', 'teste-iota-mot471', 'linkedin_url', 'https://www.linkedin.com/in/teste-iota-mot471', 'ref', 'Aba Teste MOT-471 H!C', 'toques', '[]'::jsonb)))),
+    'fotos', '[]'::jsonb), 'teste MOT-471 caso 8 dia 2');
+  select resumo->'divergencias' into v_div from banco_central.cargas where id = (r->>'carga_id')::bigint;
+  if not exists (select 1 from jsonb_array_elements(v_div) d where d->>'tipo' = 'contato_de_inscricao_excluida'
+                   and d->>'ref' = 'Aba Teste MOT-471 H!C' and (d->>'inscricao_id')::bigint = v_ins)
+     or exists (select 1 from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null) then
+    raise exception 'FALHOU caso 8 (excluída, subida): o contato excluído voltou; divergências %, % inscrição(ões) ativa(s)', v_div,
+      (select count(*) from banco_central.inscricoes where cadencia_id = v_cad and excluido_em is null);
+  end if;
+  raise notice 'MOT-471: caso 8 passou (excluída, subida)';
 end $t$;
