@@ -307,22 +307,34 @@ jobs:
               || { echo "::error::o painel de $slug não montou"; falhou=1; }
           done
           exit "$falhou"
-      # Só grava painel o commit que é o topo da main: o "Re-run" de uma execução antiga calcula com o código velho
-      # sobre o histórico de agora, e o painel dele passaria a ser o que o app lê. Fora do topo, o gravador avisa e não
-      # grava o painel. O topo é lido aqui, num passo sem a chave do banco.
-      - name: Ler o topo da main
+      # Só grava painel o cálculo do topo da main: o "Re-run" de uma execução antiga calcula com o código velho sobre o
+      # histórico de agora, e o painel dele passaria a ser o que o app lê. Comparar só o commit pularia o painel quando
+      # outro merge, que não mexe no cálculo, entra durante a execução (revisão da #72, achado 1; o mesmo do
+      # publicar-saas.yml). Por isso compara o que entra no cálculo: as árvores src/motim_crawler e config/geo e este
+      # workflow. Cálculo diferente: o gravador não grava o painel e fica vermelho, pedindo o "só gravar" na main. O topo
+      # é lido aqui, num passo sem a chave do banco.
+      - name: Ler o topo da main e comparar o cálculo
         id: topo
         if: ${{ !cancelled() && hashFiles('paineis_geo/*.json') != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::topo da main fora do formato"; exit 1; }
-          if [ "$sha" != "$GITHUB_SHA" ]; then
-            echo "::warning::Este commit não é o topo da main ($sha): os painéis não vão ao banco nesta execução."
+          topo="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$topo" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::topo da main fora do formato"; exit 1; }
+          # O sha de cada pasta (árvore git) e do arquivo do workflow (blob), no commit $1.
+          pasta() { gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" --jq ".[] | select(.name == \"$3\" and .type == \"dir\") | .sha"; }
+          calculo() { echo "$(pasta "$1" src motim_crawler) $(pasta "$1" config geo) $(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/geo-monitor.yml?ref=$1" --jq .sha)"; }
+          este="$(calculo "$GITHUB_SHA")"; do_topo="$(calculo "$topo")"
+          [[ "$este" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}\ [0-9a-f]{40}$ ]] || { echo "::error::não achei o cálculo em $GITHUB_SHA"; exit 1; }
+          if [ "$este" = "$do_topo" ]; then
+            echo "calculo=igual" >> "$GITHUB_OUTPUT"
+            [ "$topo" = "$GITHUB_SHA" ] || echo "O topo da main ($topo) é outro commit, com o mesmo cálculo do painel: grava."
+          else
+            echo "calculo=diferente" >> "$GITHUB_OUTPUT"
+            echo "::error::O cálculo do painel mudou na main ($topo) depois deste commit: o painel não vai ao banco. Dispare o \"só gravar\" na main."
           fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "sha=$topo" >> "$GITHUB_OUTPUT"
       - name: Gravar os painéis
         # Grava os painéis que montaram, mesmo com outra marca vermelha na montagem.
         if: ${{ !cancelled() && steps.topo.outcome == 'success' }}
@@ -330,5 +342,6 @@ jobs:
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           MAIN_SHA: ${{ steps.topo.outputs.sha }}
+          CALCULO_DO_TOPO: ${{ steps.topo.outputs.calculo }}
         # O GITHUB_SHA (o commit que calculou o painel) vai no versao_calculo.
         run: python -m motim_crawler.geo.banco --paineis paineis_geo

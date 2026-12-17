@@ -541,7 +541,7 @@ function mudanca(item, metrica) {
   var c = comp[metrica];
   if (!c || c.insuficiente) return el("div", {"class": "mudanca", texto: T_.sem_comparacao});
   var titulo = preencher(T_.dica, {baixo: sinalizado(c.baixo), alto: sinalizado(c.alto), n_perguntas: num(c.n) + unidade(c.n, P.unidades.pergunta)});
-  // A direção vem pronta do Python (painel.direcao), a mesma que o app do SaaS lê.
+  // A direção vem pronta do Python (painel.direcao). O app do SaaS ainda decide por significativa e est, pela mesma regra.
   if (c.direcao === "sobe") return el("div", {"class": "mudanca sobe", title: titulo, texto: preencher(T_.sobe, {pontos: pontos(c.est)})});
   if (c.direcao === "desce") return el("div", {"class": "mudanca desce", title: titulo, texto: preencher(T_.desce, {pontos: pontos(c.est)})});
   return el("div", {"class": "mudanca", title: titulo, texto: T_.estavel});
