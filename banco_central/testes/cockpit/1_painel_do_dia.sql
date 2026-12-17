@@ -37,7 +37,7 @@ declare
   sentinela constant text := 'SENTINELA-NAO-PODE-SAIR';
   livres constant text[] := array[
     'v_estrategias.codigo', 'v_estrategias.situacao', 'v_cadencias.situacao', 'v_toques.canal', 'v_toques.envio',
-    'v_respostas.tipo', 'v_reunioes.situacao', 'v_copia_diaria_ultima.situacao',
+    'v_respostas.tipo', 'v_respostas.interesse', 'v_reunioes.situacao', 'v_copia_diaria_ultima.situacao',
     'v_resumo_estrategia.codigo', 'v_resumo_estrategia.situacao'];
   col record;
   saida jsonb; esperado jsonb; n int; falhas text; t text; p jsonb;
@@ -69,6 +69,11 @@ begin
     (3, 101, 'humana',     '2026-12-16 03:30+00'),  -- 16/12 00:30 em SP: fora do dia 15
     (4, 100, 'registro_time', '2026-12-15 20:00+00'),  -- os outros valores do check de tipo: fora
     (5, 101, 'falha_entrega', '2026-12-15 20:00+00');
+  insert into banco_central.v_respostas (id, inscricao_id, tipo, recebida_em, interesse) values
+    (6, 100, 'automatica', '2026-12-15 20:00+00', 'interessado'),  -- os 4 valores do check de interesse: fora
+    (7, 101, 'automatica', '2026-12-15 20:00+00', 'nao'),
+    (8, 200, 'automatica', '2026-12-15 20:00+00', 'neutro'),
+    (9, 300, 'automatica', '2026-12-15 20:00+00', 'indicou');
   insert into banco_central.v_reunioes (id, inscricao_id, situacao, data_reuniao) values
     (1, 100, 'realizada', '2026-12-03 15:00+00'),
     (2, 200, 'realizada', null),
@@ -88,7 +93,8 @@ begin
     (1, 'est_a', 'em_andamento', 5, 7, 20, 3, 4, 2, 1, 2, 6),
     (2, 'est_b', 'encerrada',    2, 3,  8, 1, 0, 1, 0, 1, 1),
     (3, 'est_c', 'encerrada',    9, 9,  9, 9, 9, 9, 9, 9, 9),
-    (4, 'est_d', 'planejada',    1, 1,  1, 1, 1, 1, 1, 1, 1);  -- cadência planejada: fora do funil
+    (4, 'est_d', 'planejada',    1, 1,  1, 1, 1, 1, 1, 1, 1),  -- cadência planejada: fora do funil
+    (5, 'est_e', 'em_pausa',     1, 1,  1, 1, 1, 1, 1, 1, 1);  -- sem cadência: fora do funil
 
   -- a sentinela em toda coluna de texto, jsonb ou lista que não é código nem categoria
   for col in
@@ -239,11 +245,12 @@ begin
   select count(*) into n from information_schema.columns c
   where c.table_schema = 'banco_central' and c.data_type in ('text', 'jsonb', 'ARRAY')
     and not (c.table_name || '.' || c.column_name = any (livres));
-  -- 81 = as colunas de texto, jsonb e lista das 9 visões menos as 10 livres (contado em 17/12/2026)
-  if n <> 81 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 81;'; end if;
+  -- 80 = as colunas de texto, jsonb e lista das 9 visões menos as 11 livres (contado em 17/12/2026)
+  if n <> 80 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 80;'; end if;
   -- controle dos checks: cada valor dos checks das visões que a função lê tem linha, com a sentinela. Sem isso, um
   -- vazamento condicionado a um valor ausente (where tipo = 'registro_time') passaria. Os valores são os dos checks de
-  -- banco_central em produção (pg_constraint, 17/12/2026); v_copia_diaria_ultima tem uma linha só, por definição.
+  -- banco_central em produção (todos os checks das tabelas das visões lidas, pg_constraint, 17/12/2026);
+  -- v_copia_diaria_ultima tem uma linha só, por definição.
   for t in
     select x from unnest(array[
       'v_estrategias.situacao=planejada', 'v_estrategias.situacao=em_andamento', 'v_estrategias.situacao=em_pausa',
@@ -253,6 +260,10 @@ begin
       'v_toques.envio=planejado', 'v_toques.envio=enviado', 'v_toques.envio=nao_enviado', 'v_toques.envio=suspenso',
       'v_respostas.tipo=humana', 'v_respostas.tipo=automatica', 'v_respostas.tipo=falha_entrega',
       'v_respostas.tipo=registro_time',
+      'v_respostas.interesse=interessado', 'v_respostas.interesse=nao', 'v_respostas.interesse=neutro',
+      'v_respostas.interesse=indicou',
+      'v_resumo_estrategia.situacao=planejada', 'v_resumo_estrategia.situacao=em_andamento',
+      'v_resumo_estrategia.situacao=em_pausa', 'v_resumo_estrategia.situacao=encerrada',
       'v_reunioes.situacao=em_agendamento', 'v_reunioes.situacao=marcada', 'v_reunioes.situacao=realizada',
       'v_reunioes.situacao=cancelada', 'v_reunioes.situacao=nao_compareceu']) x
   loop

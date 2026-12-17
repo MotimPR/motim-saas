@@ -109,6 +109,12 @@ MUTANTES = [
     ("vaza_nome_cadencia_planejada", "'realizada_oficial', 'falta: HubSpot') j)",
      "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(c.nome, ',') "
      "from banco_central.v_cadencias c where c.situacao = 'planejada'), '')) j)"),
+    ("vaza_nome_resumo_em_pausa", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(r.nome, ',') "
+     "from banco_central.v_resumo_estrategia r where r.situacao = 'em_pausa'), '')) j)"),
+    ("vaza_resumo_interessado", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(r.resumo, ',') "
+     "from banco_central.v_respostas r where r.interesse = 'interessado'), '')) j)"),
 ]
 
 # Mutantes que sobrevivem por serem equivalentes à regra, com o porquê. Têm de sobreviver: se um morrer, a premissa
