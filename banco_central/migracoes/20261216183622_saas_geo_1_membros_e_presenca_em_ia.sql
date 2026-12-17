@@ -73,8 +73,8 @@ create trigger membros_atualizado_em before update on saas.membros
 -- A primeira linha de membros (o admin) entrou em produção por esta migração e não está no arquivo. Um banco
 -- refeito por estes arquivos nasce sem membro nenhum: o primeiro admin entra à mão, por SQL, com o e-mail real. Um
 -- e-mail de exemplo aqui viraria admin de quem criasse aquela conta no Google Workspace da MOTIM. Desde a saas_geo_4
--- (MOT-424), a linha não é exigida para entrar: toda conta @motim.cc confirmada é membro, e saas.membros guarda os
--- papéis e quem foi tirado.
+-- (MOT-424, com a correção da PR 80), a linha não é exigida para entrar: toda conta @motim.cc do Google Workspace da
+-- MOTIM é membro, e saas.membros guarda os papéis e quem foi tirado.
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- saas.e_membro()

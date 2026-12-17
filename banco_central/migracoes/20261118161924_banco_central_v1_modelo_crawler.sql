@@ -1,6 +1,6 @@
 -- Migração banco_central_v1_modelo_crawler (versão 20261118161924).
 -- Aplicada no Supabase (projeto do banco central) pelo conector; arquivo exportado de supabase_migrations.schema_migrations em 24/11/2026.
--- Valor real omitido do repositório (nome do CEO e do growth); a versão aplicada no banco tem o literal.
+-- Valor real omitido do repositório (nome do CEO e do growth; anos da janela de época); a versão aplicada no banco tem o literal.
 
 -- v1 do banco central: tabelas com os nomes do desenho do crawler (motim-saas), sem perder dado da v0.
 
@@ -315,7 +315,7 @@ with base as (
  select p.id, p.nome, p.cargo, p.papel, p.area, p.contexto, p.pais, p.linkedin_url, p.listas_apollo, p.opt_out, p.piloto_usp, p.hubspot_id as pessoa_hubspot_id,
    e.id as empresa_id, e.nome as empresa, e.porte_faixa, e.icp, e.crescimento_12m, e.setor, e.situacao_hubspot,
    f.ano_inicio, f.ano_conclusao, f.turma, f.confirmada as graduacao_confirmada,
-   case when f.ano_inicio is null then 'sem_ano' when f.ano_inicio <= 2001 then 'antes' when f.ano_inicio <= 2016 then 'contemporaneo' else 'depois' end as epoca,
+   case when f.ano_inicio is null then 'sem_ano' when f.ano_inicio <= <corte de antes pela entrada, janela antiga> then 'antes' when f.ano_inicio <= <corte de contemporâneo pela entrada, janela antiga> then 'contemporaneo' else 'depois' end as epoca,
    r.grau as grau_ceo, coalesce(r.relacao, case when r.grau = 1 then 'conexao_fria' else 'frio' end) as relacao, r.conversou as conversou_com_ceo, r.conexoes_em_comum, r.conectados_desde,
    exists (select 1 from banco_central.sinais s where s.pessoa_id=p.id and s.tipo='viu_perfil_ceo') as viu_perfil_ceo,
    exists (select 1 from banco_central.sinais s where s.pessoa_id=p.id and s.tipo='interagiu_ceo_motim') as interagiu_ceo_motim,
