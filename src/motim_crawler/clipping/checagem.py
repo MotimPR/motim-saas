@@ -102,7 +102,14 @@ def user_agent(contato: str) -> str:
     if not contato or not _CONTATO.match(contato) or any(c in "();" for c in contato):
         raise ValueError("contato do User-Agent precisa ser URL http(s) ou e-mail, em ASCII, sem espaço, parêntese "
                          "ou ponto e vírgula")
-    return f"{ROBO} (+{contato}; conferência de links de matérias da Motim; respeita robots.txt)"
+    return f"{ROBO} (+{contato}; {FINALIDADE}; respeita robots.txt)"
+
+
+# A finalidade que o robô declara no User-Agent (MOT-470). A frase antiga, "conferência de links de matérias da Motim",
+# levava 406 de firewall de aplicação em alguns sites: a regra casa com a sequência "de links de" no User-Agent (medido em
+# 17/12/2026; o Accept, o Accept-Language e o acento não mudavam nada). A frase nova diz a mesma coisa, só em ASCII (o
+# cabeçalho vai em latin-1), e sem esse padrão. Nome, versão e contato não mudam, e nada aqui imita navegador.
+FINALIDADE = "checagem de materias publicadas da Motim"
 
 
 # --- só endereço público --------------------------------------------------------------------------------------------

@@ -384,6 +384,21 @@ def test_contato_por_email_vale():
     assert "+contato@motim.example;" in checagem.user_agent("contato@motim.example")
 
 
+# --- MOT-470: o User-Agent sem o padrão que levava 406 -----------------------------------------------------------------
+
+def test_user_agent_honesto_sem_o_padrao_do_406():
+    ua = checagem.user_agent("https://motim.example")
+    # Continua dizendo quem é, a versão, o contato, a finalidade e que respeita o robots.txt.
+    assert ua.startswith(checagem.ROBO + " (+https://motim.example; ")
+    assert checagem.FINALIDADE in ua and ua.endswith("; respeita robots.txt)")
+    # Sem a sequência que o firewall de alguns sites recusa com 406, em nenhuma caixa.
+    assert "de links de" not in ua.lower()
+    # Só ASCII visível: o cabeçalho vai em latin-1, e acento não ajudava em nada.
+    assert all(" " <= c <= "~" for c in ua)
+    # Nada de imitar navegador.
+    assert "Mozilla" not in ua and "Chrome" not in ua and "Safari" not in ua
+
+
 @pytest.mark.parametrize("exc", [http.client.InvalidURL("nonnumeric port: 'abc'"), http.client.IncompleteRead(b"x"),
                                  http.client.LineTooLong("header line"), http.client.HTTPException("got more than 100 headers"),
                                  OverflowError("port must be 0-65535."), UnicodeEncodeError("latin-1", "é", 0, 1, "x")])
