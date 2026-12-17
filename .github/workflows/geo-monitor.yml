@@ -87,17 +87,19 @@ on:
         required: false
         default: false
   schedule:
-    # Dias úteis, 12h de Brasília (15h UTC), a pedido do Felipe (17/12/2026:
-    # "pode ligar e programar pra 12pm"). Antes era 0h10, escolhida para caber
-    # o atraso do agendador no mesmo dia.
-    # RISCO CONHECIDO: o agendador do GitHub atrasa neste repositório (no S10,
-    # de 25/11 a 15/12/2026, as 14 execuções agendadas começaram de 2,3 a 21,6
-    # horas depois da hora marcada), e a rodada leva a data de Brasília da hora
-    # em que RODA (rodadas.rodada_do_dia(relogio()) em geo/__main__.py), não a
-    # da hora agendada. Às 12h, um atraso acima de 12h grava a rodada com a
-    # data do dia seguinte, e a de sexta pode cair num sábado. O código não
-    # protege isso hoje; o conserto está num card próprio (MOT-418, follow-up).
-    - cron: "0 15 * * 1-5"
+    # Dias úteis, 12h17 de Brasília (15h17 UTC), a pedido do Felipe (17/12/2026:
+    # "pode ligar e programar pra 12pm"; o minuto 17 sai da hora cheia, que é o
+    # pico do agendador do GitHub). Antes era 0h10.
+    # O agendador atrasa neste repositório: no S10, de 25/11 a 16/12/2026, 8 das
+    # 15 execuções agendadas começaram mais de 12 h depois da hora marcada (de
+    # 13,2 a 21,6 h). Por isso a rodada agendada leva a data de Brasília da hora
+    # MARCADA, e não da hora em que roda: o passo "Rodar o pool nas IAs" passa
+    # este cron em --agenda, e rodadas.rodada_agendada acha a última ocorrência
+    # dele até agora (MOT-445). A de sexta que atrasa para o sábado fica na sexta.
+    # Limite: um atraso acima de 24 h (ou um re-run do job rodar em outro dia)
+    # não se distingue da ocorrência seguinte, porque o GitHub entrega só o cron.
+    # O cron precisa da forma "M H * * D" (guarda em test_geo_workflow_publico).
+    - cron: "17 15 * * 1-5"
 
 permissions:
   # Só o passo do topo lê o repositório (contents). Sem "actions: read": nenhum passo lista artefatos, e o download
@@ -140,6 +142,9 @@ jobs:
           MOTORES: ${{ github.event.inputs.motores }}
           LIMITE: ${{ github.event.inputs.limite }}
           RODADA: ${{ github.event.inputs.rodada }}
+          # Só a execução agendada tem cron; ele vira --agenda, e a rodada leva o dia da hora marcada (MOT-445).
+          EVENTO: ${{ github.event_name }}
+          AGENDA: ${{ github.event.schedule }}
           MOTIM_ANTHROPIC_TOKEN: ${{ secrets.CLAUDE_API_KEY }}
           MOTIM_OPENAI_TOKEN: ${{ secrets.CHATGPT_API_KEY }}
           MOTIM_PERPLEXITY_TOKEN: ${{ secrets.PERPLEXITY_API_KEY }}
@@ -151,6 +156,8 @@ jobs:
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi
           if [ -n "$LIMITE" ]; then [[ "$LIMITE" =~ ^[0-9]+$ ]] || { echo "limite inválido"; exit 2; }; argumentos+=(--limite "$LIMITE"); fi
           if [ -n "$RODADA" ]; then [[ "$RODADA" =~ ^[0-9a-z-]+$ ]] || { echo "rodada inválida"; exit 2; }; argumentos+=(--rodada "$RODADA"); fi
+          # O cron vem deste arquivo, não de quem dispara; a forma é conferida no Python (rodadas.rodada_agendada).
+          if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi
           for motor in $MOTORES; do
             [[ "$motor" =~ ^[a-z]+$ ]] || { echo "motor inválido"; exit 2; }
             argumentos+=(--motor "$motor")
