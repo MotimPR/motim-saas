@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent as PointerEventReact } from "react";
-import { contagem, ddmm, ddmmaaaa, pct, preencher } from "./numeros";
+import { contagem, ddmm, ddmmaaaa, doDicionario, pct, preencher } from "./numeros";
 import { escalaBonita } from "./Secao1";
 import { Abas, Bloco, Detalhe, maiuscula, nomeDaIa, Rolagem, Tabela, type Contexto } from "./comum";
 import { METRICAS, type Metrica } from "./tipos";
@@ -217,12 +217,14 @@ function Grafico({
   const mediaFim = fim !== null ? medias[fim] : null;
 
   const textoDia = (i: number): string => {
-    const p = dm.pontos[i]!;
+    // Dia sem ponto (pontos mais curto que dias) mostra a dica sem valor, em vez de lançar dentro do handler, onde o
+    // limite de erro da seção não alcança.
+    const p = dm.pontos[i];
     const v = valor(i);
     const mm = medias[i];
     const linhas = [
       preencher(EV.dica.dia, { dia: ddmmaaaa(dias[i]!), nome }),
-      p.n && v
+      p?.n && v
         ? preencher(EV.dica.valor, {
             metrica: DEF[metrica].nome,
             est: pct(v[1]),
@@ -236,7 +238,7 @@ function Grafico({
         ? preencher(EV.dica.media, { est: pct(mm[0]), x: String(mm[3]), n: String(mm[4]), baixo: pct(mm[1]), alto: pct(mm[2]) })
         : EV.dica.sem_media,
     ];
-    if (p.recusadas) linhas.push(preencher(EV.dica.recusas, { recusas: contagem(p.recusadas, P.unidades.recusa) }));
+    if (p?.recusadas) linhas.push(preencher(EV.dica.recusas, { recusas: contagem(p.recusadas, P.unidades.recusa) }));
     for (const ev of eventos) if (ev.dia === dias[i]) linhas.push(maiuscula(ev.texto));
     return linhas.join("\n");
   };
@@ -302,7 +304,7 @@ function Grafico({
           const xe = x(dias.indexOf(dia)) - passo / 2;
           const nomes: string[] = [];
           for (const ev of evs) {
-            const r = P.evolucao.eventos[ev.tipo] || ev.tipo;
+            const r = doDicionario(P.evolucao.eventos, ev.tipo) || ev.tipo;
             if (!nomes.includes(r)) nomes.push(r);
           }
           const direita = xe > LARGURA - 120;

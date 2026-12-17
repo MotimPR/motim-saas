@@ -1,4 +1,4 @@
-import { contagem, ddmmaaaa, num, preencher } from "./numeros";
+import { contagem, ddmmaaaa, doDicionario, num, preencher } from "./numeros";
 import { Bloco, Detalhe, LinkSeguro, lista, nomeDaIa, Rolagem, Tabela, type Contexto } from "./comum";
 import type { UsoDeMateria } from "./tipos_secoes";
 
@@ -109,7 +109,7 @@ export function Secao6Materias({ ctx }: { ctx: Contexto }) {
                       <LinkSeguro url={c.url} texto={c.titulo || c.url} />
                     </td>
                     <td>{c.veiculo}</td>
-                    <td>{MT.cadastro.tipos[c.tipo] || c.tipo}</td>
+                    <td>{doDicionario(MT.cadastro.tipos, c.tipo) || c.tipo}</td>
                     <td className="num">{ddmmaaaa(c.publicado)}</td>
                     <td>
                       {u

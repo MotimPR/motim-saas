@@ -6,6 +6,8 @@ import type { Estado } from "./acesso";
 import { App } from "./App";
 import { LEITURA_DEMO } from "./demo/dados";
 import { PAINEL_DEMO } from "./demo/secoes";
+import { LinkSeguro } from "./painel/comum";
+import { preencher } from "./painel/numeros";
 import { conferirSecoes } from "./painel/tipos_secoes";
 import { acessoFixo, fonteCom, marcarTodos } from "./testes_apoio";
 
@@ -239,5 +241,76 @@ describe("as frases das seções 2 a 7 vêm do JSON (revisão da #66, A2, estend
     const resto = JSON.stringify({ ...L, textos: { ...L.textos, pagina: null } });
     const semMarcas = vistos.join("\n").replace(/⟦[^⟧]*⟧/g, "⟦⟧");
     expect(originais.filter((pedaco) => !resto.includes(pedaco) && semMarcas.includes(pedaco))).toEqual([]);
+  });
+});
+
+describe("pontos menores da revisão da #85", () => {
+  // As quatro conferências de conferirSecoes que nenhum teste derrubava: cada uma vira o alerta com o caminho.
+  it.each<[string, (L: Record<string, any>) => void, string]>([
+    ["unidade das seções", (L) => delete L.textos.pagina.unidades.recusa, "textos.pagina.unidades.recusa"],
+    ["texto por IA", (L) => delete L.textos.pagina.evolucao.sem_medida.chatgpt, "textos.pagina.evolucao.sem_medida.chatgpt"],
+    ["itens do como ler", (L) => (L.textos.pagina.fontes.como_ler.itens = [["a"]]), "textos.pagina.fontes.como_ler.itens"],
+    ["leitura de um recorte", (L) => delete L.leitura["4sem"].sem_marca.soma.secoes.fontes, "leitura.4sem.sem_marca.soma.secoes.fontes"],
+  ])("conferirSecoes pega a falta de %s", async (_nome, estragar, caminho) => {
+    const L = structuredClone(PAINEL_DEMO) as unknown as Record<string, any>;
+    estragar(L);
+    expect(conferirSecoes(L, PAINEL_DEMO.motores)).toBe(caminho);
+    await abrir(L);
+    expect(screen.getByRole("alert").textContent).toContain(`(falta "${caminho}")`);
+    expect(document.getElementById("presenca")).not.toBeNull();
+    for (const id of IDS) expect(document.getElementById(id)).toBeNull();
+  });
+
+  it("Evolução: dia sem ponto mostra a dica sem valor, sem lançar no handler", async () => {
+    const L = structuredClone(PAINEL_DEMO);
+    for (const dm of Object.values(L.evolucao.sem_marca)) if (dm) dm.pontos = dm.pontos.slice(0, -3);
+    await abrir(L);
+    const s = secao("evolucao");
+    const area = within(s).getAllByLabelText(PAINEL_DEMO.textos.pagina.evolucao.setas)[0]!;
+    const dica = s.querySelector<HTMLElement>(".dica")!;
+    fireEvent.focus(area);
+    fireEvent.keyDown(area, { key: "ArrowLeft" });
+    expect(dica.style.display).toBe("block");
+    expect(dica.textContent).toMatch(/\d{2}\/\d{2}\/2026/);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it('tipo vindo do dado com nome de propriedade herdada ("__proto__", "constructor") aparece como o próprio nome', async () => {
+    const L = structuredClone(PAINEL_DEMO);
+    for (const porFiltro of Object.values(L.fontes.mix))
+      for (const porMotor of Object.values(porFiltro))
+        for (const mx of Object.values(porMotor)) {
+          if (!mx) continue;
+          Object.defineProperty(mx.tipos, "__proto__", { value: [1, 1], enumerable: true, configurable: true, writable: true });
+        }
+    L.eventos.gerais = [{ dia: L.dias[L.dias.length - 1]!, tipo: "constructor", texto: "evento de teste" }];
+    L.materias.cadastro[0]!.tipo = "constructor";
+    // e o tipo de um site citado, que passa pela Etiqueta
+    for (const porFiltro of Object.values(L.fontes.dominios)) for (const d of Object.values(porFiltro)) d.linhas[0]!.tipo = "__proto__";
+    await semConsole(async () => {
+      await abrir(L);
+      expect(IDS.filter((id) => !document.getElementById(id))).toEqual([]);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(within(secao("fontes")).getAllByText("__proto__").length).toBeGreaterThan(0);
+      expect(within(secao("evolucao")).getAllByText("constructor").length).toBeGreaterThan(0);
+      expect(within(secao("materias")).getAllByText("constructor").length).toBeGreaterThan(0);
+    });
+  });
+
+  it("marcador do molde com nome de propriedade herdada fica como está", () => {
+    expect(preencher("{constructor} {__proto__} {x}", { x: "1" })).toBe("{constructor} {__proto__} 1");
+  });
+
+  it("endereço com usuário ou senha não vira link", () => {
+    render(
+      <p>
+        <LinkSeguro url="http://usuario:senha@site.example/" />
+        <LinkSeguro url="https://so-usuario@site.example/" />
+        <LinkSeguro url="https://site.example/pagina" />
+      </p>,
+    );
+    expect(screen.getByText("http://usuario:senha@site.example/").tagName).toBe("SPAN");
+    expect(screen.getByText("https://so-usuario@site.example/").tagName).toBe("SPAN");
+    expect(screen.getByText("https://site.example/pagina").tagName).toBe("A");
   });
 });

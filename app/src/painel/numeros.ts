@@ -48,7 +48,13 @@ export function ddmmaaaa(dia: string): string {
 // Troca os marcadores {nome} de um molde vindo do Python pelos valores já formatados. Marcador sem valor fica como
 // está, para a falha aparecer na tela em vez de sumir.
 export function preencher(molde: string, valores: Record<string, string>): string {
-  return molde.replace(/\{([a-z_]+)\}/g, (inteiro, nome: string) => (nome in valores ? valores[nome]! : inteiro));
+  return molde.replace(/\{([a-z_]+)\}/g, (inteiro, nome: string) => (Object.hasOwn(valores, nome) ? valores[nome]! : inteiro));
+}
+
+// Lê um dicionário do JSON pela chave que vem do dado. Só conta a chave própria do dicionário: um dado com
+// "__proto__" ou "constructor" não pode devolver o que todo objeto herda.
+export function doDicionario<T>(dic: Record<string, T>, chave: string): T | undefined {
+  return Object.hasOwn(dic, chave) ? dic[chave] : undefined;
 }
 
 // Divide um molde nos marcadores, para pôr um controle (um seletor) no lugar de cada um.
