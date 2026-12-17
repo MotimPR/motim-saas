@@ -297,6 +297,10 @@ export interface Quadrante {
 export interface LinhaLink {
   url: string;
   titulo: string | null;
+  // O domínio e, quando o link é uma matéria do cadastro, o cadastro dela (painel.py, _links). Opcionais: o app não
+  // depende deles para desenhar a linha.
+  dominio?: string | null;
+  cadastro?: { veiculo: string; publicado: string; titulo: string };
   tipo: string;
   motores: Record<string, number | undefined>;
   respostas: number;

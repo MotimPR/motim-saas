@@ -76,7 +76,7 @@ export function Secao6Materias({ ctx }: { ctx: Contexto }) {
                 return (
                   <tr key={u[0]}>
                     <td>
-                      <LinkSeguro url={c.url} texto={c.titulo || c.url} />
+                      <LinkSeguro url={c.url} texto={c.titulo || c.veiculo || c.url} />
                     </td>
                     <td>{c.veiculo}</td>
                     <td className="num">{ddmmaaaa(c.publicado)}</td>
@@ -106,7 +106,7 @@ export function Secao6Materias({ ctx }: { ctx: Contexto }) {
                 return (
                   <tr key={i}>
                     <td>
-                      <LinkSeguro url={c.url} texto={c.titulo || c.url} />
+                      <LinkSeguro url={c.url} texto={c.titulo || c.veiculo || c.url} />
                     </td>
                     <td>{c.veiculo}</td>
                     <td>{doDicionario(MT.cadastro.tipos, c.tipo) || c.tipo}</td>
