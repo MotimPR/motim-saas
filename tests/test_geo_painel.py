@@ -85,6 +85,63 @@ def test_serie_janelas_e_eventos(demo):
     assert "insuficiente" in dados["visao_geral"]["tudo"]["todas"]["claude"]["comparacao"]
 
 
+def _demo_com_versoes_do_pool(pasta: Path, relogio, versoes: dict[int, str]) -> dict:
+    """A demonstração com ``pool_versao`` regravado por dia (índice do dia na série -> versão gravada)."""
+    geo_demo.gerar(pasta)
+    pool = carregar_pool(pasta / "pools" / "motim.toml")
+    dias = sorted(p.stem for p in (pasta / "dados" / "rodadas").glob("????-??-??.jsonl"))
+    for indice, versao in versoes.items():
+        arquivo = pasta / "dados" / "rodadas" / f"{dias[indice]}.jsonl"
+        linhas = []
+        for bruta in arquivo.read_text(encoding="utf-8").splitlines():
+            try:
+                linha = json.loads(bruta)
+            except json.JSONDecodeError:
+                linhas.append(bruta)
+                continue
+            if isinstance(linha, dict) and "pool_versao" in linha:
+                linha["pool_versao"] = versao
+            linhas.append(json.dumps(linha, ensure_ascii=False))
+        arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8", newline="\n")
+    tipos = painel.carregar_tipos(pasta / "pools" / "tipos_de_fonte.toml")
+    links = painel.carregar_links(pasta / "pools" / "links" / "motim.toml")
+    return painel.montar_dados(pasta / "dados", pool, tipos, links, relogio=relogio, aviso=AVISO)
+
+
+def test_versao_do_arquivo_gravada_antes_do_mot423_nao_vira_troca_de_perguntas(tmp_path, relogio_modulo):
+    # As rodadas gravadas com o hash do arquivo inteiro (as duas versões do motim.toml) seguidas das gravadas com a
+    # versão das perguntas: as perguntas são as mesmas, então não há evento de pool nem "a comparação recomeça" por ele.
+    from motim_crawler.geo.pool import VERSOES_DO_ARQUIVO
+
+    antigas = list(VERSOES_DO_ARQUIVO)
+    versoes = {i: antigas[0] for i in range(10)} | {i: antigas[1] for i in range(10, 20)}
+    dados = _demo_com_versoes_do_pool(tmp_path, relogio_modulo, versoes)
+    assert dados["marca"]["pool_versao"] == VERSOES_DO_ARQUIVO[antigas[0]]
+    assert [e["tipo"] for e in dados["eventos"]["gerais"]] == ["config_versao"]
+    assert "pool de perguntas" not in json.dumps(dados, ensure_ascii=False)
+
+
+def test_troca_de_perguntas_de_verdade_continua_recomecando_a_comparacao(tmp_path, relogio_modulo):
+    dados = _demo_com_versoes_do_pool(tmp_path, relogio_modulo, {i: "aaaaaaaaaaaa" for i in range(30)})
+    gerais = dados["eventos"]["gerais"]
+    pool = [e for e in gerais if e["tipo"] == "pool_versao"]
+    assert [e["dia"] for e in pool] == [dados["dias"][30]]
+    assert pool[0]["texto"] == f"pool de perguntas: aaaaaaaaaaaa para {dados['marca']['pool_versao']}"
+    # A frase da leitura sai do mesmo evento, na janela que o contém.
+    assert any("pool de perguntas: aaaaaaaaaaaa" in f and "A comparação recomeça nessa data." in f
+               for f in _textos(dados))
+
+
+def _textos(valor) -> list[str]:
+    if isinstance(valor, str):
+        return [valor]
+    if isinstance(valor, dict):
+        return [t for v in valor.values() for t in _textos(v)]
+    if isinstance(valor, list):
+        return [t for v in valor for t in _textos(v)]
+    return []
+
+
 def test_media_movel_reinicia_na_troca_de_modelo(demo):
     dados = demo["dados"]
     troca = geo_demo.DIA_TROCA_MODELO

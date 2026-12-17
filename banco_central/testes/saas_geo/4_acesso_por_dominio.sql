@@ -1,32 +1,35 @@
--- Ensaio da migração saas_geo_4_acesso_por_dominio (MOT-424): toda conta @motim.cc confirmada entra, por Google ou por
--- e-mail, e nenhuma outra.
+-- Ensaio da migração saas_geo_4_acesso_por_dominio (MOT-424): toda conta @motim.cc do Google Workspace da MOTIM entra,
+-- só pelo Google, e nenhuma outra.
 -- Roda num banco com a saas_geo_1 a saas_geo_4, numa chamada só; o raise do fim desfaz tudo e devolve o resultado de cada
 -- caso. Usa só registros de teste: contas teste-*@motim.cc e de domínios inventados, ids 00000000-0000-4000-8000-0000000d....
 -- e a marca "teste-saas-geo-4". Nenhum e-mail de pessoa.
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
---   h1 entram: Google com email_verified e hd motim.cc; e-mail confirmado por link (o caso das contas de setembro);
---      e-mail mais Google na mesma conta (a conta por senha depois do primeiro login pelo Google); e-mail em
---      maiúsculas no domínio certo; conta com linha ativa em saas.membros; conta com banimento já vencido
---   h2 e-mail não entra sem confirmação, nem confirmado sem link enviado (o que o Auth faz com "Confirm email"
---      desligado), nem confirmado antes do envio do link
---   h3 Google não entra sem email_verified (falso ou ausente), sem hd, ou com hd de outro domínio
---   h4 domínio parecido não entra, pela porta do e-mail e pela do Google: motim.cc.evil.com, em maiúsculas, evilmotim.cc,
---      sub.motim.cc, motimxcc, motim.cc@evil.com, motim.cc com letra cirílica, ponto no fim, quebra de linha, espaço e
---      motİm.cc (domínio internacional que o lower() de alguns bancos transforma em motim.cc); cada um também só no
---      e-mail da conta e só no e-mail da identidade
---   h5 conta com uma identidade que não passa não entra, mesmo com outra que passa: telefone; outro provedor (GitHub)
---      com o mesmo e-mail; e-mail sem link (a conta
---      por senha criada antes, que recebe o Google do dono); identidade de outro domínio; identidade sem
---      email_verified; e-mail da identidade diferente do da conta; e-mail da conta de outro domínio; conta sem
+--   h1 entram: Google com email_verified e hd motim.cc; e-mail em maiúsculas no domínio certo; conta em maiúsculas com
+--      a identidade em minúsculas; conta de setembro (identidade de e-mail de antes de 17/12) depois do primeiro login
+--      pelo Google; conta com linha ativa em saas.membros; conta com banimento já vencido
+--   h2 a porta de e-mail está fechada: conta por e-mail confirmada por link, sozinha, nova ou de setembro; identidade de
+--      e-mail nova (ou criada no instante do corte) ao lado de um Google; identidade de e-mail antiga de outro endereço
+--      ao lado de um Google; identidade de e-mail antiga com hd e email_verified forjados; e-mail não confirmado;
+--      e-mail confirmado sem link
+--   h3 Google não entra sem email_verified (falso ou ausente), sem hd, com hd de outro domínio, com outro endereço
+--      @motim.cc que não é o da conta, ou com letra fora do ASCII no e-mail; outro provedor com email_verified e hd
+--      motim.cc (um OIDC ligado um dia) também não, nem a identidade de e-mail com hd e email_verified forjados (o
+--      "data" do cadastro por e-mail vai para o identity_data dela)
+--   h4 domínio parecido não entra (conta e Google com o mesmo endereço, hd motim.cc): motim.cc.evil.com, em maiúsculas,
+--      evilmotim.cc, sub.motim.cc, motimxcc, motim.cc@evil.com, motim.cc com letra cirílica, ponto no fim, quebra de
+--      linha, espaço e motİm.cc (domínio internacional que o lower() de alguns bancos transforma em motim.cc), também só
+--      na conta, com a identidade do Google em ASCII
+--   h5 conta com uma identidade que não passa não entra, mesmo com um Google que passa: telefone; e-mail e senha
+--      nova, também com hd e email_verified forjados; Google de outro domínio; Google sem email_verified; Google sem hd; GitHub antigo com hd; conta sem
 --      identidade
 --   h6 conta anônima, de SSO, apagada ou banida não entra; sem sub e com sub que não existe também não
---   h7 linha com ativo = false em saas.membros tira a conta, pelo e-mail da conta e pelo de uma identidade
+--   h7 linha com ativo = false em saas.membros tira a conta, também quando o e-mail da conta tem maiúsculas
 --   h8 anon não executa saas.e_membro nem tem usage em saas; authenticated executa exatamente saas.e_membro,
 --      geo.listar_rodadas e geo.ler_painel; saas.e_membro é security definer, stable, com search_path vazio, e o dono
 --      tem bypassrls
---   h9 de ponta a ponta: a conta por e-mail confirmada lê a rodada de teste por geo.listar_rodadas e geo.ler_painel; a
---      conta sem link lê 0 linhas
+--   h9 de ponta a ponta: a conta do Google e a de setembro com Google leem a rodada de teste por geo.listar_rodadas e
+--      geo.ler_painel; a conta por e-mail confirmada, a de setembro sem Google e a do Google sem hd leem 0 linhas
 --   e1 continua: nenhuma política para anon ou public; RLS ligada e forçada em todas as tabelas
 do $t$
 declare
@@ -42,29 +45,43 @@ declare
   v_rodada bigint; n_lista int; n_painel int;
 begin
   -- Cada caso: r = rótulo, g = grupo do resultado, esp = o que saas.e_membro() deve dar, email = auth.users.email,
-  -- envio/conf = confirmation_sent_at e email_confirmed_at ("t0", "depois" = t0 + 30 s, "antes" = t0 - 1 h, ausente = nulo),
-  -- ids = identidades (p = provedor, e = e-mail, ev = email_verified, hd = custom_claims.hd), inativo = e-mails com
+  -- envio/conf = confirmation_sent_at e email_confirmed_at ("t0", "depois" = t0 + 30 s, ausente = nulo),
+  -- ids = identidades (p = provedor, e = e-mail, ev = email_verified, hd = custom_claims.hd, criada = "antiga" para
+-- 09/09/2026 ou "no_corte" para 17/12/2026 00h00 UTC; ausente = agora), inativo = e-mails com
   -- ativo = false em saas.membros, ativo = e-mails com ativo = true.
   specs := $j$[
     {"r": "google_ok", "g": "h1", "esp": true, "email": "teste-google@motim.cc", "conf": "t0",
      "ids": [{"p": "google", "e": "teste-google@motim.cc", "ev": true, "hd": "motim.cc"}]},
-    {"r": "email_ok", "g": "h1", "esp": true, "email": "teste-senha@motim.cc", "envio": "t0", "conf": "depois",
-     "ids": [{"p": "email", "e": "teste-senha@motim.cc", "ev": true}]},
-    {"r": "email_e_google", "g": "h1", "esp": true, "email": "teste-ambos@motim.cc", "envio": "t0", "conf": "depois",
-     "ids": [{"p": "email", "e": "teste-ambos@motim.cc", "ev": true}, {"p": "google", "e": "teste-ambos@motim.cc", "ev": true, "hd": "motim.cc"}]},
-    {"r": "maiusculas_ok", "g": "h1", "esp": true, "email": "Teste.Maiusc@MOTIM.CC", "envio": "t0", "conf": "depois",
-     "ids": [{"p": "email", "e": "Teste.Maiusc@MOTIM.CC", "ev": true}]},
+    {"r": "google_maiusculas", "g": "h1", "esp": true, "email": "Teste.Maiusc@MOTIM.CC", "conf": "t0",
+     "ids": [{"p": "google", "e": "Teste.Maiusc@MOTIM.CC", "ev": true, "hd": "motim.cc"}]},
+    {"r": "conta_maiuscula_identidade_minuscula", "g": "h1", "esp": true, "email": "Teste.Mista@MOTIM.CC", "conf": "t0",
+     "ids": [{"p": "google", "e": "teste.mista@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "email_antigo_mais_google", "g": "h1", "esp": true, "email": "teste-setembro@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-setembro@motim.cc", "ev": true, "criada": "antiga"},
+             {"p": "google", "e": "teste-setembro@motim.cc", "ev": true, "hd": "motim.cc"}]},
     {"r": "membro_ativo_ok", "g": "h1", "esp": true, "email": "teste-ativo@motim.cc", "conf": "t0", "ativo": ["teste-ativo@motim.cc"],
      "ids": [{"p": "google", "e": "teste-ativo@motim.cc", "ev": "true", "hd": "motim.cc"}]},
     {"r": "banimento_vencido_ok", "g": "h1", "esp": true, "email": "teste-banvelho@motim.cc", "conf": "t0", "banida": "passado",
      "ids": [{"p": "google", "e": "teste-banvelho@motim.cc", "ev": true, "hd": "motim.cc"}]},
 
+    {"r": "email_confirmado_por_link", "g": "h2", "esp": false, "email": "teste-senha@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-senha@motim.cc", "ev": true}]},
+    {"r": "email_mais_google_do_dono", "g": "h2", "esp": false, "email": "teste-ambos@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-ambos@motim.cc", "ev": true}, {"p": "google", "e": "teste-ambos@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "email_antigo_sozinho", "g": "h2", "esp": false, "email": "teste-setembro2@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-setembro2@motim.cc", "ev": true, "criada": "antiga"}]},
+    {"r": "email_no_corte_mais_google", "g": "h2", "esp": false, "email": "teste-corte@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-corte@motim.cc", "ev": true, "criada": "no_corte"},
+             {"p": "google", "e": "teste-corte@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "email_antigo_de_outro_endereco_mais_google", "g": "h2", "esp": false, "email": "teste-dono@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-outro@motim.cc", "ev": true, "criada": "antiga"},
+             {"p": "google", "e": "teste-dono@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "email_antigo_com_hd_forjado", "g": "h2", "esp": false, "email": "teste-forjado2@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-forjado2@motim.cc", "ev": true, "hd": "motim.cc", "criada": "antiga"}]},
     {"r": "email_nao_confirmado", "g": "h2", "esp": false, "email": "teste-nconf@motim.cc", "envio": "t0",
      "ids": [{"p": "email", "e": "teste-nconf@motim.cc", "ev": false}]},
     {"r": "email_sem_link", "g": "h2", "esp": false, "email": "teste-semlink@motim.cc", "conf": "t0",
      "ids": [{"p": "email", "e": "teste-semlink@motim.cc", "ev": true}]},
-    {"r": "email_confirmado_antes_do_link", "g": "h2", "esp": false, "email": "teste-antes@motim.cc", "envio": "t0", "conf": "antes",
-     "ids": [{"p": "email", "e": "teste-antes@motim.cc", "ev": true}]},
 
     {"r": "google_ev_falso", "g": "h3", "esp": false, "email": "teste-evf@motim.cc", "conf": "t0",
      "ids": [{"p": "google", "e": "teste-evf@motim.cc", "ev": false, "hd": "motim.cc"}]},
@@ -76,22 +93,30 @@ begin
      "ids": [{"p": "google", "e": "teste-hdo@motim.cc", "ev": true, "hd": "evilmotim.cc"}]},
     {"r": "google_hd_mais_longo", "g": "h3", "esp": false, "email": "teste-hdl@motim.cc", "conf": "t0",
      "ids": [{"p": "google", "e": "teste-hdl@motim.cc", "ev": true, "hd": "motim.cc.evil.com"}]},
+    {"r": "google_outro_endereco", "g": "h3", "esp": false, "email": "teste-conta-a@motim.cc", "conf": "t0",
+     "ids": [{"p": "google", "e": "teste-conta-b@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "email_com_hd_forjado", "g": "h3", "esp": false, "email": "teste-forjado@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-forjado@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "outro_provedor_com_hd", "g": "h3", "esp": false, "email": "teste-oidc@motim.cc", "conf": "t0",
+     "ids": [{"p": "github", "e": "teste-oidc@motim.cc", "ev": true, "hd": "motim.cc"}]},
 
-    {"r": "com_telefone", "g": "h5", "esp": false, "email": "teste-tel@motim.cc", "conf": "t0",
+    {"r": "google_mais_telefone", "g": "h5", "esp": false, "email": "teste-tel@motim.cc", "conf": "t0",
      "ids": [{"p": "google", "e": "teste-tel@motim.cc", "ev": true, "hd": "motim.cc"}, {"p": "phone"}]},
-    {"r": "senha_sem_link_mais_google_do_dono", "g": "h5", "esp": false, "email": "teste-tomada@motim.cc", "conf": "t0",
+    {"r": "google_mais_email_sem_link", "g": "h5", "esp": false, "email": "teste-tomada@motim.cc", "conf": "t0",
      "ids": [{"p": "email", "e": "teste-tomada@motim.cc", "ev": true}, {"p": "google", "e": "teste-tomada@motim.cc", "ev": true, "hd": "motim.cc"}]},
-    {"r": "email_mais_outro_provedor", "g": "h5", "esp": false, "email": "teste-gh@motim.cc", "envio": "t0", "conf": "depois",
-     "ids": [{"p": "email", "e": "teste-gh@motim.cc", "ev": true}, {"p": "github", "e": "teste-gh@motim.cc", "ev": true}]},
     {"r": "google_mais_google_de_fora", "g": "h5", "esp": false, "email": "teste-fora@motim.cc", "conf": "t0",
      "ids": [{"p": "google", "e": "teste-fora@motim.cc", "ev": true, "hd": "motim.cc"}, {"p": "google", "e": "teste-fora@evil.com", "ev": true}]},
     {"r": "google_mais_google_sem_ev", "g": "h5", "esp": false, "email": "teste-mev@motim.cc", "conf": "t0",
-     "ids": [{"p": "google", "e": "teste-mev@motim.cc", "ev": true, "hd": "motim.cc"}, {"p": "google", "e": "teste-mev2@motim.cc", "hd": "motim.cc"}]},
-    {"r": "email_da_identidade_outro", "g": "h5", "esp": false, "email": "teste-conta@motim.cc", "envio": "t0", "conf": "depois",
-     "ids": [{"p": "email", "e": "teste-identidade@motim.cc", "ev": true}]},
-    {"r": "conta_de_outro_dominio", "g": "h5", "esp": false, "email": "teste-conta@evil.com", "conf": "t0",
-     "ids": [{"p": "google", "e": "teste-contaout@motim.cc", "ev": true, "hd": "motim.cc"}]},
-    {"r": "sem_identidade", "g": "h5", "esp": false, "email": "teste-semid@motim.cc", "envio": "t0", "conf": "depois", "ids": []},
+     "ids": [{"p": "google", "e": "teste-mev@motim.cc", "ev": true, "hd": "motim.cc"}, {"p": "google", "e": "teste-mev@motim.cc", "hd": "motim.cc"}]},
+    {"r": "google_mais_google_sem_hd", "g": "h5", "esp": false, "email": "teste-mhd@motim.cc", "conf": "t0",
+     "ids": [{"p": "google", "e": "teste-mhd@motim.cc", "ev": true, "hd": "motim.cc"}, {"p": "google", "e": "teste-mhd@motim.cc", "ev": true}]},
+    {"r": "google_mais_email_novo_com_hd_forjado", "g": "h5", "esp": false, "email": "teste-forjado3@motim.cc", "conf": "t0",
+     "ids": [{"p": "google", "e": "teste-forjado3@motim.cc", "ev": true, "hd": "motim.cc"},
+             {"p": "email", "e": "teste-forjado3@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "google_mais_github_antigo", "g": "h5", "esp": false, "email": "teste-gha@motim.cc", "conf": "t0",
+     "ids": [{"p": "google", "e": "teste-gha@motim.cc", "ev": true, "hd": "motim.cc"},
+             {"p": "github", "e": "teste-gha@motim.cc", "ev": true, "hd": "motim.cc", "criada": "antiga"}]},
+    {"r": "sem_identidade", "g": "h5", "esp": false, "email": "teste-semid@motim.cc", "conf": "t0", "ids": []},
 
     {"r": "anonima", "g": "h6", "esp": false, "email": "teste-anon@motim.cc", "conf": "t0", "anon": true,
      "ids": [{"p": "google", "e": "teste-anon@motim.cc", "ev": true, "hd": "motim.cc"}]},
@@ -102,24 +127,26 @@ begin
     {"r": "banida", "g": "h6", "esp": false, "email": "teste-banida@motim.cc", "conf": "t0", "banida": "futuro",
      "ids": [{"p": "google", "e": "teste-banida@motim.cc", "ev": true, "hd": "motim.cc"}]},
 
-    {"r": "inativo_pela_conta", "g": "h7", "esp": false, "email": "teste-saiu@motim.cc", "envio": "t0", "conf": "depois",
-     "inativo": ["teste-saiu@motim.cc"], "ids": [{"p": "email", "e": "teste-saiu@motim.cc", "ev": true}]},
-    {"r": "inativo_pela_identidade", "g": "h7", "esp": false, "email": "teste-saiu2@motim.cc", "conf": "t0",
-     "inativo": ["teste-saiu2-google@motim.cc"], "ids": [{"p": "google", "e": "teste-saiu2-google@motim.cc", "ev": true, "hd": "motim.cc"}]}
+    {"r": "inativo", "g": "h7", "esp": false, "email": "teste-saiu@motim.cc", "conf": "t0", "inativo": ["teste-saiu@motim.cc"],
+     "ids": [{"p": "google", "e": "teste-saiu@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "inativo_conta_em_maiusculas", "g": "h7", "esp": false, "email": "Teste.Saiu2@MOTIM.CC", "conf": "t0",
+     "inativo": ["teste.saiu2@motim.cc"], "ids": [{"p": "google", "e": "Teste.Saiu2@MOTIM.CC", "ev": true, "hd": "motim.cc"}]}
   ]$j$::jsonb;
 
-  -- h4: cada domínio ruim pelas duas portas
+  -- h3: Google com letra fora do ASCII que o lower() de alguns bancos transforma no e-mail da conta
+  specs := specs || jsonb_build_array(jsonb_build_object('r', 'google_email_fora_do_ascii', 'g', 'h3', 'esp', false,
+    'email', 'teste-idn@motim.cc', 'conf', 't0',
+    'ids', jsonb_build_array(jsonb_build_object('p', 'google', 'e', 'teste-idn@mot' || chr(304) || 'm.cc', 'ev', true, 'hd', 'motim.cc'))));
+
+  -- h4: conta com letra fora do ASCII e identidade do Google em ASCII, iguais depois do lower() de alguns bancos
+  specs := specs || jsonb_build_array(jsonb_build_object('r', 'conta_fora_do_ascii', 'g', 'h4', 'esp', false,
+    'email', 'teste-idn2@mot' || chr(304) || 'm.cc', 'conf', 't0',
+    'ids', jsonb_build_array(jsonb_build_object('p', 'google', 'e', 'teste-idn2@motim.cc', 'ev', true, 'hd', 'motim.cc'))));
+
+  -- h4: cada domínio ruim, na conta e no Google
   foreach v in array ruins loop
     specs := specs || jsonb_build_array(
-      jsonb_build_object('r', 'email:' || v, 'g', 'h4', 'esp', false, 'email', v, 'envio', 't0', 'conf', 'depois',
-        'ids', jsonb_build_array(jsonb_build_object('p', 'email', 'e', v, 'ev', true))),
       jsonb_build_object('r', 'google:' || v, 'g', 'h4', 'esp', false, 'email', v, 'conf', 't0',
-        'ids', jsonb_build_array(jsonb_build_object('p', 'google', 'e', v, 'ev', true, 'hd', 'motim.cc'))),
-      -- só a conta ruim, com a identidade do Google certa, e só a identidade ruim, com a conta certa: cada uma das duas
-      -- conferências de domínio tem de barrar sozinha
-      jsonb_build_object('r', 'conta:' || v, 'g', 'h4', 'esp', false, 'email', v, 'conf', 't0',
-        'ids', jsonb_build_array(jsonb_build_object('p', 'google', 'e', 'teste-boa@motim.cc', 'ev', true, 'hd', 'motim.cc'))),
-      jsonb_build_object('r', 'identidade:' || v, 'g', 'h4', 'esp', false, 'email', 'teste-boa@motim.cc', 'conf', 't0',
         'ids', jsonb_build_array(jsonb_build_object('p', 'google', 'e', v, 'ev', true, 'hd', 'motim.cc'))));
   end loop;
 
@@ -132,8 +159,7 @@ begin
                             is_anonymous, is_sso_user, deleted_at, banned_until)
     values (uid, spec ->> 'email',
       case when spec ->> 'envio' is not null then t0 end,
-      case spec ->> 'conf' when 't0' then t0 when 'depois' then t0 + interval '30 seconds'
-                           when 'antes' then t0 - interval '1 hour' end,
+      case spec ->> 'conf' when 't0' then t0 when 'depois' then t0 + interval '30 seconds' end,
       'authenticated', 'authenticated',
       coalesce((spec ->> 'anon')::boolean, false), coalesce((spec ->> 'sso')::boolean, false),
       case when (spec ->> 'apagada')::boolean then now() end,
@@ -146,7 +172,8 @@ begin
           'email_verified', ident -> 'ev',
           'custom_claims', case when ident ? 'hd' then jsonb_build_object('hd', ident ->> 'hd') end,
           'phone', case when ident ->> 'p' = 'phone' then '5511900000000' end)),
-        now(), now());
+        case ident ->> 'criada' when 'antiga' then timestamptz '2026-09-09 02:10:30+00'
+                                when 'no_corte' then timestamptz '2026-12-17 00:00:00+00' else now() end, now());
     end loop;
     insert into saas.membros (email, nome, ativo)
       select e, 'Teste', false from jsonb_array_elements_text(coalesce(spec -> 'inativo', '[]')) e;
@@ -218,7 +245,7 @@ begin
     falhas9 text := '';
     p jsonb;
   begin
-    for p in select * from jsonb_array_elements('[["email_ok", 1], ["email_sem_link", 0], ["google_ok", 1], ["google_sem_hd", 0]]'::jsonb) loop
+    for p in select * from jsonb_array_elements('[["google_ok", 1], ["email_antigo_mais_google", 1], ["email_confirmado_por_link", 0], ["email_antigo_sozinho", 0], ["google_sem_hd", 0]]'::jsonb) loop
       perform set_config('request.jwt.claims', jsonb_build_object('sub', ids ->> (p ->> 0), 'role', 'authenticated')::text, true);
       execute 'set local role authenticated';
       select count(*) into n_lista from geo.listar_rodadas() l where l.marca = 'teste-saas-geo-4';

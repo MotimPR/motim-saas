@@ -1,4 +1,4 @@
-"""Importador do Connections.csv, o export oficial do LinkedIn do Gaba.
+"""Importador do Connections.csv, o export oficial do LinkedIn do CEO.
 
 Formato real do export: algumas linhas de aviso antes do cabeçalho, a
 primeira começando por "Notes:"; colunas ``First Name``, ``Last Name``,
@@ -16,7 +16,7 @@ nunca vai a relatório, log ou status: a rodada guarda só as contagens.
 Telefone (decisão 34): o ``messages.csv`` do arquivo completo é opcional e
 entra na mesma carga, tudo ou nada (ver ``mensagens.py``).
 
-O que cada linha prova: a relação de 1º grau com o Gaba (com a data da
+O que cada linha prova: a relação de 1º grau com o CEO (com a data da
 conexão), a chave forte pela URL e o nome, a empresa e o cargo declarados, com
 a data de referência igual à data do export. O export não prova escola nem
 curso, então ninguém vira pessoa por ele (ver ``relacoes.py``).
@@ -297,7 +297,7 @@ CHAVES_MENSAGENS = (
 
 def importar_telefones(conn: ConexaoBanco, carga: CargaMensagens, *, rodada_id: int, segredo: bytes | None,
                        data_export: str) -> dict[str, int]:
-    """Grava o telefone que a conexão mandou ao Gaba. Devolve só contagens.
+    """Grava o telefone que a conexão mandou ao CEO. Devolve só contagens.
 
     Chamar dentro da transação da importação, depois das relações do export:
     o remetente vale se estiver nas conexões valendo ou no banco.

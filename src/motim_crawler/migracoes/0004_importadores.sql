@@ -1,5 +1,5 @@
 -- motim: foreign_keys=off
--- Migração 0004: importadores de conjunto inteiro (Connections.csv do Gaba e
+-- Migração 0004: importadores de conjunto inteiro (Connections.csv do CEO e
 -- formulário de referência da CVM).
 --
 -- A primeira linha pede ao aplicador (banco.py) que desligue as chaves
@@ -53,7 +53,7 @@ DROP TABLE rodadas;
 ALTER TABLE rodadas_nova RENAME TO rodadas;
 CREATE INDEX rodadas_etapa ON rodadas (etapa, status);
 
--- Evidências: a prova 'relacao' (1º grau com o Gaba, pelo export do LinkedIn),
+-- Evidências: a prova 'relacao' (1º grau com o CEO, pelo export do LinkedIn),
 -- o localizador (documento e linha exatos de onde a evidência saiu) e a
 -- referência estável na origem, que entra na chave de dedup.
 --   localizador: para conferir à mão ("arquivo X, linha 12"). Não entra na
@@ -106,7 +106,7 @@ UPDATE sqlite_sequence
    AND seq < (SELECT s.seq FROM _seq_0004 s WHERE s.name = sqlite_sequence.name);
 DROP TABLE _seq_0004;
 
--- Relações conhecidas: o 1º grau do Gaba, pela presença no export completo
+-- Relações conhecidas: o 1º grau do CEO, pela presença no export completo
 -- do LinkedIn (Connections.csv). Uma linha por perfil, pela chave forte, com
 -- ou sem pessoa no banco: quem não tem âncora de ex-aluno fica só aqui, sem
 -- nome, empresa ou cargo, e não vira pessoa (o gate de entrada no banco

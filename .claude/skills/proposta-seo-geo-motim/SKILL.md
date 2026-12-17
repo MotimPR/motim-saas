@@ -1,6 +1,6 @@
 ---
 name: proposta-seo-geo-motim
-description: Padrão da MOTIM para montar uma proposta comercial de SEO e GEO a partir do pacote da auditoria pré-acesso, do pedido ao envio e à negociação: entrada (o pacote da auditoria), perguntas de largada, qualificação do cliente, racional por marca, Doc de texto slide a slide, esqueleto do deck, preço e escopo, revisão com o Gaba, geração e checagem do pptx, Google Slides, cola da conversa técnica e o que fazer depois. Use sempre que alguém pedir para montar, revisar ou adaptar uma proposta ou um deck de SEO e GEO para cliente ou prospect ("monta a proposta de SEO", "proposta de GEO para tal cliente", "revisa o deck de SEO", "prepara a conversa técnica"). As análises em si seguem o playbook de análise, auditoria e relatório.
+description: Padrão da MOTIM para montar uma proposta comercial de SEO e GEO a partir do pacote da auditoria pré-acesso, do pedido ao envio e à negociação: entrada (o pacote da auditoria), perguntas de largada, qualificação do cliente, racional por marca, Doc de texto slide a slide, esqueleto do deck, preço e escopo, revisão com o CEO, geração e checagem do pptx, Google Slides, cola da conversa técnica e o que fazer depois. Use sempre que alguém pedir para montar, revisar ou adaptar uma proposta ou um deck de SEO e GEO para cliente ou prospect ("monta a proposta de SEO", "proposta de GEO para tal cliente", "revisa o deck de SEO", "prepara a conversa técnica"). As análises em si seguem o playbook de análise, auditoria e relatório.
 ---
 
 # Proposta de SEO e GEO na MOTIM
@@ -19,7 +19,7 @@ A fonte é a nota `SEO e GEO/Playbook MOTIM de proposta de SEO e GEO.md` no vaul
 
 1. **Perguntar muito, com opções de clique e uma recomendada**, começando por quem está digitando. Perguntas de largada no anexo de modelos, seção 1.
 2. **A objeção do cliente em uma frase**, no topo do Doc, como briefing de prioridade máxima.
-3. **Qualificação com o cliente:** até cinco perguntas, enviadas pelo Gaba (modelo 2). Acessos só depois de fechar.
+3. **Qualificação com o cliente:** até cinco perguntas, enviadas pelo CEO (modelo 2). Acessos só depois de fechar.
 4. **Racional por marca antes do texto** (modelo 5).
 
 ## 2. Do pacote ao deck
@@ -27,12 +27,12 @@ A fonte é a nota `SEO e GEO/Playbook MOTIM de proposta de SEO e GEO.md` no vaul
 1. **Três peças separadas** (seção 15 da nota): o consolidado de cada marca é a fonte dos números; o Doc de texto slide a slide (Na tela, Fala, Fonte) só cita o consolidado; o deck sai do Doc de texto. Número que muda, muda nos três no mesmo dia, e as cópias do vault acompanham.
 2. **Esqueleto e regras do slide:** seções 6 e 5 da nota (conclusão em cada slide, "por causa de A, então B", nada se contradiz, técnico no apêndice).
 3. **PR como alavanca, não como relatório;** recado padrão da seção 2 da nota quando houver indícios fortes.
-4. **Preço só pela lógica** (seção 7); quem define valores e negocia é o Gaba. O esforço por frente do pacote é a base.
+4. **Preço só pela lógica** (seção 7); quem define valores e negocia é o CEO. O esforço por frente do pacote é a base.
 5. **Como vender o resultado e o que não prometer:** seção 16 da nota.
 
 ## 3. Revisão, arquivo e conversa
 
-1. Mandar ao Gaba cedo e em partes; narrativa primeiro (seção 8 e a memória `Propostas de SEO - conclusão em cada slide e apêndice enxuto`).
+1. Mandar ao CEO cedo e em partes; narrativa primeiro (seção 8 e a memória `Propostas de SEO - conclusão em cada slide e apêndice enxuto`).
 2. Gerar o pptx pelos scripts do `motim-saas`, rodar a checagem medida e olhar todos os slides (seção 9).
 3. Google Slides é a versão oficial; versões antigas na pasta OLD, nunca na lixeira.
 4. Cola da conversa técnica (modelo 16), sem histórico de atualizações.
@@ -44,4 +44,4 @@ As regras de número e de dados estão no playbook de análise, seções 12 e 13
 
 ## 5. Depois da proposta: o próximo passo do fluxo
 
-Nota da reunião (skill `reuniao-para-vault-e-linear`), card de negociação para o Gaba e o playbook atualizado com o que a proposta ensinou. **Se fechar, o próximo passo é a auditoria pós-acesso** (playbook de análise, skill `auditoria-seo-geo-motim`) como primeira entrega, e depois a operação mensal.
+Nota da reunião (skill `reuniao-para-vault-e-linear`), card de negociação para o CEO e o playbook atualizado com o que a proposta ensinou. **Se fechar, o próximo passo é a auditoria pós-acesso** (playbook de análise, skill `auditoria-seo-geo-motim`) como primeira entrega, e depois a operação mensal.

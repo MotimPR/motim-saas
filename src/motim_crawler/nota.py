@@ -36,7 +36,7 @@ def calcular_nota(*, forca_escola: Forca | None, papel: Papel | None) -> Nota:
     detalhe: dict[str, int | None] = {
         "evidencia": _EVIDENCIA.get(forca_escola) if forca_escola else None,
         "papel": _PAPEL.get(papel) if papel else None,
-        # Sem insumo neste PR: relação com o Gaba, ICP, sinais de momento, época.
+        # Sem insumo neste PR: relação com o CEO, ICP, sinais de momento, época.
         "relacao": None,
         "icp": None,
         "momento": None,

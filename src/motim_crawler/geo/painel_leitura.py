@@ -15,7 +15,7 @@ de 95%:
 
 O texto que leva o nome da marca sai de ``TextoDaMarca``, lido de ``config/geo/painel/<marca>.toml`` quando o
 arquivo existe (artigo e categoria); sem ele, o texto é neutro ("a marca X", "marcas acompanhadas"). O pool não
-ganha campo novo: a versão do pool é o hash do arquivo, e mudar o arquivo marcaria uma troca de perguntas falsa.
+ganha campo novo: ele guarda as perguntas e as marcas procuradas, e o texto da página tem arquivo próprio.
 """
 
 from __future__ import annotations

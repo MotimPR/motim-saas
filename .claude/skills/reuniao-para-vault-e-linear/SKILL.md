@@ -1,6 +1,6 @@
 ---
 name: reuniao-para-vault-e-linear
-description: Processa a transcrição e as anotações de uma reunião da MOTIM (Gemini, Meet, .docx ou texto colado) e transforma em dores, demandas, cards no Linear e resumo revisado no vault. Use sempre que o usuário mandar uma transcrição ou anotações de reunião (daily de vendas, daily de pré-vendas, Gaba e Fe, weekly, reunião com cliente) ou pedir "entender as dores", "entender as demandas", "criar cards da reunião" ou "subir a reunião para o vault".
+description: Processa a transcrição e as anotações de uma reunião da MOTIM (Gemini, Meet, .docx ou texto colado) e transforma em dores, demandas, cards no Linear e resumo revisado no vault. Use sempre que o usuário mandar uma transcrição ou anotações de reunião (daily de vendas, daily de pré-vendas, CEO e Fe, weekly, reunião com cliente) ou pedir "entender as dores", "entender as demandas", "criar cards da reunião" ou "subir a reunião para o vault".
 ---
 
 # Reunião para o vault e o Linear

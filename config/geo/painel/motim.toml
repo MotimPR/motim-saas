@@ -1,7 +1,7 @@
 # Texto da marca no painel do monitor de GEO (python -m motim_crawler.geo painel).
 #
-# Fica fora do pool de propósito: a versão do pool é o hash do arquivo de perguntas, e mudar aquele arquivo
-# marcaria nos gráficos uma troca de perguntas que não aconteceu. Sem este arquivo, o painel usa texto neutro
+# Fica fora do pool de propósito: o pool guarda as perguntas e as marcas procuradas, e o texto da página tem
+# arquivo próprio. Sem este arquivo, o painel usa texto neutro
 # ("a marca MOTIM", "marcas acompanhadas").
 
 # Artigo da marca: "a" (a MOTIM, da MOTIM) ou "o" (o Itaú, do Itaú).
