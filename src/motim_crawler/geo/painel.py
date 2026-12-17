@@ -37,7 +37,9 @@ from motim_crawler.geo.pool import Nome, Pool, versao_comparavel
 from motim_crawler.geo.rodadas import listar_rodadas
 from motim_crawler.relogio import Relogio, iso
 
-VERSAO_DADOS = 3
+# 4 (MOT-420): textos.pagina ganha os textos das seções 2 a 7. A forma das outras chaves não mudou: o app que só
+# conhece a 3 desenha a seção 1 de um painel 4 do mesmo jeito.
+VERSAO_DADOS = 4
 REDIRECIONADOR_GEMINI = "vertexaisearch.cloud.google.com"
 # IA cuja fonte chega por redirecionador: o link de PR não é reconhecido nela, e a métrica fica sem medida.
 MOTORES_SEM_URL = ("gemini",)

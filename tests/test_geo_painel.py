@@ -486,7 +486,7 @@ def _em(raiz: dict, caminho: str):
 def test_textos_da_pagina_tem_todo_caminho_que_o_app_confere(demo):
     """Espelho de conferirLeitura (app/src/painel/tipos.ts): falta de qualquer um vira erro na tela do app."""
     d = demo["dados"]
-    assert d["versao"] == painel.VERSAO_DADOS == 3
+    assert d["versao"] == painel.VERSAO_DADOS == 4
     textos = lambda base, chaves: [_em(d, f"{base}.{c}") for c in chaves]
     assert all(isinstance(v, str) for v in [_em(d, "marca.nome"), _em(d, "textos.perguntas.presenca")])
     assert isinstance(_em(d, "textos.ias"), dict)
@@ -533,6 +533,35 @@ MARCADORES = {
     "presenca.tabela.mudanca": {"est", "baixo", "alto"}, "presenca.tabela.anterior": {"taxa", "dias"},
     "regua.unidade": {"x", "n"}, "regua.aria": {"nome", "est", "baixo", "alto"},
     "mudanca.sobe": {"pontos"}, "mudanca.desce": {"pontos"}, "mudanca.dica": {"baixo", "alto", "n_perguntas"},
+    # seções 2 a 7 (MOT-420)
+    "comum.e_mais": {"n"},
+    "evolucao.grafico_aria": {"nome", "metrica"}, "evolucao.dica.dia": {"dia", "nome"},
+    "evolucao.dica.valor": {"metrica", "est", "x", "n", "baixo", "alto"}, "evolucao.dica.sem_valor": {"metrica"},
+    "evolucao.dica.media": {"est", "x", "n", "baixo", "alto"}, "evolucao.dica.recusas": {"recusas"},
+    "evolucao.legenda_mudanca": {"antes", "agora"}, "evolucao.legenda_media": {"est"}, "evolucao.falta.varios": {"n"},
+    "evolucao.tabela.valor": {"est", "x", "n"}, "evolucao.tabela.media": {"est"},
+    **{f"perguntas.grupos.{g}": {"n"} for g in ("todas", "aparece", "concorrentes", "ninguem", "sem_resposta")},
+    "perguntas.celula": {"nome", "x", "respostas"}, "perguntas.celula_sem": {"nome"}, "perguntas.nota_ordem": {"ias"},
+    "perguntas.aspa.cabeca": {"dia"}, "perguntas.aspa.leu": {"paginas", "citadas"}, "perguntas.aspa.modelo": {"modelo"},
+    "perguntas.mapa.dia": {"dia", "estado"}, "perguntas.tabela.valor": {"est", "x", "n"},
+    "perguntas.tabela.faixa": {"baixo", "alto"}, "perguntas.tabela.recusas": {"recusas"},
+    "concorrentes.semanas.semana": {"dia"}, "concorrentes.fatia.definicao": {"n"},
+    "concorrentes.completa.cabeca": {"nome", "respostas", "aparicoes"}, "concorrentes.completa.aparicoes": {"x", "n"},
+    "concorrentes.completa.faixa": {"baixo", "alto"}, "concorrentes.completa.posicao_instavel": {"motivo"},
+    "concorrentes.completa.posicao": {"media", "respostas", "primeiro"},
+    "fontes.tipo_aria": {"lido", "citado"}, "fontes.tipo_valor": {"lido", "citado"},
+    "fontes.nota": {"lidas", "citadas", "respostas"}, "fontes.sites.com_marca": {"x", "n"},
+    "fontes.dominios.titulo": {"n"}, "fontes.dominios.nota": {"total", "sem_tipo"}, "fontes.dominios.nota_corte": {"n"},
+    "fontes.dominios.celula": {"lidas", "citadas"}, "fontes.citacoes.cabeca": {"nome", "citacoes"},
+    "fontes.citacoes.sem_dominio": {"n"}, "fontes.citacoes.valor": {"est", "x", "n"},
+    "fontes.citacoes.faixa": {"baixo", "alto"}, "fontes.quadrantes.de_cada": {"n"}, "fontes.quadrantes.com": {"x", "n"},
+    "fontes.quadrantes.sem": {"x", "n"}, "fontes.quadrantes.nota": {"razao"},
+    "fontes.quadrantes.razao": {"razao", "baixo", "alto"}, "fontes.links.tabela": {"n", "total"},
+    "fontes.links.citado": {"dia"}, "fontes.links.barras_aria": {"valores"}, "fontes.links.barras_dica": {"dia", "respostas"},
+    "materias.fora": {"ias"}, "materias.usadas.com_marca": {"n"}, "materias.cadastro.titulo": {"n"},
+    "materias.cadastro.uso": {"uso", "respostas"},
+    "confianca.rodada_teste": {"rodada"}, "confianca.sem_contagem": {"n"}, "confianca.sem_estimativa": {"n"},
+    "confianca.custo": {"custo"}, "confianca.custo_por_dia": {"por_dia"},
 }
 
 
@@ -567,3 +596,59 @@ def test_textos_da_pagina_levam_a_marca_e_o_periodo(demo):
     assert presenca["metricas"]["mencionada"]["definicao"] == \
         "Presença no texto: respostas em que a marca MOTIM aparece pelo nome."
     assert presenca["troca_modelo"]["perplexity"].startswith("A Perplexity trocou de modelo")
+
+
+SECOES_2_A_7 = ("evolucao", "perguntas", "concorrentes", "fontes", "materias", "confianca")
+
+
+def _folhas(valor, caminho: str = ""):
+    if isinstance(valor, str):
+        yield caminho, valor
+    elif isinstance(valor, dict):
+        for k, v in valor.items():
+            yield from _folhas(v, f"{caminho}.{k}" if caminho else k)
+    elif isinstance(valor, list):
+        for i, v in enumerate(valor):
+            yield from _folhas(v, f"{caminho}.{i}")
+
+
+def test_textos_das_secoes_2_a_7_prontos_e_com_a_marca(demo):
+    """MOT-420: toda frase das seções 2 a 7 vem de textos.pagina, não vazia, com a marca e a série já escritas."""
+    d = demo["dados"]
+    pagina = d["textos"]["pagina"]
+    for secao in (*SECOES_2_A_7, "comum"):
+        folhas = list(_folhas(pagina[secao], secao))
+        assert folhas and all(v for _, v in folhas), secao
+    for secao in ("evolucao", "perguntas", "concorrentes", "fontes", "materias"):
+        assert set(pagina[secao]["como_ler"]) == {"titulo", "itens"}
+        assert all(len(item) == 2 for item in pagina[secao]["como_ler"]["itens"])
+    assert set(pagina["evolucao"]["sem_medida"]) == set(d["motores"]) == set(pagina["materias"]["sem_medida"])
+    assert set(pagina["perguntas"]["mapa"]["nota_uma_ia"]) == set(d["motores"])
+    assert pagina["perguntas"]["grupos"]["aparece"] == "A marca MOTIM aparece ({n})"
+    assert pagina["perguntas"]["mapa"]["nota_uma_ia"]["perplexity"].endswith(" na Perplexity.")
+    assert pagina["evolucao"]["legenda"]["linha"] == f"média de {d['parametros']['media_movel']} dias"
+    assert d["marca"]["slug"] in pagina["materias"]["sem_cadastro"]
+    # A coluna das marcas leva a categoria da marca (a demonstração é neutra: "Marca"), não "Agência" fixo.
+    assert pagina["concorrentes"]["semanas"]["marca"] == pagina["concorrentes"]["completa"]["colunas"][0] == "Marca"
+    assert pagina["confianca"]["serie"].startswith("Em toda a série: ") and "{" not in pagina["confianca"]["serie"]
+    for par in ("resposta", "resposta_valida", "recusa", "pagina", "dia", "aparicao", "fonte_citada",
+                "linha_ilegivel", "linha_outra_marca", "ponto", "pergunta"):
+        assert len(pagina["unidades"][par]) == 2
+
+
+def test_nenhuma_frase_dos_textos_da_pagina_escrita_no_javascript(demo):
+    """Frase que está em textos.pagina não pode estar também escrita na página: a página lê do JSON (MOT-420).
+    Confere os pedaços entre marcadores com 12 letras ou mais, porque os curtos ("sem dado") podem repetir.
+    Vale para os auxiliares e as seções 1 a 7; o topo, o índice, o glossário e o rodapé ainda têm texto na página
+    e ficam fora até virem do JSON. Comentário do código não conta."""
+    inicio = PAGINA.index('<script>')
+    script = (PAGINA[inicio:PAGINA.index('function topo()')]
+              + PAGINA[PAGINA.index('var DEF = P.presenca.metricas'):PAGINA.index('function metricasSecao()')])
+    script = re.sub(r"(^|\s)//[^\n]*", r"\1", script)
+    achados = []
+    for caminho, texto in _folhas(demo["dados"]["textos"]["pagina"]):
+        for pedaco in re.split(r"\{[a-z_]+\}", texto):
+            pedaco = pedaco.strip(" .,;:()")
+            if len(pedaco) >= 12 and pedaco in script:
+                achados.append((caminho, pedaco))
+    assert achados == []

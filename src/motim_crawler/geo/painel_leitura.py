@@ -965,6 +965,276 @@ def textos_da_secao_1(dados: dict, t: TextoDaMarca, filtros: dict[str, str]) -> 
     }
 
 
+def _ddmmaa(dia: str) -> str:
+    return f"{dia[8:10]}/{dia[5:7]}/{dia[0:4]}"
+
+
+def _como_ler(titulo: str, *itens: tuple[str, str]) -> dict:
+    return {"titulo": titulo, "itens": [list(i) for i in itens]}
+
+
+def _serie_da_coleta(dados: dict) -> str:
+    """A nota de toda a série, na seção 7: os números são da série inteira, não do recorte, e já vão no texto."""
+    s = dados["saude"]
+    faltas = (f"dias úteis sem rodada em {', '.join(_ddmmaa(d) for d in s['dias_uteis_sem_rodada'])}"
+              if s["dias_uteis_sem_rodada"] else "nenhum dia útil sem rodada")
+    testes = (f"rodadas de teste, fora da conta: {', '.join(s['rodadas_de_teste'])}" if s["rodadas_de_teste"]
+              else "nenhuma rodada de teste")
+    ilegiveis = (f"{plural(s['ilegiveis'], 'linha ilegível', 'linhas ilegíveis')} de {num(s['linhas_lidas'])} "
+                 f"({pct(s['taxa_ilegiveis'])}), fora de todas as contas." if s["ilegiveis"]
+                 else "nenhuma linha ilegível.")
+    return f"Em toda a série: {faltas}; {testes}; {ilegiveis}"
+
+
+def textos_das_secoes(dados: dict, t: TextoDaMarca) -> dict:
+    """``textos.pagina`` das seções 2 a 7 (evolução, perguntas, concorrentes, fontes, matérias e confiança), prontos,
+    para o painel estático e o app (MOT-420). Antes, essas frases ficavam escritas no JavaScript da página.
+
+    Mesmo contrato da seção 1: marcador entre chaves é trocado por número já formatado, data, nome de IA, dado da
+    resposta (domínio, modelo, motivo) ou outro texto deste mesmo JSON (uma unidade, um estado do mapa), nunca por
+    frase escrita no código. O que depende só da marca ou da série inteira vai já escrito.
+    Fica no código só a pontuação e a tipografia (vírgula, aspas curvas, reticências, ×).
+    """
+    motores = dados["motores"]
+    dias_media = dados["parametros"]["media_movel"]
+    media = f"Média de {dias_media} dias"
+    sem_medida_ia = {m: f"{ia(m)} não mostra o endereço das páginas que lê" for m in motores}
+    return {
+        "comum": {"lista_e": " e ", "e_mais": " e mais {n}", "tabela": "Tabela", "sem_dado": "sem dado"},
+        "evolucao": {
+            "aba_rotulo": "Métrica",
+            "definicao_extra": " Os gráficos mostram todo o período; o trecho em cinza é o período escolhido no alto.",
+            "sem_medida": {m: f"Sem medida. {sem_medida_ia[m]}, então não dá para reconhecer as matérias."
+                           for m in motores},
+            "eventos": {"modelo": "troca de modelo", "pool_versao": "perguntas mudaram",
+                        "config_versao": "configuração mudou"},
+            "grafico_aria": "{nome}, {metrica}, dia a dia",
+            "setas": "Use as setas para percorrer os dias",
+            "dica": {"dia": "{dia}, {nome}",
+                     "valor": "{metrica}: {est} ({x} de {n} respostas; faixa provável de {baixo} a {alto})",
+                     "sem_valor": "{metrica}: sem resposta válida",
+                     "media": f"{media}: {{est}} ({{x}} de {{n}}; faixa de {{baixo}} a {{alto}})",
+                     "sem_media": f"{media}: faltam dias de coleta",
+                     "recusas": "{recusas}, fora da conta"},
+            "legenda_mudanca": "de {antes} para {agora} no período",
+            "legenda_media": f"média de {dias_media} dias: {{est}}",
+            "falta": {"um": f"{media}: falta 1 dia de coleta", "varios": f"{media}: faltam {{n}} dias de coleta",
+                      "fim_troca": " desde a troca de modelo.", "fim": "."},
+            "legenda": {"ponto": "um dia de coleta", "linha": f"média de {dias_media} dias",
+                        "faixa": "onde o número provavelmente está",
+                        "evento": "troca de modelo, de perguntas ou de configuração",
+                        "periodo": "período escolhido", "vazio": "dia sem resposta válida"},
+            "tabela": {"titulo": "Tabela dos dias", "dia": "Dia", "sem_medida": "sem medida",
+                       "valor": "{est} ({x} de {n})", "sem_resposta": "sem resposta", "media": "média {est}",
+                       "sem_media": "sem média"},
+            "como_ler": _como_ler(
+                "Como ler estes gráficos",
+                ("O que mostram", f"Cada ponto é um dia de coleta. A linha é a média dos últimos {dias_media} dias, "
+                                  "que tira o sobe e desce de um dia para o outro."),
+                ("Marcas no gráfico", "A linha tracejada marca o dia em que a IA trocou de modelo, ou em que as "
+                                      "perguntas ou a configuração mudaram. Depois dela, a média recomeça."),
+                ("O que fazer com isso", "Leia a tendência pela linha, porque um ponto sozinho oscila demais. Para "
+                                         "ver o efeito de uma matéria, compare a linha antes e depois da "
+                                         "publicação.")),
+        },
+        "perguntas": {
+            "aba_rotulo": "Quais perguntas",
+            "grupos": {"todas": "Todas ({n})", "aparece": f"{t.Sujeito} aparece ({{n}})",
+                       "concorrentes": "Só concorrentes ({n})", "ninguem": f"Nenhuma {t.categoria} ({{n}})",
+                       "sem_resposta": "Sem resposta ({n})"},
+            "vazio": "Nenhuma pergunta neste grupo, no recorte escolhido.",
+            "cabeca": {"pergunta": "Pergunta", "quem": f"Quem aparece quando {t.sujeito} não aparece"},
+            "fora": "fora das perguntas atuais",
+            "lugar_sem_resposta": "Sem resposta",
+            "lugar_ninguem": f"Nenhuma {t.categoria} acompanhada",
+            "celula": "{nome}: apareceu em {x} de {respostas}",
+            "celula_sem": "{nome}: sem resposta válida",
+            "nota_ordem": "Um quadrado por IA, nesta ordem: {ias}. ",
+            "nota": f"Quanto mais cheio, em mais respostas {t.sujeito} apareceu naquela pergunta no período. "
+                    "Quadrado tracejado: sem resposta válida.",
+            "aspa": {"sem_resposta": "Sem resposta no período.", "sem_texto": "(sem texto)",
+                     "cabeca": "resposta de {dia}", "sem_marca": f", sem {t.sujeito}",
+                     "fontes_rotulo": "Fontes. ", "leu": "Leu {paginas} e citou {citadas}",
+                     "nenhuma_pagina": "Nenhuma página lida.", "sem_endereco": "sem endereço",
+                     "pesquisou_rotulo": "O que a IA pesquisou. ", "sem_busca": "Não fez busca.",
+                     "frequentes_rotulo": "Buscas mais frequentes no período. ",
+                     "inteira": "Resposta inteira e fontes", "modelo": "Modelo {modelo}.",
+                     "sem_endereco_legivel": "sem endereço legível", "citada": ", citada", "lida": ", lida"},
+            "mapa": {"titulo": "Mapa dia a dia", "aba_rotulo": "IA do mapa",
+                     "nota": "Todo o período. Cada linha é uma pergunta e cada quadrado, um dia de coleta.",
+                     "nota_uma_ia": {m: f"Todo o período. Cada linha é uma pergunta e cada quadrado, um dia de "
+                                        f"coleta {ia(m, 'em')}." for m in motores},
+                     "dia": "{dia}: {estado}",
+                     "estados": {"S": "apareceu", "N": "não apareceu", "-": "sem resposta (erro na coleta)",
+                                 "R": "recusada"}},
+            "tabela": {"titulo": "Tabela por pergunta",
+                       "nota": "Presença no texto por pergunta, no período escolhido. A faixa trata os dias da "
+                               "mesma pergunta como sorteios independentes.",
+                       "colunas": {"pergunta": "Pergunta", "funcao": "Função e tipo",
+                                   "concorrentes": "Concorrentes quando a marca não aparece"},
+                       "com_marca": ", com o nome da marca", "valor": "{est} ({x} de {n})",
+                       "faixa": "{baixo} a {alto}", "recusas": ", {recusas}", "sem_resposta": "sem resposta",
+                       "nenhum": "nenhum"},
+            "como_ler": _como_ler(
+                "Como ler esta lista",
+                ("O que mostra", f"Pergunta a pergunta, se {t.sujeito} aparece na resposta de cada IA e quem aparece "
+                                 f"quando {t.pronome} fica de fora."),
+                ("O que a IA pesquisou", "Ao abrir uma pergunta, você vê a resposta mais recente, as buscas que a IA "
+                                         "fez e os sites que ela leu antes de responder."),
+                ("O que fazer com isso", f"Pergunta com concorrente e sem {t.sujeito} é pauta. Os sites lidos naquela "
+                                         "resposta mostram onde a marca precisa aparecer.")),
+        },
+        "concorrentes": {
+            "soma": "As IAs somadas. Escolha uma IA no alto para ver o ranking dela.",
+            "cabeca": {"marca": maiuscula(t.categoria), "presenca": "Presença no texto",
+                       "fatia": "Fatia de menções", "posicao": "Posição média"},
+            "instavel": "instável",
+            "semanas": {"titulo": "Semana a semana",
+                        "nota": "Presença no texto por semana, em todo o período. O período escolhido no alto não "
+                                "muda esta tabela; as perguntas e a IA, sim.",
+                        "marca": maiuscula(t.categoria), "semana": "semana de {dia}", "sem_coleta": "sem coleta"},
+            "fatia": {"titulo": f"Fatia de menções {t.de}, por IA",
+                      "definicao": f"De todas as vezes em que as {{n}} {t.categoria_plural} acompanhadas foram "
+                                   f"citadas, quantas foram {t.de}.",
+                      "regua_unidade": "aparições"},
+            "completa": {"titulo": "Tabela completa",
+                         "cabeca": f"{{nome}}: {{respostas}}, {{aparicoes}} de {t.categoria_plural} acompanhadas",
+                         "colunas": [maiuscula(t.categoria), "Aparições", "Fatia de menções", "Faixa provável",
+                                     "Posição entre as marcas"],
+                         "aparicoes": "{x} de {n}", "faixa": "{baixo} a {alto}",
+                         "posicao_instavel": "instável ({motivo})",
+                         "posicao": "média {media} em {respostas}, primeira em {primeiro}"},
+            "como_ler": _como_ler(
+                "Como ler este ranking",
+                ("Presença no texto", f"Em quantas respostas cada {t.categoria} aparece pelo nome. Uma resposta pode "
+                                      "citar várias."),
+                ("Fatia de menções", f"De todas as aparições das {t.categoria_plural} acompanhadas, quanto ficou com "
+                                     "cada uma. Soma 100%. A posição média entra só como dado secundário, porque muda "
+                                     "muito."),
+                ("O que fazer com isso", f"Veja em Perguntas onde o líder aparece e {t.sujeito} não, e em Fontes "
+                                         "quanto as IAs leem o site dele.")),
+        },
+        "fontes": {
+            "cabeca": {"tipo": "Tipo de site", "lido": "lido pela IA", "citado": "citado como fonte",
+                       "lido_e_citado": "lido e citado"},
+            "tipo_aria": "lido {lido}, citado {citado}", "tipo_valor": "{lido} e {citado}",
+            "nota": "{lidas} páginas lidas e {citadas} citadas, em {respostas}. Cada página conta uma vez por "
+                    f"resposta. Os tipos vêm de um dicionário mantido pelo time (versão "
+                    f"{dados['tipos_de_fonte']['versao']}).",
+            "sites": {"titulo": "Sites mais usados",
+                      "definicao": "Os endereços que mais aparecem entre as páginas lidas. A última coluna diz em "
+                                   f"quantas dessas respostas {t.sujeito} estava no texto.",
+                      "colunas": ["Site", "Tipo", "Lido em", "Citado em", f"Com {t.nome} no texto"],
+                      "com_marca": "{x} de {n}"},
+            "dominios": {"titulo": "Tabela por domínio ({n})",
+                         "nota": "{total} domínios no período, {sem_tipo} ainda sem tipo",
+                         "nota_corte": "; a tabela mostra os {n} mais frequentes.", "nota_fim": ".",
+                         "nota_gemini": " No Gemini, o domínio vem do título da fonte.",
+                         "colunas": {"dominio": "Domínio", "tipo": "Tipo", "respostas": "Respostas",
+                                     "com_marca": "Com a marca no texto"},
+                         "celula": "{lidas} lidas, {citadas} citadas"},
+            "citacoes": {"titulo": "Fatia de citações",
+                         "definicao": f"De cada 100 fontes que a IA mostrou, quantas eram do site {t.de}.",
+                         "regua_unidade": "citações",
+                         "sem_site": f"Sem medida: nenhum domínio {t.de} está cadastrado.",
+                         "completa": "Tabela completa, com os concorrentes",
+                         "completa_nota": f"A mesma conta para cada {t.categoria} com site cadastrado.",
+                         "cabeca": "{nome}: {citacoes}", "sem_dominio": ", {n} sem endereço legível",
+                         "colunas": ["Marca", "Domínios", "Fatia de citações", "Faixa provável"],
+                         "valor": "{est} ({x} de {n})", "sem_citacao": "sem citação", "faixa": "{baixo} a {alto}"},
+            "quadrantes": {"titulo": f"Quando o site {t.de} é citado, a marca aparece mais?",
+                           "definicao": f"Compara as respostas em que a IA mostrou o site {t.de} como fonte com as "
+                                        "respostas em que não mostrou",
+                           "definicao_somadas": ", nas IAs somadas.", "definicao_fim": ".",
+                           "de_cada": "{n} de cada 10",
+                           "com": f"respostas falam {t.de} quando o site {t.dela} é citado ({{x}} de {{n}}).",
+                           "sem": f"respostas falam {t.de} quando o site {t.dela} não é citado ({{x}} de {{n}}).",
+                           "conta": "A conta completa",
+                           "nota": "Razão de chances: {razao}. As duas coisas andam juntas, o que não prova que "
+                                   "uma causa a outra.",
+                           "razao": "{razao}, com faixa de {baixo} a {alto}",
+                           "razao_corrigida": " (0,5 somado a cada célula, porque havia célula zero)",
+                           "razao_sem": "sem estimativa (uma linha ou coluna da tabela está vazia)",
+                           "cabecas": {"site_citado": "Site citado", "site_nao_citado": "Site não citado",
+                                       "marca_no_texto": "Marca no texto", "marca_fora": "Marca fora do texto"},
+                           "colunas": ["IA", "Razão de chances", "Respostas"]},
+            "links": {"titulo": "Links que as IAs usaram",
+                      "definicao": "Página por página, em todo o período e em todas as perguntas, sem o recorte do "
+                                   "alto. O Gemini fica fora: o endereço de cada fonte dele é um redirecionador do "
+                                   "Google, diferente a cada resposta.",
+                      "tabela": "Tabela por link ({n} de {total})",
+                      "colunas": {"link": "Link", "tipo": "Tipo", "respostas": "Respostas", "com_marca": "Com a marca",
+                                  "primeira": "Primeira vez", "semana": "Por semana"},
+                      "citado": ", citado em {dia}", "nunca": ", nunca citado",
+                      "barras_aria": "por semana: {valores}", "barras_dica": "semana de {dia}: {respostas}"},
+            "como_ler": _como_ler(
+                "Como ler as fontes",
+                ("Lido e citado", "Lido: a página estava entre as que a IA abriu para responder. Citado: a IA mostrou "
+                                  "a página como fonte na resposta."),
+                ("Tipo de site", "Cada endereço é classificado por um dicionário mantido pelo time. O que ainda não "
+                                 "tem tipo aparece como “ainda sem tipo”."),
+                ("O que fazer com isso", "Veículos e rankings desta lista são alvos de relacionamento. É o que a IA lê "
+                                         "antes de responder sobre o seu mercado.")),
+        },
+        "materias": {
+            "sem_cadastro": f"Nenhuma matéria cadastrada para {t.sujeito}. O cadastro fica em config/geo/links/"
+                            f"{dados['marca']['slug']}.toml.",
+            "sem_medida": {m: f"Sem medida {ia(m, 'em')}: a IA não mostra o endereço das páginas que lê. Escolha "
+                              "outra IA no alto." for m in motores},
+            "citada": "citada", "lida": "lida",
+            "clipping_citada": ": citada", "clipping_lida": ": lida",
+            "legenda_lida": "lida pela IA", "legenda_citada": "citada como fonte. ",
+            "fora": "{ias} não entra nesta conta, porque não mostra o endereço das páginas que lê.",
+            "usadas": {"titulo": "Matérias que as IAs usaram",
+                       "colunas": ["Matéria", "Veículo", "Publicada em", "Quem usou", "Respostas", "Uso",
+                                   "Até a 1ª citação"],
+                       "com_marca": f"{{n}} com {t.nome}",
+                       "vazio": "Nenhuma matéria do cadastro foi lida ou citada neste recorte.",
+                       "nota": "O tempo até a primeira citação só é medido para matéria publicada depois do início "
+                               "da coleta."},
+            "cadastro": {"titulo": "Cadastro inteiro ({n})",
+                         "colunas": ["Matéria", "Veículo", "Tipo", "Publicada em", "Neste recorte",
+                                     "Desde o início da coleta"],
+                         "uso": "{uso} em {respostas}", "nao_apareceu": "não apareceu",
+                         "tipos": {"materia": "matéria", "conteudo_de_marca": "conteúdo de marca",
+                                   "release": "release"}},
+            "como_ler": _como_ler(
+                "Como ler esta parte",
+                ("O que mede", "Quantas matérias do cadastro de PR apareceram entre as fontes das respostas, lidas "
+                               "ou citadas."),
+                ("De onde vem o cadastro", "Das planilhas de resultados do time de PR. Matéria que não está no "
+                                           "cadastro não é reconhecida."),
+                ("O que fazer com isso", "Matéria citada é a prova de que o trabalho de PR chegou à resposta. Veja o "
+                                         "que as citadas têm em comum: veículo, tema e data.")),
+        },
+        "confianca": {
+            "limites": "Limites desta medição",
+            "coleta": "Coleta dia a dia, por IA",
+            "colunas": ["Rodada", "IA", "Esperadas", "Recebidas", "Sem resposta", "Recusadas", "Cortadas",
+                        "Sem fonte", "Sem busca", "Modelo", "Buscas", "Tokens de entrada", "Tokens de saída",
+                        "Custo (US$)"],
+            "rodada_teste": "{rodada} (teste)", "teste": "teste", "sem_resposta": "sem resposta",
+            "sem_contagem": " ({n} sem contagem)", "sem_estimativa": " ({n} sem estimativa)",
+            "custo": "Custo no período: US$ {custo}", "custo_por_dia": ", ou US$ {por_dia} por dia de coleta.",
+            "custo_fim": ".",
+            "serie": _serie_da_coleta(dados),
+        },
+        "unidades": {
+            "resposta": ["resposta", "respostas"], "resposta_valida": ["resposta válida", "respostas válidas"],
+            "recusa": ["recusa", "recusas"], "pagina": ["página", "páginas"], "dia": ["dia", "dias"],
+            "aparicao": ["aparição", "aparições"], "fonte_citada": ["fonte citada", "fontes citadas"],
+            "linha_ilegivel": ["linha ilegível", "linhas ilegíveis"],
+            "linha_outra_marca": ["linha de outra marca", "linhas de outra marca"],
+        },
+    }
+
+
+def _juntar_paginas(secao_1: dict, secoes: dict) -> dict:
+    """As duas partes de ``textos.pagina``; as unidades das seções 2 a 7 entram junto com as da seção 1."""
+    unidades = {**secao_1["unidades"], **secoes["unidades"]}
+    return {**secao_1, **secoes, "unidades": unidades}
+
+
 def textos_da_pagina(dados: dict, t: TextoDaMarca) -> dict:
     motores = dados["motores"]
     n = dados["saude"]["esperadas_por_motor"]
@@ -980,7 +1250,7 @@ def textos_da_pagina(dados: dict, t: TextoDaMarca) -> dict:
         "filtros": filtros,
         "regra_sinal": {"firme_margem": FIRME_MARGEM, "firme_rodadas": FIRME_RODADAS,
                         "indicativo_margem": INDICATIVO_MARGEM, "indicativo_rodadas": INDICATIVO_RODADAS},
-        "pagina": textos_da_secao_1(dados, t, filtros),
+        "pagina": _juntar_paginas(textos_da_secao_1(dados, t, filtros), textos_das_secoes(dados, t)),
     }
 
 

@@ -113,8 +113,9 @@ export interface Leitura {
 }
 
 // As versões da leitura que este app sabe desenhar. Versão nova do cálculo que mude a forma sobe o número, e o app
-// recusa com aviso em vez de desenhar errado.
-export const VERSOES_CONHECIDAS = [3];
+// recusa com aviso em vez de desenhar errado. A 4 (MOT-420) só acrescenta os textos das seções 2 a 7 em
+// textos.pagina; tudo o que a seção 1 lê tem a mesma forma da 3.
+export const VERSOES_CONHECIDAS = [3, 4];
 
 export type Conferencia = { ok: true; leitura: Leitura } | { ok: false; motivo: string };
 
