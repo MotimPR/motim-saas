@@ -23,17 +23,20 @@ Decisões do Felipe em 17/12/2026 (MOT-437):
 
 Regras:
 - gravar de novo não duplica: as duas tabelas têm chave única, e o pedido ignora a linha que já existe. A
-  ``service_role`` não tem update nem delete nelas (``saas_geo_5``). Por isso, se o banco já tem a chamada com outro
-  desfecho (com erro no banco e sem erro no arquivo, ou o contrário), é erro, e nada é trocado;
-- a chamada que falhou fica gravada com o erro, e a mesma resposta não é classificada de novo na mesma versão da regra
-  (a chave única é resposta, classificador e versão da regra). É o registro de que a chamada não deu certo;
+  ``service_role`` não tem update nem delete nelas (``saas_geo_5``);
+- retomada (revisão da #115, achado 80; Felipe: "Não: refazer na próxima"): a chamada que falhou (API, chave, teto)
+  não conta como feita, e o ``classificar`` seguinte na mesma pasta a refaz. No arquivo, a mesma chamada pode aparecer
+  mais de uma vez; o ``gravar`` leva a última, que é o desfecho final;
+- se o banco já tem a chamada com erro e o arquivo a traz sem erro, o banco fica como está (sem update): o ``gravar``
+  conta essas chamadas no log e sai com 5 (decisão do Felipe de 17/12/2026, "Fica o erro, aviso e saída 5"). O
+  contrário (sem erro no banco e com erro no arquivo) não acontece numa retomada, que não refaz chamada certa: é erro;
 - a chave da API e o texto das respostas e dos rótulos nunca vão para o log, que é público: só contagens e o tipo da
   falha (o desfecho de ``motores``). O detalhe da falha vai só ao banco;
 - retomada: rodar o ``classificar`` de novo na mesma pasta só faz as chamadas que faltam no arquivo.
 
 Códigos de saída: 0 certo; 1 falha (no ``classificar``, alguma chamada falhou; no ``gravar``, API, conferência ou
-desfecho diferente no banco); 2 argumento; 5 (no ``gravar``) gravou o resto, mas linhas ilegíveis ou fora do formato
-ficaram de fora; 7 chave ausente ou fora do formato.
+chamada sem erro no banco com erro no arquivo); 2 argumento; 5 (no ``gravar``) gravou o resto, mas linhas ilegíveis ou
+fora do formato, ou chamadas que o banco já tem com erro, ficaram de fora; 7 chave ausente ou fora do formato.
 """
 
 from __future__ import annotations
@@ -101,7 +104,8 @@ def planejar(dados: Path, pools: Mapping[str, Pool], nomes: Sequence[str]) -> tu
     for rodada in rodadas.listar_rodadas(dados):
         feitas: dict[tuple[str, str, str, str], set[str]] = {}
         for linha in rodadas.ler_classificacoes(dados, rodada)[0]:
-            if linha.get("versao_regra") == classificacao.VERSAO_REGRA:
+            # A chamada que falhou não conta como feita: a retomada a refaz (achado 80 da #115).
+            if linha.get("versao_regra") == classificacao.VERSAO_REGRA and linha.get("falha") is None:
                 feitas.setdefault(_chave_da_resposta(linha), set()).add(str(linha.get("classificador")))
         for linha in rodadas.ler_rodada(dados, rodada)[0]:
             if linha.get("desfecho") not in motores.GRAVAVEIS:
@@ -349,8 +353,11 @@ def _chamadas_no_banco(cliente: banco._Cliente, ids: Sequence[int], onde: str) -
     return mapa
 
 
-def gravar_marca(cliente: banco._Cliente, marca: str, rodada: str, lidas: list[tuple], saida: TextIO) -> None:
-    """Grava as chamadas e as classificações de uma marca numa rodada, que já tem que estar no banco, e confere."""
+def gravar_marca(cliente: banco._Cliente, marca: str, rodada: str, lidas: list[tuple], saida: TextIO) -> int:
+    """Grava as chamadas e as classificações de uma marca numa rodada, que já tem que estar no banco, e confere.
+
+    Devolve quantas chamadas ficaram de fora porque o banco já as tem com erro e o arquivo as traz sem erro.
+    """
     onde = f"{marca} {rodada}: classificações"
     achadas = cliente.ler("rodadas", "id", [("marca", f"eq.{marca}"), ("rodada", f"eq.{rodada}")], onde)
     if len(achadas) != 1:
@@ -362,22 +369,25 @@ def gravar_marca(cliente: banco._Cliente, marca: str, rodada: str, lidas: list[t
     chamadas = {}
     for chave, chamada, nomes in lidas:
         linha = {"resposta_id": respostas[chave], **chamada}
-        # A mesma chamada duas vezes no arquivo (retomada que repetiu) vale a primeira.
-        chamadas.setdefault((linha["resposta_id"], chamada["classificador"], chamada["versao_regra"]), (linha, nomes))
+        # A mesma chamada mais de uma vez no arquivo (a retomada refez a que falhou): vale a última, o desfecho final.
+        chamadas[(linha["resposta_id"], chamada["classificador"], chamada["versao_regra"])] = (linha, nomes)
     linhas = [linha for linha, _ in chamadas.values()]
     for inicio in range(0, len(linhas), banco.FONTES_POR_PEDIDO):
         cliente.inserir("chamadas_classificacao", linhas[inicio:inicio + banco.FONTES_POR_PEDIDO],
                         "resposta_id,classificador,versao_regra", f"{onde}: gravar as chamadas")
     no_banco = _chamadas_no_banco(cliente, sorted({k[0] for k in chamadas}), f"{onde}: conferir as chamadas")
-    classificacoes, esperadas = [], set()
+    classificacoes, esperadas, presas_no_erro = [], set(), []
     for chave, (linha, nomes) in chamadas.items():
         gravada = no_banco.get(chave)
         if gravada is None:
             raise banco.ErroBanco(f"{onde}: {sum(1 for k in chamadas if k not in no_banco)} de {len(chamadas)} "
                                   "chamadas não estão no banco depois de gravar")
-        if (gravada.get("erro") is None) != (linha["erro"] is None):
-            # Sem update nem delete: o banco fica como está, e a diferença aparece.
-            raise banco.ErroBanco(f"{onde}: chamada já gravada com outro desfecho (com e sem erro); nada foi trocado")
+        if gravada.get("erro") is not None and linha["erro"] is None:
+            # Sem update nem delete: o erro fica no banco, e a chamada conta como de fora (saída 5).
+            presas_no_erro.append(chave)
+            continue
+        if gravada.get("erro") is None and linha["erro"] is not None:
+            raise banco.ErroBanco(f"{onde}: chamada sem erro no banco e com erro no arquivo; nada foi trocado")
         ident = banco._id(gravada, onde)
         for nome in nomes:
             classificacoes.append({"chamada_id": ident, **nome})
@@ -385,7 +395,7 @@ def gravar_marca(cliente: banco._Cliente, marca: str, rodada: str, lidas: list[t
     for inicio in range(0, len(classificacoes), banco.FONTES_POR_PEDIDO):
         cliente.inserir("classificacoes", classificacoes[inicio:inicio + banco.FONTES_POR_PEDIDO], "chamada_id,nome",
                         f"{onde}: gravar os nomes")
-    ids = sorted(banco._id(no_banco[chave], onde) for chave in chamadas)
+    ids = sorted(banco._id(no_banco[chave], onde) for chave in chamadas if chave not in presas_no_erro)
     lidos: set[tuple[int, str]] = set()
     for inicio in range(0, len(ids), banco.IDS_POR_LEITURA):
         grupo = ",".join(str(i) for i in ids[inicio:inicio + banco.IDS_POR_LEITURA])
@@ -401,6 +411,7 @@ def gravar_marca(cliente: banco._Cliente, marca: str, rodada: str, lidas: list[t
     com_erro = sum(1 for linha, _ in chamadas.values() if linha["erro"] is not None)
     print(f"{onde}: {len(chamadas)} chamadas no banco ({com_erro} com erro), {len(esperadas)} nomes conferidos",
           file=saida)
+    return len(presas_no_erro)
 
 
 def _gravar(args: argparse.Namespace, cliente: banco._Cliente, saida: TextIO, erro: TextIO) -> int:
@@ -421,16 +432,22 @@ def _gravar(args: argparse.Namespace, cliente: banco._Cliente, saida: TextIO, er
                 de_fora += 1
         for marca, lidas in por_marca.items():
             try:
-                gravar_marca(cliente, marca, rodada, lidas, saida)
+                presas = gravar_marca(cliente, marca, rodada, lidas, saida)
             except banco.ErroBanco as exc:
                 com_erro += 1
                 print(f"erro: {exc}", file=erro)
+                continue
+            if presas:
+                de_fora += presas
+                print(f"aviso: {marca} {rodada}: {presas} chamadas já estão no banco com erro e vieram sem erro no "
+                      "arquivo; o erro fica no banco (sem update), e o rótulo novo não entra", file=erro)
     if com_erro:
         print(f"erro: {com_erro} marcas e rodadas sem as classificações gravadas por inteiro. Gravar de novo completa "
               "sem duplicar.", file=erro)
         return SAIDA_FALHA
     if de_fora:
-        print(f"erro: {de_fora} linhas de classificação ficaram fora do banco (ilegíveis ou fora do formato)",
+        print(f"erro: {de_fora} linhas de classificação ficaram fora do banco (ilegíveis, fora do formato ou já com "
+              "erro no banco)",
               file=erro)
         return SAIDA_DESCARTOU
     return SAIDA_OK

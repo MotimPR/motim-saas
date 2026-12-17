@@ -162,6 +162,39 @@ def test_rodar_de_novo_so_faz_o_que_falta(dados, classificar):
     assert classificar(ias, "--apply")[0] == SAIDA_OK and ias.requisicoes == []
 
 
+@pytest.mark.parametrize("primeira", ["api", "teto"])
+def test_retomada_refaz_a_chamada_que_falhou(dados, classificar, monkeypatch, primeira):
+    # Achado 80 da #115; Felipe: "Não: refazer na próxima". A falha não conta como feita.
+    tb.gravar_arquivo(dados, RODADA, resposta())
+    if primeira == "teto":
+        verdadeiro = classificadores.Orcamento
+        monkeypatch.setattr(classificadores, "Orcamento", lambda: verdadeiro(0.000001))
+        assert classificar(IasFalsas(), "--apply")[0] == SAIDA_FALHA
+        monkeypatch.setattr(classificadores, "Orcamento", verdadeiro)
+    else:
+        assert classificar(IasFalsas(openai="falha"), "--apply")[0] == SAIDA_FALHA
+    ias = IasFalsas()
+    codigo, _, _ = classificar(ias, "--apply")
+    assert codigo == SAIDA_OK
+    assert ias.hosts() == (["api.anthropic.com", "api.openai.com"] if primeira == "teto" else ["api.openai.com"])
+    ias = IasFalsas()
+    assert classificar(ias, "--apply")[0] == SAIDA_OK and ias.requisicoes == []
+
+
+def test_gravar_leva_o_ultimo_desfecho_da_chamada_refeita(dados, classificar, gravar):
+    tb.gravar_arquivo(dados, RODADA, resposta())
+    classificar(IasFalsas(openai="falha"), "--apply")
+    classificar(IasFalsas(), "--apply")
+    assert len(linhas_classificadas(dados)) == 3  # Haiku, Luna com falha e Luna refeito
+    servidor = PostgrestComClassificacoes()
+    assert banco.main(["--dados", str(dados)], transporte=servidor, ambiente=tb.AMBIENTE, saida=io.StringIO(),
+                      erro=io.StringIO(), dormir=lambda _: None) == banco.SAIDA_OK
+    assert gravar(servidor)[0] == SAIDA_OK
+    chamadas = servidor.tabelas["chamadas_classificacao"]
+    assert len(chamadas) == 2 and all(c["erro"] is None for c in chamadas)
+    assert len(servidor.tabelas["classificacoes"]) == 4
+
+
 def test_sem_uma_das_chaves_nenhuma_chamada_sai(dados, classificar):
     tb.gravar_arquivo(dados, RODADA, resposta())
     ias = IasFalsas()
@@ -306,16 +339,29 @@ def test_chamada_com_erro_vai_ao_banco_sem_nome(rodada_no_banco, gravar):
     assert "(2 com erro)" in saida
 
 
-def test_chamada_gravada_com_outro_desfecho_e_erro_e_nada_muda(rodada_no_banco, gravar):
+def test_erro_ja_no_banco_fica_e_a_saida_e_5(rodada_no_banco, gravar):
+    # Felipe, 17/12: "Fica o erro, aviso e saída 5". Sem update, o banco não muda e o rótulo novo não entra.
     servidor = rodada_no_banco()
     resposta_id = servidor.tabelas["respostas"][0]["id"]
     servidor.tabelas["chamadas_classificacao"].append(
         {"id": 999, "resposta_id": resposta_id, "classificador": "haiku-5-5",
          "versao_regra": classificacao.VERSAO_REGRA, "modelo": "claude-haiku-5-5", "erro": "falha anterior"})
     codigo, _, erro = gravar(servidor)
-    assert codigo == SAIDA_FALHA and "outro desfecho" in erro
+    assert codigo == SAIDA_DESCARTOU and "1 chamadas já estão no banco com erro" in erro
     assert next(c for c in servidor.tabelas["chamadas_classificacao"] if c["id"] == 999)["erro"] == "falha anterior"
     assert not any(n["chamada_id"] == 999 for n in servidor.tabelas["classificacoes"])
+    # As outras três chamadas entram com os nomes.
+    assert len(servidor.tabelas["chamadas_classificacao"]) == 4 and len(servidor.tabelas["classificacoes"]) == 6
+
+
+def test_sem_erro_no_banco_e_com_erro_no_arquivo_e_falha(rodada_no_banco, gravar):
+    servidor = rodada_no_banco(IasFalsas(openai="falha"))
+    for resposta_banco in servidor.tabelas["respostas"]:
+        servidor.tabelas["chamadas_classificacao"].append(
+            {"id": 900 + resposta_banco["id"], "resposta_id": resposta_banco["id"], "classificador": "gpt-6-luna",
+             "versao_regra": classificacao.VERSAO_REGRA, "modelo": "gpt-6-luna", "erro": None})
+    codigo, _, erro = gravar(servidor)
+    assert codigo == SAIDA_FALHA and "sem erro no banco e com erro no arquivo" in erro
 
 
 def test_nome_que_nao_fica_no_banco_e_falha(rodada_no_banco, gravar):
