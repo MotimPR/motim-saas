@@ -50,7 +50,7 @@ describe("o que dá hoje: contagens", () => {
 
   it("veículos distintos e links vivos do mês", () => {
     expect(i.veiculos).toBe(2);
-    expect(i.linksVivos).toBe(2);
+    expect(i.linksVivos).toEqual({ valor: 2, preenchidas: 3, total: 3 });
   });
 
   it("acumulado no ano vai de janeiro até o mês: não pega o ano anterior nem o mês seguinte", () => {
@@ -75,6 +75,27 @@ describe("sem dado nunca vira zero", () => {
       expect(c.total).toBe(3);
     }
     expect(i.fontesDoAlcance).toEqual([]);
+  });
+
+  it("links vivos: mês sem checagem conclusiva é sem dado, não 0 (revisão da #128, A1)", () => {
+    const j = indicadoresDoMes(
+      [m(1, {}), m(2, { resultado: "nao_pedida" }), m(3, { resultado: "bloqueada" }), m(4, { resultado: "robots_proibe" }), m(5, { resultado: "erro_rede" })],
+      "2026-10",
+    );
+    expect(j.linksVivos).toEqual({ valor: null, preenchidas: 0, total: 5 });
+  });
+
+  it("links vivos: checagem parcial mostra a cobertura; link caído é 0 de verdade", () => {
+    const j = indicadoresDoMes([m(1, { resultado: "viva" }), m(2, { resultado: "nao_encontrada" }), m(3, {}), m(4, { resultado: "redirecionada" })], "2026-10");
+    expect(j.linksVivos).toEqual({ valor: 1, preenchidas: 3, total: 4 });
+    const caidos = indicadoresDoMes([m(1, { resultado: "nao_encontrada" }), m(2, { resultado: "erro_http" })], "2026-10");
+    expect(caidos.linksVivos).toEqual({ valor: 0, preenchidas: 2, total: 2 });
+  });
+
+  it("alcance em texto vazio não conta como preenchido (nit da revisão da #128)", () => {
+    const j = indicadoresDoMes([m(1, { alcance: "", alcance_fonte: "Fonte A" }), m(2, { alcance: "  ", alcance_fonte: "Fonte A" })], "2026-10");
+    expect(j.impactos.valor).toBeNull();
+    expect(j.fontesDoAlcance).toEqual([]);
   });
 
   it("backlink false preenchido conta como dado (0 backlinks de verdade)", () => {

@@ -1,5 +1,5 @@
 import type { Materia } from "../fonte";
-import { situacao } from "./materias";
+import { situacao, tom } from "./materias";
 
 // O mês pronto dos Links de PR (MOT-485; PRD do SaaS, seção 4, funcionalidade 7): os indicadores do relatório mensal
 // calculados por mês a partir do que clipping.listar_materias já devolve. Sem React e sem frase: os textos vêm de
@@ -34,7 +34,7 @@ export interface IndicadoresDoMes {
   insercoes: number;
   porTipo: Array<[string, number]>;
   veiculos: number;
-  linksVivos: number;
+  linksVivos: Coberto<number>; // só conta matéria com checagem conclusiva (selo vivo, aviso ou morto)
   insercoesNoAno: number; // de janeiro até o mês, no mesmo ano
   tier1: Coberto<number>;
   tier2: Coberto<number>;
@@ -69,8 +69,14 @@ export function tierEfetivo(m: MateriaDoMes): number | null {
 }
 
 function alcanceDe(m: MateriaDoMes): number | null {
-  const v = typeof m.alcance === "string" ? Number(m.alcance) : m.alcance;
+  const v = typeof m.alcance === "string" ? (texto(m.alcance) === null ? null : Number(m.alcance)) : m.alcance;
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+// A checagem disse algo sobre o link (vivo, aviso ou morto). Nunca checada, não pedida, bloqueada, robots, erro de
+// rede e situação desconhecida (selo neutro) não dizem: não contam nem como viva nem como caída (revisão da #128, A1).
+export function checadaDeFato(m: MateriaDoMes): boolean {
+  return tom(situacao(m)) !== "neutro";
 }
 
 function coberto<T>(materias: MateriaDoMes[], preenchido: (m: MateriaDoMes) => boolean, calcular: (ms: MateriaDoMes[]) => T): Coberto<T> {
@@ -97,7 +103,7 @@ export function indicadoresDoMes(materias: MateriaDoMes[], mes: string): Indicad
     insercoes: doMes.length,
     porTipo: contar(doMes.map((m) => m.tipo_conteudo)),
     veiculos: new Set(doMes.map((m) => m.veiculo)).size,
-    linksVivos: doMes.filter((m) => situacao(m) === "viva").length,
+    linksVivos: coberto(doMes, checadaDeFato, (ms) => ms.filter((m) => situacao(m) === "viva").length),
     insercoesNoAno,
     tier1: coberto(doMes, comTier, (ms) => ms.filter((m) => tierEfetivo(m) === 1).length),
     tier2: coberto(doMes, comTier, (ms) => ms.filter((m) => tierEfetivo(m) === 2).length),

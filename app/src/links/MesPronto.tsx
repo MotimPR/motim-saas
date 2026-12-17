@@ -62,7 +62,12 @@ export function MesPronto({
     },
     { chave: "insercoes_ano", nome: I.insercoes_ano, valor: num(ind.insercoesNoAno), nota: "" },
     { chave: "veiculos", nome: I.veiculos, valor: num(ind.veiculos), nota: "" },
-    { chave: "links_vivos", nome: I.links_vivos, valor: num(ind.linksVivos), nota: "" },
+    {
+      chave: "links_vivos",
+      nome: I.links_vivos,
+      valor: numero(ind.linksVivos),
+      nota: ind.linksVivos.valor === null ? N.links_vivos_sem : cobertura(ind.linksVivos),
+    },
     { chave: "tier1", nome: I.tier1, valor: numero(ind.tier1), nota: ind.tier1.valor === null ? N.tier_sem : juntar(N.tier, cobertura(ind.tier1)) },
     { chave: "tier2", nome: I.tier2, valor: numero(ind.tier2), nota: ind.tier2.valor === null ? N.tier_sem : juntar(N.tier, cobertura(ind.tier2)) },
     { chave: "entrevistas", nome: I.entrevistas, valor: null, nota: N.entrevistas_sem },

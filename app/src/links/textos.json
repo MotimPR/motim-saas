@@ -100,6 +100,7 @@
     "notas": {
       "tipos": "{lista}",
       "tipo_item": "{tipo}: {n}",
+      "links_vivos_sem": "A checagem de link vivo ainda não deu resposta para as matérias deste mês.",
       "tier": "Tier da matéria; sem ele, o tier padrão do veículo.",
       "tier_sem": "Falta o tier nas matérias e nos veículos.",
       "entrevistas_sem": "O cadastro ainda não tem como marcar uma entrevista.",

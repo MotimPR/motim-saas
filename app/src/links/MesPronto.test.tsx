@@ -57,6 +57,13 @@ describe("MesPronto", () => {
     expect(valor("meta")).toBe(T.sem_dado);
   });
 
+  it("links vivos de um mês sem checagem aparece como sem dado, com o motivo", () => {
+    const ms: MateriaDoMes[] = [{ ...MATERIAS_DEMO[0]!, resultado: null, checada_em: null }, { ...MATERIAS_DEMO[1]!, resultado: "nao_pedida" }];
+    render(<MesPronto materias={ms} />);
+    expect(valor("links_vivos")).toBe(T.sem_dado);
+    expect(document.querySelector('[data-indicador="links_vivos"]')!.textContent).toContain(T.notas.links_vivos_sem);
+  });
+
   it("sem matéria não mostra o painel", () => {
     const { container } = render(<MesPronto materias={[]} />);
     expect(container.textContent).toBe("");
