@@ -19,7 +19,7 @@ import time
 AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
-ARQ = MIG / "a_aplicar/saas_clipping_1_materias_e_checagens.sql"
+ARQ = MIG / "20261217144216_saas_clipping_1_materias_e_checagens.sql"
 NOME = f"saas-clipping-mutantes-{os.getpid()}"
 CASOS = 12
 

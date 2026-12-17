@@ -30,7 +30,7 @@ rodar < "$mig/20261216200755_saas_geo_2_toda_coleta_em_respostas.sql"
 rodar < "$mig/20261216220343_saas_geo_3_leitura_por_funcao.sql"
 rodar < "$mig/20261217025126_saas_geo_4_acesso_por_dominio.sql"
 rodar < "$aqui/0_privilegio_padrao_hostil.sql"
-rodar < "${MIGRACAO:-$mig/a_aplicar/saas_clipping_1_materias_e_checagens.sql}"
+rodar < "${MIGRACAO:-$mig/20261217144216_saas_clipping_1_materias_e_checagens.sql}"
 
 saida="$(rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true)"
 echo "$saida"

@@ -91,7 +91,7 @@ O banco é a fonte: se o arquivo e o banco divergirem fora dos valores omitidos 
 
 ## Links de PR (esquema `clipping`, MOT-430)
 
-O módulo 3 do SaaS guarda as matérias conquistadas pelo time de PR no esquema `clipping`, criado pela `saas_clipping_1_materias_e_checagens` (em `migracoes/a_aplicar/` até ser aplicada):
+O módulo 3 do SaaS guarda as matérias conquistadas pelo time de PR no esquema `clipping`, criado pela `saas_clipping_1_materias_e_checagens` (`migracoes/20261217144216_saas_clipping_1_materias_e_checagens.sql`, aplicada em 17/12/2026):
 
 - `clipping.veiculos`: um por nome de veículo, com o tier padrão;
 - `clipping.materias`: uma por marca e URL canônica, com os campos da seção 4 do PRD do SaaS. `marca` é o slug de `geo.rodadas.marca`. Matéria não se apaga: sai com `excluida_em` e `motivo_exclusao`;
@@ -107,9 +107,9 @@ bash banco_central/testes/saas_clipping/run_local.sh
 python -I banco_central/testes/saas_clipping/mutantes_1.py
 ```
 
-O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar. O arquivo fica em `a_aplicar/` sem versão no nome; o PR que o move depois de aplicado troca o caminho no `run_local.sh` e no `mutantes_1.py`.
+O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar.
 
-**Depois de aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
+**Com a migração aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
 
 ```bash
 python -m motim_crawler.clipping carregar --marca motim            # simulação: lê o toml e não grava
