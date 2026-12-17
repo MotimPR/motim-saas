@@ -122,6 +122,24 @@ O `config/geo/links/<marca>.toml` continua sendo a fonte das matérias; o painel
 
 A checagem só pede endereço público: host que é IP interno (loopback, rede privada, link-local, reservado, multicast) ou `localhost` não é pedido, e nome de host é conferido na conexão, com o endereço que o DNS devolver, sem proxy. Isso vale para cada salto de redirecionamento, o do robots.txt incluído. O robots.txt é lido por origem (esquema, host e porta) e segue até 5 redirecionamentos. Nada que venha do site derruba a rodada, e as checagens já feitas são gravadas mesmo se ela parar no meio. A checagem nos links reais só roda com o OK do Felipe.
 
+## Classificador de recomendação e tom (`geo.classificacoes` e `geo.rotulos`, MOT-436)
+
+O classificador do monitor de GEO (`src/motim_crawler/geo/classificacao.py`, MOT-431) grava no esquema `geo`, pela `saas_geo_5_classificacoes_e_rotulos` (em `migracoes/a_aplicar/` até ser aplicada):
+
+- `geo.classificacoes`: o que cada modelo disse de cada nome do pool numa resposta (recomendação, tom e o trecho que justifica), ou o erro que invalidou a saída daquele modelo. Uma linha por resposta, nome, classificador e versão da regra: gravar de novo não duplica, e mudar a regra escrita permite classificar de novo sem apagar a anterior. A decisão combinada dos dois modelos não se grava; o Python calcula. Tokens e custo são da chamada inteira e se repetem em cada nome;
+- `geo.rotulos`: o rótulo de uma pessoa para um nome numa resposta (a amostra do MOT-440), um por resposta, nome e rotulador (apelido, sem e-mail).
+
+O acesso segue o de `geo` desde a `saas_geo_3`: RLS ligada e forçada, nenhum grant de tabela, coluna ou sequência a `anon` ou `authenticated`, e nenhuma função de leitura por enquanto (o painel é calculado pelo Python com a chave secreta). A `service_role` só lê e insere nas classificações, e nos rótulos lê, insere e corrige `recomendacao`, `tom` e `rotulado_em`; nada se apaga, a não ser junto com a resposta (`on delete cascade`). As duas tabelas não ligam a auditoria de `banco_central`.
+
+**Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
+
+```bash
+bash banco_central/testes/saas_geo/run_local.sh            # etapa 4: a saas_geo_5 e o ensaio 5
+python -I banco_central/testes/saas_geo/mutantes_5.py
+```
+
+O ensaio 5 sobe com o privilégio padrão hostil de `saas_clipping/`. O PR que move o arquivo para `migracoes/` depois de aplicado troca o caminho no `run_local.sh` e no `mutantes_5.py`.
+
 ## Rotinas (`rotinas/`)
 
 Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.
