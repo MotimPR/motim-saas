@@ -11,7 +11,8 @@
 --      a antiga vira 'sumiu_da_aba'
 --   H  subiu com empresa trocada: dia 1 sem perfil, dia 2 com perfil e outra empresa -> não junta (a chave de nome não bate)
 -- Dia 3 repete o dia 2: nada novo, nada rechaveado, e as divergências são só as de G e H.
--- Cadência fechada: com a coluna C subindo numa cadência fechada, nada muda e entra 'chave_mudou_em_cadencia_fechada'.
+-- Cadência fechada: com a coluna C descendo (o perfil sai da linha) numa cadência fechada, nada muda e entra
+-- 'chave_mudou_em_cadencia_fechada'. A subida em cadência fechada não tem caso aqui.
 do $t$
 declare
   v_est jsonb := jsonb_build_array(jsonb_build_object('codigo', 'teste_mot383', 'nome', 'Teste MOT-383',
