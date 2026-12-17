@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { num, pct, preencher } from "./numeros";
+import { doDicionario, num, pct, preencher } from "./numeros";
 import { escalaBonita, linhasRegua } from "./Secao1";
 import type { Recorte } from "./Recorte";
 import type { ComoLer, LeituraCompleta, LeituraDoRecorte } from "./tipos_secoes";
@@ -193,7 +193,8 @@ export function LinkSeguro({ url, texto }: { url: string; texto?: string | null 
   } catch {
     u = null;
   }
-  if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return <span className="url">{texto || String(url)}</span>;
+  // Endereço com usuário ou senha (http://usuario:senha@host/) também fica texto: o que aparece antes do @ engana.
+  if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password) return <span className="url">{texto || String(url)}</span>;
   return (
     <a href={u.href} rel="noopener noreferrer" target="_blank" className="url">
       {texto || u.href}
@@ -203,7 +204,7 @@ export function LinkSeguro({ url, texto }: { url: string; texto?: string | null 
 
 export function Etiqueta({ L, tipo }: { L: LeituraCompleta; tipo: string }) {
   const pr = tipo === "jornalismo" || tipo === "site_proprio";
-  return <span className={"etiqueta" + (pr ? " pr" : "")}>{L.textos.tipos[tipo] || tipo}</span>;
+  return <span className={"etiqueta" + (pr ? " pr" : "")}>{doDicionario(L.textos.tipos, tipo) || tipo}</span>;
 }
 
 // Réguas com ponto e faixa provável, numa escala comum (concorrentes e fontes; a seção 1 tem as suas, com a mudança).

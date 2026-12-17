@@ -1,4 +1,4 @@
-import { arred, contagem, ddmmaaaa, num, pct, preencher } from "./numeros";
+import { arred, contagem, ddmmaaaa, doDicionario, num, pct, preencher } from "./numeros";
 import { Bloco, decimal, Detalhe, Etiqueta, LinkSeguro, nomeDaIa, Reguas, Rolagem, Tabela, type Contexto, type LinhaRegua, type Pagina } from "./comum";
 import type { LinhaDominio, Quadrante } from "./tipos_secoes";
 
@@ -91,7 +91,7 @@ export function Secao5Fontes({ ctx }: { ctx: Contexto }) {
       <div>
         {tipos.map((t) => (
           <div key={t.k} className={"tipo" + (t.k === "jornalismo" ? " destaque" : "")}>
-            <span className="nome">{L.textos.tipos[t.k] || t.k}</span>
+            <span className="nome">{doDicionario(L.textos.tipos, t.k) || t.k}</span>
             <span className="par" role="img" aria-label={preencher(FT.tipo_aria, { lido: pct(t.lido), citado: pct(t.citado) })}>
               <span className="lido" style={{ width: (maxT ? (t.lido / maxT) * 100 : 0) + "%" }} />
               <span className="citado" style={{ width: (maxT ? (t.citado / maxT) * 100 : 0) + "%" }} />
