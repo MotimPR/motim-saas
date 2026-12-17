@@ -11,8 +11,9 @@
 --      a antiga vira 'sumiu_da_aba'
 --   H  subiu com empresa trocada: dia 1 sem perfil, dia 2 com perfil e outra empresa -> não junta (a chave de nome não bate)
 -- Dia 3 repete o dia 2: nada novo, nada rechaveado, e as divergências são só as de G e H.
--- Cadência fechada: com a coluna C descendo (o perfil sai da linha) numa cadência fechada, nada muda e entra
--- 'chave_mudou_em_cadencia_fechada'. A subida em cadência fechada não tem caso aqui.
+-- Cadência fechada: nada muda no banco. A coluna C desce (o perfil sai da linha) e não gera divergência (MOT-471: a
+-- descida não escreve nada, a inscrição continua valendo); a coluna D sobe (ganha perfil) e entra
+-- 'chave_mudou_em_cadencia_fechada', porque a subida teria de trocar a chave.
 do $t$
 declare
   v_est jsonb := jsonb_build_array(jsonb_build_object('codigo', 'teste_mot383', 'nome', 'Teste MOT-383',
@@ -102,17 +103,20 @@ begin
   end if;
   v_ok := v_ok + 1;
 
-  -- cadência fechada: a coluna C volta a não ter perfil e a cadência está fechada -> nada muda, só a divergência
+  -- cadência fechada: C volta a não ter perfil (descida, sem divergência) e D ganha perfil (subida, com divergência)
   update banco_central.cadencias set fechada_em = now() where id = v_cad;
   r4 := banco_central.carga_central_diaria(jsonb_build_object('estrategias', v_est, 'abas_lidas', '["Aba Teste MOT-383"]'::jsonb,
     'abas', jsonb_build_array(jsonb_build_object('estrategia', 'teste_mot383', 'cadencia_padrao', 'Cadência teste', 'copies', '[]'::jsonb,
       'inscricoes', jsonb_build_array(
-        jsonb_build_object('cadencia', 'Cadência teste', 'nome', 'Teste Pessoa C', 'empresa', 'Empresa Teste Um', 'slug', null, 'linkedin_url', null, 'ref', 'Aba Teste MOT-383!C', 'toques', '[]'::jsonb)))),
+        jsonb_build_object('cadencia', 'Cadência teste', 'nome', 'Teste Pessoa C', 'empresa', 'Empresa Teste Um', 'slug', null, 'linkedin_url', null, 'ref', 'Aba Teste MOT-383!C', 'toques', '[]'::jsonb),
+        jsonb_build_object('cadencia', 'Cadência teste', 'nome', 'Teste Homonimo', 'empresa', 'Empresa Teste Dois', 'slug', 'teste-homonimo-d-mot383', 'linkedin_url', 'https://www.linkedin.com/in/teste-homonimo-d-mot383', 'ref', 'Aba Teste MOT-383!D', 'toques', '[]'::jsonb)))),
     'fotos', '[]'::jsonb), 'teste MOT-383 cadência fechada');
   select resumo->'divergencias' into v_div from banco_central.cargas where id = (r4->>'carga_id')::bigint;
-  if not exists (select 1 from jsonb_array_elements(v_div) d where d->>'tipo' = 'chave_mudou_em_cadencia_fechada' and d->>'ref' = 'Aba Teste MOT-383!C')
-     or exists (select 1 from jsonb_array_elements(v_div) d where d->>'tipo' = 'sumiu_da_aba' and d->>'ref' = 'Aba Teste MOT-383!C')
-     or (select count(*) from banco_central.inscricoes where cadencia_id = v_cad and fonte_ref = 'Aba Teste MOT-383!C') <> 1 then
+  if exists (select 1 from jsonb_array_elements(v_div) d where d->>'ref' = 'Aba Teste MOT-383!C')
+     or not exists (select 1 from jsonb_array_elements(v_div) d where d->>'tipo' = 'chave_mudou_em_cadencia_fechada' and d->>'ref' = 'Aba Teste MOT-383!D')
+     or exists (select 1 from jsonb_array_elements(v_div) d where d->>'tipo' = 'sumiu_da_aba' and d->>'ref' = 'Aba Teste MOT-383!D')
+     or (select count(*) from banco_central.inscricoes where cadencia_id = v_cad and fonte_ref = 'Aba Teste MOT-383!C') <> 1
+     or not exists (select 1 from banco_central.inscricoes where id = v_ins_d and chave_contato like 'nome:%' and pessoa_id is null and excluido_em is null) then
     raise exception 'FALHOU cadência fechada: divergências %', v_div;
   end if;
   v_ok := v_ok + 1;
