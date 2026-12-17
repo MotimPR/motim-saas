@@ -396,6 +396,12 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
 .escolha-dia { display: inline-flex; align-items: center; gap: 8px; }
 .escolha-dia input { font: inherit; font-size: 14px; color: var(--tinta); min-height: 36px; }
 .cockpit { padding: 0 24px 96px; max-width: 1180px; }
+/* Fila de hoje (MOT-477): acima do Painel, com a mesma margem; a lista de pessoas usa a largura toda. */
+.cockpit-topo { padding: 0 24px; max-width: 1180px; }
+.tabela-fila { max-width: none; }
+.tabela-fila td { vertical-align: top; }
+.tabela-fila tr.respondeu td:first-child { box-shadow: inset 3px 0 0 var(--roxo-motim); }
+.contato-fila a, .contato-fila span { overflow-wrap: anywhere; }
 .bloco-cockpit { padding-top: 32px; font: var(--t-corpo); }
 .bloco-cockpit + .bloco-cockpit { margin-top: 24px; border-top: 2px solid var(--tinta); }
 .bloco-cockpit > h2 { font: 900 20px/26px var(--fonte-lato); margin: 0 0 8px; }
@@ -410,4 +416,5 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
 .sem-dado-celula { color: var(--cinza-legenda); }
 @media (max-width: 767px) {
   .cockpit { padding: 0 16px 64px; }
+  .cockpit-topo { padding: 0 16px; }
 }

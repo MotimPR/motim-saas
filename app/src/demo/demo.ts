@@ -3,7 +3,7 @@
 // Mostra também as telas de fora da casca: ?tela=entrar ou ?tela=sem-acesso (e &motivo=fora-do-dominio).
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
-import { COCKPIT_DEMO } from "./cockpit";
+import { COCKPIT_DEMO, FILA_DEMO } from "./cockpit";
 import { MATERIAS_DEMO } from "./materias";
 import { PAINEL_DEMO } from "./secoes";
 
@@ -47,5 +47,8 @@ export const fonteDemo: Fonte = {
   },
   async lerCockpit(dia) {
     return dia ? { ...COCKPIT_DEMO, dia } : COCKPIT_DEMO;
+  },
+  async lerFila(dia) {
+    return dia ? { ...FILA_DEMO, dia } : FILA_DEMO;
   },
 };

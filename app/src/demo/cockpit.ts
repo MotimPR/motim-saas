@@ -1,5 +1,6 @@
 // Números INVENTADOS para o modo de demonstração e os testes do Cockpit de pré-vendas (MOT-455), no formato de
 // cockpit.ler_painel_do_dia (migração cockpit_1). Códigos de estratégia fictícios ("exemplo_*"): nenhum dado do banco.
+import type { FilaDoDia } from "../cockpit/fila";
 import type { PainelDoCockpit } from "../cockpit/painel";
 
 export const COCKPIT_DEMO: PainelDoCockpit = {
@@ -64,4 +65,87 @@ export const COCKPIT_DEMO: PainelDoCockpit = {
       },
     ],
   },
+};
+
+// A Fila de hoje INVENTADA (MOT-477), no formato de cockpit.ler_fila_do_dia (migração cockpit_2). Nomes "Pessoa
+// Exemplo", empresas "Empresa Exemplo", e-mails no domínio reservado exemplo.test, telefones 0000 e perfis de exemplo:
+// nenhum dado do banco.
+export const FILA_DEMO: FilaDoDia = {
+  versao: "cockpit_2",
+  dia: "2026-12-15",
+  escopo: "time inteiro",
+  contagens: { ativas: 12, vence_hoje: 2, atrasadas: 2, sem_data: 7, depois_do_dia: 1 },
+  vence_hoje: [
+    {
+      inscricao: 9001,
+      cadencia: 10,
+      estrategia: "exemplo_alfa",
+      passo: 3,
+      canal: "Telefone",
+      vence_em: "2026-12-15",
+      dias_de_atraso: 0,
+      respondeu: true,
+      ultimo_toque_em: "2026-12-12",
+      nome: "Pessoa Exemplo Um",
+      cargo: "Cargo de exemplo",
+      empresa: "Empresa Exemplo Alfa",
+      email: "pessoa.um@exemplo.test",
+      telefone: "+55 11 0000-0001",
+      linkedin: "https://www.linkedin.com/in/perfil-de-exemplo-0001",
+    },
+    {
+      inscricao: 9002,
+      cadencia: 10,
+      estrategia: "exemplo_alfa",
+      passo: 1,
+      canal: "sem canal",
+      vence_em: "2026-12-15",
+      dias_de_atraso: 0,
+      respondeu: false,
+      ultimo_toque_em: null,
+      nome: "Pessoa Exemplo Dois",
+      cargo: null,
+      empresa: "Empresa Exemplo Beta",
+      email: null,
+      telefone: null,
+      linkedin: "https://www.linkedin.com/in/perfil-de-exemplo-0002",
+    },
+  ],
+  atrasadas: [
+    {
+      inscricao: 9003,
+      cadencia: 102,
+      estrategia: "exemplo_beta",
+      passo: 2,
+      canal: "LinkedIn",
+      vence_em: "2026-12-14",
+      dias_de_atraso: 1,
+      respondeu: true,
+      ultimo_toque_em: "2026-12-09",
+      nome: "Pessoa Exemplo Três",
+      cargo: "Outro cargo de exemplo",
+      empresa: null,
+      email: "pessoa.tres@exemplo.test",
+      telefone: null,
+      linkedin: null,
+    },
+    {
+      inscricao: 9004,
+      cadencia: 102,
+      estrategia: "exemplo_beta",
+      passo: 2,
+      canal: "WhatsApp",
+      vence_em: "2026-12-10",
+      dias_de_atraso: 5,
+      respondeu: false,
+      ultimo_toque_em: "2026-12-08",
+      nome: null,
+      cargo: null,
+      empresa: "Empresa Exemplo Gama",
+      email: null,
+      telefone: "+55 11 0000-0004",
+      linkedin: "https://www.linkedin.com/in/perfil-de-exemplo-0004",
+    },
+  ],
+  sem_dado: { data_do_proximo_toque: "falta: data do próximo toque", tarefas_hubspot: "falta: HubSpot" },
 };
