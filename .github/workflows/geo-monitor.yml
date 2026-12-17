@@ -25,7 +25,7 @@
 #   resposta (MOT-418, PR B; a leitura é do app);
 # - as respostas (JSONL) e o arquivo de falhas da rodada, num único artefato
 #   CIFRADO (.gpg), guardado por 7 dias, para irem do job "rodar" ao job
-#   "gravar" da mesma execução e para o "Re-run failed jobs" do gravar. Cifra com a chave pública da variável
+#   "gravar" da mesma execução e para o "Re-run job" do gravar. Cifra com a chave pública da variável
 #   GEO_ARTEFATO_CHAVE_PUBLICA; só o "gravar" tem a privada
 #   (GEO_ARTEFATO_CHAVE_PRIVADA, no environment geo-banco). Sem a chave, nada
 #   sobe e a execução fica vermelha;
@@ -55,10 +55,17 @@
 # Para remontar e regravar os painéis a partir do banco, sem chamar as IAs
 # (o caso em que o cálculo do painel mudou na main durante uma execução):
 # disparo manual na main com "so_gravar" marcado. As outras entradas não valem
-# nesse disparo. Uma rodada cuja gravação falhou se grava pelo "Re-run failed
-# jobs" do job "gravar" na mesma execução, enquanto o artefato cifrado existe
-# (7 dias): passado isso, as respostas pagas que ficaram fora se perdem. Com a
-# gravação vermelha, o painel não é remontado (sairia de uma rodada pela metade). Fora da main, o disparo "so_gravar" fica vermelho sem fazer nada.
+# nesse disparo. Fora da main, o disparo "so_gravar" fica vermelho sem fazer nada.
+#
+# Gravação que falhou: abrir o job "gravar" da execução e usar o "Re-run job"
+# (o botão de refazer SÓ este job), enquanto o artefato cifrado existe (7
+# dias); passado isso, as respostas pagas que ficaram fora se perdem. NUNCA o
+# "Re-run failed jobs" nem o "Re-run all jobs": quando o "rodar" também ficou
+# vermelho (rodada com motor parado, saída 1, que ainda assim sobe o artefato),
+# eles rodam o "rodar" de novo e pagam as IAs outra vez (revisão da #91, achado
+# 45; MOT-442). O "Re-run job" do gravar reaproveita as saídas do "rodar" da
+# tentativa anterior, inclusive o nome do artefato. Com a gravação vermelha, o
+# painel não é remontado (sairia de uma rodada pela metade).
 
 name: Monitor de GEO
 
@@ -117,8 +124,8 @@ jobs:
     outputs:
       # success quando o artefato cifrado geo-rodada-* desta execução foi guardado.
       respostas: ${{ steps.guardar.outcome }}
-      # O nome do artefato, com a tentativa em que ele foi guardado: o "Re-run failed jobs" do job gravar roda numa
-      # tentativa nova e baixa o artefato pelo nome que este job deixou.
+      # O nome do artefato, com a tentativa em que ele foi guardado: o "Re-run job" do gravar roda numa tentativa nova
+      # e baixa o artefato pelo nome que este job deixou.
       artefato: geo-rodada-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 90
     steps:
@@ -135,6 +142,13 @@ jobs:
           echo "Execução fora da main: a rodada é coletada e guardada como artefato, mas não vai ao banco." >> "$GITHUB_STEP_SUMMARY"
       - name: Instalar o crawler (só a biblioteca padrão)
         run: pip install -e .
+      # A impressão digital da chave que vai cifrar é conferida ANTES das IAs: com a chave trocada, a execução para
+      # aqui, sem pagar nada (revisão da #106, achado 40). O passo "Cifrar as respostas" confere de novo.
+      - name: Conferir a chave que cifra
+        id: chave
+        env:
+          GEO_ARTEFATO_CHAVE_PUBLICA: ${{ vars.GEO_ARTEFATO_CHAVE_PUBLICA }}
+        run: python -m motim_crawler.geo.artefato conferir-chave
       - name: Rodar o pool nas IAs
         id: rodar
         env:
@@ -196,7 +210,7 @@ jobs:
           name: geo-rodada-${{ github.run_id }}-${{ github.run_attempt }}
           # Só o .gpg: o texto claro fica em saida_geo/, fora deste caminho.
           path: cifrado/*.gpg
-          # 7 dias: é a janela do "Re-run failed jobs" do gravar. O arquivo é cifrado; guardar mais não vaza nada.
+          # 7 dias: é a janela do "Re-run job" do gravar. O arquivo é cifrado; guardar mais não vaza nada.
           retention-days: 7
           if-no-files-found: error
 
@@ -234,7 +248,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           # Sem run-id e sem github-token: só a execução corrente. O nome vem do job rodar (needs), com a tentativa em
-          # que ele guardou o artefato; o "Re-run failed jobs" deste job roda numa tentativa nova e acha o mesmo nome.
+          # que ele guardou o artefato; o "Re-run job" deste job roda numa tentativa nova e acha o mesmo nome.
           name: ${{ needs.rodar.outputs.artefato }}
           path: cifrado
       # Decifra, exige verificação de integridade e confere que o pacote é desta execução (run_id) e deste commit.
@@ -255,8 +269,8 @@ jobs:
         run: python -m motim_crawler.geo.banco --dados saida_geo
       # O painel vai depois das respostas, e só com a gravação delas verde (ou no "so_gravar", que não grava respostas):
       # o gravador grava em lotes, e uma gravação que caiu no meio deixaria no banco metade da rodada do dia, e um
-      # painel montado dela mostraria motor sem resposta. A recuperação é o "Re-run failed jobs" do gravar, dentro da
-      # retenção do artefato cifrado (7 dias). O histórico sai do banco, já com a rodada do dia: o painel é montado
+      # painel montado dela mostraria motor sem resposta. A recuperação é o "Re-run job" só do gravar (nunca o "Re-run
+      # failed jobs", que repete o rodar pago quando ele ficou vermelho), dentro da retenção do artefato cifrado (7 dias). O histórico sai do banco, já com a rodada do dia: o painel é montado
       # com o que o app vai ler. Ele vai preso à última rodada da série da marca; rodada com sufixo (2026-12-16-b) não
       # muda isso. Erro de leitura (inclusive contagem que não bate) deixa o passo vermelho, sem painel.
       - name: Ler o histórico do banco

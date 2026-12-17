@@ -103,6 +103,7 @@ def test_o_painel_do_banco_e_igual_ao_painel_dos_arquivos(demo, tmp_path, monkey
     servidor = PostgrestFalso()
     _gravar_no_banco(servidor, dados)
     # Páginas pequenas e um teto do servidor abaixo da página: a leitura tem que juntar tudo e conferir o total.
+    monkeypatch.setattr(historico_banco, "CHAVES_POR_PAGINA", 7)
     monkeypatch.setattr(historico_banco, "RESPOSTAS_POR_PAGINA", 7)
     # Grupos de rodadas menores que a série: a leitura tem que passar por todos, e não só pelo primeiro.
     monkeypatch.setattr(historico_banco, "IDS_POR_LEITURA", 3)
@@ -112,14 +113,37 @@ def test_o_painel_do_banco_e_igual_ao_painel_dos_arquivos(demo, tmp_path, monkey
     assert codigo == SAIDA_OK and f"histórico de motim: {RODADAS_DA_PROVA} rodadas" in saida
     # Paginação por chave (revisão da #91, achado 70): offset relê as linhas puladas e o custo cresce ao quadrado.
     pedidos = [parse_qsl(urlsplit(r.url).query) for r in servidor.requisicoes if "/respostas" in r.url]
-    seguintes = [p for p in pedidos if any(n == "id" for n, _ in p)]
-    assert len(pedidos) > 2 and seguintes and all(dict(p)["id"].startswith("gt.") for p in seguintes)
     assert not any(n == "offset" for p in pedidos for n, _ in p)
+    # Em 2 passos (MOT-442, achado 75): as chaves paginadas por id=gt., sem nenhum campo do registro...
+    de_chaves = [p for p in pedidos if dict(p)["select"] == historico_banco.CHAVES]
+    seguintes = [p for p in de_chaves if any(n == "id" for n, _ in p)]
+    assert len(de_chaves) > 2 and seguintes and all(dict(p)["id"].startswith("gt.") for p in seguintes)
+    # ...e o registro só pelos ids de cada página, cada linha lida uma vez só (o plano Seq Scan + Sort calcularia o
+    # registro de todo o resto do grupo a cada página).
+    de_registro = [p for p in pedidos if dict(p)["select"] == historico_banco.COLUNAS]
+    assert len(de_registro) > 1 and all(dict(p)["id"].startswith("in.(") for p in de_registro)
+    assert len(de_chaves) + len(de_registro) == len(pedidos)
 
     do_banco = _painel_json(tmp_path / "historico", demo / "pools", tmp_path / "banco.json")
     dos_arquivos = _painel_json(so_respostas, demo / "pools", tmp_path / "arquivos.json")
     assert do_banco == dos_arquivos
     assert b"REEXECUCAO-MAIS-NOVA" not in do_banco
+
+
+def test_cada_registro_e_calculado_uma_vez_so(tmp_path, monkeypatch):
+    # MOT-442, achado 75: o falso conta, como o plano Seq Scan + Sort, cada linha do filtro cujo registro o select
+    # pede. Lendo os campos do registro junto com a paginação, cada página pagaria o resto do grupo inteiro.
+    dados = tmp_path / "dados"
+    for dia in ("2026-12-14", "2026-12-15", "2026-12-16"):
+        gravar_arquivo(dados, dia, *(linha(prompt=f"acme-{i:02d}", rodada=dia) for i in range(9)))
+    gravar_arquivo(dados, "2026-12-16.falhas", linha(prompt="acme-99", desfecho="erro", texto=None))
+    servidor = PostgrestFalso()
+    _gravar_no_banco(servidor, dados)
+    monkeypatch.setattr(historico_banco, "CHAVES_POR_PAGINA", 4)
+    monkeypatch.setattr(historico_banco, "RESPOSTAS_POR_PAGINA", 4)
+    servidor.registros_lidos = 0
+    assert _ler(servidor, tmp_path / "h", "acme")[0] == SAIDA_OK
+    assert servidor.registros_lidos == 27
 
 
 def test_nunca_pede_o_cru_nem_o_registro_inteiro(tmp_path):

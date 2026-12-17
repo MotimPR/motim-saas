@@ -8,11 +8,16 @@ privada passar pela tela, por argumento ou por arquivo fora de uma pasta tempor�
 Antes: o environment geo-banco tem que existir (Settings > Environments, regra de branch: só main), a
 SUPABASE_SECRET_KEY tem que estar nele e não no nível do repositório, e o gh tem que estar logado com permissão de
 admin no repositório. O script para se não achar o gpg ou o gh, se o environment não existir ou aceitar outra branch
-além da main, ou se SUPABASE_SECRET_KEY ou GEO_ARTEFATO_CHAVE_PRIVADA estiverem no nível do repositório.
+(ou tag) além da main, ou se SUPABASE_SECRET_KEY ou GEO_ARTEFATO_CHAVE_PRIVADA estiverem no nível do repositório ou
+num segredo da organização visível ao repositório.
 
 Rodar uma vez, com o geo-monitor pausado. Rodar de novo troca o par: o artefato de antes (no máximo 7 dias) deixa de
 abrir, o que não faz falta. A privada não fica em lugar nenhum além do GitHub: para ler um artefato à mão, gera-se
 outro par.
+
+Trocou o par? A impressão digital nova tem que entrar em config/geo-artefato.toml, numa PR mergeada, antes de religar
+o geo-monitor (MOT-433): o job "rodar" só cifra para a chave cuja impressão está nesse arquivo, e recusa (saída 7) a
+variável com outra chave. Até a PR entrar, toda rodada paga as IAs e não grava nada.
 
 Uso:  powershell -ExecutionPolicy Bypass -File ferramentas\gerar_chave_artefato.ps1
       (antes, só as conferências, sem gerar nada: o mesmo com -SoConferir)
@@ -70,14 +75,26 @@ function Assert-Environment {
         "não consegui ler a regra de branch do environment '$Environment'."
     $ramos = (@($regras.branch_policies | ForEach-Object { $_.name }) | Sort-Object) -join ","
     if ($ramos -ne "main") { throw "O environment '$Environment' aceita '$ramos'; tem que aceitar só a main." }
+    # Uma regra do tipo tag com o nome "main" liberaria uma tag chamada main, não a branch.
+    foreach ($regra in @($regras.branch_policies)) {
+        if ($regra.type -ne "branch") { throw "A regra '$($regra.name)' do environment '$Environment' é do tipo '$($regra.type)'; tem que ser branch." }
+    }
     $segredos = Read-GhJson @("secret", "list", "-R", $Repositorio, "--json", "name") "não consegui listar os segredos do repositório."
     $doRepositorio = @($segredos | ForEach-Object { $_.name })
+    # Os segredos da organização que este repositório enxerga: um de mesmo nome também vale para qualquer branch.
+    # Esta leitura pede só acesso de admin ao repositório, não à organização.
+    $daOrganizacao = Read-GhJson @("api", "repos/$Repositorio/actions/organization-secrets") `
+        "não consegui listar os segredos da organização visíveis ao repositório."
+    $doOrganizacao = @($daOrganizacao.secrets | ForEach-Object { $_.name })
     foreach ($nome in @("SUPABASE_SECRET_KEY", "GEO_ARTEFATO_CHAVE_PRIVADA")) {
         if ($doRepositorio -contains $nome) {
             throw "O segredo $nome ainda está no nível do repositório, que qualquer branch lê. Mova-o para o environment '$Environment' e apague o do repositório."
         }
+        if ($doOrganizacao -contains $nome) {
+            throw "Há um segredo $nome na organização, visível a este repositório e a qualquer branch dele. Apague-o ou tire o repositório do acesso dele."
+        }
     }
-    Write-Output "Conferido: o environment '$Environment' aceita só a main, e nenhuma das duas chaves está no nível do repositório."
+    Write-Output "Conferido: o environment '$Environment' aceita só a main, e nenhuma das duas chaves está no nível do repositório nem da organização."
 }
 
 if ($SoConferir) {
@@ -99,20 +116,35 @@ try {
         if ([int]$tamanhos -lt 2) { throw "ensaio: o gpg não exportou a privada." }
     }
     # cmd /c passa os bytes do gpg ao gh sem o PowerShell reescrever o texto; a chave não aparece na tela.
-    # A privada vai primeiro: se ela falhar, a variável continua com a pública antiga, cuja privada ainda existe. Na
-    # ordem inversa, a rodada seguinte cifraria para uma chave cuja privada nunca chegou ao GitHub e se perderia.
+    # A privada vai primeiro: se ELA falhar, nada mudou (a variável continua com a pública antiga, cuja privada ainda
+    # está no segredo). Se a PÚBLICA falhar depois, o par descasa do mesmo jeito: o segredo já tem a privada nova e a
+    # variável, a pública antiga. Por isso, com falha em qualquer um dos dois, o geo-monitor fica pausado e o script é
+    # rodado de novo até o fim (ele sobrescreve os dois). Na ordem inversa seria pior: a variável teria uma pública cuja
+    # privada nunca chegou ao GitHub.
     $privada = "`"$gpg`" --homedir `"$casa`" --batch --pinentry-mode loopback --passphrase= --armor --export-secret-keys | `"$gh`" secret set GEO_ARTEFATO_CHAVE_PRIVADA -R $Repositorio --env $Environment"
     $publica = "`"$gpg`" --homedir `"$casa`" --batch --armor --export | `"$gh`" variable set GEO_ARTEFATO_CHAVE_PUBLICA -R $Repositorio"
     if (-not $Ensaio) {
         cmd /c $privada
         if ($LASTEXITCODE -ne 0) { throw "falhou ao gravar o segredo GEO_ARTEFATO_CHAVE_PRIVADA; a variável não foi tocada." }
         cmd /c $publica
-        if ($LASTEXITCODE -ne 0) { throw "falhou ao gravar a variável GEO_ARTEFATO_CHAVE_PUBLICA; rode de novo (o segredo é sobrescrito)." }
+        if ($LASTEXITCODE -ne 0) { throw "falhou ao gravar a variável GEO_ARTEFATO_CHAVE_PUBLICA, e o segredo já tem a privada nova: o par está descasado. Deixe o geo-monitor pausado e rode de novo (os dois são sobrescritos)." }
     }
 
     $impressao = (& $gpg --homedir $casa --batch --with-colons --list-keys | Select-String '^fpr:' | Select-Object -First 1).ToString().Split(':')[9]
     Write-Output ($(if ($Ensaio) { "Ensaio, nada gravado no GitHub." } else { "Par gravado." }) + " Impressão digital da chave: $impressao")
     Write-Output "Confira: gh variable list -R $Repositorio  e  gh secret list -R $Repositorio --env $Environment"
+    # MOT-433: o job "rodar" só cifra para a impressão fixada no repositório.
+    $arquivoFixado = Join-Path (Split-Path $PSScriptRoot) "config\geo-artefato.toml"
+    $fixada = ""
+    if (Test-Path $arquivoFixado) {
+        $achado = Select-String -Path $arquivoFixado -Pattern '^impressao_digital\s*=\s*"([0-9A-F]{40})"' | Select-Object -First 1
+        if ($achado) { $fixada = $achado.Matches[0].Groups[1].Value }
+    }
+    if ($fixada -eq $impressao) {
+        Write-Output "A impressão digital é a fixada em config\geo-artefato.toml."
+    } else {
+        Write-Output "ATENÇÃO: config\geo-artefato.toml fixa '$fixada'. Antes de religar o geo-monitor, troque-a por $impressao numa PR e espere o merge: até lá, toda rodada paga as IAs e fica vermelha no passo de cifrar."
+    }
 }
 finally {
     if (Test-Path $gpgconf) { & $gpgconf --homedir $casa --kill all }

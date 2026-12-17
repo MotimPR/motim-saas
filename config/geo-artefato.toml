@@ -1,0 +1,15 @@
+# A chave pública que pode cifrar a rodada do dia do monitor de GEO (MOT-433).
+#
+# O job "rodar" do geo-monitor.yml cifra com a chave da variável de repositório GEO_ARTEFATO_CHAVE_PUBLICA e recusa
+# (saída 7, nada sobe) quando a impressão digital dela não é esta. Quem edita a variável não edita este arquivo: ele
+# muda só por PR, e a main só aceita merge do Felipe. Assim, trocar a variável pela chave de outra pessoa não faz a
+# rodada do dia, que vai num artefato público, sair cifrada para essa pessoa.
+#
+# Trocou o par (ferramentas/gerar_chave_artefato.ps1)? A impressão digital nova vem aqui, numa PR mergeada ANTES da
+# rodada seguinte. Até ela entrar, toda rodada paga as IAs, fica vermelha no passo "Cifrar as respostas" e nada sobe
+# nem é gravado: pausar o geo-monitor antes de trocar o par.
+# Fica fora de config/geo/ de propósito: lá, um .toml vira pool de marca, e a árvore entra na conferência do cálculo
+# do painel.
+#
+# Gerada em 17/12/2026 (MOT-418, PR B). 40 caracteres hexadecimais, em maiúsculas, como o gpg mostra.
+impressao_digital = "23880D54CF83FFA8A55CA569142296AFACA0E3AB"
