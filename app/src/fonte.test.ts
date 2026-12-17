@@ -4,15 +4,88 @@ import { describe, expect, it, vi } from "vitest";
 // mostraria "tente de novo" para sempre. Os códigos foram medidos em produção em 17/12/2026: PGRST106 com o esquema
 // cockpit fora dos "Exposed schemas" e PGRST202 com função que não existe.
 
-const resposta = vi.hoisted(() => ({ atual: { data: null as unknown, error: null as unknown } }));
+const resposta = vi.hoisted(() => ({
+  atual: { data: null as unknown, error: null as unknown },
+  // Para os Links de PR (MOT-468): o servidor falso, com as linhas e o teto de linhas por resposta (o max_rows).
+  linhas: [] as unknown[],
+  maxRows: 1000,
+  pedidos: [] as Array<[number, number]>,
+}));
 
 vi.mock("./supabase", () => ({
   supabase: () => ({
-    schema: () => ({ rpc: async () => resposta.atual }),
+    schema: () => ({
+      rpc: () =>
+        Object.assign(Promise.resolve(resposta.atual), {
+          range: async (de: number, ate: number) => {
+            resposta.pedidos.push([de, ate]);
+            const fim = Math.min(ate + 1, de + resposta.maxRows);
+            return { data: resposta.linhas.slice(de, fim), error: null };
+          },
+        }),
+    }),
   }),
 }));
 
-const { ErroDeLeitura, fonteSupabase } = await import("./fonte");
+const { ErroDeLeitura, fonteSupabase, lerEmPaginas, TETO_DE_PAGINAS } = await import("./fonte");
+
+const materias = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1 }));
+
+describe("Links de PR: a leitura não para no teto de linhas da API (MOT-468)", () => {
+  it("com 2500 matérias e teto de 1000, chegam as 2500, na ordem, sem repetir", async () => {
+    resposta.linhas = materias(2500);
+    resposta.maxRows = 1000;
+    resposta.pedidos = [];
+    const lidas = await fonteSupabase.listarMaterias("motim");
+    expect(lidas.map((m) => m.id)).toEqual(materias(2500).map((m) => m.id));
+    expect(resposta.pedidos).toEqual([
+      [0, 999],
+      [1000, 1999],
+      [2000, 2999],
+      [2500, 3499],
+    ]);
+  });
+
+  it("com teto do projeto menor que a página (300), nenhuma linha se perde", async () => {
+    resposta.linhas = materias(1001);
+    resposta.maxRows = 300;
+    resposta.pedidos = [];
+    const lidas = await fonteSupabase.listarMaterias("motim");
+    expect(lidas.map((m) => m.id)).toEqual(materias(1001).map((m) => m.id));
+    expect(resposta.pedidos[1]).toEqual([300, 1299]);
+  });
+
+  it("exatamente no teto (1000) e cadastro vazio", async () => {
+    resposta.maxRows = 1000;
+    resposta.linhas = materias(1000);
+    expect(await fonteSupabase.listarMaterias("motim")).toHaveLength(1000);
+    resposta.linhas = [];
+    expect(await fonteSupabase.listarMaterias("motim")).toEqual([]);
+  });
+
+  it("erro numa página do meio vira erro de leitura, não lista pela metade", async () => {
+    let n = 0;
+    const erro = await lerEmPaginas("teste", async () =>
+      ++n === 2 ? { data: null, error: { message: "caiu" } } : { data: materias(1000), error: null },
+    ).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroDeLeitura);
+  });
+
+  it("resposta que não é lista vira erro de leitura", async () => {
+    const erro = await lerEmPaginas("teste", async () => ({ data: { x: 1 }, error: null })).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroDeLeitura);
+  });
+
+  it("servidor que ignora o intervalo não gira para sempre: estoura o teto de páginas com erro", async () => {
+    let n = 0;
+    const erro = await lerEmPaginas("teste", async () => {
+      n++;
+      return { data: materias(5), error: null };
+    }).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroDeLeitura);
+    expect(n).toBe(TETO_DE_PAGINAS);
+  });
+});
 
 describe("fonteSupabase.lerCockpit", () => {
   it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {
