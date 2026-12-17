@@ -6,8 +6,11 @@
 # sua do ambiente (README, "Monitor de GEO"). Os pools de perguntas ficam em
 # config/geo/<marca>.toml, um arquivo por marca.
 #
-# Trocar qualquer valor daqui muda a série: cada resposta gravada leva a
-# versão deste arquivo (hash) para a quebra ficar visível na leitura.
+# Cada resposta gravada leva a versão da configuração, para a mudança ficar
+# visível na leitura. A versão cobre só o que muda a resposta (MOT-432): a
+# instrução, o país, o fuso, o max_tokens e, de cada IA ligada, o modelo, as
+# buscas e as opções. Ligar ou desligar uma IA também muda. Preço, selo,
+# timeout, tentativas, paralelo e comentários não mudam a versão.
 
 [coleta]
 # Instrução de sistema, igual em todos os motores. Pede a busca porque a

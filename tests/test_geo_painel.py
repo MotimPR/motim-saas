@@ -85,8 +85,9 @@ def test_serie_janelas_e_eventos(demo):
     assert "insuficiente" in dados["visao_geral"]["tudo"]["todas"]["claude"]["comparacao"]
 
 
-def _demo_com_versoes_do_pool(pasta: Path, relogio, versoes: dict[int, str]) -> dict:
-    """A demonstração com ``pool_versao`` regravado por dia (índice do dia na série -> versão gravada)."""
+def _demo_com_versoes_do_pool(pasta: Path, relogio, versoes: dict[int, str], campo: str = "pool_versao") -> dict:
+    """A demonstração com ``campo`` (``pool_versao`` ou ``config_versao``) regravado por dia (índice do dia na série ->
+    versão gravada)."""
     geo_demo.gerar(pasta)
     pool = carregar_pool(pasta / "pools" / "motim.toml")
     dias = sorted(p.stem for p in (pasta / "dados" / "rodadas").glob("????-??-??.jsonl"))
@@ -99,8 +100,8 @@ def _demo_com_versoes_do_pool(pasta: Path, relogio, versoes: dict[int, str]) -> 
             except json.JSONDecodeError:
                 linhas.append(bruta)
                 continue
-            if isinstance(linha, dict) and "pool_versao" in linha:
-                linha["pool_versao"] = versao
+            if isinstance(linha, dict) and campo in linha:
+                linha[campo] = versao
             linhas.append(json.dumps(linha, ensure_ascii=False))
         arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8", newline="\n")
     tipos = painel.carregar_tipos(pasta / "pools" / "tipos_de_fonte.toml")
@@ -128,8 +129,50 @@ def test_troca_de_perguntas_de_verdade_continua_recomecando_a_comparacao(tmp_pat
     assert [e["dia"] for e in pool] == [dados["dias"][30]]
     assert pool[0]["texto"] == f"pool de perguntas: aaaaaaaaaaaa para {dados['marca']['pool_versao']}"
     # A frase da leitura sai do mesmo evento, na janela que o contém.
-    assert any("pool de perguntas: aaaaaaaaaaaa" in f and "A comparação recomeça nessa data." in f
-               for f in _textos(dados))
+    assert any("pool de perguntas: aaaaaaaaaaaa" in f and "podem não ser comparáveis" in f for f in _textos(dados))
+
+
+def _todos_os_dias(versao_ate: str, ate: int, versao_depois: str, total: int = 40) -> dict[int, str]:
+    return {i: versao_ate if i < ate else versao_depois for i in range(total)}
+
+
+@pytest.mark.parametrize(("antiga", "nova"), [
+    ("123259360a33", "5c89f61f4a5e"),  # a versão de 16/12 e a mesma configuração pela regra nova
+    ("b8cf21da249a", "679be4008f3c"),
+    ("099db70f68cb", "679be4008f3c"),  # só o modelo do Gemini desligado mudou entre as duas
+])
+def test_versao_da_configuracao_do_tempo_do_arquivo_nao_vira_evento(tmp_path, relogio_modulo, antiga, nova):
+    # As rodadas gravadas com o hash do arquivo inteiro seguidas das gravadas com a regra do MOT-432, para a mesma
+    # configuração: nenhum evento de configuração e nenhum aviso de mudança na leitura.
+    dados = _demo_com_versoes_do_pool(tmp_path, relogio_modulo, _todos_os_dias(antiga, 20, nova), "config_versao")
+    assert dados["eventos"]["gerais"] == []
+    assert not any("configuração:" in f for f in _textos(dados))
+
+
+def test_mudanca_de_configuracao_de_verdade_continua_virando_evento(tmp_path, relogio_modulo):
+    # 123259360a33 (o tempo do arquivo) é a mesma configuração que 5c89f61f4a5e; a troca real é para 8a49234aa921.
+    versoes = {i: "123259360a33" for i in range(10)} | {i: "5c89f61f4a5e" for i in range(10, 25)} | \
+              {i: "8a49234aa921" for i in range(25, 40)}
+    dados = _demo_com_versoes_do_pool(tmp_path, relogio_modulo, versoes, "config_versao")
+    gerais = dados["eventos"]["gerais"]
+    assert [(e["tipo"], e["dia"]) for e in gerais] == [("config_versao", dados["dias"][25])]
+    assert gerais[0]["texto"] == "configuração: 5c89f61f4a5e para 8a49234aa921"
+    frases = [f for f in _textos(dados) if "configuração: 5c89f61f4a5e" in f]
+    # A frase da leitura sai do mesmo evento e diz o que o painel faz: marca o dia e não recomeça nada.
+    assert any("podem não ser comparáveis" in f for f in frases) and not any("recomeça" in f for f in frases)
+
+
+def test_evento_de_configuracao_nao_corta_a_media(demo):
+    # O texto do painel diz que só a troca de modelo recomeça a média: o Claude não trocou de modelo, e a média dele
+    # segue no dia da troca de configuração da demonstração.
+    dados = demo["dados"]
+    troca = geo_demo.DIA_TROCA_MODELO
+    assert [e["dia"] for e in dados["eventos"]["gerais"]] == [dados["dias"][troca]]
+    assert dados["eventos"]["por_motor"]["claude"] == []
+    medias = dados["evolucao"]["todas"]["claude"]["medias"]["mencionada"]
+    assert all(m is not None for m in medias[troca:troca + 4])
+    assert any("Depois de uma troca de modelo, a média recomeça." in f for f in _textos(dados))
+    assert not any("A comparação recomeça nessa data" in f and "configuração" in f for f in _textos(dados))
 
 
 def _textos(valor) -> list[str]:

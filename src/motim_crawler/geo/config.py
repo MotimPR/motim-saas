@@ -4,17 +4,23 @@ Toda chave é obrigatória e chave desconhecida é erro. O caminho vem, nesta
 ordem, do argumento da CLI, de ``MOTIM_GEO_CONFIG`` e do ``config/geo.toml``
 na raiz do repositório. Nada é lido na importação do módulo.
 
-A versão da configuração é o começo do sha256 do arquivo: cada resposta
-gravada a leva, para que uma troca de modelo ou de instrução apareça como
-quebra da série, e não como efeito.
+A versão da configuração cobre só o que muda a resposta das IAs (MOT-432):
+a instrução, o país, o fuso e o teto de saída, e o modelo, as buscas e as
+opções de cada IA ligada. Cada resposta gravada a leva, para que uma troca
+desses valores apareça como mudança de configuração, e não como efeito. Preço,
+selo, timeout, tentativas, paralelo, comentários e os campos de uma IA
+desligada ficam fora: mexer neles não muda a versão. Até o MOT-432 a versão
+era o hash do arquivo inteiro; ``VERSOES_DO_ARQUIVO`` traduz as que foram
+gravadas assim.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
@@ -46,7 +52,18 @@ OPCOES_MOTOR: Mapping[str, Mapping[str, object]] = MappingProxyType({
     "gemini": {"raciocinio": ("minimal", "low", "medium", "high")},
 })
 
-_CHAVES_COLETA ={"instrucao", "pais", "fuso", "max_tokens", "timeout_segundos", "tentativas", "paralelo"}
+# As versões gravadas no tempo do hash do arquivo inteiro (antes do MOT-432), traduzidas para a regra nova. São as
+# cinco versões que o config/geo.toml teve no git, todas de 15/12/2026; a regra nova foi calculada sobre o arquivo de
+# cada commit. Tabela fechada: valor fora dela segue como está.
+VERSOES_DO_ARQUIVO: Mapping[str, str] = MappingProxyType({
+    "9ecc66c5aa52": "8a49234aa921",  # 97b5c46: só o Claude ligado
+    "099db70f68cb": "679be4008f3c",  # 1ce1b32: Claude e ChatGPT
+    "b8cf21da249a": "679be4008f3c",  # edb90dc: Claude e ChatGPT (só o Gemini desligado mudou de modelo)
+    "bd1f25c44097": "f0978f54dee9",  # 5994854: Claude, ChatGPT e Perplexity
+    "123259360a33": "5c89f61f4a5e",  # 623b48b: as quatro
+})
+
+_CHAVES_COLETA = {"instrucao", "pais", "fuso", "max_tokens", "timeout_segundos", "tentativas", "paralelo"}
 _CHAVES_MOTOR = {"ativo", "modelo", "selo", "buscas_max", "preco_entrada", "preco_saida", "preco_busca", "opcoes"}
 
 
@@ -88,6 +105,23 @@ class ConfigGeo:
 
     def ativos(self) -> tuple[ConfigMotor, ...]:
         return tuple(m for m in self.motores.values() if m.ativo)
+
+
+def versao_da_configuracao(config: ConfigGeo) -> str:
+    """O hash do que muda a resposta, num JSON canônico; o campo ``versao`` do próprio ``config`` não entra."""
+    canonico = {
+        "coleta": {"instrucao": config.instrucao, "pais": config.pais, "fuso": config.fuso,
+                   "max_tokens": config.max_tokens},
+        "motores": {m.nome: {"modelo": m.modelo, "buscas_max": m.buscas_max, "opcoes": dict(m.opcoes)}
+                    for m in config.ativos()},
+    }
+    bruto = json.dumps(canonico, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(bruto).hexdigest()[:12]
+
+
+def versao_comparavel(valor: str) -> str:
+    """A versão gravada numa linha, traduzida para a regra nova quando ela é do tempo do hash do arquivo."""
+    return VERSOES_DO_ARQUIVO.get(valor, valor)
 
 
 def caminho_config(argumento: str | None = None) -> Path:
@@ -188,7 +222,7 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigGeo:
                             f"(conhecidos: {', '.join(MOTORES)})")
     if not isinstance(coleta["instrucao"], str):
         raise ErroConfigGeo("[coleta] instrucao precisa ser texto (pode ser vazio)")
-    return ConfigGeo(
+    config = ConfigGeo(
         instrucao=coleta["instrucao"].strip(),
         pais=_texto("[coleta] pais", coleta["pais"], sem_espaco=True).upper(),
         fuso=_texto("[coleta] fuso", coleta["fuso"], sem_espaco=True),
@@ -197,4 +231,5 @@ def carregar_config(caminho: Path | str | None = None) -> ConfigGeo:
         tentativas=_inteiro("[coleta] tentativas", coleta["tentativas"], 1, 6),
         paralelo=_inteiro("[coleta] paralelo", coleta["paralelo"], 1, 16),
         motores=MappingProxyType({nome: _motor(nome, motores[nome]) for nome in MOTORES if nome in motores}),
-        versao=hashlib.sha256(bruto).hexdigest()[:12])
+        versao="")
+    return replace(config, versao=versao_da_configuracao(config))

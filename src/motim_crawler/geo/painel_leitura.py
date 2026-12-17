@@ -678,7 +678,9 @@ def conferir_coleta(dados: dict, r: Recorte, t: TextoDaMarca) -> dict:
                   "titulo": "Mesmas perguntas e configuração no período" if not gerais else
                   "As perguntas ou a configuração mudaram no período",
                   "texto": "Nenhuma mudança." if not gerais else
-                  "; ".join(f"{e['texto']} em {ddmm(e['dia'])}" for e in gerais) + ". A comparação recomeça nessa data."})
+                  "; ".join(f"{e['texto']} em {ddmm(e['dia'])}" for e in gerais) +
+                  ". Os números de antes e de depois dessa data podem não ser comparáveis. O dia está marcado no "
+                  "gráfico de evolução."})
     for m, e in trocas:
         itens.append({"ok": False, "titulo": f"{maiuscula(ia(m, 'sujeito'))} trocou de modelo em {ddmm(e['dia'])}",
                       "texto": f"{maiuscula(e['texto'])}. A comparação {ia(m, 'de')} recomeça nessa data. Está marcado "
@@ -1032,7 +1034,8 @@ def textos_das_secoes(dados: dict, t: TextoDaMarca) -> dict:
                 ("O que mostram", f"Cada ponto é um dia de coleta. A linha é a média dos últimos {dias_media} dias, "
                                   "que tira o sobe e desce de um dia para o outro."),
                 ("Marcas no gráfico", "A linha tracejada marca o dia em que a IA trocou de modelo, ou em que as "
-                                      "perguntas ou a configuração mudaram. Depois dela, a média recomeça."),
+                                      "perguntas ou a configuração mudaram. Depois de uma troca de "
+                                      "modelo, a média recomeça."),
                 ("O que fazer com isso", "Leia a tendência pela linha, porque um ponto sozinho oscila demais. Para "
                                          "ver o efeito de uma matéria, compare a linha antes e depois da "
                                          "publicação.")),
