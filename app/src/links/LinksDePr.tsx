@@ -18,6 +18,7 @@ import {
   type Textos,
 } from "./materias";
 import { tipoDeLink } from "./tiposDeLink";
+import { MesPronto } from "./MesPronto";
 
 // O módulo Links de PR (MOT-465; PRD do SaaS, seção 4, funcionalidades 3, 4 e 5, para a persona Malu): a lista das
 // matérias da marca, lida só por clipping.listar_materias, com o selo de link vivo da última checagem, filtros, busca e
@@ -82,6 +83,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   return (
     <>
       {cabecalho}
+      <MesPronto materias={carga.materias} textos={T.mes} tipos={T.tipos} />
       <ListaDeMaterias T={T} materias={carga.materias} filtros={filtros} aoMudar={setFiltros} />
     </>
   );
