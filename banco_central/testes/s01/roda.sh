@@ -59,10 +59,25 @@ create schema if not exists vault;
 create table if not exists vault.decrypted_secrets (name text primary key, decrypted_secret text);
 insert into vault.decrypted_secrets values ('motim_lapide_segredo', 'segredo só de teste') on conflict do nothing;
 SQL
+# E o pedaço do esquema auth do Supabase que as migrações saas_geo usam: o mesmo arquivo do ensaio saas_geo, sem
+# as linhas que criam os papéis (eles já foram criados acima).
+grep -v '^create role' "$AQUI/../saas_geo/0_auth_minimo_local.sql" | $PSQL -d s01_teste_base -q -v ON_ERROR_STOP=1
+
+# Migrações de dado com trava (contam pessoas reais antes de mudar) não aplicam num banco vazio. Para cada uma, a pasta
+# sementes/ guarda o mínimo de dado inventado que a trava pede (<migração>.antes.sql) e a limpeza dele (<migração>.depois.sql).
+# O arquivo da migração não muda. Ver sementes/LEIA-ME.md (MOT-427).
+SEMENTES=$(cd "$AQUI/../sementes" && pwd)
+semente() {
+  local s="$SEMENTES/$(basename "${1#zz_}" .sql).$2.sql"
+  [ -f "$s" ] || return 0
+  $PSQL -d s01_teste_base -q -1 -v ON_ERROR_STOP=1 < "$s" > /dev/null 2> "$TMP/erro.txt" || { echo "FALHOU a semente $(basename "$s")"; cat "$TMP/erro.txt"; exit 1; }
+}
 
 n=0
 while read -r f; do
+  semente "$f" antes
   $PSQL -d s01_teste_base -q -1 -v ON_ERROR_STOP=1 < "$TMP/$f" > /dev/null 2> "$TMP/erro.txt" || { echo "FALHOU ao aplicar $f"; cat "$TMP/erro.txt"; exit 1; }
+  semente "$f" depois
   n=$((n + 1))
 done < "$TMP/ordem.txt"
 echo "cadeia aplicada: $n migrações"
