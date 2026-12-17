@@ -2,10 +2,12 @@
 # Ensaio das migrações saas_geo num Postgres 17 descartável (Docker), sem tocar o Supabase.
 # Uso, da raiz do repositório: bash banco_central/testes/saas_geo/run_local.sh
 # Etapa 1: aplica a saas_geo_1 e a saas_geo_2 e roda os ensaios 1 e 2. Etapa 2: aplica por cima a saas_geo_3 e roda o
-# ensaio 3 (depois da saas_geo_3 o ensaio 1 não vale mais: a conta logada perde o select direto).
+# ensaio 3 (depois da saas_geo_3 o ensaio 1 não vale mais: a conta logada perde o select direto). Etapa 3: aplica por cima
+# a saas_geo_4 e roda o ensaio 4 (depois da saas_geo_4 o ensaio 3 não vale mais: o membro de teste dele tem e-mail de conta
+# fora de @motim.cc).
 # MIGRACAO=<arquivo> troca a saas_geo_1 ensaiada, MIGRACAO2=<arquivo> troca a saas_geo_2 (MIGRACAO2=<arquivo vazio> ensaia
-# sem ela) e MIGRACAO3=<arquivo> troca a saas_geo_3: usados para conferir que o ensaio pega erro. Sai 0 só se todos os
-# casos dos três ensaios derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
+# sem ela) MIGRACAO3=<arquivo> troca a saas_geo_3 e MIGRACAO4=<arquivo> troca a saas_geo_4: usados para conferir que o ensaio pega erro. Sai 0 só se todos os
+# casos dos quatro ensaios derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
@@ -60,4 +62,9 @@ rodar < "${MIGRACAO3:-$raiz/banco_central/migracoes/20261216220343_saas_geo_3_le
 saida3="$(rodar < "$aqui/3_leitura_por_funcao.sql" 2>&1 || true)"
 echo "$saida3"
 conferir saas_geo_3 "$saida3" "g1,g2,g3,g4,g5,g6,g7,g8,g9,g10,e1" || codigo=1
+
+rodar < "${MIGRACAO4:-$raiz/banco_central/migracoes/a_aplicar/20261217013952_saas_geo_4_acesso_por_dominio.sql}"
+saida4="$(rodar < "$aqui/4_acesso_por_dominio.sql" 2>&1 || true)"
+echo "$saida4"
+conferir saas_geo_4 "$saida4" "h1,h2,h3,h4,h5,h6,h7,h8,h9,e1" || codigo=1
 exit "$codigo"

@@ -2,8 +2,10 @@
 #
 # A suíte não usa rede nem credencial (uma fixture apaga as chaves do ambiente
 # e falha se o urllib ou o smtplib reais forem chamados), então este workflow
-# não lê nenhum segredo. Os testes do esquema Postgres são pulados sem o extra
-# [postgres] e sem os binários, como na máquina local.
+# não lê nenhum segredo. Os testes do esquema Postgres (test_pg_esquema.py e
+# test_pg_migracoes.py) rodam no Linux, contra um Postgres descartável local por
+# socket Unix, sem rede: o job instala o extra [postgres] e confere que não vão
+# ser pulados. No Windows (sem socket Unix), são pulados, como na máquina local.
 #
 # No push na main e no disparo manual, roda no Linux e no Windows: o crawler é
 # operado numa máquina Windows (o Agendador de Tarefas, o lançador e o
@@ -45,7 +47,35 @@ jobs:
         with:
           python-version: "3.12"
       - name: Instalar o crawler com as dependências de teste
+        if: runner.os != 'Linux'
         run: python -m pip install -e ".[teste]"
+      # No Linux, também o extra [postgres] (psycopg) e os binários do Postgres
+      # (initdb, pg_ctl, postgres) que tests/pg_descartavel.py usa por socket
+      # Unix. A imagem ubuntu-latest já traz o Postgres em
+      # /usr/lib/postgresql/<versão>/bin (com o serviço parado); o apt só entra
+      # se a imagem deixar de trazer.
+      - name: Instalar o crawler com as dependências de teste e do Postgres
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install -e ".[teste,postgres]"
+          if ! ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql
+          fi
+      # Sem esta conferência, faltar o psycopg ou um binário faria os testes do
+      # Postgres serem pulados em silêncio, com o job verde.
+      - name: Conferir que os testes do Postgres vão rodar
+        if: runner.os == 'Linux'
+        run: |
+          python - <<'EOF'
+          import sys
+          sys.path.insert(0, "tests")
+          from pg_descartavel import motivo_para_pular, pasta_binarios
+          motivo = motivo_para_pular()
+          if motivo:
+              sys.exit(f"os testes do Postgres seriam pulados: {motivo}")
+          print(f"binários do Postgres em {pasta_binarios()}")
+          EOF
       - name: Rodar a suíte
         run: python -m pytest -q -p no:cacheprovider
 
