@@ -4,7 +4,7 @@
 ``python -m motim_crawler.geo.artefato decifrar --arquivo ARQUIVO.gpg --destino DIR``
 ``python -m motim_crawler.geo.artefato conferir-chave``
 
-- ``cifrar`` (job ``rodar``): empacota ``DIR/rodadas/*.jsonl`` (respostas e falhas) num tar, com um ``execucao.json``
+- ``cifrar`` (job ``rodar``): empacota ``DIR/rodadas/*.jsonl`` (respostas, falhas e classificações) num tar, com um ``execucao.json``
   que prende o pacote à execução (``GITHUB_RUN_ID``, ``GITHUB_RUN_ATTEMPT`` e ``GITHUB_SHA``), e cifra com a chave
   PÚBLICA de ``GEO_ARTEFATO_CHAVE_PUBLICA`` (uma variável do repositório, não um segredo). Quem roda o pool não tem
   como abrir o que cifrou. Antes de cifrar, confere que a impressão digital dessa chave é a fixada no repositório, em
@@ -176,8 +176,10 @@ def _nome_de_rodada(nome: str) -> bool:
     if not nome.endswith(".jsonl"):
         return False
     base = nome[:-len(".jsonl")]
-    if base.endswith(rodadas.SUFIXO_FALHAS):
-        base = base[:-len(rodadas.SUFIXO_FALHAS)]
+    for sufixo in rodadas.SUFIXOS:
+        if base.endswith(sufixo):
+            base = base[:-len(sufixo)]
+            break
     try:
         rodadas.conferir_rodada(base)
     except rodadas.ErroRodada:
@@ -186,7 +188,7 @@ def _nome_de_rodada(nome: str) -> bool:
 
 
 def empacotar(dados: Path, execucao: Mapping[str, str]) -> bytes:
-    """O tar (gzip) com ``execucao.json`` e ``rodadas/<rodada>[.falhas].jsonl``. Sem nenhuma rodada, é erro."""
+    """O tar (gzip) com ``execucao.json`` e ``rodadas/<rodada>[.falhas|.classificacoes].jsonl``. Sem nenhuma rodada, é erro."""
     pasta = Path(dados) / "rodadas"
     arquivos = sorted(p for p in pasta.glob("*.jsonl") if p.is_file()) if pasta.is_dir() else []
     fora = [p.name for p in arquivos if not _nome_de_rodada(p.name)]
@@ -274,7 +276,7 @@ def abrir(arquivo: Path, chave_privada: str) -> bytes:
 def desempacotar(pacote: bytes, execucao: Mapping[str, str], destino: Path) -> list[str]:
     """Confere o pacote e grava as rodadas em ``destino/rodadas``. Devolve os nomes gravados.
 
-    Só passa: arquivo comum, sem pasta nem link, com nome ``execucao.json`` ou ``rodadas/<rodada válida>[.falhas].jsonl``,
+    Só passa: arquivo comum, sem pasta nem link, com nome ``execucao.json`` ou ``rodadas/<rodada válida>[.falhas|.classificacoes].jsonl``,
     sem repetição, dentro dos tetos, e com o ``execucao.json`` desta execução (run_id e sha). A tentativa pode ser
     outra: o "Re-run job" do gravar (só dele; o "Re-run failed jobs" repetiria o rodar pago) roda numa tentativa nova
     e abre o pacote da tentativa do rodar.
