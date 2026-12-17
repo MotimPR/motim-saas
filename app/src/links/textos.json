@@ -73,5 +73,44 @@
     "redirecionamentos_demais": "O endereço redirecionou vezes demais.",
     "nunca": "A checagem de link vivo ainda não abriu esta matéria.",
     "desconhecida": "A checagem gravou uma situação que esta tela não conhece."
+  },
+  "mes": {
+    "titulo": "O mês pronto",
+    "explica": "Os indicadores do relatório mensal, contados das matérias cadastradas. O que o cadastro ainda não tem aparece como \"sem dado\", nunca como zero.",
+    "mes": "Mês",
+    "meses": ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"],
+    "rotulo_mes": "{mes}/{ano}",
+    "tabela": "Indicadores do mês",
+    "sem_dado": "sem dado",
+    "cobertura": "{n} de {total} matérias com o dado",
+    "indicadores": {
+      "insercoes": "Inserções",
+      "insercoes_ano": "Inserções no ano, até o mês",
+      "veiculos": "Veículos distintos",
+      "links_vivos": "Links vivos na última checagem",
+      "tier1": "Tier 1",
+      "tier2": "Especializados (tier 2)",
+      "entrevistas": "Entrevistas",
+      "backlinks": "Backlinks",
+      "impactos": "Impactos (audiência dos veículos)",
+      "meta": "Meta contra alcançado",
+      "porta_voz": "Por porta-voz",
+      "pauta": "Por pauta"
+    },
+    "notas": {
+      "tipos": "{lista}",
+      "tipo_item": "{tipo}: {n}",
+      "links_vivos_sem": "A checagem de link vivo ainda não deu resposta para as matérias deste mês.",
+      "tier": "Tier da matéria; sem ele, o tier padrão do veículo.",
+      "tier_sem": "Falta o tier nas matérias e nos veículos.",
+      "entrevistas_sem": "O cadastro ainda não tem como marcar uma entrevista.",
+      "backlinks_sem": "Falta marcar o backlink nas matérias.",
+      "impactos_fonte": "Fonte: {fontes}.",
+      "impactos_sem": "Falta o alcance dos veículos nas matérias.",
+      "meta_sem": "A meta do cliente ainda não está cadastrada.",
+      "porta_voz_sem": "Falta o porta-voz nas matérias.",
+      "pauta_sem": "Falta a pauta nas matérias.",
+      "lista_item": "{nome} ({n})"
+    }
   }
 }

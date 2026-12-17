@@ -1,0 +1,129 @@
+import { useId, useMemo, useState } from "react";
+import type { Materia } from "../fonte";
+import { doDicionario, num, preencher } from "../painel/numeros";
+import { indicadoresDoMes, mesesComMateria, type Coberto, type MateriaDoMes } from "./mes";
+import { TEXTOS_PADRAO, type Textos } from "./materias";
+
+// O mês pronto (MOT-485): os indicadores do relatório mensal de um mês, calculados no app das matérias que a lista já
+// leu (clipping.listar_materias). Não pede nada novo ao banco. Indicador sem dado aparece como "sem dado", nunca zero.
+
+export type TextosMes = Textos["mes"];
+export const TEXTOS_MES_PADRAO: TextosMes = TEXTOS_PADRAO.mes;
+
+// Estilo mínimo em linha: o painel não mexe no estilo.css, que outros lotes também editam.
+const GRADE = { margin: "16px 0 0", padding: 0 } as const;
+const LINHA = { display: "grid", gridTemplateColumns: "minmax(180px, 1fr) minmax(90px, auto) 2fr", gap: "4px 16px", padding: "8px 0", borderBottom: "1px solid var(--fundo-cinza)" } as const;
+const VALOR = { margin: 0, fontWeight: 900 } as const;
+const NOTA = { margin: 0, color: "var(--grafite)" } as const;
+
+type Linha = { chave: string; nome: string; valor: string | null; nota: string };
+
+export function rotuloDoMes(T: TextosMes, mes: string): string {
+  const i = Number(mes.slice(5, 7)) - 1;
+  return preencher(T.rotulo_mes, { mes: T.meses[i] ?? mes.slice(5, 7), ano: mes.slice(0, 4) });
+}
+
+export function MesPronto({
+  materias,
+  textos = TEXTOS_MES_PADRAO,
+  tipos = TEXTOS_PADRAO.tipos,
+}: {
+  materias: Materia[];
+  textos?: TextosMes;
+  tipos?: Record<string, string>;
+}) {
+  const T = textos;
+  const meses = useMemo(() => mesesComMateria(materias), [materias]);
+  const [escolhido, setEscolhido] = useState<string>("");
+  const mes = meses.includes(escolhido) ? escolhido : (meses[0] ?? "");
+  const id = useId();
+  const ind = useMemo(() => (mes ? indicadoresDoMes(materias as MateriaDoMes[], mes) : null), [materias, mes]);
+  if (!ind) return null;
+
+  const cobertura = (c: Coberto<unknown>) =>
+    c.valor !== null && c.preenchidas < c.total
+      ? preencher(T.cobertura, { n: num(c.preenchidas), total: num(c.total) })
+      : "";
+  const lista = (itens: Array<[string, number]>) =>
+    itens.map(([nome, n]) => preencher(T.notas.lista_item, { nome, n: num(n) })).join(", ");
+  const juntar = (...partes: string[]) => partes.filter(Boolean).join(" ");
+  const numero = (c: Coberto<number>) => (c.valor === null ? null : num(c.valor));
+  const I = T.indicadores;
+  const N = T.notas;
+
+  const linhas: Linha[] = [
+    {
+      chave: "insercoes",
+      nome: I.insercoes,
+      valor: num(ind.insercoes),
+      nota: ind.porTipo
+        .map(([t, n]) => preencher(N.tipo_item, { tipo: doDicionario(tipos, t) ?? t, n: num(n) }))
+        .join(", "),
+    },
+    { chave: "insercoes_ano", nome: I.insercoes_ano, valor: num(ind.insercoesNoAno), nota: "" },
+    { chave: "veiculos", nome: I.veiculos, valor: num(ind.veiculos), nota: "" },
+    {
+      chave: "links_vivos",
+      nome: I.links_vivos,
+      valor: numero(ind.linksVivos),
+      nota: ind.linksVivos.valor === null ? N.links_vivos_sem : cobertura(ind.linksVivos),
+    },
+    { chave: "tier1", nome: I.tier1, valor: numero(ind.tier1), nota: ind.tier1.valor === null ? N.tier_sem : juntar(N.tier, cobertura(ind.tier1)) },
+    { chave: "tier2", nome: I.tier2, valor: numero(ind.tier2), nota: ind.tier2.valor === null ? N.tier_sem : juntar(N.tier, cobertura(ind.tier2)) },
+    { chave: "entrevistas", nome: I.entrevistas, valor: null, nota: N.entrevistas_sem },
+    { chave: "backlinks", nome: I.backlinks, valor: numero(ind.backlinks), nota: ind.backlinks.valor === null ? N.backlinks_sem : cobertura(ind.backlinks) },
+    {
+      chave: "impactos",
+      nome: I.impactos,
+      valor: numero(ind.impactos),
+      nota:
+        ind.impactos.valor === null
+          ? N.impactos_sem
+          : juntar(ind.fontesDoAlcance.length ? preencher(N.impactos_fonte, { fontes: ind.fontesDoAlcance.join(", ") }) : "", cobertura(ind.impactos)),
+    },
+    { chave: "meta", nome: I.meta, valor: null, nota: N.meta_sem },
+    {
+      chave: "porta_voz",
+      nome: I.porta_voz,
+      valor: ind.porPortaVoz.valor === null ? null : lista(ind.porPortaVoz.valor),
+      nota: ind.porPortaVoz.valor === null ? N.porta_voz_sem : cobertura(ind.porPortaVoz),
+    },
+    {
+      chave: "pauta",
+      nome: I.pauta,
+      valor: ind.porPauta.valor === null ? null : lista(ind.porPauta.valor),
+      nota: ind.porPauta.valor === null ? N.pauta_sem : cobertura(ind.porPauta),
+    },
+  ];
+
+  return (
+    <section className="links mes-pronto" aria-labelledby={id + "-titulo"}>
+      <h2 id={id + "-titulo"}>{T.titulo}</h2>
+      <p className="sem-dado">{T.explica}</p>
+      <fieldset className="filtros-links">
+        <legend>{T.mes}</legend>
+        <span className="campo">
+          <label htmlFor={id + "-mes"}>{T.mes}</label>
+          <select id={id + "-mes"} value={mes} onChange={(e) => setEscolhido(e.target.value)}>
+            {meses.map((m) => (
+              <option key={m} value={m}>
+                {rotuloDoMes(T, m)}
+              </option>
+            ))}
+          </select>
+        </span>
+      </fieldset>
+      <dl className="mes-indicadores" aria-label={T.tabela} style={GRADE}>
+        {linhas.map((l) => (
+          <div key={l.chave} data-indicador={l.chave} style={LINHA} className={l.valor === null ? "linha-sem-dado" : undefined}>
+            <dt>{l.nome}</dt>
+            <dd style={VALOR} className={l.valor === null ? "sem-dado-celula" : "num"}>
+              {l.valor ?? T.sem_dado}
+            </dd>
+            <dd style={NOTA}>{l.nota}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
