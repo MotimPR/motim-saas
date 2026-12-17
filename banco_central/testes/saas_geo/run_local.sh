@@ -63,7 +63,7 @@ saida3="$(rodar < "$aqui/3_leitura_por_funcao.sql" 2>&1 || true)"
 echo "$saida3"
 conferir saas_geo_3 "$saida3" "g1,g2,g3,g4,g5,g6,g7,g8,g9,g10,e1" || codigo=1
 
-rodar < "${MIGRACAO4:-$raiz/banco_central/migracoes/a_aplicar/20261217013952_saas_geo_4_acesso_por_dominio.sql}"
+rodar < "${MIGRACAO4:-$raiz/banco_central/migracoes/20261217025126_saas_geo_4_acesso_por_dominio.sql}"
 saida4="$(rodar < "$aqui/4_acesso_por_dominio.sql" 2>&1 || true)"
 echo "$saida4"
 conferir saas_geo_4 "$saida4" "h1,h2,h3,h4,h5,h6,h7,h8,h9,e1" || codigo=1

@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 16/12/2026, "Publicação" com as checagens da revisão e "Voltar uma versão" (MOT-421, revisão da PR 67).
+> Última atualização: 17/12/2026, seção "Quem entra e como tirar alguém" (MOT-424, saas_geo_4 aplicada; revisão da PR 80).
+> 16/12/2026, "Publicação" com as checagens da revisão e "Voltar uma versão" (MOT-421, revisão da PR 67).
 > 16/12/2026, seção "Publicação" (MOT-421).
 > 16/12/2026, criação (MOT-419, parte de MOT-417): casca com login do Google, menu dos módulos, seletores e a seção 1 do módulo Presença em IA.
 
@@ -9,10 +10,40 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
 ## Segurança, em uma lista
 
 - A única configuração no navegador é o endereço do Supabase e a **chave pública** (`src/config.ts`). Nenhuma chave secreta entra aqui.
-- Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, `geo.listar_rodadas()` e `geo.ler_painel()`, e as duas últimas devolvem zero linhas para quem não é membro (migrações `saas_geo_1` e `saas_geo_3`, MOT-422).
+- Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, `geo.listar_rodadas()` e `geo.ler_painel()`, e as duas últimas devolvem zero linhas para quem não é membro (migrações `saas_geo_1` e `saas_geo_3`, MOT-422; quem é membro, `saas_geo_4`, MOT-424, na seção abaixo).
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
 - Texto e número do banco entram só como texto do React (`textContent`). O teste `src/App.test.tsx` falha se aparecer `innerHTML`, `dangerouslySetInnerHTML`, `eval` ou `fetch` direto no código.
 - `public/_headers` fecha as requisições do navegador no próprio site e no Supabase (`connect-src`). O `npm run build` termina com `scripts/conferir_build.mjs`, que falha se o build tiver outro host, dados de demonstração ou chave secreta.
+
+## Quem entra e como tirar alguém (MOT-424)
+
+A regra está em `saas.e_membro()`, migração `banco_central/migracoes/20261217025126_saas_geo_4_acesso_por_dominio.sql`, aplicada em 17/12/2026.
+
+**Quem entra.** Toda conta @motim.cc do Google Workspace da MOTIM, pelo Google, ao mesmo tempo:
+- com uma identidade do Google de mesmo e-mail, `email_verified` e `hd = motim.cc`;
+- em que toda outra identidade é um Google assim ou a identidade de e-mail da própria conta criada antes de 17/12/2026 (as 4 contas de setembro do PR Copilot antigo);
+- sem linha `ativo = false` em `saas.membros`.
+
+**O provedor Email ficou ligado.** O Felipe decidiu em 17/12/2026 manter o login por e-mail, a recuperação de senha e o link mágico no `motim-editor`, para outros usos. O cabeçalho da migração aplicada diz "provedor Email desligado"; ele não foi reescrito para o md5 continuar batendo com o banco, e vale este texto. O que isso muda:
+- **Recuperação de senha e link mágico dão sessão a quem lê a caixa** de uma conta que já tem Google (achado 45 da revisão). A sessão é da própria conta e passa na regra. Na prática é o dono; vira risco se a caixa estiver encaminhada ou delegada a outra pessoa.
+- **As 4 contas de setembro** tiveram as sessões encerradas e a senha removida em 17/12/2026, antes da aplicação. O dono pode criar senha nova pela recuperação, como qualquer outro dono de caixa.
+- **Conta nova por e-mail não entra nunca:** uma identidade de e-mail criada depois do corte tira a conta inteira, mesmo ao lado de um Google.
+
+**Não criar nem convidar ninguém pelo painel do Supabase** (achado 55). O painel e o convite criam uma identidade de e-mail mesmo para quem vai entrar pelo Google. Ela nasce depois do corte, e a pessoa fica de fora para sempre. A pessoa entra sozinha, pelo botão do Google em https://saas.motim.cc.
+
+**Conta presa por uma identidade de e-mail nova** (achado 30, ou criada pelo painel). Alguém cria x@motim.cc com senha antes do dono; se o dono clicar no "Confirm your signup", a identidade de e-mail fica confirmada, e, quando ele entra pelo Google, a conta fica de fora. Para soltar, com o OK do Felipe:
+1. Conferir que a conta tem uma identidade do Google válida: `select provider, created_at, identity_data -> 'custom_claims' ->> 'hd' from auth.identities where user_id = '<id>';`
+2. Encerrar as sessões dela: `delete from auth.sessions where user_id = '<id>';` (os refresh tokens vão junto).
+3. Tirar a senha que o outro criou: `update auth.users set encrypted_password = '' where id = '<id>';`
+4. Apagar só a identidade de e-mail: `delete from auth.identities where user_id = '<id>' and provider = 'email';`
+5. Pedir ao dono para entrar de novo pelo Google e conferir que `saas.e_membro()` dá verdadeiro para ele.
+
+**Troca do e-mail principal no Workspace** (achado 40). O Google mantém o mesmo `sub`, e o Auth atualiza o e-mail da identidade, mas não o `auth.users.email`. A regra exige os dois iguais, e a pessoa perde o acesso. Conserto: atualizar o e-mail da conta no Auth (Authentication → Users → a conta → e-mail novo) e pedir um login novo pelo Google.
+
+**Como tirar alguém** (quem sai da MOTIM). Suspender só no Workspace não basta: o refresh token do Supabase não consulta o Google, e a caixa pode ficar com outra pessoa lendo (recuperação de senha). Fazer as três coisas:
+1. Linha `ativo = false` em `saas.membros` com o e-mail da pessoa (tira na hora, em toda consulta).
+2. Banir a conta no Auth (Authentication → Users → a conta → Ban user).
+3. Encerrar as sessões: `delete from auth.sessions where user_id = '<id>';`
 
 ## Como rodar
 
