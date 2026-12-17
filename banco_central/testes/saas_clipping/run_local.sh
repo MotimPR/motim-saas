@@ -13,7 +13,7 @@ raiz="$(cd "$aqui/../../.." && pwd)"
 mig="$raiz/banco_central/migracoes"
 nome="saas-clipping-ensaio-$$"
 
-docker run -d --rm --name "$nome" -e POSTGRES_PASSWORD=ensaio postgres:17-alpine >/dev/null
+docker run -d --rm --name "$nome" -e POSTGRES_PASSWORD=ensaio postgres:17-alpine postgres -c jit=off >/dev/null  # jit=off como na produção (MOT-447)
 trap 'docker rm -fv "$nome" >/dev/null 2>&1 || true' EXIT
 
 for _ in $(seq 1 60); do
