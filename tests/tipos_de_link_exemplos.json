@@ -1,0 +1,24 @@
+{
+  "_sobre": "MOT-483: exemplos da regra src/motim_crawler/clipping/tipos_de_link.json, rodados pelo pytest (tests/test_clipping_tipos_de_link.py) e pelo vitest (app/src/links/tiposDeLink.test.ts). Ficam fora do app para o build não levar URL.",
+  "exemplos": {
+    "https://drive.google.com/file/d/abc/view": "drive",
+    "https://docs.google.com/document/d/abc/edit": "drive",
+    "https://www.dropbox.com/s/abc/clipping.pdf": "drive",
+    "https://empresa.sharepoint.com/sites/pr/arquivo": "drive",
+    "https://bit.ly/3abcde": "encurtador",
+    "https://t.co/abc": "encurtador",
+    "https://lnkd.in/abc": "encurtador",
+    "https://www.instagram.com/p/abc/": "rede_social",
+    "https://m.facebook.com/veiculo/posts/1": "rede_social",
+    "https://x.com/veiculo/status/1": "rede_social",
+    "https://www.linkedin.com/posts/veiculo_abc": "rede_social",
+    "https://youtu.be/abc": "rede_social",
+    "https://www.veiculo.example/economia/materia-sobre-pr": "materia",
+    "https://box.example.com/noticia": "materia",
+    "https://inbox.example/noticia": "materia",
+    "https://site.co.example/noticia": "materia",
+    "https://notbit.ly.example/noticia": "materia",
+    "https://revista.example/negocios/x-com-y": "materia",
+    "nao e url": "materia"
+  }
+}

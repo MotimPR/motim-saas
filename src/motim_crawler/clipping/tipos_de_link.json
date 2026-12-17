@@ -1,0 +1,49 @@
+{
+  "_sobre": "MOT-483 (PRD do SaaS, funcionalidade 6): links que não são a matéria no veículo. Uma regra só, lida pela carga (clipping/tipos_de_link.py) e pela tela (app/src/links/tiposDeLink.ts). O host casa sem 'www.', igual ou como subdomínio. 'drive' e 'encurtador' não entram como matéria; 'rede_social' é post do veículo divulgando a matéria: entra, com a marca. Os exemplos, que valem para as duas linguagens, ficam em tests/tipos_de_link_exemplos.json, fora do app: o build não leva URL nenhuma.",
+  "drive": [
+    "drive.google.com",
+    "docs.google.com",
+    "dropbox.com",
+    "dropboxusercontent.com",
+    "onedrive.live.com",
+    "1drv.ms",
+    "sharepoint.com",
+    "box.com",
+    "wetransfer.com",
+    "we.tl"
+  ],
+  "encurtador": [
+    "bit.ly",
+    "bit.do",
+    "tinyurl.com",
+    "t.co",
+    "goo.gl",
+    "ow.ly",
+    "is.gd",
+    "buff.ly",
+    "cutt.ly",
+    "rebrand.ly",
+    "shorturl.at",
+    "tiny.cc",
+    "rb.gy",
+    "lnkd.in",
+    "encurtador.com.br"
+  ],
+  "rede_social": [
+    "instagram.com",
+    "facebook.com",
+    "fb.com",
+    "fb.watch",
+    "twitter.com",
+    "x.com",
+    "linkedin.com",
+    "tiktok.com",
+    "threads.net",
+    "threads.com",
+    "youtube.com",
+    "youtu.be",
+    "kwai.com",
+    "pinterest.com",
+    "bsky.app"
+  ]
+}

@@ -272,3 +272,30 @@ describe("as frases da tela vêm de textos.json (regra de 16/12)", () => {
     expect(tudo).toContain("⟦situacoes.viva⟧");
   });
 });
+
+describe("marca do tipo de link (MOT-483)", () => {
+  const base = MATERIAS_DEMO[0]!;
+  const com = (id: number, url_original: string): Materia => ({ ...base, id, url_original });
+
+  it("Drive, encurtador e post de rede social levam a marca na linha, com a explicação; matéria não leva nada", async () => {
+    await abrir([
+      com(1, "https://drive.google.com/file/d/x/view"),
+      com(2, "https://bit.ly/abc"),
+      com(3, "https://www.instagram.com/p/abc/"),
+      com(4, "https://veiculo.example/materia"),
+    ]);
+    const marcas = [...document.querySelectorAll(".marca-tipo-de-link")];
+    expect(marcas.map((e) => e.getAttribute("data-tipo-de-link")).sort()).toEqual(["drive", "encurtador", "rede_social"]);
+    for (const e of marcas) {
+      const tipo = e.getAttribute("data-tipo-de-link") as "drive" | "encurtador" | "rede_social";
+      expect(e.textContent).toBe(T.tipos_de_link[tipo]);
+      expect(e.getAttribute("title")).toBe(T.explica_tipo_de_link[tipo]);
+    }
+    expect(linhas()).toHaveLength(4);
+  });
+
+  it("os dados de demonstração (só matérias) não ganham marca", async () => {
+    await abrir();
+    expect(document.querySelectorAll(".marca-tipo-de-link")).toHaveLength(0);
+  });
+});
