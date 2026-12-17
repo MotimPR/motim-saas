@@ -130,7 +130,7 @@ O classificador do monitor de GEO (`src/motim_crawler/geo/classificacao.py`, MOT
 - `geo.classificacoes`: o que a chamada disse de cada nome do pool (recomendação, tom e o trecho que justifica). Só aponta para chamada sem erro: a chave estrangeira é por `(id, valida)`, e `valida` é calculada como `erro is null`. A decisão combinada dos dois modelos não se grava; o Python calcula;
 - `geo.rotulos`: o rótulo de uma pessoa para um nome numa resposta (a amostra do MOT-440), um por resposta, nome e rotulador (apelido, sem e-mail).
 
-O acesso segue o de `geo` desde a `saas_geo_3`: RLS ligada e forçada, nenhum grant de tabela, coluna ou sequência a `anon` ou `authenticated`, e nenhuma função de leitura por enquanto (o painel é calculado pelo Python com a chave secreta). Os revokes incluem a `service_role`, antes dos grants. A `service_role` só lê e insere nas chamadas e nas classificações, e nos rótulos lê, insere e corrige `recomendacao`, `tom` e `rotulado_em`; ela não apaga nada. Chamadas e classificações saem junto com a resposta (`on delete cascade`). O rótulo não: apagar uma resposta (ou uma rodada) que tem rótulo é recusado (`on delete restrict`), porque o rótulo é trabalho de gente que não se refaz. As três tabelas não ligam a auditoria de `banco_central`.
+O acesso segue o de `geo` desde a `saas_geo_3`: RLS ligada e forçada, nenhum grant de tabela, coluna ou sequência a `anon` ou `authenticated`, e nenhuma função de leitura por enquanto (o painel é calculado pelo Python com a chave secreta). Os revokes incluem a `service_role`, antes dos grants. A `service_role` só lê e insere nas chamadas e nas classificações, e nos rótulos lê, insere e corrige `recomendacao`, `tom` e `rotulado_em`; ela não apaga direto em nenhuma das três. Mas ela apaga respostas e rodadas (desde a `saas_geo_2`), e as chamadas e as classificações saem junto com a resposta (`on delete cascade`). O rótulo não: apagar uma resposta (ou uma rodada) que tem rótulo é recusado (`on delete restrict`), porque o rótulo é trabalho de gente que não se refaz. As três tabelas não ligam a auditoria de `banco_central`.
 
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 
@@ -139,7 +139,7 @@ bash banco_central/testes/saas_geo/run_local.sh            # etapa 4: a saas_geo
 python -I banco_central/testes/saas_geo/mutantes_5.py
 ```
 
-O ensaio 5 sobe com o privilégio padrão hostil de `saas_clipping/` e com um segundo, do formato do Supabase, que dá tudo à `service_role` (`5_privilegio_padrao_hostil_service_role.sql`). Antes da migração, `5_foto_antes.sql` tira uma foto do catálogo, e o caso k9 confere que a migração criou exatamente as três tabelas, as sequências, os índices, os grants e as políticas, e nada mais.
+O ensaio 5 sobe com o privilégio padrão hostil de `saas_clipping/` e com um segundo, do formato do Supabase, que dá tudo à `service_role` (`5_privilegio_padrao_hostil_service_role.sql`). Antes da migração, `5_foto_antes.sql` tira uma foto do catálogo, e o caso k9 confere que a migração criou exatamente as três tabelas, as sequências, os índices, os grants e as políticas, e nada mais, e que nenhum objeto que já existia mudou: corpo, configuração e dono de função, RLS, dono e opções de tabela, estado de gatilho, regras, publicações, papéis e quem é membro de quem, tipos, objetos grandes, extensões e parâmetros (a lista está em `5_foto_antes.sql`). Os mutantes que mexem no que é do cluster (papel, membro, parâmetro) são desfeitos antes de cada banco novo.
 
 ## Rotinas (`rotinas/`)
 

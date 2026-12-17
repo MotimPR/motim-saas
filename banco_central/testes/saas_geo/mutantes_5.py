@@ -205,7 +205,38 @@ MUTANTES = [
     extra("respostas_abertas_a_anon", "grant select on table geo.respostas to anon;"),
     extra("privilegio_padrao_novo", "alter default privileges in schema geo grant select on tables to authenticated;"),
     extra("esquema_aberto", "grant create on schema geo to authenticated;"),
+    # mudança em objeto que já existia (revisão da PR 104, B1 a B17): a foto do k9 cobre corpo, configuração e dono de
+    # função, RLS, dono e opções de tabela, estado de gatilho, regra, publicação, papel, membro, tipo, objeto grande,
+    # extensão e parâmetro
+    extra("e_membro_sempre_verdadeiro", "create or replace function saas.e_membro() returns boolean language sql stable "
+          "security definer set search_path = '' as $$ select true $$;"),
+    extra("ler_painel_sem_search_path", "alter function geo.ler_painel(text, text) reset search_path;"),
+    extra("ler_painel_invoker", "alter function geo.ler_painel(text, text) security invoker;"),
+    extra("regra_que_escreve_na_chamada", "create rule escreve as on insert to geo.classificacoes do also "
+          "update geo.chamadas_classificacao set modelo = 'x' where id = new.chamada_id;"),
+    extra("rls_desligada_em_respostas", "alter table geo.respostas disable row level security;"),
+    extra("rls_sem_force_em_respostas", "alter table geo.respostas no force row level security;"),
+    extra("rls_desligada_em_saas_membros", "alter table saas.membros disable row level security;"),
+    extra("gatilho_desligado_em_saas", "alter table saas.membros disable trigger membros_atualizado_em;"),
+    extra("publicacao", "create publication vaza for table geo.rotulos, geo.classificacoes;"),
+    extra("authenticated_com_bypassrls", "alter role authenticated bypassrls;"),
+    extra("dominio_em_geo", "create domain geo.d as text;"),
+    extra("objeto_grande_aberto", "select lo_create(424242);\ngrant select on large object 424242 to anon;"),
+    extra("extensao_em_geo", "create extension if not exists pg_trgm schema geo;"),
+    extra("dono_de_respostas", "alter table geo.respostas owner to service_role;"),
+    extra("authenticated_membro_de_service_role", "grant service_role to authenticated;"),
+    extra("politica_de_respostas_com_anon", "alter policy membros_leem on geo.respostas to authenticated, anon;"),
+    extra("parametro_para_service_role", "grant set on parameter session_replication_role to service_role;"),
+    extra("opcao_em_respostas", "alter table geo.respostas set (autovacuum_enabled = false);"),
 ]
+
+# O que é do cluster, não do banco (papéis, membros, parâmetros): o banco novo de cada mutante não desfaz. Volta ao
+# estado do modelo antes de cada banco novo, senão um mutante contamina o seguinte e o original do fim.
+LIMPA_CLUSTER = """
+alter role authenticated nobypassrls;
+revoke service_role from authenticated;
+revoke set on parameter session_replication_role from service_role;
+"""
 
 # Mutante que não muda o que o ensaio pode observar, com o motivo.
 EQUIVALENTES = {}
@@ -238,6 +269,9 @@ def ensaio():
 
 def aplicar(sql):
     """Banco novo, copiado do modelo, com a saas_geo_5 (mutada ou não) aplicada."""
+    s = psql(LIMPA_CLUSTER)
+    if s.returncode != 0:
+        raise RuntimeError(f"não limpou o cluster: {s.stderr.strip()[:300]}")
     s = psql("drop database if exists ensaio with (force);")
     if s.returncode == 0:
         s = psql("create database ensaio template modelo;")

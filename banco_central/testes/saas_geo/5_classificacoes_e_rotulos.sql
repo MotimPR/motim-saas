@@ -25,7 +25,8 @@
 --   k8 chaves estrangeiras: resposta ou chamada inexistente é recusada; classificação de chamada com erro é recusada;
 --      apagar a resposta ou a rodada com rótulo é recusado; sem rótulo, apagar a resposta leva as chamadas e as
 --      classificações dela e não as de outra
---   k9 a foto do catálogo depois da migração difere da de antes exatamente pelo que a saas_geo_5 cria
+--   k9 a foto do catálogo depois da migração difere da de antes exatamente pelo que a saas_geo_5 cria: nada além das
+--      três tabelas é criado, e nenhum objeto que já existia muda (o que a foto cobre está em 5_foto_antes.sql)
 do $t$
 declare
   r jsonb := '{}'::jsonb;
@@ -43,25 +44,25 @@ begin
     -- As 3 tabelas (dono e service_role só com select e insert), as 3 sequências (só o dono), os 7 índices, as 3 colunas
     -- de rótulo que a service_role corrige e as 3 políticas. Em ordem de bytes (collate "C").
     esperado text[] := array[
-      'class geo.chamadas_classificacao r {postgres=arwdDxtm/postgres,service_role=ar/postgres}',
-      'class geo.chamadas_classificacao_id_seq S {postgres=rwU/postgres}',
-      'class geo.chamadas_classificacao_id_valida i -',
-      'class geo.chamadas_classificacao_pkey i -',
-      'class geo.chamadas_classificacao_unica i -',
-      'class geo.classificacoes r {postgres=arwdDxtm/postgres,service_role=ar/postgres}',
-      'class geo.classificacoes_id_seq S {postgres=rwU/postgres}',
-      'class geo.classificacoes_pkey i -',
-      'class geo.classificacoes_unica i -',
-      'class geo.rotulos r {postgres=arwdDxtm/postgres,service_role=ar/postgres}',
-      'class geo.rotulos_id_seq S {postgres=rwU/postgres}',
-      'class geo.rotulos_pkey i -',
-      'class geo.rotulos_unica i -',
+      'class geo.chamadas_classificacao r {postgres=arwdDxtm/postgres,service_role=ar/postgres} dono=postgres rls=t/t opc=-',
+      'class geo.chamadas_classificacao_id_seq S {postgres=rwU/postgres} dono=postgres rls=f/f opc=-',
+      'class geo.chamadas_classificacao_id_valida i - dono=postgres rls=f/f opc=-',
+      'class geo.chamadas_classificacao_pkey i - dono=postgres rls=f/f opc=-',
+      'class geo.chamadas_classificacao_unica i - dono=postgres rls=f/f opc=-',
+      'class geo.classificacoes r {postgres=arwdDxtm/postgres,service_role=ar/postgres} dono=postgres rls=t/t opc=-',
+      'class geo.classificacoes_id_seq S {postgres=rwU/postgres} dono=postgres rls=f/f opc=-',
+      'class geo.classificacoes_pkey i - dono=postgres rls=f/f opc=-',
+      'class geo.classificacoes_unica i - dono=postgres rls=f/f opc=-',
+      'class geo.rotulos r {postgres=arwdDxtm/postgres,service_role=ar/postgres} dono=postgres rls=t/t opc=-',
+      'class geo.rotulos_id_seq S {postgres=rwU/postgres} dono=postgres rls=f/f opc=-',
+      'class geo.rotulos_pkey i - dono=postgres rls=f/f opc=-',
+      'class geo.rotulos_unica i - dono=postgres rls=f/f opc=-',
       'coluna geo.rotulos.recomendacao {service_role=w/postgres}',
       'coluna geo.rotulos.rotulado_em {service_role=w/postgres}',
       'coluna geo.rotulos.tom {service_role=w/postgres}',
-      'politica geo.chamadas_classificacao.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro)',
-      'politica geo.classificacoes.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro)',
-      'politica geo.rotulos.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro)'];
+      'politica geo.chamadas_classificacao.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro) -',
+      'politica geo.classificacoes.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro) -',
+      'politica geo.rotulos.membros_leem r t {authenticated} ( SELECT saas.e_membro() AS e_membro) -'];
   begin
     select coalesce(array_agg(l order by l collate "C"), '{}') into sobra
       from (select ensaio_foto.foto() as l except select linha from ensaio_foto.antes) d;
@@ -290,7 +291,7 @@ begin
       format(cl, '''K trecho 201''', '''marca''', '''recomendada''', '''positivo''', quote_literal(repeat('t', 201))),
       format(cl, '''K trecho espaco''', '''marca''', '''recomendada''', '''positivo''', quote_literal(' ' || v_trecho)),
       'insert into geo.classificacoes (chamada_id, chamada_valida, nome, papel, recomendacao, tom, trecho) '
-        || 'values ({c}, false, ''K invalida'', ''marca'', ''recomendada'', ''positivo'', ' || q || ')',
+        || 'values (' || c_erro || ', false, ''K invalida'', ''marca'', ''recomendada'', ''positivo'', ' || q || ')',
       -- rótulos
       format(rot, ''' K rot nome''', '''rotulador-a''', '''recomendada''', '''positivo'''),
       format(rot, '''''', '''rotulador-a''', '''recomendada''', '''positivo'''),
