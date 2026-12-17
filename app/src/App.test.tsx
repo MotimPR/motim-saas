@@ -116,10 +116,10 @@ describe("casca e módulo Presença em IA", () => {
     const fonte = fonteCom(LEITURA_DEMO);
     render(<App acesso={acessoFixo(membro)} fonte={fonte} />);
     await screen.findByRole("heading", { name: "As IAs falam da Marca Exemplo?" });
-    await userEvent.click(screen.getByRole("link", { name: /Cockpit de pré-vendas/ }));
-    expect(window.location.pathname).toBe("/cockpit");
-    expect(screen.getByRole("heading", { name: "Cockpit de pré-vendas" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Cockpit de pré-vendas/ }).getAttribute("aria-current")).toBe("page");
+    await userEvent.click(screen.getByRole("link", { name: /Radar de pautas/ }));
+    expect(window.location.pathname).toBe("/radar-de-pautas");
+    expect(screen.getByRole("heading", { name: "Radar de pautas" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Radar de pautas/ }).getAttribute("aria-current")).toBe("page");
     await act(async () => {
       window.history.back();
     });
