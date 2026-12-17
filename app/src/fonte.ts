@@ -1,8 +1,9 @@
 import { supabase } from "./supabase";
 
 // De onde os módulos leem. Em produção, só as funções do banco: o Presença em IA por geo.listar_rodadas e geo.ler_painel
-// (migração saas_geo_3, MOT-422), os Links de PR por clipping.listar_materias (migração saas_clipping_1, MOT-430). A conta
-// logada não tem select direto em tabela nenhuma de geo nem de clipping. No modo de demonstração (npm run dev:demo), um
+// (migração saas_geo_3, MOT-422), os Links de PR por clipping.listar_materias (migração saas_clipping_1, MOT-430), o Cockpit
+// de pré-vendas por cockpit.ler_painel_do_dia (migração cockpit_1, MOT-455). A conta logada não tem select direto em
+// tabela nenhuma de geo, de clipping nem do banco_central. No modo de demonstração (npm run dev:demo), um
 // arquivo local inventado.
 
 export interface Rodada {
@@ -39,9 +40,20 @@ export interface Fonte {
   listarRodadas(): Promise<Rodada[]>;
   lerPainel(marca: string, rodada: string): Promise<Painel | null>;
   listarMaterias(marca: string): Promise<Materia[]>;
+  // O JSON do Cockpit para o dia (AAAA-MM-DD), ou para ontem em São Paulo com null; null se a função não devolveu linha
+  // (quem não é membro). O formato se confere na tela (cockpit/painel.ts).
+  lerCockpit(dia: string | null): Promise<unknown | null>;
 }
 
-export class ErroDeLeitura extends Error {}
+export class ErroDeLeitura extends Error {
+  // O código do PostgREST, quando veio (PGRST106 = esquema fora dos "Exposed schemas"; PGRST202 = função que não existe).
+  constructor(
+    message: string,
+    readonly codigo?: string,
+  ) {
+    super(message);
+  }
+}
 
 export const fonteSupabase: Fonte = {
   async listarRodadas() {
@@ -60,6 +72,13 @@ export const fonteSupabase: Fonte = {
     if (error) throw new ErroDeLeitura(error.message);
     if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("clipping.listar_materias não devolveu uma lista");
     return (data ?? []) as Materia[];
+  },
+  async lerCockpit(dia) {
+    const { data, error } = await supabase().schema("cockpit").rpc("ler_painel_do_dia", { p_dia: dia });
+    if (error) throw new ErroDeLeitura(error.message, error.code);
+    if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_painel_do_dia não devolveu uma lista");
+    const linhas = (data ?? []) as Array<{ painel: unknown }>;
+    return linhas[0]?.painel ?? null;
   },
 };
 

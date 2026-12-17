@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Acesso, Estado } from "./acesso";
 import { Casca, ModuloSemTela } from "./Casca";
+import { Cockpit } from "./cockpit/Cockpit";
 import type { Fonte } from "./fonte";
 import { moduloDoCaminho, type Modulo } from "./modulos";
 import { LimiteDeErro } from "./LimiteDeErro";
@@ -62,6 +63,8 @@ export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
               <ModuloSemTela modulo={modulo} />
             ) : modulo.caminho === "/links-de-pr" ? (
               <LinksDePr fonte={fonte} />
+            ) : modulo.caminho === "/cockpit" ? (
+              <Cockpit fonte={fonte} />
             ) : (
               <PresencaEmIa fonte={fonte} />
             )}

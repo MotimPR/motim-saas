@@ -1,8 +1,9 @@
-// Modo de demonstração (npm run dev:demo): a casca e os módulos Presença em IA e Links de PR sem Supabase, com dados
-// inventados.
+// Modo de demonstração (npm run dev:demo): a casca e os módulos Presença em IA, Links de PR e Cockpit sem Supabase, com
+// dados inventados.
 // Mostra também as telas de fora da casca: ?tela=entrar ou ?tela=sem-acesso (e &motivo=fora-do-dominio).
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
+import { COCKPIT_DEMO } from "./cockpit";
 import { MATERIAS_DEMO } from "./materias";
 import { PAINEL_DEMO } from "./secoes";
 
@@ -43,5 +44,8 @@ export const fonteDemo: Fonte = {
   },
   async listarMaterias() {
     return MATERIAS_DEMO;
+  },
+  async lerCockpit(dia) {
+    return dia ? { ...COCKPIT_DEMO, dia } : COCKPIT_DEMO;
   },
 };

@@ -391,3 +391,23 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
   .links { padding: 0 16px 64px; }
   .filtros-links input, .filtros-links select { max-width: 100%; }
 }
+
+/* Cockpit de pré-vendas, etapa 1 (MOT-455): estado do dia, Atividades e Painel, só contagens. */
+.escolha-dia { display: inline-flex; align-items: center; gap: 8px; }
+.escolha-dia input { font: inherit; font-size: 14px; color: var(--tinta); min-height: 36px; }
+.cockpit { padding: 0 24px 96px; max-width: 1180px; }
+.bloco-cockpit { padding-top: 32px; font: var(--t-corpo); }
+.bloco-cockpit + .bloco-cockpit { margin-top: 24px; border-top: 2px solid var(--tinta); }
+.bloco-cockpit > h2 { font: 900 20px/26px var(--fonte-lato); margin: 0 0 8px; }
+.bloco-cockpit > h3 { font: 700 16px/24px var(--fonte-lato); margin: 28px 0 0; }
+.bloco-cockpit > p { margin: 8px 0 0; max-width: 72ch; }
+.cifras { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: baseline; }
+.cifra strong { font: 900 28px/34px var(--fonte-lato); color: var(--tinta); }
+.aviso-cockpit { background: var(--lilas-faixa); color: var(--tinta); padding: 8px 12px; font-weight: 700; }
+.tabela-cockpit { margin-top: 8px; max-width: 760px; }
+.linha-sem-dado, .linha-sem-dado td { color: var(--cinza-legenda); font-style: italic; }
+.serie-cockpit tr.dia-escolhido td { font-weight: 700; }
+.sem-dado-celula { color: var(--cinza-legenda); }
+@media (max-width: 767px) {
+  .cockpit { padding: 0 16px 64px; }
+}

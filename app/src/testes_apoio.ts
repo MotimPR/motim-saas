@@ -23,7 +23,12 @@ export const RODADAS: Rodada[] = [
   { marca: "marca-exemplo", rodada: "2026-12-09", gravada_em: "2026-12-09T12:00:00Z", painel_gerado_em: null },
 ];
 
-export function fonteCom(leitura: unknown, rodadas = RODADAS, materias: Materia[] = []): Fonte & { pedidos: string[] } {
+export function fonteCom(
+  leitura: unknown,
+  rodadas = RODADAS,
+  materias: Materia[] = [],
+  cockpit: unknown = null,
+): Fonte & { pedidos: string[] } {
   const f = {
     pedidos: [] as string[],
     async listarRodadas() {
@@ -37,6 +42,10 @@ export function fonteCom(leitura: unknown, rodadas = RODADAS, materias: Materia[
     async listarMaterias(marca: string): Promise<Materia[]> {
       f.pedidos.push(`materias ${marca}`);
       return materias;
+    },
+    async lerCockpit(dia: string | null): Promise<unknown> {
+      f.pedidos.push(`cockpit ${dia ?? "padrão"}`);
+      return cockpit;
     },
   };
   return f;

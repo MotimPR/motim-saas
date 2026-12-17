@@ -26,6 +26,8 @@ const CSP_ESPERADA =
 const BINARIOS = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|eot)$/i;
 const PROIBIDOS = [
   [/Marca Exemplo|dados de demonstra|DEMONSTRA[ÇC][ÃA]O|demonstracao/i, "dados de demonstração no build"],
+  // Os códigos inventados do demo do Cockpit (src/demo/cockpit.ts, MOT-455).
+  [/exemplo_(?:alfa|beta)/, "dados de demonstração do Cockpit no build"],
   // O supabase-js traz o prefixo "sb_secret_" sozinho, no validador de chave; uma chave de verdade tem o corpo depois.
   [/sb_secret_[A-Za-z0-9_-]{8,}/, "chave secreta do Supabase (sb_secret_…)"],
   [/"role"\s*:\s*"service_role"|cm9sZSI6InNlcnZpY2Vfcm9sZS/, "JWT da service_role"],
