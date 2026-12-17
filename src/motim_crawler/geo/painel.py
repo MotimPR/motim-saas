@@ -244,7 +244,8 @@ def _registro(dia: str, celula: leitura.Celula, pool: Pool, tipos: TiposDeFonte,
         host, redirecionador = _host_da_fonte(bruta)
         url = str(bruta.get("url") or "")
         fontes.append(Fonte(host, _tipo(host, pool, tipos), bool(bruta.get("citada")), url,
-                            str(bruta.get("titulo") or ""), None if redirecionador else chave_de_url(url)))
+                            # Título só de espaços vira "sem título": o app cai para o domínio ou o endereço (MOT-462).
+                            str(bruta.get("titulo") or "").strip(), None if redirecionador else chave_de_url(url)))
     com_link = any(f.chave in links for f in fontes if f.chave)
     return Registro(
         dia=dia, pid=linha["prompt_id"], motor=linha["motor"], linha=linha,
