@@ -15,10 +15,12 @@ o banco:
   manda nada. Uma carga que caiu no meio se completa na seguinte;
 - no fim, lê de volta as matérias da marca e confere, campo a campo, que cada link do arquivo está no banco. Faltou
   ou diverge, é falha;
-- matéria que está no banco e saiu do arquivo não é apagada nem excluída: a saída diz quantas são, pelo id. Matéria
+- matéria que está no banco e saiu do arquivo não é apagada nem excluída: a saída diz quantas são, pelo id (a já
+  excluída no banco não entra nesse aviso). Matéria
   excluída no banco que segue no arquivo não volta: a carga não mexe em ``excluida_em``, e a saída avisa, pelo id;
 - o arquivo precisa se chamar ``<marca>.toml``: o cadastro de uma marca não grava com a marca de outra. A origem
-  gravada é o caminho do arquivo, relativo à pasta de onde a carga roda;
+  gravada é o caminho do arquivo, relativo à pasta de onde a carga roda ou à raiz do repositório (fora dos dois, só o
+  nome do arquivo);
 - sem ``--gravar`` é simulação: lê o arquivo, diz o que seria carregado e não abre conexão nenhuma.
 
 Códigos de saída: 0 certo; 1 falha (API ou conferência); 2 argumento ou arquivo fora do formato; 7 variável de
@@ -70,13 +72,19 @@ def url_canonica(url: str) -> str:
     return canonica
 
 
+RAIZ_DO_REPOSITORIO = Path(__file__).resolve().parents[3]
+
+
 def origem_de(caminho: Path) -> str:
-    """``toml:<caminho>``, relativo à pasta de onde a carga roda quando o arquivo está dentro dela."""
-    try:
-        relativo = caminho.resolve().relative_to(Path.cwd().resolve())
-    except ValueError:
-        relativo = caminho.resolve()
-    return f"toml:{relativo.as_posix()}"
+    """``toml:<caminho>``: relativo à pasta de onde a carga roda, ou à raiz do repositório; fora dos dois, só o nome do
+    arquivo (o caminho absoluto levaria a pasta pessoal de quem rodou para o banco)."""
+    absoluto = caminho.resolve()
+    for base in (Path.cwd().resolve(), RAIZ_DO_REPOSITORIO):
+        try:
+            return f"toml:{absoluto.relative_to(base).as_posix()}"
+        except ValueError:
+            continue
+    return f"toml:{caminho.name}"
 
 
 @dataclass(frozen=True)
@@ -193,8 +201,9 @@ def carregar(cliente: ClienteApi, materias: list[Materia], marca: str) -> Result
     if divergentes:
         raise ErroApi(f"conferência: {divergentes} matérias do arquivo faltando ou diferentes no banco depois de gravar")
     no_arquivo = {m.url_canonica for m in materias}
+    # Matéria já excluída que saiu do arquivo está onde devia: não entra no aviso.
     resultado.fora_do_arquivo = tuple(sorted(_id(linha, "ler matérias") for canonica, linha in depois.items()
-                                             if canonica not in no_arquivo))
+                                             if canonica not in no_arquivo and linha.get("excluida_em") is None))
     resultado.excluidas_no_arquivo = tuple(sorted(_id(linha, "ler matérias") for canonica, linha in depois.items()
                                                   if canonica in no_arquivo and linha.get("excluida_em") is not None))
     return resultado

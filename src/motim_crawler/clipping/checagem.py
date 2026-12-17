@@ -90,7 +90,6 @@ REDIRECIONAMENTOS_DEMAIS = "redirecionamentos_demais"
 RESULTADOS = (VIVA, REDIRECIONADA, INICIO, NAO_ENCONTRADA, ERRO_HTTP, BLOQUEADA, ROBOTS_PROIBE, NAO_PEDIDA, ERRO_REDE,
               REDIRECIONAMENTOS_DEMAIS)
 
-_TITULO = re.compile(r"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
 _CONTROLE = re.compile("[\x00-\x1f\x7f\ud800-\udfff]")
 # Contato do User-Agent: URL http(s) ou e-mail, só ASCII visível (o cabeçalho vai em latin-1, e o contato tem de servir
 # para alguém achar quem pediu).
@@ -111,14 +110,26 @@ class EnderecoNaoPublico(FalhaRede):
     """O host resolveu para endereço que não é público (loopback, privado, link-local, reservado, multicast)."""
 
 
+_UNICAST_GLOBAL_V6 = ipaddress.ip_network("2000::/3")
+
+
 def endereco_publico(ip: str) -> bool:
-    """Se o endereço IP pode receber o pedido: global e não multicast (o ``ipaddress`` conta multicast como global)."""
+    """Se o endereço IP pode receber o pedido: global e não multicast (o ``ipaddress`` conta multicast como global).
+
+    IPv6 com IPv4 mapeado (``::ffff:a.b.c.d``) vale pelo IPv4. Os outros IPv6 precisam estar no unicast global
+    (``2000::/3``): fora dele, o ``ipaddress`` conta como global formas que carregam um IPv4 interno (NAT64
+    ``64:ff9b::``, compatível ``::a.b.c.d``, ``::ffff:0:a.b.c.d``) e o site-local ``fec0::/10``. Numa rede só IPv6
+    com NAT64, isso recusa também o site público que chega por NAT64: na dúvida, não pede.
+    """
     try:
         endereco = ipaddress.ip_address(ip.split("%", 1)[0])
     except ValueError:
         return False
-    if isinstance(endereco, ipaddress.IPv6Address) and endereco.ipv4_mapped is not None:
-        endereco = endereco.ipv4_mapped
+    if isinstance(endereco, ipaddress.IPv6Address):
+        if endereco.ipv4_mapped is not None:
+            endereco = endereco.ipv4_mapped
+        elif endereco not in _UNICAST_GLOBAL_V6:
+            return False
     return endereco.is_global and not endereco.is_multicast
 
 
@@ -246,7 +257,8 @@ def _texto(corpo: bytes, resposta: RespostaPagina) -> str:
             charset = valor.strip("\"' ")
     try:
         return corpo.decode(charset, errors="replace")
-    except LookupError:
+    except (LookupError, ValueError):
+        # Codec que não existe, que não é de texto, ou que não aceita "replace" (idna): lê como utf-8.
         return corpo.decode("utf-8", errors="replace")
 
 
@@ -255,11 +267,32 @@ def titulo_da_pagina(resposta: RespostaPagina) -> str | None:
     tipo = _cabecalho(resposta, "content-type").split(";")[0].strip().lower()
     if tipo not in ("", "text/html", "application/xhtml+xml"):
         return None
-    achado = _TITULO.search(_texto(resposta.corpo[:300_000], resposta))
-    if not achado:
+    trecho = _trecho_do_titulo(_texto(resposta.corpo[:300_000], resposta))
+    if trecho is None:
         return None
-    titulo = " ".join(_CONTROLE.sub(" ", html.unescape(achado.group(1))).split())
+    titulo = " ".join(_CONTROLE.sub(" ", html.unescape(trecho)).split())
     return titulo[:1000] or None
+
+
+_MINUSCULA_ASCII = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _trecho_do_titulo(texto: str) -> str | None:
+    """O que está entre a primeira ``<title ...>`` e o ``</title`` seguinte, achado com ``str.find``: tempo linear no
+    tamanho da página (o regex com ``.*?`` era quadrático numa página com ``<title>`` repetido). Só o ASCII vai para
+    minúscula, para os índices valerem no texto original."""
+    baixo = texto.translate(_MINUSCULA_ASCII)
+    inicio = baixo.find("<title")
+    while inicio != -1:
+        fim_da_tag = baixo.find(">", inicio)
+        if fim_da_tag == -1:
+            return None
+        seguinte = baixo[inicio + 6:inicio + 7]
+        if seguinte in (">", "/") or seguinte.isspace():
+            fecha = baixo.find("</title", fim_da_tag + 1)
+            return None if fecha == -1 else texto[fim_da_tag + 1:fecha]
+        inicio = baixo.find("<title", inicio + 6)
+    return None
 
 
 def _limpa(url: str) -> str:
@@ -351,21 +384,27 @@ class ClienteLinks:
         alvo = urlunsplit((esquema, netloc, "/robots.txt", "", ""))
         for _ in range(MAX_REDIRECIONAMENTOS + 1):
             partes = urlsplit(alvo)
-            if _barrado(partes) is not None or self.pedidos >= self.teto_pedidos:
+            salto = (partes.hostname or "").lower()
+            if _barrado(partes) is not None or salto in self.desligados or self.pedidos >= self.teto_pedidos:
                 return None
             try:
-                resposta = self._pedir(alvo, (partes.hostname or "").lower(), TETO_BYTES_ROBOTS)
+                resposta = self._pedir(alvo, salto, TETO_BYTES_ROBOTS)
             except _FALHAS_DO_SITE:
                 return None
             status = resposta.status
             if 300 <= status < 400:
                 destino = _cabecalho(resposta, "location").strip()
-                if not destino:
+                try:
+                    alvo = _limpa(urljoin(alvo, destino)) if destino else ""
+                except ValueError:
+                    alvo = ""
+                if not alvo:
                     return None
-                alvo = _limpa(urljoin(alvo, destino))
                 continue
             if status in (403, 429):
-                self.desligados[host] = f"http {status} no robots.txt"
+                # Desliga a origem e o host que respondeu, quando o salto levou a outro.
+                for desligar in {host, salto}:
+                    self.desligados.setdefault(desligar, f"http {status} no robots.txt")
                 return None
             parser = RobotFileParser()
             if status == 200:
@@ -420,6 +459,9 @@ class ClienteLinks:
                 return Checagem(NAO_PEDIDA, detalhe="robots.txt ilegível: na dúvida, não pede")
             if not robots.can_fetch(NOME_ROBO, atual):
                 return Checagem(ROBOTS_PROIBE, detalhe="robots.txt proíbe")
+            if self.pedidos >= self.teto_pedidos:
+                # O robots.txt pode ter gasto mais de um pedido (redirecionamento): o teto vale mesmo assim.
+                return Checagem(NAO_PEDIDA, detalhe="teto de pedidos ou de bytes da rodada")
             try:
                 resposta = self._pedir(atual, host, self.teto_bytes_pagina)
             except _FALHAS_DO_SITE as exc:
@@ -452,11 +494,20 @@ class ClienteLinks:
         return Checagem(REDIRECIONAMENTOS_DEMAIS, detalhe=f"mais de {MAX_REDIRECIONAMENTOS} redirecionamentos")
 
 
+def host_de(url: str) -> str:
+    """O host do endereço em minúsculas, ou "" quando o endereço nem se lê (o link malformado vai para a checagem, que
+    o registra, em vez de derrubar a rodada aqui)."""
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
 def alternar_hosts(links: Iterable[tuple[int, str]]) -> list[tuple[int, str]]:
     """Os links na ordem em que saem: um de cada host por volta, para o intervalo por host não virar fila."""
     por_host: dict[str, list[tuple[int, str]]] = {}
     for materia_id, url in links:
-        por_host.setdefault((urlsplit(url).hostname or "").lower(), []).append((materia_id, url))
+        por_host.setdefault(host_de(url), []).append((materia_id, url))
     filas = list(por_host.values())
     saida: list[tuple[int, str]] = []
     volta = 0
@@ -505,8 +556,15 @@ def rodar(api: ClienteApi, cliente: ClienteLinks, links: Sequence[tuple[int, str
                 pendente, lote = lote, []
                 api.inserir("checagens", pendente, "materia_id,checada_em", "gravar checagens")
                 print(f"checagem: {i} de {len(links)} links", file=saida)
-    finally:
-        # A rodada que para no meio (erro inesperado, Ctrl+C) não perde as checagens já feitas.
+    except BaseException as exc:
+        # A rodada que para no meio (erro inesperado, Ctrl+C) não perde as checagens já feitas. Se gravar também
+        # falha, a exceção que sobe continua sendo a original, com a falha da gravação anotada nela.
         if lote:
-            api.inserir("checagens", lote, "materia_id,checada_em", "gravar checagens")
+            try:
+                api.inserir("checagens", lote, "materia_id,checada_em", "gravar checagens")
+            except Exception as falha:
+                exc.add_note(f"e as {len(lote)} checagens do lote pendente não foram gravadas: {falha}")
+        raise
+    if lote:
+        api.inserir("checagens", lote, "materia_id,checada_em", "gravar checagens")
     return contagem

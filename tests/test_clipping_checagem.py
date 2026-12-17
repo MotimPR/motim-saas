@@ -452,10 +452,18 @@ def test_lote_que_falhou_ao_gravar_nao_e_mandado_de_novo():
 
 # --- status fora da faixa (30) --------------------------------------------------------------------------------------
 
-def test_status_fora_da_faixa_e_erro_http_sem_status():
+@pytest.mark.parametrize("status", [0, 99, 600, 999])
+def test_status_fora_da_faixa_e_erro_http_sem_status(status):
     url = "https://veiculo.test/materia"
-    r = _cliente(SitesFalsos({url: pagina(url, status=999)})).checar(url)
-    assert (r.resultado, r.status_http, r.detalhe) == ("erro_http", None, "status HTTP fora da faixa: 999")
+    r = _cliente(SitesFalsos({url: pagina(url, status=status)})).checar(url)
+    assert (r.resultado, r.status_http, r.detalhe) == ("erro_http", None, f"status HTTP fora da faixa: {status}")
+
+
+@pytest.mark.parametrize("status", [100, 599])
+def test_status_nas_pontas_da_faixa_fica_gravado(status):
+    url = "https://veiculo.test/materia"
+    r = _cliente(SitesFalsos({url: pagina(url, status=status)})).checar(url)
+    assert (r.resultado, r.status_http) == ("erro_http", status)
 
 
 # --- só endereço público (65) ---------------------------------------------------------------------------------------
@@ -490,7 +498,12 @@ def test_transporte_que_recusa_endereco_e_nao_pedida():
                                          ("192.168.1.1", False), ("100.64.0.1", False), ("0.0.0.0", False),
                                          ("224.0.0.1", False), ("::1", False), ("fe80::1%3", False),
                                          ("::ffff:127.0.0.1", False), ("::ffff:8.8.8.8", True), ("fc00::1", False),
-                                         ("nao-e-ip", False)])
+                                         ("nao-e-ip", False),
+                                         # IPv6 que carrega IPv4 interno e que o ipaddress conta como global (MOT-443)
+                                         ("64:ff9b::a9fe:a9fe", False), ("::a9fe:a9fe", False),
+                                         ("::ffff:0:a9fe:a9fe", False), ("fec0::1", False),
+                                         ("2002:a9fe:a9fe::1", False), ("2001:0:a9fe:a9fe::1", False),
+                                         ("64:ff9b::808:808", False)])
 def test_endereco_publico(ip, publico):
     assert checagem.endereco_publico(ip) is publico
 
@@ -592,3 +605,126 @@ def test_destino_que_nem_se_le_vira_erro_rede():
     url = "https://veiculo.test/materia"
     r = _cliente(SitesFalsos({url: redireciona(url, "http://[::1/x")})).checar(url)
     assert (r.resultado, r.detalhe) == ("erro_rede", "falha de rede: ValueError")
+
+
+
+# --- MOT-443: ajustes do PODE MERGEAR da #90 ------------------------------------------------------------------------
+
+def test_robots_redirecionado_para_host_desligado_nao_e_pedido():
+    """(55) 403 desliga o host na rodada inteira, também quando o robots.txt de outra origem redireciona para ele."""
+    bloqueado, url = "https://bloqueado.test/a", "https://veiculo.test/materia"
+    sites = SitesFalsos({bloqueado: pagina(bloqueado, status=403),
+                         "https://veiculo.test/robots.txt": redireciona("", "https://bloqueado.test/robots.txt")})
+    cliente = _cliente(sites)
+    assert cliente.checar(bloqueado).resultado == "bloqueada"
+    r = cliente.checar(url)
+    assert r.resultado == "nao_pedida" and "robots.txt ilegível" in r.detalhe
+    assert sites.urls().count("https://bloqueado.test/robots.txt") == 1
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_bloqueio_num_salto_do_robots_desliga_origem_e_salto(status):
+    """(40) O host que respondeu 403/429 no salto também fica desligado."""
+    url, outro = "https://veiculo.test/materia", "https://cdn.test/materia"
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": redireciona("", "https://cdn.test/robots.txt"),
+                         "https://cdn.test/robots.txt": robots("", b"", status)})
+    cliente = _cliente(sites)
+    assert (cliente.checar(url).resultado, set(cliente.desligados)) == ("bloqueada", {"veiculo.test", "cdn.test"})
+    r = cliente.checar(outro)
+    assert r.resultado == "nao_pedida" and "host desligado" in r.detalhe
+
+
+def test_location_malformado_no_robots_e_ilegivel_e_fica_no_cache():
+    """(25) O robots.txt que redireciona para endereço que nem se lê conta como ilegível e não é pedido de novo."""
+    a, b = "https://veiculo.test/a", "https://veiculo.test/b"
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": redireciona("", "http://[::1/robots.txt")})
+    cliente = _cliente(sites)
+    for url in (a, b):
+        r = cliente.checar(url)
+        assert r.resultado == "nao_pedida" and "robots.txt ilegível" in r.detalhe
+    assert sites.urls() == ["https://veiculo.test/robots.txt"]
+
+
+def test_alternar_hosts_com_link_malformado_nao_levanta():
+    links = [(1, "http://[::1/x"), (2, "https://um.test/a")]
+    assert sorted(checagem.alternar_hosts(links)) == links
+
+
+def test_rodar_com_link_malformado_do_banco_grava_e_segue():
+    """(25) O link malformado que veio do banco vira uma checagem, e a rodada segue."""
+    links = [(1, "http://[::1/x"), (2, "https://um.test/a")]
+    sites = SitesFalsos({"https://um.test/a": pagina("https://um.test/a")})
+    falso = PostgrestFalso()
+    api = ClienteApi(AMBIENTE["SUPABASE_URL"], CHAVE, falso, lambda s: None)
+    contagem = checagem.rodar(api, _cliente(sites), links, relogio_fixo(MOMENTO), io.StringIO())
+    assert contagem == {"erro_rede": 1, "viva": 1}
+    assert sorted(l["materia_id"] for l in falso.tabelas["checagens"]) == [1, 2]
+
+
+def test_checar_pela_linha_de_comando_com_link_malformado():
+    falso = PostgrestFalso()
+    _materias(falso, ["http://[::1/x", "https://um.test/a"])
+    sites = SitesFalsos({"https://um.test/a": pagina("https://um.test/a")})
+    codigo, saida, erro = _rodar(["checar", "--marca", "acme", "--abrir", "--contato", CONTATO], falso, sites)
+    assert codigo == 0, erro
+    assert len(falso.tabelas["checagens"]) == 2 and "erro_rede 1" in saida
+
+
+def test_teto_de_pedidos_vale_com_robots_redirecionado():
+    """O robots.txt que gasta 2 pedidos não leva a rodada além do teto."""
+    url = "https://veiculo.test/materia"
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": redireciona("", "/robots-novo.txt"),
+                         "https://veiculo.test/robots-novo.txt": robots("", b"User-agent: *\nAllow: /\n"),
+                         url: pagina(url)})
+    cliente = _cliente(sites, teto_pedidos=2)
+    r = cliente.checar(url)
+    assert r.resultado == "nao_pedida" and "teto" in r.detalhe
+    assert cliente.pedidos == 2 and url not in sites.urls()
+
+
+def test_falha_ao_gravar_no_meio_nao_esconde_a_excecao_original():
+    links = [(1, "https://um.test/a"), (2, "https://dois.test/b")]
+    sites = SitesFalsos({"https://um.test/a": pagina("https://um.test/a"),
+                         "https://dois.test/b": RuntimeError("defeito que não é do site")})
+    falso = PostgrestFalso()
+    api = ClienteApi(AMBIENTE["SUPABASE_URL"], CHAVE, falso, lambda s: None)
+
+    def inserir(tabela, linhas, conflito, onde, atualizar=False):
+        raise ErroApi("gravar checagens: falha de teste")
+
+    api.inserir = inserir
+    with pytest.raises(RuntimeError, match="defeito") as erro:
+        checagem.rodar(api, _cliente(sites), links, relogio_fixo(MOMENTO), io.StringIO())
+    assert any("1 checagens do lote pendente não foram gravadas" in nota for nota in erro.value.__notes__)
+
+
+def test_charset_que_nao_aceita_replace_le_como_utf8():
+    url = "https://veiculo.test/materia"
+    corpo = "<title>Título</title>".encode()
+    r = _cliente(SitesFalsos({url: pagina(url, corpo=corpo, cabecalhos={"Content-Type": "text/html; charset=idna"})})
+                 ).checar(url)
+    assert (r.resultado, r.titulo_lido) == ("viva", "Título")
+
+
+@pytest.mark.parametrize("html_, titulo", [
+    ("<TITLE lang=pt>Maiúscula</TITLE >", "Maiúscula"),
+    ("<titlex>não</titlex><title>Sim</title>", "Sim"),
+    ("İ" * 20 + "<title>Depois de letra que muda de tamanho</title>", "Depois de letra que muda de tamanho"),
+    ("<title/>", None),
+    ("<title>sem fim", None),
+    ("<title", None),
+])
+def test_titulo_achado_sem_regex(html_, titulo):
+    url = "https://veiculo.test/materia"
+    r = _cliente(SitesFalsos({url: pagina(url, corpo=html_.encode())})).checar(url)
+    assert r.titulo_lido == titulo
+
+
+def test_titulo_em_pagina_hostil_e_linear():
+    """(45) 300 mil caracteres de <title> repetido: o regex antigo levava minutos; agora é bem menos de 1 s."""
+    import time as relogio_real
+    corpo = ("<title>" * 50_000).encode()
+    resposta = pagina("https://veiculo.test/m", corpo=corpo)
+    inicio = relogio_real.perf_counter()
+    assert checagem.titulo_da_pagina(resposta) is None
+    assert relogio_real.perf_counter() - inicio < 1.0
