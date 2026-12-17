@@ -1,0 +1,161 @@
+"""Monta o histórico do painel a partir do banco (esquema ``geo``), e não dos artefatos do Actions.
+
+``python -m motim_crawler.geo.historico_banco --destino DIR --marca SLUG [--marca SLUG ...]``
+
+Escreve ``DIR/rodadas/<rodada>.jsonl`` no mesmo formato que a rodada grava e que o painel lê. Assim, o painel não
+muda: só muda de onde vêm as linhas. Roda no job ``gravar`` do ``geo-monitor.yml``, o único com a chave do banco, e
+depois de a rodada do dia ter sido gravada, então o histórico já a traz. Num repositório público, os artefatos do
+Actions podem ser baixados por qualquer um, e por isso o histórico não sai mais deles (MOT-418, PR B).
+
+O que entra, para dar o mesmo painel que os arquivos davam:
+- só as linhas com desfecho que vira resposta (``motores.GRAVAVEIS``). As falhas também estão em ``geo.respostas``,
+  mas o painel nunca as leu (elas iam num arquivo à parte). Sem esse filtro, uma falha mais antiga tomaria o lugar
+  da resposta na escolha da "primeira";
+- em cada rodada, as linhas em ordem de coleta (``coletado_em`` e, no empate, ``id``): o painel fica com a primeira
+  de cada pergunta e motor, como o banco documenta;
+- os campos da linha saem do ``registro`` (a linha inteira, como foi coletada), por caminho JSON, menos o ``cru``,
+  que é o corpo da API (~200 KiB por linha) e o painel não usa;
+- rodada sem nenhuma resposta (só falhas) não ganha arquivo, como antes.
+
+Diferença conhecida: linha ilegível e linha de outra marca não existem no banco (o gravador as descarta ou as liga à
+marca certa), então a saúde do painel passa a contar 0 nas duas.
+
+Cada leitura confere o total que o servidor contou (``Prefer: count=exact``). Qualquer erro deixa a saída vermelha e
+nada é escrito: um painel com dias faltando não passa por completo.
+
+Códigos de saída: 0 certo; 1 falha na leitura; 2 argumento; 7 sem a configuração do banco.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import TextIO
+
+from motim_crawler.geo import rodadas
+from motim_crawler.geo.banco import _SLUG, IDS_POR_LEITURA, ErroBanco, _Cliente, cliente_do_ambiente
+from motim_crawler.geo.motores import GRAVAVEIS
+from motim_crawler.http import Transporte, transporte_urllib
+
+SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 7
+
+# Uma página de respostas leva o texto e as fontes (sem o cru): 100 linhas ficam bem abaixo de alguns MiB.
+RESPOSTAS_POR_PAGINA = 100
+# Os campos da linha de resposta (coleta.py), menos o "cru". A ordem é a do arquivo que a rodada grava.
+CAMPOS = ("v", "rodada", "marca", "prompt_id", "motor", "coletado_em", "origem", "modelo_pedido", "modelo", "prompt",
+          "desfecho", "detalhe", "texto", "fontes", "consultas", "buscas", "tokens_entrada", "tokens_saida",
+          "custo_usd", "custo_origem", "config_versao", "pool_versao", "tentativas", "duracao_ms")
+# id e instante (a coluna coletado_em, em UTC) só ordenam; não entram na linha.
+COLUNAS = "id,rodada_id,instante:coletado_em," + ",".join(f"{c}:registro->{c}" for c in CAMPOS)
+
+
+def _instante(valor: object, onde: str) -> datetime:
+    if isinstance(valor, str):
+        try:
+            lido = datetime.fromisoformat(valor)
+        except ValueError:
+            lido = None
+        if lido is not None and lido.tzinfo is not None:
+            return lido
+    raise ErroBanco(f"{onde}: coletado_em fora do formato")
+
+
+def _id(valor: object, onde: str) -> int:
+    if isinstance(valor, int) and not isinstance(valor, bool):
+        return valor
+    raise ErroBanco(f"{onde}: id fora do formato")
+
+
+def ler_marca(cliente: _Cliente, marca: str) -> dict[str, list[dict]]:
+    """As linhas de cada rodada da marca, em ordem de coleta: ``{rodada: [linha, ...]}``. Rodada sem resposta fica fora."""
+    onde = f"histórico de {marca}"
+    nomes: dict[int, str] = {}
+    for linha in cliente.ler("rodadas", "id,rodada", [("marca", f"eq.{marca}")], onde, contar=True):
+        nome = linha.get("rodada")
+        if not isinstance(nome, str):
+            raise ErroBanco(f"{onde}: rodada fora do formato")
+        try:
+            nomes[_id(linha.get("id"), onde)] = rodadas.conferir_rodada(nome)
+        except rodadas.ErroRodada:
+            raise ErroBanco(f"{onde}: nome de rodada inválido no banco") from None
+    por_rodada: dict[int, list[tuple[datetime, int, dict]]] = {}
+    ids = sorted(nomes)
+    desfechos = ",".join(GRAVAVEIS)
+    for inicio in range(0, len(ids), IDS_POR_LEITURA):
+        grupo = ids[inicio:inicio + IDS_POR_LEITURA]
+        filtros = [("rodada_id", f"in.({','.join(map(str, grupo))})"), ("desfecho", f"in.({desfechos})")]
+        for linha in cliente.ler("respostas", COLUNAS, filtros, onde, por_pagina=RESPOSTAS_POR_PAGINA, contar=True):
+            rodada_id = _id(linha.get("rodada_id"), onde)
+            if rodada_id not in nomes:
+                raise ErroBanco(f"{onde}: resposta de rodada fora do pedido")
+            chave = (_instante(linha.get("instante"), onde), _id(linha.get("id"), onde))
+            por_rodada.setdefault(rodada_id, []).append((*chave, {c: linha.get(c) for c in CAMPOS}))
+    return {nomes[rodada_id]: [linha for _, _, linha in sorted(linhas, key=lambda t: (t[0], t[1]))]
+            for rodada_id, linhas in por_rodada.items()}
+
+
+def escrever(destino: Path, historico: Mapping[str, list[dict]]) -> int:
+    """Grava ``destino/rodadas/<rodada>.jsonl``; devolve o número de linhas."""
+    pasta = destino / "rodadas"
+    pasta.mkdir(parents=True, exist_ok=True)
+    total = 0
+    for rodada in sorted(historico):
+        with open(pasta / f"{rodadas.conferir_rodada(rodada)}.jsonl", "a", encoding="utf-8", newline="\n") as arquivo:
+            for linha in historico[rodada]:
+                arquivo.write(json.dumps(linha, ensure_ascii=False, separators=(",", ":")) + "\n")
+                total += 1
+    return total
+
+
+def _argumentos() -> argparse.ArgumentParser:
+    analisador = argparse.ArgumentParser(prog="python -m motim_crawler.geo.historico_banco",
+                                         description="Monta o histórico do painel a partir do banco.")
+    analisador.add_argument("--destino", required=True, help="pasta nova (ou vazia) que recebe rodadas/")
+    analisador.add_argument("--marca", action="append", required=True, help="slug da marca (pode repetir)")
+    return analisador
+
+
+def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transporte_urllib,
+         ambiente: Mapping[str, str] | None = None, saida: TextIO | None = None, erro: TextIO | None = None,
+         dormir: Callable[[float], None] | None = None) -> int:
+    saida, erro = saida or sys.stdout, erro or sys.stderr
+    ambiente = os.environ if ambiente is None else ambiente
+    try:
+        args = _argumentos().parse_args(argv)
+    except SystemExit as exc:
+        return SAIDA_OK if exc.code in (0, None) else SAIDA_ARGUMENTO
+    marcas = list(dict.fromkeys(args.marca))
+    for marca in marcas:
+        if not _SLUG.fullmatch(marca) or len(marca) > 64:
+            print("erro: marca inválida", file=erro)
+            return SAIDA_ARGUMENTO
+    destino = Path(args.destino)
+    if destino.exists() and (not destino.is_dir() or any(destino.iterdir())):
+        print(f"erro: {destino} já existe e não está vazia", file=erro)
+        return SAIDA_ARGUMENTO
+    cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
+    if cliente is None:
+        return SAIDA_SEM_CONFIGURAR
+    lidos: dict[str, list[dict]] = {}
+    try:
+        for marca in marcas:
+            historico = ler_marca(cliente, marca)
+            print(f"histórico de {marca}: {len(historico)} rodadas, "
+                  f"{sum(len(v) for v in historico.values())} respostas", file=saida)
+            for rodada, linhas in historico.items():
+                lidos.setdefault(rodada, []).extend(linhas)
+    except ErroBanco as exc:
+        print(f"erro: {exc}. Nada foi escrito.", file=erro)
+        return SAIDA_FALHA
+    escrever(destino, lidos)
+    return SAIDA_OK
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

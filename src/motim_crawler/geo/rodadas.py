@@ -29,7 +29,8 @@ from pathlib import Path
 
 VERSAO_LINHA = 1
 BRASILIA = timezone(timedelta(hours=-3))
-_RODADA = re.compile(r"^\d{4}-\d{2}-\d{2}(?:-[a-z0-9]{1,12})?$")
+# fullmatch e só ASCII: o "$" do match aceitaria um "\n" no fim, e o "\d" sem re.ASCII, dígito de outra escrita.
+_RODADA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9]{1,12})?", re.ASCII)
 Chave = tuple[str, str, str]  # marca, id da pergunta, motor
 SUFIXO_FALHAS = ".falhas"
 
@@ -45,7 +46,7 @@ def rodada_do_dia(momento: datetime) -> str:
 
 
 def conferir_rodada(rodada: str) -> str:
-    if not _RODADA.match(rodada):
+    if not _RODADA.fullmatch(rodada):
         raise ErroRodada(f"rodada inválida: {rodada!r} (AAAA-MM-DD, com sufixo opcional como -b)")
     return rodada
 
@@ -63,7 +64,7 @@ def listar_rodadas(dados: Path) -> list[str]:
     pasta = Path(dados) / "rodadas"
     if not pasta.is_dir():
         return []
-    return sorted(p.stem for p in pasta.glob("*.jsonl") if _RODADA.match(p.stem))
+    return sorted(p.stem for p in pasta.glob("*.jsonl") if _RODADA.fullmatch(p.stem))
 
 
 def listar_falhas(dados: Path) -> list[str]:
@@ -73,7 +74,7 @@ def listar_falhas(dados: Path) -> list[str]:
         return []
     fim = f"{SUFIXO_FALHAS}.jsonl"
     nomes = (p.name[: -len(fim)] for p in pasta.glob(f"*{fim}"))
-    return sorted(n for n in nomes if _RODADA.match(n))
+    return sorted(n for n in nomes if _RODADA.fullmatch(n))
 
 
 def ler_rodada(dados: Path, rodada: str) -> tuple[list[dict], int]:

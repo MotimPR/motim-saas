@@ -10,30 +10,38 @@
 # SUPABASE_SECRET_KEY: chave sb_secret_ do projeto motim-editor, só desta
 # rodada, criada pelo Felipe (MOT-418). Vai só para o job "gravar", que roda
 # só na main e não instala nada (o gravador usa só a biblioteca padrão): o
-# que o pip baixa no job "rodar" nunca roda ao lado dela. Limite conhecido: no
-# plano gratuito do GitHub o segredo não fica preso à main, e quem tem escrita
-# no repositório pode lê-lo de outra branch (decisão do Felipe, 16/12/2026:
-# aceitar e reduzir). A chave é só desta rodada e se revoga sozinha no Supabase.
+# que o pip baixa no job "rodar" nunca roda ao lado dela. Ela e a chave
+# privada do artefato (GEO_ARTEFATO_CHAVE_PRIVADA) moram no environment
+# geo-banco, com regra de branch só para a main (repositório público: o
+# environment é gratuito). Só vale se as duas existirem SÓ lá: um segredo de
+# mesmo nome no nível do repositório continua visível a qualquer branch, e um
+# environment criado sozinho pela primeira execução nasce sem regra de branch
+# (MOT-418, PR B: a ordem do merge confere as duas coisas no Settings).
 #
-# O que sai da máquina do Actions:
-# - o resumo da rodada (contagens de presença por marca e motor), no log e no
-#   resumo da execução;
-# - as respostas (JSONL), como artefato da execução, guardado por 90 dias. É
-#   dado coletado de cliente. O artefato continua até o banco provar uso;
+# O que sai da máquina do Actions (o repositório é PÚBLICO desde 17/12/2026: o
+# log, o resumo da execução e os artefatos podem ser lidos por qualquer um):
+# - no log e no resumo da execução, só números de operação: chamadas, desfechos,
+#   custo, e o tipo de cada falha. Nada de presença, concorrente ou trecho de
+#   resposta (MOT-418, PR B; a leitura é do app);
+# - as respostas (JSONL) e o arquivo de falhas da rodada, num único artefato
+#   CIFRADO (.gpg), guardado por 1 dia, só para irem do job "rodar" ao job
+#   "gravar" da mesma execução. Cifra com a chave pública da variável
+#   GEO_ARTEFATO_CHAVE_PUBLICA; só o "gravar" tem a privada
+#   (GEO_ARTEFATO_CHAVE_PRIVADA, no environment geo-banco). Sem a chave, nada
+#   sobe e a execução fica vermelha;
 # - as mesmas respostas e as fontes, no Supabase do banco central (esquema geo,
 #   tabelas rodadas, respostas e fontes), que só os membros do time leem. Toda
 #   coleta entra, com qualquer desfecho: a pergunta que ficou sem resposta
 #   (erro, falta de crédito, erro passageiro esgotado, motor parado) vai no
-#   arquivo de falhas da rodada (<rodada>.falhas.jsonl, no mesmo artefato) e
-#   entra no banco com o desfecho e o custo perdido. Falha na gravação deixa a
-#   execução vermelha (regra do Felipe, 16/12/2026: tudo sempre é gravado no
-#   banco). Execução fora da main não grava, e avisa;
+#   arquivo de falhas da rodada (<rodada>.falhas.jsonl) e entra no banco com o
+#   desfecho e o custo perdido. Falha na gravação deixa a execução vermelha
+#   (regra do Felipe, 16/12/2026: tudo sempre é gravado no banco). Execução
+#   fora da main não grava, e avisa;
 # - o painel de cada marca, em JSON, na tabela geo.paineis do mesmo banco,
 #   presa à última rodada da série: é o que o app do SaaS lê. Calculado no job
-#   "gravar" com o histórico só da main (o painel em HTML do artefato junta
-#   também as rodadas de teste de outras branches);
-# - o painel (HTML por marca), montado com o histórico dos artefatos de
-#   rodada dos últimos 90 dias, como artefato da execução, por 90 dias.
+#   "gravar" com o histórico lido do PRÓPRIO BANCO (motim_crawler.geo.historico_banco),
+#   depois de a rodada do dia ter sido gravada. Nenhum passo lista os
+#   artefatos do repositório.
 #
 # Para conferir um motor sem rodar o pool inteiro: disparo manual com o motor
 # em "motores", limite 1 e rodada com sufixo (2026-12-16-teste). A Perplexity
@@ -44,12 +52,12 @@
 # novo no mesmo dia refaz o pool inteiro (e paga de novo); para uma segunda
 # rodada no dia, use a entrada "rodada" com sufixo (2026-12-15-b).
 #
-# Para gravar no banco uma rodada que já está guardada como artefato, sem
-# chamar as IAs: disparo manual na main com "so_gravar" marcado e a rodada em
-# "rodada" (vazio = todas as rodadas dos artefatos dos últimos 90 dias). Só
-# entram artefatos de execução da main: coleta de teste numa branch não vai ao
-# banco. As outras entradas não valem nesse disparo. Gravar de novo não duplica
-# nada. Fora da main, o disparo "so_gravar" fica vermelho sem fazer nada.
+# Para remontar e regravar os painéis a partir do banco, sem chamar as IAs
+# (o caso em que o cálculo do painel mudou na main durante uma execução):
+# disparo manual na main com "so_gravar" marcado. As outras entradas não valem
+# nesse disparo. Uma rodada cuja gravação falhou se grava pelo "Re-run failed
+# jobs" do job "gravar" na mesma execução, enquanto o artefato cifrado existe
+# (1 dia). Fora da main, o disparo "so_gravar" fica vermelho sem fazer nada.
 
 name: Monitor de GEO
 
@@ -73,7 +81,7 @@ on:
         required: false
         default: ""
       so_gravar:
-        description: "Só gravar no banco as rodadas já guardadas nos artefatos (a da entrada rodada, ou todas), sem chamar as IAs"
+        description: "Só remontar e regravar os painéis a partir do banco, sem chamar as IAs"
         type: boolean
         required: false
         default: false
@@ -87,9 +95,9 @@ on:
     - cron: "10 3 * * 1-5"
 
 permissions:
+  # Só o passo do topo lê o repositório (contents). Sem "actions: read": nenhum passo lista artefatos, e o download
+  # do artefato da própria execução não precisa dela.
   contents: read
-  # Para listar e baixar os artefatos geo-rodada-* das execuções anteriores e montar o histórico do painel.
-  actions: read
 
 concurrency:
   group: geo-monitor
@@ -100,7 +108,7 @@ jobs:
     if: ${{ github.event.inputs.so_gravar != 'true' }}
     runs-on: ubuntu-latest
     outputs:
-      # success quando o artefato geo-rodada-* desta execução foi guardado.
+      # success quando o artefato cifrado geo-rodada-* desta execução foi guardado.
       respostas: ${{ steps.guardar.outcome }}
       # O nome do artefato, com a tentativa em que ele foi guardado: o "Re-run failed jobs" do job gravar roda numa
       # tentativa nova e baixa o artefato pelo nome que este job deixou.
@@ -108,6 +116,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
@@ -143,10 +153,9 @@ jobs:
           python -m motim_crawler.geo rodada "${argumentos[@]}"
           codigo=$?
           echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
-          # O resumo tem só contagens; o texto das respostas fica no artefato.
-          if [ -d saida_geo/rodadas ]; then
-            { echo '```'; python -m motim_crawler.geo resumo --dados saida_geo ${MARCA:+--marca "$MARCA"}; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+          # O resumo da execução é público: só o código da rodada. As contagens de operação (chamadas, desfechos, custo e
+          # o tipo de cada falha) estão no log deste passo; a presença e os concorrentes ficam no app (MOT-418, PR B).
+          echo "Rodada terminou com o código $codigo. A leitura está no app." >> "$GITHUB_STEP_SUMMARY"
           # 5 é rodada parcial: todo motor respondeu alguma coisa e parte das perguntas ficou sem resposta. As respostas
           # gravadas valem; a execução fica verde, com aviso.
           if [ "$codigo" -eq 5 ]; then
@@ -156,64 +165,28 @@ jobs:
           fi
           # Qualquer outro código diferente de zero deixa a execução vermelha: 1 (nada gravado, motor parado ou motor sem
           # nenhuma resposta) e 7 (chave ausente). Rodada ou motor que não rodou não pode passar por rodada sem menção.
-          # As respostas que foram gravadas sobem como artefato do mesmo jeito.
+          # As respostas que foram gravadas sobem como artefato cifrado do mesmo jeito.
           exit "$codigo"
-      - name: Guardar as respostas
-        id: guardar
+      # Cifra antes de subir: o artefato de um repositório público pode ser baixado por qualquer um. Só a chave pública
+      # está aqui; quem abre é o job gravar. Sem a variável, o passo fica vermelho e nada sobe.
+      - name: Cifrar as respostas
+        id: cifrar
         if: always() && hashFiles('saida_geo/rodadas/*.jsonl') != ''
+        env:
+          GEO_ARTEFATO_CHAVE_PUBLICA: ${{ vars.GEO_ARTEFATO_CHAVE_PUBLICA }}
+        run: python -m motim_crawler.geo.artefato cifrar --dados saida_geo --saida cifrado/geo-rodada.gpg
+      - name: Guardar as respostas cifradas
+        id: guardar
+        if: always() && steps.cifrar.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # A tentativa entra no nome: reexecutar o mesmo run não pode perder as respostas por nome repetido.
           name: geo-rodada-${{ github.run_id }}-${{ github.run_attempt }}
-          path: saida_geo/rodadas/*.jsonl
-          retention-days: 90
-          if-no-files-found: error
-      # O histórico e o painel rodam mesmo com a rodada vermelha (o painel mostra os dias que existem), e a falha da
-      # rodada continua no job. Sem estado: cada execução reconstrói o histórico dos artefatos geo-rodada-* que ainda
-      # não expiraram (90 dias) e junta a rodada do dia por último. Falha num download derruba o histórico inteiro,
-      # para um painel com dias faltando não passar por completo.
-      - name: Juntar o histórico
-        id: historico
-        if: ${{ !cancelled() }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python -m motim_crawler.geo.historico --destino historico_geo --juntar saida_geo --ignorar-artefato "geo-rodada-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-      - name: Gerar o painel
-        id: painel
-        if: ${{ !cancelled() && steps.historico.outcome == 'success' }}
-        env:
-          MARCA: ${{ github.event.inputs.marca }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          marcas=()
-          if [ -n "$MARCA" ]; then
-            marcas=("$MARCA")
-          else
-            # A lista sai do próprio leitor de pools: a pasta também guarda arquivo que não é pool (o dicionário de fontes do painel).
-            lista="$(python -c "from motim_crawler.geo.pool import carregar_pools; print(*[p.slug for p in carregar_pools('config/geo')], sep='\n')")"
-            mapfile -t marcas <<< "$lista"
-          fi
-          [ "${#marcas[@]}" -gt 0 ] || { echo "nenhuma marca em config/geo"; exit 1; }
-          mkdir -p painel_geo
-          for slug in "${marcas[@]}"; do
-            # A mesma conferência de formato da entrada "marca" no passo da rodada.
-            [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }
-            python -m motim_crawler.geo painel --dados historico_geo --marca "$slug" --saida "painel_geo/$slug.html"
-          done
-      - name: Guardar o painel
-        if: ${{ !cancelled() && steps.painel.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          # O painel pode trazer trecho de resposta, que é dado de cliente: fica no artefato, com a validade das rodadas.
-          name: geo-painel-${{ github.run_id }}-${{ github.run_attempt }}
-          path: painel_geo/*.html
-          retention-days: 90
+          # Só o .gpg: o texto claro fica em saida_geo/, fora deste caminho.
+          path: cifrado/*.gpg
+          retention-days: 1
           if-no-files-found: error
 
-  # A rodada vai também para o banco. Job à parte: só ele recebe a chave do banco, e ele não instala nada (o gravador e
-  # o histórico usam só a biblioteca padrão, rodando de src/). Roda mesmo com o job "rodar" vermelho, se o artefato das
-  # respostas foi guardado: grava o que foi coletado. Falha aqui deixa a execução vermelha.
   # "so_gravar" fora da main: os outros dois jobs não rodam, e a execução ficaria verde sem fazer nada.
   so_gravar_fora_da_main:
     if: ${{ github.event.inputs.so_gravar == 'true' && github.ref != 'refs/heads/main' }}
@@ -230,6 +203,8 @@ jobs:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main'
       && (github.event.inputs.so_gravar == 'true' || needs.rodar.outputs.respostas == 'success') }}
+    # O environment só aceita a main (regra de branch dele): a chave do banco e a privada do artefato ficam presas a ela.
+    environment: geo-banco
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -241,59 +216,55 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - name: Baixar as respostas desta execução
+      - name: Baixar as respostas cifradas desta execução
         if: ${{ github.event.inputs.so_gravar != 'true' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          # Sem run-id e sem github-token: só a execução corrente. O nome vem do job rodar (needs), com a tentativa em
+          # que ele guardou o artefato; o "Re-run failed jobs" deste job roda numa tentativa nova e acha o mesmo nome.
           name: ${{ needs.rodar.outputs.artefato }}
-          path: saida_geo/rodadas
-      - name: Juntar as rodadas guardadas nos artefatos
-        id: juntar
-        if: ${{ github.event.inputs.so_gravar == 'true' }}
+          path: cifrado
+      # Decifra, exige verificação de integridade e confere que o pacote é desta execução (run_id) e deste commit.
+      - name: Decifrar as respostas
+        if: ${{ github.event.inputs.so_gravar != 'true' }}
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        # Só artefatos de execução da main, com o arquivo de falhas de cada rodada.
-        run: python -m motim_crawler.geo.historico --destino saida_geo --so-da-main --com-falhas
+          GEO_ARTEFATO_CHAVE_PRIVADA: ${{ secrets.GEO_ARTEFATO_CHAVE_PRIVADA }}
+        run: python -m motim_crawler.geo.artefato decifrar --arquivo cifrado/geo-rodada.gpg --destino saida_geo
       - name: Gravar no banco
+        if: ${{ github.event.inputs.so_gravar != 'true' }}
         env:
-          SO_GRAVAR: ${{ github.event.inputs.so_gravar }}
-          RODADA: ${{ github.event.inputs.rodada }}
           # O endereço do projeto motim-editor não é segredo; a chave é.
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-        run: |
-          argumentos=(--dados saida_geo)
-          if [ "$SO_GRAVAR" = "true" ] && [ -n "$RODADA" ]; then
-            [[ "$RODADA" =~ ^[0-9a-z-]+$ ]] || { echo "rodada inválida"; exit 2; }
-            argumentos+=(--rodada "$RODADA")
-          fi
-          # Qualquer saída diferente de zero deixa a execução vermelha, inclusive 5 (gravou o resto, mas ficaram linhas
-          # fora do banco).
-          python -m motim_crawler.geo.banco "${argumentos[@]}"
+        # Qualquer saída diferente de zero deixa a execução vermelha, inclusive 5 (gravou o resto, mas ficaram linhas
+        # fora do banco).
+        run: python -m motim_crawler.geo.banco --dados saida_geo
       # O painel vai depois das respostas, e roda mesmo com a gravação delas vermelha: um painel que não se monta não
-      # pode impedir as respostas de irem ao banco. Ele vai preso à última rodada da série da marca, que tem que estar
-      # no banco; senão, a gravação do painel falha e a execução fica vermelha. Rodada com sufixo (2026-12-16-b) e a
-      # entrada "rodada" do "só gravar" não mudam isso: o painel regravado é o da última rodada sem sufixo.
-      - name: Juntar o histórico da main para o painel
+      # pode impedir as respostas de irem ao banco. O histórico sai do banco, já com a rodada do dia: o painel é montado
+      # com o que o app vai ler. Ele vai preso à última rodada da série da marca; rodada com sufixo (2026-12-16-b) não
+      # muda isso. Erro de leitura (inclusive contagem que não bate) deixa o passo vermelho, sem painel.
+      - name: Ler o histórico do banco
         id: historico
-        if: ${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}
+        if: ${{ !cancelled() }}
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          ARTEFATO: ${{ needs.rodar.outputs.artefato }}
-        # A rodada desta execução entra por --juntar; o artefato dela fica de fora da lista para não entrar duas vezes.
-        run: python -m motim_crawler.geo.historico --destino historico_geo --juntar saida_geo --so-da-main --ignorar-artefato "$ARTEFATO"
-      - name: Montar os painéis
-        id: paineis
-        if: >-
-          ${{ !cancelled() && ((github.event.inputs.so_gravar == 'true' && steps.juntar.outcome == 'success')
-          || steps.historico.outcome == 'success') }}
-        env:
-          SO_GRAVAR: ${{ github.event.inputs.so_gravar }}
+          SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
           set -euo pipefail
-          # No "só gravar", saida_geo já é o histórico da main inteiro.
-          pasta=historico_geo
-          if [ "$SO_GRAVAR" = "true" ]; then pasta=saida_geo; fi
+          lista="$(python -c "from motim_crawler.geo.pool import carregar_pools; print(*[p.slug for p in carregar_pools('config/geo')], sep='\n')")"
+          mapfile -t marcas <<< "$lista"
+          [ "${#marcas[@]}" -gt 0 ] && [ -n "${marcas[0]}" ] || { echo "nenhuma marca em config/geo"; exit 1; }
+          argumentos=()
+          for slug in "${marcas[@]}"; do
+            [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }
+            argumentos+=(--marca "$slug")
+          done
+          python -m motim_crawler.geo.historico_banco --destino historico_geo "${argumentos[@]}"
+      - name: Montar os painéis
+        id: paineis
+        if: ${{ !cancelled() && steps.historico.outcome == 'success' }}
+        run: |
+          set -euo pipefail
           lista="$(python -c "from motim_crawler.geo.pool import carregar_pools; print(*[p.slug for p in carregar_pools('config/geo')], sep='\n')")"
           mapfile -t marcas <<< "$lista"
           [ "${#marcas[@]}" -gt 0 ] && [ -n "${marcas[0]}" ] || { echo "nenhuma marca em config/geo"; exit 1; }
@@ -303,7 +274,7 @@ jobs:
           falhou=0
           for slug in "${marcas[@]}"; do
             [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }
-            python -m motim_crawler.geo painel --dados "$pasta" --marca "$slug" --json "paineis_geo/$slug.json" \
+            python -m motim_crawler.geo painel --dados historico_geo --marca "$slug" --json "paineis_geo/$slug.json" \
               || { echo "::error::o painel de $slug não montou"; falhou=1; }
           done
           exit "$falhou"
