@@ -333,3 +333,98 @@ def test_conferir_chave_sem_a_variavel_ou_sem_o_arquivo_e_7(chaves, impressao_da
     impressao_da_certa.unlink()
     codigo, texto = _rodar("conferir-chave", ambiente={"GEO_ARTEFATO_CHAVE_PUBLICA": chaves["certa"][0]})
     assert codigo == SAIDA_SEM_CONFIGURAR and "ausente ou ilegível" in texto
+
+
+@pytest.mark.parametrize("variavel", ["duas", "lixo"])
+def test_conferir_chave_com_erro_do_gpg_e_1_e_nao_0(chaves, variavel):
+    # Revisão da #106, achado 35: o erro do gpg (chave que não importa, variável com duas chaves) não pode virar saída 0
+    # e deixar a rodada paga seguir. A "certa" está nas duas: a impressão fixada sozinha não basta para passar.
+    chave = chaves["certa"][0] + "\n" + chaves["outra"][0] if variavel == "duas" else "lixo"
+    codigo, texto = _rodar("conferir-chave", ambiente={"GEO_ARTEFATO_CHAVE_PUBLICA": chave})
+    assert codigo == SAIDA_FALHA
+    assert ("exatamente uma chave pública" if variavel == "duas" else "o gpg não importou a chave") in texto
+    assert "conferida" not in texto
+
+
+# A chave fixada que não cifra mais (MOT-454): expirada, revogada, sem subchave de cifra ou com a subchave de cifra
+# expirada. Decisão do Felipe (17/12/2026): falhar antes de pagar. As chaves "vencidas" nascem com o relógio do gpg em
+# 2020 (--faked-system-time) e duram 1 dia; a revogada usa o certificado que o próprio gpg gera junto com a chave.
+
+_EM_2020 = "--faked-system-time"
+
+
+def _par_que_nao_cifra(pasta: Path, caso: str) -> tuple[str, str]:
+    gpg, casa = _gpg(), artefato._pasta_para_gpg(str(pasta))
+    pasta.mkdir(parents=True)
+    base = [gpg, "--homedir", casa, "--batch", "--pinentry-mode", "loopback", "--passphrase", ""]
+
+    def rodar(*argumentos: str) -> str:
+        return subprocess.run([*base, *argumentos], check=True, capture_output=True).stdout.decode()
+
+    if caso == "expirada":
+        rodar(_EM_2020, "20200101T000000!", "--quick-gen-key", caso, "future-default", "default", "1d")
+    elif caso == "sem_cifra":
+        rodar("--quick-gen-key", caso, "ed25519", "sign", "never")
+    elif caso == "subchave_expirada":
+        rodar(_EM_2020, "20200101T000000!", "--quick-gen-key", caso, "ed25519", "sign", "never")
+    else:
+        rodar("--quick-gen-key", caso, "future-default", "default", "never")
+    impressao = next(l.split(":")[9] for l in rodar("--with-colons", "--list-keys").splitlines()
+                     if l.startswith("fpr:"))
+    if caso == "subchave_expirada":
+        rodar(_EM_2020, "20200102T000000!", "--quick-add-key", impressao, "cv25519", "encr", "1d")
+    if caso == "revogada":
+        certificado = (pasta / "openpgp-revocs.d" / f"{impressao}.rev").read_text(encoding="utf-8")
+        # O gpg põe ":" no começo da armadura para o certificado não ser importado sem querer.
+        subprocess.run([*base, "--import"], input=certificado.replace(":-----BEGIN", "-----BEGIN").encode(),
+                       check=True, capture_output=True)
+    publica = rodar("--armor", "--export")
+    subprocess.run([shutil.which("gpgconf") or "gpgconf", "--homedir", casa, "--kill", "all"], capture_output=True)
+    return publica, impressao
+
+
+CASOS_QUE_NAO_CIFRAM = ("expirada", "revogada", "sem_cifra", "subchave_expirada")
+
+
+@pytest.fixture(scope="module")
+def chaves_que_nao_cifram(tmp_path_factory):
+    # Pastas de nome curto: no Windows, o caminho do socket do agente do gpg tem teto, e "subchave_expirada" passava.
+    pasta = tmp_path_factory.mktemp("nc")
+    return {caso: _par_que_nao_cifra(pasta / str(i), caso) for i, caso in enumerate(CASOS_QUE_NAO_CIFRAM)}
+
+
+@pytest.mark.parametrize("caso", CASOS_QUE_NAO_CIFRAM)
+def test_chave_fixada_que_nao_cifra_para_a_rodada_e_o_cifrar(chaves_que_nao_cifram, caso, dados, tmp_path,
+                                                             impressao_da_certa):
+    publica, impressao = chaves_que_nao_cifram[caso]
+    _fixar(impressao_da_certa, impressao)
+    codigo, texto = _rodar("conferir-chave", ambiente={"GEO_ARTEFATO_CHAVE_PUBLICA": publica})
+    assert codigo == SAIDA_SEM_CONFIGURAR
+    assert "não cifra mais" in texto and "nenhuma IA é chamada" in texto and "conferida" not in texto
+    cifrado = tmp_path / "cifrado" / "geo-rodada.gpg"
+    assert _cifrar(dados, cifrado, publica) == SAIDA_SEM_CONFIGURAR
+    assert not cifrado.parent.exists()
+
+
+def test_os_textos_citam_o_conferir_chave():
+    # MOT-454: a ajuda e os códigos de saída falavam só do cifrar e do decifrar.
+    assert "conferir-chave" in artefato._argumentos().description
+    codigos = artefato.__doc__.split("Códigos de saída:", 1)[1]
+    assert "conferir-chave" in codigos and "não cifra mais" in codigos
+
+
+def test_lista_do_gpg_vermelha_na_conferencia_da_validade_nao_passa(chaves, monkeypatch):
+    # MOT-454: se o gpg não lista a chave na hora de conferir se ela cifra, a conferência para, e não passa calada.
+    original, listagens = artefato._rodar_gpg, []
+
+    def rodar_gpg(pasta, argumentos, entrada):
+        if "--list-keys" in argumentos:
+            listagens.append(1)
+            if len(listagens) == 2:  # a 1ª é a da impressão; a 2ª, a da validade
+                return subprocess.CompletedProcess(argumentos, 2, b"", b"")
+        return original(pasta, argumentos, entrada)
+
+    monkeypatch.setattr(artefato, "_rodar_gpg", rodar_gpg)
+    codigo, texto = _rodar("conferir-chave", ambiente={"GEO_ARTEFATO_CHAVE_PUBLICA": chaves["certa"][0]})
+    assert len(listagens) == 2
+    assert codigo == SAIDA_FALHA and "não listou a chave" in texto and "conferida" not in texto

@@ -454,6 +454,8 @@ def test_erro_da_api_mostra_so_o_status_e_o_codigo(dados, rodar):
     # O code vem do servidor: só o formato de código (maiúsculas e dígitos, até 10) vai ao log (revisão da #106, 35).
     ("TRECHO-DE-DADO", "HTTP 400"), ("valor do cliente", "HTTP 400"), ("ABCDEFGHIJK", "HTTP 400"),
     ("22p02", "HTTP 400"), ("22P02\n", "HTTP 400"), ("", "HTTP 400"), (42501, "HTTP 400"), (None, "HTTP 400"),
+    # Hífen e espaço ficam fora da classe (MOT-454): "AB-CD" e "AB CD" cabem em 10 e são maiúsculas, e não passam.
+    ("AB-CD", "HTTP 400"), ("AB CD", "HTTP 400"),
 ])
 def test_so_um_codigo_no_formato_vai_ao_log(codigo, esperado):
     corpo = json.dumps({"code": codigo, "message": "m"}).encode()

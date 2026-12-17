@@ -192,7 +192,9 @@ jobs:
       - name: Instalar o crawler (só a biblioteca padrão)
         run: pip install -e .
       # A impressão digital da chave que vai cifrar é conferida ANTES das IAs: com a chave trocada, a execução para
-      # aqui, sem pagar nada (revisão da #106, achado 40). O passo "Cifrar as respostas" confere de novo.
+      # aqui, sem pagar nada (revisão da #106, achado 40). Também para se a chave fixada não cifra mais (expirada,
+      # revogada ou sem subchave de cifra; MOT-454). O passo "Cifrar as respostas" confere de novo. As 4 chaves das
+      # IAs ficam só no passo "Rodar o pool nas IAs" (MOT-454): nenhum outro passo tem como pagar.
       - name: Conferir a chave que cifra
         id: chave
         env:

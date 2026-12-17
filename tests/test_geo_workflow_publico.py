@@ -7,7 +7,11 @@ O que elas provam:
 - os gatilhos são só o disparo manual e o agendado, e a única permissão é ``contents: read``, no topo;
 - o cron é entendido pelo cálculo da rodada agendada, e só a execução agendada passa a agenda, pelo env (MOT-445);
 - nenhum ``run:`` expande ``${{ }}`` (injeção) e nenhum passo pega os segredos em bloco;
-- as chaves das IAs e a do banco nunca ficam no mesmo job, e a privada do artefato só no gravar, preso à main;
+- as chaves das IAs e a do banco nunca ficam no mesmo job, lidas pelo nome sem diferença de caixa (MOT-454, achado 60
+  da revisão da #106); as 4 chaves das IAs só no passo ``rodar``, o único que chama ``geo rodada`` (MOT-454, achado
+  40); e a privada do artefato só no gravar, preso à main;
+- o YAML é lido sem chave repetida (o PyYAML ficaria com a última: um ``if:`` a mais trocaria o que a guarda lê) e só
+  com texto, número e booleano (um ``!!binary`` escaparia de toda guarda que lê texto) (MOT-454);
 - todo artefato que sobe é o .gpg, por 7 dias, e nenhum ``run:`` lê as pastas de texto claro;
 - nenhum passo lista artefatos do repositório nem baixa de outra execução;
 - por lista fechada (MOT-442, achado 55 da revisão da #91, que achou 11 de 13 regressões novas passando): as actions
@@ -15,6 +19,7 @@ O que elas provam:
   ``environment``; as chaves de cada nível são só as conhecidas (nada de ``continue-on-error``, ``shell``,
   ``container``); as linhas de ``run:`` que citam o texto claro são comparadas inteiras; os segredos são lidos só por
   nome, sem diferença de caixa, e os do banco só no ``gravar``, preso ao environment;
+- o ``github.token`` só pelo nome, no passo que lê o topo da main, e nenhum contexto inteiro (``toJSON``) (MOT-454);
 - o painel sai do banco, e só depois de a gravação da rodada dar certo;
 - o resumo da execução e o log não levam leitura de cliente (presença, concorrentes).
 """
@@ -84,9 +89,41 @@ def _sem_comentarios(texto: str) -> str:
     return "\n".join(l for l in texto.splitlines() if not l.lstrip().startswith("#"))
 
 
+class _SemRepeticao(yaml.SafeLoader):
+    """O ``SafeLoader`` que recusa chave repetida num mapa (MOT-454): o PyYAML fica com a última, e um ``if:`` a mais
+    no gravar, antes do de verdade, passaria pela guarda que lê só o último."""
+
+
+def _mapa_sem_repeticao(carregador: yaml.SafeLoader, no: yaml.MappingNode, deep: bool = False) -> dict:
+    chaves = [carregador.construct_object(chave, deep=True) for chave, _ in no.value]
+    repetidas = sorted({str(c) for c in chaves if chaves.count(c) > 1})
+    if repetidas:
+        raise yaml.constructor.ConstructorError(None, None, f"chave repetida: {repetidas}", no.start_mark)
+    return carregador.construct_mapping(no, deep=deep)
+
+
+_SemRepeticao.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapa_sem_repeticao)
+
+
+def _ler(texto: str) -> object:
+    return yaml.load(texto, Loader=_SemRepeticao)  # noqa: S506 (é um SafeLoader)
+
+
 @pytest.fixture(scope="module")
 def fluxo() -> dict:
-    return yaml.safe_load(_texto())
+    return _ler(_texto())
+
+
+@pytest.mark.parametrize("texto", ["a: 1\na: 2\n", "j:\n  if: x\n  run: y\n  if: z\n", "on: 1\ntrue: 2\n"])
+def test_chave_repetida_no_yaml_e_recusada(texto):
+    with pytest.raises(yaml.constructor.ConstructorError, match="chave repetida"):
+        _ler(texto)
+
+
+def test_o_yaml_so_tem_texto_numero_e_booleano(fluxo):
+    # Um "X: !!binary <base64 de ${{ toJSON(secrets) }}>" vira bytes, e toda guarda que lê texto passa por ele.
+    for caminho, valor in _folhas(fluxo):
+        assert type(valor) in (str, int, bool), (caminho, type(valor))
 
 
 @pytest.fixture(scope="module")
@@ -154,10 +191,10 @@ def test_chaves_das_ias_e_do_banco_em_jobs_separados(jobs):
         return yaml.safe_dump(job, allow_unicode=True)
 
     for nome, job in jobs.items():
-        texto = texto_do_job(job)
-        tem_ia = any(c in texto for c in CHAVES_IA)
-        tem_banco = "SUPABASE_SECRET_KEY" in texto or "GEO_ARTEFATO_CHAVE_PRIVADA" in texto
-        assert not (tem_ia and tem_banco), nome
+        # Pelo nome lido, sem diferença de caixa (MOT-454, achado 60): o GitHub lê ${{ secrets.claude_api_key }} como a
+        # CLAUDE_API_KEY, e a comparação por trecho de texto deixava ela passar no job do banco.
+        lidos = _segredos_citados(texto_do_job(job))
+        assert not (lidos & set(CHAVES_IA) and lidos & set(SEGREDOS_DO_BANCO)), (nome, sorted(lidos))
     rodar, gravar = texto_do_job(jobs["rodar"]), texto_do_job(jobs["gravar"])
     assert all(c in rodar for c in CHAVES_IA)
     assert "SUPABASE_" not in rodar and "GEO_ARTEFATO_CHAVE_PRIVADA" not in rodar
@@ -166,6 +203,21 @@ def test_chaves_das_ias_e_do_banco_em_jobs_separados(jobs):
     publica = {"GEO_ARTEFATO_CHAVE_PUBLICA": "${{ vars.GEO_ARTEFATO_CHAVE_PUBLICA }}"}
     assert _passo(jobs["rodar"], "cifrar")["env"] == publica
     assert _passo(jobs["rodar"], "chave")["env"] == publica
+
+
+def test_as_chaves_das_ias_so_no_passo_que_roda_o_pool(jobs):
+    # MOT-454, achado 40: um passo pago novo, com outro id, antes da chave ou depois dela com "if: always()", escapava
+    # da guarda de ordem. Com as 4 chaves só no passo "rodar", que vem depois da chave e sem "if", nenhum outro paga.
+    for nome, job in jobs.items():
+        for passo in _passos(job):
+            lidos = _segredos_citados(yaml.safe_dump(passo, allow_unicode=True)) & set(CHAVES_IA)
+            if (nome, passo.get("id")) == ("rodar", "rodar"):
+                assert lidos == set(CHAVES_IA)
+            else:
+                assert not lidos, (nome, passo.get("name"), sorted(lidos))
+            # E só ele roda o pool.
+            if re.search(r"motim_crawler\.geo\s+rodada", passo.get("run", "")):
+                assert (nome, passo.get("id")) == ("rodar", "rodar"), (nome, passo.get("name"))
 
 
 def test_a_chave_que_cifra_e_conferida_antes_das_ias(jobs):
@@ -230,8 +282,11 @@ def test_todo_artefato_que_sobe_e_o_gpg_por_sete_dias(jobs):
     assert len(uploads) == 1
     nome, passo = uploads[0]
     assert nome == "rodar" and passo["id"] == "guardar"
-    assert passo["with"]["path"] == "cifrado/*.gpg"
-    assert passo["with"]["retention-days"] == 7
+    # Inteiro, como o download (MOT-454): o nome do artefato é público, e um ${{ github.token }} nele vazaria o token.
+    nome_do_artefato = "geo-rodada-${{ github.run_id }}-${{ github.run_attempt }}"
+    assert passo["with"] == {"name": nome_do_artefato, "path": "cifrado/*.gpg", "retention-days": 7,
+                             "if-no-files-found": "error"}
+    assert jobs["rodar"]["outputs"]["artefato"] == nome_do_artefato
     assert _uma_linha(passo["if"]) == "always() && steps.cifrar.outcome == 'success'"
     # O que cifra escreve no mesmo caminho que sobe, e o texto claro fica fora dele (saida_geo/).
     cifrar = _passo(jobs["rodar"], "cifrar")["run"]
@@ -291,6 +346,18 @@ def test_expressao_so_nos_campos_permitidos(fluxo):
     assert "${{" not in "".join(str(k) for k in _chaves(fluxo))
 
 
+def _folhas(objeto: object, caminho: tuple = ()):
+    """Cada valor do YAML que não é mapa nem lista, de qualquer tipo, com o caminho até ele."""
+    if isinstance(objeto, dict):
+        for chave, valor in objeto.items():
+            yield from _folhas(valor, (*caminho, chave))
+    elif isinstance(objeto, list):
+        for indice, valor in enumerate(objeto):
+            yield from _folhas(valor, (*caminho, indice))
+    else:
+        yield caminho, objeto
+
+
 def _chaves(objeto: object):
     if isinstance(objeto, dict):
         for chave, valor in objeto.items():
@@ -299,6 +366,20 @@ def _chaves(objeto: object):
     elif isinstance(objeto, list):
         for valor in objeto:
             yield from _chaves(valor)
+
+
+def test_o_token_so_no_passo_que_le_o_topo_e_nenhum_contexto_inteiro(fluxo):
+    # MOT-454 (mutante C05 da revisão da #106): um "${{ toJSON(github) }}" no env de um passo leva o github.token junto,
+    # e no job rodar ele ficaria ao lado do que o pip baixa. O token só entra pelo nome, e só no passo que lê o topo da
+    # main, no gravar, que não instala nada; nenhum contexto vai inteiro (toJSON, toJson, em qualquer caixa).
+    lido = _texto_lido(fluxo)
+    assert not re.search(r"tojson\s*\(", lido, re.IGNORECASE)
+    com_token = [caminho for caminho, valor in _strings(fluxo) if re.search(r"github\s*\.\s*token", valor, re.IGNORECASE)]
+    assert len(com_token) == 1, com_token
+    caminho = com_token[0]
+    passo = fluxo["jobs"][caminho[1]]["steps"][caminho[3]]
+    assert (caminho[1], passo.get("id"), caminho[4:]) == ("gravar", "topo", ("env", "GH_TOKEN"))
+    assert passo["env"]["GH_TOKEN"] == "${{ github.token }}"
 
 
 def test_so_as_chaves_conhecidas_em_cada_nivel(fluxo, jobs):
