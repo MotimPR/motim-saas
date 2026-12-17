@@ -4,14 +4,24 @@ import { LimiteDeErro } from "../LimiteDeErro";
 import { ddmm, ddmmaaaa } from "./numeros";
 import { recorteInicial, SeletoresDoRecorte, type Recorte } from "./Recorte";
 import { Secao1 } from "./Secao1";
+import { Secao2Evolucao } from "./Secao2Evolucao";
+import { Secao3Perguntas } from "./Secao3Perguntas";
+import { Secao4Concorrentes } from "./Secao4Concorrentes";
+import { Secao5Fontes } from "./Secao5Fontes";
+import { Secao6Materias } from "./Secao6Materias";
+import { Secao7Confianca } from "./Secao7Confianca";
+import { contexto, type Contexto } from "./comum";
 import { conferirLeitura, type Leitura } from "./tipos";
+import { conferirSecoes, type LeituraCompleta } from "./tipos_secoes";
 
 // O módulo Presença em IA (front_saas.md, no vault-motim, seção 1.4): a linha do módulo com os seletores de marca e rodada, o
-// recorte e a seção 1. Lê só pelas funções do banco (geo.listar_rodadas e geo.ler_painel).
+// recorte e as sete seções do painel. Lê só pelas funções do banco (geo.listar_rodadas e geo.ler_painel).
 
 type Carga<T> = { tipo: "carregando" } | { tipo: "erro"; mensagem: string } | { tipo: "pronto"; valor: T };
 
 const ERRO_LEITURA = "Não deu para ler o painel agora. Tente de novo em instantes.";
+// Painel gravado antes da versão 4 dos dados (MOT-420) não traz os textos das seções 2 a 7: o app mostra a seção 1 e avisa.
+const SEM_SECOES = "As outras seis seções do painel aparecem a partir da próxima rodada gravada. Esta foi gravada num formato anterior, só com a primeira.";
 
 // O nome de exibição da marca vem do painel lido (marca.nome); enquanto ele não chega, o identificador do banco.
 function nomeDaMarca(painel: Carga<Painel | null>, marca: string): string {
@@ -146,15 +156,40 @@ function CorpoDoPainel({ painel }: { painel: Carga<Painel | null> }) {
     );
   }
   const chave = painel.valor.marca + "/" + painel.valor.rodada + "/" + painel.valor.gerado_em;
+  // O limite de fora só pega o que quebrar nos seletores; cada seção tem o seu, dentro do PainelDesenhado.
+  // As seções 2 a 7 só a partir da versão 4; texto ou dado que falte nelas vira aviso só no lugar delas.
+  const secoes: Secoes =
+    conferido.leitura.versao < 4
+      ? { tipo: "antigo" }
+      : (() => {
+          const falta = conferirSecoes(painel.valor.leitura as Record<string, unknown>, conferido.leitura.motores);
+          return falta
+            ? { tipo: "falta", motivo: `O painel gravado veio num formato que este app não sabe mostrar (falta "${falta}").` }
+            : { tipo: "ok", leitura: conferido.leitura as unknown as LeituraCompleta };
+        })();
   return (
     <LimiteDeErro key={chave}>
-      <PainelDesenhado leitura={conferido.leitura} />
+      <PainelDesenhado leitura={conferido.leitura} secoes={secoes} chave={chave} />
     </LimiteDeErro>
   );
 }
 
-function PainelDesenhado({ leitura }: { leitura: Leitura }) {
+type Secoes = { tipo: "antigo" } | { tipo: "falta"; motivo: string } | { tipo: "ok"; leitura: LeituraCompleta };
+
+const SECOES_2_A_7: Array<(p: { ctx: Contexto }) => ReactNode> = [
+  Secao2Evolucao,
+  Secao3Perguntas,
+  Secao4Concorrentes,
+  Secao5Fontes,
+  Secao6Materias,
+  Secao7Confianca,
+];
+
+function PainelDesenhado({ leitura, secoes, chave }: { leitura: Leitura; secoes: Secoes; chave: string }) {
   const [recorte, setRecorte] = useState<Recorte>(() => recorteInicial(leitura));
+  // Seção que quebra ao desenhar vira aviso só no lugar dela, e os seletores ficam de pé (revisão da #66, A1). Trocar
+  // o recorte tenta desenhar a seção de novo, em vez de deixar o aviso preso.
+  const chaveDoRecorte = `${chave}/${recorte.janela}/${recorte.filtro}/${recorte.motor}`;
   return (
     <div className="painel">
       {leitura.aviso ? (
@@ -163,7 +198,33 @@ function PainelDesenhado({ leitura }: { leitura: Leitura }) {
         </p>
       ) : null}
       <SeletoresDoRecorte leitura={leitura} recorte={recorte} aoMudar={setRecorte} />
-      <Secao1 leitura={leitura} recorte={recorte} />
+      <LimiteDeErro reiniciarCom={chaveDoRecorte}>
+        <Secao1 leitura={leitura} recorte={recorte} />
+      </LimiteDeErro>
+      {secoes.tipo === "antigo" ? (
+        <p className="painel-estado" role="note">
+          {SEM_SECOES}
+        </p>
+      ) : secoes.tipo === "falta" ? (
+        <p className="painel-estado" role="alert">
+          {secoes.motivo}
+        </p>
+      ) : (
+        <SecoesDesenhadas leitura={secoes.leitura} recorte={recorte} chaveDoRecorte={chaveDoRecorte} />
+      )}
     </div>
+  );
+}
+
+function SecoesDesenhadas({ leitura, recorte, chaveDoRecorte }: { leitura: LeituraCompleta; recorte: Recorte; chaveDoRecorte: string }) {
+  const ctx = contexto(leitura, recorte);
+  return (
+    <>
+      {SECOES_2_A_7.map((Secao, i) => (
+        <LimiteDeErro key={i} reiniciarCom={chaveDoRecorte}>
+          <Secao ctx={ctx} />
+        </LimiteDeErro>
+      ))}
+    </>
   );
 }

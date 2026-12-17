@@ -49,9 +49,10 @@ function item(motor: string, filtro: Filtro, janela: Janela): ItemVisao {
             alto: motor === "perplexity" ? 0.12 : motor === "claude" ? -0.01 : 0.05,
             n: janela === "ultima" ? 12 : 60,
             significativa: motor === "perplexity" || motor === "claude",
+            direcao: motor === "perplexity" ? "sobe" : motor === "claude" ? "desce" : "estavel",
             anterior: { dias: janela === "ultima" ? "2026-12-03" : "2026-10-05 a 2026-11-02", taxa: BASE[motor]!.mencionada * 0.8, rodadas: 20 },
           },
-          nas_fontes: { insuficiente: "Poucas perguntas com resposta nos dois períodos." },
+          nas_fontes: { insuficiente: "Poucas perguntas com resposta nos dois períodos.", direcao: "sem_comparacao" },
           ...(motor === "chatgpt" ? { aviso_modelo: "Modelo trocado no meio do período (demonstração)." } : {}),
         };
   return {

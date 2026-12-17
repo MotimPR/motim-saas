@@ -1,0 +1,61 @@
+// Peças comuns dos testes do app (App.test.tsx e Secoes.test.tsx). Só os testes importam este arquivo.
+import type { Acesso, Estado } from "./acesso";
+import type { Fonte, Painel, Rodada } from "./fonte";
+
+export function acessoFixo(estado: Estado): Acesso & { saidas: number } {
+  const a = {
+    saidas: 0,
+    observar(aoMudar: (e: Estado) => void) {
+      aoMudar(estado);
+      return () => {};
+    },
+    async entrar() {},
+    async sair() {
+      a.saidas++;
+    },
+  };
+  return a;
+}
+
+export const RODADAS: Rodada[] = [
+  { marca: "marca-exemplo", rodada: "2026-12-11", gravada_em: "2026-12-11T12:00:00Z", painel_gerado_em: "2026-12-11T12:30:00Z" },
+  { marca: "marca-exemplo", rodada: "2026-12-10", gravada_em: "2026-12-10T12:00:00Z", painel_gerado_em: "2026-12-10T12:30:00Z" },
+  { marca: "marca-exemplo", rodada: "2026-12-09", gravada_em: "2026-12-09T12:00:00Z", painel_gerado_em: null },
+];
+
+export function fonteCom(leitura: unknown, rodadas = RODADAS): Fonte & { pedidos: string[] } {
+  const f = {
+    pedidos: [] as string[],
+    async listarRodadas() {
+      f.pedidos.push("listar");
+      return rodadas;
+    },
+    async lerPainel(marca: string, rodada: string): Promise<Painel> {
+      f.pedidos.push(`ler ${marca} ${rodada}`);
+      return { marca, rodada, versao_calculo: "teste", gerado_em: "2026-12-11T12:30:00Z", leitura };
+    },
+  };
+  return f;
+}
+
+// Troca cada texto de um objeto de moldes pela marca do caminho dele, mantendo os marcadores {x}. Os valores que são
+// chave (o valor de cada opção do recorte e o recorte padrão) ficam. Devolve os pedaços do texto original, com 6 letras
+// ou mais, para conferir que nenhum aparece na tela.
+export function marcarTodos(raiz: object): string[] {
+  const pedacos: string[] = [];
+  const chave = (caminho: string) => /^recorte\.padrao\./.test(caminho) || /^recorte\.opcoes\.\w+\.\d+\.0$/.test(caminho);
+  const andar = (no: Record<string, unknown> | unknown[], base: string) => {
+    for (const [k, v] of Object.entries(no)) {
+      const caminho = base ? `${base}.${k}` : k;
+      if (typeof v === "string") {
+        if (chave(caminho)) continue;
+        pedacos.push(...v.split(/\{[a-z_]+\}/).map((p) => p.trim()).filter((p) => p.length >= 6));
+        (no as Record<string, unknown>)[k] = `⟦${caminho}⟧` + (v.match(/\{[a-z_]+\}/g) ?? []).join("");
+      } else if (typeof v === "object" && v !== null) {
+        andar(v as Record<string, unknown>, caminho);
+      }
+    }
+  };
+  andar(raiz as Record<string, unknown>, "");
+  return [...new Set(pedacos)];
+}
