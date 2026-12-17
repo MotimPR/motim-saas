@@ -6,7 +6,7 @@
 -- a revisão N3 da PR 78 (achado 72) mostrou que uma porta de e-mail e senha aceita a senha de quem criou a conta, bastando
 -- o dono da caixa clicar no link de confirmação (o clique confirma o endereço e não troca a senha), ou a caixa ser um
 -- grupo, um alias ou um encaminhamento. Decisões do Felipe em 17/12/2026: só Google, com o provedor Email do Auth
--- desligado no painel; as 4 contas por e-mail de setembro (de quando o workspace.motim.cc usava este Auth) não são
+-- desligado no painel; as 4 contas por e-mail de setembro (do PR Copilot antigo, de 09 a 14/09) não são
 -- apagadas, e a identidade de e-mail antiga delas é tolerada ao lado de um Google válido (ver abaixo).
 --
 -- Quem é membro agora (saas.e_membro), tudo junto:
