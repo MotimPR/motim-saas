@@ -286,6 +286,40 @@ def test_texto_e_url_vindos_da_web_nao_viram_marcacao_nem_link(tmp_path: Path, r
     assert re.findall(r"""el\("a", \{href: (?!u\.href|"#)""", js) == []
 
 
+def test_titulo_so_de_espacos_vira_sem_titulo(tmp_path: Path, relogio):
+    """MOT-462: título da fonte só com espaços sai vazio do bloco, e o app cai para o domínio ou o endereço.
+
+    Antes, o "   " ia cru para as seções 3 e 5 e virava um link invisível; na seção 5 ainda tomava o lugar do título real
+    que o mesmo link trazia em outra resposta. O cadastro (seção 6) já recusa título em branco.
+    """
+    falso.escrever_pool(tmp_path / "pools")
+    pool = carregar_pool(tmp_path / "pools" / "acme.toml")
+    materia, revista = "https://jornal.example/materia", "https://revista.example/pagina"
+
+    def linha(dia: str, fontes: list[dict]) -> str:
+        return json.dumps({"v": 1, "rodada": dia, "marca": "acme", "prompt_id": "acme-01", "motor": "claude",
+                           "modelo": "m", "desfecho": "recebida", "texto": "A Acme é uma agência.", "consultas": [],
+                           "buscas": 1, "fontes": fontes}) + "\n"
+
+    rodadas = tmp_path / "dados" / "rodadas"
+    rodadas.mkdir(parents=True)
+    (rodadas / "2026-11-12.jsonl").write_text(linha("2026-11-12", [
+        {"url": materia, "titulo": "   ", "dominio": "jornal.example", "citada": True}]), encoding="utf-8")
+    (rodadas / "2026-11-13.jsonl").write_text(linha("2026-11-13", [
+        {"url": materia, "titulo": "  Matéria de exemplo  ", "dominio": "jornal.example", "citada": True},
+        {"url": revista, "titulo": " \t\n ", "dominio": "revista.example", "citada": False}]), encoding="utf-8")
+    tipos = painel.carregar_tipos(PASTA_POOLS_PADRAO / "tipos_de_fonte.toml")
+    dados = painel.montar_dados(tmp_path / "dados", pool, tipos, relogio=relogio)
+    # Seção 3: as fontes de cada resposta.
+    fontes = {f["url"]: f["titulo"] for f in dados["perguntas"][0]["recentes"]["claude"]["fontes"]}
+    assert fontes == {materia: "Matéria de exemplo", revista: ""}
+    # Seção 5: a lista de links. O "   " do dia 12 não toma o lugar do título do dia 13.
+    links = {l["url"]: l["titulo"] for l in dados["fontes"]["links"]["linhas"]}
+    assert links == {materia: "Matéria de exemplo", revista: ""}
+    # A página estática lê o mesmo bloco.
+    assert _dados_da_pagina(painel.montar_html(dados))["fontes"]["links"]["linhas"] == dados["fontes"]["links"]["linhas"]
+
+
 def _hex(texto: str) -> list[str]:
     return re.findall(r"#[0-9a-fA-F]{3,8}\b", texto)
 
