@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import Counter
@@ -40,6 +41,21 @@ ESPERA_MAXIMA = 60.0
 FALHAS_SEGUIDAS_MAX = 3
 # Desfechos que só existem na linha de falha: o motor já tinha parado (a pergunta nem saiu) e o erro do próprio código.
 PARADO, ERRO_INTERNO = "parado", "erro_interno"
+TETO_TIPO = 60
+_FORA_DO_TIPO = re.compile(r"[^A-Za-z0-9 _.-]")
+
+
+def so_o_tipo(motivo: str) -> str:
+    """O motivo de uma falha cortado no tipo, para o log, que é público.
+
+    O detalhe da API (o que vem depois do primeiro ``:``, ou o ``[cota: …]``) pode ecoar a pergunta ou o corpo do
+    pedido. O detalhe inteiro continua na linha de falha, que vai cifrada ao banco. Mesmo o pedaço de antes do corte
+    pode trazer campo do corpo de erro da API (``HTTP <status> <type> <code>``, ``parada <finishReason>``): fica só
+    o que um código de máquina usa (letra ASCII, dígito, espaço, ``_ . -``), com no máximo ``TETO_TIPO`` caracteres.
+    """
+    tipo = motivo.split(":", 1)[0].split("[", 1)[0].split(";", 1)[0]
+    tipo = " ".join(_FORA_DO_TIPO.sub(" ", tipo).split())[:TETO_TIPO].strip()
+    return tipo or "sem tipo"
 
 
 @dataclass(frozen=True)
@@ -164,7 +180,7 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
         with trava:
             balanco.falhas.append((tarefa.chave, motivo))
         if avisar:
-            avisar(f"falhou {'/'.join(tarefa.chave)}: {motivo}")
+            avisar(f"falhou {'/'.join(tarefa.chave)}: {so_o_tipo(motivo)}")
         if falhas is None:
             return None
         duracao = None if inicio is None else int((time.monotonic() - inicio) * 1000)

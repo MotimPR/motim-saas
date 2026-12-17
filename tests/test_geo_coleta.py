@@ -157,6 +157,12 @@ def test_linha_cortada_no_arquivo_e_contada_e_nao_cola_na_proxima(tmp_path: Path
         rodadas.arquivo_da_rodada(tmp_path, "2026-11-13/../x")
 
 
+@pytest.mark.parametrize("nome", ["2026-12-16\n", "\u0662\u0660\u0662\u0666-12-16", "2026-12-16-b\n", " 2026-12-16"])
+def test_nome_de_rodada_e_inteiro_e_so_ascii(nome):
+    with pytest.raises(rodadas.ErroRodada):
+        rodadas.conferir_rodada(nome)
+
+
 # --- Achados da revisão da PR (15/12/2026) -----------------------------------
 
 
@@ -234,7 +240,39 @@ def test_resposta_cobrada_sem_texto_tambem_para_o_motor(ambiente, monkeypatch):
                                transporte=transporte)
     # A segunda pergunta nem sai: a primeira foi cobrada e veio vazia.
     assert codigo == SAIDA_FALHA and transporte.chamadas("claude") == 1
-    assert "motor parado: claude: 1 perguntas seguidas sem resposta; a última: resposta sem texto" in erro
+    # O log é público: só o tipo, sem o detalhe da última falha (que vai inteiro na linha de falha, ao banco).
+    assert "motor parado: claude: 1 perguntas seguidas sem resposta\n" in erro and "a última" not in erro
+
+
+def test_o_log_da_falha_nao_leva_a_mensagem_da_api(ambiente):
+    # Um 400 cuja mensagem ecoa a pergunta: o log (público no Actions) leva só "HTTP 400 <tipo>", e o detalhe inteiro
+    # fica na linha de falha, que vai cifrada ao banco.
+    eco = "ECO-DA-PERGUNTA-NA-MENSAGEM-DA-API"
+    transporte = falso.TransporteGeoFalso(claude=[falso.claude(), falso.erro(400, "invalid_request_error", eco)])
+    codigo, saida, erro = ambiente("rodada", "--apply", transporte=transporte)
+    # O 400 para o motor (erro que não é passageiro): a rodada fica vermelha, e as duas linhas do log levam só o tipo.
+    assert codigo == SAIDA_FALHA and ": HTTP 400 invalid_request_error\n" in saida
+    assert "motor parado: claude: HTTP 400 invalid_request_error\n" in erro
+    assert eco not in saida and eco not in erro
+    falhas, _ = rodadas.ler_falhas(ambiente.dados, RODADA)
+    assert len(falhas) == 1 and eco in falhas[0]["detalhe"]
+
+
+@pytest.mark.parametrize("motivo, tipo", [
+    ("HTTP 400 invalid_request_error: a pergunta ecoada pela API", "HTTP 400 invalid_request_error"),
+    ("HTTP 429 RESOURCE_EXHAUSTED [cota: GenerateRequestsPerDay (limite 50)] (3 tentativas)",
+     "HTTP 429 RESOURCE_EXHAUSTED"),
+    ("motor parado nesta rodada: 3 perguntas seguidas sem resposta; a última: HTTP 400: eco", "motor parado nesta rodada"),
+    ("3 perguntas seguidas sem resposta; a última: resposta sem texto", "3 perguntas seguidas sem resposta"),
+    ("erro interno: KeyError", "erro interno"),
+    (": só detalhe", "sem tipo"),
+    # Pré-revisão (MOT-418): sem ":", "[" nem ";", o campo do corpo de erro da API passava inteiro.
+    ("HTTP 400 " + "x" * 80 + " pergunta do cliente ecoada", "HTTP 400 " + "x" * 51),
+    ("parada TEXTO QUALQUER da API, com vírgula e ação", "parada TEXTO QUALQUER da API com v rgula e a o"),
+    ("situação\nlinha nova", "situa o linha nova"),
+])
+def test_o_log_leva_so_o_tipo_da_falha(motivo, tipo):
+    assert coleta.so_o_tipo(motivo) == tipo
 
 
 def test_na_retomada_o_motor_que_ja_tinha_resposta_na_rodada_nao_e_mudo(ambiente):

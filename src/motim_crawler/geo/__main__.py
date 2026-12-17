@@ -192,7 +192,8 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
         print(f"{balanco.falhas_gravadas} perguntas sem resposta registradas em "
               f"{rodadas.arquivo_de_falhas(dados, rodada).name}, que vai ao banco", file=saida)
     for nome, motivo in balanco.motores_parados.items():
-        print(f"motor parado: {nome}: {motivo}", file=erro)
+        # O log é público: só o tipo da última falha, nunca a mensagem da API (ver coleta.so_o_tipo).
+        print(f"motor parado: {nome}: {coleta.so_o_tipo(motivo)}", file=erro)
     # O que conta é a rodada, e não só esta execução: na retomada, o motor que já tinha resposta não é mudo.
     com_resposta = {motor for _, _, motor in feitas} | {nome for nome, n in balanco.por_motor.items() if n}
     mudos = [m.nome for m in escolhidos

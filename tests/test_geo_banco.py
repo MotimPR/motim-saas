@@ -27,8 +27,10 @@ _CONFLITO = {t: ",".join(c) for t, c in _UNICAS.items()}
 class PostgrestFalso:
     """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, order, limit e offset.
 
-    Em ``paineis``, o POST é upsert (merge-duplicates: a linha que existe é atualizada), e o select aceita
-    ``versao:leitura->versao``.
+    Em ``paineis``, o POST é upsert (merge-duplicates: a linha que existe é atualizada). O select aceita apelido
+    (``instante:coletado_em``) e caminho JSON (``versao:leitura->versao``, ``texto:registro->texto``). Com
+    ``prefer: count=exact``, devolve o ``content-range`` com o total do filtro (``contagem_a_mais`` o falseia e
+    ``sem_contagem`` o omite).
     """
 
     def __init__(self) -> None:
@@ -38,6 +40,9 @@ class PostgrestFalso:
         self.falhas: list[RespostaHttp | Exception] = []  # devolvidas antes de atender, uma por chamada
         self.engolir: set[str] = set()  # tabelas cujo POST responde 201 sem gravar
         self.teto = 1000  # max_rows do PostgREST: linhas por GET, mesmo com limit maior
+        self.contagem_a_mais = 0  # negativo: o servidor conta menos linhas do que devolve
+        self.contagem_so_em: str | None = None  # a contagem errada só nesta tabela (None: em todas)
+        self.sem_contagem = False
 
     def __call__(self, req: Requisicao) -> RespostaHttp:
         self.requisicoes.append(req)
@@ -94,7 +99,9 @@ class PostgrestFalso:
             elif nome == "limit":
                 limite = int(valor)
             elif nome == "offset":
-                deslocamento = int(valor)
+                raise AssertionError("a leitura pagina por id=gt., nunca por offset (custo quadrático)")
+            elif valor.startswith("gt."):
+                linhas = [l for l in linhas if l[nome] > int(valor[3:])]
             elif valor.startswith("eq."):
                 linhas = [l for l in linhas if str(l[nome]) == valor[3:]]
             elif valor.startswith("in.(") and valor.endswith(")"):
@@ -103,16 +110,25 @@ class PostgrestFalso:
             else:
                 raise AssertionError(f"filtro não suportado: {nome}={valor}")
         linhas.sort(key=lambda l: l["id"])
+        total = len(linhas)
         linhas = linhas[deslocamento:deslocamento + min(limite or self.teto, self.teto)]
         corpo = [{c.split(":")[0]: self._coluna(l, c) for c in colunas} for l in linhas]
-        return RespostaHttp(200, {"content-type": "application/json"}, json.dumps(corpo).encode())
+        cabecalhos = {"content-type": "application/json"}
+        if req.cabecalhos.get("prefer") == "count=exact" and not self.sem_contagem:
+            faixa = f"{deslocamento}-{deslocamento + len(linhas) - 1}" if linhas else "*"
+            erro = self.contagem_a_mais if self.contagem_so_em in (None, tabela) else 0
+            cabecalhos["content-range"] = f"{faixa}/{total + erro}"
+        return RespostaHttp(200, cabecalhos, json.dumps(corpo).encode())
 
     @staticmethod
     def _coluna(linha: dict, coluna: str) -> object:
-        if coluna == "versao:leitura->versao":
-            return linha["leitura"].get("versao")
-        assert ":" not in coluna and "->" not in coluna, coluna
-        return linha[coluna]
+        apelido, _, origem = coluna.partition(":")
+        origem = origem or apelido
+        if "->" in origem:
+            coluna_json, campo = origem.split("->")
+            assert ">" not in campo and coluna_json in ("leitura", "registro"), coluna
+            return linha[coluna_json].get(campo)
+        return linha[origem]
 
     def posts(self, tabela: str) -> list[Requisicao]:
         return [r for r in self.requisicoes if r.metodo == "POST" and urlsplit(r.url).path.endswith("/" + tabela)]

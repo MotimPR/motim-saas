@@ -54,7 +54,10 @@ Regra do Felipe (16/12/2026): tudo sempre é gravado no banco. Por isso:
 Outras regras:
 - gravar de novo a mesma linha do arquivo não duplica nada e não muda o que
   já está no banco: cada tabela tem chave única, e o pedido diz para ignorar a
-  linha que já existe. Uma gravação que caiu no meio se completa na seguinte;
+  linha que já existe. Uma gravação que caiu no meio se completa gravando
+  de novo o mesmo arquivo: no workflow, pelo "Re-run failed jobs" do job
+  gravar, enquanto existe o artefato cifrado da execução (7 dias). Com a
+  gravação vermelha, o workflow não remonta o painel;
 - no fim de cada rodada, o que foi gravado é lido de volta e conferido: cada
   coleta e cada fonte do arquivo tem que estar no banco, presa à coleta certa.
   Faltou alguma, é falha;
@@ -288,6 +291,17 @@ def _mensagem_da_api(resposta: RespostaHttp) -> str:
     return detalhe
 
 
+_FAIXA = re.compile(r"^(?:\*|\d+-\d+)/(\d+)$")
+
+
+def _total_da_faixa(faixa: str | None, onde: str) -> int:
+    """O total do ``Content-Range`` do PostgREST (``0-99/1234`` ou ``*/0``). Sem o total, é erro: não dá para conferir."""
+    achado = _FAIXA.fullmatch((faixa or "").strip())
+    if not achado:
+        raise ErroBanco(f"{onde}: o servidor não devolveu o total das linhas")
+    return int(achado.group(1))
+
+
 class _Cliente:
     """As chamadas ao PostgREST do projeto, no esquema ``geo``, com nova tentativa no erro passageiro."""
 
@@ -332,14 +346,27 @@ class _Cliente:
                      {"content-type": "application/json", "content-profile": ESQUEMA,
                       "prefer": f"resolution={resolucao},return=minimal"}, onde)
 
-    def ler(self, tabela: str, colunas: str, filtros: Sequence[tuple[str, str]], onde: str) -> list[dict]:
-        """Todas as linhas do filtro, página por página, em ordem de id."""
+    def ler(self, tabela: str, colunas: str, filtros: Sequence[tuple[str, str]], onde: str, *,
+            por_pagina: int = POR_PAGINA, contar: bool = False) -> list[dict]:
+        """Todas as linhas do filtro, página por página, em ordem de id.
+
+        A página seguinte pede ``id=gt.<último id lido>``, e não ``offset``: com offset o Postgres calcula as colunas de
+        todas as linhas puladas (cada ``registro->campo`` relê o jsonb), e o custo da leitura cresce ao quadrado. Por
+        isso toda leitura seleciona ``id``. Com ``contar``, a primeira página pede ao servidor o total (``Prefer: count=exact``), e o lido tem que bater
+        com ele: um teto de linhas do servidor ou uma página perdida no meio viram erro, e não um histórico mais curto.
+        """
         linhas: list[dict] = []
-        deslocamento = 0
+        ultimo: object = None
+        total: int | None = None
         while True:
-            consulta = [("select", colunas), *filtros, ("order", "id"), ("limit", str(POR_PAGINA)),
-                        ("offset", str(deslocamento))]
-            resposta = self._chamar("GET", tabela, consulta, None, {"accept-profile": ESQUEMA}, onde)
+            depois = [] if ultimo is None else [("id", f"gt.{ultimo}")]
+            consulta = [("select", colunas), *filtros, *depois, ("order", "id"), ("limit", str(por_pagina))]
+            extra = {"accept-profile": ESQUEMA}
+            if contar and total is None:
+                extra["prefer"] = "count=exact"
+            resposta = self._chamar("GET", tabela, consulta, None, extra, onde)
+            if contar and total is None:
+                total = _total_da_faixa(cabecalho(resposta.cabecalhos, "content-range"), onde)
             try:
                 pagina = json.loads(resposta.corpo.decode("utf-8"))
             except (UnicodeDecodeError, ValueError):
@@ -348,9 +375,15 @@ class _Cliente:
                 raise ErroBanco(f"{onde}: resposta fora do formato")
             # Só a página vazia é o fim: o servidor pode ter um teto de linhas por pedido abaixo de POR_PAGINA.
             if not pagina:
+                if total is not None and len(linhas) != total:
+                    raise ErroBanco(f"{onde}: o servidor contou {total} linhas e vieram {len(linhas)}")
                 return linhas
+            ultimo_da_pagina = pagina[-1].get("id")
+            if not isinstance(ultimo_da_pagina, int) or isinstance(ultimo_da_pagina, bool) or (
+                    ultimo is not None and ultimo_da_pagina <= ultimo):
+                raise ErroBanco(f"{onde}: página sem id crescente")
             linhas.extend(pagina)
-            deslocamento += len(pagina)
+            ultimo = ultimo_da_pagina
 
 
 def _pedacos_de_respostas(linhas: list[dict]) -> list[list[dict]]:
@@ -614,6 +647,24 @@ def _gravar(args: argparse.Namespace, cliente: _Cliente, execucao: int | None, s
     return SAIDA_OK
 
 
+def cliente_do_ambiente(ambiente: Mapping[str, str], transporte: Transporte, dormir: Callable[[float], None],
+                        erro: TextIO) -> _Cliente | None:
+    """O cliente do projeto a partir de SUPABASE_URL e SUPABASE_SECRET_KEY, ou None (com o motivo em ``erro``)."""
+    url = ambiente.get("SUPABASE_URL", "").strip().rstrip("/")
+    chave = ambiente.get("SUPABASE_SECRET_KEY", "").strip()
+    faltam = [nome for nome, valor in (("SUPABASE_URL", url), ("SUPABASE_SECRET_KEY", chave)) if not valor]
+    if faltam:
+        print(f"variável de ambiente ausente: {', '.join(faltam)}", file=erro)
+        return None
+    if not _URL_PROJETO.match(url):
+        print("SUPABASE_URL fora do formato https://<ref>.supabase.co", file=erro)
+        return None
+    if not chave_bem_formada(chave) or not chave.startswith(PREFIXO_CHAVE):
+        print(f"SUPABASE_SECRET_KEY fora do formato: tem que ser uma chave {PREFIXO_CHAVE}… sem espaço", file=erro)
+        return None
+    return _Cliente(url, chave, transporte, dormir)
+
+
 def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transporte_urllib,
          ambiente: Mapping[str, str] | None = None, saida: TextIO | None = None, erro: TextIO | None = None,
          dormir: Callable[[float], None] | None = None, relogio: Relogio = relogio_sistema) -> int:
@@ -629,17 +680,8 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     if args.rodada and args.dados is None:
         print("erro: --rodada vale só com --dados", file=erro)
         return SAIDA_ARGUMENTO
-    url = ambiente.get("SUPABASE_URL", "").strip().rstrip("/")
-    chave = ambiente.get("SUPABASE_SECRET_KEY", "").strip()
-    faltam = [nome for nome, valor in (("SUPABASE_URL", url), ("SUPABASE_SECRET_KEY", chave)) if not valor]
-    if faltam:
-        print(f"variável de ambiente ausente: {', '.join(faltam)}", file=erro)
-        return SAIDA_SEM_CONFIGURAR
-    if not _URL_PROJETO.match(url):
-        print("SUPABASE_URL fora do formato https://<ref>.supabase.co", file=erro)
-        return SAIDA_SEM_CONFIGURAR
-    if not chave_bem_formada(chave) or not chave.startswith(PREFIXO_CHAVE):
-        print(f"SUPABASE_SECRET_KEY fora do formato: tem que ser uma chave {PREFIXO_CHAVE}… sem espaço", file=erro)
+    cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
+    if cliente is None:
         return SAIDA_SEM_CONFIGURAR
     sha = ambiente.get("GITHUB_SHA", "").strip()
     if args.paineis is not None and not _SHA.match(sha):
@@ -653,7 +695,6 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
         return SAIDA_SEM_CONFIGURAR
     bruta = ambiente.get("GITHUB_RUN_ID", "").strip()
     execucao = int(bruta) if bruta.isascii() and bruta.isdigit() and len(bruta) <= 18 else None
-    cliente = _Cliente(url, chave, transporte, dormir or time.sleep)
     codigos = []
     if args.dados is not None:
         codigos.append(_gravar(args, cliente, execucao, saida, erro))
