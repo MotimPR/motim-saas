@@ -592,7 +592,7 @@ def test_da_coleta_ao_banco_erro_falta_de_credito_e_motor_parado_entram(tmp_path
 # MOT-418, PR 3b: o painel em geo.paineis
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
-AMBIENTE_PAINEL = {**AMBIENTE, "GITHUB_SHA": SHA}
+AMBIENTE_PAINEL = {**AMBIENTE, "GITHUB_SHA": SHA, "MAIN_SHA": SHA}
 VERSAO_CALCULO = "v2-0123456789ab"
 T1 = datetime(2026, 12, 17, 3, 40, 1, 123456, tzinfo=timezone.utc)
 T2 = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc)
@@ -670,7 +670,7 @@ def test_codigo_novo_e_outra_linha_e_vira_a_que_o_app_le(dados, rodar, paineis):
     servidor = com_rodada(dados, rodar)
     escrever_painel(paineis, painel_json())
     assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
-    outro_sha = {**AMBIENTE_PAINEL, "GITHUB_SHA": "f" * 40}
+    outro_sha = {**AMBIENTE_PAINEL, "GITHUB_SHA": "f" * 40, "MAIN_SHA": "f" * 40}
     assert gravar_paineis(servidor, paineis, ambiente=outro_sha, agora=T2)[0] == SAIDA_OK
     assert [(p["versao_calculo"], p["gerado_em"]) for p in servidor.tabelas["paineis"]] == [
         (VERSAO_CALCULO, T1.isoformat()), ("v2-ffffffffffff", T2.isoformat())]
@@ -744,6 +744,30 @@ def test_github_sha_ausente_ou_fora_do_formato_nao_chama_nada(paineis, sha):
     escrever_painel(paineis, painel_json())
     codigo, _, erro = gravar_paineis(servidor, paineis, ambiente={**AMBIENTE, "GITHUB_SHA": sha})
     assert codigo == SAIDA_SEM_CONFIGURAR and "GITHUB_SHA" in erro and servidor.requisicoes == []
+
+
+@pytest.mark.parametrize("topo", [None, "", "abc", SHA.upper(), SHA + "0"])
+def test_main_sha_ausente_ou_fora_do_formato_nao_chama_nada(dados, paineis, topo):
+    servidor = PostgrestFalso()
+    gravar_arquivo(dados, "2026-12-16", linha())
+    escrever_painel(paineis, painel_json())
+    ambiente = {**AMBIENTE, "GITHUB_SHA": SHA, **({} if topo is None else {"MAIN_SHA": topo})}
+    codigo, _, erro = gravar_paineis(servidor, paineis, "--dados", str(dados), ambiente=ambiente)
+    assert codigo == SAIDA_SEM_CONFIGURAR and "MAIN_SHA" in erro and servidor.requisicoes == []
+
+
+def test_reexecucao_de_commit_que_nao_e_o_topo_da_main_nao_grava_o_painel(dados, rodar, paineis):
+    """O "Re-run" de uma execução antiga: as respostas vão ao banco, e o painel do código velho não passa à frente."""
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json(aviso="cálculo novo"))
+    assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
+    escrever_painel(paineis, painel_json(aviso="cálculo velho"))
+    velho = {**AMBIENTE_PAINEL, "GITHUB_SHA": "a" * 40}
+    codigo, saida, erro = gravar_paineis(servidor, paineis, "--dados", str(dados), ambiente=velho, agora=T2)
+    assert codigo == SAIDA_OK and "não é o topo da main" in erro and "aaaaaaaaaaaa" in erro
+    assert [(p["versao_calculo"], p["leitura"]["aviso"]) for p in servidor.tabelas["paineis"]] == [
+        (VERSAO_CALCULO, "cálculo novo")]
+    assert "acme 2026-12-16: 1 coletas no banco" in saida, "as respostas da reexecução vão ao banco do mesmo jeito"
 
 
 def test_painel_fora_do_formato_nao_para_o_das_outras_marcas(dados, rodar, paineis):

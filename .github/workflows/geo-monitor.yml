@@ -248,6 +248,7 @@ jobs:
           name: ${{ needs.rodar.outputs.artefato }}
           path: saida_geo/rodadas
       - name: Juntar as rodadas guardadas nos artefatos
+        id: juntar
         if: ${{ github.event.inputs.so_gravar == 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -271,7 +272,8 @@ jobs:
           python -m motim_crawler.geo.banco "${argumentos[@]}"
       # O painel vai depois das respostas, e roda mesmo com a gravação delas vermelha: um painel que não se monta não
       # pode impedir as respostas de irem ao banco. Ele vai preso à última rodada da série da marca, que tem que estar
-      # no banco; senão, a gravação do painel falha e a execução fica vermelha.
+      # no banco; senão, a gravação do painel falha e a execução fica vermelha. Rodada com sufixo (2026-12-16-b) e a
+      # entrada "rodada" do "só gravar" não mudam isso: o painel regravado é o da última rodada sem sufixo.
       - name: Juntar o histórico da main para o painel
         id: historico
         if: ${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}
@@ -282,7 +284,9 @@ jobs:
         run: python -m motim_crawler.geo.historico --destino historico_geo --juntar saida_geo --so-da-main --ignorar-artefato "$ARTEFATO"
       - name: Montar os painéis
         id: paineis
-        if: ${{ !cancelled() && (github.event.inputs.so_gravar == 'true' || steps.historico.outcome == 'success') }}
+        if: >-
+          ${{ !cancelled() && ((github.event.inputs.so_gravar == 'true' && steps.juntar.outcome == 'success')
+          || steps.historico.outcome == 'success') }}
         env:
           SO_GRAVAR: ${{ github.event.inputs.so_gravar }}
         run: |
@@ -294,14 +298,37 @@ jobs:
           mapfile -t marcas <<< "$lista"
           [ "${#marcas[@]}" -gt 0 ] && [ -n "${marcas[0]}" ] || { echo "nenhuma marca em config/geo"; exit 1; }
           mkdir -p paineis_geo
+          # Uma marca que não monta (pool novo sem rodada da série, por exemplo) não impede as outras; o passo fica
+          # vermelho no fim.
+          falhou=0
           for slug in "${marcas[@]}"; do
             [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }
-            python -m motim_crawler.geo painel --dados "$pasta" --marca "$slug" --json "paineis_geo/$slug.json"
+            python -m motim_crawler.geo painel --dados "$pasta" --marca "$slug" --json "paineis_geo/$slug.json" \
+              || { echo "::error::o painel de $slug não montou"; falhou=1; }
           done
+          exit "$falhou"
+      # Só grava painel o commit que é o topo da main: o "Re-run" de uma execução antiga calcula com o código velho
+      # sobre o histórico de agora, e o painel dele passaria a ser o que o app lê. Fora do topo, o gravador avisa e não
+      # grava o painel. O topo é lido aqui, num passo sem a chave do banco.
+      - name: Ler o topo da main
+        id: topo
+        if: ${{ !cancelled() && hashFiles('paineis_geo/*.json') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::topo da main fora do formato"; exit 1; }
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::warning::Este commit não é o topo da main ($sha): os painéis não vão ao banco nesta execução."
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Gravar os painéis
-        if: ${{ !cancelled() && steps.paineis.outcome == 'success' }}
+        # Grava os painéis que montaram, mesmo com outra marca vermelha na montagem.
+        if: ${{ !cancelled() && steps.topo.outcome == 'success' }}
         env:
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MAIN_SHA: ${{ steps.topo.outputs.sha }}
         # O GITHUB_SHA (o commit que calculou o painel) vai no versao_calculo.
         run: python -m motim_crawler.geo.banco --paineis paineis_geo
