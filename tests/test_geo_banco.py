@@ -756,7 +756,7 @@ def test_main_sha_ausente_ou_fora_do_formato_nao_chama_nada(dados, paineis, topo
     assert codigo == SAIDA_SEM_CONFIGURAR and "MAIN_SHA" in erro and servidor.requisicoes == []
 
 
-@pytest.mark.parametrize("calculo", ["diferente", "", None, "IGUAL"])
+@pytest.mark.parametrize("calculo", ["diferente", "", None, "IGUAL", "desigual", "igual igual"])
 def test_reexecucao_com_calculo_velho_nao_grava_o_painel_e_fica_vermelha(dados, rodar, paineis, calculo):
     """O "Re-run" de uma execução antiga: as respostas vão ao banco, e o painel do código velho não passa à frente."""
     servidor = com_rodada(dados, rodar)
@@ -772,13 +772,14 @@ def test_reexecucao_com_calculo_velho_nao_grava_o_painel_e_fica_vermelha(dados, 
     assert "acme 2026-12-16: 1 coletas no banco" in saida, "as respostas da reexecução vão ao banco do mesmo jeito"
 
 
-def test_outro_commit_com_o_mesmo_calculo_grava_o_painel(dados, rodar, paineis):
+@pytest.mark.parametrize("calculo", ["igual", "igual\n", " igual "])
+def test_outro_commit_com_o_mesmo_calculo_grava_o_painel(dados, rodar, paineis, calculo):
     """Um merge que não mexe no cálculo entrou durante a execução: o painel dela grava e vira o que o app lê."""
     servidor = com_rodada(dados, rodar)
     escrever_painel(paineis, painel_json(aviso="topo"))
     assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
     escrever_painel(paineis, painel_json(aviso="mesmo cálculo"))
-    mesmo = {**AMBIENTE_PAINEL, "GITHUB_SHA": "a" * 40, "CALCULO_DO_TOPO": "igual"}
+    mesmo = {**AMBIENTE_PAINEL, "GITHUB_SHA": "a" * 40, "CALCULO_DO_TOPO": calculo}
     codigo, saida, _ = gravar_paineis(servidor, paineis, ambiente=mesmo, agora=T2)
     assert codigo == SAIDA_OK and "mas o cálculo do painel é o mesmo: grava" in saida
     assert [(p["versao_calculo"], p["leitura"]["aviso"]) for p in servidor.tabelas["paineis"]] == [
