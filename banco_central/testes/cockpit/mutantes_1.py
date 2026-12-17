@@ -20,7 +20,7 @@ import time
 AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
-ARQ = MIG / "a_aplicar/cockpit_1_painel_e_atividades.sql"
+ARQ = MIG / "20261217214704_cockpit_1_painel_e_atividades.sql"
 NOME = f"cockpit-mutantes-{os.getpid()}"
 CASOS = 9
 
