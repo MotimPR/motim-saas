@@ -35,7 +35,9 @@ fi
 sed -i "s/<removido>/$(printf 'a%.0s' $(seq 64))/" "$TMP"/*cargas_temporarias.sql 2>/dev/null || true
 sed -i -e "s/''<turma de referência>''/2000/g" -e "s/'<turma de referência>'/2000/g" \
        -e "s/<ano inicial da janela de época - 6>/1994/g" -e "s/<ano inicial da janela de época - 1>/1999/g" \
-       -e "s/<ano final da janela de época + 5>/2015/g" -e "s/<ano final da janela de época>/2010/g" "$TMP"/*.sql
+       -e "s/<ano final da janela de época + 5>/2015/g" -e "s/<ano final da janela de época>/2010/g" \
+       -e "s/<corte de antes pela entrada, janela nova>/1996/g" -e "s/<corte de contemporâneo pela entrada, janela nova>/2008/g" \
+       -e "s/<corte de antes pela conclusão, janela nova>/2002/g" -e "s/<corte de contemporâneo pela conclusão, janela nova>/2012/g" "$TMP"/*.sql
 
 $PSQL -d postgres -q -v ON_ERROR_STOP=1 <<'SQL'
 do $$ begin

@@ -5,7 +5,7 @@
 
 insert into banco_central.empresas (chave, nome, dominio, linkedin_url, icp) values
  ('d:rivio.example','Rivio','rivio.example','https://www.linkedin.com/company/rivio-ficticia','sem_dado'),
- ('n:nomad','Nomad',null,null,'sem_dado'), ('n:nomadicminds','Nomadic Minds',null,null,'sem_dado'),
+ ('n:trilha','Trilha',null,null,'sem_dado'), ('n:trilhasdosul','Trilhas do Sul',null,null,'sem_dado'),
  ('n:clara1','Clara',null,null,'sem_dado'), ('n:clara2','Clara',null,null,'sem_dado'),
  -- nome que não vira chave (alfabeto não latino): a chave de nome dá vazio
  ('n:semchave1','Мегаком',null,null,'sem_dado');
@@ -45,8 +45,8 @@ begin
   v := banco_central.s10_carga('{"lote":"teste-1","criado_por":"outra pessoa","operacoes":[
    {"chave":"investimento|rivio|2026-11","familia":"investimento","empresa_chave":"rivio","subtipo":"serie_a","classificacao_origem":"dito","confianca":"alta","tipo_dito":"extensão de Série A","data_primeira_materia":"2026-11-06","valor":180000000,"moeda":"BRL","valor_brl":180000000,"investidores":["Fundo Fictício"],"investidor_lider":null,"extensao":true,"regra_versao":"s10-v1",
     "partes":[{"papel":"captou","nome":"Rivio","dominio":"Rivio.example"}]},
-   {"chave":"investimento|nomad|2026-11","familia":"investimento","empresa_chave":"nomad","subtipo":"serie_c_mais","classificacao_origem":"dito","inferido_por":null,"confianca":"alta","data_primeira_materia":"2026-11-16","valor":null,"moeda":null,"valor_brl":null,"investidores":[],"extensao":false,"regra_versao":"s10-v1",
-    "partes":[{"papel":"captou","nome":"Nomad"}]},
+   {"chave":"investimento|trilha|2026-11","familia":"investimento","empresa_chave":"trilha","subtipo":"serie_c_mais","classificacao_origem":"dito","inferido_por":null,"confianca":"alta","data_primeira_materia":"2026-11-16","valor":null,"moeda":null,"valor_brl":null,"investidores":[],"extensao":false,"regra_versao":"s10-v1",
+    "partes":[{"papel":"captou","nome":"Trilha"}]},
    {"chave":"investimento|clara|2026-11","familia":"investimento","empresa_chave":"clara","subtipo":null,"classificacao_origem":"sem_base","confianca":"baixa","data_primeira_materia":"2026-11-10","regra_versao":"s10-v1",
     "partes":[{"papel":"captou","nome":"Clara"}]},
    {"chave":"ma|lumen|2026-10","familia":"ma","empresa_chave":"lumen","subtipo":"ma_aquisicao","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-10-01","valor":71000000,"moeda":"USD","valor_brl":390500000,"regra_versao":"s10-v1",
@@ -54,7 +54,7 @@ begin
    "materias":[
    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/a?utm=1","url_chave":"exemplo.test/a","veiculo":"Gazeta Fictícia","titulo":"Rivio capta extensão","trecho":"A Rivio captou R$ 180 milhões","publicado_em":"2026-11-06","publicado_em_origem":"rss","consulta":null,"leitura":"operacao","leitura_motivo":null,"operacao_chave":"investimento|rivio|2026-11"},
    {"fonte":"portal_diario_ficticio","descoberta":"google_news","consulta":"rodada série A","url":"https://exemplo.test/b","url_chave":"exemplo.test/b","titulo":"Startup negocia rodada","publicado_em":null,"leitura":"boato","leitura_motivo":"verbo de negociação","operacao_chave":null},
-    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/auto/teste-1/2","url_chave":"exemplo.test/auto/teste-1/2","titulo":"Matéria de teste","publicado_em":"2026-11-16","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nomad|2026-11"},
+    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/auto/teste-1/2","url_chave":"exemplo.test/auto/teste-1/2","titulo":"Matéria de teste","publicado_em":"2026-11-16","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|trilha|2026-11"},
     {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/auto/teste-1/3","url_chave":"exemplo.test/auto/teste-1/3","titulo":"Matéria de teste","publicado_em":"2026-11-10","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|clara|2026-11"},
     {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/auto/teste-1/4","url_chave":"exemplo.test/auto/teste-1/4","titulo":"Matéria de teste","publicado_em":"2026-10-01","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"ma|lumen|2026-10"}]}'::jsonb);
   if (v->>'operacoes_novas', v->>'partes', v->>'materias_novas') is distinct from ('4', '5', '5') then
@@ -96,7 +96,7 @@ declare p record;
 begin
   select * into p from banco_central.s10_operacao_partes where nome = 'Rivio';
   if p.casamento <> 'dominio' or p.empresa_id is null then raise exception 'falhou: domínio igual devia casar'; end if;
-  select * into p from banco_central.s10_operacao_partes where nome = 'Nomad';
+  select * into p from banco_central.s10_operacao_partes where nome = 'Trilha';
   if p.casamento <> 'nome_a_revisar' or p.empresa_id is not null or p.empresa_candidata_id is null then
     raise exception 'falhou: nome igual a uma empresa devia virar candidata, sem casar';
   end if;
@@ -896,13 +896,13 @@ end $$;
 
 \echo == confirmar ou recusar a empresa candidata
 do $$
-declare v_nomad bigint; v_cand bigint; v_clara bigint; v_icp text;
+declare v_trilha bigint; v_cand bigint; v_clara bigint; v_icp text;
 begin
-  select p.id, p.empresa_candidata_id into v_nomad, v_cand from banco_central.s10_operacao_partes p where p.nome = 'Nomad';
+  select p.id, p.empresa_candidata_id into v_trilha, v_cand from banco_central.s10_operacao_partes p where p.nome = 'Trilha';
   -- A decisão de ICP veio antes do casamento: ao confirmar a empresa, ela passa a valer no banco.
-  perform banco_central.s10_decide_icp(v_nomad, 'não é ICP', 'teste', 'acima de 1.000 funcionários');
-  perform banco_central.s10_confirma_empresa(v_nomad, v_cand, 'teste');
-  if not exists (select 1 from banco_central.s10_operacao_partes where id = v_nomad and casamento = 'confirmado' and empresa_id = v_cand and empresa_candidata_id is null) then
+  perform banco_central.s10_decide_icp(v_trilha, 'não é ICP', 'teste', 'acima de 1.000 funcionários');
+  perform banco_central.s10_confirma_empresa(v_trilha, v_cand, 'teste');
+  if not exists (select 1 from banco_central.s10_operacao_partes where id = v_trilha and casamento = 'confirmado' and empresa_id = v_cand and empresa_candidata_id is null) then
     raise exception 'falhou: a candidata confirmada devia virar a empresa da parte';
   end if;
   select icp into v_icp from banco_central.empresas where id = v_cand;
@@ -910,9 +910,9 @@ begin
   raise notice 'ok: confirmar a candidata liga a parte e leva a decisão de ICP para a empresa';
   -- A carga não desfaz o que uma pessoa confirmou.
   perform banco_central.s10_carga('{"lote":"teste-confirma","operacoes":[
-   {"chave":"investimento|nomad|2026-11","familia":"investimento","empresa_chave":"nomad","subtipo":"serie_c_mais","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-16","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Nomad"}]}],"materias":[
-    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/auto/teste-confirma/1","url_chave":"exemplo.test/auto/teste-confirma/1","titulo":"Matéria de teste","publicado_em":"2026-11-16","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|nomad|2026-11"}]}'::jsonb);
-  if (select casamento from banco_central.s10_operacao_partes where id = v_nomad) <> 'confirmado' then raise exception 'falhou: a carga desfez o casamento confirmado'; end if;
+   {"chave":"investimento|trilha|2026-11","familia":"investimento","empresa_chave":"trilha","subtipo":"serie_c_mais","classificacao_origem":"dito","confianca":"alta","data_primeira_materia":"2026-11-16","regra_versao":"s10-v1","partes":[{"papel":"captou","nome":"Trilha"}]}],"materias":[
+    {"fonte":"portal_gazeta_ficticia","descoberta":"rss","url":"https://exemplo.test/auto/teste-confirma/1","url_chave":"exemplo.test/auto/teste-confirma/1","titulo":"Matéria de teste","publicado_em":"2026-11-16","publicado_em_origem":"rss","leitura":"operacao","operacao_chave":"investimento|trilha|2026-11"}]}'::jsonb);
+  if (select casamento from banco_central.s10_operacao_partes where id = v_trilha) <> 'confirmado' then raise exception 'falhou: a carga desfez o casamento confirmado'; end if;
   select p.id into v_clara from banco_central.s10_operacao_partes p where p.nome = 'Clara';
   perform banco_central.s10_confirma_empresa(v_clara, null, 'teste');
   if not exists (select 1 from banco_central.s10_operacao_partes where id = v_clara and casamento = 'recusado' and empresa_id is null) then

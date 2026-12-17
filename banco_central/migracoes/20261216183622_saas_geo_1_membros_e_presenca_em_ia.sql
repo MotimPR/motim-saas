@@ -1,5 +1,7 @@
 -- SaaS da MOTIM, parte 1: membros do time e dados do módulo Presença em IA (MOT-417).
 -- Nome no Supabase: saas_geo_1_membros_e_presenca_em_ia
+-- Valor real omitido do repositório (a linha do primeiro admin, com o e-mail de trabalho do Felipe); a versão aplicada
+-- no banco tem o insert. Este arquivo não cria nenhum membro (MOT-426, decisão do Felipe em 17/12/2026).
 --
 -- Por quê: o front do SaaS (design/front_saas.md, PR 60) é um app React no Cloudflare Pages que lê o Supabase direto,
 -- com a chave pública no navegador e o login do Google @motim.cc. A chave pública é de todo mundo que abre a página,
@@ -9,7 +11,8 @@
 --   - esquema saas: a tabela membros (quem entra no SaaS e com que papel) e a função saas.e_membro(), que decide o
 --     acesso de toda tabela de saas e de geo;
 --   - esquema geo: rodadas, respostas, fontes e paineis, com o que a rodada diária do monitor de GEO coleta e calcula;
---   - a primeira linha de membros: o e-mail de trabalho do Felipe, papel admin (decisão do Felipe em 16/12/2026).
+--   - em produção, a primeira linha de membros: o e-mail de trabalho do Felipe, papel admin (decisão do Felipe em
+--     16/12/2026). O insert não está neste arquivo (veja abaixo).
 --
 -- Quem é membro (saas.e_membro): a conta logada tem uma identidade do Google com o e-mail verificado pelo Google, esse
 -- e-mail é @motim.cc (só ASCII) e há uma linha ativa em saas.membros com ele, e a conta não tem identidade de nenhum
@@ -67,8 +70,11 @@ $$;
 create trigger membros_atualizado_em before update on saas.membros
   for each row execute function saas.membros_atualizado_em();
 
-insert into saas.membros (email, nome, papel, observacao)
-values ('admin.teste@motim.cc', 'Felipe Morgan', 'admin', 'Primeiro membro, decisão do Felipe em 16/12/2026 (MOT-417).');
+-- A primeira linha de membros (o admin) entrou em produção por esta migração e não está no arquivo. Um banco
+-- refeito por estes arquivos nasce sem membro nenhum: o primeiro admin entra à mão, por SQL, com o e-mail real. Um
+-- e-mail de exemplo aqui viraria admin de quem criasse aquela conta no Google Workspace da MOTIM. Desde a saas_geo_4
+-- (MOT-424), a linha não é exigida para entrar: toda conta @motim.cc confirmada é membro, e saas.membros guarda os
+-- papéis e quem foi tirado.
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- saas.e_membro()
