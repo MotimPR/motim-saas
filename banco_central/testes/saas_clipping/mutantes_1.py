@@ -160,7 +160,8 @@ def aplicar(sql):
 
 def main():
     original = ARQ.read_text(encoding="utf-8")
-    docker("run", "-d", "--rm", "--name", NOME, "-e", "POSTGRES_PASSWORD=ensaio", "postgres:17-alpine")
+    docker("run", "-d", "--rm", "--name", NOME, "-e", "POSTGRES_PASSWORD=ensaio", "postgres:17-alpine",
+           "postgres", "-c", "jit=off")  # jit=off como na produção (MOT-447)
     try:
         for _ in range(60):
             if docker("exec", NOME, "pg_isready", "-U", "postgres", "-q", checar=False).returncode == 0:

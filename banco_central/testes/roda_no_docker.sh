@@ -18,7 +18,9 @@ mkdir /w && tar -x -C /w
 # um checkout do Windows pode trazer CRLF, que quebra o bash e o psql
 find /w -type f \( -name "*.sh" -o -name "*.sql" \) -exec sed -i "s/\r\$//" {} +
 chown -R postgres /w
-docker-entrypoint.sh postgres > /tmp/pg.log 2>&1 &
+# jit=off como na produção (Supabase): sem estatística, as visões grandes passam do jit_above_cost e cada consulta
+# compilava centenas de funções no LLVM (~49 s a v_s01_resumo); o S01 caía de 28-67 min para ~80 s (MOT-447).
+docker-entrypoint.sh postgres -c jit=off > /tmp/pg.log 2>&1 &
 for _ in $(seq 120); do
   grep -q "PostgreSQL init process complete" /tmp/pg.log && pg_isready -q -U postgres -h /var/run/postgresql && break
   sleep 1
