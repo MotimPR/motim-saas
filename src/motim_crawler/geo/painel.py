@@ -33,7 +33,7 @@ from motim_crawler.geo import leitura
 from motim_crawler.geo.mencao import dominio_casa, dominio_de, posicoes, trechos
 from motim_crawler.geo import painel_leitura
 from motim_crawler.geo.painel_leitura import TextoDaMarca, montar_leitura, textos_da_pagina
-from motim_crawler.geo.pool import Nome, Pool
+from motim_crawler.geo.pool import Nome, Pool, versao_comparavel
 from motim_crawler.geo.rodadas import listar_rodadas
 from motim_crawler.relogio import Relogio, iso
 
@@ -458,6 +458,10 @@ def _eventos(base: _Base) -> dict:
         anterior = None
         for dia in base.dias:
             valores = [str(r.linha.get(campo) or "?") for r in base.recorte([dia], "todas", SOMA)]
+            if campo == "pool_versao":
+                # A versão do pool cobre só as perguntas (MOT-423). A gravada no tempo do hash do arquivo é traduzida
+                # antes de comparar, para que a troca de regra não apareça como troca de perguntas.
+                valores = [versao_comparavel(v) for v in valores]
             if not valores:
                 continue
             atual = _maioria(valores)
