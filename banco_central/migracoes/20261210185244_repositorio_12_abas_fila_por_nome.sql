@@ -1,7 +1,10 @@
 -- Repositório do outbound, parte 12: abas [Fila] casadas pelo nome do cabeçalho (decisão do growth em 04/12/2026).
 -- Nome no Supabase: repositorio_12_abas_fila_por_nome
--- Valor real omitido do repositório (o nome de uma lista do Apollo e os anos da época nos cabeçalhos); a versão
--- aplicada no banco tem o literal (MOT-426).
+-- Valor real omitido do repositório (nos cabeçalhos da aba: o nome de uma lista do Apollo, os anos da época, o nome de
+-- uma pessoa do time, trocado por "CEO", e o número da turma); a versão aplicada no banco tem o literal (MOT-426).
+-- Num banco refeito por este arquivo, os cabeçalhos não batem com os da aba real: o Apps Script casa as colunas
+-- (rotina) pelo texto exato e deixa de atualizar as que mudaram. As do time seguem casando em fila_grava_time, que
+-- lê o começo do nome (seleção, relação, comentário).
 --
 -- Por quê: a cópia diária casava as colunas da aba com as da visão pela posição. O time acrescentou
 -- colunas na aba da Direito USP ("Enviado?", "TOUCH 1", "TOUCH 2", duas vazias e as da leitura do Cowork)
@@ -31,16 +34,16 @@ do $do$
 declare
   v_cab text[] := array[
     'Nome (rotina)',
-    'Seleção do Gaba (entra / talvez / não)',
-    'Relação com o Gaba (conhecido / conexão fria = intermediário / desconhecido / dúvida / próximo demais)',
-    'Comentário do Gaba',
+    'Seleção do CEO (entra / talvez / não)',
+    'Relação com o CEO (conhecido / conexão fria = intermediário / desconhecido / dúvida / próximo demais)',
+    'Comentário do CEO',
     'Onda (V0 / V1 / segunda onda)',
     'LinkedIn da pessoa (rotina)',
     'Empresa (rotina)',
     'Ano de entrada na faculdade (fonte) (rotina)',
     'Ganchos (rotina)',
     'Sinais (rotina)',
-    'Conversa com o Gaba (export do LinkedIn) (rotina)',
+    'Conversa com o CEO (export do LinkedIn) (rotina)',
     'Andamento da abordagem (rotina)',
     'Resumo em uma linha (rotina)',
     'Canal sugerido (rotina)',
@@ -57,7 +60,7 @@ declare
     'Lista Apollo <nome da lista de decisores do growth no Apollo> (rotina)',
     'Lista Apollo USP - Direito (ampla) (rotina)',
     'Sales Navigator 1º grau (Cowork) (rotina)',
-    'Export LinkedIn do Gaba (conexão, convite, conversa) (rotina)',
+    'Export LinkedIn do CEO (conexão, convite, conversa) (rotina)',
     'Todas as fontes da pessoa (rotina)',
     'Cargo (rotina)',
     'Fonte do cargo (rotina)',
@@ -80,14 +83,14 @@ declare
     'Cliente ideal (ICP) (rotina)',
     'Situação no HubSpot (rotina)',
     'Warm leads (prioridade / rótulo) (rotina)',
-    'Empresa seguida pelo Gaba (rotina)',
+    'Empresa seguida pelo CEO (rotina)',
     'Observações da empresa (rotina)',
     'Formação (curso, instituição, anos, fonte) (rotina)',
     'Ano de conclusão (rotina)',
     'Turma (rotina)',
     'Época (antes / contemporâneo / depois / sem ano) (rotina)',
-    'Mesma turma do Gaba (179) (rotina)',
-    'Grau de conexão com o Gaba (rotina)',
+    'Mesma turma do CEO (rotina)',
+    'Grau de conexão com o CEO (rotina)',
     'Conectados desde (rotina)',
     'Convite (direção e data) (rotina)',
     'Conexões em comum (rotina)',
@@ -104,7 +107,7 @@ declare
     'E-mail do LinkedIn (dados de contato, Cowork) (rotina)',
     'Telefone Apollo (sede da empresa) (rotina)',
     'Telefone do LinkedIn (dados de contato, Cowork) (rotina)',
-    'Só pela caixa do Gaba (decisão 34) (rotina)',
+    'Só pela caixa do CEO (decisão 34) (rotina)',
     'Apollo ID (rotina)',
     'HubSpot ID (rotina)',
     'ID no banco central',
