@@ -10,7 +10,13 @@ create table auth.users (
   email text,
   email_confirmed_at timestamptz,
   aud text,
-  role text
+  role text,
+  -- as colunas abaixo entram com a saas_geo_4 (MOT-424), com o tipo e o padrão do auth.users do Supabase
+  confirmation_sent_at timestamptz,
+  banned_until timestamptz,
+  deleted_at timestamptz,
+  is_anonymous boolean not null default false,
+  is_sso_user boolean not null default false
 );
 create table auth.identities (
   id uuid primary key,
