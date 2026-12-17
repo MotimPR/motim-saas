@@ -6,6 +6,8 @@
   "dia_padrao": "Ontem",
   "carregando": "Carregando os números do dia…",
   "erro": "Não deu para ler os números agora. Tente de novo em instantes.",
+  "nao_liberado": "O Cockpit ainda não está liberado no banco. Avise o growth.",
+  "formato_invalido": "O banco devolveu os números num formato que esta tela não conhece. Avise o growth.",
   "sem_resposta": "O banco não devolveu os números deste dia.",
   "estado": {
     "titulo": "Estado do dia",
@@ -47,7 +49,8 @@
     "cadencia_n": "cad. {n}",
     "sem_estrategia": "sem estratégia",
     "serie": "Toques por dia, de {de} a {ate}",
-    "dia_col": "Dia"
+    "dia_col": "Dia",
+    "sem_envio_ainda": "sem envio no banco ainda"
   },
   "painel": {
     "titulo": "Funil e meta do mês",

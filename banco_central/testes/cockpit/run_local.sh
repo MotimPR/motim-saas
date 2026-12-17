@@ -33,7 +33,7 @@ rodar < "$mig/20261216220343_saas_geo_3_leitura_por_funcao.sql"
 rodar < "$mig/20261217025126_saas_geo_4_acesso_por_dominio.sql"
 rodar < "$aqui/0_banco_central_minimo_local.sql"
 rodar < "$raiz/banco_central/testes/saas_clipping/0_privilegio_padrao_hostil.sql"
-rodar < "${MIGRACAO:-$mig/a_aplicar/20261217195404_cockpit_1_painel_e_atividades.sql}"
+rodar < "${MIGRACAO:-$mig/a_aplicar/cockpit_1_painel_e_atividades.sql}"
 
 saida="$(rodar < "$aqui/1_painel_do_dia.sql" 2>&1 || true)"
 echo "$saida"

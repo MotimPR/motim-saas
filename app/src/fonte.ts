@@ -45,7 +45,15 @@ export interface Fonte {
   lerCockpit(dia: string | null): Promise<unknown | null>;
 }
 
-export class ErroDeLeitura extends Error {}
+export class ErroDeLeitura extends Error {
+  // O código do PostgREST, quando veio (PGRST106 = esquema fora dos "Exposed schemas"; PGRST202 = função que não existe).
+  constructor(
+    message: string,
+    readonly codigo?: string,
+  ) {
+    super(message);
+  }
+}
 
 export const fonteSupabase: Fonte = {
   async listarRodadas() {
@@ -67,7 +75,7 @@ export const fonteSupabase: Fonte = {
   },
   async lerCockpit(dia) {
     const { data, error } = await supabase().schema("cockpit").rpc("ler_painel_do_dia", { p_dia: dia });
-    if (error) throw new ErroDeLeitura(error.message);
+    if (error) throw new ErroDeLeitura(error.message, error.code);
     if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_painel_do_dia não devolveu uma lista");
     const linhas = (data ?? []) as Array<{ painel: unknown }>;
     return linhas[0]?.painel ?? null;

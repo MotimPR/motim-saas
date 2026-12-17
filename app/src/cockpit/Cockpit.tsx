@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import type { Fonte } from "../fonte";
+import { ErroDeLeitura, type Fonte } from "../fonte";
 import { Rolagem, Tabela } from "../painel/comum";
 import { ddmm, ddmmaaaa, doDicionario, preencher } from "../painel/numeros";
 import {
@@ -22,6 +22,8 @@ import {
 type Carga =
   | { tipo: "carregando" }
   | { tipo: "erro" }
+  | { tipo: "nao_liberado" }
+  | { tipo: "formato_invalido" }
   | { tipo: "vazio" }
   | { tipo: "pronto"; painel: PainelDoCockpit };
 
@@ -42,10 +44,15 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
         try {
           setCarga({ tipo: "pronto", painel: lerPainelDoCockpit(bruto) });
         } catch {
-          setCarga({ tipo: "erro" });
+          setCarga({ tipo: "formato_invalido" });
         }
       },
-      () => vivo && setCarga({ tipo: "erro" }),
+      (e: unknown) => {
+        if (!vivo) return;
+        // Esquema fora da API ou função ainda não criada: o app foi ao ar antes da migração. "Tente de novo" não resolve.
+        const codigo = e instanceof ErroDeLeitura ? e.codigo : undefined;
+        setCarga({ tipo: codigo === "PGRST106" || codigo === "PGRST202" ? "nao_liberado" : "erro" });
+      },
     );
     return () => {
       vivo = false;
@@ -72,10 +79,10 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
 
   let corpo;
   if (carga.tipo === "carregando") corpo = <p className="painel-estado">{T.carregando}</p>;
-  else if (carga.tipo === "erro")
+  else if (carga.tipo === "erro" || carga.tipo === "nao_liberado" || carga.tipo === "formato_invalido")
     corpo = (
       <p className="painel-estado" role="alert">
-        {T.erro}
+        {carga.tipo === "nao_liberado" ? T.nao_liberado : carga.tipo === "formato_invalido" ? T.formato_invalido : T.erro}
       </p>
     );
   else if (carga.tipo === "vazio") corpo = <p className="painel-estado">{T.sem_resposta}</p>;
@@ -140,6 +147,7 @@ function Atividades({ T, p }: { T: Textos; p: PainelDoCockpit }) {
   const A = T.atividades;
   const a = p.atividades;
   const serie = a.serie_7_dias;
+  const ultimoEnvio = p.estado_do_dia.ultimo_dia_com_envio;
   const cifra = (n: number, um: string, muitos: string) => (
     <span className="cifra">
       <strong className="num">{numero(n)}</strong> {n === 1 ? um : muitos}
@@ -211,15 +219,27 @@ function Atividades({ T, p }: { T: Textos; p: PainelDoCockpit }) {
           <h3>{preencher(A.serie, { de: ddmm(serie[0]!.dia), ate: ddmm(serie[serie.length - 1]!.dia) })}</h3>
           <Rolagem rotulo={preencher(A.serie, { de: ddmm(serie[0]!.dia), ate: ddmm(serie[serie.length - 1]!.dia) })}>
             <Tabela cabecas={[A.dia_col, [A.n_toques, "d"], A.canais]} classe="tabela-cockpit serie-cockpit">
-              {serie.map((s) => (
-                <tr key={s.dia} className={s.dia === p.dia ? "dia-escolhido" : undefined}>
-                  <td className="num">{ddmmaaaa(s.dia)}</td>
-                  <td className="d num">{numero(s.toques)}</td>
-                  <td>
-                    <Canais c={s.por_canal} />
-                  </td>
-                </tr>
-              ))}
+              {serie.map((s) => {
+                // Dia depois do último envio no banco: o banco ainda não tem o dia, então não é zero.
+                const semEnvioAinda = ultimoEnvio === null || s.dia > ultimoEnvio;
+                return (
+                  <tr key={s.dia} className={s.dia === p.dia ? "dia-escolhido" : undefined}>
+                    <td className="num">{ddmmaaaa(s.dia)}</td>
+                    {semEnvioAinda ? (
+                      <td className="sem-dado-celula" colSpan={2}>
+                        {A.sem_envio_ainda}
+                      </td>
+                    ) : (
+                      <>
+                        <td className="d num">{numero(s.toques)}</td>
+                        <td>
+                          <Canais c={s.por_canal} />
+                        </td>
+                      </>
+                    )}
+                  </tr>
+                );
+              })}
             </Tabela>
           </Rolagem>
         </>

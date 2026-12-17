@@ -20,7 +20,7 @@ import time
 AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
-ARQ = MIG / "a_aplicar/20261217195404_cockpit_1_painel_e_atividades.sql"
+ARQ = MIG / "a_aplicar/cockpit_1_painel_e_atividades.sql"
 NOME = f"cockpit-mutantes-{os.getpid()}"
 CASOS = 9
 
@@ -86,6 +86,29 @@ MUTANTES = [
      "'ultima_copia_divergencias', (select u.avisos from"),
     ("vaza_pessoa_id", "select coalesce(t.canal, 'sem canal') canal, i.cadencia_id,",
      "select coalesce(t.canal, 'sem canal') || i.pessoa_id canal, i.cadencia_id,"),
+    # vazamentos condicionados a um valor de check (achado 3 da revisão da #116). Sem linha daquele valor, o coalesce
+    # deixa o JSON idêntico e o k5 passa; só o k6, com a sentinela na linha do valor, mata.
+    ("vaza_resumo_registro_time", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(r.resumo, ',') "
+     "from banco_central.v_respostas r where r.tipo = 'registro_time'), '')) j)"),
+    ("vaza_resumo_falha_entrega", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(r.resumo, ',') "
+     "from banco_central.v_respostas r where r.tipo = 'falha_entrega'), '')) j)"),
+    ("vaza_texto_toque_suspenso", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(t.texto, ',') "
+     "from banco_central.v_toques t where t.envio = 'suspenso'), '')) j)"),
+    ("vaza_texto_toque_nao_enviado", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(t.texto, ',') "
+     "from banco_central.v_toques t where t.envio = 'nao_enviado'), '')) j)"),
+    ("vaza_responsavel_cancelada", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(re.responsavel, ',') "
+     "from banco_central.v_reunioes re where re.situacao in ('cancelada', 'nao_compareceu')), '')) j)"),
+    ("vaza_nome_estrategia_planejada", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(e.nome, ',') "
+     "from banco_central.v_estrategias e where e.situacao = 'planejada'), '')) j)"),
+    ("vaza_nome_cadencia_planejada", "'realizada_oficial', 'falta: HubSpot') j)",
+     "'realizada_oficial', 'falta: HubSpot' || coalesce((select string_agg(c.nome, ',') "
+     "from banco_central.v_cadencias c where c.situacao = 'planejada'), '')) j)"),
 ]
 
 # Mutantes que sobrevivem por serem equivalentes à regra, com o porquê. Têm de sobreviver: se um morrer, a premissa

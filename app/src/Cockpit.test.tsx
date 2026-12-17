@@ -6,6 +6,7 @@ import { Cockpit } from "./cockpit/Cockpit";
 import { canaisEmOrdem, lerPainelDoCockpit, PainelInvalido, TEXTOS_PADRAO, type PainelDoCockpit } from "./cockpit/painel";
 import { LEITURA_DEMO } from "./demo/dados";
 import { COCKPIT_DEMO } from "./demo/cockpit";
+import { ErroDeLeitura } from "./fonte";
 import { acessoFixo, fonteCom } from "./testes_apoio";
 
 // O módulo Cockpit de pré-vendas, etapa 1 (MOT-455). Números inventados (src/demo/cockpit.ts).
@@ -87,6 +88,38 @@ describe("os números do JSON", () => {
     ]);
   });
 
+  it("na série, dia depois do último envio no banco mostra a falta, nunca 0", async () => {
+    const p = copia();
+    p.estado_do_dia.ultimo_dia_com_envio = "2026-12-13";
+    p.estado_do_dia.ultimo_dia_com_envio_ate_o_dia = "2026-12-13";
+    p.atividades.serie_7_dias[5]!.toques = 0;
+    p.atividades.serie_7_dias[5]!.por_canal = {};
+    p.atividades.serie_7_dias[6]!.toques = 0;
+    p.atividades.serie_7_dias[6]!.por_canal = {};
+    await abrir(p);
+    const serie = screen.getByRole("group", { name: "Toques por dia, de 09/12 a 15/12" });
+    const linhas = [...serie.querySelectorAll("tbody tr")];
+    expect(linhas.map((tr) => [...tr.children].slice(0, 2).map((td) => td.textContent).join("="))).toEqual([
+      "09/12/2026=18",
+      "10/12/2026=25",
+      "11/12/2026=9",
+      "12/12/2026=0",
+      "13/12/2026=0",
+      "14/12/2026=" + T.atividades.sem_envio_ainda,
+      "15/12/2026=" + T.atividades.sem_envio_ainda,
+    ]);
+  });
+
+  it("na série, sem nenhum envio no banco, nenhuma linha mostra 0", async () => {
+    const p = copia();
+    p.estado_do_dia.ultimo_dia_com_envio = null;
+    p.estado_do_dia.ultimo_dia_com_envio_ate_o_dia = null;
+    await abrir(p);
+    const serie = screen.getByRole("group", { name: "Toques por dia, de 09/12 a 15/12" });
+    const celulas = [...serie.querySelectorAll("tbody tr")].map((tr) => tr.children[1]!.textContent);
+    expect(celulas).toEqual(Array(7).fill(T.atividades.sem_envio_ainda));
+  });
+
   it("funil e meta do mês: meta fixa, realizadas no mês e sem data, oficial do HubSpot, estratégia encerrada marcada", async () => {
     await abrir();
     const p = secao("t-painel");
@@ -161,7 +194,7 @@ describe("leitura", () => {
     const p = copia() as unknown as { atividades: Record<string, unknown> };
     delete p.atividades.toques_do_dia;
     await abrir(p);
-    expect((await screen.findByRole("alert")).textContent).toBe(T.erro);
+    expect((await screen.findByRole("alert")).textContent).toBe(T.formato_invalido);
     expect(document.querySelector(".cockpit")).toBeNull();
   });
 
@@ -169,6 +202,24 @@ describe("leitura", () => {
     const fonte = fonteCom(LEITURA_DEMO);
     fonte.lerCockpit = async () => {
       throw new Error("rede");
+    };
+    render(<Cockpit fonte={fonte} />);
+    expect((await screen.findByRole("alert")).textContent).toBe(T.erro);
+  });
+
+  it.each(["PGRST106", "PGRST202"])("esquema ou função ausente (%s): diz que o Cockpit não está liberado, não 'tente de novo'", async (codigo) => {
+    const fonte = fonteCom(LEITURA_DEMO);
+    fonte.lerCockpit = async () => {
+      throw new ErroDeLeitura("ausente", codigo);
+    };
+    render(<Cockpit fonte={fonte} />);
+    expect((await screen.findByRole("alert")).textContent).toBe(T.nao_liberado);
+  });
+
+  it("outro erro do banco segue com o aviso de tentar de novo", async () => {
+    const fonte = fonteCom(LEITURA_DEMO);
+    fonte.lerCockpit = async () => {
+      throw new ErroDeLeitura("permissão", "42501");
     };
     render(<Cockpit fonte={fonte} />);
     expect((await screen.findByRole("alert")).textContent).toBe(T.erro);
