@@ -11,7 +11,7 @@ import geo_demo
 import geo_falso as falso
 import pytest
 
-from motim_crawler.geo import leitura, painel
+from motim_crawler.geo import leitura, painel, painel_leitura
 from motim_crawler.geo.__main__ import SAIDA_ARGUMENTO, SAIDA_FALHA, SAIDA_OK, main
 from motim_crawler.geo.config import PASTA_POOLS_PADRAO
 from motim_crawler.geo.pool import carregar_pool, carregar_pools
@@ -317,3 +317,196 @@ def test_demonstracao_e_deterministica_e_fica_fora_do_repositorio(tmp_path: Path
         assert (tmp_path / "dados" / "rodadas" / arquivo.name).read_bytes() == arquivo.read_bytes()
     with pytest.raises(SystemExit):
         geo_demo.gerar(geo_demo.RAIZ / "data" / "demo")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# MOT-418, PR 3b: o que vai a geo.paineis
+
+
+@pytest.mark.parametrize("comparacao, esperada", [
+    ({"est": 0.12, "baixo": 0.03, "alto": 0.2, "significativa": True}, "sobe"),
+    ({"est": -0.12, "baixo": -0.2, "alto": -0.03, "significativa": True}, "desce"),
+    ({"est": 0.05, "baixo": -0.02, "alto": 0.1, "significativa": False}, "estavel"),
+    ({"est": 0.0, "baixo": -0.1, "alto": 0.1, "significativa": False}, "estavel"),
+    ({"insuficiente": "dados insuficientes: nenhuma pergunta com resposta nas duas janelas"}, "sem_comparacao"),
+    ({"est": None, "significativa": False}, "sem_comparacao"),
+    (None, "sem_comparacao"),
+])
+def test_direcao_pela_regra_da_frase(comparacao, esperada):
+    assert painel.direcao(comparacao) == esperada
+
+
+def test_toda_comparacao_leva_a_direcao(demo):
+    vistas = set()
+    for janela in demo["dados"]["visao_geral"].values():
+        for filtro in janela.values():
+            for item in filtro.values():
+                comp = item["comparacao"]
+                if "insuficiente" in comp:
+                    # Sem período anterior inteiro: a falta fica um nível acima, e não há métrica para dar direção.
+                    assert set(comp) == {"insuficiente"}
+                    continue
+                for metrica, c in comp.items():
+                    if metrica == "aviso_modelo":
+                        continue
+                    assert c["direcao"] in painel.DIRECOES
+                    if "insuficiente" in c:
+                        assert c["direcao"] == "sem_comparacao"
+                    else:
+                        # A mesma regra que a página usava para pintar a mudança.
+                        assert c["direcao"] == ("sobe" if c["significativa"] and c["est"] > 0 else
+                                                "desce" if c["significativa"] and c["est"] < 0 else "estavel")
+                    vistas.add(c["direcao"])
+    assert {"sobe", "estavel"} <= vistas
+
+
+DESFECHOS_SEM_RESPOSTA = ("erro", "erro_conta", "transitorio", "parado", "erro_interno")
+
+
+def test_pergunta_sem_resposta_do_arquivo_de_falhas_nao_muda_o_painel(tmp_path: Path, demo, relogio):
+    """Combinado com o MOT-419: o arquivo de falhas vai ao banco, mas não entra no painel (respostas e denominador)."""
+    dia = demo["dados"]["dias"][-1]
+    origem = demo["pasta"] / "dados" / "rodadas" / f"{dia}.jsonl"
+    (tmp_path / "rodadas").mkdir()
+    (tmp_path / "rodadas" / origem.name).write_bytes(origem.read_bytes())
+    tipos = painel.carregar_tipos(PASTA_POOLS_PADRAO / "tipos_de_fonte.toml")
+    sem = painel.montar_dados(tmp_path, demo["pool"], tipos, relogio=relogio)
+    modelo = json.loads(origem.read_text(encoding="utf-8").splitlines()[0])
+    outra = next(p.id for p in demo["pool"].prompts if p.id != modelo["prompt_id"])
+    linhas = []
+    for prompt_id in (modelo["prompt_id"], outra, "pergunta-que-so-falhou"):
+        for desfecho in DESFECHOS_SEM_RESPOSTA:
+            linhas.append({**modelo, "prompt_id": prompt_id, "desfecho": desfecho, "detalhe": "sintético", "texto": None,
+                           "fontes": [], "coletado_em": f"{dia}T09:00:00+00:00", "custo_usd": 0.01})
+    (tmp_path / "rodadas" / f"{dia}.falhas.jsonl").write_text(
+        "".join(json.dumps(l, ensure_ascii=False) + "\n" for l in linhas), encoding="utf-8")
+    com = painel.montar_dados(tmp_path, demo["pool"], tipos, relogio=relogio)
+    assert com == sem
+    assert sem["cobertura"]["rodadas"] == 1 and "pergunta-que-so-falhou" not in json.dumps(sem)
+
+
+def test_comando_painel_grava_o_json(tmp_path: Path, demo, relogio):
+    def rodar(*args: str) -> tuple[int, str, str]:
+        saida, erro = io.StringIO(), io.StringIO()
+        return main(["painel", *args], relogio=relogio, saida=saida, erro=erro), saida.getvalue(), erro.getvalue()
+
+    base = ("--dados", str(demo["pasta"] / "dados"), "--pools", str(demo["pasta"] / "pools"))
+    so_json = tmp_path / "paineis" / "motim.json"
+    codigo, saida, _ = rodar(*base, "--json", str(so_json))
+    assert codigo == SAIDA_OK and so_json.is_file() and not list(tmp_path.glob("**/*.html"))
+    assert str(so_json) in saida and "40 rodadas" in saida
+    gravado = json.loads(so_json.read_text(encoding="utf-8"))
+    pool = demo["pool"]
+    tipos = painel.carregar_tipos(demo["pasta"] / "pools" / "tipos_de_fonte.toml")
+    links = painel.carregar_links(demo["pasta"] / "pools" / "links" / "motim.toml")
+    texto = painel_leitura.carregar_texto_da_marca(demo["pasta"] / "pools" / "painel" / "motim.toml", pool.marca.nome)
+    assert gravado == painel.montar_dados(demo["pasta"] / "dados", pool, tipos, links, relogio=relogio, texto=texto)
+    # HTML e JSON juntos: os mesmos dados nos dois.
+    html = tmp_path / "motim.html"
+    assert rodar(*base, "--json", str(tmp_path / "dois.json"), "--saida", str(html))[0] == SAIDA_OK
+    assert _dados_da_pagina(html.read_text(encoding="utf-8")) == json.loads((tmp_path / "dois.json").read_text("utf-8"))
+    assert rodar(*base, "--json", str(tmp_path / "painel.txt"))[0] == SAIDA_ARGUMENTO
+    assert not (tmp_path / "painel.txt").exists()
+
+
+TIPOS_DO_APP = Path(__file__).resolve().parents[1] / "app" / "src" / "painel" / "tipos.ts"
+
+
+def test_a_versao_dos_dados_e_uma_que_o_app_sabe_mostrar():
+    """O app recusa versão que não conhece (app/src/painel/tipos.ts). Subir VERSAO_DADOS pede subir o app junto."""
+    conhecidas = re.search(r"VERSOES_CONHECIDAS = \[([0-9, ]*)\]", TIPOS_DO_APP.read_text(encoding="utf-8")).group(1)
+    assert painel.VERSAO_DADOS in {int(v) for v in conhecidas.split(",") if v.strip()}
+
+
+def _em(raiz: dict, caminho: str):
+    v = raiz
+    for parte in caminho.split("."):
+        assert isinstance(v, dict) and parte in v, caminho
+        v = v[parte]
+    return v
+
+
+def test_textos_da_pagina_tem_todo_caminho_que_o_app_confere(demo):
+    """Espelho de conferirLeitura (app/src/painel/tipos.ts): falta de qualquer um vira erro na tela do app."""
+    d = demo["dados"]
+    assert d["versao"] == painel.VERSAO_DADOS == 3
+    textos = lambda base, chaves: [_em(d, f"{base}.{c}") for c in chaves]
+    assert all(isinstance(v, str) for v in [_em(d, "marca.nome"), _em(d, "textos.perguntas.presenca")])
+    assert isinstance(_em(d, "textos.ias"), dict)
+    R, P = "textos.pagina.recorte", "textos.pagina.presenca"
+    assert all(isinstance(v, str) for v in [_em(d, f"{R}.frase"), *textos(f"{R}.rotulos", ["janela", "filtro", "motor"]),
+                                            *textos(f"{R}.periodo", painel.JANELAS),
+                                            *textos(f"{R}.por_que", ["titulo", "texto"]), _em(d, f"{R}.padrao.motor")])
+    for campo in ("janela", "filtro", "motor"):
+        opcoes = _em(d, f"{R}.opcoes.{campo}")
+        assert opcoes and all(isinstance(o, list) and len(o) == 2 and all(isinstance(x, str) for x in o) for o in opcoes)
+    assert [o[0] for o in _em(d, f"{R}.opcoes.janela")] == list(painel.JANELAS)
+    assert [o[0] for o in _em(d, f"{R}.opcoes.filtro")] == list(painel.FILTROS)
+    assert [o[0] for o in _em(d, f"{R}.opcoes.motor")] == ["cada", *d["motores"], "soma"]
+    assert _em(d, f"{R}.padrao.janela") in painel.JANELAS and _em(d, f"{R}.padrao.filtro") in painel.FILTROS
+    assert isinstance(_em(d, f"{P}.aba_rotulo"), str)
+    usadas = {m for janela in d["visao_geral"].values() for filtro in janela.values() for item in filtro.values()
+              for m in [*item["metricas"], *item["sem_medida"]]}
+    assert usadas == {*painel.METRICAS, painel.METRICA_PR}
+    for m in usadas:
+        assert all(isinstance(v, str) and v for v in textos(f"{P}.metricas.{m}",
+                                                            ["nome", "definicao", "mede", "conta", "fazer"]))
+    assert all(isinstance(v, str) for v in textos(f"{P}.nota", painel.JANELAS))
+    troca = _em(d, f"{P}.troca_modelo")
+    assert set(troca) == set(d["motores"]) and all(isinstance(v, str) for v in troca.values())
+    assert all(isinstance(v, str) for v in textos(f"{P}.como_ler", ["titulo", "mede", "conta", "fazer", "aqui"]))
+    assert all(isinstance(v, str) for v in textos(f"{P}.tabela", ["titulo", "sem_modelo", "sem_medida", "oscilacao",
+                                                                  "valor", "faixa", "mudanca", "anterior"]))
+    colunas = _em(d, f"{P}.tabela.colunas")
+    assert len(colunas) == 8 and all(isinstance(c, str) for c in colunas)
+    assert all(isinstance(v, str) for v in textos("textos.pagina.regua", ["unidade", "aria", "sem_recorte",
+                                                                         "sem_medida", "sem_valida", "somadas"]))
+    assert all(isinstance(v, str) for v in textos("textos.pagina.mudanca", ["sobe", "desce", "estavel",
+                                                                           "sem_anterior", "sem_comparacao", "dica"]))
+    for unidade in ("ponto", "pergunta"):
+        par = _em(d, f"textos.pagina.unidades.{unidade}")
+        assert len(par) == 2 and all(isinstance(x, str) for x in par)
+
+
+# Os marcadores que o painel estático e o app trocam por número formatado, por molde. Outro marcador ficaria cru na tela.
+MARCADORES = {
+    "recorte.frase": {"janela", "filtro", "motor"},
+    "presenca.como_ler.aqui": {"x", "n"},
+    "presenca.tabela.valor": {"est", "x", "n"}, "presenca.tabela.faixa": {"baixo", "alto"},
+    "presenca.tabela.mudanca": {"est", "baixo", "alto"}, "presenca.tabela.anterior": {"taxa", "dias"},
+    "regua.unidade": {"x", "n"}, "regua.aria": {"nome", "est", "baixo", "alto"},
+    "mudanca.sobe": {"pontos"}, "mudanca.desce": {"pontos"}, "mudanca.dica": {"baixo", "alto", "n_perguntas"},
+}
+
+
+def test_marcador_so_onde_a_pagina_e_o_app_trocam(demo):
+    pagina = demo["dados"]["textos"]["pagina"]
+    achados: dict[str, set[str]] = {}
+
+    def varrer(valor, caminho: str) -> None:
+        if isinstance(valor, str):
+            if re.findall(r"\{([a-z_]+)\}", valor):
+                achados[caminho] = set(re.findall(r"\{([a-z_]+)\}", valor))
+        elif isinstance(valor, dict):
+            for k, v in valor.items():
+                varrer(v, f"{caminho}.{k}" if caminho else k)
+        elif isinstance(valor, list):
+            for i, v in enumerate(valor):
+                varrer(v, f"{caminho}.{i}")
+
+    varrer(pagina, "")
+    assert achados.pop("presenca.tabela.colunas.4") == {"metrica"}
+    assert achados == MARCADORES
+
+
+def test_textos_da_pagina_levam_a_marca_e_o_periodo(demo):
+    r = demo["dados"]["textos"]["pagina"]["recorte"]
+    dias = demo["dados"]["janelas"]
+    assert r["periodo"]["ultima"] == f" (rodada de {painel_leitura.ddmm(dias['ultima']['dias'][0])})"
+    assert r["periodo"]["4sem"].startswith(f" ({len(dias['4sem']['dias'])} dias de coleta, de ")
+    assert r["opcoes"]["filtro"][0] == ["sem_marca", f"que não citam a marca MOTIM ({len(demo['dados']['grupos']['sem_marca'])})"]
+    assert "a marca MOTIM" in r["por_que"]["texto"] and "{" not in r["por_que"]["texto"]
+    presenca = demo["dados"]["textos"]["pagina"]["presenca"]
+    assert presenca["metricas"]["mencionada"]["definicao"] == \
+        "Presença no texto: respostas em que a marca MOTIM aparece pelo nome."
+    assert presenca["troca_modelo"]["perplexity"].startswith("A Perplexity trocou de modelo")

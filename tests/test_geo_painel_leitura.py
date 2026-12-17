@@ -149,9 +149,14 @@ def test_toda_leitura_tem_as_sete_secoes_sem_travessao_nem_valor_vazio(demo):
                 for s in rec["secoes"].values():
                     assert s["resposta"].endswith(".") and s["sinal"]["nivel"] in pl.ROTULOS
                 assert 1 <= len(rec["comecar"]) <= 3
-    textos = _textos(leitura) + _textos(dados["textos"]) + _textos(dados["glossario"]) + _textos(dados["limites"])
+    sem_pagina = {k: v for k, v in dados["textos"].items() if k != "pagina"}
+    textos = _textos(leitura) + _textos(sem_pagina) + _textos(dados["glossario"]) + _textos(dados["limites"])
     proibidos = re.compile(r"—|–|\bnão é\b[^.]*, é\b|NaN|None|undefined|\{|\}")
     ruins = [t for t in textos if proibidos.search(t)]
+    # Os moldes de textos.pagina têm marcadores {nome} de propósito (test_marcador_so_onde_a_pagina_e_o_app_trocam, em
+    # test_geo_painel.py); o resto da regra vale para eles também.
+    sem_chaves = re.compile(r"—|–|\bnão é\b[^.]*, é\b|NaN|None|undefined")
+    ruins += [t for t in _textos(dados["textos"]["pagina"]) if sem_chaves.search(t)]
     assert not ruins, ruins[:5]
     # Concordância: nada de "1 respostas", "1 aparições", "faltaram 1".
     assert not [t for t in textos if re.search(r"(?<![\d.,])1 (respostas|aparições|perguntas|rodadas|dias)\b", t)]

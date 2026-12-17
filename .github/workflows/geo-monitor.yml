@@ -28,6 +28,10 @@
 #   entra no banco com o desfecho e o custo perdido. Falha na gravação deixa a
 #   execução vermelha (regra do Felipe, 16/12/2026: tudo sempre é gravado no
 #   banco). Execução fora da main não grava, e avisa;
+# - o painel de cada marca, em JSON, na tabela geo.paineis do mesmo banco,
+#   presa à última rodada da série: é o que o app do SaaS lê. Calculado no job
+#   "gravar" com o histórico só da main (o painel em HTML do artefato junta
+#   também as rodadas de teste de outras branches);
 # - o painel (HTML por marca), montado com o histórico dos artefatos de
 #   rodada dos últimos 90 dias, como artefato da execução, por 90 dias.
 #
@@ -265,3 +269,39 @@ jobs:
           # Qualquer saída diferente de zero deixa a execução vermelha, inclusive 5 (gravou o resto, mas ficaram linhas
           # fora do banco).
           python -m motim_crawler.geo.banco "${argumentos[@]}"
+      # O painel vai depois das respostas, e roda mesmo com a gravação delas vermelha: um painel que não se monta não
+      # pode impedir as respostas de irem ao banco. Ele vai preso à última rodada da série da marca, que tem que estar
+      # no banco; senão, a gravação do painel falha e a execução fica vermelha.
+      - name: Juntar o histórico da main para o painel
+        id: historico
+        if: ${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARTEFATO: ${{ needs.rodar.outputs.artefato }}
+        # A rodada desta execução entra por --juntar; o artefato dela fica de fora da lista para não entrar duas vezes.
+        run: python -m motim_crawler.geo.historico --destino historico_geo --juntar saida_geo --so-da-main --ignorar-artefato "$ARTEFATO"
+      - name: Montar os painéis
+        id: paineis
+        if: ${{ !cancelled() && (github.event.inputs.so_gravar == 'true' || steps.historico.outcome == 'success') }}
+        env:
+          SO_GRAVAR: ${{ github.event.inputs.so_gravar }}
+        run: |
+          set -euo pipefail
+          # No "só gravar", saida_geo já é o histórico da main inteiro.
+          pasta=historico_geo
+          if [ "$SO_GRAVAR" = "true" ]; then pasta=saida_geo; fi
+          lista="$(python -c "from motim_crawler.geo.pool import carregar_pools; print(*[p.slug for p in carregar_pools('config/geo')], sep='\n')")"
+          mapfile -t marcas <<< "$lista"
+          [ "${#marcas[@]}" -gt 0 ] && [ -n "${marcas[0]}" ] || { echo "nenhuma marca em config/geo"; exit 1; }
+          mkdir -p paineis_geo
+          for slug in "${marcas[@]}"; do
+            [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }
+            python -m motim_crawler.geo painel --dados "$pasta" --marca "$slug" --json "paineis_geo/$slug.json"
+          done
+      - name: Gravar os painéis
+        if: ${{ !cancelled() && steps.paineis.outcome == 'success' }}
+        env:
+          SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        # O GITHUB_SHA (o commit que calculou o painel) vai no versao_calculo.
+        run: python -m motim_crawler.geo.banco --paineis paineis_geo

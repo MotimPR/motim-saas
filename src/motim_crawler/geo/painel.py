@@ -37,7 +37,7 @@ from motim_crawler.geo.pool import Nome, Pool
 from motim_crawler.geo.rodadas import listar_rodadas
 from motim_crawler.relogio import Relogio, iso
 
-VERSAO_DADOS = 2
+VERSAO_DADOS = 3
 REDIRECIONADOR_GEMINI = "vertexaisearch.cloud.google.com"
 # IA cuja fonte chega por redirecionador: o link de PR não é reconhecido nela, e a métrica fica sem medida.
 MOTORES_SEM_URL = ("gemini",)
@@ -365,6 +365,25 @@ def _taxa(registros: list[Registro], metrica: str) -> float | None:
     return sum(getattr(r, metrica) for r in validos) / len(validos) if validos else None
 
 
+DIRECOES = ("sobe", "desce", "estavel", "sem_comparacao")
+
+
+def direcao(comparacao: dict | None) -> str:
+    """Para onde a métrica foi entre os dois períodos, pela regra da frase da página (MOT-419 lê só isto).
+
+    ``sobe`` e ``desce`` só quando a faixa da diferença não passa por zero; ``estavel`` quando passa;
+    ``sem_comparacao`` quando não há comparação para a métrica. A falta de período anterior inteiro fica em
+    ``comparacao["insuficiente"]``, um nível acima, e não tem direção.
+    """
+    if not comparacao or comparacao.get("insuficiente") or comparacao.get("est") is None:
+        return "sem_comparacao"
+    if comparacao.get("significativa") and comparacao["est"] > 0:
+        return "sobe"
+    if comparacao.get("significativa") and comparacao["est"] < 0:
+        return "desce"
+    return "estavel"
+
+
 def _visao_geral(base: _Base, metricas: tuple[str, ...]) -> dict:
     saida: dict = {}
     for janela in JANELAS:
@@ -398,10 +417,12 @@ def _visao_geral(base: _Base, metricas: tuple[str, ...]) -> dict:
                         dif = est.bootstrap_diferenca(pares)
                         if dif.estimativa is None:
                             comparacao[metrica] = {"insuficiente": "dados insuficientes: nenhuma pergunta com "
-                                                                  "resposta nas duas janelas"}
+                                                                  "resposta nas duas janelas",
+                                                   "direcao": "sem_comparacao"}
                             continue
                         d = dif.como_dict()
                         d["significativa"] = dif.baixo > 0 or dif.alto < 0
+                        d["direcao"] = direcao(d)
                         d["anterior"] = {"dias": anteriores[0] if len(anteriores) == 1 else
                                          f"{anteriores[0]} a {anteriores[-1]}",
                                          "taxa": _taxa(antigos, metrica), "rodadas": len(anteriores)}

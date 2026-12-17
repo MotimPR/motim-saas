@@ -1,13 +1,25 @@
 """Grava as rodadas do monitor de GEO no Supabase, no esquema ``geo``.
 
-``python -m motim_crawler.geo.banco --dados DIR [--rodada NOME ...]``
+``python -m motim_crawler.geo.banco [--dados DIR [--rodada NOME ...]] [--paineis DIR_PAINEIS]``
 
-Lê ``DIR/rodadas/<rodada>.jsonl`` e ``DIR/rodadas/<rodada>.falhas.jsonl`` (o
-formato de ``rodadas.py``) e grava, por marca e rodada, uma linha em
-``geo.rodadas``, uma em ``geo.respostas`` por coleta (pergunta, motor e hora da
-coleta, com a linha inteira do arquivo em ``registro``) e as fontes de cada
-resposta em ``geo.fontes``. Sem ``--rodada``, grava todas as rodadas da pasta. A leitura do painel
-(``geo.paineis``) fica para a PR 3b (MOT-418).
+Com ``--dados``, lê ``DIR/rodadas/<rodada>.jsonl`` e
+``DIR/rodadas/<rodada>.falhas.jsonl`` (o formato de ``rodadas.py``) e grava, por
+marca e rodada, uma linha em ``geo.rodadas``, uma em ``geo.respostas`` por
+coleta (pergunta, motor e hora da coleta, com a linha inteira do arquivo em
+``registro``) e as fontes de cada resposta em ``geo.fontes``. Sem ``--rodada``,
+grava todas as rodadas da pasta.
+
+Com ``--paineis``, lê cada ``DIR_PAINEIS/<marca>.json`` (o que
+``python -m motim_crawler.geo painel --json`` grava) e grava em ``geo.paineis``
+a leitura do painel, presa à rodada ``cobertura.ultima`` da marca (a última da
+série), que já tem que estar no banco. Uma linha por rodada e
+``versao_calculo`` (``v<versao dos dados>-<12 primeiros do GITHUB_SHA>``):
+gravar de novo a mesma versão atualiza a linha, com ``gerado_em`` novo, porque
+o app lê o painel de ``gerado_em`` mais novo da rodada (``geo.ler_painel``).
+O ``gerado_em`` vai explícito, a hora UTC da gravação: o ``default now()`` da
+coluna não vale no upsert. Painel com versão dos dados mais velha que um já
+gravado na rodada não grava (código velho reexecutado). Depois de gravar, lê de
+volta e confere que o painel desta gravação é o que o app vai ler.
 
 Regra do Felipe (16/12/2026): tudo sempre é gravado no banco. Por isso:
 - toda coleta entra, com qualquer desfecho e o custo. A pergunta que ficou sem
@@ -43,10 +55,10 @@ Outras regras:
 - nunca imprime a chave nem o conteúdo das respostas: só contagens, e da
   mensagem de erro da API só o código e a mensagem, sem o que parece chave.
 
-Códigos de saída: 0 certo; 1 falha (API, conferência ou nada para gravar); 2
-argumento; 5 gravou o resto, mas ficaram linhas de fora (ilegíveis ou sem o
-mínimo); 7 variável de ambiente ausente ou fora do formato (``SUPABASE_URL``
-ou ``SUPABASE_SECRET_KEY``).
+Códigos de saída: 0 certo; 1 falha (API, conferência, painel ilegível ou nada
+para gravar); 2 argumento; 5 gravou o resto, mas ficaram linhas de fora
+(ilegíveis ou sem o mínimo); 7 variável de ambiente ausente ou fora do formato
+(``SUPABASE_URL``, ``SUPABASE_SECRET_KEY`` e, com ``--paineis``, ``GITHUB_SHA``).
 """
 
 from __future__ import annotations
@@ -70,6 +82,7 @@ from motim_crawler.geo import rodadas
 from motim_crawler.geo.motores import _PARECE_CHAVE
 from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, Transporte, cabecalho, chave_bem_formada,
                                 ler_retry_after, transporte_urllib)
+from motim_crawler.relogio import Relogio, relogio_sistema
 
 SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_DESCARTOU, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 5, 7
 
@@ -89,6 +102,8 @@ CUSTO_MAXIMO = 999_999  # numeric(12, 6)
 # O índice btree de fontes.dominio recusa valor acima de ~2,7 KB; um nome de domínio tem no máximo 253 caracteres.
 DOMINIO_MAXIMO = 253
 _TROCAR = re.compile("[\x00\ud800-\udfff]")
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+_SLUG = re.compile(r"^[a-z0-9-]+$")
 
 
 class ErroBanco(Exception):
@@ -290,12 +305,16 @@ class _Cliente:
                 self._dormir(min(espera if espera is not None else 2.0 ** tentativa, ESPERA_MAXIMA))
         raise ErroBanco(f"{onde}: {motivo} ({TENTATIVAS} tentativas)")
 
-    def inserir(self, tabela: str, linhas: list[dict], conflito: str, onde: str) -> None:
-        """POST que ignora a linha cuja chave única já existe. Repetir o pedido (nova tentativa) não duplica nada."""
+    def inserir(self, tabela: str, linhas: list[dict], conflito: str, onde: str, *, atualizar: bool = False) -> None:
+        """POST que ignora a linha cuja chave única já existe. Repetir o pedido (nova tentativa) não duplica nada.
+
+        Com ``atualizar``, a linha que já existe é atualizada com as colunas mandadas (upsert).
+        """
         corpo = json.dumps(linhas, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        resolucao = "merge-duplicates" if atualizar else "ignore-duplicates"
         self._chamar("POST", f"{tabela}", [("on_conflict", conflito)], corpo,
                      {"content-type": "application/json", "content-profile": ESQUEMA,
-                      "prefer": "resolution=ignore-duplicates,return=minimal"}, onde)
+                      "prefer": f"resolution={resolucao},return=minimal"}, onde)
 
     def ler(self, tabela: str, colunas: str, filtros: Sequence[tuple[str, str]], onde: str) -> list[dict]:
         """Todas as linhas do filtro, página por página, em ordem de id."""
@@ -400,20 +419,135 @@ def gravar_lote(cliente: _Cliente, lote: Lote, execucao: int | None, saida: Text
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# O painel (geo.paineis)
+
+
+@dataclass
+class Painel:
+    arquivo: str
+    marca: str
+    rodada: str
+    versao: int
+    leitura: dict
+    trocas: int
+
+
+def ler_painel(arquivo: Path) -> Painel:
+    """O JSON de ``python -m motim_crawler.geo painel --json``. Fora do formato, ``ErroBanco``.
+
+    A rodada do painel é a última da série (``cobertura.ultima``): o painel é calculado com todo o histórico até ela.
+    """
+    onde = arquivo.name
+    try:
+        leitura = json.loads(arquivo.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        raise ErroBanco(f"{onde}: painel ilegível") from None
+    if not isinstance(leitura, dict):
+        raise ErroBanco(f"{onde}: o painel não é um objeto JSON")
+    trocas = [0]
+    leitura = _limpo(leitura, trocas)
+    versao = leitura.get("versao")
+    marca = leitura.get("marca") if isinstance(leitura.get("marca"), dict) else {}
+    cobertura = leitura.get("cobertura") if isinstance(leitura.get("cobertura"), dict) else {}
+    slug, rodada = marca.get("slug"), cobertura.get("ultima")
+    if isinstance(versao, bool) or not isinstance(versao, int) or versao < 1:
+        raise ErroBanco(f"{onde}: painel sem versão dos dados")
+    if not isinstance(slug, str) or not _SLUG.match(slug):
+        raise ErroBanco(f"{onde}: painel sem marca")
+    if slug != arquivo.stem:
+        raise ErroBanco(f"{onde}: o arquivo é de outra marca ({slug})")
+    if not isinstance(rodada, str):
+        raise ErroBanco(f"{onde}: painel sem rodada (cobertura.ultima)")
+    try:
+        rodadas.conferir_rodada(rodada)
+    except rodadas.ErroRodada:
+        raise ErroBanco(f"{onde}: painel com rodada fora do formato") from None
+    return Painel(onde, slug, rodada, versao, leitura, trocas[0])
+
+
+def _versao_dos_dados(valor: object) -> int | None:
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) else None
+
+
+def gravar_painel(cliente: _Cliente, painel: Painel, versao_calculo: str, gerado_em: datetime, saida: TextIO) -> None:
+    onde = f"{painel.marca} {painel.rodada}: painel"
+    achadas = cliente.ler("rodadas", "id", [("marca", f"eq.{painel.marca}"), ("rodada", f"eq.{painel.rodada}")],
+                          f"{onde}: ler a rodada")
+    if not achadas:
+        raise ErroBanco(f"{onde}: a rodada não está no banco (o painel vai preso a ela: grave as respostas antes)")
+    if len(achadas) != 1:
+        raise ErroBanco(f"{onde}: a rodada voltou {len(achadas)} vezes na leitura")
+    rodada_id = _id(achadas[0], f"{onde}: ler a rodada")
+
+    existentes = cliente.ler("paineis", "id,versao_calculo,versao:leitura->versao", [("rodada_id", f"eq.{rodada_id}")],
+                             f"{onde}: ler os painéis da rodada")
+    versoes = [v for v in (_versao_dos_dados(p.get("versao")) for p in existentes) if v is not None]
+    if versoes and max(versoes) > painel.versao:
+        raise ErroBanco(f"{onde}: a rodada já tem painel da versão {max(versoes)} dos dados, e este é da versão "
+                        f"{painel.versao}: não grava por cima (código velho reexecutado?)")
+
+    gerado_em = gerado_em.astimezone(timezone.utc)
+    cliente.inserir("paineis", [{"rodada_id": rodada_id, "versao_calculo": versao_calculo, "leitura": painel.leitura,
+                                 "gerado_em": gerado_em.isoformat()}], "rodada_id,versao_calculo", f"{onde}: gravar",
+                    atualizar=True)
+
+    # O que o app lê (geo.ler_painel): o de gerado_em mais novo da rodada; no empate, o de id maior.
+    lidos: list[tuple[datetime, int, str]] = []
+    for linha in cliente.ler("paineis", "id,versao_calculo,gerado_em", [("rodada_id", f"eq.{rodada_id}")],
+                             f"{onde}: conferir"):
+        instante, versao_lida = _instante(linha.get("gerado_em")), linha.get("versao_calculo")
+        if instante is None or not isinstance(versao_lida, str):
+            raise ErroBanco(f"{onde}: painel no banco fora do formato")
+        lidos.append((instante, _id(linha, f"{onde}: conferir"), versao_lida))
+    deste = [l for l in lidos if l[2] == versao_calculo]
+    if len(deste) != 1 or deste[0][0] != gerado_em:
+        raise ErroBanco(f"{onde}: o painel {versao_calculo} não está no banco com a hora desta gravação")
+    if max(lidos)[2] != versao_calculo:
+        raise ErroBanco(f"{onde}: o painel {versao_calculo} foi gravado, mas o app lê outro da mesma rodada, "
+                        "com gerado_em mais novo")
+    tamanho = len(json.dumps(painel.leitura, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    print(f"{onde}: {versao_calculo} gravado ({tamanho // 1024} KB, gerado_em {gerado_em.isoformat()}), é o que o "
+          "app lê", file=saida)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Comando
 
 
 def _argumentos() -> argparse.ArgumentParser:
     analisador = argparse.ArgumentParser(prog="python -m motim_crawler.geo.banco",
-                                         description="Grava as rodadas do monitor de GEO no Supabase (esquema geo).")
-    analisador.add_argument("--dados", required=True, help="pasta com rodadas/<rodada>.jsonl")
+                                         description="Grava as rodadas e os painéis do monitor de GEO no Supabase "
+                                                     "(esquema geo).")
+    analisador.add_argument("--dados", help="pasta com rodadas/<rodada>.jsonl")
     analisador.add_argument("--rodada", action="append", default=[],
                             help="só esta rodada (pode repetir). Sem ela, todas as rodadas da pasta")
+    analisador.add_argument("--paineis", help="pasta com <marca>.json, o painel de cada marca (painel --json)")
     return analisador
 
 
-def _gravar(args: argparse.Namespace, url: str, chave: str, execucao: int | None, transporte: Transporte,
-            dormir: Callable[[float], None], saida: TextIO, erro: TextIO) -> int:
+def _gravar_paineis(pasta: Path, cliente: _Cliente, sha: str, relogio: Relogio, saida: TextIO, erro: TextIO) -> int:
+    arquivos = sorted(pasta.glob("*.json")) if pasta.is_dir() else []
+    if not arquivos:
+        print(f"erro: nenhum painel (<marca>.json) em {pasta}", file=erro)
+        return SAIDA_FALHA
+    com_erro = 0
+    for arquivo in arquivos:
+        try:
+            painel = ler_painel(arquivo)
+            if painel.trocas:
+                print(f"aviso: {arquivo.name}: {painel.trocas} valores trocados (U+FFFD ou nulo)", file=erro)
+            gravar_painel(cliente, painel, f"v{painel.versao}-{sha[:12]}", relogio(), saida)
+        except ErroBanco as exc:
+            # O painel da próxima marca é gravado do mesmo jeito; a saída é falha no fim.
+            com_erro += 1
+            print(f"erro: {exc}", file=erro)
+    if com_erro:
+        print(f"erro: {com_erro} painéis não foram gravados", file=erro)
+        return SAIDA_FALHA
+    return SAIDA_OK
+
+
+def _gravar(args: argparse.Namespace, cliente: _Cliente, execucao: int | None, saida: TextIO, erro: TextIO) -> int:
     dados = Path(args.dados)
     try:
         pedidas = [rodadas.conferir_rodada(r) for r in args.rodada]
@@ -429,7 +563,6 @@ def _gravar(args: argparse.Namespace, url: str, chave: str, execucao: int | None
     if not escolhidas:
         print(f"erro: nenhuma rodada para gravar em {dados}", file=erro)
         return SAIDA_FALHA
-    cliente = _Cliente(url, chave, transporte, dormir)
     de_fora = lotes = com_erro = 0
     for rodada in dict.fromkeys(escolhidas):
         leitura = ler_lotes(dados, rodada)
@@ -467,13 +600,19 @@ def _gravar(args: argparse.Namespace, url: str, chave: str, execucao: int | None
 
 def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transporte_urllib,
          ambiente: Mapping[str, str] | None = None, saida: TextIO | None = None, erro: TextIO | None = None,
-         dormir: Callable[[float], None] | None = None) -> int:
+         dormir: Callable[[float], None] | None = None, relogio: Relogio = relogio_sistema) -> int:
     saida, erro = saida or sys.stdout, erro or sys.stderr
     ambiente = os.environ if ambiente is None else ambiente
     try:
         args = _argumentos().parse_args(argv)
     except SystemExit as exc:
         return SAIDA_OK if exc.code in (0, None) else SAIDA_ARGUMENTO
+    if args.dados is None and args.paineis is None:
+        print("erro: passe --dados, --paineis ou os dois", file=erro)
+        return SAIDA_ARGUMENTO
+    if args.rodada and args.dados is None:
+        print("erro: --rodada vale só com --dados", file=erro)
+        return SAIDA_ARGUMENTO
     url = ambiente.get("SUPABASE_URL", "").strip().rstrip("/")
     chave = ambiente.get("SUPABASE_SECRET_KEY", "").strip()
     faltam = [nome for nome, valor in (("SUPABASE_URL", url), ("SUPABASE_SECRET_KEY", chave)) if not valor]
@@ -486,9 +625,25 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     if not chave_bem_formada(chave) or not chave.startswith(PREFIXO_CHAVE):
         print(f"SUPABASE_SECRET_KEY fora do formato: tem que ser uma chave {PREFIXO_CHAVE}… sem espaço", file=erro)
         return SAIDA_SEM_CONFIGURAR
+    sha = ambiente.get("GITHUB_SHA", "").strip()
+    if args.paineis is not None and not _SHA.match(sha):
+        print("GITHUB_SHA ausente ou fora do formato (40 caracteres hexadecimais): o painel vai ao banco com a versão "
+              "do código que o calculou", file=erro)
+        return SAIDA_SEM_CONFIGURAR
     bruta = ambiente.get("GITHUB_RUN_ID", "").strip()
     execucao = int(bruta) if bruta.isascii() and bruta.isdigit() and len(bruta) <= 18 else None
-    return _gravar(args, url, chave, execucao, transporte, dormir or time.sleep, saida, erro)
+    cliente = _Cliente(url, chave, transporte, dormir or time.sleep)
+    codigos = []
+    if args.dados is not None:
+        codigos.append(_gravar(args, cliente, execucao, saida, erro))
+        if codigos[-1] == SAIDA_ARGUMENTO:
+            return SAIDA_ARGUMENTO
+    if args.paineis is not None:
+        codigos.append(_gravar_paineis(Path(args.paineis), cliente, sha, relogio, saida, erro))
+    for codigo in (SAIDA_FALHA, SAIDA_DESCARTOU):
+        if codigo in codigos:
+            return codigo
+    return SAIDA_OK
 
 
 if __name__ == "__main__":

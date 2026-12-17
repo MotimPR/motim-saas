@@ -861,9 +861,114 @@ def leitura_do_recorte(dados: dict, r: Recorte, t: TextoDaMarca) -> dict:
     }
 
 
+def periodo_texto(dias: list[str]) -> str:
+    if not dias:
+        return "sem coleta"
+    if len(dias) == 1:
+        return f"rodada de {ddmm(dias[0])}"
+    return f"{plural(len(dias), 'dia', 'dias')} de coleta, de {ddmm(dias[0])} a {ddmm(dias[-1])}"
+
+
+ANTERIOR = {"ultima": "a rodada anterior", "4sem": "as 4 semanas anteriores", "tudo": "o período anterior"}
+
+
+def _definicoes(t: TextoDaMarca) -> dict:
+    """As quatro métricas da presença: nome, definição de uma linha e o "Como ler" (o que mede, a conta, o que fazer)."""
+    bruto = {
+        "mencionada": ("Presença no texto", f"respostas em que {t.sujeito} aparece pelo nome.",
+                       f"Em quantas respostas {t.sujeito} aparece pelo nome. É a medida mais direta de lembrança.",
+                       "Respostas em que a marca aparece, divididas pelas respostas válidas.",
+                       "Compare as IAs. Onde a marca aparece pouco, veja em Fontes quais sites aquela IA lê: é neles "
+                       "que a marca precisa estar."),
+        "nas_fontes": ("Site consultado",
+                       f"respostas em que o site {t.de} estava entre as páginas que a IA abriu para responder.",
+                       f"Em quantas respostas a IA abriu o site {t.de} antes de responder, mesmo sem mostrar como "
+                       "fonte.",
+                       "Respostas com o site da marca entre as páginas lidas, divididas pelas respostas válidas.",
+                       "Site lido e pouco citado indica que a IA encontra a página e prefere outras fontes. Vale rever "
+                       "o que a página responde."),
+        "citada": ("Site citado", f"respostas em que a IA mostrou o site {t.de} como fonte.",
+                   f"Em quantas respostas a IA mostrou o site {t.de} como fonte.",
+                   "Respostas com o site da marca entre as fontes citadas, divididas pelas respostas válidas.",
+                   f"Compare com a presença no texto. Se a marca aparece e o site dela não é a fonte, quem fala {t.de} "
+                   "são outros sites."),
+        METRICA_PR: ("Com matéria de PR",
+                     f"respostas em que {t.sujeito} aparece e alguma fonte é uma matéria do cadastro de PR.",
+                     f"Em quantas respostas {t.sujeito} aparece e a IA usou uma matéria conquistada pelo time de PR.",
+                     "Respostas em que a marca aparece e alguma fonte é uma matéria do cadastro, divididas pelas "
+                     "respostas válidas. O Gemini fica fora: não mostra o endereço das páginas que lê.",
+                     "É a ligação mais direta entre o trabalho de PR e a resposta da IA. Veja em Matérias quais textos "
+                     "foram usados."),
+    }
+    return {m: {"nome": nome, "definicao": f"{nome}: {definicao}", "mede": mede, "conta": conta, "fazer": fazer}
+            for m, (nome, definicao, mede, conta, fazer) in bruto.items()}
+
+
+def textos_da_secao_1(dados: dict, t: TextoDaMarca, filtros: dict[str, str]) -> dict:
+    """``textos.pagina``: as frases do recorte e da seção 1 (presença), prontas, para o painel estático e o app.
+
+    Contrato com o app do SaaS (MOT-419, ``app/src/painel/tipos.ts``). Marcador entre chaves é trocado por número já
+    formatado (porcentagem, inteiro, "N pontos"), nunca por texto: ``{janela}``, ``{filtro}`` e ``{motor}`` da frase
+    do recorte viram os seletores. As opções vêm na ordem de exibição, como pares ``[valor, rótulo]``.
+    """
+    motores = dados["motores"]
+    ultima = dados["janelas"]["ultima"]["dias"]
+    opcoes_motor = [["cada", "em cada IA, lado a lado" if len(motores) > 1 else "na IA"]]
+    opcoes_motor += [[m, ia(m, "em")] for m in motores]
+    if len(motores) > 1:
+        opcoes_motor.append([SOMA, f"nas {'quatro' if len(motores) == 4 else len(motores)} IAs somadas"])
+    return {
+        "recorte": {
+            "frase": "Você está vendo {janela}, nas perguntas {filtro}, {motor}.",
+            "rotulos": {"janela": "Período", "filtro": "Perguntas", "motor": "IA"},
+            "opcoes": {
+                "janela": [["ultima", "a última rodada" + (f" ({ddmm(ultima[0])})" if ultima else "")],
+                           ["4sem", "as últimas 4 semanas"], ["tudo", "todo o período"]],
+                "filtro": [[f, f"{filtros[f]} ({len(dados['grupos'][f])})"] for f in FILTROS],
+                "motor": opcoes_motor,
+            },
+            "periodo": {j: f" ({periodo_texto(dados['janelas'][j]['dias'])})" for j in JANELAS},
+            "padrao": {"janela": "4sem" if dados["cobertura"]["rodadas"] > 1 else "ultima", "filtro": "sem_marca",
+                       "motor": "cada"},
+            "por_que": {"titulo": "Por que separar as perguntas?",
+                        "texto": f"Quando a pergunta não cita {t.sujeito}, a resposta mostra se a IA lembra {t.dela} "
+                                 f"por conta própria. Quando cita, mostra o que a IA sabe sobre {t.pronome}. Somar as "
+                                 "duas infla o resultado, por isso a página abre só com as que não citam."},
+        },
+        "presenca": {
+            "aba_rotulo": "Métrica",
+            "metricas": _definicoes(t),
+            "nota": {j: "A faixa lilás mostra onde o número provavelmente está. Quando as faixas de duas IAs se "
+                        "cruzam, a diferença entre elas pode ser acaso. A última coluna compara com "
+                        f"{ANTERIOR[j]}, pergunta com pergunta, e só ganha cor quando a mudança é maior que a "
+                        "oscilação normal." for j in JANELAS},
+            "troca_modelo": {m: f"{maiuscula(ia(m, 'sujeito'))} trocou de modelo entre os dois períodos: a mudança "
+                                "mistura modelos." for m in motores},
+            "como_ler": {"titulo": "Como ler este número", "mede": "O que mede", "conta": "Como é contado",
+                         "fazer": "O que fazer com isso", "aqui": " Aqui: {x} de {n}."},
+            "tabela": {"titulo": "A conta de cada IA",
+                       "colunas": ["IA", "Modelo", "Respostas válidas", "Recusas, fora da conta", "{metrica}",
+                                   "Faixa provável", "Mudança", "Período anterior"],
+                       "sem_modelo": "sem resposta", "sem_medida": "sem medida", "oscilacao": ", cabe na oscilação",
+                       "valor": "{est} ({x} de {n})", "faixa": "{baixo} a {alto}",
+                       "mudanca": "{est} (de {baixo} a {alto})", "anterior": "{taxa}, em {dias}"},
+        },
+        "regua": {"unidade": "{x} de {n} respostas", "aria": "{nome}: {est}, faixa provável de {baixo} a {alto}",
+                  "sem_recorte": "Sem resposta neste recorte.",
+                  "sem_medida": "Sem medida: esta IA não mostra o endereço das páginas que lê.",
+                  "sem_valida": "Sem resposta válida neste recorte.", "somadas": "Somadas"},
+        "mudanca": {"sobe": "subiu {pontos}", "desce": "caiu {pontos}", "estavel": "sem mudança clara",
+                    "sem_anterior": "sem período anterior", "sem_comparacao": "sem comparação",
+                    "dica": "faixa da diferença: de {baixo} a {alto}, em {n_perguntas} com resposta nos dois "
+                            "períodos"},
+        "unidades": {"ponto": ["ponto", "pontos"], "pergunta": ["pergunta", "perguntas"]},
+    }
+
+
 def textos_da_pagina(dados: dict, t: TextoDaMarca) -> dict:
     motores = dados["motores"]
     n = dados["saude"]["esperadas_por_motor"]
+    filtros = {"sem_marca": f"que não citam {t.sujeito}", "com_marca": f"que citam {t.sujeito}", "todas": "todas"}
     return {
         "marca": t.como_dict(),
         "titulo": f"{t.Sujeito} nas respostas das IAs",
@@ -872,10 +977,10 @@ def textos_da_pagina(dados: dict, t: TextoDaMarca) -> dict:
         "perguntas": perguntas_da_pagina(t),
         "ias": {m: {k: ia(m, k) for k in ("nome", "sujeito", "de", "em", "a")} for m in motores},
         "tipos": {k: v[0].replace("Site da marca", f"Site {t.de}") for k, v in TIPOS.items()},
-        "filtros": {"sem_marca": f"que não citam {t.sujeito}", "com_marca": f"que citam {t.sujeito}",
-                    "todas": "todas"},
+        "filtros": filtros,
         "regra_sinal": {"firme_margem": FIRME_MARGEM, "firme_rodadas": FIRME_RODADAS,
                         "indicativo_margem": INDICATIVO_MARGEM, "indicativo_rodadas": INDICATIVO_RODADAS},
+        "pagina": textos_da_secao_1(dados, t, filtros),
     }
 
 

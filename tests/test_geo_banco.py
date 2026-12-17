@@ -20,12 +20,16 @@ AMBIENTE = {"SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": CHAVE, "GITHUB_RUN_ID": 
 TEXTO_SECRETO = "TEXTO-DA-RESPOSTA-QUE-NAO-PODE-IR-PARA-O-LOG"
 
 _UNICAS = {"rodadas": ("marca", "rodada"), "respostas": ("rodada_id", "motor", "prompt_id", "coletado_em"),
-           "fontes": ("resposta_id", "posicao")}
+           "fontes": ("resposta_id", "posicao"), "paineis": ("rodada_id", "versao_calculo")}
 _CONFLITO = {t: ",".join(c) for t, c in _UNICAS.items()}
 
 
 class PostgrestFalso:
-    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, order, limit e offset."""
+    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, order, limit e offset.
+
+    Em ``paineis``, o POST é upsert (merge-duplicates: a linha que existe é atualizada), e o select aceita
+    ``versao:leitura->versao``.
+    """
 
     def __init__(self) -> None:
         self.tabelas: dict[str, list[dict]] = {t: [] for t in _UNICAS}
@@ -55,17 +59,23 @@ class PostgrestFalso:
 
     def _post(self, tabela: str, consulta: dict, req: Requisicao) -> RespostaHttp:
         assert req.cabecalhos["content-profile"] == "geo"
-        assert req.cabecalhos["prefer"] == "resolution=ignore-duplicates,return=minimal"
+        atualizar = tabela == "paineis"
+        resolucao = "merge-duplicates" if atualizar else "ignore-duplicates"
+        assert req.cabecalhos["prefer"] == f"resolution={resolucao},return=minimal"
         assert consulta == {"on_conflict": _CONFLITO[tabela]}
         linhas = json.loads(req.corpo.decode("utf-8"))
         if tabela not in self.engolir:
             for linha in linhas:
-                if "coletado_em" in linha:
-                    # Como o Postgres: timestamptz guardado como instante e devolvido em UTC, +00:00.
-                    linha["coletado_em"] = datetime.fromisoformat(linha["coletado_em"]).astimezone(
-                        timezone.utc).isoformat()
+                for coluna in ("coletado_em", "gerado_em"):
+                    if coluna in linha:
+                        # Como o Postgres: timestamptz guardado como instante e devolvido em UTC, +00:00.
+                        linha[coluna] = datetime.fromisoformat(linha[coluna]).astimezone(timezone.utc).isoformat()
                 chave = tuple(linha[c] for c in _UNICAS[tabela])
-                if any(tuple(e[c] for c in _UNICAS[tabela]) == chave for e in self.tabelas[tabela]):
+                existente = next((e for e in self.tabelas[tabela] if tuple(e[c] for c in _UNICAS[tabela]) == chave),
+                                 None)
+                if existente is not None:
+                    if atualizar:
+                        existente.update(linha)
                     continue
                 self.tabelas[tabela].append({"id": self.proximo_id, **linha})
                 self.proximo_id += 1
@@ -94,8 +104,15 @@ class PostgrestFalso:
                 raise AssertionError(f"filtro não suportado: {nome}={valor}")
         linhas.sort(key=lambda l: l["id"])
         linhas = linhas[deslocamento:deslocamento + min(limite or self.teto, self.teto)]
-        corpo = [{c: l[c] for c in colunas} for l in linhas]
+        corpo = [{c.split(":")[0]: self._coluna(l, c) for c in colunas} for l in linhas]
         return RespostaHttp(200, {"content-type": "application/json"}, json.dumps(corpo).encode())
+
+    @staticmethod
+    def _coluna(linha: dict, coluna: str) -> object:
+        if coluna == "versao:leitura->versao":
+            return linha["leitura"].get("versao")
+        assert ":" not in coluna and "->" not in coluna, coluna
+        return linha[coluna]
 
     def posts(self, tabela: str) -> list[Requisicao]:
         return [r for r in self.requisicoes if r.metodo == "POST" and urlsplit(r.url).path.endswith("/" + tabela)]
@@ -569,3 +586,225 @@ def test_da_coleta_ao_banco_erro_falta_de_credito_e_motor_parado_entram(tmp_path
     vazia = next(r for r in servidor.tabelas["respostas"] if r["desfecho"] == "erro")
     assert vazia["custo_usd"] == pytest.approx(0.034) and vazia["registro"]["custo_origem"] == "estimado"
     assert vazia["texto"] is None and "cru" not in vazia["registro"]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# MOT-418, PR 3b: o painel em geo.paineis
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+AMBIENTE_PAINEL = {**AMBIENTE, "GITHUB_SHA": SHA}
+VERSAO_CALCULO = "v2-0123456789ab"
+T1 = datetime(2026, 12, 17, 3, 40, 1, 123456, tzinfo=timezone.utc)
+T2 = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc)
+
+
+def painel_json(marca: str = "acme", ultima: str = "2026-12-16", versao: int = 2, **extra) -> dict:
+    return {"versao": versao, "gerado_em": "2026-12-17T03:39:00Z", "marca": {"slug": marca, "nome": marca.title()},
+            "cobertura": {"rodadas": 1, "primeira": ultima, "ultima": ultima},
+            "perguntas": [{"id": f"{marca}-01", "aspas": TEXTO_SECRETO}],
+            "visao_geral": {"ultima": {"todas": {"soma": {"respostas": 3}}}}, **extra}
+
+
+@pytest.fixture
+def paineis(tmp_path: Path) -> Path:
+    pasta = tmp_path / "paineis_geo"
+    pasta.mkdir()
+    return pasta
+
+
+def escrever_painel(pasta: Path, conteudo: dict | str, nome: str = "acme") -> Path:
+    arquivo = pasta / f"{nome}.json"
+    arquivo.write_text(conteudo if isinstance(conteudo, str) else json.dumps(conteudo, ensure_ascii=False),
+                       encoding="utf-8")
+    return arquivo
+
+
+def gravar_paineis(servidor, pasta: Path, *argumentos: str, ambiente=None, agora: datetime = T1):
+    saida, erro = io.StringIO(), io.StringIO()
+    codigo = main(["--paineis", str(pasta), *argumentos], transporte=servidor,
+                  ambiente=AMBIENTE_PAINEL if ambiente is None else ambiente, saida=saida, erro=erro,
+                  dormir=lambda _: None, relogio=lambda: agora)
+    for texto in (saida.getvalue(), erro.getvalue()):
+        assert CHAVE not in texto and "ChaveSintetica" not in texto and TEXTO_SECRETO not in texto
+    return codigo, saida.getvalue(), erro.getvalue()
+
+
+def com_rodada(dados: Path, rodar, *marcas: str) -> PostgrestFalso:
+    """Um servidor com a rodada 2026-12-16 de cada marca já gravada, como o job gravar deixa antes do painel."""
+    gravar_arquivo(dados, "2026-12-16", *(linha(f"{m}-01", marca=m) for m in marcas or ("acme",)))
+    servidor = PostgrestFalso()
+    assert rodar(servidor)[0] == SAIDA_OK
+    return servidor
+
+
+def test_grava_o_painel_preso_a_ultima_rodada_com_gerado_em_explicito(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json())
+    codigo, saida, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_OK, erro
+    rodada = servidor.tabelas["rodadas"][0]
+    [gravado] = servidor.tabelas["paineis"]
+    assert gravado["rodada_id"] == rodada["id"] and gravado["versao_calculo"] == VERSAO_CALCULO
+    assert gravado["leitura"] == painel_json()
+    # A hora da gravação, e não a hora em que o painel foi montado (a do JSON).
+    assert gravado["gerado_em"] == T1.isoformat()
+    [post] = servidor.posts("paineis")
+    assert json.loads(post.corpo)[0]["gerado_em"] == "2026-12-17T03:40:01.123456+00:00"
+    assert "acme 2026-12-16: painel: v2-0123456789ab gravado" in saida and "é o que o app lê" in saida
+
+
+def test_regravar_atualiza_a_mesma_linha_com_gerado_em_novo(dados, rodar, paineis):
+    """Combinado com o MOT-419: o app lê o gerado_em mais novo, então toda regravação manda o seu."""
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json())
+    assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
+    antes = dict(servidor.tabelas["paineis"][0])
+    escrever_painel(paineis, painel_json(aviso="recalculado"))
+    assert gravar_paineis(servidor, paineis, agora=T2)[0] == SAIDA_OK
+    [depois] = servidor.tabelas["paineis"]
+    assert depois["id"] == antes["id"] and depois["gerado_em"] == T2.isoformat() != antes["gerado_em"]
+    assert depois["leitura"]["aviso"] == "recalculado"
+
+
+def test_codigo_novo_e_outra_linha_e_vira_a_que_o_app_le(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json())
+    assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
+    outro_sha = {**AMBIENTE_PAINEL, "GITHUB_SHA": "f" * 40}
+    assert gravar_paineis(servidor, paineis, ambiente=outro_sha, agora=T2)[0] == SAIDA_OK
+    assert [(p["versao_calculo"], p["gerado_em"]) for p in servidor.tabelas["paineis"]] == [
+        (VERSAO_CALCULO, T1.isoformat()), ("v2-ffffffffffff", T2.isoformat())]
+
+
+def test_painel_de_rodada_que_nao_esta_no_banco_falha_sem_gravar(paineis):
+    servidor = PostgrestFalso()
+    escrever_painel(paineis, painel_json())
+    codigo, _, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_FALHA and "a rodada não está no banco" in erro
+    assert servidor.posts("paineis") == [] and servidor.tabelas["paineis"] == []
+
+
+def test_versao_dos_dados_mais_velha_nao_grava_por_cima(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json(versao=3))
+    assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
+    escrever_painel(paineis, painel_json(versao=2))
+    codigo, _, erro = gravar_paineis(servidor, paineis, agora=T2)
+    assert codigo == SAIDA_FALHA and "já tem painel da versão 3 dos dados" in erro
+    assert [(p["versao_calculo"], p["gerado_em"]) for p in servidor.tabelas["paineis"]] == [("v3-0123456789ab",
+                                                                                            T1.isoformat())]
+    # A mesma versão dos dados grava (código novo com a mesma versão, ou a mesma execução de novo).
+    escrever_painel(paineis, painel_json(versao=3))
+    assert gravar_paineis(servidor, paineis, agora=T2)[0] == SAIDA_OK
+
+
+def test_outro_painel_mais_novo_na_rodada_faz_a_conferencia_falhar(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar)
+    rodada_id = servidor.tabelas["rodadas"][0]["id"]
+    servidor.tabelas["paineis"].append({"id": 900, "rodada_id": rodada_id, "versao_calculo": "v2-outro",
+                                        "leitura": painel_json(), "gerado_em": "2030-01-01T00:00:00+00:00"})
+    escrever_painel(paineis, painel_json())
+    codigo, _, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_FALHA and "o app lê outro da mesma rodada" in erro
+
+
+def test_empate_no_gerado_em_vale_o_id_maior_como_no_ler_painel(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar)
+    rodada_id = servidor.tabelas["rodadas"][0]["id"]
+    # Um versao_calculo que vem antes do nosso na ordem do texto: só o id desempata a favor dele.
+    servidor.tabelas["paineis"].append({"id": 10_000, "rodada_id": rodada_id, "versao_calculo": "v2-000000000000",
+                                        "leitura": painel_json(), "gerado_em": T1.isoformat()})
+    escrever_painel(paineis, painel_json())
+    codigo, _, erro = gravar_paineis(servidor, paineis, agora=T1)
+    assert codigo == SAIDA_FALHA and "o app lê outro da mesma rodada" in erro
+
+
+def test_painel_que_nao_fica_no_banco_e_falha(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar)
+    servidor.engolir = {"paineis"}
+    escrever_painel(paineis, painel_json())
+    codigo, _, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_FALHA and "não está no banco com a hora desta gravação" in erro
+
+
+def test_regravacao_que_nao_atualiza_a_linha_e_falha(dados, rodar, paineis):
+    """A linha da mesma versão já existe e o upsert não a atualiza: o app leria o gerado_em velho."""
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json())
+    assert gravar_paineis(servidor, paineis, agora=T1)[0] == SAIDA_OK
+    servidor.engolir = {"paineis"}
+    codigo, _, erro = gravar_paineis(servidor, paineis, agora=T2)
+    assert codigo == SAIDA_FALHA and "não está no banco com a hora desta gravação" in erro
+    assert servidor.tabelas["paineis"][0]["gerado_em"] == T1.isoformat()
+
+
+@pytest.mark.parametrize("sha", ["", "abc", "0123456789ABCDEF0123456789ABCDEF01234567", "g" * 40, SHA + "0"])
+def test_github_sha_ausente_ou_fora_do_formato_nao_chama_nada(paineis, sha):
+    servidor = PostgrestFalso()
+    escrever_painel(paineis, painel_json())
+    codigo, _, erro = gravar_paineis(servidor, paineis, ambiente={**AMBIENTE, "GITHUB_SHA": sha})
+    assert codigo == SAIDA_SEM_CONFIGURAR and "GITHUB_SHA" in erro and servidor.requisicoes == []
+
+
+def test_painel_fora_do_formato_nao_para_o_das_outras_marcas(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar, "acme", "beta")
+    escrever_painel(paineis, painel_json("beta"), "beta")
+    escrever_painel(paineis, '{"versao": 2, "marca": {"slug": "acme"', "acme")  # cortado
+    escrever_painel(paineis, painel_json("beta"), "delta")  # arquivo de uma marca com o painel de outra
+    escrever_painel(paineis, painel_json("gama", versao=True), "gama")
+    escrever_painel(paineis, painel_json("omega", ultima="16/12/2026"), "omega")
+    escrever_painel(paineis, "[1, 2]", "zeta")
+    (paineis / "eta.json").write_bytes(b"\xff\xfe{}")
+    codigo, saida, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_FALHA and "6 painéis não foram gravados" in erro
+    for trecho in ("acme.json: painel ilegível", "delta.json: o arquivo é de outra marca (beta)",
+                   "gama.json: painel sem versão dos dados", "omega.json: painel com rodada fora do formato",
+                   "zeta.json: o painel não é um objeto JSON", "eta.json: painel ilegível"):
+        assert trecho in erro
+    assert [p["leitura"]["marca"]["slug"] for p in servidor.tabelas["paineis"]] == ["beta"]
+
+
+def test_valor_que_o_jsonb_nao_aceita_vira_nulo_ou_u_fffd(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar)
+    texto = json.dumps(painel_json(aviso="a\u0000b")).replace('"respostas": 3', '"respostas": NaN')
+    escrever_painel(paineis, texto)
+    codigo, _, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_OK and "acme.json: 2 valores trocados" in erro
+    leitura = servidor.tabelas["paineis"][0]["leitura"]
+    assert leitura["aviso"] == "a\ufffdb" and leitura["visao_geral"]["ultima"]["todas"]["soma"]["respostas"] is None
+
+
+def test_erro_da_api_no_painel_e_falha(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json())
+    servidor.falhas = [RespostaHttp(400, {}, b'{"code": "PGRST100", "message": "pedido recusado"}')]
+    codigo, _, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_FALHA and "HTTP 400 PGRST100: pedido recusado" in erro
+    assert servidor.tabelas["paineis"] == []
+
+
+def test_argumentos_do_painel(tmp_path, paineis):
+    servidor = PostgrestFalso()
+    saida, erro = io.StringIO(), io.StringIO()
+    assert main([], transporte=servidor, ambiente=AMBIENTE_PAINEL, saida=saida, erro=erro) == SAIDA_ARGUMENTO
+    assert main(["--paineis", str(paineis), "--rodada", "2026-12-16"], transporte=servidor, ambiente=AMBIENTE_PAINEL,
+                saida=saida, erro=erro) == SAIDA_ARGUMENTO
+    assert "--rodada vale só com --dados" in erro.getvalue()
+    codigo, _, texto = gravar_paineis(servidor, paineis)  # pasta sem nenhum .json
+    assert codigo == SAIDA_FALHA and "nenhum painel" in texto
+    assert gravar_paineis(servidor, tmp_path / "nao_existe")[0] == SAIDA_FALHA
+    assert servidor.requisicoes == []
+
+
+def test_dados_e_paineis_na_mesma_chamada(dados, paineis):
+    gravar_arquivo(dados, "2026-12-16", linha(), "{cortada")
+    escrever_painel(paineis, painel_json())
+    servidor = PostgrestFalso()
+    codigo, _, erro = gravar_paineis(servidor, paineis, "--dados", str(dados))
+    # As respostas vão antes (o painel precisa da rodada); a linha ilegível deixa a saída 5, e o painel é gravado.
+    assert codigo == SAIDA_DESCARTOU and "1 linhas ficaram fora do banco" in erro
+    assert len(servidor.tabelas["respostas"]) == 1 and len(servidor.tabelas["paineis"]) == 1
+    # Falha no painel pesa mais que a linha de fora.
+    servidor.tabelas["paineis"][0]["gerado_em"] = "2030-01-01T00:00:00+00:00"
+    servidor.tabelas["paineis"][0]["versao_calculo"] = "v2-outro"
+    assert gravar_paineis(servidor, paineis, "--dados", str(dados))[0] == SAIDA_FALHA

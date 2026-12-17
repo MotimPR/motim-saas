@@ -302,7 +302,7 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
 (function () {
 "use strict";
 var D = JSON.parse(document.getElementById("dados").textContent);
-var T = D.textos, M = T.marca;
+var T = D.textos, M = T.marca, P = T.pagina;
 var SVG = "http://www.w3.org/2000/svg";
 var ORDEM = ["presenca", "evolucao", "perguntas", "concorrentes", "fontes", "materias", "confianca"];
 var CURTOS = {presenca: "Presença", evolucao: "Evolução", perguntas: "Perguntas", concorrentes: "Concorrentes",
@@ -311,7 +311,7 @@ var JANELAS = ["ultima", "4sem", "tudo"];
 var FILTROS = ["sem_marca", "com_marca", "todas"];
 var METRICAS = ["mencionada", "nas_fontes", "citada", "link_pr"];
 var USO_LINK = {materia: "matéria", conteudo_de_marca: "conteúdo de marca", release: "release"};
-var estado = {janela: D.cobertura.rodadas > 1 ? "4sem" : "ultima", filtro: "sem_marca", motor: "cada",
+var estado = {janela: P.recorte.padrao.janela, filtro: P.recorte.padrao.filtro, motor: P.recorte.padrao.motor,
   presenca: "mencionada", evolucao: "mencionada", grupo: "todas", mapa: D.motores[D.motores.length - 1]};
 
 // ------------------------------------------------------------------ utilidades seguras
@@ -358,14 +358,19 @@ function pct(v) {
 }
 function num(v) { return v === null || v === undefined ? "sem dado" : Math.round(Number(v)).toLocaleString("pt-BR"); }
 function decimal(v, casas) { return Number(v).toLocaleString("pt-BR", {maximumFractionDigits: casas}); }
-function pontos(v) { var p = Math.floor(arred(Math.abs(v) * 100)); return p + (p === 1 ? " ponto" : " pontos"); }
-function sinalizado(v) { var p = Math.floor(arred(Math.abs(v) * 100)); return (p === 0 ? "0" : (v > 0 ? "+" : "-") + p) + (p === 1 ? " ponto" : " pontos"); }
+function unidade(p, par) { return " " + (p === 1 ? par[0] : par[1]); }
+function pontos(v) { var p = Math.floor(arred(Math.abs(v) * 100)); return p + unidade(p, P.unidades.ponto); }
+function sinalizado(v) { var p = Math.floor(arred(Math.abs(v) * 100)); return (p === 0 ? "0" : (v > 0 ? "+" : "-") + p) + unidade(p, P.unidades.ponto); }
+// Os textos da seção 1 vêm prontos do Python (textos.pagina), com marcadores {nome} para os números já formatados.
+function preencher(molde, valores) {
+  return molde.replace(/\{([a-z_]+)\}/g, function (todo, nome) { return Object.prototype.hasOwnProperty.call(valores, nome) ? valores[nome] : todo; });
+}
 function plural(n, um, varios) { return num(n) + " " + (n === 1 ? um : varios); }
 function ddmm(dia) { return dia.slice(8, 10) + "/" + dia.slice(5, 7); }
 function ddmmaa(dia) { return dia.slice(8, 10) + "/" + dia.slice(5, 7) + "/" + dia.slice(0, 4); }
 function lista(itens) { return itens.length < 2 ? (itens[0] || "") : itens.slice(0, -1).join(", ") + " e " + itens[itens.length - 1]; }
 function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
-function nomeIa(m) { return m === "soma" ? (D.motores.length > 1 ? "Somadas" : T.ias[D.motores[0]].nome) : T.ias[m].nome; }
+function nomeIa(m) { return m === "soma" ? (D.motores.length > 1 ? P.regua.somadas : T.ias[D.motores[0]].nome) : T.ias[m].nome; }
 function chave() { return estado.motor === "cada" ? "soma" : estado.motor; }
 function ias() { return estado.motor === "cada" || estado.motor === "soma" ? D.motores.slice() : [estado.motor]; }
 function linhasRegua() {
@@ -378,10 +383,6 @@ function diasDaJanela() { return D.janelas[estado.janela].dias; }
 function semMedida(m, metrica) {
   var item = D.visao_geral[estado.janela][estado.filtro][m];
   return !!(item && item.sem_medida && item.sem_medida.indexOf(metrica) >= 0);
-}
-function periodoTexto(dias) {
-  if (!dias.length) return "sem coleta";
-  return dias.length === 1 ? "rodada de " + ddmm(dias[0]) : plural(dias.length, "dia", "dias") + " de coleta, de " + ddmm(dias[0]) + " a " + ddmm(dias[dias.length - 1]);
 }
 function escalaBonita(max) {
   var passos = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1];
@@ -448,25 +449,25 @@ function escala(max) {
   return el("div", {"class": "escala colunas-regua", "aria-hidden": "true"}, [el("span"),
     el("span", {"class": "marcas"}, [0, max / 2, max].map(function (v) { return el("span", {texto: pct(v)}); })), el("span"), el("span")]);
 }
-function regua(nome, iv, max, unidade, mudanca, soma, semTexto) {
+function regua(nome, iv, max, molde, mudanca, soma, semTexto) {
   if (semTexto) return el("div", {"class": "regua colunas-regua"}, [el("strong", {texto: nome}), el("div", {"class": "trilho"}), el("div", {"class": "sem-medida", texto: semTexto})]);
   var pos = function (v) { return Math.max(0, Math.min(100, v / max * 100)); };
   return el("div", {"class": "regua colunas-regua" + (soma ? " soma" : "")}, [
     el("strong", {texto: nome}),
-    el("div", {"class": "trilho", role: "img", "aria-label": nome + ": " + pct(iv.est) + ", faixa provável de " + pct(iv.baixo) + " a " + pct(iv.alto)}, [
+    el("div", {"class": "trilho", role: "img", "aria-label": preencher(P.regua.aria, {nome: nome, est: pct(iv.est), baixo: pct(iv.baixo), alto: pct(iv.alto)})}, [
       el("span", {"class": "faixa", style: "left:" + pos(iv.baixo) + "%;width:" + Math.max(0.5, pos(iv.alto) - pos(iv.baixo)) + "%"}),
       el("span", {"class": "ponto", style: "left:" + pos(iv.est) + "%"})]),
-    el("div", {"class": "valor"}, [el("strong", {"class": "num", texto: pct(iv.est)}), el("span", {"class": "num", texto: num(iv.x) + " de " + num(iv.n) + " " + unidade})]),
+    el("div", {"class": "valor"}, [el("strong", {"class": "num", texto: pct(iv.est)}), el("span", {"class": "num", texto: preencher(molde, {x: num(iv.x), n: num(iv.n)})})]),
     mudanca || el("div", {"class": "mudanca"})
   ]);
 }
-function reguas(linhas, unidade) {
+function reguas(linhas, molde) {
   var max = 0;
   linhas.forEach(function (l) { if (l.iv && l.iv.est !== null) max = Math.max(max, l.iv.alto); });
   var caixa = el("div", null, [escala(escalaBonita(max))]);
   linhas.forEach(function (l) {
-    var sem = l.sem || (!l.iv || l.iv.est === null || !l.iv.n ? "Sem resposta válida neste recorte." : null);
-    caixa.appendChild(regua(l.nome, l.iv, escalaBonita(max), unidade, l.mudanca, l.soma, sem));
+    var sem = l.sem || (!l.iv || l.iv.est === null || !l.iv.n ? P.regua.sem_valida : null);
+    caixa.appendChild(regua(l.nome, l.iv, escalaBonita(max), molde, l.mudanca, l.soma, sem));
   });
   return caixa;
 }
@@ -489,18 +490,15 @@ function escolha(rotulo, opcoes, campo) {
 }
 var periodoNo = el("span", {"class": "periodo"});
 function recorte() {
-  var ultima = D.janelas.ultima.dias;
-  var janelas = [["ultima", "a última rodada" + (ultima.length ? " (" + ddmm(ultima[0]) + ")" : "")], ["4sem", "as últimas 4 semanas"], ["tudo", "todo o período"]];
-  var filtros = FILTROS.map(function (f) { return [f, T.filtros[f] + " (" + D.grupos[f].length + ")"]; });
-  var motores = [["cada", D.motores.length > 1 ? "em cada IA, lado a lado" : "na IA"]].concat(D.motores.map(function (m) { return [m, T.ias[m].em]; }));
-  if (D.motores.length > 1) motores.push(["soma", "nas " + (D.motores.length === 4 ? "quatro" : D.motores.length) + " IAs somadas"]);
-  return el("div", {"class": "recorte"}, [
-    "Você está vendo ", escolha("Período", janelas, "janela"), ", nas perguntas ", escolha("Perguntas", filtros, "filtro"), ", ",
-    escolha("IA", motores, "motor"), ".", periodoNo,
-    el("details", {"class": "porque"}, [el("summary", {texto: "Por que separar as perguntas?"}), el("p", {texto:
-      "Quando a pergunta não cita " + M.sujeito + ", a resposta mostra se a IA lembra " + M.dela + " por conta própria. Quando cita, mostra o que a IA sabe sobre " + M.pronome +
-      ". Somar as duas infla o resultado, por isso a página abre só com as que não citam."})])
-  ]);
+  var R = P.recorte, filhos = [];
+  // Cada marcador da frase vira o seletor dele; o resto da frase entra como texto.
+  R.frase.split(/(\{janela\}|\{filtro\}|\{motor\})/).forEach(function (pedaco) {
+    var campo = /^\{(janela|filtro|motor)\}$/.exec(pedaco);
+    if (campo) filhos.push(escolha(R.rotulos[campo[1]], R.opcoes[campo[1]], campo[1]));
+    else if (pedaco) filhos.push(pedaco);
+  });
+  return el("div", {"class": "recorte"}, filhos.concat([periodoNo,
+    el("details", {"class": "porque"}, [el("summary", {texto: R.por_que.titulo}), el("p", {texto: R.por_que.texto})])]));
 }
 function trilha() {
   return el("nav", {"class": "trilha", "aria-label": "Perguntas do relatório"}, [el("a", {href: "#leitura", texto: "Leitura"})].concat(
@@ -532,40 +530,21 @@ function leituraSecao() {
 }
 
 // ------------------------------------------------------------------ 1. presença
-var DEF = {
-  mencionada: {nome: "Presença no texto", def: "respostas em que " + M.sujeito + " aparece pelo nome.",
-    mede: "Em quantas respostas " + M.sujeito + " aparece pelo nome. É a medida mais direta de lembrança.",
-    conta: "Respostas em que a marca aparece, divididas pelas respostas válidas.",
-    fazer: "Compare as IAs. Onde a marca aparece pouco, veja em Fontes quais sites aquela IA lê: é neles que a marca precisa estar."},
-  nas_fontes: {nome: "Site consultado", def: "respostas em que o site " + M.de + " estava entre as páginas que a IA abriu para responder.",
-    mede: "Em quantas respostas a IA abriu o site " + M.de + " antes de responder, mesmo sem mostrar como fonte.",
-    conta: "Respostas com o site da marca entre as páginas lidas, divididas pelas respostas válidas.",
-    fazer: "Site lido e pouco citado indica que a IA encontra a página e prefere outras fontes. Vale rever o que a página responde."},
-  citada: {nome: "Site citado", def: "respostas em que a IA mostrou o site " + M.de + " como fonte.",
-    mede: "Em quantas respostas a IA mostrou o site " + M.de + " como fonte.",
-    conta: "Respostas com o site da marca entre as fontes citadas, divididas pelas respostas válidas.",
-    fazer: "Compare com a presença no texto. Se a marca aparece e o site dela não é a fonte, quem fala " + M.de + " são outros sites."},
-  link_pr: {nome: "Com matéria de PR", def: "respostas em que " + M.sujeito + " aparece e alguma fonte é uma matéria do cadastro de PR.",
-    mede: "Em quantas respostas " + M.sujeito + " aparece e a IA usou uma matéria conquistada pelo time de PR.",
-    conta: "Respostas em que a marca aparece e alguma fonte é uma matéria do cadastro, divididas pelas respostas válidas. O Gemini fica fora: não mostra o endereço das páginas que lê.",
-    fazer: "É a ligação mais direta entre o trabalho de PR e a resposta da IA. Veja em Matérias quais textos foram usados."}
-};
+var DEF = P.presenca.metricas;
 function metricasDisponiveis() {
   var soma = D.visao_geral[estado.janela][estado.filtro].soma;
   return METRICAS.filter(function (m) { return soma && soma.metricas[m]; });
 }
-function anteriorTexto() {
-  return estado.janela === "ultima" ? "a rodada anterior" : estado.janela === "4sem" ? "as 4 semanas anteriores" : "o período anterior";
-}
 function mudanca(item, metrica) {
-  var comp = item.comparacao || {};
-  if (comp.insuficiente) return el("div", {"class": "mudanca", texto: "sem período anterior"});
+  var comp = item.comparacao || {}, T_ = P.mudanca;
+  if (comp.insuficiente) return el("div", {"class": "mudanca", texto: T_.sem_anterior});
   var c = comp[metrica];
-  if (!c || c.insuficiente) return el("div", {"class": "mudanca", texto: "sem comparação"});
-  var titulo = "faixa da diferença: de " + sinalizado(c.baixo) + " a " + sinalizado(c.alto) + ", em " + plural(c.n, "pergunta", "perguntas") + " com resposta nos dois períodos";
-  if (c.significativa && c.est > 0) return el("div", {"class": "mudanca sobe", title: titulo, texto: "subiu " + pontos(c.est)});
-  if (c.significativa && c.est < 0) return el("div", {"class": "mudanca desce", title: titulo, texto: "caiu " + pontos(c.est)});
-  return el("div", {"class": "mudanca", title: titulo, texto: "sem mudança clara"});
+  if (!c || c.insuficiente) return el("div", {"class": "mudanca", texto: T_.sem_comparacao});
+  var titulo = preencher(T_.dica, {baixo: sinalizado(c.baixo), alto: sinalizado(c.alto), n_perguntas: num(c.n) + unidade(c.n, P.unidades.pergunta)});
+  // A direção vem pronta do Python (painel.direcao), a mesma que o app do SaaS lê.
+  if (c.direcao === "sobe") return el("div", {"class": "mudanca sobe", title: titulo, texto: preencher(T_.sobe, {pontos: pontos(c.est)})});
+  if (c.direcao === "desce") return el("div", {"class": "mudanca desce", title: titulo, texto: preencher(T_.desce, {pontos: pontos(c.est)})});
+  return el("div", {"class": "mudanca", title: titulo, texto: T_.estavel});
 }
 function presencaSecao() {
   var disp = metricasDisponiveis();
@@ -573,39 +552,41 @@ function presencaSecao() {
   var metrica = estado.presenca, vg = D.visao_geral[estado.janela][estado.filtro];
   var linhas = linhasRegua().map(function (m) {
     var item = vg[m];
-    if (!item) return {nome: nomeIa(m), sem: "Sem resposta neste recorte."};
-    if (semMedida(m, metrica)) return {nome: nomeIa(m), sem: "Sem medida: esta IA não mostra o endereço das páginas que lê."};
+    if (!item) return {nome: nomeIa(m), sem: P.regua.sem_recorte};
+    if (semMedida(m, metrica)) return {nome: nomeIa(m), sem: P.regua.sem_medida};
     return {nome: nomeIa(m), iv: item.metricas[metrica], mudanca: mudanca(item, metrica), soma: m === "soma" && estado.motor === "cada"};
   });
   var avisos = [];
   D.motores.forEach(function (m) {
     var item = vg[m];
-    if (item && item.comparacao && item.comparacao.aviso_modelo && ias().indexOf(m) >= 0) avisos.push(maiuscula(T.ias[m].sujeito) + " trocou de modelo entre os dois períodos: a mudança mistura modelos.");
+    if (item && item.comparacao && item.comparacao.aviso_modelo && ias().indexOf(m) >= 0 && P.presenca.troca_modelo[m]) avisos.push(P.presenca.troca_modelo[m]);
   });
-  var conta = vg[chave()] && vg[chave()].metricas[metrica];
+  var conta = vg[chave()] && vg[chave()].metricas[metrica], CL = P.presenca.como_ler;
   var contas = linhasRegua().map(function (m) {
     var item = vg[m];
     if (!item) return null;
-    var iv = item.metricas[metrica], c = (item.comparacao || {})[metrica];
-    return el("tr", null, [td(nomeIa(m)), td(item.modelos.join(", ") || "sem resposta"), td(num(item.respostas), "d num"), td(num(item.recusadas), "d num"),
-      td(iv && iv.n ? pct(iv.est) + " (" + num(iv.x) + " de " + num(iv.n) + ")" : "sem medida", "d num"),
-      td(iv && iv.n ? pct(iv.baixo) + " a " + pct(iv.alto) : "", "d num"),
-      td(item.comparacao && item.comparacao.insuficiente ? "sem período anterior" : !c || c.insuficiente ? "sem comparação" :
-        sinalizado(c.est) + " (de " + sinalizado(c.baixo) + " a " + sinalizado(c.alto) + ")" + (c.significativa ? "" : ", cabe na oscilação"), "d num"),
-      td(c && c.anterior ? pct(c.anterior.taxa) + ", em " + c.anterior.dias.split(" a ").map(ddmm).join(" a ") : "")]);
+    var iv = item.metricas[metrica], c = (item.comparacao || {})[metrica], TB = P.presenca.tabela;
+    return el("tr", null, [td(nomeIa(m)), td(item.modelos.join(", ") || TB.sem_modelo), td(num(item.respostas), "d num"), td(num(item.recusadas), "d num"),
+      td(iv && iv.n ? preencher(TB.valor, {est: pct(iv.est), x: num(iv.x), n: num(iv.n)}) : TB.sem_medida, "d num"),
+      td(iv && iv.n ? preencher(TB.faixa, {baixo: pct(iv.baixo), alto: pct(iv.alto)}) : "", "d num"),
+      td(item.comparacao && item.comparacao.insuficiente ? P.mudanca.sem_anterior : !c || c.insuficiente ? P.mudanca.sem_comparacao :
+        preencher(TB.mudanca, {est: sinalizado(c.est), baixo: sinalizado(c.baixo), alto: sinalizado(c.alto)}) + (c.direcao === "estavel" ? TB.oscilacao : ""), "d num"),
+      td(c && c.anterior ? preencher(TB.anterior, {taxa: pct(c.anterior.taxa), dias: c.anterior.dias.split(" a ").map(ddmm).join(" a ")}) : "")]);
   });
   return bloco("presenca", [
-    abas("Métrica", disp.map(function (m) { return [m, DEF[m].nome]; }), metrica, function (v) { estado.presenca = v; desenhar("presenca"); }),
-    el("p", {"class": "definicao", texto: DEF[metrica].nome + ": " + DEF[metrica].def}),
-    reguas(linhas, "respostas"),
-    el("p", {"class": "nota", texto: "A faixa lilás mostra onde o número provavelmente está. Quando as faixas de duas IAs se cruzam, a diferença entre elas pode ser acaso. " +
-      "A última coluna compara com " + anteriorTexto() + ", pergunta com pergunta, e só ganha cor quando a mudança é maior que a oscilação normal."}),
+    abas(P.presenca.aba_rotulo, disp.map(function (m) { return [m, DEF[m].nome]; }), metrica, function (v) { estado.presenca = v; desenhar("presenca"); }),
+    el("p", {"class": "definicao", texto: DEF[metrica].definicao}),
+    reguas(linhas, P.regua.unidade),
+    el("p", {"class": "nota", texto: P.presenca.nota[estado.janela]}),
     avisos.length ? el("p", {"class": "nota", texto: avisos.join(" ")}) : null,
-    detalhe("A conta de cada IA", [rolagem(tabela(["IA", "Modelo", ["Respostas válidas", "d"], ["Recusas, fora da conta", "d"], [DEF[metrica].nome, "d"], ["Faixa provável", "d"],
-      ["Mudança", "d"], "Período anterior"], contas, "larga"))])
-  ], ["Como ler este número", ["O que mede", DEF[metrica].mede],
-    ["Como é contado", DEF[metrica].conta + (conta && conta.n ? " Aqui: " + num(conta.x) + " de " + num(conta.n) + "." : "")],
-    ["O que fazer com isso", DEF[metrica].fazer]]);
+    // As colunas numéricas (3 a 7) alinham à direita; {metrica} vira o nome da métrica escolhida.
+    detalhe(P.presenca.tabela.titulo, [rolagem(tabela(P.presenca.tabela.colunas.map(function (c, i) {
+      var t = preencher(c, {metrica: DEF[metrica].nome});
+      return i >= 2 && i <= 6 ? [t, "d"] : t;
+    }), contas, "larga"))])
+  ], [CL.titulo, [CL.mede, DEF[metrica].mede],
+    [CL.conta, DEF[metrica].conta + (conta && conta.n ? preencher(CL.aqui, {x: num(conta.x), n: num(conta.n)}) : "")],
+    [CL.fazer, DEF[metrica].fazer]]);
 }
 
 // ------------------------------------------------------------------ 2. evolução
@@ -736,7 +717,7 @@ function evolucaoSecao() {
   var temEvento = D.eventos.gerais.length || motores.some(function (m) { return (D.eventos.por_motor[m] || []).length; });
   return bloco("evolucao", [
     abas("Métrica", disp.map(function (m) { return [m, DEF[m].nome]; }), metrica, function (v) { estado.evolucao = v; desenhar("evolucao"); }),
-    el("p", {"class": "definicao", texto: DEF[metrica].nome + ": " + DEF[metrica].def + " Os gráficos mostram todo o período; o trecho em cinza é o período escolhido no alto."}),
+    el("p", {"class": "definicao", texto: DEF[metrica].definicao + " Os gráficos mostram todo o período; o trecho em cinza é o período escolhido no alto."}),
     graficos,
     el("div", {"class": "legenda-grafico"}, [el("span", {"class": "l-ponto", texto: "um dia de coleta"}), el("span", {"class": "l-linha", texto: "média de " + D.parametros.media_movel + " dias"}),
       el("span", {"class": "l-faixa", texto: "onde o número provavelmente está"}), temEvento ? el("span", {"class": "l-evento", texto: "troca de modelo, de perguntas ou de configuração"}) : null,
@@ -1145,8 +1126,7 @@ var CONSTRUTORES = {leitura: leituraSecao, presenca: presencaSecao, evolucao: ev
 var secoes = {}, conteudo;
 function desenhar(somente, detalhe_) {
   esconderDica();
-  var dias = diasDaJanela();
-  periodoNo.textContent = " (" + periodoTexto(dias) + ")";
+  periodoNo.textContent = P.recorte.periodo[estado.janela];
   Object.keys(CONSTRUTORES).forEach(function (k) {
     if (somente && k !== somente) return;
     var nova = CONSTRUTORES[k](detalhe_);
