@@ -322,17 +322,25 @@ jobs:
           set -euo pipefail
           topo="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
           [[ "$topo" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::topo da main fora do formato"; exit 1; }
-          # O sha de cada pasta (árvore git) e do arquivo do workflow (blob), no commit $1.
-          pasta() { gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" --jq ".[] | select(.name == \"$3\" and .type == \"dir\") | .sha"; }
-          calculo() { echo "$(pasta "$1" src motim_crawler) $(pasta "$1" config geo) $(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/geo-monitor.yml?ref=$1" --jq .sha)"; }
-          este="$(calculo "$GITHUB_SHA")"; do_topo="$(calculo "$topo")"
-          [[ "$este" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}\ [0-9a-f]{40}$ ]] || { echo "::error::não achei o cálculo em $GITHUB_SHA"; exit 1; }
-          if [ "$este" = "$do_topo" ]; then
+          if [ "$topo" = "$GITHUB_SHA" ]; then
             echo "calculo=igual" >> "$GITHUB_OUTPUT"
-            [ "$topo" = "$GITHUB_SHA" ] || echo "O topo da main ($topo) é outro commit, com o mesmo cálculo do painel: grava."
           else
-            echo "calculo=diferente" >> "$GITHUB_OUTPUT"
-            echo "::error::O cálculo do painel mudou na main ($topo) depois deste commit: o painel não vai ao banco. Dispare o \"só gravar\" na main."
+            # O sha de cada pasta (árvore git) e do arquivo do workflow (blob), no commit $1.
+            pasta() { gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" --jq ".[] | select(.name == \"$3\" and .type == \"dir\") | .sha"; }
+            workflow() { gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/geo-monitor.yml?ref=$1" --jq .sha; }
+            # Uma atribuição por leitura: se uma leitura falhar, o set -e para o passo, vermelho e com a mensagem do gh.
+            # Dentro de um "echo $(...) $(...)" a falha passaria calada e viraria "o cálculo mudou", uma causa falsa.
+            e1="$(pasta "$GITHUB_SHA" src motim_crawler)"; e2="$(pasta "$GITHUB_SHA" config geo)"; e3="$(workflow "$GITHUB_SHA")"
+            t1="$(pasta "$topo" src motim_crawler)"; t2="$(pasta "$topo" config geo)"; t3="$(workflow "$topo")"
+            este="$e1 $e2 $e3"; do_topo="$t1 $t2 $t3"
+            [[ "$este" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}\ [0-9a-f]{40}$ ]] || { echo "::error::não achei o cálculo em $GITHUB_SHA"; exit 1; }
+            if [ "$este" = "$do_topo" ]; then
+              echo "calculo=igual" >> "$GITHUB_OUTPUT"
+              echo "O topo da main ($topo) é outro commit, com o mesmo cálculo do painel: grava."
+            else
+              echo "calculo=diferente" >> "$GITHUB_OUTPUT"
+              echo "::error::O cálculo do painel mudou na main ($topo) depois deste commit: o painel não vai ao banco. Dispare o \"só gravar\" na main."
+            fi
           fi
           echo "sha=$topo" >> "$GITHUB_OUTPUT"
       - name: Gravar os painéis
