@@ -60,6 +60,30 @@ export class ErroDeLeitura extends Error {
   }
 }
 
+// A API do Supabase corta toda resposta no max_rows do projeto (1000 por padrão), sem erro nem aviso (MOT-468). Por isso
+// a leitura de uma lista que pode crescer vai em páginas até vir uma página vazia. O próximo pedido começa depois das
+// linhas que de fato chegaram, não depois do tamanho pedido: se o teto do projeto for menor que a página, nenhuma linha
+// se perde. A ordem tem de ser estável na função do banco (clipping.listar_materias ordena por publicado_em e id). O teto
+// de páginas só existe para não girar para sempre se o servidor ignorar o intervalo: estourou, é erro, nunca lista
+// cortada em silêncio.
+export const TAMANHO_DA_PAGINA = 1000;
+export const TETO_DE_PAGINAS = 200;
+
+type Pagina = PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }>;
+
+export async function lerEmPaginas<T>(nome: string, pedir: (de: number, ate: number) => Pagina): Promise<T[]> {
+  const linhas: T[] = [];
+  for (let pagina = 0; pagina < TETO_DE_PAGINAS; pagina++) {
+    const { data, error } = await pedir(linhas.length, linhas.length + TAMANHO_DA_PAGINA - 1);
+    if (error) throw new ErroDeLeitura(error.message, error.code);
+    if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura(`${nome} não devolveu uma lista`);
+    const lote = (data ?? []) as T[];
+    if (!lote.length) return linhas;
+    linhas.push(...lote);
+  }
+  throw new ErroDeLeitura(`${nome} passou de ${TETO_DE_PAGINAS} páginas de leitura`);
+}
+
 export const fonteSupabase: Fonte = {
   async listarRodadas() {
     const { data, error } = await supabase().schema("geo").rpc("listar_rodadas");
@@ -73,10 +97,9 @@ export const fonteSupabase: Fonte = {
     return linhas[0] ?? null;
   },
   async listarMaterias(marca) {
-    const { data, error } = await supabase().schema("clipping").rpc("listar_materias", { p_marca: marca });
-    if (error) throw new ErroDeLeitura(error.message);
-    if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("clipping.listar_materias não devolveu uma lista");
-    return (data ?? []) as Materia[];
+    return lerEmPaginas<Materia>("clipping.listar_materias", (de, ate) =>
+      supabase().schema("clipping").rpc("listar_materias", { p_marca: marca }).range(de, ate),
+    );
   },
   async lerCockpit(dia) {
     const { data, error } = await supabase().schema("cockpit").rpc("ler_painel_do_dia", { p_dia: dia });
