@@ -87,13 +87,17 @@ on:
         required: false
         default: false
   schedule:
-    # Dias úteis, 0h10 de Brasília (3h10 UTC). O horário é o começo do dia de
-    # propósito: o agendador do GitHub atrasa neste repositório (no S10, de
-    # 25/11 a 15/12/2026, as 14 execuções agendadas começaram de 2,3 a 21,6
-    # horas depois da hora marcada), e a rodada leva a data de Brasília da
-    # hora em que roda. Às 7h10, um atraso acima de 16h50 gravaria a rodada
-    # com a data do dia seguinte; à 0h10, o atraso cabe no dia até 23h50.
-    - cron: "10 3 * * 1-5"
+    # Dias úteis, 12h de Brasília (15h UTC), a pedido do Felipe (17/12/2026:
+    # "pode ligar e programar pra 12pm"). Antes era 0h10, escolhida para caber
+    # o atraso do agendador no mesmo dia.
+    # RISCO CONHECIDO: o agendador do GitHub atrasa neste repositório (no S10,
+    # de 25/11 a 15/12/2026, as 14 execuções agendadas começaram de 2,3 a 21,6
+    # horas depois da hora marcada), e a rodada leva a data de Brasília da hora
+    # em que RODA (rodadas.rodada_do_dia(relogio()) em geo/__main__.py), não a
+    # da hora agendada. Às 12h, um atraso acima de 12h grava a rodada com a
+    # data do dia seguinte, e a de sexta pode cair num sábado. O código não
+    # protege isso hoje; o conserto está num card próprio (MOT-418, follow-up).
+    - cron: "0 15 * * 1-5"
 
 permissions:
   # Só o passo do topo lê o repositório (contents). Sem "actions: read": nenhum passo lista artefatos, e o download
