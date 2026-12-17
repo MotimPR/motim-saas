@@ -15,7 +15,7 @@ import geo_falso as falso
 import pytest
 import test_geo_banco as tb
 
-from motim_crawler.geo import banco, classificacao, classificadores, rodadas
+from motim_crawler.geo import artefato, banco, classificacao, classificadores, rodadas
 from motim_crawler.geo.classificar_rodada import (SAIDA_DESCARTOU, SAIDA_FALHA, SAIDA_OK, SAIDA_SEM_CONFIGURAR,
                                                   ler_chamada, main)
 from motim_crawler.http import Requisicao, RespostaHttp
@@ -249,6 +249,16 @@ def test_teto_que_cabe_um_so_nao_deixa_a_resposta_com_um_modelo_so(dados, classi
     codigo, _, _ = classificar(ias, "--apply")
     assert codigo == SAIDA_FALHA and ias.requisicoes == []
     assert {l["falha"] for l in linhas_classificadas(dados)} == {"teto"}
+
+
+def test_o_arquivo_de_classificacoes_vai_no_artefato_e_nao_vira_rodada(dados, classificar, tmp_path):
+    tb.gravar_arquivo(dados, RODADA, resposta())
+    assert classificar(IasFalsas(), "--apply")[0] == SAIDA_OK
+    assert rodadas.listar_rodadas(dados) == [RODADA] and rodadas.listar_classificacoes(dados) == [RODADA]
+    assert rodadas.listar_falhas(dados) == []
+    execucao = {"run_id": "1", "run_attempt": "1", "sha": "a" * 40}
+    nomes = artefato.desempacotar(artefato.empacotar(dados, execucao), execucao, tmp_path / "volta")
+    assert nomes == [f"{RODADA}.classificacoes.jsonl", f"{RODADA}.jsonl"]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
