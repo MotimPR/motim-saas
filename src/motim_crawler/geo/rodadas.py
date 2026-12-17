@@ -18,6 +18,11 @@ com o desfecho, o motivo e o custo perdido, para que tudo vá ao banco (regra do
 Felipe de 16/12/2026). Esse arquivo não entra na leitura nem na retomada: a
 pergunta que falhou é refeita na próxima execução da rodada.
 
+Os rótulos do classificador de recomendação e tom (MOT-437) ficam em
+``<dados>/rodadas/<rodada>.classificacoes.jsonl``, uma linha por chamada de um
+classificador a uma resposta (o formato está em ``classificar_rodada.py``). Esse
+arquivo também não entra na leitura nem na retomada da coleta.
+
 A pasta de dados fica fora do git (``data/``). É dado coletado de cliente.
 """
 
@@ -35,6 +40,8 @@ BRASILIA = timezone(timedelta(hours=-3))
 _RODADA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9]{1,12})?", re.ASCII)
 Chave = tuple[str, str, str]  # marca, id da pergunta, motor
 SUFIXO_FALHAS = ".falhas"
+SUFIXO_CLASSIFICACOES = ".classificacoes"
+SUFIXOS = (SUFIXO_FALHAS, SUFIXO_CLASSIFICACOES)
 
 
 class ErroRodada(ValueError):
@@ -112,6 +119,10 @@ def arquivo_de_falhas(dados: Path, rodada: str) -> Path:
     return Path(dados) / "rodadas" / f"{conferir_rodada(rodada)}{SUFIXO_FALHAS}.jsonl"
 
 
+def arquivo_de_classificacoes(dados: Path, rodada: str) -> Path:
+    return Path(dados) / "rodadas" / f"{conferir_rodada(rodada)}{SUFIXO_CLASSIFICACOES}.jsonl"
+
+
 def listar_rodadas(dados: Path) -> list[str]:
     """As rodadas gravadas, da mais antiga para a mais nova."""
     pasta = Path(dados) / "rodadas"
@@ -122,10 +133,19 @@ def listar_rodadas(dados: Path) -> list[str]:
 
 def listar_falhas(dados: Path) -> list[str]:
     """As rodadas que têm arquivo de falhas, da mais antiga para a mais nova."""
+    return _listar_com_sufixo(dados, SUFIXO_FALHAS)
+
+
+def listar_classificacoes(dados: Path) -> list[str]:
+    """As rodadas que têm arquivo de classificações, da mais antiga para a mais nova."""
+    return _listar_com_sufixo(dados, SUFIXO_CLASSIFICACOES)
+
+
+def _listar_com_sufixo(dados: Path, sufixo: str) -> list[str]:
     pasta = Path(dados) / "rodadas"
     if not pasta.is_dir():
         return []
-    fim = f"{SUFIXO_FALHAS}.jsonl"
+    fim = f"{sufixo}.jsonl"
     nomes = (p.name[: -len(fim)] for p in pasta.glob(f"*{fim}"))
     return sorted(n for n in nomes if _RODADA.fullmatch(n))
 
@@ -138,6 +158,11 @@ def ler_rodada(dados: Path, rodada: str) -> tuple[list[dict], int]:
 def ler_falhas(dados: Path, rodada: str) -> tuple[list[dict], int]:
     """As linhas de falha da rodada e quantas estavam ilegíveis."""
     return _ler(arquivo_de_falhas(dados, rodada))
+
+
+def ler_classificacoes(dados: Path, rodada: str) -> tuple[list[dict], int]:
+    """As linhas de classificação da rodada e quantas estavam ilegíveis."""
+    return _ler(arquivo_de_classificacoes(dados, rodada))
 
 
 def _ler(caminho: Path) -> tuple[list[dict], int]:
@@ -168,8 +193,11 @@ def chave(linha: dict) -> Chave:
 class Gravador:
     """Acrescenta linhas ao arquivo da rodada. Seguro para várias threads; grava no disco a cada linha."""
 
-    def __init__(self, dados: Path, rodada: str, *, falhas: bool = False) -> None:
-        self.caminho = (arquivo_de_falhas if falhas else arquivo_da_rodada)(dados, rodada)
+    def __init__(self, dados: Path, rodada: str, *, falhas: bool = False, classificacoes: bool = False) -> None:
+        if falhas and classificacoes:
+            raise ValueError("o arquivo é de falhas ou de classificações, não dos dois")
+        arquivo = arquivo_de_falhas if falhas else arquivo_de_classificacoes if classificacoes else arquivo_da_rodada
+        self.caminho = arquivo(dados, rodada)
         self._trava = threading.Lock()
 
     def gravar(self, linha: dict) -> None:
