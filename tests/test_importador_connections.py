@@ -436,4 +436,4 @@ def test_data_do_export_fora_do_formato_sai_com_2(caminho_banco, relogio, saida,
 def test_status_mostra_as_relacoes(caminho_banco, relogio, saida, tmp_path):
     assert _importar(caminho_banco, relogio, saida, tmp_path, csv_connections(conexoes_sinteticas(4))) == 0
     assert main(["--db", str(caminho_banco), "status"], relogio=relogio, saida=saida) == 0
-    assert "relações conhecidas (1º grau do Gaba, pelo export): 4 valendo, 0 encerradas" in saida.getvalue()
+    assert "relações conhecidas (1º grau do CEO, pelo export): 4 valendo, 0 encerradas" in saida.getvalue()

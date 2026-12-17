@@ -1,4 +1,4 @@
-"""Telefone das mensagens do Gaba (decisão 34): extração, salvaguardas e o que nunca sai.
+"""Telefone das mensagens do CEO (decisão 34): extração, salvaguardas e o que nunca sai.
 
 Tudo sintético: slugs, nomes, números e textos fictícios. O texto das mensagens
 leva sentinelas, que os testes procuram em tudo o que a importação grava ou

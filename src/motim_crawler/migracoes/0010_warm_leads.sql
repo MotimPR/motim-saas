@@ -6,7 +6,7 @@
 -- e pela pessoa. A lista warm_leads é guiada pela empresa, não pela formação:
 -- as empresas-alvo vêm dos levantamentos do Sales Navigator (só o nível da
 -- empresa, sem nome de pessoa) e quem acha a pessoa é o Cowork, na conta do
--- Gaba, a partir da empresa e do cargo.
+-- CEO, a partir da empresa e do cargo.
 --
 -- O que entra:
 -- 1. A lista warm_leads, ao lado da direito_usp.

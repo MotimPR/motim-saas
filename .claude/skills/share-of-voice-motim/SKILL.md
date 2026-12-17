@@ -25,7 +25,7 @@ A fonte completa é a nota `Mercado de PR/Playbook MOTIM de Share of Voice.md` n
 - **Prospecção:** estudo é gancho e afunilamento, não volume; cases primeiro, SoV para quem reagiu; estudo hospedado no domínio da MOTIM, com campos de feedback, nunca no Drive; copy pelo playbook de copy (skill `copy-outbound-motim`); oferta do estudo da empresa em 10 dias na reunião.
 - **Clientes:** trimestral completo com auditoria, leitura mensal leve, cesta fixa de veículos, linha de base de 12 meses, meta padrão de 50% ajustada, relatório com página executiva e até três recomendações.
 - **Propostas:** slide de SoV ou diagnóstico de abertura, só com base auditada.
-- **Produto:** escopo e preços propostos na seção 14 da nota, marcados como hipótese até o Felipe e o Gaba decidirem.
+- **Produto:** escopo e preços propostos na seção 14 da nota, marcados como hipótese até o Felipe e o CEO decidirem.
 
 ## 3. Regras de texto
 

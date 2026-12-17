@@ -29,14 +29,14 @@ Não pergunte o que a memória já decidiu: pipeline, padrão de título, descri
 IDs (04/12/2026, confira com `discover_hubspot_schema` GET_PIPELINES antes de usar):
 - Pré-vendas `930425192`: Em Contato para Qualificação `1427905128`; Reunião Agendada com Vendas `1427905129`; Reunião Realizada com Vendas `1427905130`; Negócio Perdido `1427905134`.
 - Vendas 2026 `930504363`: 1. Briefing `1428877468`.
-- Dono Gabriel Oliveira: `88731444` (confira com `search_owners`).
+- Dono (CEO): `88731444` (confira com `search_owners`).
 
 ## 3. Antes de criar
 
 1. `discover_hubspot_schema` GET_OBJECT_TYPES de DEAL e COMPANY: o acesso de escrita precisa estar AVAILABLE.
 2. Procure a empresa pelo nome (`CONTAINS_TOKEN`) e pelo domínio. Se existir, use. Se houver duas, use a que tem domínio e avise.
 3. Procure negócios da empresa. Se já houver um aberto, não crie outro. Proponha atualizar e mostre etapa e dono atuais.
-4. Junte, para cada pessoa: empresa, cargo (do banco: `vinculos` atual), relação com o Gaba (`relacao_ceo`), ano de entrada (`formacoes`), datas dos toques e da resposta, reunião, sinal comercial, próximo passo. Pessoa sempre pelo ID do banco, nunca pelo nome no chat.
+4. Junte, para cada pessoa: empresa, cargo (do banco: `vinculos` atual), relação com o CEO (`relacao_ceo`), ano de entrada (`formacoes`), datas dos toques e da resposta, reunião, sinal comercial, próximo passo. Pessoa sempre pelo ID do banco, nunca pelo nome no chat.
 
 ## 4. Como preencher
 
@@ -45,8 +45,8 @@ IDs (04/12/2026, confira com `discover_hubspot_schema` GET_PIPELINES antes de us
 **Descrição (Deal Description), blocos nesta ordem:**
 
 ```
-ORIGEM: outbound <campanha> (<gancho>, abordagem manual do Gaba)
-RELAÇÃO: <conhecido|desconhecido> do Gaba; entrou na faculdade em <ano>, <antes|depois> dele (2006)
+ORIGEM: outbound <campanha> (<gancho>, abordagem manual do CEO)
+RELAÇÃO: <conhecido|desconhecido> do CEO; entrou na faculdade em <ano>, <antes|depois> dele (2006)
 CONTATO: <cargo> (<decisor|ponte>)
 LINHA DO TEMPO: T1 DD/MM <canal>; resposta DD/MM; <e-mail, reunião, remarcação>
 SITUAÇÃO: <situação da leitura>
@@ -96,5 +96,5 @@ Sem e-mail, telefone ou nome de pessoa na descrição.
    - `relacionamentos`: uma linha por pessoa, com `hubspot_deal_id`, `motivo_abertura`, `proximo_passo`, `responsavel` e `retomar_em`;
    - `reunioes.hubspot_deal_id` nas reuniões da pessoa.
    - Atualize o `resumo` da carga.
-2. Responda com o link de cada negócio, o que ficou pendente (nome do decisor, confirmações do Gaba) e a próxima rodada de perguntas.
+2. Responda com o link de cada negócio, o que ficou pendente (nome do decisor, confirmações do CEO) e a próxima rodada de perguntas.
 3. Decisão nova sobre o padrão entra na memória do HubSpot no mesmo dia, com commit direto na main do vault.

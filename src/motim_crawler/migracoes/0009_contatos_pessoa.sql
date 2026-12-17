@@ -1,12 +1,12 @@
--- Migração 0009: e-mail e telefone de contato das conexões do Gaba (decisão 34,
+-- Migração 0009: e-mail e telefone de contato das conexões do CEO (decisão 34,
 -- nona rodada, 16/11/2026).
 --
 -- A decisão muda a minimização do PR #6, que descartava o e-mail do
 -- Connections.csv na leitura. Agora o importador guarda:
---   - o e-mail das conexões que o liberaram ao Gaba (coluna Email Address do
+--   - o e-mail das conexões que o liberaram ao CEO (coluna Email Address do
 --     Connections.csv), com a origem e a data do export;
 --   - o telefone que a própria conexão escreveu numa mensagem que mandou ao
---     Gaba (messages.csv do arquivo completo), só o número, a origem e a data.
+--     CEO (messages.csv do arquivo completo), só o número, a origem e a data.
 --     O texto da mensagem nunca é guardado.
 -- O contato só sai do banco na abordagem, para o HubSpot (decisão 16). Nunca
 -- vai a relatório, planilha, status, log, vault nem repositório.
