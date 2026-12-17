@@ -1,6 +1,6 @@
 import { arred, contagem, ddmmaaaa, doDicionario, num, pct, preencher } from "./numeros";
 import { Bloco, decimal, Detalhe, Etiqueta, LinkSeguro, nomeDaIa, Reguas, Rolagem, Tabela, type Contexto, type LinhaRegua, type Pagina } from "./comum";
-import type { LinhaDominio, Quadrante } from "./tipos_secoes";
+import type { LinhaDominio, LinhaLink, Quadrante } from "./tipos_secoes";
 
 // Seção 5, "De onde as IAs tiram as respostas?" (painel_pagina.html, fontesSecao e barrasSemana).
 
@@ -273,8 +273,7 @@ export function Secao5Fontes({ ctx }: { ctx: Contexto }) {
               {LK.linhas.map((l) => (
                 <tr key={l.url}>
                   <td>
-                    <LinkSeguro url={l.url} texto={l.url} />
-                    {l.titulo ? <span className="pequeno">{l.titulo}</span> : null}
+                    <LinkDaFonte l={l} />
                   </td>
                   <td>
                     <Etiqueta L={L} tipo={l.tipo} />
@@ -326,5 +325,19 @@ function BarrasSemana({ P, semanas, maximo, inicios }: { P: Pagina; semanas: num
       })}
       <line x1={0} x2={semanas.length * (w + 2)} y1={21.5} y2={21.5} style={{ stroke: "var(--cinza-claro)", strokeWidth: 1 }} />
     </svg>
+  );
+}
+
+// O texto do link é o título da matéria (o do cadastro, se o link é uma matéria cadastrada; senão o da página), com o
+// veículo ao lado; a data fica na coluna "Primeira vez". Sem título, o texto é o veículo (ou o domínio) e, sem os dois,
+// o endereço: nunca texto vazio. O endereço aparece ao passar o mouse (MOT-457).
+export function LinkDaFonte({ l }: { l: LinhaLink }) {
+  const titulo = l.cadastro?.titulo || l.titulo;
+  const veiculo = l.cadastro?.veiculo || l.dominio;
+  return (
+    <>
+      <LinkSeguro url={l.url} texto={titulo || veiculo || l.url} />
+      {titulo && veiculo ? <span className="pequeno">{veiculo}</span> : null}
+    </>
   );
 }

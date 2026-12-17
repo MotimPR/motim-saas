@@ -314,3 +314,69 @@ describe("pontos menores da revisão da #85", () => {
     expect(screen.getByText("https://site.example/pagina").tagName).toBe("A");
   });
 });
+
+describe("MOT-457: o título da matéria é o texto do link", () => {
+  function linksDa(id: string): HTMLAnchorElement[] {
+    return [...secao(id).querySelectorAll<HTMLAnchorElement>("a.url")];
+  }
+
+  it("Fontes: o texto é o título, o veículo fica ao lado, a URL só no title; sem título cai para o domínio", async () => {
+    await abrir(PAINEL_DEMO);
+    const links = linksDa("fontes");
+    expect(links.length).toBe(PAINEL_DEMO.fontes.links.linhas.length);
+    for (const a of links) {
+      expect(a.textContent).not.toBe("");
+      expect(a.textContent).not.toBe(a.getAttribute("href"));
+      expect(a.getAttribute("title")).toBe(a.getAttribute("href"));
+    }
+    const porHref = (url: string) => links.find((a) => a.getAttribute("href") === url)!;
+    // link com título da página: o título é o texto e o domínio vem ao lado
+    const comTitulo = porHref("https://concorrente-alfa.example/pagina-de-exemplo");
+    expect(comTitulo.textContent).toBe("Página de exemplo 1");
+    expect(comTitulo.nextElementSibling?.textContent).toBe("concorrente-alfa.example");
+    // link que é matéria do cadastro: vale o título e o veículo do cadastro
+    const materia = porHref("https://portal-de-noticias.example/pagina-de-exemplo");
+    expect(materia.textContent).toBe("Matéria fictícia antiga");
+    expect(materia.nextElementSibling?.textContent).toBe("Portal de Notícias (fictício)");
+    // sem título: o texto é o domínio, sem repetir o domínio ao lado
+    const semTitulo = porHref("https://revista-de-negocios.example/pagina-de-exemplo");
+    expect(semTitulo.textContent).toBe("revista-de-negocios.example");
+    expect(semTitulo.nextElementSibling).toBeNull();
+  });
+
+  it("Fontes: sem título nem domínio, o texto é o endereço, nunca vazio", async () => {
+    const L = structuredClone(PAINEL_DEMO);
+    const l = L.fontes.links.linhas[0]!;
+    l.titulo = null;
+    l.dominio = null;
+    await abrir(L);
+    const a = linksDa("fontes").find((x) => x.getAttribute("href") === l.url)!;
+    expect(a.textContent).toBe(l.url);
+  });
+
+  it("Matérias: o texto é o título; sem título cai para o veículo (a data fica na coluna ao lado)", async () => {
+    const L = structuredClone(PAINEL_DEMO);
+    L.materias.cadastro[1]!.titulo = "";
+    await abrir(L);
+    const links = linksDa("materias");
+    expect(links.length).toBeGreaterThan(0);
+    for (const a of links) {
+      expect(a.textContent).not.toBe("");
+      expect(a.getAttribute("title")).toBe(a.getAttribute("href"));
+    }
+    expect(links.map((a) => a.textContent)).toContain("Matéria fictícia antiga");
+    const semTitulo = links.filter((a) => a.getAttribute("href") === L.materias.cadastro[1]!.url);
+    expect(semTitulo.length).toBeGreaterThan(0);
+    for (const a of semTitulo) {
+      expect(a.textContent).toBe("Revista de Negócios (fictícia)");
+      expect(a.closest("tr")!.textContent).toContain("02/03/2026");
+    }
+  });
+
+  it("LinkSeguro: o endereço vai no title do link", () => {
+    render(<LinkSeguro url="https://site.example/pagina" texto="Título da página" />);
+    const a = screen.getByText("Título da página");
+    expect(a.tagName).toBe("A");
+    expect(a.getAttribute("title")).toBe("https://site.example/pagina");
+  });
+});

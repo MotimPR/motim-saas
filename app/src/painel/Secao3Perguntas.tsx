@@ -255,7 +255,7 @@ function Aspa({ ctx, p, m }: { ctx: Contexto; p: Pergunta; m: string }) {
           <ul className="fontes-lista">
             {r.fontes.map((f, k) => (
               <li key={k}>
-                <LinkSeguro url={f.url} texto={f.titulo || f.url} /> <Etiqueta L={L} tipo={f.tipo} />{" "}
+                <LinkSeguro url={f.url} texto={f.titulo || f.dominio || f.url} /> <Etiqueta L={L} tipo={f.tipo} />{" "}
                 <span>{(f.dominio || A.sem_endereco_legivel) + (f.citada ? A.citada : A.lida)}</span>
               </li>
             ))}

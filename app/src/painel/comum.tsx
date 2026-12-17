@@ -186,6 +186,7 @@ export function Abas<T extends string>({
 }
 
 // Endereço que não começa com http ou https não vira link (o texto do banco nunca vira href de javascript:).
+// O endereço fica no title do link: aparece ao passar o mouse, e o texto visível é o título (MOT-457).
 export function LinkSeguro({ url, texto }: { url: string; texto?: string | null }) {
   let u: URL | null = null;
   try {
@@ -196,7 +197,7 @@ export function LinkSeguro({ url, texto }: { url: string; texto?: string | null 
   // Endereço com usuário ou senha (http://usuario:senha@host/) também fica texto: o que aparece antes do @ engana.
   if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password) return <span className="url">{texto || String(url)}</span>;
   return (
-    <a href={u.href} rel="noopener noreferrer" target="_blank" className="url">
+    <a href={u.href} title={u.href} rel="noopener noreferrer" target="_blank" className="url">
       {texto || u.href}
     </a>
   );

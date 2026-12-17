@@ -253,6 +253,8 @@ function dominios(janela: Janela): { total: number; nao_classificados: number; l
 const LINKS = DOMINIOS.slice(1, 6).map(([dominio, tipo], i) => ({
   url: `https://${dominio}/pagina-de-exemplo`,
   titulo: i === 2 ? null : `Página de exemplo ${i + 1}`,
+  dominio,
+  ...(i === 1 ? { cadastro: { veiculo: "Portal de Notícias (fictício)", publicado: "2025-05-12", titulo: "Matéria fictícia antiga" } } : {}),
   tipo,
   motores: { chatgpt: 10 - i, claude: 6 - i, perplexity: 14 - i },
   respostas: 30 - i * 4,
