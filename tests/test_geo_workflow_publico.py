@@ -5,6 +5,7 @@ guarda por substring deixava passar 6 de 8 regressões perigosas (``pull_request
 ``${{ }}`` dentro de ``run:``, o ``if`` do gravar afrouxado, ``cat`` do JSONL antes de cifrar e ``toJSON(secrets)``).
 O que elas provam:
 - os gatilhos são só o disparo manual e o agendado, e a única permissão é ``contents: read``, no topo;
+- o cron é entendido pelo cálculo da rodada agendada, e só a execução agendada passa a agenda, pelo env (MOT-445);
 - nenhum ``run:`` expande ``${{ }}`` (injeção) e nenhum passo pega os segredos em bloco;
 - as chaves das IAs e a do banco nunca ficam no mesmo job, e a privada do artefato só no gravar, preso à main;
 - todo artefato que sobe é o .gpg, por 7 dias, e nenhum ``run:`` lê as pastas de texto claro;
@@ -16,10 +17,13 @@ O que elas provam:
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 import yaml
+
+from motim_crawler.geo import rodadas
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "geo-monitor.yml"
 CHAVES_IA = ("CLAUDE_API_KEY", "CHATGPT_API_KEY", "PERPLEXITY_API_KEY", "GEMINI_API_KEY")
@@ -70,6 +74,23 @@ def test_gatilhos_so_manual_e_agendado(fluxo):
     # O YAML 1.1 lê a chave "on" como True.
     gatilhos = fluxo.get("on", fluxo.get(True))
     assert set(gatilhos) == {"workflow_dispatch", "schedule"}
+
+
+def test_o_cron_e_entendido_pelo_calculo_da_rodada_agendada(fluxo):
+    # Um cron fora da forma "M H * * D" deixaria toda execução agendada vermelha (MOT-445): barrado aqui, na PR.
+    gatilhos = fluxo.get("on", fluxo.get(True))
+    agendas = [item["cron"] for item in gatilhos["schedule"]]
+    assert agendas == ["17 15 * * 1-5"]
+    for agenda in agendas:
+        assert rodadas.rodada_agendada(datetime(2026, 12, 16, 15, 17, tzinfo=timezone.utc), agenda) == "2026-12-16"
+
+
+def test_so_a_execucao_agendada_passa_a_agenda_e_ela_entra_pelo_env(jobs):
+    passo = _passo(jobs["rodar"], "rodar")
+    assert passo["env"]["EVENTO"] == "${{ github.event_name }}"
+    assert passo["env"]["AGENDA"] == "${{ github.event.schedule }}"
+    linhas = [l for l in _linhas_de_run(passo["run"]) if "AGENDA" in l or "--agenda" in l]
+    assert linhas == ['if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi']
 
 
 def test_so_contents_read_e_so_no_topo(fluxo, jobs):

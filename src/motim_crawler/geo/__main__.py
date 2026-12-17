@@ -51,6 +51,8 @@ def _argumentos() -> argparse.ArgumentParser:
                         help="só este motor, mesmo desligado na configuração (pode repetir)")
     rodada.add_argument("--limite", type=int, help="só as N primeiras perguntas ativas de cada marca")
     rodada.add_argument("--rodada", help="nome da rodada (padrão: o dia de hoje em Brasília)")
+    rodada.add_argument("--agenda", help="o cron da execução agendada (github.event.schedule): a rodada leva o "
+                        "dia, em Brasília, da hora marcada, e não o da hora em que roda")
     rodada.add_argument("--apply", action="store_true", help="chama as APIs de verdade (pagas)")
     resumo = comandos.add_parser("resumo", parents=[comum], help="a presença numa rodada gravada")
     resumo.add_argument("--rodada", help="nome da rodada (padrão: a última gravada)")
@@ -152,7 +154,16 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
     if not escolhidos:
         print("nenhum motor ligado na configuração", file=erro)
         return SAIDA_FALHA
-    rodada = rodadas.conferir_rodada(args.rodada or rodadas.rodada_do_dia(relogio()))
+    if args.rodada and args.agenda is not None:
+        print("--rodada e --agenda não andam juntas: a agenda é só da execução agendada", file=erro)
+        return SAIDA_ARGUMENTO
+    # A execução agendada leva o dia da hora marcada: o agendador do GitHub atrasa até 21,6 h (MOT-445).
+    if args.agenda is not None:
+        nome = rodadas.rodada_agendada(relogio(), args.agenda)
+        print(f"rodada agendada ({args.agenda.strip()}, UTC): leva o dia da hora marcada, em Brasília", file=saida)
+    else:
+        nome = args.rodada or rodadas.rodada_do_dia(relogio())
+    rodada = rodadas.conferir_rodada(nome)
     dados = pasta_dados(args.dados)
     gravadas, ilegiveis = rodadas.ler_rodada(dados, rodada)
     feitas = {rodadas.chave(l) for l in gravadas}

@@ -2,8 +2,10 @@
 
 ``<dados>/rodadas/<rodada>.jsonl``. A rodada é o dia da coleta no horário de
 Brasília (``2026-12-15``), com sufixo opcional para uma segunda rodada no
-mesmo dia (``2026-12-15-b``). A chave de uma linha é rodada, marca, pergunta e
-motor: rodar de novo a mesma rodada só faz o que falta.
+mesmo dia (``2026-12-15-b``). Na execução agendada, o dia é o da hora marcada,
+e não o da hora em que ela roda (``rodada_agendada``, MOT-445). A chave de uma
+linha é rodada, marca, pergunta e motor: rodar de novo a mesma rodada só faz
+o que falta.
 
 A linha guarda o que a IA devolveu (texto, fontes, consultas, corpo cru) e o
 que foi pedido (texto da pergunta, modelo, versão da configuração e do pool).
@@ -39,10 +41,61 @@ class ErroRodada(ValueError):
     """Nome de rodada inválido."""
 
 
+class ErroAgenda(ErroRodada):
+    """Expressão de cron que o cálculo da rodada agendada não entende."""
+
+
 def rodada_do_dia(momento: datetime) -> str:
     if momento.tzinfo is None:
         raise ValueError("o momento da rodada precisa de fuso horário")
     return momento.astimezone(BRASILIA).strftime("%Y-%m-%d")
+
+
+def rodada_agendada(agora: datetime, agenda: str) -> str:
+    """A rodada de uma execução agendada: o dia, em Brasília, da hora MARCADA, e não da hora em que ela roda.
+
+    O agendador do GitHub atrasa neste repositório (de 13,2 a 21,6 h em 8 das 15 execuções agendadas do S10, de
+    25/11 a 16/12/2026), e ele entrega só a expressão do cron (``github.event.schedule``), não a hora marcada. A
+    hora marcada é a última ocorrência do cron que não passa de ``agora``. O cron do GitHub é em UTC.
+
+    Entende só a forma ``M H * * D``: minuto e hora fixos, dia do mês e mês livres, e dias da semana como ``*``,
+    lista e intervalo (``1-5``, ``1,3,5``; 0 e 7 são domingo). Outra forma levanta ErroAgenda, e a execução fica
+    vermelha: data no chute não vai ao banco. Um atraso acima de 24 h não se distingue de uma ocorrência mais nova.
+    """
+    if agora.tzinfo is None:
+        raise ValueError("o momento da rodada precisa de fuso horário")
+    campos = agenda.split()
+    if len(campos) != 5 or campos[2] != "*" or campos[3] != "*":
+        raise ErroAgenda(f"agenda fora da forma 'M H * * D': {agenda!r}")
+    minuto, hora = _numero(campos[0], 59, agenda), _numero(campos[1], 23, agenda)
+    dias = _dias_da_semana(campos[4], agenda)
+    utc = agora.astimezone(timezone.utc)
+    for atras in range(8):
+        dia = utc.date() - timedelta(days=atras)
+        marcada = datetime(dia.year, dia.month, dia.day, hora, minuto, tzinfo=timezone.utc)
+        # No cron, 0 é domingo; no Python, 0 é segunda.
+        if marcada <= utc and (dia.weekday() + 1) % 7 in dias:
+            return rodada_do_dia(marcada)
+    raise ErroAgenda(f"agenda sem ocorrência na última semana: {agenda!r}")  # não acontece: dias nunca é vazio
+
+
+def _numero(campo: str, maximo: int, agenda: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,2}", campo, re.ASCII) or int(campo) > maximo:
+        raise ErroAgenda(f"agenda com minuto ou hora que não é um número fixo: {agenda!r}")
+    return int(campo)
+
+
+def _dias_da_semana(campo: str, agenda: str) -> frozenset[int]:
+    if campo == "*":
+        return frozenset(range(7))
+    dias: set[int] = set()
+    for parte in campo.split(","):
+        trecho = re.fullmatch(r"([0-7])(?:-([0-7]))?", parte, re.ASCII)
+        if not trecho or (trecho[2] is not None and int(trecho[2]) < int(trecho[1])):
+            raise ErroAgenda(f"agenda com dia da semana que não é número, lista ou intervalo: {agenda!r}")
+        fim = int(trecho[2]) if trecho[2] is not None else int(trecho[1])
+        dias.update(d % 7 for d in range(int(trecho[1]), fim + 1))
+    return frozenset(dias)
 
 
 def conferir_rodada(rodada: str) -> str:
