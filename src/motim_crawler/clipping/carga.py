@@ -18,6 +18,8 @@ o banco:
 - matéria que está no banco e saiu do arquivo não é apagada nem excluída: a saída diz quantas são, pelo id (a já
   excluída no banco não entra nesse aviso). Matéria
   excluída no banco que segue no arquivo não volta: a carga não mexe em ``excluida_em``, e a saída avisa, pelo id;
+- link de Drive ou de encurtador (``clipping.tipos_de_link``, MOT-483) para a carga: ele não serve para cruzar com
+  as IAs, e o arquivo precisa do link da matéria no veículo. Post de rede social entra (a tela marca);
 - o arquivo precisa se chamar ``<marca>.toml``: o cadastro de uma marca não grava com a marca de outra. A origem
   gravada é o caminho do arquivo, relativo à pasta de onde a carga roda ou à raiz do repositório (fora dos dois, só o
   nome do arquivo);
@@ -37,11 +39,13 @@ from typing import TextIO
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from motim_crawler.clipping.api import ClienteApi, ErroApi
+from motim_crawler.clipping.tipos_de_link import RECUSADOS, tipo_de_link
 from motim_crawler.geo.mencao import dominio_de
 from motim_crawler.geo.painel import ErroPainel, LinkDePr, carregar_links
 
 SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 7
 POR_PEDIDO = 200
+NOME_DO_TIPO = {"drive": "Drive ou pasta compartilhada", "encurtador": "encurtador"}
 MARCA = re.compile(r"^[a-z0-9-]+$")
 # O mesmo check de clipping.materias.url_canonica: https, host começando por minúscula ou dígito, sem espaço.
 _URL_CANONICA = re.compile(r"^https://[a-z0-9][^\s]*$")
@@ -114,6 +118,10 @@ def materias_do_cadastro(links: Sequence[LinkDePr], marca: str, origem: str) -> 
             canonica = url_canonica(link.url)
         except ErroCarga as exc:
             raise ErroCarga(f"link {i}: {exc}") from None
+        tipo = tipo_de_link(link.url)
+        if tipo in RECUSADOS:
+            raise ErroCarga(f"link {i}: é link de {NOME_DO_TIPO[tipo]}, não a matéria no veículo; troque pelo link da "
+                            "matéria publicada (MOT-483)")
         if canonica in vistas:
             raise ErroCarga(f"link {i}: URL canônica repetida no arquivo")
         vistas.add(canonica)

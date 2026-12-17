@@ -36,6 +36,16 @@
     "release": "Release",
     "post_do_veiculo": "Post do veículo"
   },
+  "tipos_de_link": {
+    "drive": "Link de Drive",
+    "encurtador": "Link encurtado",
+    "rede_social": "Post de rede social"
+  },
+  "explica_tipo_de_link": {
+    "drive": "Link de pasta ou arquivo compartilhado, não a matéria no veículo. Não dá para cruzar com as IAs: troque pelo link da matéria publicada.",
+    "encurtador": "Link encurtado, não o endereço da matéria no veículo. Não dá para cruzar com as IAs: troque pelo link da matéria publicada.",
+    "rede_social": "Post do veículo em rede social divulgando a matéria. Conta como divulgação, não como a matéria."
+  },
   "situacoes": {
     "viva": "vivo",
     "redirecionada": "redirecionado",

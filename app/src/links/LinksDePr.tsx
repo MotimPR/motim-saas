@@ -17,6 +17,7 @@ import {
   type Situacao,
   type Textos,
 } from "./materias";
+import { tipoDeLink } from "./tiposDeLink";
 
 // O módulo Links de PR (MOT-465; PRD do SaaS, seção 4, funcionalidades 3, 4 e 5, para a persona Malu): a lista das
 // matérias da marca, lida só por clipping.listar_materias, com o selo de link vivo da última checagem, filtros, busca e
@@ -204,6 +205,7 @@ function LinhaDaMateria({ T, m }: { T: Textos; m: Materia }) {
     <tr>
       <td className="materia">
         <LinkSeguro url={m.url_original} texto={texto} />
+        <MarcaDoLink T={T} url={m.url_original} />
       </td>
       <td>{m.veiculo}</td>
       <td className="num">{data}</td>
@@ -212,6 +214,18 @@ function LinhaDaMateria({ T, m }: { T: Textos; m: Materia }) {
         <Selo T={T} m={m} />
       </td>
     </tr>
+  );
+}
+
+// A marca do link que não é a matéria no veículo (MOT-483): Drive, encurtador ou post de rede social. Matéria não leva
+// marca nenhuma.
+function MarcaDoLink({ T, url }: { T: Textos; url: string }) {
+  const tipo = tipoDeLink(url);
+  if (tipo === "materia") return null;
+  return (
+    <span className="pequeno marca-tipo-de-link" data-tipo-de-link={tipo} title={T.explica_tipo_de_link[tipo]}>
+      {T.tipos_de_link[tipo]}
+    </span>
   );
 }
 

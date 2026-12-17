@@ -33,7 +33,7 @@ postgres = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-motim_crawler = ["migracoes/*.sql", "geo/painel_tokens.css", "geo/painel_pagina.html", "geo/fontes/*"]
+motim_crawler = ["migracoes/*.sql", "clipping/tipos_de_link.json", "geo/painel_tokens.css", "geo/painel_pagina.html", "geo/fontes/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
