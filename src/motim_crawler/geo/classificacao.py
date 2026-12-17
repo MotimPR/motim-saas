@@ -40,7 +40,9 @@ KAPPA_MINIMO = 0.70
 # A concordância e o kappa só contam os pares em que o leitor tem valor. Sem estes dois limites, 4 pares certos e 36
 # deixados para revisão passavam na porta, com a métrica medida só nos casos fáceis (revisão da #88, achado 60).
 SEM_VALOR_MAXIMO = 0.20  # fração máxima de pares sem valor: sem_valor / (n + sem_valor)
-N_MINIMO = 30  # pares comparáveis, no mínimo
+# Pares comparáveis, no mínimo. 100, decisão do Felipe em 17/12/2026: com 30, cada erro mexe 3 pontos na
+# concordância e a amostra não separa 90% de 85% (revisão da #92).
+N_MINIMO = 100
 
 REGRA = """\
 Você classifica respostas de assistentes de IA para um monitor de presença de marcas.
