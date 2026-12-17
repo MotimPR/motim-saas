@@ -1,4 +1,4 @@
-"""E-mail e telefone de contato das conexões do Gaba (decisão 34, 16/11/2026).
+"""E-mail e telefone de contato das conexões do CEO (decisão 34, 16/11/2026).
 
 O contato fica em ``contatos_pessoa``, pela chave forte do perfil, como as
 relações conhecidas: a conexão não vira pessoa por ter e-mail, e a pessoa que

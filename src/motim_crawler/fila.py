@@ -788,7 +788,7 @@ def candidato_do_banco(conn: Conexao, pessoa_id: int, lista: Lista | None = None
 
 @dataclass(frozen=True)
 class CapacidadeDiaria:
-    """Quantos perfis o Cowork confere por dia na conta do Gaba."""
+    """Quantos perfis o Cowork confere por dia na conta do CEO."""
 
     total: int
     reconfirmacoes: int
@@ -802,7 +802,7 @@ class CapacidadeDiaria:
 # perfis por dia, 3 para reconfirmar o cargo de quem vai receber mensagem
 # (rodam primeiro) e 7 para confirmar novos pela nota. É teto, não meta. Não há
 # subida automática: subir é decisão manual do Felipe, depois de algumas
-# semanas sem aviso do LinkedIn na conta do Gaba, e entra trocando este valor.
+# semanas sem aviso do LinkedIn na conta do CEO, e entra trocando este valor.
 CAPACIDADE_DIARIA = CapacidadeDiaria(total=10, reconfirmacoes=3)
 
 

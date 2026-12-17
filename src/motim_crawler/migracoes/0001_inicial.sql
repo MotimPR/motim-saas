@@ -28,7 +28,7 @@ INSERT INTO fontes (codigo, nome, tipo, prova, forca, validade_dias, ia_permitid
     ('brave_search', 'Brave Search API', 'termo', '["escola","curso","cargo","empresa"]', 'fraca', 60, 1, 1, 0, 'sem cliente: entra no próximo PR'),
     ('cvm', 'CVM, formulário de referência', 'conjunto', '["cargo","empresa"]', 'fraca', 365, 1, 1, 0, 'sem cliente: falta conferir o encoding dos arquivos'),
     ('apollo', 'Apollo, busca sem crédito', 'termo', '["cargo","empresa"]', 'fraca', 90, 0, 1, 0, 'sem cliente: entra depois da F0'),
-    ('linkedin_export', 'Export oficial do LinkedIn do Gaba', 'conjunto', '["relacao"]', 'fraca', NULL, 0, 0, 0, 'export ainda não recebido'),
+    ('linkedin_export', 'Export oficial do LinkedIn do CEO', 'conjunto', '["relacao"]', 'fraca', NULL, 0, 0, 0, 'export ainda não recebido'),
     ('sales_navigator', 'Sales Navigator, export em baixo volume', 'conjunto', '["cargo","empresa","relacao"]', 'fraca', 90, 0, 0, 0, 'sem importador ainda'),
     ('hubspot', 'HubSpot, só leitura', 'conjunto', '["exclusao"]', 'fraca', 1, 0, 1, 0, 'sem cliente: entra no próximo PR'),
     ('manual', 'Indicação manual (entra pela descoberta)', 'manual', '[]', 'fraca', NULL, 0, 0, 1, NULL);

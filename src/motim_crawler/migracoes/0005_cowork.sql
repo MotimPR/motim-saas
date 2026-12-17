@@ -1,6 +1,6 @@
 -- motim: foreign_keys=off
 -- Migração 0005: conferência perfil a perfil pelo Cowork, na conta do LinkedIn
--- do Gaba, com o Gaba revisando (decisões de 13 e 14/11/2026). O crawler só
+-- do CEO, com o CEO revisando (decisões de 13 e 14/11/2026). O crawler só
 -- gera a lista do dia e importa o resultado; nenhum código abre o LinkedIn.
 --
 -- A primeira linha pede ao aplicador (banco.py) que desligue as chaves
@@ -242,9 +242,9 @@ CREATE TABLE conferencias (
 CREATE UNIQUE INDEX conferencias_uma_pendente ON conferencias (pessoa_id) WHERE estado = 'pendente';
 CREATE INDEX conferencias_data ON conferencias (data, estado);
 
--- O Cowork é fonte das evidências da conferência: força forte (o Gaba revisa
+-- O Cowork é fonte das evidências da conferência: força forte (o CEO revisa
 -- cada linha). Não é fonte de descoberta, e nenhum código abre o LinkedIn.
 INSERT INTO fontes (codigo, nome, tipo, prova, forca, validade_dias, ia_permitida, verificavel_por_robo, enabled, motivo_desligada) VALUES
-    ('cowork', 'Cowork na conta do Gaba, com o Gaba revisando', 'manual',
+    ('cowork', 'Cowork na conta do CEO, com o CEO revisando', 'manual',
      '["escola_curso","escola","curso","unidade","ano","cargo","empresa"]', 'forte', NULL, 0, 0, 0,
      'não é fonte de descoberta: entra pelo comando cowork importar');

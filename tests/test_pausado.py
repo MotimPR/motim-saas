@@ -53,7 +53,7 @@ def test_a_reconfirmacao_concluida_recomeca_o_prazo():
 
 
 @pytest.mark.parametrize("motivo, valor", [
-    (POSICAO, "marcado à mão pelo Gaba"),
+    (POSICAO, "marcado à mão pelo CEO"),
     (POSICAO, None),
     (None, MOTIVO_VALOR_GATE),
     (Motivo.ACADEMIA, MOTIVO_VALOR_GATE),
@@ -191,7 +191,7 @@ def test_pausado_cujo_cargo_agora_serve_volta_a_confirmado_pela_mesma_regra(tmp_
 
 def test_pausa_marcada_por_uma_pessoa_nao_volta_sozinha(conn):
     pid = _pessoa(conn, "manual")
-    _pausar(conn, pid, CARGO_VELHO, valor="marcado à mão pelo Gaba")
+    _pausar(conn, pid, CARGO_VELHO, valor="marcado à mão pelo CEO")
     assert _lista_do_dia(conn, _dia(DIAS_PARA_REVER_PAUSADO * 3)) == []
 
 

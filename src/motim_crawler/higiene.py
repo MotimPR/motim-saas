@@ -8,7 +8,7 @@ usa estes mesmos), e a saída do crawler os aplica em:
 - os campos de texto livre do CSV do Cowork (a planilha de conferência);
 - o log dos módulos que registram (``registrador``).
 
-Decisão 34: o e-mail e o telefone das conexões do Gaba só saem do banco para
+Decisão 34: o e-mail e o telefone das conexões do CEO só saem do banco para
 o HubSpot, na abordagem. Este módulo é a rede para o que escapar: nenhum
 caminho de saída deveria ter o valor, e se tiver, sai mascarado.
 """

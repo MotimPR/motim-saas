@@ -1,6 +1,6 @@
-"""Relações conhecidas: o 1º grau do Gaba, pela presença no export do LinkedIn.
+"""Relações conhecidas: o 1º grau do CEO, pela presença no export do LinkedIn.
 
-Decisão de 13/11/2026: a relação é da Motim, e a relação com o Gaba é
+Decisão de 13/11/2026: a relação é da Motim, e a relação com o CEO é
 atributo da pessoa. O export prova a relação, não a escola. Por isso:
 - todo perfil do export completo fica em ``relacoes_conhecidas``, pela chave
   forte, sem nome, empresa nem cargo (minimização);
@@ -22,8 +22,10 @@ from motim_crawler.chave import TIPO_CHAVE_FORTE
 
 FONTE_RELACAO = "linkedin_export"
 RELACAO_PRIMEIRO_GRAU = "primeiro_grau"
-COM_GABA = "gaba"
-TRECHO_RELACAO = "1º grau com o Gaba no export oficial do LinkedIn"
+# Valor gravado em relacoes_conhecidas.com e preso pelo CHECK da migração 0004:
+# não muda sem migração nova. Só o nome da constante mudou.
+COM_CEO = "gaba"
+TRECHO_RELACAO = "1º grau com o CEO no export oficial do LinkedIn"
 
 
 def registrar_presenca(conn: Conexao, slug: str, conectado_em: str | None, visto_em: str) -> None:
@@ -45,7 +47,7 @@ def registrar_presenca(conn: Conexao, slug: str, conectado_em: str | None, visto
             visto_em = CASE WHEN excluded.visto_em > relacoes_conhecidas.visto_em
                             THEN excluded.visto_em ELSE relacoes_conhecidas.visto_em END
         """,
-        (TIPO_CHAVE_FORTE, slug, RELACAO_PRIMEIRO_GRAU, COM_GABA, FONTE_RELACAO, conectado_em, visto_em),
+        (TIPO_CHAVE_FORTE, slug, RELACAO_PRIMEIRO_GRAU, COM_CEO, FONTE_RELACAO, conectado_em, visto_em),
     )
 
 
@@ -59,7 +61,7 @@ def marcar_ausencias(conn: Conexao, data_export: str) -> int:
     cursor = conn.execute(
         "UPDATE relacoes_conhecidas SET ausente_desde = ? "
         "WHERE ausente_desde IS NULL AND visto_em < ? AND relacao = ? AND com = ?",
-        (data_export, data_export, RELACAO_PRIMEIRO_GRAU, COM_GABA),
+        (data_export, data_export, RELACAO_PRIMEIRO_GRAU, COM_CEO),
     )
     return cursor.rowcount
 
@@ -68,7 +70,7 @@ def relacao_presente(conn: Conexao, slug: str) -> Linha | None:
     return conn.execute(
         "SELECT conectado_em, visto_em FROM relacoes_conhecidas "
         "WHERE tipo_chave = ? AND chave = ? AND relacao = ? AND com = ? AND ausente_desde IS NULL",
-        (TIPO_CHAVE_FORTE, slug, RELACAO_PRIMEIRO_GRAU, COM_GABA),
+        (TIPO_CHAVE_FORTE, slug, RELACAO_PRIMEIRO_GRAU, COM_CEO),
     ).fetchone()
 
 
@@ -99,5 +101,5 @@ def contar(conn: Conexao) -> tuple[int, int]:
     """(relações presentes, relações encerradas por ausência)."""
     linha = conn.execute(
         "SELECT count(*) FILTER (WHERE ausente_desde IS NULL), count(*) FILTER (WHERE ausente_desde IS NOT NULL) "
-        "FROM relacoes_conhecidas WHERE relacao = ? AND com = ?", (RELACAO_PRIMEIRO_GRAU, COM_GABA)).fetchone()
+        "FROM relacoes_conhecidas WHERE relacao = ? AND com = ?", (RELACAO_PRIMEIRO_GRAU, COM_CEO)).fetchone()
     return int(linha[0]), int(linha[1])

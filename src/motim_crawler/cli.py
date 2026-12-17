@@ -204,13 +204,13 @@ def _parser() -> argparse.ArgumentParser:
 
     imp = sub.add_parser("importar", help="importa uma fonte de conjunto inteiro, de um arquivo local")
     imp_sub = imp.add_subparsers(dest="fonte_importacao", required=True)
-    con = imp_sub.add_parser("connections", help="Connections.csv do export do LinkedIn do Gaba")
+    con = imp_sub.add_parser("connections", help="Connections.csv do export do LinkedIn do CEO")
     con.add_argument("--arquivo", required=True, help="caminho do Connections.csv (guarde em data/, fora do git)")
     con.add_argument("--data-export", required=True, type=_data_iso, help="data do export, AAAA-MM-DD")
     con.add_argument("--mensagens", help="messages.csv do arquivo completo (opcional): só o telefone que a conexão "
-                                         "mandou ao Gaba é guardado, nunca o texto (decisão 34)")
+                                         "mandou ao CEO é guardado, nunca o texto (decisão 34)")
     dono = con.add_mutually_exclusive_group()
-    dono.add_argument("--dono-url", help="URL do perfil do LinkedIn do dono do export (o Gaba), para ignorar as "
+    dono.add_argument("--dono-url", help="URL do perfil do LinkedIn do dono do export (o CEO), para ignorar as "
                                          "mensagens dele")
     dono.add_argument("--perfil", help="Profile.csv do mesmo arquivo, de onde sai a URL do dono (só a URL é lida)")
     con.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
@@ -245,7 +245,7 @@ def _parser() -> argparse.ArgumentParser:
     ins.add_argument("--pythonw", help="pythonw.exe do ambiente virtual (padrão: o do ambiente atual, no Windows)")
     ins.add_argument("--repo", help="raiz do repositório (padrão: esta cópia)")
     ins.add_argument("--usuario", help="DOMINIO\\usuario dono das tarefas (padrão: o usuário atual, no Windows)")
-    cow = sub.add_parser("cowork", help="conferência perfil a perfil pelo Cowork, na conta do Gaba")
+    cow = sub.add_parser("cowork", help="conferência perfil a perfil pelo Cowork, na conta do CEO")
     cow_sub = cow.add_subparsers(dest="acao_cowork", required=True)
     ger = cow_sub.add_parser("gerar", help="gera a lista do dia (reconfirmações primeiro, depois novos)")
     ger.add_argument("--data", required=True, type=_data_iso, help="data da conferência, AAAA-MM-DD")
@@ -256,7 +256,7 @@ def _parser() -> argparse.ArgumentParser:
     cim = cow_sub.add_parser("importar", help="importa o resultado do dia (perfis ou levantamento), tudo ou nada")
     cim.add_argument("--arquivo", required=True,
                      help="o CSV do dia (perfis ou levantamento, reconhecido pelo cabeçalho) preenchido pelo Cowork "
-                          "e revisado pelo Gaba")
+                          "e revisado pelo CEO")
     cim.add_argument("--apply", action="store_true", help="grava (sem isto, só simula numa cópia em memória)")
     emp = sub.add_parser("empresas", help="empresas das listas guiadas pela empresa (só leitura)")
     emp_sub = emp.add_subparsers(dest="acao_empresas", required=True)
@@ -601,7 +601,7 @@ def _status(banco: Path, relogio: Relogio, dizer, config: ConfigHubSpot) -> int:
         for linha in _linhas_empresas(conn):
             dizer(linha)
         presentes, encerradas = relacoes.contar(conn)
-        dizer(f"relações conhecidas (1º grau do Gaba, pelo export): {presentes} valendo, {encerradas} encerradas")
+        dizer(f"relações conhecidas (1º grau do CEO, pelo export): {presentes} valendo, {encerradas} encerradas")
         guardados = contatos.contar(conn)
         dizer(f"contatos guardados (decisão 34, só contagem): {guardados[contatos.TIPO_EMAIL]} e-mail(s), "
               f"{guardados[contatos.TIPO_TELEFONE]} telefone(s)")

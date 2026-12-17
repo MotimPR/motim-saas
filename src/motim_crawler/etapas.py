@@ -279,7 +279,7 @@ def _processar_item(ctx: Contexto, rodada_id: int, lista_id: int, consulta: Cons
             )
             _gravar_evidencia(conn, pessoa_id, consulta, rodada_id, item, melhor_texto, melhor.forca, melhor.termo,
                               agora)
-            # O 1º grau do Gaba guardado pelo export vira evidência da pessoa nova.
+            # O 1º grau do CEO guardado pelo export vira evidência da pessoa nova.
             relacao = relacao_presente(conn, slug)
             if relacao is not None:
                 gravar_evidencia_relacao(conn, pessoa_id, conectado_em=relacao["conectado_em"],

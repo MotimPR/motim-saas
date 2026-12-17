@@ -1,4 +1,4 @@
-"""Padrão do slide de case (pedido do Gaba no slide da Conta Simples, 13/12/2026).
+"""Padrão do slide de case (pedido do CEO no slide da Conta Simples, 13/12/2026).
 
 Gera as requisições do Google Slides que levam um deck de cases antigo ao padrão:
 - legenda ao lado do número grande: Lato 11 tinta (#0f0f0f), caixa em x 6,96 pol e largura 2,47 pol;

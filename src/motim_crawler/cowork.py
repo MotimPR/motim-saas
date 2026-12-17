@@ -1,15 +1,15 @@
-"""Conferência perfil a perfil pelo Cowork, na conta do LinkedIn do Gaba.
+"""Conferência perfil a perfil pelo Cowork, na conta do LinkedIn do CEO.
 
 Decisões de 13 e 14/11/2026: quem confere os perfis é o Cowork, na conta do
-Gaba, com o Gaba revisando cada linha. É uma etapa supervisionada, FORA do
+CEO, com o CEO revisando cada linha. É uma etapa supervisionada, FORA do
 código do crawler. Nenhum código daqui abre o LinkedIn: o crawler só gera a
 lista do dia (um CSV em ``data/cowork/``) e importa o resultado preenchido.
 
 O fluxo diário:
 1. ``cowork gerar --data AAAA-MM-DD --apply`` grava a lista do dia na tabela
    ``conferencias`` e escreve o CSV;
-2. o Cowork abre cada perfil na conta do Gaba e preenche as colunas de
-   resultado, e o Gaba revisa;
+2. o Cowork abre cada perfil na conta do CEO e preenche as colunas de
+   resultado, e o CEO revisa;
 3. ``cowork importar --arquivo <csv> --apply`` grava o resultado, tudo ou nada.
 
 A lista tem no máximo ``CAPACIDADE_DIARIA.total`` perfis, sempre nesta ordem:
@@ -103,7 +103,7 @@ ETAPA_CONFIRMACAO = "confirmacao"
 PASTA_COWORK = "cowork"
 # Cargo e empresa vão no arquivo só para comparação: nada de trecho longo.
 TAMANHO_MAXIMO_CAMPO = 120
-# Tolerância de fuso: as datas do banco são UTC e o Gaba trabalha em Brasília.
+# Tolerância de fuso: as datas do banco são UTC e o CEO trabalha em Brasília.
 TOLERANCIA_DATA = timedelta(days=1)
 
 
