@@ -46,7 +46,7 @@ IDs (04/12/2026, confira com `discover_hubspot_schema` GET_PIPELINES antes de us
 
 ```
 ORIGEM: outbound <campanha> (<gancho>, abordagem manual do CEO)
-RELAÇÃO: <conhecido|desconhecido> do CEO; entrou na faculdade em <ano>, <antes|depois> dele (2006)
+RELAÇÃO: <conhecido|desconhecido> do CEO; entrou na faculdade em <ano>, <antes|depois> dele (<ano de entrada do CEO>)
 CONTATO: <cargo> (<decisor|ponte>)
 LINHA DO TEMPO: T1 DD/MM <canal>; resposta DD/MM; <e-mail, reunião, remarcação>
 SITUAÇÃO: <situação da leitura>

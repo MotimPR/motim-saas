@@ -1,5 +1,7 @@
 -- Repositório do outbound, parte 12: abas [Fila] casadas pelo nome do cabeçalho (decisão do growth em 04/12/2026).
 -- Nome no Supabase: repositorio_12_abas_fila_por_nome
+-- Valor real omitido do repositório (o nome de uma lista do Apollo e os anos da época nos cabeçalhos); a versão
+-- aplicada no banco tem o literal (MOT-426).
 --
 -- Por quê: a cópia diária casava as colunas da aba com as da visão pela posição. O time acrescentou
 -- colunas na aba da Direito USP ("Enviado?", "TOUCH 1", "TOUCH 2", duas vazias e as da leitura do Cowork)
@@ -52,7 +54,7 @@ declare
     'Microcluster (rotina)',
     'Graduação em Direito USP (confirmada / a confirmar / fora) (rotina)',
     'Escolhido no teste de novembro (lista de 25) (rotina)',
-    'Lista Apollo USP DIREITO DECISORES FELIPE (rotina)',
+    'Lista Apollo <nome da lista de decisores do growth no Apollo> (rotina)',
     'Lista Apollo USP - Direito (ampla) (rotina)',
     'Sales Navigator 1º grau (Cowork) (rotina)',
     'Export LinkedIn do Gaba (conexão, convite, conversa) (rotina)',
@@ -83,7 +85,7 @@ declare
     'Formação (curso, instituição, anos, fonte) (rotina)',
     'Ano de conclusão (rotina)',
     'Turma (rotina)',
-    'Época (antes até 2001 / contemporâneo 2002 a 2013 / depois 2014 em diante / sem ano) (rotina)',
+    'Época (antes / contemporâneo / depois / sem ano) (rotina)',
     'Mesma turma do Gaba (179) (rotina)',
     'Grau de conexão com o Gaba (rotina)',
     'Conectados desde (rotina)',

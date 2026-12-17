@@ -44,6 +44,8 @@ begin
   insert into geo.rodadas (marca, rodada, execucao) values
     ('teste-ordem-g', '2026-12-15', 10), ('teste-ordem-g', '2026-12-16-10', 11), ('teste-ordem-g', '2026-12-16', 12),
     ('teste-ordem-g', '2026-12-16-2', 13), ('teste-ordem-g', '2026-12-16-teste', 14);
+  -- o membro ativo de teste: a saas_geo_1 do repositório não cria membro nenhum (MOT-426)
+  insert into saas.membros (email, nome, papel) values ('admin.teste@motim.cc', 'Admin de teste', 'admin');
 
   insert into auth.users (id, email, email_confirmed_at, aud, role) values
     (u_felipe_google, 'teste-google-g@teste.invalid', now(), 'authenticated', 'authenticated'),

@@ -50,6 +50,8 @@ begin
   insert into geo.fontes (resposta_id, posicao, url, dominio) values
     (v_resposta, 1, 'https://exemplo.invalid/a', 'exemplo.invalid'), (v_resposta, 2, 'https://exemplo.invalid/b', 'exemplo.invalid');
   insert into geo.paineis (rodada_id, versao_calculo, leitura) values (v_rodada, 'teste', '{"secoes": []}');
+  -- o membro ativo de teste: a saas_geo_1 do repositório não cria membro nenhum (MOT-426)
+  insert into saas.membros (email, nome, papel) values ('admin.teste@motim.cc', 'Admin de teste', 'admin');
   insert into saas.membros (email, nome, papel, ativo) values ('inativo@motim.cc', 'Teste inativo', 'membro', false);
 
   -- contas de teste

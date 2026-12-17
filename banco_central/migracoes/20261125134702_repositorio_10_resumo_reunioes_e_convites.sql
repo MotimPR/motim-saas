@@ -1,7 +1,8 @@
 -- Repositório 10: o resumo por estratégia passa a contar reunião pela coluna "Gerou reunião?"
 -- da Central e convite enviado como contato trabalhado.
+-- Valor real omitido do repositório (o número da meta, num comentário); a versão aplicada no banco tem o literal (MOT-426).
 -- Decisões do growth de 25/11/2026: convite enviado conta como contato trabalhado; a meta
--- de 12 reuniões por mês conta reunião realizada, que virá da etapa do HubSpot.
+-- mensal de reuniões conta reunião realizada, que virá da etapa do HubSpot.
 --   reunioes_pedidas: "Sim", ou "Em agendamento" e "A confirmar" sem andamento "Finalizou",
 --                     ou qualquer linha em reunioes.
 --   reunioes_marcadas: "Sim", ou reunião marcada ou realizada em reunioes.

@@ -1,5 +1,7 @@
 -- Migração banco_central_cases_por_setor (versão 20261119200459).
 -- Aplicada no Supabase (projeto do banco central) pelo conector; arquivo exportado de supabase_migrations.schema_migrations em 24/11/2026.
+-- Valor real omitido do repositório (os cases e as observações por setor); a versão aplicada no banco tem o literal. Num
+-- banco refeito por estes arquivos, a v_aba_usp_novembro mostra o marcador na coluna case_setor (MOT-426).
 
 create table if not exists banco_central.cases_setor (
   id smallint primary key,

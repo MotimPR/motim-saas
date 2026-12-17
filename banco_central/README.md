@@ -38,7 +38,7 @@ Cada arquivo foi comparado com o banco, sem o cabeçalho, por md5 do texto (`arr
 
 - **13 são idênticos ao banco.**
 - **18 têm valor omitido**, e o cabeçalho de cada um avisa numa terceira linha ("Valor real omitido do repositório (...); a versão aplicada no banco tem o literal.", ou, na `20261118181732`, o aviso do hash). Fora do cabeçalho, as únicas linhas diferentes são essas trocas: nomes do CEO e do growth trocados por papel ou por marcador, o hobby do CEO removido, a turma e os anos de faculdade do CEO trocados por "turma de referência" e "janela de época" (nos comentários) ou por marcador (`'<turma de referência>'`, `<ano final da janela de época>` e afins, onde o número era lógica) e o hash do código da carga temporária trocado por `'<removido>'`.
-- **Um nome de arquivo difere do banco:** o da `20261118164702` leva `janela_de_epoca` no lugar dos anos que o nome tem no banco. O cabeçalho avisa.
+- **Dois nomes de arquivo diferem do banco:** o da `20261118164702` leva `janela_de_epoca` e o da `20261118230908` leva `janela_nova` no lugar dos anos que o nome tem no banco. O cabeçalho avisa.
 
 ### Reaplicar num banco limpo
 
@@ -50,7 +50,9 @@ Os arquivos não reconstroem a produção. Testado em 24/11/2026 num Postgres 16
 
 Antes da troca da turma e dos anos por marcador, eram 30 de 31, e só a `20261118181732` abortava.
 
-Nos pontos em que o marcador é texto, a migração sobe e o marcador entra como valor de verdade, e o banco reaplicado diverge da produção: o nome da lista de decisores do Apollo, as chaves da planilha do Cowork e as origens do export do LinkedIn que citavam o CEO, o tipo de carga da planilha do CEO no `check` de `cargas` e os textos que a `v_aba_usp_novembro` devolve.
+Nos pontos em que o marcador é texto, a migração sobe e o marcador entra como valor de verdade, e o banco reaplicado diverge da produção: o nome da lista de decisores do Apollo, as chaves da planilha do Cowork e as origens do export do LinkedIn que citavam o CEO, o tipo de carga da planilha do CEO no `check` de `cargas`, os textos que a `v_aba_usp_novembro` devolve, os cases por setor (`cases_setor.cases`, que a `v_aba_usp_novembro` mostra na coluna `case_setor`) e dois cabeçalhos da aba da Direito USP na `repositorio_12` (o nome da lista de decisores do Apollo e os anos da época).
+
+Atualizado em 17/12/2026 (MOT-426): a `saas_geo_1` do repositório não cria o primeiro membro de `saas.membros`. Em produção a linha existe; num banco refeito pelos arquivos não há membro nenhum, e o primeiro admin entra à mão, por SQL. Os anos da janela nova de época, na `20261118230908`, viraram marcador; o `roda.sh` do S01 e do S10 troca esse marcador por ano de teste, como os outros.
 
 Dois cuidados para quem for reaplicar:
 
