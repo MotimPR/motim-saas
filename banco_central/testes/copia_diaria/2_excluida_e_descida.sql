@@ -3,7 +3,8 @@
 -- inteira de migrações (com as de a_aplicar), num banco descartável. Só dado inventado: estratégia, aba, nomes,
 -- empresas e perfis de teste.
 --
--- Cada caso tem a sua estratégia e a sua aba, e falha sem a repositorio_18 (controle negativo: a mesma cadeia sem ela):
+-- Cada caso tem a sua estratégia e a sua aba. Os casos 1 a 4, 7 e 8 falham sem a repositorio_18, e os casos 5 e 6 passam
+-- sem ela (controle negativo: a mesma cadeia sem a 18; detalhes no fim desta lista):
 --   1 excluída: a coluna C cria a inscrição, ela é excluída (exclusão lógica, com motivo) e a linha volta igual no dia 2.
 --     Sem a 18 a carga inteira aborta (inscricoes_unica). Com a 18: carga termina, divergência
 --     'contato_de_inscricao_excluida' na coluna C, nenhuma inscrição nova.
