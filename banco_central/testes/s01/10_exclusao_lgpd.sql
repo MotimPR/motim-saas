@@ -190,12 +190,12 @@ begin
   assert exists (select 1 from banco_central.pessoas where id = f), 'a exclusão de teste foi desfeita';
   delete from banco_central.pessoas where chave = 'salesnav:ACwOutro';
   -- não é conflito: mesmo nome sem empresa de um lado, perfis do LinkedIn diferentes, e
-  -- "Me Salva" contra "Salva" (o sufixo só sai no fim)
-  insert into banco_central.empresas (chave, chave_fraca, nome) values ('nome:me salva', true, 'Me Salva'), ('nome:salva', true, 'Salva');
+  -- "Me Ajuda" contra "Ajuda" (o sufixo só sai no fim)
+  insert into banco_central.empresas (chave, chave_fraca, nome) values ('nome:me ajuda', true, 'Me Ajuda'), ('nome:ajuda', true, 'Ajuda');
   insert into banco_central.pessoas (chave, nome, empresa_id) values
     ('salesnav:ACwHomonimo', 'Fulana Apagar', null),
     ('linkedin:fulana-apagar-outra', 'Fulana Apagar', (select id from banco_central.empresas where nome = 'Empresa L'));
-  assert banco_central.empresa_norm_lapide('Me Salva') <> banco_central.empresa_norm_lapide('Salva')
+  assert banco_central.empresa_norm_lapide('Me Ajuda') <> banco_central.empresa_norm_lapide('Ajuda')
      and banco_central.empresa_norm_lapide('Empresa L Ltda.') = banco_central.empresa_norm_lapide('Empresa L')
      and banco_central.empresa_norm_lapide('Empresa L S/A') = banco_central.empresa_norm_lapide('Empresa L'), 'sufixo societário';
   raise notice 'LGPD: chave em comum ou nome e empresa iguais a outro registro param a exclusão e dizem os ids e o tipo, sem o valor';

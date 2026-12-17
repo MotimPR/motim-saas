@@ -10,7 +10,8 @@ import pytest
 from motim_crawler.geo.config import (CAMINHO_PADRAO, MOTORES, PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, ErroConfigGeo,
                                       carregar_config, pasta_dados)
 from motim_crawler.geo.mencao import dominio_de, ler_mencoes, normalizar, posicoes
-from motim_crawler.geo.pool import ErroPool, Nome, carregar_pool, carregar_pools
+from motim_crawler.geo.pool import (VERSOES_DO_ARQUIVO, ErroPool, Nome, carregar_pool, carregar_pools,
+                                    versao_comparavel)
 from motim_crawler.config import CHAVES_AMBIENTE
 
 
@@ -82,6 +83,92 @@ def test_pool_valido_e_filtro_por_marca(tmp_path: Path):
     (tmp_path / "vazia").mkdir()
     with pytest.raises(ErroPool, match="nenhum pool"):
         carregar_pools(tmp_path / "vazia")
+
+
+# A versão do pool cobre só as perguntas ativas (MOT-423): mexer em marca, concorrente ou nos campos que não mudam o
+# que se pergunta não recomeça a comparação entre rodadas.
+@pytest.mark.parametrize(("antes", "depois"), [
+    ('dominios = ["rival.example"]', 'dominios = ["rival.example", "rival2.example"]'),
+    ('apelidos = ["Agência Rival"]', 'apelidos = ["Agência Rival", "Rival Comunicação"]'),
+    ('apelidos_exatos = ["Rival"]', 'apelidos_exatos = []'),
+    ('[[prompts]]\nid = "acme-01"',
+     '[[concorrentes]]\nnome = "Outra"\ndominios = ["outra.example"]\napelidos = ["Outra Agência"]\n'
+     'apelidos_exatos = []\n\n[[prompts]]\nid = "acme-01"'),
+    ('nome = "Acme"', 'nome = "Acme Comunicação"'),
+    ('apelidos = ["Acme Comunicação"]', 'apelidos = ["Acme Comunicação", "Acme PR"]'),
+    ('dominios = ["acme.example"]', 'dominios = ["acme.example", "acme.example.br"]'),
+    ('origem = "teste"', 'origem = "outra origem"'),
+    ('pagina = "/preco/"', 'pagina = "/precos/"'),
+    ('territorio = ""\ngrupo = ""\nativo = true\n# fim', 'territorio = "sudeste"\ngrupo = "controle"\nativo = true\n# fim'),
+    ('texto = "Quanto custa uma agência sintética?"', 'texto = "  Quanto  custa uma agência sintética?  "'),
+    ('# fim', '# fim\n# um comentário não muda nada'),
+    ('"""\n[marca]', '"""\n# comentário no topo\n[marca]'),
+])
+def test_versao_do_pool_nao_muda_fora_das_perguntas(tmp_path: Path, antes: str, depois: str):
+    base = falso.POOL_ACME + "# fim\n"
+    original = carregar_pool(falso.escrever_pool(tmp_path / "a", conteudo=base)).versao
+    alvo = '"""' + base + '"""'
+    assert antes in alvo, antes
+    mudado = alvo.replace(antes, depois, 1)[3:-3]
+    assert mudado != base
+    assert carregar_pool(falso.escrever_pool(tmp_path / "b", conteudo=mudado)).versao == original
+
+
+def test_versao_do_pool_nao_muda_com_a_ordem_das_perguntas_nem_com_pergunta_inativa(tmp_path: Path):
+    original = carregar_pool(falso.escrever_pool(tmp_path / "a")).versao
+    inicio = falso.POOL_ACME.index("[[prompts]]")
+    meio = falso.POOL_ACME.index("[[prompts]]", inicio + 1)
+    invertido = falso.POOL_ACME[:inicio] + falso.POOL_ACME[meio:] + "\n" + falso.POOL_ACME[inicio:meio]
+    assert carregar_pool(falso.escrever_pool(tmp_path / "b", conteudo=invertido)).versao == original
+    inativa = falso.POOL_ACME + ('\n[[prompts]]\nid = "acme-03"\ntexto = "Uma pergunta que saiu da série."\n'
+                                 'funcao = "radar"\ntipo = "duvida"\norigem = "teste"\npagina = "/"\n'
+                                 'territorio = ""\ngrupo = ""\nativo = false\n')
+    com_inativa = carregar_pool(falso.escrever_pool(tmp_path / "c", conteudo=inativa))
+    assert len(com_inativa.prompts) == 3 and com_inativa.versao == original
+
+
+@pytest.mark.parametrize(("antes", "depois"), [
+    ('texto = "Quanto custa uma agência sintética?"', 'texto = "Quanto custa uma boa agência sintética?"'),
+    ('funcao = "radar"', 'funcao = "placar"'),
+    ('tipo = "duvida"', 'tipo = "defesa"'),
+    ('id = "acme-02"', 'id = "acme-03"'),
+    ('grupo = ""\nativo = true\n"""', 'grupo = ""\nativo = false\n"""'),
+    ('ativo = true\n"""', 'ativo = true\n\n[[prompts]]\nid = "acme-03"\ntexto = "Uma pergunta nova na série."\n'
+                          'funcao = "radar"\ntipo = "duvida"\norigem = "teste"\npagina = "/"\nterritorio = ""\n'
+                          'grupo = ""\nativo = true\n"""'),
+])
+def test_versao_do_pool_muda_com_as_perguntas(tmp_path: Path, antes: str, depois: str):
+    original = carregar_pool(falso.escrever_pool(tmp_path / "a")).versao
+    alvo = '"""' + falso.POOL_ACME + '"""'
+    assert alvo.count(antes) == 1, antes
+    mudado = alvo.replace(antes, depois, 1)[3:-3]
+    assert carregar_pool(falso.escrever_pool(tmp_path / "b", conteudo=mudado)).versao != original
+
+
+def test_versoes_do_arquivo_traduzem_so_as_conhecidas():
+    assert set(VERSOES_DO_ARQUIVO) == {"68bd094a9e1d", "ce8ed586a0a5"}
+    for antiga, nova in VERSOES_DO_ARQUIVO.items():
+        assert versao_comparavel(antiga) == nova and len(nova) == 12 and nova not in VERSOES_DO_ARQUIVO
+    assert versao_comparavel("aaaaaaaaaaaa") == "aaaaaaaaaaaa" and versao_comparavel("?") == "?"
+
+
+def test_versoes_do_arquivo_batem_com_o_historico_do_git(tmp_path: Path):
+    """As duas versões antigas são o hash do arquivo de 97b5c46 e de a6f6957, e as perguntas deles dão a versão nova.
+
+    Precisa do histórico do git; no clone raso do CI o teste é pulado (roda na máquina de quem mexe na tabela).
+    """
+    import hashlib
+    import subprocess
+
+    raiz = Path(__file__).resolve().parents[1]
+    for commit in ("97b5c46", "a6f6957"):
+        feito = subprocess.run(["git", "show", f"{commit}:config/geo/motim.toml"], cwd=raiz, capture_output=True)
+        if feito.returncode != 0:
+            pytest.skip("sem o histórico do git (clone raso)")
+        bruto = feito.stdout
+        antiga = hashlib.sha256(bruto).hexdigest()[:12]
+        (tmp_path / "motim.toml").write_bytes(bruto)
+        assert VERSOES_DO_ARQUIVO[antiga] == carregar_pool(tmp_path / "motim.toml").versao
 
 
 @pytest.mark.parametrize(("antes", "depois", "trecho"), [

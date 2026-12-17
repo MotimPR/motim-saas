@@ -717,7 +717,7 @@ def test_migracao_0008_converte_veto_em_estacionado_e_preserva_o_resto(tmp_path)
     conn.close()
 
 
-# Migração 0009: contatos das conexões do Gaba (decisão 34)
+# Migração 0009: contatos das conexões do CEO (decisão 34)
 
 def test_0009_vem_logo_depois_da_0008():
     assert _numero_da_migracao("_contatos_pessoa.sql") == _numero_da_migracao("_gate_e_fila.sql") + 1 == 9

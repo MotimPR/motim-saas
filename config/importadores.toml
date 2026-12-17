@@ -1,4 +1,4 @@
-# Importadores de conjunto inteiro: Connections.csv do Gaba, formulário de
+# Importadores de conjunto inteiro: Connections.csv do CEO, formulário de
 # referência da CVM e as empresas dos warm leads.
 #
 # Lido por motim_crawler/importadores/config.py com tomllib. Toda chave é
@@ -9,7 +9,7 @@
 [connections]
 # Piso de sanidade: export com menos linhas de dado que isto é indisponível
 # (nunca "ninguém é 1º grau"). A conferir: ajuste para perto do total real de
-# conexões do Gaba, com folga para baixo.
+# conexões do CEO, com folga para baixo.
 piso_linhas = 100
 
 # Export com menos linhas que esta fração da última carga ok da mesma fonte é

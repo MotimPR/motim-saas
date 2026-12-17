@@ -1,4 +1,4 @@
-"""Telefone das mensagens do arquivo completo do LinkedIn do Gaba (decisão 34).
+"""Telefone das mensagens do arquivo completo do LinkedIn do CEO (decisão 34).
 
 O ``messages.csv`` vem no arquivo completo do LinkedIn (não no de "Conexões").
 Formato conhecido: ``CONVERSATION ID``, ``CONVERSATION TITLE``, ``FROM``,
@@ -8,7 +8,7 @@ UTF-8, às vezes com BOM; o conteúdo pode ter quebra de linha entre aspas. Se
 faltar uma dessas colunas, o formato é desconhecido e a carga inteira para.
 
 O que se guarda: só o telefone que a própria conexão escreveu numa mensagem
-que ela mandou ao Gaba, ligado a ela pela chave forte da ``SENDER PROFILE
+que ela mandou ao CEO, ligado a ela pela chave forte da ``SENDER PROFILE
 URL``, com a origem e a data da mensagem. Nada mais da mensagem é guardado,
 nem vai a log, relatório ou exceção: nem ``CONTENT``, nem ``SUBJECT``, nem o
 título, nem trecho. O texto é lido aqui, passa por ``telefones.extrair`` na
@@ -16,8 +16,8 @@ mesma linha, e o registro (``MensagemLida``) só leva os números e contagens.
 
 Salvaguardas (as que dependem do banco ficam na importação, em
 ``connections.py``):
-- mensagem do dono do export (o Gaba, pela URL do perfil dele) nem é lida:
-  número que o Gaba mandou não entra;
+- mensagem do dono do export (o CEO, pela URL do perfil dele) nem é lida:
+  número que o CEO mandou não entra;
 - conversa com mais de 2 participantes é pulada inteira: o número pode ser de
   outra pessoa;
 - remetente sem URL de perfil, com lápide, ou fora das conexões e do banco é

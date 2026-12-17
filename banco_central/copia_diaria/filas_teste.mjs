@@ -14,8 +14,8 @@ const ok = (cond, msg) => { if (!cond) { falhas++; console.log("FALHOU:", msg); 
 const lanca = (f, trecho, msg) => { try { f(); ok(false, msg + " (não lançou)"); } catch (e) { ok(String(e.message).includes(trecho), msg + " (" + e.message + ")"); } };
 
 // Banco: ordem da visão. Aba: o time acrescentou colunas no meio e no fim.
-const cabBanco = ["Nome (rotina)", "Seleção do Gaba", "Empresa (rotina)", "Motivo fora da fila (rotina)", "ID no banco central", "Observação do time"];
-const cabAba = ["Nome (rotina)", "Enviado?", "Seleção do Gaba", "", "Empresa (rotina)", "Motivo fora da fila (rotina)", "ID no banco central", "Observação do time", "Situação (Cowork)", "Cargo (rotina)"];
+const cabBanco = ["Nome (rotina)", "Seleção do CEO", "Empresa (rotina)", "Motivo fora da fila (rotina)", "ID no banco central", "Observação do time"];
+const cabAba = ["Nome (rotina)", "Enviado?", "Seleção do CEO", "", "Empresa (rotina)", "Motivo fora da fila (rotina)", "ID no banco central", "Observação do time", "Situação (Cowork)", "Cargo (rotina)"];
 const atuais = () => [
   ["A", "sim", "entra", "", "Velha", "", "10", "obs", "reunião marcada", "x"],
   ["B", "", "talvez", "", "Outra", "", "11", "", "", "y"],
@@ -92,9 +92,9 @@ r = mesclarFila_(cabAba, cabBanco, atuais(), banco, false, "04/12/2026");
 ok(JSON.stringify(r.colunasNovas) === JSON.stringify([0, 2, 4, 5, 6, 7]), "colunas da pessoa nova: " + JSON.stringify(r.colunasNovas));
 
 // 12. Campos do time filtrados pelos cabeçalhos da visão
-const f = filtrarCampos([{ id: "1", campos: { "Seleção do Gaba": "entra", "Comentário TOUCH 1": "x", "Enviado?": "sim", "Empresa (rotina)": "y", "Observação do time": "o" } }], cabBanco);
-ok(JSON.stringify(Object.keys(f[0].campos).sort()) === JSON.stringify(["Observação do time", "Seleção do Gaba"]), "só seleção e observação seguem: " + JSON.stringify(f[0].campos));
-ok(Object.keys(filtrarCampos([{ id: "1", campos: { "Seleção do Gaba": "entra" } }], null)[0].campos).length === 0, "sem cabeçalhos, nenhum campo segue");
+const f = filtrarCampos([{ id: "1", campos: { "Seleção do CEO": "entra", "Comentário TOUCH 1": "x", "Enviado?": "sim", "Empresa (rotina)": "y", "Observação do time": "o" } }], cabBanco);
+ok(JSON.stringify(Object.keys(f[0].campos).sort()) === JSON.stringify(["Observação do time", "Seleção do CEO"]), "só seleção e observação seguem: " + JSON.stringify(f[0].campos));
+ok(Object.keys(filtrarCampos([{ id: "1", campos: { "Seleção do CEO": "entra" } }], null)[0].campos).length === 0, "sem cabeçalhos, nenhum campo segue");
 
 console.log(falhas ? `${falhas} falhas` : "filas: todos passaram");
 process.exit(falhas ? 1 : 0);

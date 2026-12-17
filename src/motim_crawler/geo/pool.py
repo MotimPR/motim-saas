@@ -6,6 +6,14 @@ liga as respostas de dias diferentes na mesma série. Mudar o texto de uma
 pergunta é começar outra série, então a pergunta antiga sai (``ativo =
 false``) e a nova entra com outro ``id``.
 
+A versão do pool (``Pool.versao``, gravada em cada linha da rodada como
+``pool_versao``) cobre só as perguntas ativas: ``id``, texto, função e tipo
+(MOT-423, 17/12/2026). Marca, apelidos, concorrentes, perguntas inativas,
+origem, página, território e grupo ficam fora: o painel recalcula menções e
+tipos de site de todas as rodadas com o pool atual, então mudar um concorrente
+não quebra a comparação entre rodadas. Antes do MOT-423 a versão era o hash do
+arquivo inteiro; ``VERSOES_DO_ARQUIVO`` traduz as que foram gravadas assim.
+
 Os campos da pergunta vêm da ficha dos prompts do monitor de IA da MOTIM
 (vault, "Estratégia dos prompts do monitor de IA"): função (placar fixo ou
 radar que gira), tipo, origem do texto e a página que deveria responder. Os
@@ -18,6 +26,7 @@ Chave desconhecida é erro, em todo nível.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import tomllib
 from dataclasses import dataclass
@@ -34,6 +43,14 @@ _DOMINIO = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
 _CHAVES_MARCA = {"slug", "nome", "dominios", "apelidos", "apelidos_exatos"}
 _CHAVES_CONCORRENTE = {"nome", "dominios", "apelidos", "apelidos_exatos"}
 _CHAVES_PROMPT = {"id", "texto", "funcao", "tipo", "origem", "pagina", "territorio", "grupo", "ativo"}
+
+# Versões gravadas antes do MOT-423, quando ``pool_versao`` era o hash do arquivo inteiro, e a versão das perguntas
+# que elas tinham. Lista fechada: o ``config/geo/motim.toml`` só teve essas duas versões (commits 97b5c46 e a6f6957),
+# com as mesmas 25 perguntas ativas; a segunda só acrescentou domínios de concorrentes.
+VERSOES_DO_ARQUIVO = {
+    "68bd094a9e1d": "5cb90e37e9fd",
+    "ce8ed586a0a5": "5cb90e37e9fd",
+}
 
 
 class ErroPool(ValueError):
@@ -137,6 +154,18 @@ def _prompt(onde: str, dados: object, slug: str) -> Prompt:
                   item["territorio"].strip(), item["grupo"], item["ativo"])
 
 
+def versao_das_perguntas(prompts: tuple[Prompt, ...]) -> str:
+    """A versão do pool: o hash das perguntas ativas (``id``, texto, função e tipo), na ordem do ``id``."""
+    canonico = sorted([p.id, p.texto, p.funcao, p.tipo] for p in prompts if p.ativo)
+    bruto = json.dumps(canonico, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(bruto).hexdigest()[:12]
+
+
+def versao_comparavel(valor: str) -> str:
+    """A versão gravada numa linha, traduzida para a regra das perguntas quando ela é do tempo do hash do arquivo."""
+    return VERSOES_DO_ARQUIVO.get(valor, valor)
+
+
 def carregar_pool(caminho: Path | str) -> Pool:
     destino = Path(caminho)
     try:
@@ -172,7 +201,7 @@ def carregar_pool(caminho: Path | str) -> Pool:
     textos = [p.texto.casefold() for p in prompts if p.ativo]
     if len(set(textos)) != len(textos):
         raise ErroPool(f"{onde}: dois prompts ativos com o mesmo texto")
-    return Pool(slug, _nome(f"{onde} [marca]", marca), concorrentes, prompts, hashlib.sha256(bruto).hexdigest()[:12])
+    return Pool(slug, _nome(f"{onde} [marca]", marca), concorrentes, prompts, versao_das_perguntas(prompts))
 
 
 def carregar_pools(pasta: Path | str, marcas: tuple[str, ...] = ()) -> tuple[Pool, ...]:

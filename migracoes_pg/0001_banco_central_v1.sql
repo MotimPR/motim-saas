@@ -892,7 +892,7 @@ comment on column banco_central.pessoas.direito_usp_epoca is 'v0, sem uso: a ép
 
 comment on column banco_central.pessoas.empresa_id is 'Empresa atual. O histórico está em vinculos.';
 
-comment on column banco_central.pessoas.listas_apollo is 'Listas do Apollo de onde a pessoa veio (USP - Direito, USP DIREITO DECISORES FELIPE). Mantida pelo gatilho a partir de banco_central.listas.';
+comment on column banco_central.pessoas.listas_apollo is 'Listas do Apollo de onde a pessoa veio (USP - Direito, <nome da lista de decisores do growth no Apollo>). Mantida pelo gatilho a partir de banco_central.listas.';
 
 comment on column banco_central.relacao_ceo.relacao is 'Só o CEO marca conhecido ou próximo demais.';
 

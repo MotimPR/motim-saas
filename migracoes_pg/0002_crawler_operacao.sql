@@ -726,11 +726,11 @@ insert into banco_central.fontes (codigo, nome, tipo, prova, forca, validade_dia
     ('brave_search', 'Brave Search API', 'termo', '["escola","curso","cargo","empresa"]', 'fraca', 60, 1, 1, 0, 'cliente pronto; liga depois da F0, com sondagem datada e caso conhecido'),
     ('cvm', 'CVM, formulário de referência', 'conjunto', '["escola_curso","cargo","empresa"]', 'forte', 365, 1, 1, 0, 'conjunto inteiro: entra pelo comando importar cvm, não pela descoberta'),
     ('apollo', 'Apollo, busca sem crédito', 'termo', '["cargo","empresa"]', 'fraca', 90, 0, 1, 0, 'sem cliente: entra depois da F0'),
-    ('linkedin_export', 'Export oficial do LinkedIn do Gaba', 'conjunto', '["relacao","cargo","empresa"]', 'forte', null, 0, 0, 0, 'conjunto inteiro: entra pelo comando importar connections, não pela descoberta'),
+    ('linkedin_export', 'Export oficial do LinkedIn do CEO', 'conjunto', '["relacao","cargo","empresa"]', 'forte', null, 0, 0, 0, 'conjunto inteiro: entra pelo comando importar connections, não pela descoberta'),
     ('sales_navigator', 'Sales Navigator, export em baixo volume', 'conjunto', '["cargo","empresa","relacao"]', 'fraca', 90, 0, 0, 0, 'conjunto inteiro: entra pelo comando importar warm-leads, não pela descoberta'),
     ('hubspot', 'HubSpot (CRM)', 'conjunto', '["exclusao"]', 'fraca', 1, 0, 1, 0, 'não é fonte de descoberta: sincroniza exclusões e cria a abordagem pelo comando hubspot'),
     ('manual', 'Indicação manual (entra pela descoberta)', 'manual', '[]', 'fraca', null, 0, 0, 1, null),
-    ('cowork', 'Cowork na conta do Gaba, com o Gaba revisando', 'manual', '["escola_curso","escola","curso","unidade","ano","cargo","empresa"]', 'forte', null, 0, 0, 0, 'não é fonte de descoberta: entra pelo comando cowork importar'),
+    ('cowork', 'Cowork na conta do CEO, com o CEO revisando', 'manual', '["escola_curso","escola","curso","unidade","ano","cargo","empresa"]', 'forte', null, 0, 0, 0, 'não é fonte de descoberta: entra pelo comando cowork importar'),
     ('pagina_web', 'Página do resultado fora do LinkedIn, por GET simples', 'termo', '["escola_curso","cargo","empresa"]', 'fraca', null, 1, 1, 0, 'nasce desligada: roda só quando nomeada, até a precisão ser medida');
 
 insert into banco_central.listas (codigo, nome, tipo, descricao, criada_em) values

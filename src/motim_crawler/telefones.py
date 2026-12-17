@@ -1,6 +1,6 @@
 """Telefone com forma de telefone, tirado do texto de uma mensagem (decisão 34).
 
-Só serve à importação das mensagens que a própria conexão mandou ao Gaba. A
+Só serve à importação das mensagens que a própria conexão mandou ao CEO. A
 função recebe o texto, devolve os números normalizados e as contagens de
 descarte, e não guarda nada do texto: nem trecho, nem contexto, nem posição.
 
