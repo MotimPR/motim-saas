@@ -1,0 +1,37 @@
+// Matérias INVENTADAS para o modo de demonstração e os testes do módulo Links de PR (MOT-465). Veículos e endereços
+// fictícios (domínios .example), da "Marca Exemplo": nenhum nome de cliente nem dado coletado.
+import type { Materia } from "../fonte";
+
+function materia(id: number, campos: Partial<Materia>): Materia {
+  return {
+    id,
+    veiculo: "Jornal Exemplo",
+    url_original: `https://jornal.example/marca-exemplo/${id}`,
+    titulo: `Marca Exemplo na matéria ${id}`,
+    publicado_em: "2026-10-01",
+    tipo_conteudo: "materia",
+    checada_em: null,
+    resultado: null,
+    status_http: null,
+    url_final: null,
+    ...campos,
+  };
+}
+
+const CHECADA = "2026-12-17T01:30:00Z"; // 16/12 em Brasília
+
+// Uma matéria por situação do selo, mais as sem checagem, a sem título e o conteúdo de marca.
+export const MATERIAS_DEMO: Materia[] = [
+  materia(1, { titulo: "Marca Exemplo lança produto novo", publicado_em: "2026-11-20", checada_em: CHECADA, resultado: "viva", status_http: 200, url_final: "https://jornal.example/marca-exemplo/1" }),
+  materia(2, { veiculo: "Revista Modelo", url_original: "https://revista.example/a/2", publicado_em: "2026-11-02", checada_em: CHECADA, resultado: "redirecionada", status_http: 200, url_final: "https://revista.example/nova/2" }),
+  materia(3, { veiculo: "Portal Fictício", url_original: "https://portal.example/3", publicado_em: "2026-09-15", checada_em: CHECADA, resultado: "nao_encontrada", status_http: 404 }),
+  materia(4, { veiculo: "Portal Fictício", url_original: "https://portal.example/4", publicado_em: "2026-08-10", checada_em: CHECADA, resultado: "bloqueada", status_http: 403 }),
+  materia(5, { veiculo: "Blog Inventado", url_original: "https://blog.example/5", publicado_em: "2026-07-01", tipo_conteudo: "conteudo_de_marca", checada_em: CHECADA, resultado: "erro_rede" }),
+  materia(6, { veiculo: "Revista Modelo", url_original: "https://revista.example/a/6", publicado_em: "2026-06-20", checada_em: CHECADA, resultado: "inicio", status_http: 200, url_final: "https://revista.example/" }),
+  materia(7, { url_original: "https://jornal.example/7", publicado_em: "2026-05-05", checada_em: CHECADA, resultado: "erro_http", status_http: 500 }),
+  materia(8, { url_original: "https://jornal.example/8", publicado_em: "2026-04-04", checada_em: CHECADA, resultado: "robots_proibe" }),
+  materia(9, { url_original: "https://jornal.example/9", publicado_em: "2026-03-03", checada_em: CHECADA, resultado: "nao_pedida" }),
+  materia(10, { url_original: "https://jornal.example/10", publicado_em: "2026-02-02", checada_em: CHECADA, resultado: "redirecionamentos_demais" }),
+  materia(11, { veiculo: "Gazeta Exemplar", url_original: "https://gazeta.example/11", titulo: "   ", publicado_em: "2025-12-12" }),
+  materia(12, { veiculo: "Gazeta Exemplar", url_original: "https://gazeta.example/12", titulo: "Gestão de crise na Marca Exemplo", publicado_em: "2025-06-30", tipo_conteudo: "conteudo_de_marca" }),
+];

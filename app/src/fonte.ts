@@ -1,7 +1,9 @@
 import { supabase } from "./supabase";
 
-// De onde o módulo Presença em IA lê. Em produção, só as funções do banco (migração saas_geo_3, MOT-422): a conta logada não
-// tem select direto em tabela nenhuma de geo. No modo de demonstração (npm run dev:demo), um arquivo local inventado.
+// De onde os módulos leem. Em produção, só as funções do banco: o Presença em IA por geo.listar_rodadas e geo.ler_painel
+// (migração saas_geo_3, MOT-422), os Links de PR por clipping.listar_materias (migração saas_clipping_1, MOT-430). A conta
+// logada não tem select direto em tabela nenhuma de geo nem de clipping. No modo de demonstração (npm run dev:demo), um
+// arquivo local inventado.
 
 export interface Rodada {
   marca: string;
@@ -18,9 +20,25 @@ export interface Painel {
   leitura: unknown;
 }
 
+// Uma matéria do cadastro, com o veículo e a última checagem de link vivo (os quatro últimos campos, nulos se a matéria
+// nunca foi checada). São as colunas de clipping.listar_materias que a tela usa; a função devolve outras, ignoradas aqui.
+export interface Materia {
+  id: number;
+  veiculo: string;
+  url_original: string;
+  titulo: string | null;
+  publicado_em: string;
+  tipo_conteudo: string;
+  checada_em: string | null;
+  resultado: string | null;
+  status_http: number | null;
+  url_final: string | null;
+}
+
 export interface Fonte {
   listarRodadas(): Promise<Rodada[]>;
   lerPainel(marca: string, rodada: string): Promise<Painel | null>;
+  listarMaterias(marca: string): Promise<Materia[]>;
 }
 
 export class ErroDeLeitura extends Error {}
@@ -36,6 +54,12 @@ export const fonteSupabase: Fonte = {
     if (error) throw new ErroDeLeitura(error.message);
     const linhas = (data ?? []) as Painel[];
     return linhas[0] ?? null;
+  },
+  async listarMaterias(marca) {
+    const { data, error } = await supabase().schema("clipping").rpc("listar_materias", { p_marca: marca });
+    if (error) throw new ErroDeLeitura(error.message);
+    if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("clipping.listar_materias não devolveu uma lista");
+    return (data ?? []) as Materia[];
   },
 };
 

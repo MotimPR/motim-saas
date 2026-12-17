@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 17/12/2026, seção "Quem entra e como tirar alguém" (MOT-424, saas_geo_4 aplicada; revisão da PR 80).
+> Última atualização: 17/12/2026, módulo Links de PR (MOT-465): a tela lê `clipping.listar_materias`; seções "Segurança" e "Links de PR".
+> 17/12/2026, seção "Quem entra e como tirar alguém" (MOT-424, saas_geo_4 aplicada; revisão da PR 80).
 > 16/12/2026, "Publicação" com as checagens da revisão e "Voltar uma versão" (MOT-421, revisão da PR 67).
 > 16/12/2026, seção "Publicação" (MOT-421).
 > 16/12/2026, criação (MOT-419, parte de MOT-417): casca com login do Google, menu dos módulos, seletores e a seção 1 do módulo Presença em IA.
@@ -10,7 +11,7 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
 ## Segurança, em uma lista
 
 - A única configuração no navegador é o endereço do Supabase e a **chave pública** (`src/config.ts`). Nenhuma chave secreta entra aqui.
-- Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, `geo.listar_rodadas()` e `geo.ler_painel()`, e as duas últimas devolvem zero linhas para quem não é membro (migrações `saas_geo_1` e `saas_geo_3`, MOT-422; quem é membro, `saas_geo_4`, MOT-424, na seção abaixo).
+- Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, `geo.listar_rodadas()`, `geo.ler_painel()` e `clipping.listar_materias()`, e as três últimas devolvem zero linhas para quem não é membro (migrações `saas_geo_1` e `saas_geo_3`, MOT-422; `saas_clipping_1`, MOT-430; quem é membro, `saas_geo_4`, MOT-424, na seção abaixo).
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
 - Texto e número do banco entram só como texto do React (`textContent`). O teste `src/App.test.tsx` falha se aparecer `innerHTML`, `dangerouslySetInnerHTML`, `eval` ou `fetch` direto no código.
 - `public/_headers` fecha as requisições do navegador no próprio site e no Supabase (`connect-src`). O `npm run build` termina com `scripts/conferir_build.mjs`, que falha se o build tiver outro host, dados de demonstração ou chave secreta.
@@ -64,6 +65,10 @@ No modo de demonstração, `?tela=entrar` e `?tela=sem-acesso` (com `&motivo=for
 A rodada do monitor de GEO calcula a leitura em Python e grava em `geo.paineis` (MOT-418). O app pega a rodada mais nova da marca que tem painel e, nela, o painel de `gerado_em` mais novo, e desenha sem refazer conta nem frase: as frases vêm prontas no JSON (`leitura.secoes` e `textos.pagina`), e o app só formata número igual ao painel estático (`src/painel/numeros.ts`). Uma `versao` do JSON que o app não conhece aparece como aviso, sem desenhar. O contrato do JSON está no corpo da PR do MOT-419.
 
 Os dados de `src/demo/` são inventados (marca fictícia "Marca Exemplo") e só servem ao modo de demonstração e aos testes. Resposta coletada de verdade é dado de cliente e não entra no git.
+
+## Links de PR (MOT-465)
+
+A tela `/links-de-pr` lista as matérias da MOTIM (slug `motim`, constante `MARCA_LINKS_DE_PR` em `src/links/LinksDePr.tsx`), lidas só por `clipping.listar_materias`, que já traz a última checagem de link vivo de cada uma. Mostra o selo da situação do link (cada valor de `clipping.checagens.resultado`, mais "nunca checado" e um selo neutro para valor desconhecido), o título como texto do link (título vazio ou só de espaços cai para "veículo, data"), filtros por veículo, tipo, situação e período, busca no título e no veículo, e o resumo do topo, que segue os filtros. Só lê: gravar pelo app é outro card. As frases da tela estão em `src/links/textos.json`; o teste `src/LinksDePr.test.tsx` marca todas e confere que nenhuma frase está escrita no código.
 
 ## Publicação (MOT-421)
 

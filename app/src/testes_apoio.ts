@@ -1,6 +1,6 @@
 // Peças comuns dos testes do app (App.test.tsx e Secoes.test.tsx). Só os testes importam este arquivo.
 import type { Acesso, Estado } from "./acesso";
-import type { Fonte, Painel, Rodada } from "./fonte";
+import type { Fonte, Materia, Painel, Rodada } from "./fonte";
 
 export function acessoFixo(estado: Estado): Acesso & { saidas: number } {
   const a = {
@@ -23,7 +23,7 @@ export const RODADAS: Rodada[] = [
   { marca: "marca-exemplo", rodada: "2026-12-09", gravada_em: "2026-12-09T12:00:00Z", painel_gerado_em: null },
 ];
 
-export function fonteCom(leitura: unknown, rodadas = RODADAS): Fonte & { pedidos: string[] } {
+export function fonteCom(leitura: unknown, rodadas = RODADAS, materias: Materia[] = []): Fonte & { pedidos: string[] } {
   const f = {
     pedidos: [] as string[],
     async listarRodadas() {
@@ -33,6 +33,10 @@ export function fonteCom(leitura: unknown, rodadas = RODADAS): Fonte & { pedidos
     async lerPainel(marca: string, rodada: string): Promise<Painel> {
       f.pedidos.push(`ler ${marca} ${rodada}`);
       return { marca, rodada, versao_calculo: "teste", gerado_em: "2026-12-11T12:30:00Z", leitura };
+    },
+    async listarMaterias(marca: string): Promise<Materia[]> {
+      f.pedidos.push(`materias ${marca}`);
+      return materias;
     },
   };
   return f;

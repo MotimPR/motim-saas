@@ -1,0 +1,67 @@
+{
+  "titulo": "Links de PR",
+  "marca": "Matérias da MOTIM",
+  "carregando": "Carregando as matérias…",
+  "erro": "Não deu para ler as matérias agora. Tente de novo em instantes.",
+  "sem_materias": "Nenhuma matéria cadastrada para esta marca ainda.",
+  "sem_resultado": "Nenhuma matéria com estes filtros.",
+  "limpar": "Limpar filtros",
+  "resumo": {
+    "total": "{n} matérias",
+    "total_um": "1 matéria",
+    "de_total": "{n} de {total} matérias",
+    "situacao": "{n} {situacao}",
+    "rotulo": "Resumo da lista"
+  },
+  "filtros": {
+    "rotulo": "Filtros",
+    "busca": "Buscar no título e no veículo",
+    "veiculo": "Veículo",
+    "tipo": "Tipo",
+    "situacao": "Situação do link",
+    "de": "Publicada de",
+    "ate": "até",
+    "todos": "Todos",
+    "todas": "Todas",
+    "opcao_contada": "{nome} ({n})"
+  },
+  "colunas": ["Matéria", "Veículo", "Publicada em", "Tipo", "Link"],
+  "tabela": "Lista das matérias",
+  "sem_titulo": "{veiculo}, {data}",
+  "checada_em": "checado em {data}",
+  "url_final": "Endereço final: {url}",
+  "tipos": {
+    "materia": "Matéria",
+    "conteudo_de_marca": "Conteúdo de marca",
+    "release": "Release",
+    "post_do_veiculo": "Post do veículo"
+  },
+  "situacoes": {
+    "viva": "vivo",
+    "redirecionada": "redirecionado",
+    "inicio": "levou à página inicial",
+    "nao_encontrada": "não encontrado",
+    "erro_http": "erro do site",
+    "bloqueada": "bloqueado",
+    "robots_proibe": "o site não deixa checar",
+    "nao_pedida": "não checado na rodada",
+    "erro_rede": "erro de rede",
+    "redirecionamentos_demais": "redirecionamentos demais",
+    "nunca": "nunca checado",
+    "desconhecida": "situação desconhecida"
+  },
+  "explica_situacao": {
+    "viva": "A página abriu no mesmo endereço.",
+    "redirecionada": "A página abriu, mas noutro endereço.",
+    "inicio": "O endereço levou à página inicial do site: a matéria pode ter sido tirada do ar.",
+    "nao_encontrada": "O site respondeu que a página não existe (404 ou 410).",
+    "erro_http": "O site respondeu com outro erro.",
+    "bloqueada": "O site recusou a checagem (403 ou 429).",
+    "robots_proibe": "O robots.txt do site não permite a checagem.",
+    "nao_pedida": "A checagem não pediu esta página na rodada (teto da rodada, site bloqueado ou robots.txt ilegível).",
+    "erro_rede": "Não deu para falar com o site.",
+    "redirecionamentos_demais": "O endereço redirecionou vezes demais.",
+    "nunca": "A checagem de link vivo ainda não abriu esta matéria.",
+    "desconhecida": "A checagem gravou uma situação que esta tela não conhece."
+  }
+}
