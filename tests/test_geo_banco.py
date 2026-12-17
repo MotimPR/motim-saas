@@ -25,7 +25,7 @@ _CONFLITO = {t: ",".join(c) for t, c in _UNICAS.items()}
 
 
 class PostgrestFalso:
-    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, gt, order e limit.
+    """O pedaço do PostgREST que o gravador usa: POST com on_conflict e GET com eq, in, gt, gte, order e limit.
 
     Em ``paineis``, o POST é upsert (merge-duplicates: a linha que existe é atualizada). O select aceita apelido
     (``instante:coletado_em``) e caminho JSON (``versao:leitura->versao``, ``texto:registro->texto``). Com
@@ -108,6 +108,9 @@ class PostgrestFalso:
                 raise AssertionError("a leitura pagina por id=gt., nunca por offset (custo quadrático)")
             elif valor.startswith("gt."):
                 linhas = [l for l in linhas if l[nome] > int(valor[3:])]
+            elif valor.startswith("gte."):
+                # Como o Postgres em coluna text: comparação de texto (a rodada AAAA-MM-DD ordena como data).
+                linhas = [l for l in linhas if str(l[nome]) >= valor[4:]]
             elif valor.startswith("eq."):
                 linhas = [l for l in linhas if str(l[nome]) == valor[3:]]
             elif valor.startswith("in.(") and valor.endswith(")"):

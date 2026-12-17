@@ -50,6 +50,8 @@ LINHAS_PERMITIDAS = frozenset({
     "mkdir -p paineis_geo",
     'python -m motim_crawler.geo painel --dados historico_geo --marca "$slug" --json "paineis_geo/$slug.json" \\',
     "python -m motim_crawler.geo.banco --paineis paineis_geo",
+    # O formato da lista do conferir (MOT-452): o "*" é de regex, não glob; nenhuma pasta de texto claro.
+    "formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'",
 })
 # A lista fechada das actions (MOT-442, achado 55): cada uma pinada pelo SHA do commit da tag do comentário. Uma action
 # nova (cache, pages, github-script) ou uma tag no lugar do SHA não passa.
@@ -64,8 +66,12 @@ USES_PERMITIDOS = frozenset({
 CHAVES_DO_TOPO = frozenset({"name", "on", True, "permissions", "concurrency", "jobs"})
 CHAVES_DE_JOB = frozenset({"if", "needs", "environment", "runs-on", "timeout-minutes", "outputs", "env", "steps"})
 CHAVES_DE_PASSO = frozenset({"name", "id", "if", "uses", "with", "env", "run"})
-# Segredos que só o job gravar, preso à main pelo environment, pode ler.
+# Segredos que só os jobs presos à main pelo environment podem ler: o gravar, os dois; o conferir (MOT-452), que só lê
+# o banco, só a chave do banco, nunca a privada do artefato.
 SEGREDOS_DO_BANCO = ("SUPABASE_SECRET_KEY", "GEO_ARTEFATO_CHAVE_PRIVADA")
+SEGREDOS_DO_BANCO_POR_JOB = {"gravar": set(SEGREDOS_DO_BANCO), "conferir": {"SUPABASE_SECRET_KEY"}}
+IF_DO_CONFERIR = "${{ github.ref == 'refs/heads/main' && github.event.inputs.so_gravar != 'true' }}"
+IF_DO_RODAR = "${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}"
 IF_DO_GRAVAR = ("${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event.inputs.so_gravar == 'true' "
                 "|| needs.rodar.outputs.respostas == 'success') }}")
 
@@ -179,6 +185,43 @@ def test_o_gravar_fica_preso_ao_environment_da_main(jobs):
     # Comparado inteiro: um "|| github.event_name == 'workflow_dispatch'" a mais soltaria a chave do banco da main.
     assert _uma_linha(gravar["if"]) == IF_DO_GRAVAR
     assert gravar["needs"] == "rodar"
+
+
+def test_o_conferir_so_le_o_banco_e_fica_preso_ao_environment_da_main(jobs):
+    # MOT-452: a chave do banco fica fora do rodar, que chama as IAs; o conferir só lê e devolve a lista.
+    conferir = jobs["conferir"]
+    assert conferir["environment"] == "geo-banco"
+    # Comparado inteiro: um "|| github.event_name == 'workflow_dispatch'" a mais soltaria a chave do banco da main.
+    assert _uma_linha(conferir["if"]) == IF_DO_CONFERIR
+    assert "needs" not in conferir
+    assert conferir["outputs"] == {"ja_coletadas": "${{ steps.conferir.outputs.ja_coletadas }}"}
+    usados = {str(p["uses"]).split("@")[0] for p in _passos(conferir) if "uses" in p}
+    assert usados == {"actions/checkout", "actions/setup-python"}
+    passo = _passo(conferir, "conferir")
+    assert passo["env"] == {"SUPABASE_URL": "https://ouljcwujlcbjfbcguesa.supabase.co",
+                            "SUPABASE_SECRET_KEY": "${{ secrets.SUPABASE_SECRET_KEY }}"}
+    pythons = [l.strip() for l in passo["run"].splitlines() if "python" in l]
+    assert pythons == ['lista="$(python -m motim_crawler.geo.banco --ja-coletadas)"']
+    # Sem a lista no formato, nada vai ao output: o rodar coleta (decisão do Felipe), e linha nova não entra no output.
+    linhas = [l.strip() for l in passo["run"].splitlines()]
+    assert linhas.index('echo "ja_coletadas=$lista" >> "$GITHUB_OUTPUT"') > linhas.index(
+        'if [ "$codigo" -ne 0 ] || ! [[ "$lista" =~ $formato ]]; then')
+    assert sum("GITHUB_OUTPUT" in l for l in linhas) == 1
+
+
+def test_o_rodar_espera_o_conferir_mas_roda_sem_ele_e_confere_a_lista(jobs):
+    rodar = jobs["rodar"]
+    assert rodar["needs"] == "conferir"
+    # Sem "!cancelled()" o rodar seria pulado quando o conferir falha; a decisão do Felipe é coletar sem a lista.
+    assert _uma_linha(rodar["if"]) == IF_DO_RODAR
+    passo = _passo(rodar, "rodar")
+    assert passo["env"]["JA_COLETADAS"] == "${{ needs.conferir.outputs.ja_coletadas }}"
+    linhas = [l.strip() for l in passo["run"].splitlines()]
+    conferencia = linhas.index('[[ "$JA_COLETADAS" =~ $formato ]] || { echo "lista de dias já coletados inválida"; '
+                               'exit 2; }')
+    assert linhas.index('if [ -n "$JA_COLETADAS" ]; then argumentos+=(--ja-coletadas "$JA_COLETADAS"); fi') > conferencia
+    # 3 é o dia que já tem rodada: verde, sem artefato (o cifrar só roda com arquivo de rodada).
+    assert 'if [ "$codigo" -eq 3 ]; then' in linhas
 
 
 def test_todo_artefato_que_sobe_e_o_gpg_por_sete_dias(jobs):
@@ -296,20 +339,22 @@ def _texto_lido(fluxo) -> str:
     return "\n".join([*(str(k) for k in _chaves(fluxo)), *(v for _, v in _strings(fluxo))])
 
 
-def test_segredos_so_no_env_de_passo_e_environment_so_no_gravar(fluxo, jobs):
+def test_segredos_so_no_env_de_passo_e_environment_so_no_gravar_e_no_conferir(fluxo, jobs):
     for caminho, valor in _strings(fluxo):
         if re.search(r"secrets", valor, re.IGNORECASE):
             assert len(caminho) == 6 and caminho[0] == "jobs" and caminho[2] == "steps" and caminho[4] == "env", caminho
-    assert [n for n, j in jobs.items() if "environment" in j] == ["gravar"]
-    for passo in _passos(jobs["gravar"]):
-        assert not re.search(r"\b(pip|pip3|uv|poetry|npm|apt-get)\b", passo.get("run", "")), passo.get("name")
+    # O environment (e com ele a chave do banco) só nos dois jobs presos à main: o gravar e o conferir (MOT-452).
+    assert [n for n, j in jobs.items() if "environment" in j] == ["conferir", "gravar"]
+    for nome in ("conferir", "gravar"):
+        for passo in _passos(jobs[nome]):
+            assert not re.search(r"\b(pip|pip3|uv|poetry|npm|apt-get)\b", passo.get("run", "")), (nome, passo.get("name"))
     for job in jobs.values():
         for passo in _passos(job):
             if str(passo.get("uses", "")).startswith("actions/checkout@"):
                 assert passo.get("with") == {"persist-credentials": False}
 
 
-def test_segredos_por_nome_e_os_do_banco_so_no_gravar(fluxo, jobs):
+def test_segredos_por_nome_e_os_do_banco_so_no_gravar_e_no_conferir(fluxo, jobs):
     texto = _sem_comentarios(_texto()) + "\n" + _texto_lido(fluxo)
     # Os segredos só por nome: "secrets" sem ".NOME" logo depois é o objeto inteiro (toJSON(secrets), secrets[...],
     # format(..., secrets)), em qualquer caixa.
@@ -317,10 +362,7 @@ def test_segredos_por_nome_e_os_do_banco_so_no_gravar(fluxo, jobs):
     for nome, job in jobs.items():
         lidos = _segredos_citados(yaml.safe_dump(job, allow_unicode=True))
         do_banco = {s for s in lidos if s.startswith("SUPABASE_") or s in SEGREDOS_DO_BANCO}
-        if nome == "gravar":
-            assert do_banco == set(SEGREDOS_DO_BANCO)
-        else:
-            assert not do_banco, (nome, do_banco)
+        assert do_banco == SEGREDOS_DO_BANCO_POR_JOB.get(nome, set()), (nome, do_banco)
         # Todo job que lê segredo de banco está no environment preso à main.
         if do_banco:
             assert job.get("environment") == "geo-banco", nome

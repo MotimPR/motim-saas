@@ -52,6 +52,16 @@
 # novo no mesmo dia refaz o pool inteiro (e paga de novo); para uma segunda
 # rodada no dia, use a entrada "rodada" com sufixo (2026-12-15-b).
 #
+# Dia que já tem rodada (MOT-452): na main, o job "conferir" lê no banco as
+# rodadas sem sufixo dos últimos dias que já têm resposta, e o "rodar" não
+# coleta a marca cuja rodada do dia está nessa lista: nem a execução agendada
+# (o agendador atrasa e pode sair depois de uma manual) nem a manual sem
+# sufixo. A execução sai verde, com o aviso no resumo, e nenhuma IA é chamada.
+# Para coletar de novo de propósito, use sufixo. Se o "conferir" não conseguir
+# ler o banco, o "rodar" coleta mesmo assim, com aviso: pagar de novo (~US$ 2)
+# custa menos que perder o dia (decisões do Felipe de 17/12/2026). A chave do
+# banco fica no "conferir", que só lê; o "rodar" recebe só a lista.
+#
 # Para remontar e regravar os painéis a partir do banco, sem chamar as IAs
 # (o caso em que o cálculo do painel mudou na main durante uma execução):
 # disparo manual na main com "so_gravar" marcado. As outras entradas não valem
@@ -118,8 +128,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Só lê: quais marca:rodada sem sufixo já têm resposta no banco (MOT-452). Só na main, a única que grava; fora dela
+  # o environment recusaria o job, e não há dia do banco a proteger.
+  conferir:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.inputs.so_gravar != 'true' }}
+    environment: geo-banco
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+    outputs:
+      ja_coletadas: ${{ steps.conferir.outputs.ja_coletadas }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Ler as rodadas do dia que já estão no banco
+        id: conferir
+        env:
+          SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        # Erro de leitura não deixa o job vermelho nem para o rodar: sem a lista, a rodada coleta, com aviso.
+        run: |
+          set +e
+          lista="$(python -m motim_crawler.geo.banco --ja-coletadas)"
+          codigo=$?
+          set -e
+          formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
+          if [ "$codigo" -ne 0 ] || ! [[ "$lista" =~ $formato ]]; then
+            echo "::warning::Não deu para ler no banco os dias já coletados: a coleta segue sem essa conferência."
+            echo "Não deu para ler no banco os dias já coletados: a coleta segue sem essa conferência." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "ja_coletadas=$lista" >> "$GITHUB_OUTPUT"
+
   rodar:
-    if: ${{ github.event.inputs.so_gravar != 'true' }}
+    needs: conferir
+    # Roda também com o conferir vermelho ou pulado (fora da main): sem a lista, coleta (decisão do Felipe, MOT-452).
+    if: ${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}
     runs-on: ubuntu-latest
     outputs:
       # success quando o artefato cifrado geo-rodada-* desta execução foi guardado.
@@ -159,6 +208,8 @@ jobs:
           # Só a execução agendada tem cron; ele vira --agenda, e a rodada leva o dia da hora marcada (MOT-445).
           EVENTO: ${{ github.event_name }}
           AGENDA: ${{ github.event.schedule }}
+          # As marca:rodada sem sufixo que já têm resposta no banco (job conferir); vazio fora da main ou sem leitura.
+          JA_COLETADAS: ${{ needs.conferir.outputs.ja_coletadas }}
           MOTIM_ANTHROPIC_TOKEN: ${{ secrets.CLAUDE_API_KEY }}
           MOTIM_OPENAI_TOKEN: ${{ secrets.CHATGPT_API_KEY }}
           MOTIM_PERPLEXITY_TOKEN: ${{ secrets.PERPLEXITY_API_KEY }}
@@ -172,6 +223,9 @@ jobs:
           if [ -n "$RODADA" ]; then [[ "$RODADA" =~ ^[0-9a-z-]+$ ]] || { echo "rodada inválida"; exit 2; }; argumentos+=(--rodada "$RODADA"); fi
           # O cron vem deste arquivo, não de quem dispara; a forma é conferida no Python (rodadas.rodada_agendada).
           if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi
+          formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
+          [[ "$JA_COLETADAS" =~ $formato ]] || { echo "lista de dias já coletados inválida"; exit 2; }
+          if [ -n "$JA_COLETADAS" ]; then argumentos+=(--ja-coletadas "$JA_COLETADAS"); fi
           for motor in $MOTORES; do
             [[ "$motor" =~ ^[a-z]+$ ]] || { echo "motor inválido"; exit 2; }
             argumentos+=(--motor "$motor")
@@ -182,6 +236,12 @@ jobs:
           # O resumo da execução é público: só o código da rodada. As contagens de operação (chamadas, desfechos, custo e
           # o tipo de cada falha) estão no log deste passo; a presença e os concorrentes ficam no app (MOT-418, PR B).
           echo "Rodada terminou com o código $codigo. A leitura está no app." >> "$GITHUB_STEP_SUMMARY"
+          # 3: a rodada do dia já tem resposta no banco em toda marca (MOT-452). Nenhuma IA foi chamada e nada sobe.
+          if [ "$codigo" -eq 3 ]; then
+            echo "::notice::A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão com sufixo na rodada."
+            echo "A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão com sufixo na rodada (por exemplo, AAAA-MM-DD-b)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # 5 é rodada parcial: todo motor respondeu alguma coisa e parte das perguntas ficou sem resposta. As respostas
           # gravadas valem; a execução fica verde, com aviso.
           if [ "$codigo" -eq 5 ]; then
