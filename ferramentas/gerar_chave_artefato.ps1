@@ -10,17 +10,21 @@ SUPABASE_SECRET_KEY tem que estar nele e não no nível do repositório, e o gh 
 admin no repositório. O script para se não achar o gpg ou o gh, se o environment não existir ou aceitar outra branch
 além da main, ou se SUPABASE_SECRET_KEY ou GEO_ARTEFATO_CHAVE_PRIVADA estiverem no nível do repositório.
 
-Rodar uma vez, com o geo-monitor pausado. Rodar de novo troca o par: o artefato de antes (no máximo 1 dia) deixa de
+Rodar uma vez, com o geo-monitor pausado. Rodar de novo troca o par: o artefato de antes (no máximo 7 dias) deixa de
 abrir, o que não faz falta. A privada não fica em lugar nenhum além do GitHub: para ler um artefato à mão, gera-se
 outro par.
 
 Uso:  powershell -ExecutionPolicy Bypass -File ferramentas\gerar_chave_artefato.ps1
+      (antes, só as conferências, sem gerar nada: o mesmo com -SoConferir)
 #>
 param(
     [string]$Repositorio = "MotimPR/motim-saas",
     [string]$Environment = "geo-banco",
     # Ensaio: gera o par e mostra só a impressão digital, sem tocar no GitHub (para conferir o gpg da máquina).
-    [switch]$Ensaio
+    [switch]$Ensaio,
+    # SoConferir: só as conferências do GitHub (environment, regra de branch, segredos do repositório), só leitura;
+    # não gera nem grava nada.
+    [switch]$SoConferir
 )
 # Sem redirecionar o stderr dos programas: no PowerShell 5.1, 2> com "Stop" vira erro ao primeiro aviso do gpg.
 $ErrorActionPreference = "Stop"
@@ -46,28 +50,41 @@ function ConvertTo-GpgPath([string]$Gpg, [string]$Pasta) {
 $gpg = Find-Gpg
 $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
 if (-not $gh) { throw "gh não encontrado." }
-if (-not $Ensaio) {
+# O JSON do gh é lido no PowerShell, sem --jq: o Windows PowerShell 5.1 tira as aspas de dentro de um argumento
+# passado a um programa nativo, e um filtro como join(",") chegava ao gh como join(,) (17/12, ao rodar de verdade).
+function Read-GhJson([string[]]$Argumentos, [string]$Erro) {
+    $saida = & $gh @Argumentos
+    if ($LASTEXITCODE -ne 0) { throw $Erro }
+    return (($saida -join "`n") | ConvertFrom-Json)
+}
+
+function Assert-Environment {
     # O environment só protege a chave se existir com a regra de branch "só main" E se nenhum segredo de mesmo nome
     # ficar no nível do repositório, que qualquer branch lê (revisão da #91).
-    $politica = & $gh api "repos/$Repositorio/environments/$Environment" --jq '.deployment_branch_policy.custom_branch_policies'
-    if ($LASTEXITCODE -ne 0) {
-        throw "O environment '$Environment' não existe em $Repositorio (ou o gh não tem acesso). Crie-o antes, com a regra de branch só main."
-    }
-    if ("$politica".Trim() -ne "true") {
+    $ambiente = Read-GhJson @("api", "repos/$Repositorio/environments/$Environment") `
+        "O environment '$Environment' não existe em $Repositorio (ou o gh não tem acesso). Crie-o antes, com a regra de branch só main."
+    if (-not $ambiente.deployment_branch_policy -or $ambiente.deployment_branch_policy.custom_branch_policies -ne $true) {
         throw "O environment '$Environment' não tem regra de branch própria (Deployment branches: 'Selected branches', só main)."
     }
-    $ramos = & $gh api "repos/$Repositorio/environments/$Environment/deployment-branch-policies" --jq '[.branch_policies[].name] | sort | join(",")'
-    if ($LASTEXITCODE -ne 0 -or "$ramos".Trim() -ne "main") {
-        throw "O environment '$Environment' aceita '$ramos'; tem que aceitar só a main."
-    }
-    $doRepositorio = & $gh secret list -R $Repositorio --json name --jq '.[].name'
-    if ($LASTEXITCODE -ne 0) { throw "não consegui listar os segredos do repositório." }
+    $regras = Read-GhJson @("api", "repos/$Repositorio/environments/$Environment/deployment-branch-policies") `
+        "não consegui ler a regra de branch do environment '$Environment'."
+    $ramos = (@($regras.branch_policies | ForEach-Object { $_.name }) | Sort-Object) -join ","
+    if ($ramos -ne "main") { throw "O environment '$Environment' aceita '$ramos'; tem que aceitar só a main." }
+    $segredos = Read-GhJson @("secret", "list", "-R", $Repositorio, "--json", "name") "não consegui listar os segredos do repositório."
+    $doRepositorio = @($segredos | ForEach-Object { $_.name })
     foreach ($nome in @("SUPABASE_SECRET_KEY", "GEO_ARTEFATO_CHAVE_PRIVADA")) {
-        if (@($doRepositorio) -contains $nome) {
+        if ($doRepositorio -contains $nome) {
             throw "O segredo $nome ainda está no nível do repositório, que qualquer branch lê. Mova-o para o environment '$Environment' e apague o do repositório."
         }
     }
+    Write-Output "Conferido: o environment '$Environment' aceita só a main, e nenhuma das duas chaves está no nível do repositório."
 }
+
+if ($SoConferir) {
+    Assert-Environment
+    return
+}
+if (-not $Ensaio) { Assert-Environment }
 
 $pasta = Join-Path ([System.IO.Path]::GetTempPath()) ("geo-chave-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $pasta | Out-Null
