@@ -13,6 +13,16 @@ Decisões do Felipe em 17/12/2026:
   desenho não o contava;
 - teto de gasto por rodada (``TETO_RODADA_USD``): a chamada que passaria do teto não sai.
 
+O teto (revisão da PR 109):
+- antes de cada chamada, o orçamento reserva o pior caso dela (``_pior_caso``) e recusa se o gasto mais o reservado
+  mais esse pior caso passar do teto; depois da chamada, a reserva vira o custo de verdade;
+- falha que pode ter sido cobrada conta: rede ou tempo esgotado, 5xx e 200 que não é JSON somam o pior caso; o 200 do
+  Luna com ``failed`` ou ``cancelled`` soma o uso que veio, ou o pior caso. 4xx (pedido recusado antes de rodar) não
+  soma nada;
+- reserva e acerto ficam sob uma trava, para chamadas em paralelo não passarem juntas pelo mesmo resto de teto;
+- ``conferir_par`` confere, antes do Haiku, que o Haiku e o Luna cabem juntos, para a resposta não ficar com um
+  classificador só.
+
 Regras:
 - falha da API (rede, cota, chave, corpo recusado) vira ``FalhaClassificador`` e sobe para quem chamou: o
   ``classificar`` não a transforma em "a revisar";
@@ -24,6 +34,8 @@ Regras:
 
 from __future__ import annotations
 
+import math
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -43,22 +55,29 @@ MAX_SAIDA = 1500
 TIMEOUT_SEGUNDOS = 60.0
 TETO_RODADA_USD = 0.50
 
-# US$ por milhão de tokens (entrada, saída), conferidos em 17/12/2026: Haiku 5.5 pela tabela da skill da API da
-# Anthropic (cache de 03/11/2026); GPT-6 Luna pela página do modelo na OpenAI. Acima do limite de entrada a tarifa
-# muda: Haiku US$ 0,50 e 2,50 acima de 100 mil tokens; Luna 2x a entrada e 1,5x a saída acima de 272 mil.
+# US$ por milhão de tokens (entrada, saída), conferidos em 17/12/2026. Acima do limite de entrada a tarifa muda.
+# - Haiku 5.5: tabela de modelos da skill da API da Anthropic (cache de 03/11/2026): 0,10 e 0,50; acima de 100 mil
+#   tokens de entrada, 0,50 e 2,50. Esforço: o padrão do Haiku 5.5 é medium, e low é aceito.
+# - GPT-6 Luna: https://developers.openai.com/api/docs/models/gpt-6-luna (id gpt-6-luna; reasoning.effort aceita
+#   none a max, padrão medium; 0,10 de entrada e 0,50 de saída; acima de 272 mil tokens de entrada, 2x a entrada e
+#   1,5x a saída) e https://developers.openai.com/api/docs/pricing. O id foi conferido também na API pelo Felipe em
+#   17/12 (GET /v1/models/gpt-6-luna, sem data de desligamento). O preço igual ao do Haiku é coincidência das tabelas.
 PRECO_HAIKU = (0.10, 0.50)
 PRECO_HAIKU_LONGO = (0.50, 2.50)
 LIMITE_HAIKU = 100_000
 PRECO_LUNA = (0.10, 0.50)
 PRECO_LUNA_LONGO = (0.20, 0.75)
 LIMITE_LUNA = 272_000
+# O detalhe de uma falha vai para geo.chamadas_classificacao.erro, que aceita até 500 caracteres.
+MAX_DETALHE = 500
 
 
 class FalhaClassificador(RuntimeError):
     """A chamada não trouxe saída do modelo. ``desfecho`` é o de ``motores`` (transitório, erro de conta, erro)."""
 
     def __init__(self, classificador: str, desfecho: str, detalhe: str) -> None:
-        super().__init__(f"{classificador}: {desfecho}: {detalhe}")
+        detalhe = detalhe.strip()[:MAX_DETALHE] or "sem detalhe"
+        super().__init__(f"{classificador}: {desfecho}: {detalhe}"[:MAX_DETALHE])
         self.classificador = classificador
         self.desfecho = desfecho
         self.detalhe = detalhe
@@ -81,21 +100,42 @@ class Chamada:
 
 
 class Orcamento:
-    """O gasto da rodada, somado entre os classificadores. Antes de cada chamada, confere o teto."""
+    """O gasto da rodada, somado entre os classificadores. Cada chamada reserva o pior caso antes de sair e acerta o
+    custo de verdade depois; a chamada que poderia passar do teto não sai. Seguro entre threads."""
 
     def __init__(self, teto_usd: float = TETO_RODADA_USD) -> None:
-        if teto_usd <= 0:
-            raise ValueError("o teto precisa ser positivo")
-        self.teto_usd = teto_usd
+        if not (isinstance(teto_usd, (int, float)) and math.isfinite(teto_usd) and teto_usd > 0):
+            raise ValueError("o teto precisa ser um número finito e positivo")
+        self.teto_usd = float(teto_usd)
         self.gasto_usd = 0.0
+        self.reservado_usd = 0.0
+        self._trava = threading.Lock()
 
-    def conferir(self, classificador: str) -> None:
-        if self.gasto_usd >= self.teto_usd:
+    def _recusar_se_passa(self, classificador: str, valor_usd: float) -> None:
+        # Chamado com a trava. Igual ao teto cabe; acima, não.
+        if self.gasto_usd + self.reservado_usd + valor_usd > self.teto_usd:
             raise TetoDeCusto(classificador, motores.ERRO,
-                              f"teto da rodada atingido: US$ {self.gasto_usd:.4f} de US$ {self.teto_usd:.2f}")
+                              f"teto da rodada: gasto US$ {self.gasto_usd:.6f}, reservado US$ "
+                              f"{self.reservado_usd:.6f}, a chamada pode custar US$ {valor_usd:.6f}, teto US$ "
+                              f"{self.teto_usd:.2f}")
 
-    def somar(self, valor_usd: float) -> None:
-        self.gasto_usd += valor_usd
+    def conferir(self, classificador: str, valor_usd: float) -> None:
+        """Recusa (``TetoDeCusto``) se ``valor_usd`` não cabe no que sobra, sem reservar nada."""
+        with self._trava:
+            self._recusar_se_passa(classificador, valor_usd)
+
+    def reservar(self, classificador: str, valor_usd: float) -> float:
+        """Reserva ``valor_usd`` para uma chamada, ou recusa com ``TetoDeCusto``. Devolve a reserva, para o acerto."""
+        with self._trava:
+            self._recusar_se_passa(classificador, valor_usd)
+            self.reservado_usd += valor_usd
+            return valor_usd
+
+    def acertar(self, reserva_usd: float, custo_usd: float) -> None:
+        """Troca a reserva pelo custo de verdade (zero quando a chamada não foi cobrada)."""
+        with self._trava:
+            self.reservado_usd = max(0.0, self.reservado_usd - reserva_usd)
+            self.gasto_usd += custo_usd
 
 
 def _custo(entrada: int | None, saida: int | None, preco: tuple[float, float], preco_longo: tuple[float, float],
@@ -132,20 +172,37 @@ class _Classificador:
         """A chamada do último pedido: quem grava lê daqui o modelo, os tokens e o custo."""
         return self.chamadas[-1] if self.chamadas else None
 
+    def pior_caso(self, pedido: Pedido) -> float:
+        return _pior_caso(pedido, self.preco_longo)
+
     def __call__(self, pedido: Pedido) -> str:
         if not chave_bem_formada(self._chave):
             raise FalhaClassificador(self.nome, motores.ERRO_CONTA, "chave ausente ou malformada")
-        self.orcamento.conferir(self.nome)
-        dados, falha = motores._enviar(self._transporte, self.url, self._cabecalhos(), self._corpo(pedido),
-                                       TIMEOUT_SEGUNDOS)
-        if falha is not None:
-            raise FalhaClassificador(self.nome, falha.desfecho, falha.detalhe)
-        assert dados is not None
-        texto, modelo, entrada, saida, parada = self._ler(dados)
-        custo = _custo(entrada, saida, self.preco, self.preco_longo, self.limite)
-        self.orcamento.somar(custo if custo is not None else _pior_caso(pedido, self.preco_longo))
-        self.chamadas.append(Chamada(self.nome, modelo or self.modelo, entrada, saida, custo, parada))
-        return texto
+        pior = self.pior_caso(pedido)
+        reserva = self.orcamento.reservar(self.nome, pior)
+        # Até o acerto, o que conta é o pior caso: uma exceção no meio deixa a chamada cobrada pelo teto.
+        cobrado = pior
+        try:
+            dados, falha = motores._enviar(self._transporte, self.url, self._cabecalhos(), self._corpo(pedido),
+                                           TIMEOUT_SEGUNDOS)
+            if falha is not None:
+                # 4xx: a API recusou o pedido antes de rodar o modelo. O resto (rede, tempo esgotado, 5xx, 200 que
+                # não é JSON) pode ter sido cobrado.
+                if falha.status is not None and 400 <= falha.status < 500:
+                    cobrado = 0.0
+                raise FalhaClassificador(self.nome, falha.desfecho, falha.detalhe)
+            assert dados is not None
+            modelo, entrada, saida = self._uso(dados)
+            custo = _custo(entrada, saida, self.preco, self.preco_longo, self.limite)
+            cobrado = custo if custo is not None else pior
+            ruim = self._falhou(dados)
+            if ruim is not None:
+                raise FalhaClassificador(self.nome, motores.ERRO, ruim)
+            texto, parada = self._ler(dados)
+            self.chamadas.append(Chamada(self.nome, modelo or self.modelo, entrada, saida, custo, parada))
+            return texto
+        finally:
+            self.orcamento.acertar(reserva, cobrado)
 
     def _cabecalhos(self) -> dict[str, str]:
         raise NotImplementedError
@@ -153,7 +210,16 @@ class _Classificador:
     def _corpo(self, pedido: Pedido) -> dict:
         raise NotImplementedError
 
-    def _ler(self, dados: dict) -> tuple[str, str, int | None, int | None, str]:
+    def _uso(self, dados: dict) -> tuple[str, int | None, int | None]:
+        """O modelo devolvido e os tokens de entrada e de saída (None quando a API não diz)."""
+        raise NotImplementedError
+
+    def _falhou(self, dados: dict) -> str | None:
+        """O motivo, quando a resposta 200 diz que a geração falhou; None quando há saída para ler."""
+        return None
+
+    def _ler(self, dados: dict) -> tuple[str, str]:
+        """O texto da saída e o motivo da parada."""
         raise NotImplementedError
 
 
@@ -171,17 +237,24 @@ class Haiku(_Classificador):
                 "messages": [{"role": "user", "content": pedido.usuario}],
                 "output_config": {"effort": ESFORCO}}
 
-    def _ler(self, dados: dict) -> tuple[str, str, int | None, int | None, str]:
+    def _uso(self, dados: dict) -> tuple[str, int | None, int | None]:
+        uso = motores._dict(dados.get("usage"))
+        # Sem input_tokens válido, a entrada é desconhecida (o pior caso vale), mesmo que venham os de cache.
+        entrada = None
+        if motores._inteiro(uso.get("input_tokens")) is not None:
+            entrada = motores._soma(uso.get("input_tokens"), uso.get("cache_read_input_tokens"),
+                                    uso.get("cache_creation_input_tokens"))
+        # output_tokens já inclui o raciocínio.
+        return motores._texto(dados.get("model")), entrada, motores._inteiro(uso.get("output_tokens"))
+
+    def _ler(self, dados: dict) -> tuple[str, str]:
         # Os blocos de raciocínio ficam de fora: a saída é só o texto.
         texto = "".join(motores._texto(b.get("text")) for b in motores._lista(dados.get("content"))
                         if isinstance(b, dict) and b.get("type") == "text")
-        uso = motores._dict(dados.get("usage"))
-        entrada = motores._soma(uso.get("input_tokens"), uso.get("cache_read_input_tokens"),
-                                uso.get("cache_creation_input_tokens"))
         parada = str(dados.get("stop_reason"))
         if parada == "refusal":
             parada += ": " + str(motores._dict(dados.get("stop_details")).get("category", "sem categoria"))
-        return texto, motores._texto(dados.get("model")), entrada, motores._inteiro(uso.get("output_tokens")), parada
+        return texto, parada
 
 
 class Luna(_Classificador):
@@ -197,11 +270,21 @@ class Luna(_Classificador):
         return {"model": self.modelo, "instructions": pedido.sistema, "input": pedido.usuario,
                 "max_output_tokens": MAX_SAIDA, "reasoning": {"effort": ESFORCO}, "store": False}
 
-    def _ler(self, dados: dict) -> tuple[str, str, int | None, int | None, str]:
+    def _uso(self, dados: dict) -> tuple[str, int | None, int | None]:
+        uso = motores._dict(dados.get("usage"))
+        # Na OpenAI os tokens de raciocínio já estão dentro de output_tokens.
+        return (motores._texto(dados.get("model")), motores._inteiro(uso.get("input_tokens")),
+                motores._inteiro(uso.get("output_tokens")))
+
+    def _falhou(self, dados: dict) -> str | None:
         situacao = dados.get("status")
-        if situacao not in ("completed", "incomplete"):
-            codigo = motores._dict(dados.get("error")).get("code", "sem código")
-            raise FalhaClassificador(self.nome, motores.ERRO, f"situação {situacao}: {codigo}")
+        if situacao in ("completed", "incomplete"):
+            return None
+        codigo = motores._dict(dados.get("error")).get("code", "sem código")
+        return f"situação {situacao}: {codigo}"
+
+    def _ler(self, dados: dict) -> tuple[str, str]:
+        situacao = dados.get("status")
         texto, recusa = [], False
         for item in motores._lista(dados.get("output")):
             if not isinstance(item, dict) or item.get("type") != "message":
@@ -215,10 +298,15 @@ class Luna(_Classificador):
         parada = "refusal" if recusa else str(situacao)
         if situacao == "incomplete":
             parada += ": " + str(motores._dict(dados.get("incomplete_details")).get("reason", "sem motivo"))
-        uso = motores._dict(dados.get("usage"))
-        # Na OpenAI os tokens de raciocínio já estão dentro de output_tokens.
-        return ("".join(texto), motores._texto(dados.get("model")), motores._inteiro(uso.get("input_tokens")),
-                motores._inteiro(uso.get("output_tokens")), parada)
+        return "".join(texto), parada
+
+
+def conferir_par(haiku: Haiku, luna: Luna, pedido: Pedido) -> None:
+    """Antes do Haiku: recusa (``TetoDeCusto``) se o pior caso dos dois juntos não cabe no orçamento, para a resposta
+    não ficar classificada por um só. Os dois precisam dividir o mesmo orçamento."""
+    if haiku.orcamento is not luna.orcamento:
+        raise ValueError("o Haiku e o Luna precisam do mesmo orçamento")
+    haiku.orcamento.conferir(f"{haiku.nome}+{luna.nome}", haiku.pior_caso(pedido) + luna.pior_caso(pedido))
 
 
 def classificadores(chaves: Mapping[str, str], transporte: Transporte,

@@ -6,7 +6,10 @@ Só transporte falso: nenhum teste chama API. As marcas e a resposta foram escri
 from __future__ import annotations
 
 import json
+import math
 import re
+import threading
+import time
 
 import pytest
 
@@ -198,17 +201,176 @@ def test_sem_chave_no_ambiente_falha_na_chamada_e_nao_antes():
     assert transporte.requisicoes == []
 
 
-def test_teto_da_rodada_barra_a_chamada_seguinte_sem_sair_para_a_rede():
-    # Cada chamada do Haiku custa US$ 0,00024; com teto de US$ 0,0004, a segunda passa e a terceira não sai.
-    transporte = Transporte(claude=[claude(), claude(), claude()])
-    haiku, _ = par(transporte, teto=0.0004)
-    haiku(PEDIDO)
+PIOR_HAIKU = cs._pior_caso(PEDIDO, cs.PRECO_HAIKU_LONGO)
+PIOR_LUNA = cs._pior_caso(PEDIDO, cs.PRECO_LUNA_LONGO)
+CUSTO_HAIKU = (900 * 0.10 + 300 * 0.50) / 1e6
+
+
+def test_teto_reserva_o_pior_caso_e_barra_a_chamada_que_poderia_passar():
+    # A primeira cabe (o pior caso dela cabe no teto); depois dela, o gasto real mais o pior caso da segunda passa do
+    # teto, e a segunda não sai, mesmo que ela fosse custar pouco.
+    transporte = Transporte(claude=[claude(), claude()])
+    haiku, _ = par(transporte, teto=PIOR_HAIKU + CUSTO_HAIKU / 2)
     haiku(PEDIDO)
     with pytest.raises(cs.TetoDeCusto) as erro:
         haiku(PEDIDO)
 
-    assert len(transporte.requisicoes) == 2 and erro.value.desfecho == motores.ERRO
+    assert len(transporte.requisicoes) == 1 and erro.value.desfecho == motores.ERRO
     assert "teto da rodada" in erro.value.detalhe
+    assert haiku.orcamento.gasto_usd == pytest.approx(CUSTO_HAIKU) and haiku.orcamento.reservado_usd == 0
+
+
+def test_pior_caso_exatamente_igual_ao_teto_cabe():
+    transporte = Transporte(claude=[claude()])
+    haiku, _ = par(transporte, teto=PIOR_HAIKU)
+    haiku(PEDIDO)
+    assert len(transporte.requisicoes) == 1
+
+
+def test_o_gasto_nunca_passa_do_teto_mesmo_com_chamadas_no_limite():
+    # Cada chamada volta com o custo máximo (o teto de saída e uma entrada longa): o gasto encosta no teto sem passar.
+    caras = [claude(entrada=len(PEDIDO.sistema) + len(PEDIDO.usuario), saida=cs.MAX_SAIDA) for _ in range(40)]
+    transporte = Transporte(claude=caras)
+    haiku, _ = par(transporte, teto=0.002)
+    with pytest.raises(cs.TetoDeCusto):
+        for _ in range(40):
+            haiku(PEDIDO)
+            assert haiku.orcamento.gasto_usd <= 0.002
+    assert haiku.orcamento.gasto_usd <= 0.002 and len(transporte.requisicoes) < 40
+
+
+@pytest.mark.parametrize(("preparada", "cobrado"), [
+    (FalhaRede("timeout"), "pior"),
+    (http(500, {"error": {"type": "api_error"}}), "pior"),
+    (http(529, {"error": {"type": "overloaded_error"}}), "pior"),
+    (RespostaHttp(200, {}, b"<html>proxy</html>"), "pior"),
+    (http(429, {"error": {"type": "rate_limit_error"}}), "nada"),
+    (http(400, {"error": {"type": "invalid_request_error"}}), "nada"),
+    (http(401, {"error": {"type": "authentication_error"}}), "nada"),
+])
+def test_falha_que_pode_ter_sido_cobrada_soma_o_pior_caso_e_4xx_nao_soma(preparada, cobrado):
+    transporte = Transporte(claude=[preparada])
+    haiku, _ = par(transporte)
+    with pytest.raises(cs.FalhaClassificador):
+        haiku(PEDIDO)
+    assert haiku.orcamento.gasto_usd == pytest.approx(PIOR_HAIKU if cobrado == "pior" else 0)
+    assert haiku.orcamento.reservado_usd == 0 and haiku.chamadas == []
+
+
+def test_timeouts_em_serie_param_no_teto():
+    # Revisão da PR 109: com o teto mínimo, 50 timeouts passavam e o gasto ficava em zero.
+    transporte = Transporte(claude=[FalhaRede("timeout") for _ in range(50)])
+    haiku, _ = par(transporte, teto=PIOR_HAIKU * 3)
+    falhas = 0
+    with pytest.raises(cs.TetoDeCusto):
+        for _ in range(50):
+            try:
+                haiku(PEDIDO)
+            except cs.TetoDeCusto:
+                raise
+            except cs.FalhaClassificador:
+                falhas += 1
+    assert falhas == 3 and len(transporte.requisicoes) == 3
+
+
+@pytest.mark.parametrize(("uso", "esperado"), [
+    ({"input_tokens": 800, "output_tokens": 50}, (800 * 0.10 + 50 * 0.50) / 1e6),
+    (None, None),
+])
+@pytest.mark.parametrize("situacao", ["failed", "cancelled"])
+def test_luna_failed_ou_cancelled_soma_o_uso_ou_o_pior_caso(situacao, uso, esperado):
+    corpo: dict = {"status": situacao, "error": {"code": "server_error"}}
+    if uso is not None:
+        corpo["usage"] = uso
+    transporte = Transporte(openai=[http(200, corpo)])
+    _, modelo = par(transporte)
+    with pytest.raises(cs.FalhaClassificador):
+        modelo(PEDIDO)
+    assert modelo.orcamento.gasto_usd == pytest.approx(esperado if esperado is not None else PIOR_LUNA)
+    assert modelo.orcamento.reservado_usd == 0
+
+
+def test_uso_sem_input_tokens_valido_e_desconhecido_e_soma_o_pior_caso():
+    resposta = http(200, {"model": cs.MODELO_HAIKU, "stop_reason": "end_turn",
+                          "content": [{"type": "text", "text": SAIDA_VALIDA}],
+                          "usage": {"input_tokens": "900", "cache_read_input_tokens": 50, "output_tokens": 300}})
+    transporte = Transporte(claude=[resposta])
+    haiku, _ = par(transporte)
+    haiku(PEDIDO)
+    assert haiku.ultima.tokens_entrada is None and haiku.ultima.custo_usd is None
+    assert haiku.orcamento.gasto_usd == pytest.approx(PIOR_HAIKU)
+
+
+def test_raciocinio_ja_esta_na_saida_e_nao_conta_duas_vezes():
+    claude_resp = http(200, {"model": cs.MODELO_HAIKU, "stop_reason": "end_turn",
+                             "content": [{"type": "text", "text": SAIDA_VALIDA}],
+                             "usage": {"input_tokens": 900, "output_tokens": 300}})
+    luna_resp = http(200, {"model": cs.MODELO_LUNA, "status": "completed",
+                           "output": [{"type": "message", "content": [{"type": "output_text", "text": SAIDA_VALIDA}]}],
+                           "usage": {"input_tokens": 800, "output_tokens": 400,
+                                     "output_tokens_details": {"reasoning_tokens": 350}}})
+    transporte = Transporte(claude=[claude_resp], openai=[luna_resp])
+    haiku, modelo = par(transporte)
+    haiku(PEDIDO)
+    modelo(PEDIDO)
+    assert modelo.ultima.tokens_saida == 400
+    assert modelo.orcamento.gasto_usd == pytest.approx(CUSTO_HAIKU + (800 * 0.10 + 400 * 0.50) / 1e6)
+
+
+def test_chamadas_em_paralelo_nao_passam_juntas_pelo_mesmo_resto_de_teto():
+    # Teto para um pior caso e meio: só uma chamada pode estar no ar por vez.
+    no_ar, maximo, trava = [0], [0], threading.Lock()
+
+    def transporte(req: Requisicao) -> RespostaHttp:
+        with trava:
+            no_ar[0] += 1
+            maximo[0] = max(maximo[0], no_ar[0])
+        time.sleep(0.05)
+        with trava:
+            no_ar[0] -= 1
+        return claude()
+
+    orcamento = cs.Orcamento(PIOR_HAIKU * 1.5)
+    haiku = cs.Haiku(CHAVE_A, transporte, orcamento)
+    recusas = []
+
+    def um() -> None:
+        try:
+            haiku(PEDIDO)
+        except cs.TetoDeCusto:
+            recusas.append(1)
+
+    linhas = [threading.Thread(target=um) for _ in range(8)]
+    for linha in linhas:
+        linha.start()
+    for linha in linhas:
+        linha.join()
+    assert maximo[0] == 1 and recusas
+    assert orcamento.gasto_usd + orcamento.reservado_usd <= PIOR_HAIKU * 1.5 and orcamento.reservado_usd == 0
+
+
+def test_conferir_par_barra_antes_do_haiku_quando_os_dois_nao_cabem():
+    transporte = Transporte(claude=[claude()], openai=[luna()])
+    haiku, modelo = par(transporte, teto=PIOR_HAIKU + PIOR_LUNA / 2)
+    with pytest.raises(cs.TetoDeCusto):
+        cs.conferir_par(haiku, modelo, PEDIDO)
+    assert transporte.requisicoes == []
+    haiku2, modelo2 = par(Transporte(), teto=PIOR_HAIKU + PIOR_LUNA)
+    cs.conferir_par(haiku2, modelo2, PEDIDO)
+    with pytest.raises(ValueError):
+        cs.conferir_par(haiku2, cs.Luna(CHAVE_O, Transporte(), cs.Orcamento()), PEDIDO)
+
+
+def test_detalhe_da_falha_cabe_na_coluna_erro():
+    longa = http(400, {"error": {"type": "invalid_request_error", "message": "x" * 2000}})
+    transporte = Transporte(claude=[longa])
+    haiku, _ = par(transporte)
+    with pytest.raises(cs.FalhaClassificador) as erro:
+        haiku(PEDIDO)
+    assert 0 < len(erro.value.detalhe) <= cs.MAX_DETALHE and len(str(erro.value)) <= cs.MAX_DETALHE
+    # O str(exc) do ler_saida e da rede também chega aqui: o corte é da própria exceção.
+    direta = cs.FalhaClassificador("haiku-5-5", motores.ERRO, "y" * 2000)
+    assert len(direta.detalhe) == cs.MAX_DETALHE and len(str(direta)) <= cs.MAX_DETALHE
 
 
 def test_sem_tokens_na_resposta_o_orcamento_soma_o_pior_caso():
@@ -241,6 +403,7 @@ def test_nomes_e_modelos_cabem_nas_regras_da_tabela_geo_classificacoes():
     assert cs.NOME_HAIKU != cs.NOME_LUNA
 
 
-def test_orcamento_recusa_teto_que_nao_e_positivo():
+@pytest.mark.parametrize("teto", [0, -1, math.nan, math.inf, "0.5"])
+def test_orcamento_recusa_teto_que_nao_e_finito_e_positivo(teto):
     with pytest.raises(ValueError):
-        cs.Orcamento(0)
+        cs.Orcamento(teto)
