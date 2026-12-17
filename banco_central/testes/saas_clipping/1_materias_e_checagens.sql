@@ -6,7 +6,8 @@
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping
---   c2 anon sem usage em clipping; anon e public não executam clipping.listar_materias
+--   c2 anon e public sem usage em clipping, e só o dono cria nele; anon e public não executam
+--      clipping.listar_materias
 --   c3 as funções de clipping que authenticated executa são exatamente clipping.listar_materias; anon não executa
 --      nenhuma (a função do gatilho de atualizado_em também não)
 --   c4 listar_materias é security definer, stable, com search_path vazio, e o dono tem bypassrls
@@ -89,9 +90,14 @@ begin
                    or has_sequence_privilege(papel.nome, c.oid, 'update')))))
     then 'ok' else 'FALHOU' end);
 
-  -- c2: anon sem usage e sem execute
+  -- c2: anon e public sem usage; ninguém além do dono cria no esquema; anon e public sem execute
   r := r || jsonb_build_object('c2', case when
       not has_schema_privilege('anon', 'clipping', 'usage')
+      and not has_schema_privilege('public', 'clipping', 'usage')
+      and not has_schema_privilege('anon', 'clipping', 'create')
+      and not has_schema_privilege('authenticated', 'clipping', 'create')
+      and not has_schema_privilege('public', 'clipping', 'create')
+      and not has_schema_privilege('service_role', 'clipping', 'create')
       and not has_function_privilege('anon', 'clipping.listar_materias(text)', 'execute')
       and not has_function_privilege('public', 'clipping.listar_materias(text)', 'execute')
     then 'ok' else 'FALHOU' end);

@@ -15,7 +15,10 @@ o banco:
   manda nada. Uma carga que caiu no meio se completa na seguinte;
 - no fim, lê de volta as matérias da marca e confere, campo a campo, que cada link do arquivo está no banco. Faltou
   ou diverge, é falha;
-- matéria que está no banco e saiu do arquivo não é apagada nem excluída: a saída diz quantas são, pelo id;
+- matéria que está no banco e saiu do arquivo não é apagada nem excluída: a saída diz quantas são, pelo id. Matéria
+  excluída no banco que segue no arquivo não volta: a carga não mexe em ``excluida_em``, e a saída avisa, pelo id;
+- o arquivo precisa se chamar ``<marca>.toml``: o cadastro de uma marca não grava com a marca de outra. A origem
+  gravada é o caminho do arquivo, relativo à pasta de onde a carga roda;
 - sem ``--gravar`` é simulação: lê o arquivo, diz o que seria carregado e não abre conexão nenhuma.
 
 Códigos de saída: 0 certo; 1 falha (API ou conferência); 2 argumento ou arquivo fora do formato; 7 variável de
@@ -67,8 +70,13 @@ def url_canonica(url: str) -> str:
     return canonica
 
 
-def origem_de(marca: str) -> str:
-    return f"toml:config/geo/links/{marca}.toml"
+def origem_de(caminho: Path) -> str:
+    """``toml:<caminho>``, relativo à pasta de onde a carga roda quando o arquivo está dentro dela."""
+    try:
+        relativo = caminho.resolve().relative_to(Path.cwd().resolve())
+    except ValueError:
+        relativo = caminho.resolve()
+    return f"toml:{relativo.as_posix()}"
 
 
 @dataclass(frozen=True)
@@ -88,7 +96,7 @@ class Materia:
                 "tipo_conteudo": self.tipo_conteudo, "origem": self.origem}
 
 
-def materias_do_cadastro(links: Sequence[LinkDePr], marca: str) -> list[Materia]:
+def materias_do_cadastro(links: Sequence[LinkDePr], marca: str, origem: str) -> list[Materia]:
     """Os links do arquivo como linhas de clipping.materias. Link que não vira linha para a carga inteira."""
     if not MARCA.match(marca):
         raise ErroCarga("marca precisa ser um slug (minúsculas, dígitos e hífen)")
@@ -106,7 +114,7 @@ def materias_do_cadastro(links: Sequence[LinkDePr], marca: str) -> list[Materia]
         if link.publicado.year < 1990:
             raise ErroCarga(f"link {i}: data de publicação antes de 1990")
         saida.append(Materia(marca, link.veiculo, link.url, canonica, link.titulo, link.publicado.isoformat(),
-                             link.tipo, origem_de(marca)))
+                             link.tipo, origem))
     return saida
 
 
@@ -127,7 +135,7 @@ def _veiculos_no_banco(cliente: ClienteApi) -> dict[str, int]:
 
 
 def _materias_no_banco(cliente: ClienteApi, marca: str) -> dict[str, dict]:
-    colunas = "id," + ",".join(COLUNAS_DA_CARGA)
+    colunas = "id," + ",".join(COLUNAS_DA_CARGA) + ",excluida_em"
     linhas = cliente.ler("materias", colunas, [("marca", f"eq.{marca}")], "ler matérias")
     return {linha["url_canonica"]: linha for linha in linhas if isinstance(linha.get("url_canonica"), str)}
 
@@ -144,6 +152,7 @@ class Resultado:
     atualizadas: int = 0
     iguais: int = 0
     fora_do_arquivo: tuple[int, ...] = ()
+    excluidas_no_arquivo: tuple[int, ...] = ()
 
 
 def carregar(cliente: ClienteApi, materias: list[Materia], marca: str) -> Resultado:
@@ -186,11 +195,16 @@ def carregar(cliente: ClienteApi, materias: list[Materia], marca: str) -> Result
     no_arquivo = {m.url_canonica for m in materias}
     resultado.fora_do_arquivo = tuple(sorted(_id(linha, "ler matérias") for canonica, linha in depois.items()
                                              if canonica not in no_arquivo))
+    resultado.excluidas_no_arquivo = tuple(sorted(_id(linha, "ler matérias") for canonica, linha in depois.items()
+                                                  if canonica in no_arquivo and linha.get("excluida_em") is not None))
     return resultado
 
 
 def ler_cadastro(caminho: Path, marca: str) -> list[Materia]:
-    """O arquivo como linhas. ``ErroCarga`` quando o arquivo falta, está fora do formato ou um link não vira linha."""
+    """O arquivo como linhas. ``ErroCarga`` quando o arquivo falta, não é ``<marca>.toml``, está fora do formato ou
+    um link não vira linha."""
+    if caminho.name != f"{marca}.toml":
+        raise ErroCarga(f"o arquivo de links da marca {marca} precisa se chamar {marca}.toml")
     if not caminho.is_file():
         raise ErroCarga(f"arquivo de links não encontrado: {caminho}")
     try:
@@ -199,7 +213,7 @@ def ler_cadastro(caminho: Path, marca: str) -> list[Materia]:
         raise ErroCarga(str(exc)) from None
     if not links:
         raise ErroCarga(f"{caminho.name}: nenhum link no arquivo")
-    return materias_do_cadastro(links, marca)
+    return materias_do_cadastro(links, marca, origem_de(caminho))
 
 
 def relatar_simulacao(materias: list[Materia], saida: TextIO) -> None:
@@ -216,3 +230,9 @@ def relatar(resultado: Resultado, total: int, saida: TextIO) -> None:
         mais = "…" if len(resultado.fora_do_arquivo) > 20 else ""
         print(f"aviso: {len(resultado.fora_do_arquivo)} matérias da marca estão no banco e não no arquivo "
               f"(ids {ids}{mais}); nada foi apagado", file=saida)
+    if resultado.excluidas_no_arquivo:
+        ids = ", ".join(str(i) for i in resultado.excluidas_no_arquivo[:20])
+        mais = "…" if len(resultado.excluidas_no_arquivo) > 20 else ""
+        print(f"aviso: {len(resultado.excluidas_no_arquivo)} matérias do arquivo estão excluídas no banco "
+              f"(ids {ids}{mais}); a carga não as traz de volta: tire do arquivo ou desfaça a exclusão no banco",
+              file=saida)

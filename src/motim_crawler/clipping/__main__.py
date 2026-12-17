@@ -23,7 +23,6 @@ from motim_crawler.clipping import carga, checagem
 from motim_crawler.clipping.api import ClienteApi, ErroApi, conferir_ambiente
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.paginas.transporte import Transporte as TransportePaginas
-from motim_crawler.paginas.transporte import transporte_urllib as transporte_paginas
 from motim_crawler.relogio import Relogio, relogio_sistema
 
 SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 7
@@ -58,7 +57,7 @@ def _cliente_api(ambiente: Mapping[str, str], transporte: Transporte, dormir: Ca
 def _carregar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte: Transporte,
               dormir: Callable[[float], None], saida: TextIO, erro: TextIO) -> int:
     caminho = Path(args.links) if args.links else LINKS_PADRAO / f"{args.marca}.toml"
-    try:
+    try:  # ler_cadastro recusa o arquivo que não se chama <marca>.toml, antes de qualquer pedido
         materias = carga.ler_cadastro(caminho, args.marca)
     except carga.ErroCarga as exc:
         print(f"erro: {exc}", file=erro)
@@ -88,7 +87,8 @@ def _checar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte: T
         try:
             checagem.user_agent(args.contato or "")
         except ValueError:
-            print("erro: --abrir pede --contato (URL da página sobre o robô ou e-mail da empresa, sem espaço)", file=erro)
+            print("erro: --abrir pede --contato (URL http(s) da página sobre o robô ou e-mail da empresa, em ASCII, "
+                  "sem espaço)", file=erro)
             return SAIDA_ARGUMENTO
     if not carga.MARCA.match(args.marca):
         print("erro: marca precisa ser um slug (minúsculas, dígitos e hífen)", file=erro)
@@ -121,7 +121,7 @@ def _checar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte: T
 
 
 def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transporte_urllib,
-         transporte_links: TransportePaginas = transporte_paginas, ambiente: Mapping[str, str] | None = None,
+         transporte_links: TransportePaginas = checagem.transporte_checagem, ambiente: Mapping[str, str] | None = None,
          saida: TextIO | None = None, erro: TextIO | None = None, dormir: Callable[[float], None] | None = None,
          relogio: Relogio = relogio_sistema) -> int:
     saida, erro = saida or sys.stdout, erro or sys.stderr

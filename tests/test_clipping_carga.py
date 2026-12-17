@@ -42,8 +42,8 @@ titulo = "Matéria C"
 """
 
 
-def _cadastro(tmp_path: Path, texto: str = TOML) -> Path:
-    arquivo = tmp_path / "acme.toml"
+def _cadastro(tmp_path: Path, texto: str = TOML, marca: str = "acme") -> Path:
+    arquivo = tmp_path / f"{marca}.toml"
     arquivo.write_text(texto, encoding="utf-8")
     return arquivo
 
@@ -75,10 +75,11 @@ def test_url_canonica_recusa(url):
         carga.url_canonica(url)
 
 
-def test_cadastro_real_vira_linhas_sem_perder_link():
+def test_cadastro_real_vira_linhas_sem_perder_link(monkeypatch):
     """Os 650 links do main viram linhas válidas, e a URL canônica dá a mesma chave do painel para cada um."""
+    monkeypatch.chdir(RAIZ)
     links = carregar_links(CADASTRO_REAL)
-    materias = carga.materias_do_cadastro(links, "motim")
+    materias = carga.materias_do_cadastro(links, "motim", carga.origem_de(CADASTRO_REAL))
     assert len(materias) == len(links) >= 650
     assert len({m.url_canonica for m in materias}) == len(materias)
     for link, materia in zip(links, materias):
@@ -90,20 +91,22 @@ def test_cadastro_real_vira_linhas_sem_perder_link():
 
 def test_marca_fora_do_slug_para_a_carga():
     with pytest.raises(carga.ErroCarga, match="slug"):
-        carga.materias_do_cadastro([], "Acme")
+        carga.materias_do_cadastro([], "Acme", "toml:x")
 
 
 def test_data_antes_de_1990_para_a_carga():
     link = LinkDePr("https://exemplo.test/a", "V", "materia", date(1985, 1, 1), "T")
     with pytest.raises(carga.ErroCarga, match="1990"):
-        carga.materias_do_cadastro([link], "acme")
+        carga.materias_do_cadastro([link], "acme", "toml:x")
 
 
 # --- carga contra o PostgREST falso ---------------------------------------------------------------------------------
 
-def test_carga_grava_e_confere(tmp_path):
+def test_carga_grava_e_confere(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config/geo/links").mkdir(parents=True)
     falso = PostgrestFalso()
-    materias = carga.ler_cadastro(_cadastro(tmp_path), "acme")
+    materias = carga.ler_cadastro(_cadastro(tmp_path / "config/geo/links"), "acme")
     resultado = carga.carregar(_api(falso), materias, "acme")
     assert (resultado.novas, resultado.atualizadas, resultado.iguais, resultado.veiculos_novos) == (3, 0, 0, 2)
     assert sorted(v["nome"] for v in falso.tabelas["veiculos"]) == ["Veículo Dois", "Veículo Um"]
@@ -155,7 +158,7 @@ def test_materia_fora_do_arquivo_fica_e_e_avisada(tmp_path):
 
 def test_outra_marca_nao_entra_na_conta(tmp_path):
     falso = PostgrestFalso()
-    carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path), "outra"), "outra")
+    carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path, marca="outra"), "outra"), "outra")
     resultado = carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path), "acme"), "acme")
     assert resultado.novas == 3 and resultado.fora_do_arquivo == ()
     assert len(falso.tabelas["materias"]) == 6
@@ -231,7 +234,7 @@ def test_arquivo_fora_do_formato_sai_2_antes_de_qualquer_pedido(tmp_path):
 
 
 def test_arquivo_ausente_sai_2(tmp_path):
-    codigo, _, erro, _ = _rodar(["carregar", "--marca", "acme", "--links", str(tmp_path / "nao.toml"), "--gravar"])
+    codigo, _, erro, _ = _rodar(["carregar", "--marca", "acme", "--links", str(tmp_path / "acme.toml"), "--gravar"])
     assert codigo == 2 and "não encontrado" in erro
 
 
@@ -250,3 +253,39 @@ def test_erro_passageiro_tenta_de_novo(tmp_path):
     codigo, saida, erro, _ = _rodar(["carregar", "--marca", "acme", "--links", str(_cadastro(tmp_path)), "--gravar"],
                                     falso=falso)
     assert codigo == 0, erro
+
+
+# --- reentrega da revisão N3 (achados 45 e 35) ----------------------------------------------------------------------
+
+def test_arquivo_de_outra_marca_para_a_carga(tmp_path):
+    with pytest.raises(carga.ErroCarga, match="acme.toml"):
+        carga.ler_cadastro(_cadastro(tmp_path, marca="outra"), "acme")
+
+
+def test_links_de_outra_marca_sai_2_sem_pedido(tmp_path):
+    falso = PostgrestFalso()
+    arquivo = _cadastro(tmp_path, marca="cliente-b")
+    codigo, _, erro, _ = _rodar(["carregar", "--marca", "acme", "--links", str(arquivo), "--gravar"], falso)
+    assert codigo == 2 and "acme.toml" in erro and falso.pedidos == []
+
+
+def test_origem_e_o_caminho_real(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    pasta = tmp_path / "outra" / "pasta"
+    pasta.mkdir(parents=True)
+    materias = carga.ler_cadastro(_cadastro(pasta), "acme")
+    assert {m.origem for m in materias} == {"toml:outra/pasta/acme.toml"}
+
+
+def test_materia_excluida_no_banco_e_no_arquivo_e_avisada_e_nao_volta(tmp_path):
+    falso = PostgrestFalso()
+    materias = carga.ler_cadastro(_cadastro(tmp_path), "acme")
+    carga.carregar(_api(falso), materias, "acme")
+    b = next(m for m in falso.tabelas["materias"] if m["url_canonica"] == "https://veiculo-dois.test/b")
+    b.update(excluida_em="2026-12-17T12:00:00+00:00", motivo_exclusao="duplicada")
+    resultado = carga.carregar(_api(falso), materias, "acme")
+    assert resultado.excluidas_no_arquivo == (b["id"],)
+    assert b["excluida_em"] is not None and b["motivo_exclusao"] == "duplicada"
+    saida = io.StringIO()
+    carga.relatar(resultado, 3, saida)
+    assert f"ids {b['id']}" in saida.getvalue() and "excluídas no banco" in saida.getvalue()

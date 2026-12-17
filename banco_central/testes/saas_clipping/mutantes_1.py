@@ -19,13 +19,16 @@ import time
 AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
-ARQ = MIG / "a_aplicar/20261217105718_saas_clipping_1_materias_e_checagens.sql"
+ARQ = MIG / "a_aplicar/saas_clipping_1_materias_e_checagens.sql"
 NOME = f"saas-clipping-mutantes-{os.getpid()}"
 CASOS = 12
 
 # (nome, trecho original, trecho mutado). O trecho original tem de aparecer exatamente uma vez.
 MUTANTES = [
     # esquema, grants e sequências
+    ("sem_revoke_esquema", "revoke all on schema clipping from public, anon, authenticated;\n", ""),
+    ("revoke_esquema_sem_authenticated", "revoke all on schema clipping from public, anon, authenticated;",
+     "revoke all on schema clipping from public, anon;"),
     ("anon_usage", "grant usage on schema clipping to authenticated, service_role;",
      "grant usage on schema clipping to authenticated, service_role, anon;"),
     ("authenticated_select_materias", "grant select, insert, update on table clipping.materias to service_role;",

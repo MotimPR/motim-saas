@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
+import socket
+import urllib.request
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,13 +16,13 @@ import pytest
 from clipping_falso import (AMBIENTE, CHAVE, FalhaRede, PostgrestFalso, SitesFalsos, pagina, redireciona, robots)
 from motim_crawler.clipping import checagem
 from motim_crawler.clipping.__main__ import main
-from motim_crawler.clipping.api import ClienteApi
+from motim_crawler.clipping.api import ClienteApi, ErroApi
 from motim_crawler.clipping.checagem import ClienteLinks
-from motim_crawler.paginas.transporte import RespostaPagina
+from motim_crawler.paginas.transporte import Requisicao, RespostaPagina
 from motim_crawler.relogio import relogio_fixo
 
 RAIZ = Path(__file__).resolve().parents[1]
-MIGRACAO = next((RAIZ / "banco_central/migracoes").rglob("*_saas_clipping_1_materias_e_checagens.sql"))
+MIGRACAO = next((RAIZ / "banco_central/migracoes").rglob("*saas_clipping_1_materias_e_checagens.sql"))
 CONTATO = "https://motim.example/robo"
 MOMENTO = datetime(2026, 12, 17, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -68,7 +71,8 @@ def test_pedido_se_identifica_e_nao_se_disfarca():
         assert pedido.timeout > 0 and pedido.max_bytes > 0
 
 
-@pytest.mark.parametrize("contato", ["", "com espaço", "a(b)", "x;y"])
+@pytest.mark.parametrize("contato", ["", "com espaço", "a(b)", "x;y", "qualquer", "ftp://motim.example",
+                                     "çé@motim.example", "https://motim.example/robô", "a@b"])
 def test_contato_invalido_nao_cria_cliente(contato):
     with pytest.raises(ValueError):
         ClienteLinks(SitesFalsos(), contato=contato)
@@ -178,8 +182,8 @@ def test_robots_proibe_so_o_motimnews():
     assert _cliente(sites).checar(url).resultado == "robots_proibe"
 
 
-@pytest.mark.parametrize("resposta", [robots("", b"", 500), redireciona("", "https://outro.test/robots.txt"),
-                                      FalhaRede("URLError")])
+@pytest.mark.parametrize("resposta", [robots("", b"", 500), redireciona("", "http://127.0.0.1/robots.txt"),
+                                      redireciona("", None), robots("", b"", 999), FalhaRede("URLError")])
 def test_robots_ilegivel_nao_pede(resposta):
     url = "https://veiculo.test/materia"
     sites = SitesFalsos({"https://veiculo.test/robots.txt": resposta})
@@ -371,3 +375,220 @@ def test_argumento_ruim_sai_2(argv):
     sites = SitesFalsos()
     codigo, _, _ = _rodar(argv, PostgrestFalso(), sites)
     assert codigo == 2 and sites.pedidos == []
+
+
+# --- reentrega da revisão N3: exceções do site (72) -----------------------------------------------------------------
+
+def test_contato_por_email_vale():
+    assert "+contato@motim.example;" in checagem.user_agent("contato@motim.example")
+
+
+@pytest.mark.parametrize("exc", [http.client.InvalidURL("nonnumeric port: 'abc'"), http.client.IncompleteRead(b"x"),
+                                 http.client.LineTooLong("header line"), http.client.HTTPException("got more than 100 headers"),
+                                 OverflowError("port must be 0-65535."), UnicodeEncodeError("latin-1", "é", 0, 1, "x")])
+def test_excecao_do_protocolo_vira_erro_rede_sem_o_endereco(exc):
+    url = "https://veiculo.test/materia"
+    r = _cliente(SitesFalsos({url: exc})).checar(url)
+    assert (r.resultado, r.detalhe) == ("erro_rede", f"falha de rede: {type(exc).__name__}")
+
+
+def test_excecao_no_robots_e_robots_ilegivel():
+    url = "https://veiculo.test/materia"
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": http.client.IncompleteRead(b"")})
+    r = _cliente(sites).checar(url)
+    assert r.resultado == "nao_pedida" and "robots.txt ilegível" in r.detalhe
+
+
+@pytest.mark.parametrize("destino", ["http://outro.test:abc/", "http://outro.test:70000/"])
+def test_redirecionamento_para_porta_invalida_nao_e_pedido(destino):
+    url = "https://veiculo.test/materia"
+    sites = SitesFalsos({url: redireciona(url, destino)})
+    r = _cliente(sites).checar(url)
+    assert (r.resultado, r.detalhe) == ("nao_pedida", "endereço com porta inválida")
+    assert sites.urls() == ["https://veiculo.test/robots.txt", url]
+
+
+def test_rodar_segue_depois_de_invalidurl_e_grava_tudo():
+    """O caso da revisão: um site que redireciona para porta não numérica não derruba a rodada."""
+    links = [(1, "https://um.test/a"), (2, "https://dois.test/b"), (3, "https://tres.test/c"), (4, "https://um.test/d")]
+    sites = SitesFalsos({"https://um.test/a": http.client.InvalidURL("nonnumeric port: 'abc'"),
+                         "https://dois.test/b": pagina("https://dois.test/b"),
+                         "https://tres.test/c": redireciona("https://tres.test/c", "http://outro.test:abc/"),
+                         "https://um.test/d": pagina("https://um.test/d")})
+    falso = PostgrestFalso()
+    api = ClienteApi(AMBIENTE["SUPABASE_URL"], CHAVE, falso, lambda s: None)
+    contagem = checagem.rodar(api, _cliente(sites), links, relogio_fixo(MOMENTO), io.StringIO())
+    assert contagem == {"erro_rede": 1, "viva": 2, "nao_pedida": 1}
+    assert sorted(l["materia_id"] for l in falso.tabelas["checagens"]) == [1, 2, 3, 4]
+
+
+def test_rodar_que_para_no_meio_grava_o_lote_feito():
+    links = [(1, "https://um.test/a"), (2, "https://dois.test/b"), (3, "https://tres.test/c")]
+    sites = SitesFalsos({"https://um.test/a": pagina("https://um.test/a"), "https://dois.test/b": pagina("https://dois.test/b"),
+                         "https://tres.test/c": RuntimeError("defeito que não é do site")})
+    falso = PostgrestFalso()
+    api = ClienteApi(AMBIENTE["SUPABASE_URL"], CHAVE, falso, lambda s: None)
+    with pytest.raises(RuntimeError):
+        checagem.rodar(api, _cliente(sites), links, relogio_fixo(MOMENTO), io.StringIO())
+    assert sorted(l["materia_id"] for l in falso.tabelas["checagens"]) == [1, 2]
+
+
+def test_lote_que_falhou_ao_gravar_nao_e_mandado_de_novo():
+    links = [(i, f"https://h{i}.test/m") for i in range(1, 4)]
+    sites = SitesFalsos({u: pagina(u) for _, u in links})
+    falso = PostgrestFalso()
+    api = ClienteApi(AMBIENTE["SUPABASE_URL"], CHAVE, falso, lambda s: None)
+    chamadas = []
+
+    def inserir(tabela, linhas, conflito, onde, atualizar=False):
+        chamadas.append(len(linhas))
+        raise ErroApi("falha de teste")
+
+    api.inserir = inserir
+    with pytest.raises(ErroApi):
+        checagem.rodar(api, _cliente(sites), links, relogio_fixo(MOMENTO), io.StringIO(), gravar_a_cada=2)
+    assert chamadas == [2]
+
+
+# --- status fora da faixa (30) --------------------------------------------------------------------------------------
+
+def test_status_fora_da_faixa_e_erro_http_sem_status():
+    url = "https://veiculo.test/materia"
+    r = _cliente(SitesFalsos({url: pagina(url, status=999)})).checar(url)
+    assert (r.resultado, r.status_http, r.detalhe) == ("erro_http", None, "status HTTP fora da faixa: 999")
+
+
+# --- só endereço público (65) ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("interno", ["http://169.254.169.254/latest/meta-data/", "http://127.0.0.1:8765/",
+                                     "http://192.168.0.10/", "http://10.1.2.3/", "http://[::1]/",
+                                     "http://[::ffff:127.0.0.1]/", "http://localhost:8765/", "http://painel.localhost/",
+                                     "http://0.0.0.0/", "http://224.0.0.1/", "http://100.64.0.1/"])
+def test_redirecionamento_para_endereco_interno_nao_e_pedido(interno):
+    url = "https://veiculo.test/materia"
+    sites = SitesFalsos({url: redireciona(url, interno)})
+    r = _cliente(sites).checar(url)
+    assert (r.resultado, r.detalhe, r.url_final, r.titulo_lido) == ("nao_pedida", "endereço que não é público", None, None)
+    # nem o robots.txt do endereço interno é pedido
+    assert sites.urls() == ["https://veiculo.test/robots.txt", url]
+
+
+def test_link_que_ja_e_interno_nao_pede_nada():
+    sites = SitesFalsos()
+    r = _cliente(sites).checar("http://169.254.169.254/")
+    assert r.resultado == "nao_pedida" and sites.urls() == []
+
+
+def test_transporte_que_recusa_endereco_e_nao_pedida():
+    url = "https://veiculo.test/materia"
+    r = _cliente(SitesFalsos({url: checagem.EnderecoNaoPublico("endereço que não é público")})).checar(url)
+    assert (r.resultado, r.detalhe) == ("nao_pedida", "endereço que não é público")
+
+
+@pytest.mark.parametrize("ip, publico", [("8.8.8.8", True), ("2001:4860:4860::8888", True), ("169.254.169.254", False),
+                                         ("127.0.0.1", False), ("10.0.0.1", False), ("172.16.0.1", False),
+                                         ("192.168.1.1", False), ("100.64.0.1", False), ("0.0.0.0", False),
+                                         ("224.0.0.1", False), ("::1", False), ("fe80::1%3", False),
+                                         ("::ffff:127.0.0.1", False), ("::ffff:8.8.8.8", True), ("fc00::1", False),
+                                         ("nao-e-ip", False)])
+def test_endereco_publico(ip, publico):
+    assert checagem.endereco_publico(ip) is publico
+
+
+def _getaddrinfo(*ips):
+    def falso(host, porta, familia=0, tipo=0, *args):
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                 (ip, porta) if ":" not in ip else (ip, porta, 0, 0)) for ip in ips]
+    return falso
+
+
+@pytest.mark.parametrize("ips", [("127.0.0.1",), ("8.8.8.8", "10.0.0.1"), ("169.254.169.254",), ("::1",)])
+def test_conexao_recusa_nome_que_resolve_para_dentro(ips):
+    criadas = []
+    with pytest.raises(checagem.EnderecoNaoPublico):
+        checagem.conectar_so_publico(("veiculo.test", 80), 5, getaddrinfo=_getaddrinfo(*ips),
+                                     criar=lambda *a: criadas.append(a))
+    assert criadas == []
+
+
+def test_conexao_vai_ao_endereco_conferido_sem_resolver_de_novo():
+    criadas = []
+    checagem.conectar_so_publico(("veiculo.test", 443), 5, getaddrinfo=_getaddrinfo("8.8.8.8"),
+                                 criar=lambda endereco, timeout, origem: criadas.append(endereco) or "socket")
+    assert criadas == [("8.8.8.8", 443)]
+
+
+def test_abridor_sem_proxy_e_com_conexao_conferida(monkeypatch):
+    # Mesmo com proxy no ambiente, o abridor não tem ProxyHandler: o ProxyHandler({}) vazio fica de fora da lista e
+    # impede o padrão, que leria o proxy do ambiente.
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test:3128")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.test:3128")
+    abridor = checagem.abridor()
+    assert not any(isinstance(h, urllib.request.ProxyHandler) for h in abridor.handlers)
+    tipos = {type(h) for h in abridor.handlers}
+    assert checagem._Http in tipos and checagem._Https in tipos and checagem._SemRedirecionar in tipos
+    assert urllib.request.HTTPHandler not in tipos and urllib.request.HTTPSHandler not in tipos
+    assert checagem._ConexaoHttp("veiculo.test")._create_connection is checagem.conectar_so_publico
+    assert checagem._ConexaoHttps("veiculo.test")._create_connection is checagem.conectar_so_publico
+
+
+@pytest.mark.parametrize("handler, metodo, url", [(checagem._Http, "http_open", "http://veiculo.test/materia"),
+                                                   (checagem._Https, "https_open", "https://veiculo.test/materia")])
+def test_conexao_de_producao_recusa_nome_que_resolve_para_dentro(monkeypatch, handler, metodo, url):
+    """O handler de verdade até a conexão, sem rede: o DNS devolve 127.0.0.1 e o pedido não sai (nem o TLS)."""
+    monkeypatch.setattr(socket, "getaddrinfo", _getaddrinfo("127.0.0.1"))
+    pedido = urllib.request.Request(url, headers={"User-Agent": "x"})
+    pedido.timeout = 5
+    with pytest.raises(checagem.EnderecoNaoPublico):
+        getattr(handler(), metodo)(pedido)
+
+
+def test_main_usa_o_transporte_com_a_regra_de_endereco():
+    import inspect
+    assert inspect.signature(main).parameters["transporte_links"].default is checagem.transporte_checagem
+
+
+# --- robots.txt por origem e com redirecionamento (60) --------------------------------------------------------------
+
+def test_robots_que_redireciona_para_https_e_seguido():
+    url = "http://veiculo.test/materia"
+    sites = SitesFalsos({"http://veiculo.test/robots.txt": redireciona("http://veiculo.test/robots.txt",
+                                                                       "https://veiculo.test/robots.txt"),
+                         "https://veiculo.test/robots.txt": robots("", b"User-agent: *\nDisallow: /privado/\n"),
+                         url: pagina(url)})
+    assert _cliente(sites).checar(url).resultado == "viva"
+    assert sites.urls() == ["http://veiculo.test/robots.txt", "https://veiculo.test/robots.txt", url]
+
+
+def test_robots_redirecionado_vale_o_que_ele_diz():
+    url = "http://veiculo.test/privado/materia"
+    sites = SitesFalsos({"http://veiculo.test/robots.txt": redireciona("http://veiculo.test/robots.txt",
+                                                                       "https://www.veiculo.test/robots.txt"),
+                         "https://www.veiculo.test/robots.txt": robots("", b"User-agent: *\nDisallow: /privado/\n")})
+    assert _cliente(sites).checar(url).resultado == "robots_proibe"
+
+
+def test_robots_com_redirecionamento_demais_e_ilegivel():
+    respostas = {f"https://veiculo.test/r{i}": redireciona("", f"/r{i + 1}") for i in range(10)}
+    respostas["https://veiculo.test/robots.txt"] = redireciona("", "/r0")
+    sites = SitesFalsos(respostas)
+    r = _cliente(sites).checar("https://veiculo.test/materia")
+    assert r.resultado == "nao_pedida" and "robots.txt ilegível" in r.detalhe
+    assert len(sites.urls()) == checagem.MAX_REDIRECIONAMENTOS + 1
+
+
+def test_robots_separado_por_esquema():
+    """O robots.txt do http que não abre não deixa o https do mesmo host sem checar."""
+    a, b = "http://veiculo.test/a", "https://veiculo.test/b"
+    sites = SitesFalsos({"http://veiculo.test/robots.txt": robots("", b"", 500), b: pagina(b)})
+    cliente = _cliente(sites)
+    assert cliente.checar(a).resultado == "nao_pedida"
+    assert cliente.checar(b).resultado == "viva"
+    assert "https://veiculo.test/robots.txt" in sites.urls()
+
+
+def test_destino_que_nem_se_le_vira_erro_rede():
+    """Location com IPv6 aberto: o urljoin levanta ValueError fora do pedido, e a checagem não cai."""
+    url = "https://veiculo.test/materia"
+    r = _cliente(SitesFalsos({url: redireciona(url, "http://[::1/x")})).checar(url)
+    assert (r.resultado, r.detalhe) == ("erro_rede", "falha de rede: ValueError")

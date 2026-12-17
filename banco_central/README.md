@@ -107,7 +107,7 @@ bash banco_central/testes/saas_clipping/run_local.sh
 python -I banco_central/testes/saas_clipping/mutantes_1.py
 ```
 
-O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: toda tabela, sequência e função nova com tudo para `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar.
+O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar. O arquivo fica em `a_aplicar/` sem versão no nome; o PR que o move depois de aplicado troca o caminho no `run_local.sh` e no `mutantes_1.py`.
 
 **Depois de aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
 
@@ -118,7 +118,9 @@ python -m motim_crawler.clipping checar --marca motim              # simulação
 python -m motim_crawler.clipping checar --marca motim --abrir --contato <URL ou e-mail> --limite 20
 ```
 
-O `config/geo/links/<marca>.toml` continua sendo a fonte das matérias; o painel ainda o lê de lá. A checagem nos links reais só roda com o OK do Felipe.
+O `config/geo/links/<marca>.toml` continua sendo a fonte das matérias; o painel ainda o lê de lá. O arquivo da carga precisa se chamar `<marca>.toml`, e a origem gravada é o caminho dele. Matéria excluída no banco que segue no arquivo não volta: a carga avisa pelo id.
+
+A checagem só pede endereço público: host que é IP interno (loopback, rede privada, link-local, reservado, multicast) ou `localhost` não é pedido, e nome de host é conferido na conexão, com o endereço que o DNS devolver, sem proxy. Isso vale para cada salto de redirecionamento, o do robots.txt incluído. O robots.txt é lido por origem (esquema, host e porta) e segue até 5 redirecionamentos. Nada que venha do site derruba a rodada, e as checagens já feitas são gravadas mesmo se ela parar no meio. A checagem nos links reais só roda com o OK do Felipe.
 
 ## Rotinas (`rotinas/`)
 
