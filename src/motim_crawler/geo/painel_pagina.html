@@ -310,7 +310,7 @@ var CURTOS = {presenca: "Presença", evolucao: "Evolução", perguntas: "Pergunt
 var JANELAS = ["ultima", "4sem", "tudo"];
 var FILTROS = ["sem_marca", "com_marca", "todas"];
 var METRICAS = ["mencionada", "nas_fontes", "citada", "link_pr"];
-var USO_LINK = {materia: "matéria", conteudo_de_marca: "conteúdo de marca", release: "release"};
+var USO_LINK = P.materias.cadastro.tipos;
 var estado = {janela: P.recorte.padrao.janela, filtro: P.recorte.padrao.filtro, motor: P.recorte.padrao.motor,
   presenca: "mencionada", evolucao: "mencionada", grupo: "todas", mapa: D.motores[D.motores.length - 1]};
 
@@ -368,7 +368,10 @@ function preencher(molde, valores) {
 function plural(n, um, varios) { return num(n) + " " + (n === 1 ? um : varios); }
 function ddmm(dia) { return dia.slice(8, 10) + "/" + dia.slice(5, 7); }
 function ddmmaa(dia) { return dia.slice(8, 10) + "/" + dia.slice(5, 7) + "/" + dia.slice(0, 4); }
-function lista(itens) { return itens.length < 2 ? (itens[0] || "") : itens.slice(0, -1).join(", ") + " e " + itens[itens.length - 1]; }
+function lista(itens) { return itens.length < 2 ? (itens[0] || "") : itens.slice(0, -1).join(", ") + P.comum.lista_e + itens[itens.length - 1]; }
+// Número com a unidade no singular ou no plural; as unidades vêm do JSON (textos.pagina.unidades).
+function conta(n, par) { return num(n) + " " + (n === 1 ? par[0] : par[1]); }
+function eMais(n) { return preencher(P.comum.e_mais, {n: String(n)}); }
 function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
 function nomeIa(m) { return m === "soma" ? (D.motores.length > 1 ? P.regua.somadas : T.ias[D.motores[0]].nome) : T.ias[m].nome; }
 function chave() { return estado.motor === "cada" ? "soma" : estado.motor; }
@@ -389,7 +392,7 @@ function escalaBonita(max) {
   for (var i = 0; i < passos.length; i++) if (max <= passos[i]) return passos[i];
   return 1;
 }
-function rolagem(tabela, rotulo) { return el("div", {"class": "rolagem", tabindex: 0, role: "group", "aria-label": rotulo || "Tabela"}, [tabela]); }
+function rolagem(tabela, rotulo) { return el("div", {"class": "rolagem", tabindex: 0, role: "group", "aria-label": rotulo || P.comum.tabela}, [tabela]); }
 function tabela(cabecas, linhas, classe) {
   var t = el("table", classe ? {"class": classe} : null);
   t.appendChild(el("thead", null, [el("tr", null, cabecas.map(function (c) {
@@ -433,6 +436,7 @@ function abas(rotulo, opcoes, atual, aoEscolher, pequenas) {
   return grupo;
 }
 
+function comoLer(c) { return [c.titulo].concat(c.itens); }
 // Bloco de uma pergunta: pergunta, resposta em uma frase, força do sinal, apoio, prova e "Como ler".
 function bloco(id, prova, comoLer) {
   var s = leitura().secoes[id];
@@ -590,11 +594,11 @@ function presencaSecao() {
 }
 
 // ------------------------------------------------------------------ 2. evolução
-var EVENTOS = {modelo: "troca de modelo", pool_versao: "perguntas mudaram", config_versao: "configuração mudou"};
+var EV = P.evolucao, EVENTOS = EV.eventos;
 function grafico(motor, metrica, teto) {
   var nome = T.ias[motor].nome;
   if (semMedida(motor, metrica)) return el("figure", null, [el("figcaption", null, [el("strong", {texto: nome})]),
-    el("p", {"class": "sem-medida", texto: "Sem medida. " + nome + " não mostra o endereço das páginas que lê, então não dá para reconhecer as matérias."})]);
+    el("p", {"class": "sem-medida", texto: EV.sem_medida[motor]})]);
   var dm = D.evolucao[estado.filtro][motor];
   if (!dm) return null;
   var L = 360, A = 170, e = 36, d = 46, t = 24, b = 24;
@@ -602,7 +606,7 @@ function grafico(motor, metrica, teto) {
   var passo = n > 1 ? (L - e - d) / (n - 1) : 0;
   var x = function (i) { return e + (n === 1 ? (L - e - d) / 2 : i * passo); };
   var y = function (v) { return t + (1 - Math.max(0, Math.min(v, teto)) / teto) * (A - t - b); };
-  var svg = sv("svg", {viewBox: "0 0 " + L + " " + A, role: "img", "aria-label": nome + ", " + DEF[metrica].nome + ", dia a dia"});
+  var svg = sv("svg", {viewBox: "0 0 " + L + " " + A, role: "img", "aria-label": preencher(EV.grafico_aria, {nome: nome, metrica: DEF[metrica].nome})});
   // O período escolhido no alto, em cinza atrás da série inteira.
   var jd = diasDaJanela();
   if (estado.janela !== "tudo" && jd.length) {
@@ -658,13 +662,14 @@ function grafico(motor, metrica, teto) {
   // Mira: uma linha que segue o ponteiro (ou as setas do teclado) e mostra o dia inteiro.
   var mira = sv("line", {x1: 0, x2: 0, y1: t, y2: A - b, visibility: "hidden", style: "stroke:var(--grafite);stroke-width:1"});
   svg.appendChild(mira);
-  var area = sv("rect", {x: e - 4, y: t, width: L - e - d + 8, height: A - t - b, tabindex: 0, style: "fill:transparent", "aria-label": "Use as setas para percorrer os dias"});
+  var area = sv("rect", {x: e - 4, y: t, width: L - e - d + 8, height: A - t - b, tabindex: 0, style: "fill:transparent", "aria-label": EV.setas});
   var textoDia = function (i) {
     var p = dm.pontos[i], v = p[metrica], mm = medias[i];
-    var linhas = [ddmmaa(dias[i]) + ", " + nome,
-      DEF[metrica].nome + ": " + (p.n && v ? pct(v[1]) + " (" + v[0] + " de " + p.n + " respostas; faixa provável de " + pct(v[2]) + " a " + pct(v[3]) + ")" : "sem resposta válida"),
-      "Média de " + D.parametros.media_movel + " dias: " + (mm ? pct(mm[0]) + " (" + mm[3] + " de " + mm[4] + "; faixa de " + pct(mm[1]) + " a " + pct(mm[2]) + ")" : "faltam dias de coleta")];
-    if (p.recusadas) linhas.push(plural(p.recusadas, "recusa", "recusas") + ", fora da conta");
+    var linhas = [preencher(EV.dica.dia, {dia: ddmmaa(dias[i]), nome: nome}),
+      p.n && v ? preencher(EV.dica.valor, {metrica: DEF[metrica].nome, est: pct(v[1]), x: String(v[0]), n: String(p.n), baixo: pct(v[2]), alto: pct(v[3])}) :
+        preencher(EV.dica.sem_valor, {metrica: DEF[metrica].nome}),
+      mm ? preencher(EV.dica.media, {est: pct(mm[0]), x: String(mm[3]), n: String(mm[4]), baixo: pct(mm[1]), alto: pct(mm[2])}) : EV.dica.sem_media];
+    if (p.recusadas) linhas.push(preencher(EV.dica.recusas, {recusas: conta(p.recusadas, P.unidades.recusa)}));
     eventos.forEach(function (ev) { if (ev.dia === dias[i]) linhas.push(maiuscula(ev.texto)); });
     return linhas.join("\n");
   };
@@ -686,11 +691,11 @@ function grafico(motor, metrica, teto) {
   area.addEventListener("blur", function () { mira.setAttribute("visibility", "hidden"); esconderDica(); });
   svg.appendChild(area);
   var item = D.visao_geral[estado.janela][estado.filtro][motor], c = item && (item.comparacao || {})[metrica];
-  var legenda = c && !c.insuficiente && item.metricas[metrica] ? "de " + pct(c.anterior.taxa) + " para " + pct(item.metricas[metrica].est) + " no período" :
-    ultimo !== null ? "média de " + D.parametros.media_movel + " dias: " + pct(medias[ultimo][0]) : "";
+  var legenda = c && !c.insuficiente && item.metricas[metrica] ? preencher(EV.legenda_mudanca, {antes: pct(c.anterior.taxa), agora: pct(item.metricas[metrica].est)}) :
+    ultimo !== null ? preencher(EV.legenda_media, {est: pct(medias[ultimo][0])}) : "";
   var figura = el("figure", null, [el("figcaption", null, [el("strong", {texto: nome}), el("span", {texto: legenda})]), svg]);
-  if (dm.falta_media) figura.appendChild(el("p", {"class": "falta", texto: "Média de " + D.parametros.media_movel + " dias: " +
-    (dm.falta_media === 1 ? "falta 1 dia de coleta" : "faltam " + dm.falta_media + " dias de coleta") + ((D.eventos.por_motor[motor] || []).length ? " desde a troca de modelo." : ".")}));
+  if (dm.falta_media) figura.appendChild(el("p", {"class": "falta", texto:
+    (dm.falta_media === 1 ? EV.falta.um : preencher(EV.falta.varios, {n: String(dm.falta_media)})) + ((D.eventos.por_motor[motor] || []).length ? EV.falta.fim_troca : EV.falta.fim)}));
   return figura;
 }
 function evolucaoSecao() {
@@ -709,27 +714,25 @@ function evolucaoSecao() {
   for (var i = D.dias.length - 1; i >= 0; i--) {
     linhas.push(el("tr", null, [td(ddmmaa(D.dias[i]))].concat(motores.map(function (m) {
       var dm = D.evolucao[estado.filtro][m], p = dm && dm.pontos[i], v = p && p[metrica], mm = dm && (dm.medias[metrica] || [])[i];
-      if (semMedida(m, metrica)) return td("sem medida", "d");
-      return el("td", {"class": "d num"}, [p && p.n && v ? pct(v[1]) + " (" + v[0] + " de " + p.n + ")" : "sem resposta",
-        el("span", {"class": "pequeno", texto: mm ? "média " + pct(mm[0]) : "sem média"})]);
+      if (semMedida(m, metrica)) return td(EV.tabela.sem_medida, "d");
+      return el("td", {"class": "d num"}, [p && p.n && v ? preencher(EV.tabela.valor, {est: pct(v[1]), x: String(v[0]), n: String(p.n)}) : EV.tabela.sem_resposta,
+        el("span", {"class": "pequeno", texto: mm ? preencher(EV.tabela.media, {est: pct(mm[0])}) : EV.tabela.sem_media})]);
     }))));
   }
   var temEvento = D.eventos.gerais.length || motores.some(function (m) { return (D.eventos.por_motor[m] || []).length; });
   return bloco("evolucao", [
-    abas("Métrica", disp.map(function (m) { return [m, DEF[m].nome]; }), metrica, function (v) { estado.evolucao = v; desenhar("evolucao"); }),
-    el("p", {"class": "definicao", texto: DEF[metrica].definicao + " Os gráficos mostram todo o período; o trecho em cinza é o período escolhido no alto."}),
+    abas(EV.aba_rotulo, disp.map(function (m) { return [m, DEF[m].nome]; }), metrica, function (v) { estado.evolucao = v; desenhar("evolucao"); }),
+    el("p", {"class": "definicao", texto: DEF[metrica].definicao + EV.definicao_extra}),
     graficos,
-    el("div", {"class": "legenda-grafico"}, [el("span", {"class": "l-ponto", texto: "um dia de coleta"}), el("span", {"class": "l-linha", texto: "média de " + D.parametros.media_movel + " dias"}),
-      el("span", {"class": "l-faixa", texto: "onde o número provavelmente está"}), temEvento ? el("span", {"class": "l-evento", texto: "troca de modelo, de perguntas ou de configuração"}) : null,
-      estado.janela !== "tudo" ? el("span", {"class": "l-periodo", texto: "período escolhido"}) : null, el("span", {"class": "l-vazio", texto: "dia sem resposta válida"})]),
-    detalhe("Tabela dos dias", [rolagem(tabela(["Dia"].concat(motores.map(function (m) { return [T.ias[m].nome, "d"]; })), linhas))])
-  ], ["Como ler estes gráficos", ["O que mostram", "Cada ponto é um dia de coleta. A linha é a média dos últimos " + D.parametros.media_movel + " dias, que tira o sobe e desce de um dia para o outro."],
-    ["Marcas no gráfico", "A linha tracejada marca o dia em que a IA trocou de modelo, ou em que as perguntas ou a configuração mudaram. Depois dela, a média recomeça."],
-    ["O que fazer com isso", "Leia a tendência pela linha, porque um ponto sozinho oscila demais. Para ver o efeito de uma matéria, compare a linha antes e depois da publicação."]]);
+    el("div", {"class": "legenda-grafico"}, [el("span", {"class": "l-ponto", texto: EV.legenda.ponto}), el("span", {"class": "l-linha", texto: EV.legenda.linha}),
+      el("span", {"class": "l-faixa", texto: EV.legenda.faixa}), temEvento ? el("span", {"class": "l-evento", texto: EV.legenda.evento}) : null,
+      estado.janela !== "tudo" ? el("span", {"class": "l-periodo", texto: EV.legenda.periodo}) : null, el("span", {"class": "l-vazio", texto: EV.legenda.vazio})]),
+    detalhe(EV.tabela.titulo, [rolagem(tabela([EV.tabela.dia].concat(motores.map(function (m) { return [T.ias[m].nome, "d"]; })), linhas))])
+  ], comoLer(EV.como_ler));
 }
 
 // ------------------------------------------------------------------ 3. perguntas
-var MAPA = {S: "apareceu", N: "não apareceu", "-": "sem resposta (erro na coleta)", R: "recusada"};
+var PG = P.perguntas, MAPA = PG.mapa.estados;
 function perguntasDoFiltro() {
   var ids = D.grupos[estado.filtro];
   return D.perguntas.filter(function (p) { return ids.indexOf(p.id) >= 0; });
@@ -762,43 +765,45 @@ function comMarcas(texto, trechos, inicio, fim) {
 }
 function aspa(p, m) {
   var r = p.recentes[m], nome = T.ias[m].nome;
-  if (!r) return el("div", null, [el("h4", {texto: nome}), el("p", {texto: "Sem resposta no período."})]);
+  var A = PG.aspa;
+  if (!r) return el("div", null, [el("h4", {texto: nome}), el("p", {texto: A.sem_resposta})]);
   var texto = r.texto || "", trechos = r.trechos_marca || [], limite = 420;
   var inicio = 0;
   if (trechos.length && trechos[0][0] > limite - 120) { inicio = texto.lastIndexOf(" ", Math.max(0, trechos[0][0] - 140)) + 1; }
   var fim = Math.min(texto.length, inicio + limite);
   if (fim < texto.length) { var corte = texto.lastIndexOf(" ", fim); if (corte > inicio + 200) fim = corte; }
   var citacao = el("blockquote", r.mencionada ? null : {"class": "sem"}, (inicio > 0 ? ["…"] : []).concat(
-    texto ? comMarcas(texto, trechos, inicio, fim) : ["(sem texto)"], fim < texto.length ? ["…"] : []));
+    texto ? comMarcas(texto, trechos, inicio, fim) : [A.sem_texto], fim < texto.length ? ["…"] : []));
   var desfecho = r.desfecho === "recebida" ? "" : ", " + r.desfecho;
   var citadas = r.fontes.filter(function (f) { return f.citada; });
-  var nomes = (citadas.length ? citadas : r.fontes).map(function (f) { return f.dominio || "sem endereço"; });
+  var nomes = (citadas.length ? citadas : r.fontes).map(function (f) { return f.dominio || A.sem_endereco; });
   var unicos = nomes.filter(function (v, i) { return nomes.indexOf(v) === i; });
-  var fontes = r.fontes.length ? "Leu " + plural(r.fontes.length, "página", "páginas") + " e citou " + num(citadas.length) +
-    (unicos.length ? ": " + (unicos.length > 3 ? unicos.slice(0, 3).join(", ") + " e mais " + (unicos.length - 3) : lista(unicos)) : "") : "Nenhuma página lida.";
+  var fontes = r.fontes.length ? preencher(A.leu, {paginas: conta(r.fontes.length, P.unidades.pagina), citadas: num(citadas.length)}) +
+    (unicos.length ? ": " + (unicos.length > 3 ? unicos.slice(0, 3).join(", ") + eMais(unicos.length - 3) : lista(unicos)) : "") : A.nenhuma_pagina;
   var freq = (p.consultas_frequentes[m] || []).map(function (q) { return "“" + q[0] + "” (" + q[1] + ")"; });
   var ul = el("ul", {"class": "fontes-lista"}, r.fontes.map(function (f) {
     return el("li", null, [linkSeguro(f.url, f.titulo || f.url), " ", el("span", {"class": "etiqueta" + (f.tipo === "jornalismo" || f.tipo === "site_proprio" ? " pr" : ""), texto: T.tipos[f.tipo] || f.tipo}),
-      " ", el("span", {texto: (f.dominio || "sem endereço legível") + (f.citada ? ", citada" : ", lida")})]);
+      " ", el("span", {texto: (f.dominio || A.sem_endereco_legivel) + (f.citada ? A.citada : A.lida)})]);
   }));
   return el("div", null, [
-    el("h4", null, [nome, el("span", {texto: "resposta de " + ddmm(r.dia) + desfecho + (r.mencionada ? "" : ", sem " + M.sujeito)})]), citacao,
-    el("p", null, [el("b", {texto: "Fontes. "}), fontes]),
-    el("p", null, [el("b", {texto: "O que a IA pesquisou. "}), r.consultas.length ? r.consultas.map(function (q) { return "“" + q + "”"; }).join("; ") : "Não fez busca."]),
-    freq.length ? el("p", null, [el("b", {texto: "Buscas mais frequentes no período. "}), freq.join("; ")]) : null,
-    detalhe("Resposta inteira e fontes", [el("p", {texto: "Modelo " + r.modelo + "."}), el("div", {"class": "inteira"}, texto ? comMarcas(texto, trechos, 0, texto.length) : ["(sem texto)"]), r.fontes.length ? ul : null])
+    el("h4", null, [nome, el("span", {texto: preencher(A.cabeca, {dia: ddmm(r.dia)}) + desfecho + (r.mencionada ? "" : A.sem_marca)})]), citacao,
+    el("p", null, [el("b", {texto: A.fontes_rotulo}), fontes]),
+    el("p", null, [el("b", {texto: A.pesquisou_rotulo}), r.consultas.length ? r.consultas.map(function (q) { return "“" + q + "”"; }).join("; ") : A.sem_busca]),
+    freq.length ? el("p", null, [el("b", {texto: A.frequentes_rotulo}), freq.join("; ")]) : null,
+    detalhe(A.inteira, [el("p", {texto: preencher(A.modelo, {modelo: r.modelo})}), el("div", {"class": "inteira"}, texto ? comMarcas(texto, trechos, 0, texto.length) : [A.sem_texto]), r.fontes.length ? ul : null])
   ]);
 }
 function linhaPergunta(p) {
   var nos = concorrentesDaPergunta(p);
   var algum = ias().some(function (m) { var iv = p.por_janela[estado.janela][m]; return iv && iv.n; });
-  var lugar = nos.length ? lista(nos.slice(0, 3).map(function (c) { return c[0]; })) + (nos.length > 3 ? " e mais " + (nos.length - 3) : "") :
-    !algum ? "Sem resposta" : ias().some(function (m) { var iv = p.por_janela[estado.janela][m]; return iv && iv.x < iv.n; }) ? "Nenhuma " + M.categoria + " acompanhada" : "";
+  var lugar = nos.length ? lista(nos.slice(0, 3).map(function (c) { return c[0]; })) + (nos.length > 3 ? eMais(nos.length - 3) : "") :
+    !algum ? PG.lugar_sem_resposta : ias().some(function (m) { var iv = p.por_janela[estado.janela][m]; return iv && iv.x < iv.n; }) ? PG.lugar_ninguem : "";
   var d = el("details", {"class": "pergunta-linha"}, [el("summary", null, [
-    el("span", {"class": "texto"}, [p.texto, p.ativa ? null : el("span", {"class": "etiqueta", texto: "fora das perguntas atuais"})]),
+    el("span", {"class": "texto"}, [p.texto, p.ativa ? null : el("span", {"class": "etiqueta", texto: PG.fora})]),
     el("span", {"class": "celulas"}, ias().map(function (m) {
       var iv = p.por_janela[estado.janela][m], n = nivel(iv);
-      return el("span", {"data-n": n, title: T.ias[m].nome + ": " + (n === "sem" ? "sem resposta válida" : "apareceu em " + iv.x + " de " + plural(iv.n, "resposta", "respostas"))});
+      return el("span", {"data-n": n, title: n === "sem" ? preencher(PG.celula_sem, {nome: T.ias[m].nome}) :
+        preencher(PG.celula, {nome: T.ias[m].nome, x: String(iv.x), respostas: conta(iv.n, P.unidades.resposta)})});
     })),
     el("span", {"class": "lugar", texto: lugar}), el("span", {"class": "seta", "aria-hidden": "true"})])]);
   var aberto = false;
@@ -818,56 +823,56 @@ function mapaDiaADia(lista_) {
     var celulas = el("span", {"class": "celulas mapa-celulas"});
     for (var j = 0; j < dias.length; j++) {
       var est = linha.charAt(j) || "-";
-      celulas.appendChild(el("span", {"data-e": est, title: ddmmaa(dias[j]) + ": " + MAPA[est]}));
+      celulas.appendChild(el("span", {"data-e": est, title: preencher(PG.mapa.dia, {dia: ddmmaa(dias[j]), estado: MAPA[est]})}));
     }
     caixa.appendChild(el("div", {"class": "mapa-linha"}, [el("span", {"class": "mapa-texto", title: p.texto, texto: p.texto}), celulas]));
   });
-  var abasMapa = ias().length > 1 ? abas("IA do mapa", ias().map(function (m) { return [m, T.ias[m].nome]; }), motor, function (v) { estado.mapa = v; desenhar("perguntas", "mapa"); }, true) : null;
-  return [abasMapa, el("p", {"class": "nota", texto: "Todo o período. Cada linha é uma pergunta e cada quadrado, um dia de coleta" + (abasMapa ? "" : " " + T.ias[motor].em) + "."}),
+  var abasMapa = ias().length > 1 ? abas(PG.mapa.aba_rotulo, ias().map(function (m) { return [m, T.ias[m].nome]; }), motor, function (v) { estado.mapa = v; desenhar("perguntas", "mapa"); }, true) : null;
+  return [abasMapa, el("p", {"class": "nota", texto: abasMapa ? PG.mapa.nota : PG.mapa.nota_uma_ia[motor]}),
     el("div", {"class": "legenda-mapa"}, ["S", "N", "-", "R"].map(function (k) { return el("span", null, [el("span", {"class": "celulas mapa-celulas"}, [el("span", {"data-e": k})]), MAPA[k]]); })),
-    rolagem(caixa, "Mapa dia a dia")];
+    rolagem(caixa, PG.mapa.titulo)];
 }
 function perguntasSecao(abrir) {
   var L = leitura(), G = L.grupos_perguntas, todas = perguntasDoFiltro();
-  var opcoes = [["todas", "Todas (" + todas.length + ")"], ["aparece", M.Sujeito + " aparece (" + G.aparece.length + ")"],
-    ["concorrentes", "Só concorrentes (" + G.concorrentes.length + ")"], ["ninguem", "Nenhuma " + M.categoria + " (" + G.ninguem.length + ")"]];
-  if (G.sem_resposta.length) opcoes.push(["sem_resposta", "Sem resposta (" + G.sem_resposta.length + ")"]);
+  var grupo = function (k, n) { return [k, preencher(PG.grupos[k], {n: String(n)})]; };
+  var opcoes = [grupo("todas", todas.length), grupo("aparece", G.aparece.length), grupo("concorrentes", G.concorrentes.length), grupo("ninguem", G.ninguem.length)];
+  if (G.sem_resposta.length) opcoes.push(grupo("sem_resposta", G.sem_resposta.length));
   if (estado.grupo !== "todas" && !G[estado.grupo]) estado.grupo = "todas";
   var escolhidas = estado.grupo === "todas" ? todas : todas.filter(function (p) { return G[estado.grupo].indexOf(p.id) >= 0; });
   var listaNo = el("div", null, escolhidas.map(linhaPergunta));
-  if (!escolhidas.length) listaNo.appendChild(el("p", {"class": "sem-dado", texto: "Nenhuma pergunta neste grupo, no recorte escolhido."}));
+  if (!escolhidas.length) listaNo.appendChild(el("p", {"class": "sem-dado", texto: PG.vazio}));
   var motores = ias();
   var tabelaLinhas = todas.map(function (p) {
     var nos = concorrentesDaPergunta(p);
-    return el("tr", null, [el("td", null, [el("strong", {texto: p.texto}), p.ativa ? null : el("span", {"class": "pequeno", texto: "fora das perguntas atuais"})]),
-      td((p.funcao || "?") + ", " + (p.tipo || "?") + (p.com_marca ? ", com o nome da marca" : ""))].concat(motores.map(function (m) {
+    var TB = PG.tabela;
+    return el("tr", null, [el("td", null, [el("strong", {texto: p.texto}), p.ativa ? null : el("span", {"class": "pequeno", texto: PG.fora})]),
+      td((p.funcao || "?") + ", " + (p.tipo || "?") + (p.com_marca ? TB.com_marca : ""))].concat(motores.map(function (m) {
       var iv = p.por_janela[estado.janela][m];
-      return el("td", {"class": "d num"}, iv && iv.n ? [pct(iv.est) + " (" + iv.x + " de " + iv.n + ")", el("span", {"class": "pequeno", texto: pct(iv.baixo) + " a " + pct(iv.alto) + (iv.recusadas ? ", " + plural(iv.recusadas, "recusa", "recusas") : "")})] : ["sem resposta"]);
-    }), [td(nos.length ? nos.map(function (c) { return c[0] + " (" + c[1] + ")"; }).join(", ") : "nenhum")]));
+      return el("td", {"class": "d num"}, iv && iv.n ? [preencher(TB.valor, {est: pct(iv.est), x: String(iv.x), n: String(iv.n)}),
+        el("span", {"class": "pequeno", texto: preencher(TB.faixa, {baixo: pct(iv.baixo), alto: pct(iv.alto)}) + (iv.recusadas ? preencher(TB.recusas, {recusas: conta(iv.recusadas, P.unidades.recusa)}) : "")})] : [TB.sem_resposta]);
+    }), [td(nos.length ? nos.map(function (c) { return c[0] + " (" + c[1] + ")"; }).join(", ") : TB.nenhum)]));
   });
-  var mapa = detalhe("Mapa dia a dia", mapaDiaADia(todas));
+  var mapa = detalhe(PG.mapa.titulo, mapaDiaADia(todas));
   if (abrir === "mapa") mapa.open = true;
   return bloco("perguntas", [
-    abas("Quais perguntas", opcoes, estado.grupo, function (v) { estado.grupo = v; desenhar("perguntas"); }),
-    el("div", {"class": "cabeca-perguntas", "aria-hidden": "true"}, [el("span", {texto: "Pergunta"}),
+    abas(PG.aba_rotulo, opcoes, estado.grupo, function (v) { estado.grupo = v; desenhar("perguntas"); }),
+    el("div", {"class": "cabeca-perguntas", "aria-hidden": "true"}, [el("span", {texto: PG.cabeca.pergunta}),
       el("span", {"class": "ias"}, motores.map(function (m) { return el("span", {title: T.ias[m].nome, texto: T.ias[m].nome.slice(0, 2)}); })),
-      el("span", {texto: "Quem aparece quando " + M.sujeito + " não aparece"}), el("span")]),
+      el("span", {texto: PG.cabeca.quem}), el("span")]),
     listaNo,
-    el("p", {"class": "nota", texto: (motores.length > 1 ? "Um quadrado por IA, nesta ordem: " + lista(motores.map(function (m) { return T.ias[m].nome; })) + ". " : "") +
-      "Quanto mais cheio, em mais respostas " + M.sujeito + " apareceu naquela pergunta no período. Quadrado tracejado: sem resposta válida."}),
+    el("p", {"class": "nota", texto: (motores.length > 1 ? preencher(PG.nota_ordem, {ias: lista(motores.map(function (m) { return T.ias[m].nome; }))}) : "") + PG.nota}),
     mapa,
-    detalhe("Tabela por pergunta", [el("p", {"class": "nota", texto: "Presença no texto por pergunta, no período escolhido. A faixa trata os dias da mesma pergunta como sorteios independentes."}),
-      rolagem(tabela(["Pergunta", "Função e tipo"].concat(motores.map(function (m) { return [T.ias[m].nome, "d"]; }), ["Concorrentes quando a marca não aparece"]), tabelaLinhas, "larga"))])
-  ], ["Como ler esta lista", ["O que mostra", "Pergunta a pergunta, se " + M.sujeito + " aparece na resposta de cada IA e quem aparece quando " + M.pronome + " fica de fora."],
-    ["O que a IA pesquisou", "Ao abrir uma pergunta, você vê a resposta mais recente, as buscas que a IA fez e os sites que ela leu antes de responder."],
-    ["O que fazer com isso", "Pergunta com concorrente e sem " + M.sujeito + " é pauta. Os sites lidos naquela resposta mostram onde a marca precisa aparecer."]]);
+    detalhe(PG.tabela.titulo, [el("p", {"class": "nota", texto: PG.tabela.nota}),
+      rolagem(tabela([PG.tabela.colunas.pergunta, PG.tabela.colunas.funcao].concat(motores.map(function (m) { return [T.ias[m].nome, "d"]; }), [PG.tabela.colunas.concorrentes]), tabelaLinhas, "larga"))])
+  ], comoLer(PG.como_ler));
 }
 
 // ------------------------------------------------------------------ 4. concorrentes
 function ordenarMarcas(marcas) {
   return marcas.slice().sort(function (a, b) { return b.aparicoes - a.aparicoes || (a.papel === "marca" ? -1 : b.papel === "marca" ? 1 : a.nome < b.nome ? -1 : 1); });
 }
-function posicaoTexto(mc) { return mc.posicao.insuficiente ? "instável" : decimal(mc.posicao.media, 1); }
+var CO = P.concorrentes;
+function posicaoTexto(mc) { return mc.posicao.insuficiente ? CO.instavel : decimal(mc.posicao.media, 1); }
 function concorrentesSecao() {
   var bl = D.concorrentes[estado.janela][estado.filtro][chave()];
   var marcas = ordenarMarcas(bl.marcas), max = 0;
@@ -882,10 +887,10 @@ function concorrentesSecao() {
   }));
   var S = D.concorrentes_semanas, porSemana = S.por[estado.filtro][chave()];
   var ordem = marcas.map(function (mc) { return S.nomes.indexOf(mc.nome); }).filter(function (i) { return i >= 0; });
-  var semanas = tabela(["Agência"].concat(S.semanas.map(function (s) { return ["semana de " + ddmm(s), "d"]; })), ordem.map(function (i) {
+  var semanas = tabela([CO.semanas.marca].concat(S.semanas.map(function (s) { return [preencher(CO.semanas.semana, {dia: ddmm(s)}), "d"]; })), ordem.map(function (i) {
     return el("tr", {"class": S.nomes[i] === M.nome ? "nossa" : null}, [td(S.nomes[i])].concat(S.semanas.map(function (_, w) {
       var n = porSemana.respostas[w];
-      return td(n ? pct(porSemana.marcas[i][w] / n) : "sem coleta", "d num");
+      return td(n ? pct(porSemana.marcas[i][w] / n) : CO.semanas.sem_coleta, "d num");
     })));
   }), "larga");
   var vg = D.concorrentes[estado.janela][estado.filtro];
@@ -895,27 +900,27 @@ function concorrentesSecao() {
   });
   var completas = linhasRegua().map(function (m) {
     var b = vg[m];
-    return [el("h4", {"class": "ia", texto: nomeIa(m) + ": " + plural(b.respostas, "resposta válida", "respostas válidas") + ", " + plural(b.aparicoes_total, "aparição", "aparições") + " de " + M.categoria_plural + " acompanhadas"}),
-      rolagem(tabela(["Agência", ["Aparições", "d"], ["Fatia de menções", "d"], ["Faixa provável", "d"], "Posição entre as marcas"], ordenarMarcas(b.marcas).map(function (mc) {
+    var TC = CO.completa, col = TC.colunas;
+    return [el("h4", {"class": "ia", texto: preencher(TC.cabeca, {nome: nomeIa(m), respostas: conta(b.respostas, P.unidades.resposta_valida), aparicoes: conta(b.aparicoes_total, P.unidades.aparicao)})}),
+      rolagem(tabela([col[0], [col[1], "d"], [col[2], "d"], [col[3], "d"], col[4]], ordenarMarcas(b.marcas).map(function (mc) {
         var f = mc.fatia_de_mencoes;
-        return el("tr", {"class": mc.papel === "marca" ? "nossa" : null}, [td(mc.nome), td(mc.aparicoes + " de " + mc.respostas, "d num"), td(pct(f.est), "d num"),
-          td(f.est === null ? "" : pct(f.baixo) + " a " + pct(f.alto), "d num"),
-          td(mc.posicao.insuficiente ? "instável (" + mc.posicao.insuficiente + ")" : "média " + decimal(mc.posicao.media, 1) + " em " + plural(mc.posicao.n, "resposta", "respostas") + ", primeira em " + mc.posicao.primeiro)]);
+        return el("tr", {"class": mc.papel === "marca" ? "nossa" : null}, [td(mc.nome), td(preencher(TC.aparicoes, {x: String(mc.aparicoes), n: String(mc.respostas)}), "d num"), td(pct(f.est), "d num"),
+          td(f.est === null ? "" : preencher(TC.faixa, {baixo: pct(f.baixo), alto: pct(f.alto)}), "d num"),
+          td(mc.posicao.insuficiente ? preencher(TC.posicao_instavel, {motivo: mc.posicao.insuficiente}) :
+            preencher(TC.posicao, {media: decimal(mc.posicao.media, 1), respostas: conta(mc.posicao.n, P.unidades.resposta), primeiro: String(mc.posicao.primeiro)}))]);
       }), "larga"))];
   });
   return bloco("concorrentes", [
-    estado.motor === "cada" && D.motores.length > 1 ? el("p", {"class": "definicao", texto: "As IAs somadas. Escolha uma IA no alto para ver o ranking dela."}) : null,
-    el("div", {"class": "cabeca-ranking", "aria-hidden": "true"}, [el("span"), el("span", {texto: maiuscula(M.categoria)}), el("span", {texto: "Presença no texto"}), el("span"),
-      el("span", {"class": "d extra", texto: "Fatia de menções"}), el("span", {"class": "d extra", texto: "Posição média"})]),
+    estado.motor === "cada" && D.motores.length > 1 ? el("p", {"class": "definicao", texto: CO.soma}) : null,
+    el("div", {"class": "cabeca-ranking", "aria-hidden": "true"}, [el("span"), el("span", {texto: CO.cabeca.marca}), el("span", {texto: CO.cabeca.presenca}), el("span"),
+      el("span", {"class": "d extra", texto: CO.cabeca.fatia}), el("span", {"class": "d extra", texto: CO.cabeca.posicao})]),
     ranking,
-    detalhe("Semana a semana", [el("p", {"class": "nota", texto: "Presença no texto por semana, em todo o período. O período escolhido no alto não muda esta tabela; as perguntas e a IA, sim."}), rolagem(semanas)]),
-    el("div", {"class": "parte"}, [el("h3", {texto: "Fatia de menções " + M.de + ", por IA"}),
-      el("p", {"class": "definicao", texto: "De todas as vezes em que as " + marcas.length + " " + M.categoria_plural + " acompanhadas foram citadas, quantas foram " + M.de + "."}),
-      reguas(fatias, "aparições"),
-      detalhe("Tabela completa", [].concat.apply([], completas))])
-  ], ["Como ler este ranking", ["Presença no texto", "Em quantas respostas cada " + M.categoria + " aparece pelo nome. Uma resposta pode citar várias."],
-    ["Fatia de menções", "De todas as aparições das " + M.categoria_plural + " acompanhadas, quanto ficou com cada uma. Soma 100%. A posição média entra só como dado secundário, porque muda muito."],
-    ["O que fazer com isso", "Veja em Perguntas onde o líder aparece e " + M.sujeito + " não, e em Fontes quanto as IAs leem o site dele."]]);
+    detalhe(CO.semanas.titulo, [el("p", {"class": "nota", texto: CO.semanas.nota}), rolagem(semanas)]),
+    el("div", {"class": "parte"}, [el("h3", {texto: CO.fatia.titulo}),
+      el("p", {"class": "definicao", texto: preencher(CO.fatia.definicao, {n: String(marcas.length)})}),
+      reguas(fatias, CO.fatia.regua_unidade),
+      detalhe(CO.completa.titulo, [].concat.apply([], completas))])
+  ], comoLer(CO.como_ler));
 }
 
 // ------------------------------------------------------------------ 5. fontes
@@ -925,6 +930,7 @@ function somaDominio(l) {
   return r;
 }
 function etiquetaTipo(tipo) { return el("span", {"class": "etiqueta" + (tipo === "jornalismo" || tipo === "site_proprio" ? " pr" : ""), texto: T.tipos[tipo] || tipo}); }
+var FT = P.fontes;
 function fontesSecao() {
   var F = D.fontes, mx = F.mix[estado.janela][estado.filtro][chave()];
   var tipos = Object.keys(mx.tipos).map(function (k) {
@@ -934,22 +940,24 @@ function fontesSecao() {
   tipos.forEach(function (t) { maxT = Math.max(maxT, t.lido, t.citado); });
   var linhasTipo = tipos.map(function (t) {
     return el("div", {"class": "tipo" + (t.k === "jornalismo" ? " destaque" : "")}, [el("span", {"class": "nome", texto: T.tipos[t.k] || t.k}),
-      el("span", {"class": "par", role: "img", "aria-label": "lido " + pct(t.lido) + ", citado " + pct(t.citado)}, [
+      el("span", {"class": "par", role: "img", "aria-label": preencher(FT.tipo_aria, {lido: pct(t.lido), citado: pct(t.citado)})}, [
         el("span", {"class": "lido", style: "width:" + (maxT ? t.lido / maxT * 100 : 0) + "%"}), el("span", {"class": "citado", style: "width:" + (maxT ? t.citado / maxT * 100 : 0) + "%"})]),
-      el("span", {"class": "d num", texto: pct(t.lido) + " e " + pct(t.citado)})]);
+      el("span", {"class": "d num", texto: preencher(FT.tipo_valor, {lido: pct(t.lido), citado: pct(t.citado)})})]);
   });
   var dom = F.dominios[estado.janela][estado.filtro];
   var top = dom.linhas.map(function (l) { return {l: l, s: somaDominio(l)}; }).filter(function (x) { return x.s[0]; })
     .sort(function (a, b) { return b.s[0] - a.s[0] || (a.l.dominio < b.l.dominio ? -1 : 1); }).slice(0, 10);
-  var sites = tabela(["Site", "Tipo", ["Lido em", "d"], ["Citado em", "d"], ["Com " + M.nome + " no texto", "d"]], top.map(function (x) {
+  var cs = FT.sites.colunas;
+  var sites = tabela([cs[0], cs[1], [cs[2], "d"], [cs[3], "d"], [cs[4], "d"]], top.map(function (x) {
     return el("tr", null, [el("td", {"class": "url"}, [el("b", {texto: x.l.dominio})]), el("td", null, [etiquetaTipo(x.l.tipo)]),
-      td(plural(x.s[0], "resposta", "respostas"), "d num"), td(plural(x.s[1], "resposta", "respostas"), "d num"),
-      el("td", {"class": "d num", title: x.s[2] + " de " + x.s[0], texto: pct(x.s[2] / x.s[0])})]);
+      td(conta(x.s[0], P.unidades.resposta), "d num"), td(conta(x.s[1], P.unidades.resposta), "d num"),
+      el("td", {"class": "d num", title: preencher(FT.sites.com_marca, {x: String(x.s[2]), n: String(x.s[0])}), texto: pct(x.s[2] / x.s[0])})]);
   }));
-  var tabelaDom = tabela(["Domínio", "Tipo"].concat(D.motores.map(function (m) { return [T.ias[m].nome, "d"]; }), [["Respostas", "d"], ["Com a marca no texto", "d"]]), dom.linhas.map(function (l) {
+  var FD = FT.dominios;
+  var tabelaDom = tabela([FD.colunas.dominio, FD.colunas.tipo].concat(D.motores.map(function (m) { return [T.ias[m].nome, "d"]; }), [[FD.colunas.respostas, "d"], [FD.colunas.com_marca, "d"]]), dom.linhas.map(function (l) {
     return el("tr", null, [td(l.dominio, "url"), el("td", null, [etiquetaTipo(l.tipo)])].concat(D.motores.map(function (m) {
       var p = l.motores[m];
-      return td(p ? p[0] + " lidas, " + p[1] + " citadas" : "0", "d num");
+      return td(p ? preencher(FD.celula, {lidas: String(p[0]), citadas: String(p[1])}) : "0", "d num");
     }), [td(num(l.respostas), "d num"), td(num(l.com_marca), "d num")]));
   }), "larga");
   var fc = F.fatias_de_citacoes[estado.janela][estado.filtro];
@@ -960,66 +968,67 @@ function fontesSecao() {
   });
   var citacoesCompletas = [].concat.apply([], linhasRegua().map(function (m) {
     var b = fc[m];
-    return [el("h4", {"class": "ia", texto: nomeIa(m) + ": " + plural(b.citacoes, "fonte citada", "fontes citadas") + (b.sem_dominio ? ", " + b.sem_dominio + " sem endereço legível" : "")}),
-      rolagem(tabela(["Marca", "Domínios", ["Fatia de citações", "d"], ["Faixa provável", "d"]], b.linhas.map(function (l) {
+    var FC = FT.citacoes, cc = FC.colunas;
+    return [el("h4", {"class": "ia", texto: preencher(FC.cabeca, {nome: nomeIa(m), citacoes: conta(b.citacoes, P.unidades.fonte_citada)}) + (b.sem_dominio ? preencher(FC.sem_dominio, {n: String(b.sem_dominio)}) : "")}),
+      rolagem(tabela([cc[0], cc[1], [cc[2], "d"], [cc[3], "d"]], b.linhas.map(function (l) {
         var f = l.fatia_de_citacoes;
         return el("tr", {"class": l.papel === "marca" ? "nossa" : null}, [td(l.nome), td(l.dominios.join(", "), "url"),
-          td(f.est === null ? "sem citação" : pct(f.est) + " (" + f.x + " de " + f.n + ")", "d num"), td(f.est === null ? "" : pct(f.baixo) + " a " + pct(f.alto), "d num")]);
+          td(f.est === null ? FC.sem_citacao : preencher(FC.valor, {est: pct(f.est), x: String(f.x), n: String(f.n)}), "d num"), td(f.est === null ? "" : preencher(FC.faixa, {baixo: pct(f.baixo), alto: pct(f.alto)}), "d num")]);
       })))];
   }));
   var q = F.quadrantes[estado.janela][estado.filtro][chave()], tb = q.tabela;
   var com = tb[0] + tb[2] ? tb[0] / (tb[0] + tb[2]) : null, sem = tb[1] + tb[3] ? tb[1] / (tb[1] + tb[3]) : null;
-  var deCada = function (v) { return v === null ? "sem dado" : arred(v * 10) + " de cada 10"; };
+  var FQ = FT.quadrantes;
+  var deCada = function (v) { return v === null ? P.comum.sem_dado : preencher(FQ.de_cada, {n: String(arred(v * 10))}); };
   var razao = function (x) {
-    return x.razao === null ? "sem estimativa (uma linha ou coluna da tabela está vazia)" : decimal(x.razao, 1) + ", com faixa de " + decimal(x.baixo, 1) + " a " + decimal(x.alto, 1) +
-      (x.corrigida ? " (0,5 somado a cada célula, porque havia célula zero)" : "");
+    return x.razao === null ? FQ.razao_sem : preencher(FQ.razao, {razao: decimal(x.razao, 1), baixo: decimal(x.baixo, 1), alto: decimal(x.alto, 1)}) +
+      (x.corrigida ? FQ.razao_corrigida : "");
   };
   var L = F.links, maxSemana = 1;
   L.linhas.forEach(function (l) { (l.semanas || []).forEach(function (v) { if (v > maxSemana) maxSemana = v; }); });
   var motoresUrl = D.motores.filter(function (m) { return (D.materias.sem_url || []).indexOf(m) < 0; });
-  var tabelaLinks = tabela(["Link", "Tipo"].concat(motoresUrl.map(function (m) { return [T.ias[m].nome, "d"]; }), [["Respostas", "d"], ["Com a marca", "d"], "Primeira vez", "Por semana"]), L.linhas.map(function (l) {
+  var FL = FT.links;
+  var tabelaLinks = tabela([FL.colunas.link, FL.colunas.tipo].concat(motoresUrl.map(function (m) { return [T.ias[m].nome, "d"]; }), [[FL.colunas.respostas, "d"], [FL.colunas.com_marca, "d"], FL.colunas.primeira, FL.colunas.semana]), L.linhas.map(function (l) {
     return el("tr", null, [el("td", null, [linkSeguro(l.url, l.url), l.titulo ? el("span", {"class": "pequeno", texto: l.titulo}) : null]), el("td", null, [etiquetaTipo(l.tipo)])].concat(
       motoresUrl.map(function (m) { return td(num(l.motores[m] || 0), "d num"); }), [td(num(l.respostas), "d num"), td(num(l.com_marca), "d num"),
-      td(ddmmaa(l.primeira_vez) + (l.primeira_citacao ? ", citado em " + ddmmaa(l.primeira_citacao) : ", nunca citado")), el("td", null, [barrasSemana(l.semanas || [], maxSemana, L.inicio_semanas)])]));
+      td(ddmmaa(l.primeira_vez) + (l.primeira_citacao ? preencher(FL.citado, {dia: ddmmaa(l.primeira_citacao)}) : FL.nunca)), el("td", null, [barrasSemana(l.semanas || [], maxSemana, L.inicio_semanas)])]));
   }), "larga");
   return bloco("fontes", [
-    el("div", {"class": "cabeca-tipos", "aria-hidden": "true"}, [el("span", {texto: "Tipo de site"}), el("span", null, [el("span", {"class": "chave lido"}), "lido pela IA", el("span", {"class": "chave citado"}), "citado como fonte"]), el("span", {"class": "d", texto: "lido e citado"})]),
+    el("div", {"class": "cabeca-tipos", "aria-hidden": "true"}, [el("span", {texto: FT.cabeca.tipo}), el("span", null, [el("span", {"class": "chave lido"}), FT.cabeca.lido, el("span", {"class": "chave citado"}), FT.cabeca.citado]), el("span", {"class": "d", texto: FT.cabeca.lido_e_citado})]),
     el("div", null, linhasTipo),
-    el("p", {"class": "nota", texto: num(mx.total[0]) + " páginas lidas e " + num(mx.total[1]) + " citadas, em " + plural(mx.respostas, "resposta válida", "respostas válidas") + ". Cada página conta uma vez por resposta. Os tipos vêm de um dicionário mantido pelo time (versão " + D.tipos_de_fonte.versao + ")."}),
-    el("div", {"class": "parte"}, [el("h3", {texto: "Sites mais usados"}),
-      el("p", {"class": "definicao", texto: "Os endereços que mais aparecem entre as páginas lidas. A última coluna diz em quantas dessas respostas " + M.sujeito + " estava no texto."}),
+    el("p", {"class": "nota", texto: preencher(FT.nota, {lidas: num(mx.total[0]), citadas: num(mx.total[1]), respostas: conta(mx.respostas, P.unidades.resposta_valida)})}),
+    el("div", {"class": "parte"}, [el("h3", {texto: FT.sites.titulo}),
+      el("p", {"class": "definicao", texto: FT.sites.definicao}),
       rolagem(sites),
-      detalhe("Tabela por domínio (" + dom.linhas.length + ")", [el("p", {"class": "nota", texto: num(dom.total) + " domínios no período, " + num(dom.nao_classificados) + " ainda sem tipo" +
-        (dom.total > dom.linhas.length ? "; a tabela mostra os " + dom.linhas.length + " mais frequentes." : ".") + " No Gemini, o domínio vem do título da fonte."}), rolagem(tabelaDom)])]),
-    el("div", {"class": "parte"}, [el("h3", {texto: "Fatia de citações"}),
-      el("p", {"class": "definicao", texto: "De cada 100 fontes que a IA mostrou, quantas eram do site " + M.de + "."}),
-      temSite ? reguas(fatias, "citações") : el("p", {"class": "sem-dado", texto: "Sem medida: nenhum domínio " + M.de + " está cadastrado."}),
-      detalhe("Tabela completa, com os concorrentes", [el("p", {"class": "nota", texto: "A mesma conta para cada " + M.categoria + " com site cadastrado."})].concat(citacoesCompletas))]),
-    el("div", {"class": "parte"}, [el("h3", {texto: "Quando o site " + M.de + " é citado, a marca aparece mais?"}),
-      el("p", {"class": "definicao", texto: "Compara as respostas em que a IA mostrou o site " + M.de + " como fonte com as respostas em que não mostrou" + (estado.motor === "cada" && D.motores.length > 1 ? ", nas IAs somadas." : ".")}),
+      detalhe(preencher(FD.titulo, {n: String(dom.linhas.length)}), [el("p", {"class": "nota", texto: preencher(FD.nota, {total: num(dom.total), sem_tipo: num(dom.nao_classificados)}) +
+        (dom.total > dom.linhas.length ? preencher(FD.nota_corte, {n: String(dom.linhas.length)}) : FD.nota_fim) + FD.nota_gemini}), rolagem(tabelaDom)])]),
+    el("div", {"class": "parte"}, [el("h3", {texto: FT.citacoes.titulo}),
+      el("p", {"class": "definicao", texto: FT.citacoes.definicao}),
+      temSite ? reguas(fatias, FT.citacoes.regua_unidade) : el("p", {"class": "sem-dado", texto: FT.citacoes.sem_site}),
+      detalhe(FT.citacoes.completa, [el("p", {"class": "nota", texto: FT.citacoes.completa_nota})].concat(citacoesCompletas))]),
+    el("div", {"class": "parte"}, [el("h3", {texto: FQ.titulo}),
+      el("p", {"class": "definicao", texto: FQ.definicao + (estado.motor === "cada" && D.motores.length > 1 ? FQ.definicao_somadas : FQ.definicao_fim)}),
       el("div", {"class": "dois"}, [
-        el("div", null, [el("strong", {texto: deCada(com)}), el("p", {texto: "respostas falam " + M.de + " quando o site " + M.dela + " é citado (" + num(tb[0]) + " de " + num(tb[0] + tb[2]) + ")."}), el("div", {"class": "fio"}, [el("span", {style: "width:" + (com || 0) * 100 + "%"})])]),
-        el("div", {"class": "sem"}, [el("strong", {texto: deCada(sem)}), el("p", {texto: "respostas falam " + M.de + " quando o site " + M.dela + " não é citado (" + num(tb[1]) + " de " + num(tb[1] + tb[3]) + ")."}), el("div", {"class": "fio"}, [el("span", {style: "width:" + (sem || 0) * 100 + "%"})])])]),
-      detalhe("A conta completa", [el("p", {"class": "nota", texto: "Razão de chances: " + razao(q) + ". As duas coisas andam juntas, o que não prova que uma causa a outra."}),
-        el("div", {"class": "quadrantes"}, [el("div", {"class": "cab"}), el("div", {"class": "cab", texto: "Site citado"}), el("div", {"class": "cab", texto: "Site não citado"}),
-          el("div", {"class": "cab", texto: "Marca no texto"}), el("div", {texto: plural(tb[0], "resposta", "respostas")}), el("div", {texto: plural(tb[1], "resposta", "respostas")}),
-          el("div", {"class": "cab", texto: "Marca fora do texto"}), el("div", {texto: plural(tb[2], "resposta", "respostas")}), el("div", {texto: plural(tb[3], "resposta", "respostas")})]),
-        rolagem(tabela(["IA", "Razão de chances", ["Respostas", "d"]], linhasRegua().map(function (m) {
+        el("div", null, [el("strong", {texto: deCada(com)}), el("p", {texto: preencher(FQ.com, {x: num(tb[0]), n: num(tb[0] + tb[2])})}), el("div", {"class": "fio"}, [el("span", {style: "width:" + (com || 0) * 100 + "%"})])]),
+        el("div", {"class": "sem"}, [el("strong", {texto: deCada(sem)}), el("p", {texto: preencher(FQ.sem, {x: num(tb[1]), n: num(tb[1] + tb[3])})}), el("div", {"class": "fio"}, [el("span", {style: "width:" + (sem || 0) * 100 + "%"})])])]),
+      detalhe(FQ.conta, [el("p", {"class": "nota", texto: preencher(FQ.nota, {razao: razao(q)})}),
+        el("div", {"class": "quadrantes"}, [el("div", {"class": "cab"}), el("div", {"class": "cab", texto: FQ.cabecas.site_citado}), el("div", {"class": "cab", texto: FQ.cabecas.site_nao_citado}),
+          el("div", {"class": "cab", texto: FQ.cabecas.marca_no_texto}), el("div", {texto: conta(tb[0], P.unidades.resposta)}), el("div", {texto: conta(tb[1], P.unidades.resposta)}),
+          el("div", {"class": "cab", texto: FQ.cabecas.marca_fora}), el("div", {texto: conta(tb[2], P.unidades.resposta)}), el("div", {texto: conta(tb[3], P.unidades.resposta)})]),
+        rolagem(tabela([FQ.colunas[0], FQ.colunas[1], [FQ.colunas[2], "d"]], linhasRegua().map(function (m) {
           var x = F.quadrantes[estado.janela][estado.filtro][m];
           return el("tr", null, [td(nomeIa(m)), td(razao(x)), td(num(x.n), "d num")]);
         })))])]),
-    el("div", {"class": "parte"}, [el("h3", {texto: "Links que as IAs usaram"}),
-      el("p", {"class": "definicao", texto: "Página por página, em todo o período e em todas as perguntas, sem o recorte do alto. O Gemini fica fora: o endereço de cada fonte dele é um redirecionador do Google, diferente a cada resposta."}),
-      detalhe("Tabela por link (" + L.linhas.length + " de " + num(L.total) + ")", [rolagem(tabelaLinks)])])
-  ], ["Como ler as fontes", ["Lido e citado", "Lido: a página estava entre as que a IA abriu para responder. Citado: a IA mostrou a página como fonte na resposta."],
-    ["Tipo de site", "Cada endereço é classificado por um dicionário mantido pelo time. O que ainda não tem tipo aparece como “ainda sem tipo”."],
-    ["O que fazer com isso", "Veículos e rankings desta lista são alvos de relacionamento. É o que a IA lê antes de responder sobre o seu mercado."]]);
+    el("div", {"class": "parte"}, [el("h3", {texto: FL.titulo}),
+      el("p", {"class": "definicao", texto: FL.definicao}),
+      detalhe(preencher(FL.tabela, {n: String(L.linhas.length), total: num(L.total)}), [rolagem(tabelaLinks)])])
+  ], comoLer(FT.como_ler));
 }
 function barrasSemana(semanas, maximo, inicios) {
-  var w = 6, s = sv("svg", {width: semanas.length * (w + 2), height: 22, role: "img", "aria-label": "por semana: " + semanas.join(", ")});
+  var w = 6, s = sv("svg", {width: semanas.length * (w + 2), height: 22, role: "img", "aria-label": preencher(P.fontes.links.barras_aria, {valores: semanas.join(", ")})});
   semanas.forEach(function (v, i) {
     var h = v ? Math.max(2, 20 * v / maximo) : 0;
-    s.appendChild(sv("rect", {x: i * (w + 2), y: 21 - h, width: w, height: h, style: "fill:var(--roxo-motim)"}, [sv("title", {texto: "semana de " + ddmmaa(inicios[i]) + ": " + plural(v, "resposta", "respostas")})]));
+    s.appendChild(sv("rect", {x: i * (w + 2), y: 21 - h, width: w, height: h, style: "fill:var(--roxo-motim)"}, [sv("title", {texto: preencher(P.fontes.links.barras_dica, {dia: ddmmaa(inicios[i]), respostas: conta(v, P.unidades.resposta)})})]));
   });
   s.appendChild(sv("line", {x1: 0, x2: semanas.length * (w + 2), y1: 21.5, y2: 21.5, style: "stroke:var(--cinza-claro);stroke-width:1"}));
   return s;
@@ -1028,11 +1037,9 @@ function barrasSemana(semanas, maximo, inicios) {
 // ------------------------------------------------------------------ 6. matérias de PR
 function materiasSecao() {
   var Mt = D.materias, rec = Mt.recortes[estado.janela][estado.filtro][chave()];
-  var comoLer = ["Como ler esta parte", ["O que mede", "Quantas matérias do cadastro de PR apareceram entre as fontes das respostas, lidas ou citadas."],
-    ["De onde vem o cadastro", "Das planilhas de resultados do time de PR. Matéria que não está no cadastro não é reconhecida."],
-    ["O que fazer com isso", "Matéria citada é a prova de que o trabalho de PR chegou à resposta. Veja o que as citadas têm em comum: veículo, tema e data."]];
-  if (!Mt.cadastro.length) return bloco("materias", [el("p", {"class": "sem-dado", texto: "Nenhuma matéria cadastrada para " + M.sujeito + ". O cadastro fica em config/geo/links/" + D.marca.slug + ".toml."})], comoLer);
-  if (rec.sem_medida) return bloco("materias", [el("p", {"class": "sem-dado", texto: "Sem medida " + T.ias[estado.motor].em + ": a IA não mostra o endereço das páginas que lê. Escolha outra IA no alto."})], comoLer);
+  var MT = P.materias, explica = comoLer(MT.como_ler);
+  if (!Mt.cadastro.length) return bloco("materias", [el("p", {"class": "sem-dado", texto: MT.sem_cadastro})], explica);
+  if (rec.sem_medida) return bloco("materias", [el("p", {"class": "sem-dado", texto: MT.sem_medida[estado.motor]})], explica);
   var uso = {};
   rec.usos.forEach(function (u) { uso[u[0]] = u; });
   var anos = {};
@@ -1042,32 +1049,32 @@ function materiasSecao() {
     clipping.appendChild(el("span", {"class": "ano num", texto: ano}));
     clipping.appendChild(el("div", {"class": "pontos"}, anos[ano].map(function (i) {
       var c = Mt.cadastro[i], u = uso[i];
-      return el("i", {"class": u ? (u[2] ? "citada" : "lida") : null, title: c.titulo + " (" + c.veiculo + ", " + ddmmaa(c.publicado) + ")" + (u ? (u[2] ? ": citada" : ": lida") : "")});
+      return el("i", {"class": u ? (u[2] ? "citada" : "lida") : null, title: c.titulo + " (" + c.veiculo + ", " + ddmmaa(c.publicado) + ")" + (u ? (u[2] ? MT.clipping_citada : MT.clipping_lida) : "")});
     })));
   });
   var usadas = rec.usos.slice().sort(function (a, b) { return b[2] - a[2] || b[1] - a[1]; }).map(function (u) {
     var c = Mt.cadastro[u[0]];
     return el("tr", null, [el("td", null, [linkSeguro(c.url, c.titulo || c.url)]), td(c.veiculo), td(ddmmaa(c.publicado), "num"),
-      td(lista(u[3].map(function (m) { return T.ias[m].nome; }))), el("td", {"class": "d num", texto: num(u[1])}, [el("span", {"class": "pequeno", texto: num(u[4]) + " com " + M.nome})]),
-      el("td", null, [el("span", {"class": "etiqueta" + (u[2] ? " pr" : ""), texto: u[2] ? "citada" : "lida"})]),
-      td(c.dias_ate_citacao !== undefined ? plural(c.dias_ate_citacao, "dia", "dias") : c.tempo)]);
+      td(lista(u[3].map(function (m) { return T.ias[m].nome; }))), el("td", {"class": "d num", texto: num(u[1])}, [el("span", {"class": "pequeno", texto: preencher(MT.usadas.com_marca, {n: num(u[4])})})]),
+      el("td", null, [el("span", {"class": "etiqueta" + (u[2] ? " pr" : ""), texto: u[2] ? MT.citada : MT.lida})]),
+      td(c.dias_ate_citacao !== undefined ? conta(c.dias_ate_citacao, P.unidades.dia) : c.tempo)]);
   });
   var cadastro = Mt.cadastro.map(function (c, i) {
     var u = uso[i];
     return el("tr", null, [el("td", null, [linkSeguro(c.url, c.titulo || c.url)]), td(c.veiculo), td(USO_LINK[c.tipo] || c.tipo), td(ddmmaa(c.publicado), "num"),
-      td(u ? (u[2] ? "citada" : "lida") + " em " + plural(u[1], "resposta", "respostas") : "não apareceu"), td(c.tempo)]);
+      td(u ? preencher(MT.cadastro.uso, {uso: u[2] ? MT.citada : MT.lida, respostas: conta(u[1], P.unidades.resposta)}) : MT.cadastro.nao_apareceu), td(c.tempo)]);
   });
   var fora = (Mt.sem_url || []).filter(function (m) { return D.motores.indexOf(m) >= 0; });
   return bloco("materias", [
     clipping,
-    el("p", {"class": "nota"}, [el("span", {"class": "chave lida"}), "lida pela IA", el("span", {"class": "chave citada"}), "citada como fonte. " +
-      (fora.length && (estado.motor === "cada" || estado.motor === "soma") ? lista(fora.map(function (m) { return T.ias[m].nome; })) + " não entra nesta conta, porque não mostra o endereço das páginas que lê." : "")]),
-    el("div", {"class": "parte"}, [el("h3", {texto: "Matérias que as IAs usaram"}),
-      usadas.length ? rolagem(tabela(["Matéria", "Veículo", "Publicada em", "Quem usou", ["Respostas", "d"], "Uso", "Até a 1ª citação"], usadas, "larga")) :
-        el("p", {"class": "sem-dado", texto: "Nenhuma matéria do cadastro foi lida ou citada neste recorte."}),
-      el("p", {"class": "nota", texto: "O tempo até a primeira citação só é medido para matéria publicada depois do início da coleta."}),
-      detalhe("Cadastro inteiro (" + Mt.cadastro.length + ")", [rolagem(tabela(["Matéria", "Veículo", "Tipo", "Publicada em", "Neste recorte", "Desde o início da coleta"], cadastro, "larga"))])])
-  ], comoLer);
+    el("p", {"class": "nota"}, [el("span", {"class": "chave lida"}), MT.legenda_lida, el("span", {"class": "chave citada"}), MT.legenda_citada +
+      (fora.length && (estado.motor === "cada" || estado.motor === "soma") ? preencher(MT.fora, {ias: lista(fora.map(function (m) { return T.ias[m].nome; }))}) : "")]),
+    el("div", {"class": "parte"}, [el("h3", {texto: MT.usadas.titulo}),
+      usadas.length ? rolagem(tabela(MT.usadas.colunas.map(function (c, i) { return i === 4 ? [c, "d"] : c; }), usadas, "larga")) :
+        el("p", {"class": "sem-dado", texto: MT.usadas.vazio}),
+      el("p", {"class": "nota", texto: MT.usadas.nota}),
+      detalhe(preencher(MT.cadastro.titulo, {n: String(Mt.cadastro.length)}), [rolagem(tabela(MT.cadastro.colunas, cadastro, "larga"))])])
+  ], explica);
 }
 
 // ------------------------------------------------------------------ 7. confiança
@@ -1076,32 +1083,30 @@ function confiancaSecao() {
   var itens = el("ul", {"class": "conferencia"}, L.coleta.itens.map(function (it) {
     return el("li", {"class": it.ok ? null : "atencao"}, [el("div", null, [el("b", {texto: it.titulo}), el("span", {texto: it.texto})])]);
   }));
-  var cols = [["Rodada"], ["IA"], ["Esperadas", "d"], ["Recebidas", "d"], ["Sem resposta", "d"], ["Recusadas", "d"], ["Cortadas", "d"], ["Sem fonte", "d"], ["Sem busca", "d"], ["Modelo"],
-    ["Buscas", "d"], ["Tokens de entrada", "d"], ["Tokens de saída", "d"], ["Custo (US$)", "d"]];
+  var CF = P.confianca, ESQUERDA = [0, 1, 9];
+  var cols = CF.colunas.map(function (c, i) { return ESQUERDA.indexOf(i) >= 0 ? [c] : [c, "d"]; });
   var linhas = [];
   S.rodadas.forEach(function (r) {
     var naJanela = r.serie ? dias.indexOf(r.rodada) >= 0 : estado.janela === "tudo" || dias.indexOf(r.rodada.slice(0, 10)) >= 0;
     if (!naJanela) return;
     r.motores.forEach(function (m) {
       if (motores.indexOf(m.motor) < 0) return;
-      linhas.push(el("tr", null, [td(r.serie ? ddmmaa(r.rodada) : r.rodada + " (teste)"), td(T.ias[m.motor] ? T.ias[m.motor].nome : m.motor),
-        td(m.esperadas === null ? "teste" : num(m.esperadas), "d num"), td(num(m.recebidas), "d num"), td(m.sem_resposta === null ? "" : num(m.sem_resposta), "d num"),
-        td(num(m.recusadas), "d num"), td(num(m.truncadas), "d num"), td(num(m.sem_fonte), "d num"), td(num(m.sem_busca), "d num"), td(m.modelos.join(", ") || "sem resposta"),
-        td(num(m.consultas), "d num"), td(num(m.tokens_entrada) + (m.sem_tokens ? " (" + m.sem_tokens + " sem contagem)" : ""), "d num"), td(num(m.tokens_saida), "d num"),
-        td(m.custo_usd.toLocaleString("pt-BR", {minimumFractionDigits: 4, maximumFractionDigits: 4}) + (m.sem_custo ? " (" + m.sem_custo + " sem estimativa)" : ""), "d num")]));
+      linhas.push(el("tr", null, [td(r.serie ? ddmmaa(r.rodada) : preencher(CF.rodada_teste, {rodada: r.rodada})), td(T.ias[m.motor] ? T.ias[m.motor].nome : m.motor),
+        td(m.esperadas === null ? CF.teste : num(m.esperadas), "d num"), td(num(m.recebidas), "d num"), td(m.sem_resposta === null ? "" : num(m.sem_resposta), "d num"),
+        td(num(m.recusadas), "d num"), td(num(m.truncadas), "d num"), td(num(m.sem_fonte), "d num"), td(num(m.sem_busca), "d num"), td(m.modelos.join(", ") || CF.sem_resposta),
+        td(num(m.consultas), "d num"), td(num(m.tokens_entrada) + (m.sem_tokens ? preencher(CF.sem_contagem, {n: String(m.sem_tokens)}) : ""), "d num"), td(num(m.tokens_saida), "d num"),
+        td(m.custo_usd.toLocaleString("pt-BR", {minimumFractionDigits: 4, maximumFractionDigits: 4}) + (m.sem_custo ? preencher(CF.sem_estimativa, {n: String(m.sem_custo)}) : ""), "d num")]));
     });
-    if (r.ilegiveis || r.sem_pool) linhas.push(el("tr", null, [el("td", {colspan: cols.length, texto: r.rodada + ": " + (r.ilegiveis ? plural(r.ilegiveis, "linha ilegível", "linhas ilegíveis") + ". " : "") + (r.sem_pool ? plural(r.sem_pool, "linha de outra marca", "linhas de outra marca") + "." : "")})]));
+    if (r.ilegiveis || r.sem_pool) linhas.push(el("tr", null, [el("td", {colspan: cols.length, texto: r.rodada + ": " + (r.ilegiveis ? conta(r.ilegiveis, P.unidades.linha_ilegivel) + ". " : "") + (r.sem_pool ? conta(r.sem_pool, P.unidades.linha_outra_marca) + "." : "")})]));
   });
   var custo = L.coleta.custo_usd, porDia = dias.length ? custo / dias.length : 0;
   var moeda = function (v) { return v.toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2}); };
   return bloco("confianca", [
     itens,
-    el("div", {"class": "parte"}, [el("h3", {texto: "Limites desta medição"}), el("ul", {"class": "limites"}, D.limites.map(function (t) { return el("li", {texto: t}); })),
-      detalhe("Coleta dia a dia, por IA", [rolagem(tabela(cols.map(function (c) { return c.length > 1 ? c : c[0]; }), linhas, "larga")),
-        el("p", {"class": "nota", texto: "Custo no período: US$ " + moeda(custo) + (dias.length > 1 ? ", ou US$ " + moeda(porDia) + " por dia de coleta." : ".")}),
-        el("p", {"class": "nota", texto: "Em toda a série: " + (S.dias_uteis_sem_rodada.length ? "dias úteis sem rodada em " + S.dias_uteis_sem_rodada.map(ddmmaa).join(", ") : "nenhum dia útil sem rodada") + "; " +
-          (S.rodadas_de_teste.length ? "rodadas de teste, fora da conta: " + S.rodadas_de_teste.join(", ") : "nenhuma rodada de teste") + "; " +
-          (S.ilegiveis ? plural(S.ilegiveis, "linha ilegível", "linhas ilegíveis") + " de " + num(S.linhas_lidas) + " (" + pct(S.taxa_ilegiveis) + "), fora de todas as contas." : "nenhuma linha ilegível.")})])])
+    el("div", {"class": "parte"}, [el("h3", {texto: CF.limites}), el("ul", {"class": "limites"}, D.limites.map(function (t) { return el("li", {texto: t}); })),
+      detalhe(CF.coleta, [rolagem(tabela(cols.map(function (c) { return c.length > 1 ? c : c[0]; }), linhas, "larga")),
+        el("p", {"class": "nota", texto: preencher(CF.custo, {custo: moeda(custo)}) + (dias.length > 1 ? preencher(CF.custo_por_dia, {por_dia: moeda(porDia)}) : CF.custo_fim)}),
+        el("p", {"class": "nota", texto: CF.serie})])])
   ], null);
 }
 
