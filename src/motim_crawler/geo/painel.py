@@ -369,7 +369,10 @@ DIRECOES = ("sobe", "desce", "estavel", "sem_comparacao")
 
 
 def direcao(comparacao: dict | None) -> str:
-    """Para onde a métrica foi entre os dois períodos, pela regra da frase da página (MOT-419 lê só isto).
+    """Para onde a métrica foi entre os dois períodos, pela regra da frase da página.
+
+    A página estática pinta por ela. O app (MOT-419) ainda decide por ``significativa`` e ``est``, pela mesma regra:
+    quem mudar a regra aqui muda só a página, até o app passar a ler ``direcao``.
 
     ``sobe`` e ``desce`` só quando a faixa da diferença não passa por zero; ``estavel`` quando passa;
     ``sem_comparacao`` quando não há comparação para a métrica. A falta de período anterior inteiro fica em

@@ -21,6 +21,17 @@ coluna não vale no upsert. Painel com versão dos dados mais velha que um já
 gravado na rodada não grava (código velho reexecutado). Depois de gravar, lê de
 volta e confere que o painel desta gravação é o que o app vai ler.
 
+Só grava painel o commit que é o topo da main (``GITHUB_SHA`` igual a
+``MAIN_SHA``, que o workflow lê do GitHub logo antes). Uma reexecução de uma
+execução antiga calcula com o código velho sobre o histórico de agora, e o
+painel dela, com ``gerado_em`` mais novo, passaria a ser o que o app lê. Fora do
+topo, o painel não vai ao banco, com aviso, e a saída não muda por isso: a
+próxima execução do topo grava.
+
+Subir ``VERSAO_DADOS`` pede o app pronto antes (``VERSOES_CONHECIDAS`` em
+``app/src/painel/tipos.ts``): a trava acima não deixa voltar à versão anterior
+gravando de novo, e o app recusa versão que não conhece.
+
 Regra do Felipe (16/12/2026): tudo sempre é gravado no banco. Por isso:
 - toda coleta entra, com qualquer desfecho e o custo. A pergunta que ficou sem
   resposta (erro, falta de crédito, erro passageiro esgotado, motor parado,
@@ -58,7 +69,8 @@ Outras regras:
 Códigos de saída: 0 certo; 1 falha (API, conferência, painel ilegível ou nada
 para gravar); 2 argumento; 5 gravou o resto, mas ficaram linhas de fora
 (ilegíveis ou sem o mínimo); 7 variável de ambiente ausente ou fora do formato
-(``SUPABASE_URL``, ``SUPABASE_SECRET_KEY`` e, com ``--paineis``, ``GITHUB_SHA``).
+(``SUPABASE_URL``, ``SUPABASE_SECRET_KEY`` e, com ``--paineis``, ``GITHUB_SHA`` e
+``MAIN_SHA``).
 """
 
 from __future__ import annotations
@@ -630,6 +642,11 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
         print("GITHUB_SHA ausente ou fora do formato (40 caracteres hexadecimais): o painel vai ao banco com a versão "
               "do código que o calculou", file=erro)
         return SAIDA_SEM_CONFIGURAR
+    topo = ambiente.get("MAIN_SHA", "").strip()
+    if args.paineis is not None and not _SHA.match(topo):
+        print("MAIN_SHA ausente ou fora do formato (40 caracteres hexadecimais): sem o topo da main, não dá para saber "
+              "se este commit é o mais novo", file=erro)
+        return SAIDA_SEM_CONFIGURAR
     bruta = ambiente.get("GITHUB_RUN_ID", "").strip()
     execucao = int(bruta) if bruta.isascii() and bruta.isdigit() and len(bruta) <= 18 else None
     cliente = _Cliente(url, chave, transporte, dormir or time.sleep)
@@ -638,7 +655,10 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
         codigos.append(_gravar(args, cliente, execucao, saida, erro))
         if codigos[-1] == SAIDA_ARGUMENTO:
             return SAIDA_ARGUMENTO
-    if args.paineis is not None:
+    if args.paineis is not None and sha != topo:
+        print(f"aviso: o commit desta execução ({sha[:12]}) não é o topo da main ({topo[:12]}): os painéis não vão ao "
+              "banco, para o cálculo velho não passar à frente do novo; a próxima execução do topo grava", file=erro)
+    elif args.paineis is not None:
         codigos.append(_gravar_paineis(Path(args.paineis), cliente, sha, relogio, saida, erro))
     for codigo in (SAIDA_FALHA, SAIDA_DESCARTOU):
         if codigo in codigos:
