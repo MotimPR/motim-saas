@@ -751,3 +751,85 @@ def test_titulo_com_titlea_repetido_e_linear():
     assert checagem.titulo_da_pagina(resposta) is None
     # Medido: cerca de 22 ms agora, 450 ms com o ">" procurado antes do teste do caractere seguinte.
     assert relogio_real.perf_counter() - inicio < 0.2
+
+
+# --- MOT-472: o detalhe diz por que o robots.txt foi ilegível ------------------------------------------------------
+
+@pytest.mark.parametrize("resposta, motivo", [
+    (robots("", b"", 500), "http 500"),
+    (robots("", b"", 999), "http 999"),
+    (redireciona("", "http://127.0.0.1/robots.txt"), "redirecionamento para endereço barrado"),
+    (redireciona("", None), "http 301 sem destino"),
+    (redireciona("", "http://[::1/robots.txt"), "http 301 com destino que não se lê"),
+    (FalhaRede("URLError (SSLCertVerificationError, código 20)"),
+     "falha de rede: URLError (SSLCertVerificationError, código 20)"),
+    (http.client.IncompleteRead(b""), "falha de rede: IncompleteRead"),
+])
+def test_robots_ilegivel_diz_o_motivo(resposta, motivo):
+    a, b = "https://veiculo.test/a", "https://veiculo.test/b"
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": resposta})
+    cliente = _cliente(sites)
+    for url in (a, b):  # o segundo link da mesma origem sai do cache com o mesmo motivo, sem novo pedido
+        r = cliente.checar(url)
+        assert (r.resultado, r.detalhe) == ("nao_pedida", f"robots.txt ilegível ({motivo}): na dúvida, não pede")
+    assert sites.urls() == ["https://veiculo.test/robots.txt"]
+
+
+def test_robots_ilegivel_por_redirecionamento_demais_diz_o_motivo():
+    respostas = {f"https://veiculo.test/r{i}": redireciona("", f"/r{i + 1}") for i in range(10)}
+    respostas["https://veiculo.test/robots.txt"] = redireciona("", "/r0")
+    r = _cliente(SitesFalsos(respostas)).checar("https://veiculo.test/materia")
+    assert r.detalhe == "robots.txt ilegível (redirecionamentos demais): na dúvida, não pede"
+
+
+def test_robots_ilegivel_por_salto_para_host_desligado_diz_o_motivo():
+    bloqueado, url = "https://bloqueado.test/a", "https://veiculo.test/materia"
+    sites = SitesFalsos({bloqueado: pagina(bloqueado, status=403),
+                         "https://veiculo.test/robots.txt": redireciona("", "https://bloqueado.test/robots.txt")})
+    cliente = _cliente(sites)
+    cliente.checar(bloqueado)
+    r = cliente.checar(url)
+    assert r.detalhe == "robots.txt ilegível (redirecionamento para host desligado): na dúvida, não pede"
+
+
+def test_robots_ilegivel_por_teto_diz_o_motivo():
+    a = "https://veiculo.test/a"
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": redireciona("", "/r0"),
+                         "https://veiculo.test/r0": redireciona("", "/r1"),
+                         "https://veiculo.test/r1": robots("")})
+    r = _cliente(sites, teto_pedidos=2).checar(a)
+    assert r.detalhe == "robots.txt ilegível (teto de pedidos da rodada): na dúvida, não pede"
+    assert len(sites.urls()) == 2
+
+
+def test_robots_401_proibe_e_diz_que_foi_401():
+    url = "https://veiculo.test/materia"
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": robots("", b"", 401)})
+    r = _cliente(sites).checar(url)
+    assert (r.resultado, r.detalhe) == ("robots_proibe", "robots.txt proíbe (http 401 no robots.txt)")
+    assert sites.urls() == ["https://veiculo.test/robots.txt"]
+
+
+def test_robots_que_proibe_pelo_texto_segue_com_o_detalhe_de_antes():
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": robots("", b"User-agent: *\nDisallow: /\n")})
+    assert _cliente(sites).checar("https://veiculo.test/materia").detalhe == "robots.txt proíbe"
+
+
+def test_nome_da_falha_traz_a_causa_e_nunca_a_mensagem():
+    import ssl
+    import urllib.error
+
+    certificado = ssl.SSLCertVerificationError(1, "certificado de host-de-cliente.test")
+    certificado.verify_code = 20
+    certificado.verify_message = "Hostname mismatch, certificate is not valid for 'host-de-cliente.test'."
+    casos = [
+        (urllib.error.URLError(certificado), "URLError (SSLCertVerificationError, código 20)"),
+        (certificado, "SSLCertVerificationError (código 20)"),
+        (urllib.error.URLError(socket.gaierror(11001, "host-de-cliente.test")), "URLError (gaierror)"),
+        (urllib.error.URLError(ConnectionRefusedError()), "URLError (ConnectionRefusedError)"),
+        (urllib.error.URLError("host-de-cliente.test"), "URLError"),
+        (TimeoutError(), "TimeoutError"),
+    ]
+    for exc, nome in casos:
+        assert checagem.nome_da_falha(exc) == nome
+        assert "host-de-cliente" not in checagem.nome_da_falha(exc)
