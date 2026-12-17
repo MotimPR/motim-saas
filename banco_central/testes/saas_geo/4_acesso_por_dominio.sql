@@ -9,7 +9,8 @@
 --      a identidade em minúsculas; conta de setembro (identidade de e-mail de antes de 17/12) depois do primeiro login
 --      pelo Google; conta com linha ativa em saas.membros; conta com banimento já vencido
 --   h2 a porta de e-mail está fechada: conta por e-mail confirmada por link, sozinha, nova ou de setembro; identidade de
---      e-mail nova (ou criada no instante do corte) ao lado de um Google; identidade de e-mail antiga de outro endereço
+--      e-mail nova (ou criada no instante do corte, às 23h30 de 16/12 em São Paulo, ou com created_at nulo) ao lado de
+--      um Google; identidade de e-mail antiga de outro endereço
 --      ao lado de um Google; identidade de e-mail antiga com hd e email_verified forjados; e-mail não confirmado;
 --      e-mail confirmado sem link
 --   h3 Google não entra sem email_verified (falso ou ausente), sem hd, com hd de outro domínio, com outro endereço
@@ -44,10 +45,13 @@ declare
   grupo text; falhas jsonb := '{}'::jsonb; obtido boolean;
   v_rodada bigint; n_lista int; n_painel int;
 begin
+  -- o ensaio roda fora de UTC: o corte de 17/12 só é o mesmo instante em qualquer fuso se tiver o +00 escrito
+  perform set_config('timezone', 'America/Sao_Paulo', true);
   -- Cada caso: r = rótulo, g = grupo do resultado, esp = o que saas.e_membro() deve dar, email = auth.users.email,
   -- envio/conf = confirmation_sent_at e email_confirmed_at ("t0", "depois" = t0 + 30 s, ausente = nulo),
   -- ids = identidades (p = provedor, e = e-mail, ev = email_verified, hd = custom_claims.hd, criada = "antiga" para
--- 09/09/2026 ou "no_corte" para 17/12/2026 00h00 UTC; ausente = agora), inativo = e-mails com
+-- 09/09/2026, "no_corte" para 17/12/2026 00h00 UTC, "noite_sp" para 17/12/2026 02h30 UTC (16/12 23h30 em São Paulo,
+-- depois do corte) ou "nula" para created_at nulo; ausente = agora), inativo = e-mails com
   -- ativo = false em saas.membros, ativo = e-mails com ativo = true.
   specs := $j$[
     {"r": "google_ok", "g": "h1", "esp": true, "email": "teste-google@motim.cc", "conf": "t0",
@@ -73,6 +77,12 @@ begin
     {"r": "email_no_corte_mais_google", "g": "h2", "esp": false, "email": "teste-corte@motim.cc", "envio": "t0", "conf": "depois",
      "ids": [{"p": "email", "e": "teste-corte@motim.cc", "ev": true, "criada": "no_corte"},
              {"p": "google", "e": "teste-corte@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "email_criada_nula_mais_google", "g": "h2", "esp": false, "email": "teste-nula@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-nula@motim.cc", "ev": true, "criada": "nula"},
+             {"p": "google", "e": "teste-nula@motim.cc", "ev": true, "hd": "motim.cc"}]},
+    {"r": "email_depois_do_corte_noite_sp_mais_google", "g": "h2", "esp": false, "email": "teste-noite@motim.cc", "envio": "t0", "conf": "depois",
+     "ids": [{"p": "email", "e": "teste-noite@motim.cc", "ev": true, "criada": "noite_sp"},
+             {"p": "google", "e": "teste-noite@motim.cc", "ev": true, "hd": "motim.cc"}]},
     {"r": "email_antigo_de_outro_endereco_mais_google", "g": "h2", "esp": false, "email": "teste-dono@motim.cc", "envio": "t0", "conf": "depois",
      "ids": [{"p": "email", "e": "teste-outro@motim.cc", "ev": true, "criada": "antiga"},
              {"p": "google", "e": "teste-dono@motim.cc", "ev": true, "hd": "motim.cc"}]},
@@ -173,7 +183,9 @@ begin
           'custom_claims', case when ident ? 'hd' then jsonb_build_object('hd', ident ->> 'hd') end,
           'phone', case when ident ->> 'p' = 'phone' then '5511900000000' end)),
         case ident ->> 'criada' when 'antiga' then timestamptz '2026-09-09 02:10:30+00'
-                                when 'no_corte' then timestamptz '2026-12-17 00:00:00+00' else now() end, now());
+                                when 'no_corte' then timestamptz '2026-12-17 00:00:00+00'
+                                when 'noite_sp' then timestamptz '2026-12-17 02:30:00+00'
+                                when 'nula' then null else now() end, now());
     end loop;
     insert into saas.membros (email, nome, ativo)
       select e, 'Teste', false from jsonb_array_elements_text(coalesce(spec -> 'inativo', '[]')) e;

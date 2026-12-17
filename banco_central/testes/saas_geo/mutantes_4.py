@@ -18,7 +18,7 @@ import time
 AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
-ARQ4 = MIG / "a_aplicar/20261217013952_saas_geo_4_acesso_por_dominio.sql"
+ARQ4 = MIG / "20261217025126_saas_geo_4_acesso_por_dominio.sql"
 NOME = f"saas-geo-mutantes-{os.getpid()}"
 
 # (nome, trecho original, trecho mutado). O trecho original tem de aparecer exatamente uma vez.
@@ -39,6 +39,8 @@ MUTANTES = [
     ("google_sem_ascii", "\n             and (i.identity_data ->> 'email') ~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$'", ""),
     ("email_sem_corte", "\n             and i.created_at < '2026-12-17 00:00:00+00'", ""),
     ("email_corte_inclusivo", "i.created_at < '2026-12-17", "i.created_at <= '2026-12-17"),
+    ("email_corte_sem_fuso", "i.created_at < '2026-12-17 00:00:00+00'", "i.created_at < '2026-12-17 00:00:00'"),
+    ("email_criada_nula_vira_antiga", "and i.created_at < '2026-12-17", "and coalesce(i.created_at, '-infinity') < '2026-12-17"),
     ("email_antigo_de_qualquer_endereco",
      "\n             and lower(i.identity_data ->> 'email') = lower(u.email))\n          ), false)", ")\n          ), false)"),
     ("antigo_de_qualquer_provedor", "            (i.provider = 'email'\n             and ", "            ("),
