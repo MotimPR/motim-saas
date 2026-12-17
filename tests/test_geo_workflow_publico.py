@@ -21,12 +21,18 @@ O que elas provam:
   nome, sem diferença de caixa, e os do banco só no ``gravar``, preso ao environment;
 - o ``github.token`` só pelo nome, no passo que lê o topo da main, e nenhum contexto inteiro (``toJSON``) (MOT-454);
 - o painel sai do banco, e só depois de a gravação da rodada dar certo;
-- o resumo da execução e o log não levam leitura de cliente (presença, concorrentes).
+- o resumo da execução e o log não levam leitura de cliente (presença, concorrentes);
+- o classificador (MOT-437) roda no mesmo passo pago, só com o interruptor ``GEO_CLASSIFICAR`` em "true", e a falha
+  dele deixa a execução vermelha sem impedir as respostas de subirem; os rótulos vão ao banco depois das respostas, só
+  com a gravação delas verde (o bash do passo roda de verdade, com um ``python`` falso).
 """
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -51,6 +57,9 @@ LINHAS_PERMITIDAS = frozenset({
     "python -m motim_crawler.geo.artefato cifrar --dados saida_geo --saida cifrado/geo-rodada.gpg",
     "python -m motim_crawler.geo.artefato decifrar --arquivo cifrado/geo-rodada.gpg --destino saida_geo",
     "python -m motim_crawler.geo.banco --dados saida_geo",
+    # O classificador (MOT-437): chama os juízes no passo pago e grava os rótulos no gravar.
+    "python -m motim_crawler.geo.classificar_rodada classificar --dados saida_geo --apply",
+    "python -m motim_crawler.geo.classificar_rodada gravar --dados saida_geo",
     'python -m motim_crawler.geo.historico_banco --destino historico_geo "${argumentos[@]}"',
     "mkdir -p paineis_geo",
     'python -m motim_crawler.geo painel --dados historico_geo --marca "$slug" --json "paineis_geo/$slug.json" \\',
@@ -487,3 +496,86 @@ def test_o_resumo_publico_nao_leva_leitura_de_cliente(jobs):
             for linha in _linhas_de_run(passo.get("run", "")):
                 if "GITHUB_STEP_SUMMARY" in linha:
                     assert "python" not in linha and "tee" not in linha and "cat" not in linha, linha
+
+
+# --- classificador (MOT-437) ---
+
+def test_o_classificador_roda_no_passo_pago_e_so_com_o_interruptor(jobs):
+    # As chaves das IAs continuam só no passo "rodar" (a guarda do MOT-454 acima); o interruptor é variável, não segredo.
+    passo = _passo(jobs["rodar"], "rodar")
+    assert passo["env"]["GEO_CLASSIFICAR"] == "${{ vars.GEO_CLASSIFICAR }}"
+    linhas = _linhas_de_run(passo["run"])
+    classificar = "python -m motim_crawler.geo.classificar_rodada classificar --dados saida_geo --apply"
+    assert linhas.count(classificar) == 1
+    assert linhas[linhas.index(classificar) - 1] == 'if [ "$GEO_CLASSIFICAR" = "true" ]; then'
+    # Depois da coleta e da saída antecipada do dia já coletado (3), antes do desfecho da rodada.
+    assert (linhas.index('python -m motim_crawler.geo rodada "${argumentos[@]}"') < linhas.index('if [ "$codigo" -eq 3 ]; then')
+            < linhas.index(classificar) < linhas.index('if [ "$codigo" -eq 5 ]; then'))
+    for nome, job in jobs.items():
+        for outro in _passos(job):
+            if "classificar_rodada classificar" in outro.get("run", ""):
+                assert (nome, outro.get("id")) == ("rodar", "rodar")
+
+
+def test_os_rotulos_vao_ao_banco_depois_das_respostas(jobs):
+    gravar = jobs["gravar"]
+    ids = [p.get("id") for p in _passos(gravar)]
+    assert ids.index("gravar") + 1 == ids.index("rotulos") < ids.index("historico")
+    rotulos = _passo(gravar, "rotulos")
+    assert _uma_linha(rotulos["if"]) == "${{ !cancelled() && steps.gravar.outcome == 'success' }}"
+    assert rotulos["env"] == {"SUPABASE_URL": "https://ouljcwujlcbjfbcguesa.supabase.co",
+                              "SUPABASE_SECRET_KEY": "${{ secrets.SUPABASE_SECRET_KEY }}"}
+    assert rotulos["run"].strip() == "python -m motim_crawler.geo.classificar_rodada gravar --dados saida_geo"
+    # O painel não espera os rótulos: o "if" do histórico continua só com a gravação das respostas.
+    assert "rotulos" not in _passo(gravar, "historico")["if"]
+
+
+_BASH = shutil.which("bash")
+
+
+@pytest.fixture
+def rodar_o_passo(jobs, tmp_path):
+    """Roda o bash do passo "rodar" de verdade, com um ``python`` falso que só anota e devolve o código pedido."""
+    if _BASH is None:
+        pytest.skip("sem bash")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    falso = bin_ / "python"
+    falso.write_text('#!/bin/sh\n'
+                     'echo "$*" >> "$CHAMADAS"\n'
+                     'case "$*" in *classificar_rodada*) exit "$CODIGO_CLASSIFICA";; esac\n'
+                     'exit "$CODIGO_RODADA"\n', encoding="utf-8", newline="\n")
+    falso.chmod(0o755)
+    script = tmp_path / "passo.sh"
+    script.write_text(_passo(jobs["rodar"], "rodar")["run"], encoding="utf-8", newline="\n")
+
+    def rodar(codigo_rodada: int, codigo_classifica: int = 0, interruptor: str = "true"):
+        chamadas = tmp_path / f"chamadas-{codigo_rodada}-{codigo_classifica}-{interruptor}.txt"
+        chamadas.write_text("", encoding="utf-8")
+        ambiente = {**os.environ, "PATH": str(bin_) + os.pathsep + os.environ.get("PATH", ""),
+                    "CHAMADAS": chamadas.as_posix(), "CODIGO_RODADA": str(codigo_rodada),
+                    "CODIGO_CLASSIFICA": str(codigo_classifica), "GEO_CLASSIFICAR": interruptor,
+                    "GITHUB_OUTPUT": (tmp_path / "saida.txt").as_posix(),
+                    "GITHUB_STEP_SUMMARY": (tmp_path / "resumo.txt").as_posix(),
+                    "MARCA": "", "MOTORES": "", "LIMITE": "", "RODADA": "", "EVENTO": "workflow_dispatch",
+                    "AGENDA": "", "JA_COLETADAS": ""}
+        feito = subprocess.run([_BASH, "--noprofile", "--norc", "-eo", "pipefail", script.as_posix()],
+                               env=ambiente, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        lidas = [l for l in chamadas.read_text(encoding="utf-8").splitlines() if l]
+        return feito.returncode, [("classificar" if "classificar_rodada" in l else "rodada") for l in lidas]
+
+    return rodar
+
+
+@pytest.mark.parametrize(("rodada", "classifica", "interruptor", "codigo", "chamadas"), [
+    (0, 0, "true", 0, ["rodada", "classificar"]),
+    (0, 1, "true", 1, ["rodada", "classificar"]),  # "Grava a coleta, fica vermelho"
+    (5, 0, "true", 0, ["rodada", "classificar"]),  # parcial continua verde
+    (5, 7, "true", 7, ["rodada", "classificar"]),
+    (1, 0, "true", 1, ["rodada", "classificar"]),  # a coleta vermelha continua vermelha
+    (3, 0, "true", 0, ["rodada"]),                 # dia já coletado: nada a classificar
+    (0, 1, "", 0, ["rodada"]),                     # interruptor desligado (o padrão)
+    (0, 1, "TRUE", 0, ["rodada"]),                 # só "true" liga
+])
+def test_o_bash_do_passo_com_o_classificador(rodar_o_passo, rodada, classifica, interruptor, codigo, chamadas):
+    assert rodar_o_passo(rodada, classifica, interruptor) == (codigo, chamadas)

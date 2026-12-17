@@ -23,7 +23,7 @@
 # - no log e no resumo da execução, só números de operação: chamadas, desfechos,
 #   custo, e o tipo de cada falha. Nada de presença, concorrente ou trecho de
 #   resposta (MOT-418, PR B; a leitura é do app);
-# - as respostas (JSONL) e o arquivo de falhas da rodada, num único artefato
+# - as respostas (JSONL), o arquivo de falhas e o de classificações da rodada, num único artefato
 #   CIFRADO (.gpg), guardado por 7 dias, para irem do job "rodar" ao job
 #   "gravar" da mesma execução e para o "Re-run job" do gravar. Cifra com a chave pública da variável
 #   GEO_ARTEFATO_CHAVE_PUBLICA; só o "gravar" tem a privada
@@ -61,6 +61,19 @@
 # ler o banco, o "rodar" coleta mesmo assim, com aviso: pagar de novo (~US$ 2)
 # custa menos que perder o dia (decisões do Felipe de 17/12/2026). A chave do
 # banco fica no "conferir", que só lê; o "rodar" recebe só a lista.
+#
+# Classificador (MOT-437): com a variável do repositório GEO_CLASSIFICAR igual a
+# "true" (o interruptor; desligado por padrão, decisão do Felipe de 17/12/2026),
+# o mesmo passo que roda o pool chama, depois da coleta, o Haiku 5.5 e o GPT-6
+# Luna em cada resposta com nome do pool no texto, com as mesmas chaves CLAUDE_API_KEY e
+# CHATGPT_API_KEY e o teto de US$ 0,50 por rodada. Fica no mesmo passo para que
+# as chaves das IAs continuem só nele (MOT-454). O resultado vai em
+# <rodada>.classificacoes.jsonl, dentro do mesmo artefato cifrado, e o job
+# "gravar" o grava em geo.chamadas_classificacao e geo.classificacoes depois
+# das respostas. A classificação que falha não impede a coleta de subir e ir ao
+# banco, mas deixa a execução vermelha ("Grava a coleta, fica vermelho"). A
+# saída inválida de um juiz vai ao banco como chamada com erro e não deixa
+# vermelho ("Verde, conta no log").
 #
 # Para remontar e regravar os painéis a partir do banco, sem chamar as IAs
 # (o caso em que o cálculo do painel mudou na main durante uma execução):
@@ -216,6 +229,8 @@ jobs:
           MOTIM_OPENAI_TOKEN: ${{ secrets.CHATGPT_API_KEY }}
           MOTIM_PERPLEXITY_TOKEN: ${{ secrets.PERPLEXITY_API_KEY }}
           MOTIM_GEMINI_TOKEN: ${{ secrets.GEMINI_API_KEY }}
+          # O interruptor do classificador (MOT-437): só "true" liga.
+          GEO_CLASSIFICAR: ${{ vars.GEO_CLASSIFICAR }}
         run: |
           set +e
           argumentos=(--dados saida_geo --apply)
@@ -244,12 +259,26 @@ jobs:
             echo "A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão com sufixo na rodada (por exemplo, AAAA-MM-DD-b)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # Classificador (MOT-437), com o interruptor ligado: depois da coleta, com qualquer desfecho dela. A falha não
+          # impede as respostas de subirem e irem ao banco, mas deixa a execução vermelha.
+          classificou=0
+          if [ "$GEO_CLASSIFICAR" = "true" ]; then
+            python -m motim_crawler.geo.classificar_rodada classificar --dados saida_geo --apply
+            classificou=$?
+            echo "Classificação terminou com o código $classificou." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$classificou" -ne 0 ]; then
+              echo "::error::A classificação falhou (código $classificou): as respostas sobem e vão ao banco do mesmo jeito (ver o log do passo)."
+            fi
+          fi
           # 5 é rodada parcial: todo motor respondeu alguma coisa e parte das perguntas ficou sem resposta. As respostas
           # gravadas valem; a execução fica verde, com aviso.
           if [ "$codigo" -eq 5 ]; then
             echo "::warning::Rodada parcial: parte das perguntas ficou sem resposta (ver o log do passo)."
             echo "Rodada parcial: parte das perguntas ficou sem resposta (ver o log do passo)." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            exit "$classificou"
+          fi
+          if [ "$codigo" -eq 0 ]; then
+            exit "$classificou"
           fi
           # Qualquer outro código diferente de zero deixa a execução vermelha: 1 (nada gravado, motor parado ou motor sem
           # nenhuma resposta) e 7 (chave ausente). Rodada ou motor que não rodou não pode passar por rodada sem menção.
@@ -329,6 +358,16 @@ jobs:
         # Qualquer saída diferente de zero deixa a execução vermelha, inclusive 5 (gravou o resto, mas ficaram linhas
         # fora do banco).
         run: python -m motim_crawler.geo.banco --dados saida_geo
+      # Os rótulos do classificador (MOT-437), presos às respostas que o passo de cima acabou de gravar: só com ele
+      # verde. Sem arquivo de classificações (interruptor desligado), sai verde sem nenhuma requisição. A falha deixa a
+      # execução vermelha, mas não impede o painel, que não lê os rótulos.
+      - name: Gravar os rótulos do classificador
+        id: rotulos
+        if: ${{ !cancelled() && steps.gravar.outcome == 'success' }}
+        env:
+          SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python -m motim_crawler.geo.classificar_rodada gravar --dados saida_geo
       # O painel vai depois das respostas, e só com a gravação delas verde (ou no "so_gravar", que não grava respostas):
       # o gravador grava em lotes, e uma gravação que caiu no meio deixaria no banco metade da rodada do dia, e um
       # painel montado dela mostraria motor sem resposta. A recuperação é o "Re-run job" só do gravar (nunca o "Re-run
