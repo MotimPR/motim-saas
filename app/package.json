@@ -13,7 +13,7 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
-    "@motim/design-system": "https://codeload.github.com/MotimPR/motim-design-system/tar.gz/fb49aaf95d65c59aac6e54957fb777afe3a914e7",
+    "@motim/design-system": "https://codeload.github.com/MotimPR/motim-design-system/tar.gz/106046adabec3826d394e3b82e21721e7bbb7988",
     "@supabase/supabase-js": "2.120.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
