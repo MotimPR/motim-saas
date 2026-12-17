@@ -134,11 +134,11 @@ def test_so_contents_read_e_so_no_topo(fluxo, jobs):
         assert "permissions" not in job, nome
 
 
-def test_nenhum_run_expande_expressao_e_ninguem_pega_os_segredos_em_bloco(jobs):
+def test_nenhum_run_expande_expressao_e_ninguem_pega_os_segredos_em_bloco(fluxo, jobs):
     for nome, job in jobs.items():
         for passo in _passos(job):
             assert "${{" not in passo.get("run", ""), (nome, passo.get("name"))
-    texto = _sem_comentarios(_texto())
+    texto = _sem_comentarios(_texto()) + "\n" + _texto_lido(fluxo)
     for proibido in ("toJSON(secrets)", "secrets[", "toJson(secrets)", "tojson(secrets)"):
         assert proibido not in texto, proibido
 
@@ -156,9 +156,21 @@ def test_chaves_das_ias_e_do_banco_em_jobs_separados(jobs):
     assert all(c in rodar for c in CHAVES_IA)
     assert "SUPABASE_" not in rodar and "GEO_ARTEFATO_CHAVE_PRIVADA" not in rodar
     assert "SUPABASE_SECRET_KEY" in gravar and "GEO_ARTEFATO_CHAVE_PRIVADA" in gravar
-    # A chave pública é variável, não segredo, e só o passo que cifra a usa.
-    assert _passo(jobs["rodar"], "cifrar")["env"] == {
-        "GEO_ARTEFATO_CHAVE_PUBLICA": "${{ vars.GEO_ARTEFATO_CHAVE_PUBLICA }}"}
+    # A chave pública é variável, não segredo: só o passo que confere a chave e o que cifra a usam.
+    publica = {"GEO_ARTEFATO_CHAVE_PUBLICA": "${{ vars.GEO_ARTEFATO_CHAVE_PUBLICA }}"}
+    assert _passo(jobs["rodar"], "cifrar")["env"] == publica
+    assert _passo(jobs["rodar"], "chave")["env"] == publica
+
+
+def test_a_chave_que_cifra_e_conferida_antes_das_ias(jobs):
+    # Revisão da #106, achado 40: com a chave trocada, a execução para antes da rodada paga, e não só no Cifrar.
+    passos = _passos(jobs["rodar"])
+    ids = [p.get("id") for p in passos]
+    assert ids.index("chave") < ids.index("rodar")
+    chave = _passo(jobs["rodar"], "chave")
+    assert chave["run"].strip() == "python -m motim_crawler.geo.artefato conferir-chave" and "if" not in chave
+    # Sem "if" no passo das IAs: o padrão é success(), e a chave vermelha pula a rodada.
+    assert "if" not in _passo(jobs["rodar"], "rodar")
 
 
 def test_o_gravar_fica_preso_ao_environment_da_main(jobs):
@@ -279,8 +291,26 @@ def _segredos_citados(texto: str) -> set[str]:
     return {n.upper() for n in re.findall(r"secrets\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)", texto, re.IGNORECASE)}
 
 
-def test_segredos_por_nome_e_os_do_banco_so_no_gravar(jobs):
-    texto = _sem_comentarios(_texto())
+def _texto_lido(fluxo) -> str:
+    """O que o GitHub lê: chaves e textos DEPOIS do parse (um "\\x73ecrets" entre aspas duplas vira "secrets")."""
+    return "\n".join([*(str(k) for k in _chaves(fluxo)), *(v for _, v in _strings(fluxo))])
+
+
+def test_segredos_so_no_env_de_passo_e_environment_so_no_gravar(fluxo, jobs):
+    for caminho, valor in _strings(fluxo):
+        if re.search(r"secrets", valor, re.IGNORECASE):
+            assert len(caminho) == 6 and caminho[0] == "jobs" and caminho[2] == "steps" and caminho[4] == "env", caminho
+    assert [n for n, j in jobs.items() if "environment" in j] == ["gravar"]
+    for passo in _passos(jobs["gravar"]):
+        assert not re.search(r"\b(pip|pip3|uv|poetry|npm|apt-get)\b", passo.get("run", "")), passo.get("name")
+    for job in jobs.values():
+        for passo in _passos(job):
+            if str(passo.get("uses", "")).startswith("actions/checkout@"):
+                assert passo.get("with") == {"persist-credentials": False}
+
+
+def test_segredos_por_nome_e_os_do_banco_so_no_gravar(fluxo, jobs):
+    texto = _sem_comentarios(_texto()) + "\n" + _texto_lido(fluxo)
     # Os segredos só por nome: "secrets" sem ".NOME" logo depois é o objeto inteiro (toJSON(secrets), secrets[...],
     # format(..., secrets)), em qualquer caixa.
     assert not re.search(r"secrets(?!\s*\.\s*[A-Za-z_])", texto, re.IGNORECASE)

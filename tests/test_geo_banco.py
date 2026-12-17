@@ -446,6 +446,17 @@ def test_erro_da_api_mostra_so_o_status_e_o_codigo(dados, rodar):
     assert len(servidor.requisicoes) == 1  # 4xx não tenta de novo
 
 
+@pytest.mark.parametrize("codigo, esperado", [
+    ("22P02", "HTTP 400 22P02"), ("PGRST100", "HTTP 400 PGRST100"),
+    # O code vem do servidor: só o formato de código (maiúsculas e dígitos, até 10) vai ao log (revisão da #106, 35).
+    ("TRECHO-DE-DADO", "HTTP 400"), ("valor do cliente", "HTTP 400"), ("ABCDEFGHIJK", "HTTP 400"),
+    ("22p02", "HTTP 400"), ("22P02\n", "HTTP 400"), ("", "HTTP 400"), (42501, "HTTP 400"), (None, "HTTP 400"),
+])
+def test_so_um_codigo_no_formato_vai_ao_log(codigo, esperado):
+    corpo = json.dumps({"code": codigo, "message": "m"}).encode()
+    assert banco._mensagem_da_api(RespostaHttp(400, {}, corpo)) == esperado
+
+
 @pytest.mark.parametrize("status", [400, 500])
 def test_valor_ecoado_pelo_postgres_nao_vai_ao_log_publico(dados, status, capsys):
     # MOT-434: o 22P02 cita o valor recusado, que pode ser trecho de resposta de cliente. O log do Actions é público.
@@ -909,10 +920,18 @@ def test_dados_e_paineis_na_mesma_chamada(dados, paineis):
 
 
 def _cliente(paginas: list[list[dict]], requisicoes: list[Requisicao] | None = None) -> banco._Cliente:
-    """Um cliente cujo servidor devolve as páginas dadas, uma por GET, e depois página vazia."""
+    """Um cliente cujo servidor devolve as páginas dadas, uma por GET, e depois página vazia.
+
+    Com teto de pedidos: um laço que nunca termina falha aqui, em vez de travar o CI até o timeout (revisão da #106,
+    achado 15).
+    """
     fila = list(paginas)
+    pedidos = []
 
     def transporte(req: Requisicao) -> RespostaHttp:
+        pedidos.append(req)
+        if len(pedidos) > 50:
+            raise AssertionError("mais de 50 pedidos: a leitura entrou em laço")
         if requisicoes is not None:
             requisicoes.append(req)
         corpo = fila.pop(0) if fila else []

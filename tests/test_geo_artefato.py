@@ -310,3 +310,26 @@ def test_o_repositorio_fixa_a_chave_de_producao():
     # que é a pasta dos pools e entra na conferência do cálculo do painel.
     arquivo = Path(__file__).resolve().parents[1] / "config" / "geo-artefato.toml"
     assert artefato.impressao_fixada(arquivo) == "23880D54CF83FFA8A55CA569142296AFACA0E3AB"
+
+
+# conferir-chave: a mesma conferência ANTES da rodada paga (revisão da #106, achado 40)
+
+
+def test_conferir_chave_aceita_a_fixada_sem_o_ambiente_do_actions(chaves, tmp_path):
+    codigo, texto = _rodar("conferir-chave", ambiente={"GEO_ARTEFATO_CHAVE_PUBLICA": chaves["certa"][0]})
+    assert codigo == SAIDA_OK and chaves["certa"][2] in texto
+    assert not list(tmp_path.glob("**/*.gpg"))
+
+
+def test_conferir_chave_recusa_a_trocada_com_7(chaves):
+    codigo, texto = _rodar("conferir-chave", ambiente={"GEO_ARTEFATO_CHAVE_PUBLICA": chaves["outra"][0]})
+    assert codigo == SAIDA_SEM_CONFIGURAR
+    assert "não é a fixada" in texto and chaves["outra"][2] in texto and "nenhuma IA é chamada" in texto
+
+
+def test_conferir_chave_sem_a_variavel_ou_sem_o_arquivo_e_7(chaves, impressao_da_certa):
+    codigo, texto = _rodar("conferir-chave", ambiente={})
+    assert codigo == SAIDA_SEM_CONFIGURAR and "GEO_ARTEFATO_CHAVE_PUBLICA ausente" in texto
+    impressao_da_certa.unlink()
+    codigo, texto = _rodar("conferir-chave", ambiente={"GEO_ARTEFATO_CHAVE_PUBLICA": chaves["certa"][0]})
+    assert codigo == SAIDA_SEM_CONFIGURAR and "ausente ou ilegível" in texto

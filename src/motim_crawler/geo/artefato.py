@@ -2,6 +2,7 @@
 
 ``python -m motim_crawler.geo.artefato cifrar --dados DIR --saida ARQUIVO.gpg``
 ``python -m motim_crawler.geo.artefato decifrar --arquivo ARQUIVO.gpg --destino DIR``
+``python -m motim_crawler.geo.artefato conferir-chave``
 
 - ``cifrar`` (job ``rodar``): empacota ``DIR/rodadas/*.jsonl`` (respostas e falhas) num tar, com um ``execucao.json``
   que prende o pacote à execução (``GITHUB_RUN_ID``, ``GITHUB_RUN_ATTEMPT`` e ``GITHUB_SHA``), e cifra com a chave
@@ -10,6 +11,9 @@
   ``config/geo-artefato.toml`` (MOT-433): quem pode editar a variável trocaria a chave pela de outra pessoa, e a rodada
   do dia, num artefato público, sairia cifrada para ela. Chave diferente, ou arquivo ausente ou fora do formato: saída
   7, e nada é cifrado;
+- ``conferir-chave`` (job ``rodar``, ANTES de chamar as IAs): a mesma conferência da impressão digital, sem cifrar
+  nada. Com a chave trocada, a execução para antes da rodada paga, e não só no ``cifrar``, depois de pagar
+  (revisão da #106, achado 40). Saída 7 se a chave não é a fixada;
 - ``decifrar`` (job ``gravar``, só na main): abre com a chave PRIVADA de ``GEO_ARTEFATO_CHAVE_PRIVADA`` (segredo do
   environment ``geo-banco``), exige que o gpg diga que decifrou com verificação de integridade, confere que o
   ``execucao.json`` é desta execução e deste commit e só aceita, dentro do tar, arquivos de rodada com nome válido.
@@ -190,16 +194,29 @@ def empacotar(dados: Path, execucao: Mapping[str, str]) -> bytes:
     return memoria.getvalue()
 
 
+def _impressao_conferida(pasta: str, chave_publica: str, impressao_esperada: str, onde: str, consequencia: str) -> str:
+    """Importa a chave pública e devolve a impressão dela, se for a fixada; senão, ``ChaveNaoFixada``."""
+    _importar(pasta, chave_publica, onde)
+    impressao = _impressao_unica(pasta, onde)
+    # A impressão digital não é segredo: mostrar a da variável ajuda a achar a troca, e não abre nada.
+    if impressao.upper() != impressao_esperada.upper():
+        raise ChaveNaoFixada(f"{onde}: a chave de GEO_ARTEFATO_CHAVE_PUBLICA ({impressao}) não é a fixada em "
+                             f"{ARQUIVO_IMPRESSAO.name}: {consequencia}. Se o par foi trocado, a impressão nova entra "
+                             "no arquivo por PR")
+    return impressao
+
+
+def conferir_chave(chave_publica: str, impressao_esperada: str) -> str:
+    """A impressão da chave pública, se for a fixada. Não cifra nada: é o passo antes da rodada paga."""
+    with _pasta_gpg() as pasta:
+        return _impressao_conferida(pasta, chave_publica, impressao_esperada, "conferir-chave",
+                                    "a rodada não roda, e nenhuma IA é chamada")
+
+
 def cifrar(dados: Path, saida: Path, chave_publica: str, execucao: Mapping[str, str], impressao_esperada: str) -> None:
     pacote = empacotar(dados, execucao)
     with _pasta_gpg() as pasta:
-        _importar(pasta, chave_publica, "cifrar")
-        impressao = _impressao_unica(pasta, "cifrar")
-        # A impressão digital não é segredo: mostrar a da variável ajuda a achar a troca, e não abre nada.
-        if impressao.upper() != impressao_esperada.upper():
-            raise ChaveNaoFixada(f"cifrar: a chave de GEO_ARTEFATO_CHAVE_PUBLICA ({impressao}) não é a fixada em "
-                                 f"{ARQUIVO_IMPRESSAO.name}: nada foi cifrado. Se o par foi trocado, a impressão "
-                                 "nova entra no arquivo por PR")
+        impressao = _impressao_conferida(pasta, chave_publica, impressao_esperada, "cifrar", "nada foi cifrado")
         # Grava numa pasta temporária e só move no fim: o caminho do upload nunca vê um .gpg pela metade.
         temporario = Path(pasta) / "pacote.gpg"
         processo = _rodar_gpg(pasta, ["--trust-model", "always", "--recipient", impressao, "--cipher-algo", "AES256",
@@ -281,6 +298,8 @@ def _argumentos() -> argparse.ArgumentParser:
     decifra = comandos.add_parser("decifrar", help="decifra, confere e grava as rodadas (job gravar)")
     decifra.add_argument("--arquivo", required=True, help="o .gpg baixado desta execução")
     decifra.add_argument("--destino", required=True, help="pasta que recebe rodadas/")
+    comandos.add_parser("conferir-chave", help="confere a chave pública contra a fixada, sem cifrar (job rodar, antes "
+                        "das IAs)")
     return analisador
 
 
@@ -292,11 +311,21 @@ def main(argv: Sequence[str] | None = None, *, ambiente: Mapping[str, str] | Non
         args = _argumentos().parse_args(argv)
     except SystemExit as exc:
         return SAIDA_OK if exc.code in (0, None) else SAIDA_ARGUMENTO
-    variavel = "GEO_ARTEFATO_CHAVE_PUBLICA" if args.comando == "cifrar" else "GEO_ARTEFATO_CHAVE_PRIVADA"
+    variavel = "GEO_ARTEFATO_CHAVE_PRIVADA" if args.comando == "decifrar" else "GEO_ARTEFATO_CHAVE_PUBLICA"
     chave = ambiente.get(variavel, "").strip()
     if not chave:
-        print(f"erro: {variavel} ausente: nada foi {'cifrado' if args.comando == 'cifrar' else 'decifrado'}", file=erro)
+        efeito = {"cifrar": "nada foi cifrado", "decifrar": "nada foi decifrado",
+                  "conferir-chave": "a rodada não roda"}[args.comando]
+        print(f"erro: {variavel} ausente: {efeito}", file=erro)
         return SAIDA_SEM_CONFIGURAR
+    if args.comando == "conferir-chave":
+        try:
+            impressao = conferir_chave(chave, impressao_fixada(ARQUIVO_IMPRESSAO))
+        except ErroArtefato as exc:
+            print(f"erro: {exc}", file=erro)
+            return SAIDA_SEM_CONFIGURAR if isinstance(exc, ChaveNaoFixada) else SAIDA_FALHA
+        print(f"chave pública conferida: {impressao}, a fixada em {ARQUIVO_IMPRESSAO.name}", file=saida)
+        return SAIDA_OK
     try:
         execucao = _execucao(ambiente)
     except ErroArtefato as exc:

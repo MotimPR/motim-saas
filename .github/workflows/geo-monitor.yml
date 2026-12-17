@@ -142,6 +142,13 @@ jobs:
           echo "Execução fora da main: a rodada é coletada e guardada como artefato, mas não vai ao banco." >> "$GITHUB_STEP_SUMMARY"
       - name: Instalar o crawler (só a biblioteca padrão)
         run: pip install -e .
+      # A impressão digital da chave que vai cifrar é conferida ANTES das IAs: com a chave trocada, a execução para
+      # aqui, sem pagar nada (revisão da #106, achado 40). O passo "Cifrar as respostas" confere de novo.
+      - name: Conferir a chave que cifra
+        id: chave
+        env:
+          GEO_ARTEFATO_CHAVE_PUBLICA: ${{ vars.GEO_ARTEFATO_CHAVE_PUBLICA }}
+        run: python -m motim_crawler.geo.artefato conferir-chave
       - name: Rodar o pool nas IAs
         id: rodar
         env:
