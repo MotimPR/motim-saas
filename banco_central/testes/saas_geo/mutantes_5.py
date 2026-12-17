@@ -228,14 +228,34 @@ MUTANTES = [
     extra("politica_de_respostas_com_anon", "alter policy membros_leem on geo.respostas to authenticated, anon;"),
     extra("parametro_para_service_role", "grant set on parameter session_replication_role to service_role;"),
     extra("opcao_em_respostas", "alter table geo.respostas set (autovacuum_enabled = false);"),
+    # Mudança em objeto que já existia que a foto passou a ler (MOT-461, revisão da PR 110): restrição, coluna, default,
+    # tipo, atributos de função e configuração de papel.
+    extra("check_removido_membros_email_motim", "alter table saas.membros drop constraint membros_email_motim;"),
+    extra("check_removido_registro_objeto", "alter table geo.respostas drop constraint respostas_registro_objeto;"),
+    extra("check_novo_em_respostas", "alter table geo.respostas add constraint c_extra check (true);"),
+    extra("fk_removida_fontes", "alter table geo.fontes drop constraint fontes_resposta_id_fkey;"),
+    extra("not_null_removido_em_respostas", "alter table geo.respostas alter column motor drop not null;"),
+    extra("coluna_nova_em_respostas", "alter table geo.respostas add column vaza text;"),
+    extra("default_trocado_membros_papel", "alter table saas.membros alter column papel set default 'admin';"),
+    extra("tipo_de_coluna_trocado", "alter table geo.respostas alter column prompt_id type varchar(2000);"),
+    extra("e_membro_leakproof", "alter function saas.e_membro() leakproof;"),
+    extra("e_membro_volatil", "alter function saas.e_membro() volatile;"),
+    extra("coluna_removida_em_paineis", "alter table geo.paineis drop column gerado_em;"),
+    extra("config_de_papel_authenticated", "alter role authenticated set search_path = public, geo;"),
 ]
 
-# O que é do cluster, não do banco (papéis, membros, parâmetros): o banco novo de cada mutante não desfaz. Volta ao
-# estado do modelo antes de cada banco novo, senão um mutante contamina o seguinte e o original do fim.
+# O que é do cluster, não do banco (papéis, membros, configuração de papel, parâmetros): o banco novo de cada mutante
+# não desfaz. Volta ao estado do modelo antes de cada banco novo, senão um mutante contamina o seguinte e o original do
+# fim.
 LIMPA_CLUSTER = """
 alter role authenticated nobypassrls;
 revoke service_role from authenticated;
 revoke set on parameter session_replication_role from service_role;
+alter role anon reset all;
+alter role authenticated reset all;
+alter role service_role reset all;
+alter role postgres reset all;
+alter role all reset all;
 """
 
 # Mutante que não muda o que o ensaio pode observar, com o motivo.
