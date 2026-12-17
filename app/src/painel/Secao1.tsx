@@ -196,14 +196,15 @@ function Mudanca({ item, metrica, leitura: L }: { item: ItemVisao; metrica: Metr
     alto: sinalizado(c.alto, U.ponto),
     n_perguntas: contagem(c.n, U.pergunta),
   });
-  if (c.significativa && c.est > 0) {
+  // A direção vem pronta do Python (painel.direcao); o app só pinta.
+  if (c.direcao === "sobe") {
     return (
       <div className="mudanca sobe" title={dica}>
         {preencher(T.sobe, { pontos: pontos(c.est, U.ponto) })}
       </div>
     );
   }
-  if (c.significativa && c.est < 0) {
+  if (c.direcao === "desce") {
     return (
       <div className="mudanca desce" title={dica}>
         {preencher(T.desce, { pontos: pontos(c.est, U.ponto) })}
@@ -264,7 +265,7 @@ function TabelaDaConta({
                       est: sinalizado(c.est, U.ponto),
                       baixo: sinalizado(c.baixo, U.ponto),
                       alto: sinalizado(c.alto, U.ponto),
-                    }) + (c.significativa ? "" : T.oscilacao);
+                    }) + (c.direcao === "estavel" ? T.oscilacao : "");
               const anterior =
                 eComparacao(c) && c.anterior
                   ? preencher(T.anterior, {

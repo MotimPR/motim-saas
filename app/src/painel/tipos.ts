@@ -15,12 +15,17 @@ export interface Intervalo {
   x: number;
 }
 
+// Para onde a métrica foi entre os dois períodos, decidido no Python (painel.direcao). O app não recalcula.
+export type Direcao = "sobe" | "desce" | "estavel" | "sem_comparacao";
+export const DIRECOES: Direcao[] = ["sobe", "desce", "estavel", "sem_comparacao"];
+
 export interface Comparacao {
   est: number;
   baixo: number;
   alto: number;
   n: number;
   significativa: boolean;
+  direcao: Direcao;
   anterior?: { dias: string; taxa: number | null; rodadas: number };
 }
 
@@ -31,7 +36,7 @@ export interface ItemVisao {
   modelos: string[];
   metricas: Partial<Record<Metrica, Intervalo>>;
   sem_medida?: Metrica[];
-  comparacao?: { insuficiente?: string; aviso_modelo?: string } & Partial<Record<Metrica, Comparacao | { insuficiente: string }>>;
+  comparacao?: { insuficiente?: string; aviso_modelo?: string } & Partial<Record<Metrica, Comparacao | { insuficiente: string; direcao?: Direcao }>>;
 }
 
 export interface Sinal {
@@ -179,9 +184,29 @@ function metricasUsadas(vg: Record<string, unknown>): Set<Metrica> {
   return usadas;
 }
 
+// Cada comparação com número precisa trazer a direção pronta do Python (painel.direcao, combinado com a MOT-418 3b):
+// o app pinta a mudança por ela e não decide sozinho.
+function conferirDirecoes(vg: Record<string, unknown>): void {
+  for (const [janela, porFiltro] of Object.entries(vg)) {
+    if (!objeto(porFiltro)) continue;
+    for (const [filtro, porMotor] of Object.entries(porFiltro)) {
+      if (!objeto(porMotor)) continue;
+      for (const [motor, item] of Object.entries(porMotor)) {
+        if (!objeto(item) || !objeto(item.comparacao)) continue;
+        for (const m of METRICAS) {
+          const c = item.comparacao[m];
+          if (!objeto(c) || "insuficiente" in c) continue;
+          if (!DIRECOES.includes(c.direcao as Direcao)) throw new Falta(`visao_geral.${janela}.${filtro}.${motor}.comparacao.${m}.direcao`);
+        }
+      }
+    }
+  }
+}
+
 // Confere, antes de desenhar, toda chave que os seletores e a seção 1 leem. Não confere número por número: número que
 // falta no meio vira "sem dado" na tela, como no painel estático. Texto que falta vira aviso, nunca tela em branco
-// (revisão da #66, achado 1).
+// (revisão da #66, achado 1). O que escapar daqui e quebrar no desenho fica preso no limite de erro da seção que
+// quebrou: os seletores e as outras seções ficam de pé (revisão da #66, A1).
 export function conferirLeitura(bruta: unknown): Conferencia {
   if (!objeto(bruta)) return { ok: false, motivo: "O painel gravado não é um objeto." };
   const versao = bruta.versao;
@@ -210,6 +235,7 @@ export function conferirLeitura(bruta: unknown): Conferencia {
 
     const P = "textos.pagina.presenca";
     texto(bruta, `${P}.aba_rotulo`);
+    conferirDirecoes(obj(bruta, "visao_geral"));
     for (const m of metricasUsadas(obj(bruta, "visao_geral"))) {
       textos(bruta, `${P}.metricas.${m}`, ["nome", "definicao", "mede", "conta", "fazer"]);
     }

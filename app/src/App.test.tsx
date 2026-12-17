@@ -3,48 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Acesso, Estado } from "./acesso";
+import type { Estado } from "./acesso";
 import { App } from "./App";
 import { LEITURA_DEMO } from "./demo/dados";
-import { compararRodadas, type Fonte, type Painel, type Rodada } from "./fonte";
+import { compararRodadas } from "./fonte";
 import { diaEmBrasilia } from "./painel/PresencaEmIa";
 import { pct } from "./painel/numeros";
-
-function acessoFixo(estado: Estado): Acesso & { saidas: number } {
-  const a = {
-    saidas: 0,
-    observar(aoMudar: (e: Estado) => void) {
-      aoMudar(estado);
-      return () => {};
-    },
-    async entrar() {},
-    async sair() {
-      a.saidas++;
-    },
-  };
-  return a;
-}
-
-const RODADAS: Rodada[] = [
-  { marca: "marca-exemplo", rodada: "2026-12-11", gravada_em: "2026-12-11T12:00:00Z", painel_gerado_em: "2026-12-11T12:30:00Z" },
-  { marca: "marca-exemplo", rodada: "2026-12-10", gravada_em: "2026-12-10T12:00:00Z", painel_gerado_em: "2026-12-10T12:30:00Z" },
-  { marca: "marca-exemplo", rodada: "2026-12-09", gravada_em: "2026-12-09T12:00:00Z", painel_gerado_em: null },
-];
-
-function fonteCom(leitura: unknown, rodadas = RODADAS): Fonte & { pedidos: string[] } {
-  const f = {
-    pedidos: [] as string[],
-    async listarRodadas() {
-      f.pedidos.push("listar");
-      return rodadas;
-    },
-    async lerPainel(marca: string, rodada: string): Promise<Painel> {
-      f.pedidos.push(`ler ${marca} ${rodada}`);
-      return { marca, rodada, versao_calculo: "teste", gerado_em: "2026-12-11T12:30:00Z", leitura };
-    },
-  };
-  return f;
-}
+import { acessoFixo, fonteCom, marcarTodos, RODADAS } from "./testes_apoio";
 
 beforeEach(() => window.history.replaceState(null, "", "/"));
 afterEach(cleanup);
@@ -117,6 +82,8 @@ describe("casca e módulo Presença em IA", () => {
       "Sem medida: esta IA não mostra o endereço das páginas que lê.",
     );
     await userEvent.selectOptions(screen.getByLabelText("Período"), "tudo");
+    // a métrica escolhida fica ao trocar o recorte, como no painel estático
+    expect(screen.getByRole("button", { name: "Com matéria de PR" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(secao).getByText(LEITURA_DEMO.textos.pagina.presenca.nota.tudo)).toBeTruthy();
     expect(secao.querySelector('.regua[data-ia="perplexity"] .mudanca')!.textContent).toBe("sem período anterior");
   });
@@ -180,7 +147,7 @@ describe("o painel que veio diferente do esperado (revisão da #66)", () => {
     expect(acesso.saidas).toBe(1);
   });
 
-  it("uma seção que quebra ao desenhar fica no limite de erro: aviso no lugar do painel, casca de pé", async () => {
+  it("uma seção que quebra ao desenhar fica no limite de erro dela: aviso no lugar da seção, seletores e casca de pé", async () => {
     const leitura = structuredClone(LEITURA_DEMO) as unknown as { leitura: Record<string, Record<string, Record<string, { secoes: { presenca: Record<string, unknown> } }>>> };
     delete leitura.leitura["4sem"]!["sem_marca"]!["soma"]!.secoes.presenca.sinal;
     const erroDoConsole = console.error;
@@ -189,11 +156,41 @@ describe("o painel que veio diferente do esperado (revisão da #66)", () => {
       render(<App acesso={acessoFixo(membro)} fonte={fonteCom(leitura)} />);
       const alerta = await screen.findByRole("alert");
       expect(alerta.textContent).toBe("O painel gravado veio num formato que este app não sabe mostrar.");
+      expect(document.getElementById("presenca")).toBeNull();
+      // os seletores ficam: trocar o recorte para um que tem sinal desenha a seção de novo
+      await userEvent.selectOptions(screen.getByLabelText("Período"), "tudo");
+      expect(document.getElementById("presenca")).not.toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
     } finally {
       console.error = erroDoConsole;
     }
     expect(screen.getByRole("navigation", { name: "Módulos" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Conta de Pessoa do time" })).toBeTruthy();
+  });
+
+  it("a mudança segue a direcao do Python, não o significativa", async () => {
+    const L = structuredClone(LEITURA_DEMO);
+    const c = L.visao_geral["4sem"].sem_marca.chatgpt!.comparacao!.mencionada as { direcao: string; significativa: boolean };
+    c.significativa = false;
+    c.direcao = "sobe";
+    const p = L.visao_geral["4sem"].sem_marca.perplexity!.comparacao!.mencionada as { direcao: string; significativa: boolean };
+    p.direcao = "estavel";
+    render(<App acesso={acessoFixo(membro)} fonte={fonteCom(L)} />);
+    await screen.findByRole("heading", { name: "As IAs falam da Marca Exemplo?" });
+    const secao = document.getElementById("presenca")!;
+    expect(secao.querySelector('.regua[data-ia="chatgpt"] .mudanca')!.className).toBe("mudanca sobe");
+    expect(secao.querySelector('.regua[data-ia="perplexity"] .mudanca')!.textContent).toBe("sem mudança clara");
+    const celulas = [...secao.querySelectorAll("td")].map((td) => td.textContent ?? "");
+    // gemini (estavel na demonstração) e perplexity (estavel aqui); chatgpt passou a "sobe" mesmo sem significativa
+    expect(celulas.filter((t) => t.endsWith(", cabe na oscilação"))).toHaveLength(2);
+  });
+
+  it("comparação sem direcao: aviso com o caminho, sem desenhar", async () => {
+    const L = structuredClone(LEITURA_DEMO);
+    delete (L.visao_geral["4sem"].sem_marca.claude!.comparacao!.mencionada as { direcao?: string }).direcao;
+    render(<App acesso={acessoFixo(membro)} fonte={fonteCom(L)} />);
+    expect((await screen.findByRole("alert")).textContent).toContain('falta "visao_geral.4sem.sem_marca.claude.comparacao.mencionada.direcao"');
+    expect(document.getElementById("presenca")).toBeNull();
   });
 
   it("painel sem versão: aviso sem 'undefined'", async () => {
@@ -205,6 +202,9 @@ describe("o painel que veio diferente do esperado (revisão da #66)", () => {
   it("as frases vêm do JSON: com moldes marcados, a tela mostra exatamente os moldes preenchidos", async () => {
     const L = structuredClone(LEITURA_DEMO);
     const P = L.textos.pagina;
+    // Todo molde de textos.pagina vira a marca do caminho dele (revisão da #66, A2); os marcadores {x} ficam. Depois,
+    // nenhum pedaço do texto original pode aparecer na tela: texto que aparecer veio escrito no React.
+    const originais = marcarTodos(P);
     P.mudanca.sobe = "SOBE<{pontos}>";
     P.mudanca.desce = "DESCE<{pontos}>";
     P.mudanca.estavel = "ESTAVEL_X";
@@ -227,8 +227,14 @@ describe("o painel que veio diferente do esperado (revisão da #66)", () => {
     expect(celulas.some((t) => t.endsWith("|OSC_X"))).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: P.presenca.metricas.link_pr.nome }));
     expect(secao.querySelector('.regua[data-ia="gemini"] .sem-medida')!.textContent).toBe("SEM_MEDIDA_X");
-    await userEvent.selectOptions(screen.getByLabelText("Período"), "tudo");
+    expect(within(secao).getByText("⟦presenca.como_ler.titulo⟧")).toBeTruthy();
+    expect(screen.getByText("⟦recorte.por_que.titulo⟧")).toBeTruthy();
+    await userEvent.selectOptions(screen.getByLabelText("⟦recorte.rotulos.janela⟧"), "tudo");
     expect(mudanca("perplexity")).toBe("SEM_ANTERIOR_X");
+    // pedaço que também está no resto do JSON (a resposta, o sinal) pode aparecer por lá; os outros, não
+    const resto = JSON.stringify({ ...L, textos: { ...L.textos, pagina: null } });
+    const tela = document.body.textContent ?? "";
+    expect(originais.filter((pedaco) => !resto.includes(pedaco) && tela.includes(pedaco))).toEqual([]);
   });
 });
 
