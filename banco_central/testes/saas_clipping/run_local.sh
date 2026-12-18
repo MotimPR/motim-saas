@@ -9,8 +9,9 @@
 # os ensaios pegam erro (mutantes_1.py e mutantes_2.py).
 # O 3 aplica a saas_clipping_2 se o 2 não rodou, a semente 3_semente_veiculos.sql (o esquema como produção estava no
 # levantamento do MOT-490), confere que a saas_clipping_3 recusa cada desvio do levantamento sem gravar nada, aplica-a
-# numa transação só (como o apply_migration), roda o ensaio 3 e a corrida de duas criações do mesmo nome em caixas
-# diferentes. MIGRACAO3=<arquivo> troca a saas_clipping_3 ensaiada (mutantes_3.py).
+# numa transação só (como o apply_migration), roda o ensaio 3, a corrida de duas criações do mesmo nome em caixas
+# diferentes e as rajadas (pgbench) de criações simultâneas do mesmo nome na mesma caixa, em read committed e em
+# repeatable read. MIGRACAO3=<arquivo> troca a saas_clipping_3 ensaiada (mutantes_3.py).
 # Sai 0 só se todos os casos dos ensaios pedidos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -112,10 +113,9 @@ case " $ensaios " in *" 3 "*)
     rc=1
   fi
   rodar -1 < "$mig3"
-  { rodar < "$aqui/3_veiculos_sem_caixa.sql" 2>&1 || true; } | conferir 3 8 || rc=1
-  # As corridas: A cria o nome e segura a transação 6 s; B pede o mesmo nome 2 s depois, em outra caixa ou na mesma. B tem
-  # de esperar (pelo menos 2 s, senão a corrida não aconteceu) e devolver o id de A, sem 23505 e sem uma segunda linha.
-  # A de mesma caixa pega o 23505 da veiculos_nome_unico, que não é árbitro do on conflict.
+  { rodar < "$aqui/3_veiculos_sem_caixa.sql" 2>&1 || true; } | conferir 3 9 || rc=1
+  # A corrida: A cria o nome e segura a transação 6 s; B pede o mesmo nome em outra caixa 2 s depois. B tem de esperar
+  # (pelo menos 2 s, senão a corrida não aconteceu) e devolver o id de A, sem 23505 e sem uma segunda linha.
   corrida() {  # $1 = rótulo, $2 = nome de A, $3 = nome de B
     local pid_a inicio_b id_b espera_b id_a linhas
     docker exec "$nome" psql -U postgres -v ON_ERROR_STOP=1 -qAt \
@@ -137,25 +137,35 @@ case " $ensaios " in *" 3 "*)
     fi
   }
   corrida "caixas diferentes" "Veiculo corrida 3" "VEICULO CORRIDA 3" || rc=1
-  # A rajada: 24 clientes por 5 s pedem o mesmo nome novo ao mesmo tempo (um nome por 3 ms, na mesma caixa). Pega o 23505
-  # da veiculos_nome_unico, que não é árbitro do on conflict, quando as duas inserções passam juntas da pré-checagem do
-  # árbitro (a corrida de cima, com A segurando a transação, não chega nesse caminho). Na revisão da #137 a função sem o
-  # tratamento do 23505 abortou nas 3 rodadas.
-  printf '%s\n' "select clipping.veiculo_por_nome('Rajada 3 ' || ((extract(epoch from clock_timestamp()) * 1000)::bigint / 3));" \
-    | docker exec -i "$nome" sh -c 'cat > /tmp/rajada.sql'
-  if saida_rajada="$(docker exec "$nome" pgbench -U postgres -n -c 24 -j 4 -T 5 -f /tmp/rajada.sql postgres 2>&1)" \
-     && ! printf '%s' "$saida_rajada" | grep -q "duplicate key"; then
-    repetidos="$(rodar -At -c "select count(*) from (select lower(nome) from clipping.veiculos where nome like 'Rajada 3 %' group by 1 having count(*) > 1) r")"
-    feitas="$(printf '%s' "$saida_rajada" | sed -n 's/^number of transactions actually processed: \([0-9]*\).*/\1/p')"
-    nomes="$(rodar -At -c "select count(*) from clipping.veiculos where nome like 'Rajada 3 %'")"
-    if [ "$repetidos" = "0" ] && [ -n "$feitas" ] && [ "$nomes" -lt "$feitas" ]; then
-      echo "CORRIDA saas_clipping_3 (rajada): ok ($feitas chamadas, $nomes nomes, nenhum 23505)"
-    else
-      echo "CORRIDA saas_clipping_3 (rajada): FALHOU (chamadas $feitas, nomes $nomes, repetidos $repetidos)"; rc=1
+  # As rajadas: 24 clientes por 5 s pedem o mesmo nome novo ao mesmo tempo (um nome por 3 ms, na mesma caixa). Pegam o
+  # 23505 da veiculos_nome_unico, que não é árbitro do on conflict, quando as duas inserções passam juntas da
+  # pré-checagem do árbitro (a corrida de cima, com A segurando a transação, não chega nesse caminho); na revisão da
+  # #137 a função sem o tratamento do 23505 abortou nas 3 rodadas. A de repeatable read pega o id nulo: a releitura não
+  # vê a linha da outra transação, e a função tem de dar 40001 (o pgbench tenta de novo, --max-tries) em vez de devolver
+  # nulo; nulo vira divisão por zero e aborta o cliente.
+  rajada() {  # $1 = rótulo, $2 = prefixo do nome, $3 = nível de isolamento
+    local saida feitas nomes repetidos falhas
+    {
+      printf 'begin isolation level %s;\n' "$3"
+      printf '%s\n' "select (clipping.veiculo_por_nome('$2 ' || ((extract(epoch from clock_timestamp()) * 1000)::bigint / 3)) is null)::int as nulo \\gset"
+      printf 'commit;\n\\if :nulo = 1\nselect 1 / 0;\n\\endif\n'
+    } | docker exec -i "$nome" sh -c 'cat > /tmp/rajada.sql'
+    if saida="$(docker exec "$nome" pgbench -U postgres -n -c 24 -j 4 -T 5 --max-tries=100 -f /tmp/rajada.sql postgres 2>&1)"; then
+      repetidos="$(rodar -At -c "select count(*) from (select lower(nome) from clipping.veiculos where nome like '$2 %' group by 1 having count(*) > 1) r")"
+      feitas="$(printf '%s' "$saida" | sed -n 's/^number of transactions actually processed: \([0-9]*\).*/\1/p')"
+      falhas="$(printf '%s' "$saida" | sed -n 's/^number of failed transactions: \([0-9]*\).*/\1/p')"
+      nomes="$(rodar -At -c "select count(*) from clipping.veiculos where nome like '$2 %'")"
+      if [ "$repetidos" = "0" ] && [ -n "$feitas" ] && [ "$nomes" -lt "$feitas" ] && [ "${falhas:-0}" = "0" ]; then
+        echo "CORRIDA saas_clipping_3 ($1): ok ($feitas chamadas, $nomes nomes, nenhum 23505 nem nulo)"
+        return 0
+      fi
+      echo "CORRIDA saas_clipping_3 ($1): FALHOU (chamadas $feitas, nomes $nomes, repetidos $repetidos, falhas $falhas)"
+      return 1
     fi
-  else
-    echo "CORRIDA saas_clipping_3 (rajada): FALHOU ($(printf '%s' "$saida_rajada" | grep -m1 -E 'ERROR|duplicate|aborted' | cut -c1-200))"
-    rc=1
-  fi ;;
+    echo "CORRIDA saas_clipping_3 ($1): FALHOU ($(printf '%s' "$saida" | grep -m1 -E 'ERROR|duplicate|aborted' | cut -c1-200))"
+    return 1
+  }
+  rajada "rajada" "Rajada 3" "read committed" || rc=1
+  rajada "rajada repeatable read" "Rajada RR 3" "repeatable read" || rc=1 ;;
 esac
 exit $rc

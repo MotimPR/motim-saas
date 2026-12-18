@@ -57,8 +57,12 @@ MUTANTES = [
      "      select id into v_id from clipping.veiculos where lower(nome) = lower(v_nome);\n    end if;",
      "      select id into v_id from clipping.veiculos where nome = v_nome;\n    end if;"),
     ("sem_tratar_23505_do_nome_exato",
-     "    exception when unique_violation then\n      -- o 23505 da veiculos_nome_unico (nome exato), que não é árbitro do on conflict: mesma corrida, mesma releitura\n      v_id := null;\n",
+     "    exception when unique_violation then\n      -- só o 23505 da veiculos_nome_unico (nome exato), que não é árbitro do on conflict: mesma corrida, mesma\n      -- releitura. Qualquer outro (a chave, o índice em lower) sobe como veio.\n      get stacked diagnostics v_restricao = constraint_name;\n      if v_restricao is distinct from 'veiculos_nome_unico' then\n        raise;\n      end if;\n      v_id := null;\n",
      ""),
+    ("engole_qualquer_23505", "      if v_restricao is distinct from 'veiculos_nome_unico' then\n        raise;\n      end if;\n", ""),
+    ("releitura_vazia_devolve_nulo",
+     "      if v_id is null then\n        -- o conflito veio de uma linha que esta transação não enxerga",
+     "      if false then\n        -- o conflito veio de uma linha que esta transação não enxerga"),
     ("funcao_definer", "volatile\nsecurity invoker", "volatile\nsecurity definer"),
     ("funcao_sem_search_path", "security invoker\nset search_path = ''\n", "security invoker\n"),
 ]
@@ -99,7 +103,7 @@ def onde_morreu(saida):
     if not m or m.group(1) != "0" or m.group(2).strip() != "0":
         falhas = re.findall(r'"(c\d+)": "FALHOU', saida)
         mortes.append("ensaio" + (" " + ",".join(falhas) if falhas else ""))
-    for rotulo in ("caixas diferentes", "rajada"):
+    for rotulo in ("caixas diferentes", "rajada", "rajada repeatable read"):
         if f"CORRIDA saas_clipping_3 ({rotulo}): ok" not in saida:
             mortes.append(f"corrida {rotulo}")
     return mortes
