@@ -3,7 +3,7 @@
 ``python -m motim_crawler.clipping carregar --marca SLUG [--links ARQ] [--gravar]``
 ``python -m motim_crawler.clipping checar --marca SLUG [--limite N] [--abrir --contato URL_OU_EMAIL]``
 ``python -m motim_crawler.clipping carregar-planilha --marca SLUG --planilha ANO=ARQ.csv [...] [--nome NOME] [--fora ARQ]
-[--gravar]``
+[--rotulos ARQ] [--gravar]``
 
 Os três são simulação por padrão: ``carregar`` sem ``--gravar`` não abre conexão, e ``checar`` sem ``--abrir`` lê os
 links do banco e não abre nenhum, e ``carregar-planilha`` sem ``--gravar`` não abre conexão. Variáveis de ambiente para gravar ou ler: ``SUPABASE_URL`` e ``SUPABASE_SECRET_KEY``
@@ -43,6 +43,7 @@ def _argumentos() -> argparse.ArgumentParser:
                    help="a aba de mensuração de um ano, em CSV, com a coluna link (repita para cada ano)")
     p.add_argument("--nome", default="", help="o nome do cliente na tela, só para criar o cliente (fica no banco)")
     p.add_argument("--fora", help="grava neste CSV a lista do que ficou de fora (ano, linha, motivo, link)")
+    p.add_argument("--rotulos", help="grava neste CSV o conteúdo original de cada matéria (entrevista, artigo...)")
     p.add_argument("--gravar", action="store_true", help="grava no banco (sem ele, só simula)")
     p = sub.add_parser("checar", help="abre os links das matérias da marca e grava se a página existe")
     p.add_argument("--marca", required=True)
@@ -107,6 +108,8 @@ def _carregar_planilha(args: argparse.Namespace, ambiente: Mapping[str, str], tr
     carga_planilha.relatar_leitura(leitura, saida)
     if args.fora:
         carga_planilha.gravar_fora(leitura, Path(args.fora))
+    if args.rotulos:
+        carga_planilha.gravar_rotulos(leitura, Path(args.rotulos))
     if not args.gravar:
         print("simulação: nada foi gravado (passe --gravar para gravar só o que é novo)", file=saida)
         return SAIDA_OK

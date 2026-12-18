@@ -95,10 +95,15 @@ def test_campos_da_materia(planilhas):
     assert (a.publicado_em, a.tipo_conteudo, a.midia, a.tier, a.alcance, a.backlink, a.territorio) == (
         "2025-01-15", "materia", "site", 3, 6500, True, None)
     assert (b.tier, b.alcance, b.backlink, b.territorio) == (1, 25_000_000, False, "uma mensagem")
+    # entrevista grava "materia" no banco, mas o rótulo original fica guardado (MOT-417, 18/12)
+    assert (b.tipo_conteudo, b.conteudo_original) == ("materia", "entrevista")
+    assert (a.conteudo_original, post.conteudo_original, e.conteudo_original) == ("materia", "artigo", "organico")
     assert post.tipo_conteudo == "post_do_veiculo" and post.alcance is None and post.backlink is None
     assert (e.tipo_conteudo, e.tier, e.midia, e.publicado_em) == ("materia", 2, "site", "2026-01-06")
     # valor ilegível fica nulo e conta como aviso
     assert (f.tier, f.alcance, f.backlink) == (None, None, None)
+    # sem tier na planilha, fica nulo: a carga não deduz
+    assert post.tier == 2 and cp.tier_de("") is None and cp.tier_de("Tier 4") == "ilegivel"
     linha = a.linha("cliente-x", 7)
     assert linha["alcance_fonte"] == "planilha de resultados 2025" and linha["origem"] == "planilha de resultados 2025"
     assert post.linha("cliente-x", 7)["alcance_fonte"] is None
@@ -117,6 +122,13 @@ def test_avisos_e_relatorio_com_lista_do_drive(planilhas, tmp_path):
     fora = tmp_path / "fora.csv"
     cp.gravar_fora(leitura, fora)
     assert len(list(csv.DictReader(fora.open(encoding="utf-8")))) == len(leitura.fora)
+    assert "2025: conteúdo na planilha, das que entram: artigo 1, entrevista 1, materia 1" in texto
+    rotulos = tmp_path / "rotulos.csv"
+    cp.gravar_rotulos(leitura, rotulos)
+    lidos = list(csv.DictReader(rotulos.open(encoding="utf-8")))
+    assert [(r["ano"], r["linha"], r["conteudo"]) for r in lidos] == [
+        ("2025", "2", "materia"), ("2025", "3", "entrevista"), ("2025", "4", "artigo"), ("2026", "2", "organico"),
+        ("2026", "3", "materia")]
 
 
 @pytest.mark.parametrize("texto, mes", [("01.janeiro", 1), ("Março", 3), ("12", 12), ("dezembro ", 12), ("", None),
@@ -222,10 +234,11 @@ def test_cli_simulacao_nao_abre_conexao(planilhas, tmp_path):
         raise AssertionError("a simulação não pode abrir conexão")
 
     args = ["carregar-planilha", "--marca", "cliente-x", "--planilha", f"2025={planilhas[0][1]}",
-            "--planilha", f"2026={planilhas[1][1]}", "--fora", str(tmp_path / "fora.csv")]
+            "--planilha", f"2026={planilhas[1][1]}", "--fora", str(tmp_path / "fora.csv"),
+            "--rotulos", str(tmp_path / "rotulos.csv")]
     assert main(args, transporte=sem_rede, ambiente={}, saida=saida, erro=erro) == 0
     assert "simulação: nada foi gravado" in saida.getvalue()
-    assert (tmp_path / "fora.csv").is_file()
+    assert (tmp_path / "fora.csv").is_file() and (tmp_path / "rotulos.csv").is_file()
 
 
 def test_cli_grava(planilhas):

@@ -1,7 +1,7 @@
 """Carga das planilhas de resultados de um cliente no esquema ``clipping`` (MOT-480; PRD do SaaS, funcionalidade 9).
 
 ``python -m motim_crawler.clipping carregar-planilha --marca SLUG --planilha ANO=ARQ.csv [--planilha ...]
-[--nome "Nome na tela"] [--fora ARQ.csv] [--gravar]``
+[--nome "Nome na tela"] [--fora ARQ.csv] [--rotulos ARQ.csv] [--gravar]``
 
 A entrada é a aba de mensuração da planilha de resultados de um ano, exportada em CSV, com uma coluna ``link`` que
 traz o hiperlink da célula de título (a planilha guarda o link da matéria no hiperlink, não no texto). A planilha e o
@@ -26,6 +26,10 @@ Regras (decisões do Felipe, 17 e 18/12/2026, no card MOT-480):
 - o veículo é achado por ``lower(nome)`` (MOT-490); nome novo entra como está na planilha, sem os espaços das pontas;
 - o cliente é criado em ``clipping.clientes`` antes da primeira matéria (a chave estrangeira recusa matéria de cliente
   inexistente); se ele já existe, o nome não muda;
+- o rótulo de conteúdo da planilha (entrevista, artigo, nota...) não tem campo no banco ainda: ``--rotulos`` grava a
+  lista local (ano, linha, URL canônica, conteúdo) para ele entrar quando o campo existir (entrevista é dado próprio,
+  decisão do Felipe, 18/12/2026, MOT-417);
+- tier só entra quando a planilha traz (1, 2 ou 3): a carga não deduz tier; vazio fica nulo;
 - mídia, tier, alcance (com a fonte ``planilha de resultados <ano>``), backlink e a mensagem de valor (em
   ``territorio``) entram quando a planilha traz; valor que não se lê fica nulo e conta como aviso;
 - no fim, lê de volta as matérias do cliente e confere, campo a campo, cada uma que a carga inseriu;
@@ -160,6 +164,7 @@ class MateriaDaPlanilha:
     alcance: int | None
     backlink: bool | None
     territorio: str | None
+    conteudo_original: str = ""  # o rótulo da planilha (entrevista, artigo...): o banco ainda não tem o campo
 
     def linha(self, marca: str, veiculo_id: int) -> dict:
         return {"marca": marca, "veiculo_id": veiculo_id, "url_original": self.url_original,
@@ -279,7 +284,7 @@ def classificar(linhas: Iterable[Linha], leitura: Leitura | None = None) -> Leit
         leitura.materias.append(MateriaDaPlanilha(
             ln.ano, ln.numero, veiculo, url, canonica, titulo, publicado.isoformat(), tipo_conteudo, midia,
             None if tier == "ilegivel" else tier, None if alcance == "ilegivel" else alcance,
-            None if backlink == "ilegivel" else backlink, territorio))
+            None if backlink == "ilegivel" else backlink, territorio, conteudo))
     return leitura
 
 
@@ -391,8 +396,11 @@ def relatar_leitura(leitura: Leitura, saida: TextIO) -> None:
         posts = sum(1 for m in dentro if m.tipo_conteudo == "post_do_veiculo")
         motivos = Counter(f.motivo for f in leitura.fora if f.ano == ano)
         partes = ", ".join(f"{MOTIVOS[k]} {motivos[k]}" for k in MOTIVOS if motivos[k])
+        rotulos = Counter(m.conteudo_original or "(vazio)" for m in dentro)
         print(f"{ano}: {leitura.lidas[ano]} linhas lidas; {len(dentro)} viram matéria ({posts} post do veículo); "
               f"fora: {sum(motivos.values())}" + (f" ({partes})" if partes else ""), file=saida)
+        print(f"{ano}: conteúdo na planilha, das que entram: "
+              + ", ".join(f"{k} {v}" for k, v in sorted(rotulos.items())), file=saida)
     veiculos = {m.veiculo.lower() for m in leitura.materias}
     print(f"total: {sum(leitura.lidas.values())} linhas; {len(leitura.materias)} matérias distintas em "
           f"{len(veiculos)} veículos; {len(leitura.fora)} fora", file=saida)
@@ -411,6 +419,20 @@ def gravar_fora(leitura: Leitura, caminho: Path) -> None:
         escritor.writerow(["ano", "linha", "motivo", "link"])
         for f in leitura.fora:
             escritor.writerow([f.ano, f.numero, MOTIVOS[f.motivo], f.url])
+
+
+def gravar_rotulos(leitura: Leitura, caminho: Path) -> None:
+    """O rótulo de conteúdo original de cada matéria que entra (ano, linha, URL canônica, conteúdo), em CSV.
+
+    Entrevista é um dado próprio (decisão do Felipe, 18/12/2026, MOT-417), e o banco ainda não tem o campo: a carga
+    grava ``materia`` e esta lista guarda o rótulo para entrar quando o campo existir. Dado do cliente: fora do
+    repositório.
+    """
+    with caminho.open("w", encoding="utf-8", newline="") as arquivo:
+        escritor = csv.writer(arquivo)
+        escritor.writerow(["ano", "linha", "url_canonica", "conteudo"])
+        for m in leitura.materias:
+            escritor.writerow([m.ano, m.numero, m.url_canonica, m.conteudo_original])
 
 
 def relatar(resultado: Resultado, total: int, saida: TextIO) -> None:
