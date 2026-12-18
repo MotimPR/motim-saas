@@ -11,6 +11,7 @@ registra cada pedido com os cabeçalhos.
 from __future__ import annotations
 
 import json
+import re
 from urllib.parse import parse_qsl, urlsplit
 
 from motim_crawler.http import RespostaHttp
@@ -19,10 +20,15 @@ from motim_crawler.paginas.transporte import FalhaRede, Requisicao as Requisicao
 URL = "https://abcdefghijklmnopqrst.supabase.co"
 CHAVE = "sb_secret_sintetica0teste1so2para3teste"
 AMBIENTE = {"SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": CHAVE}
-UNICAS = {"veiculos": ("nome",), "materias": ("marca", "url_canonica"), "checagens": ("materia_id", "checada_em")}
+UNICAS = {"clientes": ("marca",), "veiculos": ("nome",), "materias": ("marca", "url_canonica"),
+          "checagens": ("materia_id", "checada_em")}
 # Além da chave do on_conflict, o banco tem o índice único veiculos_nome_unico_sem_caixa, em lower(nome) (MOT-490): o
 # mesmo nome em outra caixa não cai no on_conflict=nome, dá 23505 (409 no PostgREST) e nada do pedido é gravado.
 SEM_CAIXA = {"veiculos": "nome"}
+# Checks do banco que o falso confere, para o teste morder onde a produção recusa: o materias_url_original
+# (saas_clipping_1), que diferencia a caixa do esquema, dá 23514 (400); o clientes_nome_unico (saas_clipping_2) dá
+# 23505 (409). Em qualquer um, nada do pedido é gravado.
+URL_ORIGINAL = re.compile(r"^https?://[^\s/?#]+")
 
 
 class PostgrestFalso:
@@ -60,6 +66,20 @@ class PostgrestFalso:
         assert len({tuple(sorted(linha)) for linha in corpo}) == 1, "linhas com chaves diferentes num POST"
         if tabela in self.ignorar_gravacao:
             return RespostaHttp(201, {}, b"")
+        if tabela == "materias":
+            ruim = next((l for l in corpo if "url_original" in l and not (
+                isinstance(l["url_original"], str) and URL_ORIGINAL.match(l["url_original"])
+                and len(l["url_original"]) <= 2000)), None)
+            if ruim is not None:
+                erro = {"code": "23514", "message": "new row for relation \"materias\" violates check constraint "
+                                                    "\"materias_url_original\""}
+                return RespostaHttp(400, {}, json.dumps(erro).encode("utf-8"))
+        if tabela == "clientes":
+            nomes = {e.get("nome") for e in self.tabelas[tabela] if e.get("marca") not in {l["marca"] for l in corpo}}
+            if any(l.get("nome") in nomes for l in corpo):
+                erro = {"code": "23505", "message": "duplicate key value violates unique constraint "
+                                                    "\"clientes_nome_unico\""}
+                return RespostaHttp(409, {}, json.dumps(erro).encode("utf-8"))
         if tabela in SEM_CAIXA:
             coluna = SEM_CAIXA[tabela]
             vistos = {e[coluna]: e[coluna].lower() for e in self.tabelas[tabela]}
@@ -85,14 +105,14 @@ class PostgrestFalso:
             if chave == "select":
                 colunas = valor.split(",")
             elif chave == "order":
-                assert valor == "id"
+                assert valor == ("marca" if tabela == "clientes" else "id"), (tabela, valor)
             elif chave == "limit":
                 limite = int(valor)
             elif chave == "offset":
                 deslocamento = int(valor)
             else:
                 filtros.append((chave, valor))
-        linhas = sorted(self.tabelas[tabela], key=lambda l: l["id"])
+        linhas = sorted(self.tabelas[tabela], key=lambda l: l["marca"] if tabela == "clientes" else l["id"])
         for coluna, filtro in filtros:
             if filtro == "is.null":
                 linhas = [l for l in linhas if l.get(coluna) is None]
