@@ -62,6 +62,12 @@ export interface DadosDaMateria {
   backlink: boolean | null;
 }
 
+// O que a Edge Function ler-pagina-materia devolve (MOT-482): o título, o nome do site e a data que a página traz, ou o
+// motivo de não ter lido. "sem_acesso" e "indisponivel" são da tela: a conta não é membro, ou a função não respondeu.
+export type LeituraDaPagina =
+  | { ok: true; url_final: string; titulo: string | null; site: string | null; publicado_em: string | null }
+  | { ok: false; motivo: string; status?: number };
+
 export interface Fonte {
   listarRodadas(): Promise<Rodada[]>;
   lerPainel(marca: string, rodada: string): Promise<Painel | null>;
@@ -72,6 +78,9 @@ export interface Fonte {
   incluirMateria(marca: string, dados: DadosDaMateria): Promise<number>;
   // Corrige uma matéria não excluída e devolve o id.
   corrigirMateria(id: number, dados: DadosDaMateria): Promise<number>;
+  // Lê a página do link para o formulário preencher (MOT-482). Não lança erro: o motivo vem na leitura. Opcional: sem
+  // ela, o formulário não oferece a leitura.
+  lerPaginaDaMateria?(url: string): Promise<LeituraDaPagina>;
   // O JSON do Cockpit para o dia (AAAA-MM-DD), ou para ontem em São Paulo com null; null se a função não devolveu linha
   // (quem não é membro). O formato se confere na tela (cockpit/painel.ts).
   lerCockpit(dia: string | null): Promise<unknown | null>;
@@ -152,6 +161,28 @@ export async function lerEmPaginas<T>(nome: string, pedir: (de: number, ate: num
   throw new ErroDeLeitura(`${nome} passou de ${TETO_DE_PAGINAS} páginas de leitura`);
 }
 
+// A resposta da função conferida campo a campo: o que não tiver o formato vira "indisponivel", nunca texto estranho no
+// formulário.
+export function leituraConferida(data: unknown): LeituraDaPagina {
+  const texto = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+  if (data === null || typeof data !== "object") return { ok: false, motivo: "indisponivel" };
+  const d = data as Record<string, unknown>;
+  if (d.ok === true && typeof d.url_final === "string") {
+    const dia = texto(d.publicado_em, 10);
+    return {
+      ok: true,
+      url_final: d.url_final,
+      titulo: texto(d.titulo, 1000),
+      site: texto(d.site, 200),
+      publicado_em: dia && /^\d{4}-\d{2}-\d{2}$/.test(dia) ? dia : null,
+    };
+  }
+  if (d.ok === false && typeof d.motivo === "string") {
+    return typeof d.status === "number" ? { ok: false, motivo: d.motivo, status: d.status } : { ok: false, motivo: d.motivo };
+  }
+  return { ok: false, motivo: "indisponivel" };
+}
+
 export const fonteSupabase: Fonte = {
   async listarRodadas() {
     const { data, error } = await supabase().schema("geo").rpc("listar_rodadas");
@@ -190,6 +221,18 @@ export const fonteSupabase: Fonte = {
       .schema("clipping")
       .rpc("corrigir_materia", { p_id: id, ...argumentos(dados) });
     return idGravado("clipping.corrigir_materia", data, error);
+  },
+  async lerPaginaDaMateria(url) {
+    try {
+      const { data, error } = await supabase().functions.invoke("ler-pagina-materia", { body: { url } });
+      if (error) {
+        const status = (error as { context?: { status?: unknown } }).context?.status;
+        return { ok: false, motivo: status === 401 || status === 403 ? "sem_acesso" : "indisponivel" };
+      }
+      return leituraConferida(data);
+    } catch {
+      return { ok: false, motivo: "indisponivel" };
+    }
   },
   async lerCockpit(dia) {
     const { data, error } = await supabase().schema("cockpit").rpc("ler_painel_do_dia", { p_dia: dia });

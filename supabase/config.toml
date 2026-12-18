@@ -8,3 +8,8 @@ project_id = "ouljcwujlcbjfbcguesa"
 # anon é pública e não protegia nada.
 [functions.copia-central]
 verify_jwt = false
+
+# Leitura da página de uma matéria para a tela de lançar (MOT-482): só membro logado. O verify_jwt fica ligado, e a
+# função confere saas.e_membro() com o login de quem chamou. Busca a página com a conduta da checagem de link vivo.
+[functions.ler-pagina-materia]
+verify_jwt = true

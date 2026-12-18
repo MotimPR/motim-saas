@@ -52,6 +52,9 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   // A gravação deu certo, mas a releitura da lista falhou: a lista antiga fica, com o aviso de recarregar.
   const [releituraFalhou, setReleituraFalhou] = useState(false);
   const idCliente = useId();
+  // As matérias de todos os clientes, para achar o veículo pelo domínio do link colado (MOT-482). Lidas quando o
+  // formulário abre, de novo depois de cada gravação; se a leitura falhar, o formulário usa as do cliente escolhido.
+  const [todas, setTodas] = useState<Materia[] | null>(null);
 
   useEffect(() => {
     let vivo = true;
@@ -91,6 +94,24 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   }, [fonte, marca, versao]);
 
   const lista = clientes.tipo === "pronto" ? clientes.valor : [];
+  const marcas = lista.map((c) => c.marca).join("\n");
+  const formularioAberto = edicao.tipo !== "fechada";
+
+  useEffect(() => {
+    setTodas(null);
+  }, [versao]);
+
+  useEffect(() => {
+    if (!formularioAberto || !fonte.lerPaginaDaMateria || todas !== null || !marcas) return;
+    let vivo = true;
+    Promise.all(marcas.split("\n").map((m) => fonte.listarMaterias(m))).then(
+      (porCliente) => vivo && setTodas(porCliente.flat()),
+      () => {},
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [fonte, formularioAberto, todas, marcas]);
   const escolhido = lista.find((c) => c.marca === marca) ?? null;
 
   function trocarCliente(nova: string) {
@@ -158,6 +179,8 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
         aoGravar={gravou(edicao.tipo === "corrigir" ? T.corrigida : T.gravada)}
         aoCancelar={() => setEdicao({ tipo: "fechada" })}
         aoMudarGravando={setGravando}
+        lerPagina={fonte.lerPaginaDaMateria ? (url) => fonte.lerPaginaDaMateria!(url) : undefined}
+        materiasDoVeiculo={todas ?? undefined}
       />
     );
 

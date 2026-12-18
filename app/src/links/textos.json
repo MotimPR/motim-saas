@@ -167,6 +167,32 @@
     "gravar_correcao": "Salvar correção",
     "gravando": "Gravando…",
     "cancelar": "Cancelar",
+    "ler": "Buscar dados do link",
+    "lendo": "Lendo a página…",
+    "lido": "Preenchido pela página: {campos}. Confira antes de lançar.",
+    "veiculo_pelo_dominio": "O veículo foi preenchido pelas matérias já lançadas deste site: confira.",
+    "lido_nada_novo": "A página foi lida, mas os campos que ela traz já estavam preenchidos.",
+    "campos_lidos": {
+      "titulo": "título",
+      "veiculo": "veículo",
+      "publicado_em": "data"
+    },
+    "leitura": {
+      "url": "Cole o link completo da matéria, com http ou https no começo, para buscar os dados.",
+      "nao_pedida": "Este endereço não pode ser lido pelo sistema. Preencha à mão.",
+      "robots_proibe": "O site não permite leitura automática desta página (robots.txt). Preencha à mão.",
+      "robots_ilegivel": "Não deu para ler as regras de acesso do site (robots.txt). Preencha à mão.",
+      "bloqueada": "O site recusou a leitura. Preencha à mão.",
+      "nao_encontrada": "A página não existe mais (o site respondeu que não achou). Confira o link.",
+      "erro_http": "O site respondeu com erro. Preencha à mão.",
+      "erro_rede": "Não deu para chegar ao site. Preencha à mão ou tente de novo.",
+      "prazo": "O site demorou demais para responder. Preencha à mão ou tente de novo.",
+      "redirecionamentos_demais": "O link redireciona vezes demais. Confira o endereço.",
+      "nao_e_pagina": "O link não é uma página (por exemplo, um PDF). Preencha à mão.",
+      "sem_dados": "A página não traz título, veículo nem data que o sistema consiga ler. Preencha à mão.",
+      "sem_acesso": "Sua conta não pode usar a leitura de links. Entre com a conta da MOTIM.",
+      "indisponivel": "A leitura de links não respondeu agora. Preencha à mão ou tente de novo."
+    },
     "problemas": {
       "data": "Informe a data da publicação.",
       "data_futura": "A data não pode ser no futuro.",
