@@ -55,7 +55,7 @@ insert into clipping.clientes (marca, nome) values ('motim', 'MOTIM');
 
 alter table clipping.clientes enable row level security;
 alter table clipping.clientes force row level security;
-revoke all on table clipping.clientes from public, anon, authenticated;
+revoke all on table clipping.clientes from public, anon, authenticated, service_role;
 grant select, insert, update on table clipping.clientes to service_role;
 create policy clientes_leitura_membro on clipping.clientes for select to authenticated using ((select saas.e_membro()));
 
@@ -120,7 +120,29 @@ begin
 end;
 $$;
 
-revoke all on function clipping.recodificar_consulta(text) from public, anon, authenticated;
+revoke all on function clipping.recodificar_consulta(text) from public, anon, authenticated, service_role;
+
+-- A URL como a carga a vê antes de partir, na mesma ordem: str.strip() tira das pontas os espaços do Python
+-- (str.isspace: NBSP, U+2007, U+202F, U+0085 e afins incluídos); o urlsplit tira da frente os controles C0 e o espaço e
+-- remove TAB, CR e LF de qualquer posição. Interna: url_canonica e as funções de escrita chamam (a URL original também
+-- entra limpa).
+create function clipping.url_limpa(p_url text) returns text
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  limpa text;
+begin
+  limpa := regexp_replace(coalesce(p_url, ''),
+    '^[\t\n\v\f\r\x1c-\x20\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+'
+    '|[\t\n\v\f\r\x1c-\x20\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$', '', 'g');
+  limpa := regexp_replace(limpa, '^[\x01-\x20]+', '');
+  return regexp_replace(limpa, '[\t\r\n]', '', 'g');
+end;
+$$;
+
+revoke all on function clipping.url_limpa(text) from public, anon, authenticated, service_role;
 
 create function clipping.url_canonica(p_url text) returns text
 language plpgsql
@@ -131,11 +153,16 @@ declare
   m text[];
   autoridade text; host text; caminho text; consulta text; par text; pares text[] := '{}';
   chave text; valor text;
+  limpa text;
   canonica text;
 begin
+  -- o teto antes de qualquer laço: a recodificação da consulta é byte a byte (o check de url_original também é 2000)
+  if length(p_url) > 2000 then
+    raise exception 'endereço longo demais' using errcode = '22023';
+  end if;
+  limpa := clipping.url_limpa(p_url);
   -- esquema, autoridade, caminho, consulta e fragmento, como o urlsplit do Python
-  m := regexp_match(regexp_replace(coalesce(p_url, ''), '^\s+|\s+$', '', 'g'),
-                    '^[Hh][Tt][Tt][Pp][Ss]?://([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$');
+  m := regexp_match(limpa, '^[Hh][Tt][Tt][Pp][Ss]?://([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$');
   if m is null then
     raise exception 'endereço que não é http(s)' using errcode = '22023';
   end if;
@@ -173,7 +200,7 @@ $$;
 comment on function clipping.url_canonica(text) is
   'A chave de cruzamento da matéria, a mesma de url_canonica na carga (Python): https, host em minúsculas sem www. e sem porta, caminho sem barra no fim, consulta sem utm_, sem fragmento. Erro 22023 para endereço que não é http(s) com host. A consulta é recodificada como no urlencode da carga; diferença conhecida só em %XX que não forma UTF-8 válido (a carga troca por U+FFFD).';
 
-revoke all on function clipping.url_canonica(text) from public, anon, authenticated;
+revoke all on function clipping.url_canonica(text) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- clipping.listar_clientes()
@@ -202,11 +229,12 @@ grant execute on function clipping.listar_clientes() to authenticated;
 -- clipping.incluir_materia(...) e clipping.corrigir_materia(...)
 
 -- O veículo pelo nome: o de mesmo nome; senão o de mesmo nome sem diferenciar maiúscula (o de menor id, porque a carga
--- deixou nomes que só diferem na maiúscula); senão um novo. Interna: só as funções de escrita chamam.
+-- deixou nomes que só diferem na maiúscula); senão um novo. Interna: só as funções de escrita (security definer)
+-- chamam, e ela roda com o papel delas (security invoker): sozinha, não dá privilégio a ninguém.
 create function clipping.veiculo_por_nome(p_nome text) returns bigint
 language plpgsql
 volatile
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
@@ -229,7 +257,7 @@ begin
 end;
 $$;
 
-revoke all on function clipping.veiculo_por_nome(text) from public, anon, authenticated;
+revoke all on function clipping.veiculo_por_nome(text) from public, anon, authenticated, service_role;
 
 create function clipping.incluir_materia(
   p_marca text, p_veiculo text, p_url text, p_titulo text, p_publicado_em date, p_tipo_conteudo text,
@@ -259,7 +287,7 @@ begin
   end if;
   insert into clipping.materias (marca, veiculo_id, url_original, url_canonica, titulo, publicado_em, tipo_conteudo,
                                  midia, tier, alcance, alcance_fonte, backlink, origem, criado_por)
-    values (p_marca, clipping.veiculo_por_nome(p_veiculo), btrim(p_url), v_canonica, btrim(p_titulo), p_publicado_em,
+    values (p_marca, clipping.veiculo_por_nome(p_veiculo), clipping.url_limpa(p_url), v_canonica, btrim(p_titulo), p_publicado_em,
             p_tipo_conteudo, nullif(btrim(p_midia), ''), p_tier, p_alcance, nullif(btrim(p_alcance_fonte), ''),
             p_backlink, 'app', auth.uid())
     returning id into v_id;
@@ -271,7 +299,7 @@ comment on function clipping.incluir_materia(text, text, text, text, date, text,
   'Lança uma matéria num cliente, como membro (senão 42501). Calcula a URL canônica (clipping.url_canonica), acha ou cria o veículo pelo nome, grava origem "app" e criado_por. Recusa cliente inexistente (23503) e o mesmo link no mesmo cliente, excluído ou não (23505, com o id no detalhe). Os checks de clipping.materias valem (23514). Devolve o id.';
 
 revoke all on function clipping.incluir_materia(text, text, text, text, date, text, text, smallint, bigint, text, boolean)
-  from public, anon;
+  from public, anon, service_role;
 grant execute on function clipping.incluir_materia(text, text, text, text, date, text, text, smallint, bigint, text, boolean)
   to authenticated;
 
@@ -304,7 +332,7 @@ begin
     raise exception 'este link já está lançado neste cliente' using errcode = '23505', detail = 'id ' || v_existente;
   end if;
   update clipping.materias
-     set veiculo_id = clipping.veiculo_por_nome(p_veiculo), url_original = btrim(p_url), url_canonica = v_canonica,
+     set veiculo_id = clipping.veiculo_por_nome(p_veiculo), url_original = clipping.url_limpa(p_url), url_canonica = v_canonica,
          titulo = btrim(p_titulo), publicado_em = p_publicado_em, tipo_conteudo = p_tipo_conteudo,
          midia = nullif(btrim(p_midia), ''), tier = p_tier, alcance = p_alcance,
          alcance_fonte = nullif(btrim(p_alcance_fonte), ''), backlink = p_backlink, atualizado_por = auth.uid()
@@ -317,11 +345,12 @@ comment on function clipping.corrigir_materia(bigint, text, text, text, date, te
   'Corrige os campos do formulário de uma matéria não excluída, como membro (senão 42501; matéria inexistente ou excluída, P0002). Recalcula a URL canônica, acha ou cria o veículo, grava atualizado_por. Não muda o cliente, a origem, criado_por nem os campos fora do formulário. Recusa o link de outra matéria do mesmo cliente (23505). Devolve o id.';
 
 revoke all on function clipping.corrigir_materia(bigint, text, text, text, date, text, text, smallint, bigint, text, boolean)
-  from public, anon;
+  from public, anon, service_role;
 grant execute on function clipping.corrigir_materia(bigint, text, text, text, date, text, text, smallint, bigint, text, boolean)
   to authenticated;
 
--- Toda função nova deste esquema leva "revoke all ... from public, anon" e só o grant que precisa. As de escrita não dão
+-- Toda função nova deste esquema leva "revoke all ... from public, anon" (as internas e as de escrita, também da
+-- service_role) e só o grant que precisa. As de escrita não dão
 -- execute à service_role: a chave secreta não tem "sub", saas.e_membro() daria falso e elas recusariam (a carga grava
 -- nas tabelas direto). O ensaio (banco_central/testes/saas_clipping/2_gravar_por_cliente.sql) confere a lista de
 -- funções e de grants, a RLS, os checks e a escrita como membro e como não membro.

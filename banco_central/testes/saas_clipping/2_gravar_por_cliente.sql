@@ -9,14 +9,15 @@
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping (clientes incluída)
 --   c2 authenticated executa exatamente listar_materias, listar_clientes, incluir_materia e corrigir_materia; anon e
---      public nenhuma função de clipping; service_role nenhuma das de escrita
+--      public nenhuma função de clipping; service_role nenhuma de escrita nem interna
 --   c3 as quatro rotas são security definer com search_path vazio e dono com bypassrls; as de leitura stable, as de
---      escrita volatile; as internas (url_canonica, recodificar_consulta, veiculo_por_nome) com search_path vazio
+--      escrita volatile; as internas (url_canonica, url_limpa, recodificar_consulta, veiculo_por_nome) com search_path
+--      vazio e security invoker
 --   c4 RLS ligada e forçada nas 4 tabelas; 4 políticas, só de select, só para authenticated, por saas.e_membro();
 --      service_role com select, insert e update em clientes e só isso; a MOTIM já é cliente; a matéria aponta para o
 --      cliente (chave estrangeira)
---   c5 clipping.url_canonica dá, em cada caso da tabela, a mesma saída da carga em Python; endereço que não é http(s)
---      com host dá 22023
+--   c5 clipping.url_canonica dá, em cada caso da tabela, a mesma saída da carga em Python (espaços Unicode nas pontas e
+--      TAB, CR e LF no meio incluídos); endereço que não é http(s) com host, ou com mais de 2000 caracteres, dá 22023
 --   c6 membro: listar_clientes por nome, com a contagem sem as excluídas; incluir_materia grava com origem "app",
 --      criado_por, a URL canônica e o veículo (novo, ou o existente sem diferenciar maiúscula), e a matéria aparece em
 --      listar_materias
@@ -87,7 +88,7 @@ begin
                    or has_sequence_privilege(papel.nome, c.oid, 'update')))))
     then 'ok' else 'FALHOU' end);
 
-  -- c2: lista exata de funções que authenticated executa; anon e public nenhuma; service_role nenhuma de escrita
+  -- c2: lista exata de funções que authenticated executa; anon e public nenhuma; service_role nenhuma de escrita nem interna
   declare
     v_funcoes text[]; n_anon int; n_public int; n_servico int;
   begin
@@ -99,7 +100,8 @@ begin
     select count(*) into n_public from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
       where ns.nspname = 'clipping' and has_function_privilege('public', p.oid, 'execute');
     select count(*) into n_servico from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-      where ns.nspname = 'clipping' and p.proname in ('incluir_materia', 'corrigir_materia', 'veiculo_por_nome')
+      where ns.nspname = 'clipping' and p.proname in ('incluir_materia', 'corrigir_materia', 'veiculo_por_nome',
+                                                      'url_canonica', 'url_limpa', 'recodificar_consulta')
         and has_function_privilege('service_role', p.oid, 'execute');
     r := r || jsonb_build_object('c2', case
       when v_funcoes = array['clipping.corrigir_materia', 'clipping.incluir_materia', 'clipping.listar_clientes',
@@ -116,11 +118,11 @@ begin
          and ((p.proname in ('listar_materias', 'listar_clientes') and p.provolatile = 's')
               or (p.proname in ('incluir_materia', 'corrigir_materia') and p.provolatile = 'v'))) = 4
       and (select count(*) from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-           where ns.nspname = 'clipping' and p.proname in ('url_canonica', 'recodificar_consulta', 'veiculo_por_nome')
-             and p.proconfig = array['search_path=""']) = 3
+           where ns.nspname = 'clipping' and p.proname in ('url_canonica', 'url_limpa', 'recodificar_consulta', 'veiculo_por_nome')
+             and p.proconfig = array['search_path=""'] and not p.prosecdef) = 4
       and (select count(*) from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-           where ns.nspname = 'clipping' and p.proname in ('url_canonica', 'recodificar_consulta')
-             and p.provolatile = 'i' and not p.prosecdef) = 2
+           where ns.nspname = 'clipping' and p.proname in ('url_canonica', 'url_limpa', 'recodificar_consulta')
+             and p.provolatile = 'i') = 3
     then 'ok' else 'FALHOU' end);
 
   -- c4: RLS, políticas, service_role em clientes, a MOTIM e a chave estrangeira
@@ -164,7 +166,8 @@ begin
     falhas := falhas || ' tabela de casos com menos de 20;';
   end if;
   foreach t in array array['ftp://exemplo2.test/a', 'https://', 'exemplo2.test/a', 'https://exem plo2.test/a',
-                           'https://éxemplo2.test/a', 'https://:80/a', 'javascript:alert(1)', ''] loop
+                           'https://éxemplo2.test/a', 'https://:80/a', 'javascript:alert(1)', '',
+                           'https://exemplo2.test/d?utm_x=' || repeat('%C3%A9', 400)] loop
     begin
       perform clipping.url_canonica(t);
       falhas := falhas || format(' aceitou %L;', t);
@@ -188,7 +191,8 @@ begin
     end if;
     m_novo := clipping.incluir_materia('teste-clip2-a', '  Veículo de teste 2 Novo  ', ' http://www.Exemplo2.test/nova/?utm_source=x ',
                                        ' Matéria nova ', '2026-03-01', 'materia', 'Online', 1::smallint, 1500, 'ferramenta, 2026-03', true);
-    m_novo2 := clipping.incluir_materia('teste-clip2-a', 'veículo de teste 2 a', 'https://exemplo2.test/nova2',
+    m_novo2 := clipping.incluir_materia('teste-clip2-a', 'veículo de teste 2 a',
+                                        chr(160) || 'https://exemplo2.test/nova2' || chr(10) || chr(8239),
                                         'Matéria nova 2', '2026-03-02', 'release');
     select count(*) into n from clipping.listar_materias('teste-clip2-a') l where l.id in (m_novo, m_novo2);
     if n <> 2 then
@@ -208,6 +212,7 @@ begin
     falhas := falhas || ' matéria nova gravada errada;';
   end if;
   if not exists (select 1 from clipping.materias m where m.id = m_novo2 and m.veiculo_id = v_a and m.criado_por = u_membro
+                   and m.url_original = 'https://exemplo2.test/nova2' and m.url_canonica = 'https://exemplo2.test/nova2'
                    and m.midia is null and m.alcance is null and m.backlink is null) then
     falhas := falhas || ' matéria 2 não reusou o veículo de mesmo nome em outra maiúscula;';
   end if;
@@ -305,7 +310,8 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', u_membro2, 'role', 'authenticated')::text, true);
   begin
     execute 'set local role authenticated';
-    perform clipping.corrigir_materia(m_a1, 'Veículo de teste 2 Corrigido', 'https://www.exemplo2.test/a1-corrigida/',
+    perform clipping.corrigir_materia(m_a1, 'Veículo de teste 2 Corrigido',
+                                      chr(8199) || 'https://www.exemplo2.test/a1-corrigida/' || chr(160) || chr(9),
                                       'Matéria A1 corrigida', '2026-02-10', 'conteudo_de_marca', 'Impresso', 3::smallint,
                                       20, 'tiragem', false);
     execute 'reset role';

@@ -61,6 +61,10 @@ case " $ensaios " in *" 1 "*)
   { rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true; } | conferir 1 || rc=1 ;;
 esac
 case " $ensaios " in *" 2 "*)
+  # Para a saas_clipping_2, também o privilégio padrão que dá tudo à service_role: o revoke que a esquecer é pego no
+  # c2 e no c4. Produção não tem privilégio padrão no esquema clipping (pg_default_acl medido em 17/12/2026: só public,
+  # storage, graphql e afins); aqui ele vale para todo esquema, o caso mais duro. Vem depois do ensaio 1.
+  rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
   rodar < "${MIGRACAO2:-$mig/a_aplicar/saas_clipping_2_gravar_por_cliente.sql}"
   casos="$(python -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8")), ensure_ascii=True))' "$aqui/casos_url_canonica.json")"
   { { printf "select set_config('ensaio.casos_url', :'casos', false);\n"; cat "$aqui/2_gravar_por_cliente.sql"; } \

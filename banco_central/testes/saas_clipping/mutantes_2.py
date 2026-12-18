@@ -25,13 +25,21 @@ ARQ = MIG / "a_aplicar/saas_clipping_2_gravar_por_cliente.sql"
 NOME = f"saas-clipping2-mutantes-{os.getpid()}"
 CASOS = 12
 
+# A classe de espaços que a url_limpa tira das pontas (os do str.isspace do Python), como está na migração. U monta a
+# barra invertida seguida de u sem escrever o escape aqui.
+U = "\\" + "u"
+CLASSE = (f"[\\t\\n\\v\\f\\r\\x1c-\\x20{U}0085{U}00a0{U}1680{U}2000-{U}200a{U}2028{U}2029{U}202f{U}205f"
+          f"{U}3000]")
+
 INCLUIR = "clipping.incluir_materia(text, text, text, text, date, text, text, smallint, bigint, text, boolean)"
 
 # (nome, trecho original, trecho mutado). O trecho original tem de aparecer exatamente uma vez.
 MUTANTES = [
     # clientes
     ("sem_motim", "insert into clipping.clientes (marca, nome) values ('motim', 'MOTIM');\n", ""),
-    ("sem_revoke_clientes", "revoke all on table clipping.clientes from public, anon, authenticated;\n", ""),
+    ("sem_revoke_clientes", "revoke all on table clipping.clientes from public, anon, authenticated, service_role;\n", ""),
+    ("clientes_service_role_herda", "clipping.clientes from public, anon, authenticated, service_role;",
+     "clipping.clientes from public, anon, authenticated;"),
     ("service_role_apaga_cliente", "grant select, insert, update on table clipping.clientes to service_role;",
      "grant select, insert, update, delete on table clipping.clientes to service_role;"),
     ("politica_clientes_sem_membro",
@@ -61,11 +69,25 @@ MUTANTES = [
     ("mais_nao_e_espaco", "convert_to(replace(p, '+', ' '), 'UTF8')", "convert_to(p, 'UTF8')"),
     ("pedaco_vazio_fica", "      continue when par = '';\n", ""),
     ("qualquer_esquema", "'^[Hh][Tt][Tt][Pp][Ss]?://", "'^[A-Za-z]+://"),
-    ("url_canonica_executavel", "revoke all on function clipping.url_canonica(text) from public, anon, authenticated;\n", ""),
+    ("url_canonica_executavel",
+     "revoke all on function clipping.url_canonica(text) from public, anon, authenticated, service_role;\n", ""),
+    ("url_canonica_service_role",
+     "url_canonica(text) from public, anon, authenticated, service_role;", "url_canonica(text) from public, anon, authenticated;"),
     ("recodificar_executavel",
-     "revoke all on function clipping.recodificar_consulta(text) from public, anon, authenticated;\n", ""),
+     "revoke all on function clipping.recodificar_consulta(text) from public, anon, authenticated, service_role;\n", ""),
     ("veiculo_por_nome_executavel",
-     "revoke all on function clipping.veiculo_por_nome(text) from public, anon, authenticated;\n", ""),
+     "revoke all on function clipping.veiculo_por_nome(text) from public, anon, authenticated, service_role;\n", ""),
+    ("veiculo_por_nome_definer", "volatile\nsecurity invoker\n", "volatile\nsecurity definer\n"),
+    # url_limpa e o teto da url_canonica (rodada 2 da revisão)
+    ("url_limpa_executavel",
+     "revoke all on function clipping.url_limpa(text) from public, anon, authenticated, service_role;\n", ""),
+    ("trim_por_espaco_ascii", f"'^{CLASSE}+'\n    '|{CLASSE}+$'", "'^\\s+|\\s+$'"),
+    ("controle_na_frente_fica", "  limpa := regexp_replace(limpa, '^[\\x01-\\x20]+', '');\n", ""),
+    ("tab_no_meio_fica", "  return regexp_replace(limpa, '[\\t\\r\\n]', '', 'g');", "  return limpa;"),
+    ("sem_teto_antes_do_laco",
+     "  if length(p_url) > 2000 then\n    raise exception 'endereço longo demais' using errcode = '22023';\n  end if;\n", ""),
+    ("url_original_sem_limpar", "clipping.url_limpa(p_url), v_canonica", "btrim(p_url), v_canonica"),
+    ("corrigir_url_original_sem_limpar", "url_original = clipping.url_limpa(p_url)", "url_original = btrim(p_url)"),
     # listar_clientes
     ("listar_clientes_sem_membro", "  where (select saas.e_membro())\n  order by c.nome", "  where true\n  order by c.nome"),
     ("listar_clientes_conta_excluida", "where m.marca = c.marca and m.excluida_em is null)", "where m.marca = c.marca)"),
@@ -90,7 +112,9 @@ MUTANTES = [
      f"grant execute on function {INCLUIR}\n  to authenticated, anon;"),
     ("incluir_service_role", f"grant execute on function {INCLUIR}\n  to authenticated;",
      f"grant execute on function {INCLUIR}\n  to authenticated, service_role;"),
-    ("incluir_revoke_sem_public", f"revoke all on function {INCLUIR}\n  from public, anon;",
+    ("incluir_revoke_sem_service_role", f"revoke all on function {INCLUIR}\n  from public, anon, service_role;",
+     f"revoke all on function {INCLUIR}\n  from public, anon;"),
+    ("incluir_revoke_sem_public", f"revoke all on function {INCLUIR}\n  from public, anon, service_role;",
      f"revoke all on function {INCLUIR}\n  from anon;"),
     ("incluir_invoker", "volatile\nsecurity definer\nset search_path = ''\nas $$\ndeclare\n  v_canonica text;\n  v_id bigint;",
      "volatile\nsecurity invoker\nset search_path = ''\nas $$\ndeclare\n  v_canonica text;\n  v_id bigint;"),
@@ -103,14 +127,19 @@ MUTANTES = [
     ("corrigir_sem_membro", "    raise exception 'só membro corrige matéria' using errcode = '42501';", "    null;"),
     ("corrigir_conflita_consigo", "and m.id <> p_id;", ";"),
     ("corrigir_excluida", "where m.id = p_id and m.excluida_em is null for update;", "where m.id = p_id for update;"),
+    ("corrigir_revoke_sem_service_role",
+     "smallint, bigint, text, boolean)\n  from public, anon, service_role;\ngrant execute on function clipping.corrigir_materia",
+     "smallint, bigint, text, boolean)\n  from public, anon;\ngrant execute on function clipping.corrigir_materia"),
     ("corrigir_sem_atualizado_por", "backlink = p_backlink, atualizado_por = auth.uid()", "backlink = p_backlink"),
 ]
 
 # Mutantes que sobrevivem por serem equivalentes à regra, com o porquê. Têm de sobreviver: se um morrer, a premissa
 # mudou e a lista é revista.
 EQUIVALENTES: dict[str, str] = {
-    "cliente_sem_conferir": "a chave estrangeira materias_cliente recusa o cliente inexistente com o mesmo 23503; a "
-                            "conferência na função só dá a mensagem em português",
+    "cliente_sem_conferir": "a chave estrangeira materias_cliente recusa o cliente inexistente (não é adiável, é NO "
+                            "ACTION e a marca é not null); o código do erro pode mudar (marca nula dá 23502, marca "
+                            "fora do formato dá 23514), mas a recusa é a mesma: nenhum caminho grava cliente que "
+                            "não existe",
 }
 
 
@@ -163,7 +192,8 @@ def main():
                 MIG / "20261216200755_saas_geo_2_toda_coleta_em_respostas.sql",
                 MIG / "20261216220343_saas_geo_3_leitura_por_funcao.sql",
                 MIG / "20261217025126_saas_geo_4_acesso_por_dominio.sql",
-                AQUI / "0_privilegio_padrao_hostil.sql"]
+                AQUI / "0_privilegio_padrao_hostil.sql",
+                RAIZ / "banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"]
         for arq in base:
             s = psql(arq.read_text(encoding="utf-8"))
             if s.returncode != 0:

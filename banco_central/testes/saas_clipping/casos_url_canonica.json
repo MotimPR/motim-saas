@@ -104,6 +104,46 @@
   {
    "url": "https://www.exemplo.test/2025/12/materia-x.html?amp=1",
    "canonica": "https://exemplo.test/2025/12/materia-x.html?amp=1"
+  },
+  {
+   "url": "https://exemplo.test/noticia\u00a0",
+   "canonica": "https://exemplo.test/noticia"
+  },
+  {
+   "url": "\u2007https://exemplo.test/figura",
+   "canonica": "https://exemplo.test/figura"
+  },
+  {
+   "url": "https://exemplo.test/estreito\u202f",
+   "canonica": "https://exemplo.test/estreito"
+  },
+  {
+   "url": "https://exemplo.test/proxima-linha\u0085",
+   "canonica": "https://exemplo.test/proxima-linha"
+  },
+  {
+   "url": "\u3000https://exemplo.test/ideografico\u2028",
+   "canonica": "https://exemplo.test/ideografico"
+  },
+  {
+   "url": "https://exemplo.test/n?a=1&\nb=2",
+   "canonica": "https://exemplo.test/n?a=1&b=2"
+  },
+  {
+   "url": "https://exemplo.test/ca\tminho/",
+   "canonica": "https://exemplo.test/caminho"
+  },
+  {
+   "url": "https://exemplo.te\rst/host",
+   "canonica": "https://exemplo.test/host"
+  },
+  {
+   "url": "\u0001https://exemplo.test/c0",
+   "canonica": "https://exemplo.test/c0"
+  },
+  {
+   "url": " \u001f\thttps://www.exemplo.test/varios?utm_source=x \r\n",
+   "canonica": "https://exemplo.test/varios"
   }
  ]
 }
