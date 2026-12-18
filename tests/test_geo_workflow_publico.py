@@ -28,7 +28,12 @@ O que elas provam:
 - (MOT-492, achados da revisão da #115) os rótulos vão ao banco também quando a gravação das respostas sai com 5
   (achado 50); a falha da classificação deixa vermelho o job ``classificacao``, sem segredo, checkout nem IA, e nunca
   o ``rodar`` pago, que sai só com o código da coleta (achado 45); valor do interruptor que não é "true" nem "false"
-  avisa, sem mostrar o valor (achado 20). Os bash dos passos rodam de verdade, com um ``python`` falso.
+  avisa (achado 20). O aviso e o resumo não repetem o valor, mas o log do passo mostra, porque o runner imprime o
+  bloco ``env`` (achado 35 da revisão da #142). Os bash dos passos rodam de verdade, com um ``python`` falso;
+- (MOT-473) limite sem sufixo na rodada sai com 2, sem chamar as IAs, e motor sem sufixo continua aceito (decisão do
+  Felipe de 18/12/2026); o passo "rodar" é rodado em cada código da coleta (0, 3, 5, 1, 2 e 7), com a saída, o
+  GITHUB_OUTPUT e o resumo de cada um comparados inteiros; o job "classificacao" recusa o código fora de ``^[0-9]+$``
+  também quando ele começa ou termina com dígito.
 """
 
 from __future__ import annotations
@@ -554,7 +559,8 @@ class _Execucao:
 
 @pytest.fixture
 def rodar_bash(tmp_path):
-    """Roda o bash de um passo de verdade, como o GitHub (``bash --noprofile --norc -eo pipefail``), com um ``python``
+    """Roda o bash de um passo de verdade, como o GitHub (``bash --noprofile --norc -e``: nenhum passo declara
+    ``shell:``, e sem ele o GitHub não liga o ``pipefail``; MOT-473, achado 20 da revisão da #142), com um ``python``
     falso que só anota e devolve o código pedido: ``CODIGO_CLASSIFICA`` para o classificador, ``CODIGO_PYTHON`` para o
     resto."""
     if _BASH is None:
@@ -580,7 +586,7 @@ def rodar_bash(tmp_path):
         ambiente = {**os.environ, "PATH": str(bin_) + os.pathsep + os.environ.get("PATH", ""),
                     "CHAMADAS": chamadas.as_posix(), "CODIGO_PYTHON": "0", "CODIGO_CLASSIFICA": "0",
                     "GITHUB_OUTPUT": saida.as_posix(), "GITHUB_STEP_SUMMARY": resumo.as_posix(), **env}
-        feito = subprocess.run([_BASH, "--noprofile", "--norc", "-eo", "pipefail", script.as_posix()],
+        feito = subprocess.run([_BASH, "--noprofile", "--norc", "-e", script.as_posix()],
                                env=ambiente, capture_output=True, text=True, encoding="utf-8", timeout=60)
         lidas = [l for l in chamadas.read_text(encoding="utf-8").splitlines() if l]
         return _Execucao(feito.returncode, lidas, saida.read_text(encoding="utf-8"),
@@ -593,11 +599,11 @@ def rodar_bash(tmp_path):
 def rodar_o_passo(jobs, rodar_bash):
     """Roda o bash do passo "rodar" de verdade."""
 
-    def rodar(codigo_rodada: int, codigo_classifica: int = 0, interruptor: str = "true") -> _Execucao:
+    def rodar(codigo_rodada: int, codigo_classifica: int = 0, interruptor: str = "true", **entradas: str) -> _Execucao:
         return rodar_bash(_passo(jobs["rodar"], "rodar")["run"],
                           {"CODIGO_PYTHON": str(codigo_rodada), "CODIGO_CLASSIFICA": str(codigo_classifica),
                            "GEO_CLASSIFICAR": interruptor, "MARCA": "", "MOTORES": "", "LIMITE": "", "RODADA": "",
-                           "EVENTO": "workflow_dispatch", "AGENDA": "", "JA_COLETADAS": ""})
+                           "EVENTO": "workflow_dispatch", "AGENDA": "", "JA_COLETADAS": "", **entradas})
 
     return rodar
 
@@ -678,7 +684,9 @@ def test_o_job_que_fica_vermelho_pela_classificacao_nao_tem_segredo_nem_paga(job
     assert set(jobs) == {"conferir", "rodar", "classificacao", "so_gravar_fora_da_main", "gravar"}
 
 
-@pytest.mark.parametrize("classificou", ["1", "7", "5", "fora; rm -rf /"])
+# "1; x", "7 fora" e "fora 7" separam o ^[0-9]+$ das regex frouxas (^[0-9]+, [0-9]+$, [0-9]): MOT-473, achado 35 da
+# revisão da #142.
+@pytest.mark.parametrize("classificou", ["1", "7", "5", "fora; rm -rf /", "1; x", "7 fora", "fora 7"])
 def test_o_job_da_classificacao_sai_vermelho(jobs, rodar_bash, classificou):
     feito = rodar_bash(jobs["classificacao"]["steps"][0]["run"], {"CLASSIFICOU": classificou})
     assert feito.codigo == 1
@@ -688,20 +696,102 @@ def test_o_job_da_classificacao_sai_vermelho(jobs, rodar_bash, classificou):
         assert classificou not in feito.log and "fora do formato" in feito.log
 
 
+_AVISO_DO_INTERRUPTOR = ('A variável GEO_CLASSIFICAR não é "true" nem "false": a classificação fica desligada nesta '
+                         'execução.')
+
+
 @pytest.mark.parametrize("interruptor", ["True", " true", "true ", "TRUE", "1", "sim-ligar"])
-def test_valor_quase_certo_no_interruptor_avisa_sem_mostrar_o_valor(rodar_o_passo, interruptor):
-    # Achado 20: desligado, com aviso no log e no resumo, sem o valor (a variável é do repositório público).
+def test_valor_quase_certo_no_interruptor_avisa_sem_repetir_o_valor(rodar_o_passo, interruptor):
+    # Achado 20 da revisão da #115: desligado, com aviso no log e no resumo. O aviso e o resumo não repetem o valor,
+    # comparados linha a linha (MOT-473: a checagem por trecho pulava " true" e "true ", e um aviso que mostrasse o
+    # valor só com espaço nas pontas passava). O log do passo no GitHub mostra o valor, sim, no eco do bloco env, que
+    # o runner imprime antes do bash; é vars, não segredo (achado 35 da revisão da #142).
     feito = rodar_o_passo(0, 0, interruptor)
     assert feito.codigo == 0
     assert [("classificar" if "classificar_rodada" in l else "rodada") for l in feito.chamadas] == ["rodada"]
-    aviso = '::warning::A variável GEO_CLASSIFICAR não é "true" nem "false"'
-    assert aviso in feito.log
-    assert "GEO_CLASSIFICAR" in feito.resumo
-    if interruptor.strip() not in ("true",):
-        assert interruptor.strip() not in feito.log + feito.resumo
+    assert feito.log.splitlines() == [f"::warning::{_AVISO_DO_INTERRUPTOR}"]
+    assert feito.resumo.splitlines() == [_AVISO_DO_INTERRUPTOR,
+                                         "Rodada terminou com o código 0. A leitura está no app."]
+    assert feito.saida.splitlines() == ["codigo=0", "classificou=0"]
 
 
 @pytest.mark.parametrize("interruptor", ["", "false", "true"])
 def test_desligado_de_proposito_ou_ligado_nao_avisa(rodar_o_passo, interruptor):
     feito = rodar_o_passo(0, 0, interruptor)
     assert "GEO_CLASSIFICAR" not in feito.log + feito.resumo
+
+
+# --- MOT-473: os achados 45 e 40 da revisão da #111 ---
+
+_RESUMO_DA_RODADA = "Rodada terminou com o código {}. A leitura está no app."
+_JA_NO_BANCO_LOG = ("::notice::A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão "
+                    "com sufixo na rodada.")
+_JA_NO_BANCO_RESUMO = ("A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão com "
+                       "sufixo na rodada (por exemplo, AAAA-MM-DD-b).")
+_PARCIAL = "Rodada parcial: parte das perguntas ficou sem resposta (ver o log do passo)."
+
+
+@pytest.mark.parametrize("interruptor", ["", "true"])
+@pytest.mark.parametrize(("rodada", "codigo", "log", "resumo"), [
+    (0, 0, [], []),
+    # 3: o dia já está no banco. Verde, sem classificar e sem "classificou" (achado 40: os mutantes N12, "exit 1" no
+    # bloco, e N12b, sem o "exit 0", passavam nos testes da #111).
+    (3, 0, [_JA_NO_BANCO_LOG], [_JA_NO_BANCO_RESUMO]),
+    (5, 0, [f"::warning::{_PARCIAL}"], [_PARCIAL]),
+    (1, 1, [], []),
+    (2, 2, [], []),
+    (7, 7, [], []),
+])
+def test_o_bash_do_passo_rodar_em_cada_codigo_da_coleta(rodar_o_passo, interruptor, rodada, codigo, log, resumo):
+    # O bash real do passo, tirado do YAML, com o python falso devolvendo o código da coleta. A saída, o log, o
+    # GITHUB_OUTPUT e o resumo são comparados inteiros: uma linha a mais (o valor do interruptor no output, uma leitura
+    # de cliente no resumo) também não passa.
+    feito = rodar_o_passo(rodada, 0, interruptor)
+    classifica = interruptor == "true" and rodada != 3
+    assert feito.codigo == codigo
+    assert [("classificar" if "classificar_rodada" in l else "rodada") for l in feito.chamadas] == (
+        ["rodada", "classificar"] if classifica else ["rodada"])
+    assert feito.log.splitlines() == log
+    assert feito.saida.splitlines() == [f"codigo={rodada}"] + ([] if rodada == 3 else ["classificou=0"])
+    assert feito.resumo.splitlines() == ([_RESUMO_DA_RODADA.format(rodada)]
+                                         + (["Classificação terminou com o código 0."] if classifica else [])
+                                         + resumo)
+
+
+_SEM_SUFIXO = ("Limite sem sufixo na rodada: teste parcial precisa de sufixo (por exemplo, AAAA-MM-DD-teste). "
+               "Nada foi coletado.")
+
+
+@pytest.mark.parametrize(("limite", "rodada", "motores"), [
+    ("1", "", ""),
+    ("1", "2026-12-18", ""),
+    ("0", "2026-12-18", ""),
+    ("1", "2026-12-18", "claude"),
+    ("1", "2026-12-18-", ""),
+    ("1", "2026-12-18-abcdefghijklm", ""),  # sufixo de 13: fora do formato de rodadas.conferir_rodada
+    ("1", "teste", ""),
+])
+def test_limite_sem_sufixo_na_rodada_sai_com_2_sem_chamar_as_ias(rodar_o_passo, limite, rodada, motores):
+    # Achado 45: com limite e sem sufixo, uma resposta basta para o dia contar como coletado, e a agendada desse dia
+    # não coleta o resto. Recusado antes de qualquer python, com a mensagem no log e no resumo.
+    feito = rodar_o_passo(0, 0, "true", LIMITE=limite, RODADA=rodada, MOTORES=motores)
+    assert feito.codigo == 2
+    assert feito.chamadas == []
+    assert feito.log.splitlines() == [f"::error::{_SEM_SUFIXO}"]
+    assert feito.resumo.splitlines() == [_SEM_SUFIXO]
+    assert feito.saida == ""
+
+
+@pytest.mark.parametrize(("entradas", "argumentos"), [
+    ({"LIMITE": "1", "RODADA": "2026-12-18-teste"}, "--limite 1 --rodada 2026-12-18-teste"),
+    ({"LIMITE": "1", "RODADA": "2026-12-18-b", "MOTORES": "claude"}, "--limite 1 --rodada 2026-12-18-b --motor claude"),
+    # Motor sem sufixo continua aceito (decisão do Felipe de 18/12/2026: "Só LIMITE").
+    ({"MOTORES": "claude"}, "--motor claude"),
+    ({"MOTORES": "claude gemini", "RODADA": "2026-12-18"}, "--rodada 2026-12-18 --motor claude --motor gemini"),
+    ({"RODADA": "2026-12-18"}, "--rodada 2026-12-18"),
+])
+def test_limite_com_sufixo_e_motor_sem_sufixo_coletam(rodar_o_passo, entradas, argumentos):
+    feito = rodar_o_passo(0, 0, "", **entradas)
+    assert feito.codigo == 0
+    assert feito.chamadas == [f"-m motim_crawler.geo rodada --dados saida_geo --apply {argumentos}".rstrip()]
+    assert _SEM_SUFIXO not in feito.log + feito.resumo

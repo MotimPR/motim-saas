@@ -44,7 +44,9 @@
 #   artefatos do repositório.
 #
 # Para conferir um motor sem rodar o pool inteiro: disparo manual com o motor
-# em "motores", limite 1 e rodada com sufixo (2026-12-16-teste). A Perplexity
+# em "motores", limite 1 e rodada com sufixo (2026-12-16-teste). Limite sem
+# sufixo na rodada é recusado, vermelho e sem chamar as IAs (MOT-473): o teste
+# parcial gravaria o dia pela metade e travaria a agendada. A Perplexity
 # e o Gemini foram conferidos assim em 16/12/2026, depois de posto crédito
 # pago nas duas contas (em 15/12 as duas APIs recusaram a chave).
 #
@@ -238,8 +240,10 @@ jobs:
           GEO_CLASSIFICAR: ${{ vars.GEO_CLASSIFICAR }}
         run: |
           set +e
-          # Valor quase certo no interruptor ("True", " true", "1") deixa a classificação desligada: avisa, sem mostrar o
-          # valor (MOT-492, achado 20 da revisão da #115). Vazio e "false" são o desligado de propósito.
+          # Valor quase certo no interruptor ("True", " true", "1") deixa a classificação desligada: avisa (MOT-492, achado
+          # 20 da revisão da #115). O aviso e o resumo não repetem o valor, mas o log do passo mostra, sim: o runner
+          # imprime o bloco env de cada passo, e é vars, não segredo (MOT-473, achado 35 da revisão da #142). Vazio e
+          # "false" são o desligado de propósito.
           if [ -n "$GEO_CLASSIFICAR" ] && [ "$GEO_CLASSIFICAR" != "true" ] && [ "$GEO_CLASSIFICAR" != "false" ]; then
             echo "::warning::A variável GEO_CLASSIFICAR não é \"true\" nem \"false\": a classificação fica desligada nesta execução."
             echo "A variável GEO_CLASSIFICAR não é \"true\" nem \"false\": a classificação fica desligada nesta execução." >> "$GITHUB_STEP_SUMMARY"
@@ -249,6 +253,14 @@ jobs:
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi
           if [ -n "$LIMITE" ]; then [[ "$LIMITE" =~ ^[0-9]+$ ]] || { echo "limite inválido"; exit 2; }; argumentos+=(--limite "$LIMITE"); fi
           if [ -n "$RODADA" ]; then [[ "$RODADA" =~ ^[0-9a-z-]+$ ]] || { echo "rodada inválida"; exit 2; }; argumentos+=(--rodada "$RODADA"); fi
+          # Teste parcial (MOT-473): com limite, a rodada precisa de sufixo (o mesmo formato de rodadas.conferir_rodada).
+          # Sem ele, uma resposta basta para o dia contar como coletado, e a agendada desse dia não coleta o resto.
+          # Motor sem sufixo continua aceito (decisão do Felipe de 18/12/2026: "Só LIMITE").
+          if [ -n "$LIMITE" ] && ! [[ "$RODADA" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]{1,12}$ ]]; then
+            echo "::error::Limite sem sufixo na rodada: teste parcial precisa de sufixo (por exemplo, AAAA-MM-DD-teste). Nada foi coletado."
+            echo "Limite sem sufixo na rodada: teste parcial precisa de sufixo (por exemplo, AAAA-MM-DD-teste). Nada foi coletado." >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
           # O cron vem deste arquivo, não de quem dispara; a forma é conferida no Python (rodadas.rodada_agendada).
           if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi
           formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
@@ -317,9 +329,10 @@ jobs:
           if-no-files-found: error
 
   # A falha do classificador (MOT-437) deixa a execução vermelha AQUI, e não no "rodar", que é pago (MOT-492, achado 45
-  # da revisão da #115): com o "rodar" verde, o "Re-run failed jobs" repete só este job, que não tem segredo, checkout
-  # nem IA, e só lê o código que o "rodar" deixou. Repetir este job é grátis. A decisão do Felipe fica: "Grava a
-  # coleta, fica vermelho".
+  # da revisão da #115): com o "rodar" verde, o "Re-run failed jobs" repete este job, que não tem segredo, checkout
+  # nem IA, e só lê o código que o "rodar" deixou; com o "gravar" também vermelho, repete os dois, e nenhum paga as IAs
+  # (MOT-473, achado 10 da revisão da #142). Repetir este job é grátis. A decisão do Felipe fica: "Grava a coleta,
+  # fica vermelho".
   classificacao:
     needs: rodar
     if: ${{ !cancelled() && needs.rodar.outputs.classificou != '' && needs.rodar.outputs.classificou != '0' }}
