@@ -102,7 +102,10 @@ def onde_morreu(saida):
     if not m or m.group(1) != m.group(2) or not m.group(3).startswith("estado intacto"):
         mortes.append("desvios")
     m = re.search(r"saas_clipping_3: casos \d+ de \d+; falhas: (.*?); faltam: (.*)", saida)
-    if not m or m.group(1) != "0" or m.group(2).strip() != "0":
+    if "ENSAIO saas_clipping_3:" not in saida:
+        # o ensaio abortou antes do raise final (erro fora de um bloco de exceção): conta como morto, como no mutantes_2
+        mortes.append("ensaio abortou")
+    elif not m or m.group(1) != "0" or m.group(2).strip() != "0":
         falhas = re.findall(r'"(c\d+)": "FALHOU', saida)
         mortes.append("ensaio" + (" " + ",".join(falhas) if falhas else ""))
     for rotulo in ("caixas diferentes", "rajada", "rajada repeatable read"):
@@ -121,7 +124,10 @@ def main():
             continue
         rc, saida = rodar(original.replace(antes, depois))
         mortes = onde_morreu(saida)
-        aplicou = "DESVIOS saas_clipping_3:" in saida and "ENSAIO saas_clipping_3:" in saida
+        # aplicou = a migração mutada passou pela conferência e foi aplicada (a linha DESVIOS sai antes); o ensaio pode
+        # ter abortado depois, e isso é morte, não erro do mutante
+        aplicou = "DESVIOS saas_clipping_3:" in saida and ("saas_clipping_3: casos" in saida
+                                                          or "ENSAIO saas_clipping_3 NÃO RODOU" in saida)
         if not aplicou:
             erros.append(f"{nome}: não aplicou: {' '.join(saida.split())[-300:]}")
             continue
