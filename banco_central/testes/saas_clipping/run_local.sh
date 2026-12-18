@@ -176,15 +176,14 @@ case " $ensaios " in *" 3 "*)
 esac
 case " $ensaios " in *" 4 "*)
   # A saas_clipping_4 (MOT-511) vem depois da 3. Se o 3 não rodou, aplica o que ele aplicaria (a semente do
-  # levantamento do MOT-490 e a saas_clipping_3, em a_aplicar/ ou já em migracoes/). A 4 não tem trava de dado.
+  # levantamento do MOT-490 e a saas_clipping_3). A 4 não tem trava de dado.
   case " $ensaios " in *" 3 "*) ;; *)
     case " $ensaios " in *" 2 "*) ;; *)
       rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
       rodar < "$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql" ;;
     esac
     rodar < "$aqui/3_semente_veiculos.sql"
-    mig3_4="$(ls "$mig"/a_aplicar/saas_clipping_3_veiculos_sem_caixa.sql "$mig"/*_saas_clipping_3_veiculos_sem_caixa.sql 2>/dev/null | head -1 || true)"
-    rodar -1 < "$mig3_4" ;;
+    rodar -1 < "$mig/20261218130224_saas_clipping_3_veiculos_sem_caixa.sql" ;;
   esac
   rodar -1 < "${MIGRACAO4:-$mig/a_aplicar/saas_clipping_4_tier_em_camadas.sql}"
   { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1 ;;
