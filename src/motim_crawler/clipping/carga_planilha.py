@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import TextIO
 
 from motim_crawler.clipping.api import ClienteApi, ErroApi
-from motim_crawler.clipping.carga import MARCA, ErroCarga, _id, _pedacos, url_canonica
+from motim_crawler.clipping.carga import MARCA, ErroCarga, _chave_do_veiculo, _id, _pedacos, url_canonica
 from motim_crawler.clipping.tipos_de_link import tipo_de_link
 
 # Nome lógico -> nomes aceitos no cabeçalho, comparados sem acento, sem caixa e sem espaço nas pontas.
@@ -313,7 +313,7 @@ def _veiculos_por_nome(cliente: ClienteApi) -> dict[str, int]:
     for linha in cliente.ler("veiculos", "id,nome", [], "ler veículos"):
         nome = linha.get("nome")
         if isinstance(nome, str):
-            mapa.setdefault(nome.lower(), _id(linha, "ler veículos"))
+            mapa.setdefault(_chave_do_veiculo(nome), _id(linha, "ler veículos"))
     return mapa
 
 
@@ -355,8 +355,8 @@ def carregar(cliente: ClienteApi, materias: list[MateriaDaPlanilha], marca: str,
     veiculos = _veiculos_por_nome(cliente)
     faltam: dict[str, str] = {}
     for m in novas:
-        if m.veiculo.lower() not in veiculos:
-            faltam.setdefault(m.veiculo.lower(), m.veiculo)
+        if _chave_do_veiculo(m.veiculo) not in veiculos:
+            faltam.setdefault(_chave_do_veiculo(m.veiculo), m.veiculo)
     for pedaco in _pedacos([{"nome": n} for n in sorted(faltam.values())]):
         cliente.inserir("veiculos", pedaco, "nome", "gravar veículos")
     resultado.veiculos_novos = len(faltam)
@@ -366,7 +366,7 @@ def carregar(cliente: ClienteApi, materias: list[MateriaDaPlanilha], marca: str,
         if sem_id:
             raise ErroApi(f"conferência: {len(sem_id)} veículos gravados e não lidos de volta")
 
-    linhas = [m.linha(marca, veiculos[m.veiculo.lower()]) for m in novas]
+    linhas = [m.linha(marca, veiculos[_chave_do_veiculo(m.veiculo)]) for m in novas]
     for pedaco in _pedacos(linhas):
         # ignore-duplicates: se alguém lançou o mesmo link no meio da carga, a linha dele fica.
         cliente.inserir("materias", pedaco, "marca,url_canonica", "gravar matérias")
@@ -401,7 +401,7 @@ def relatar_leitura(leitura: Leitura, saida: TextIO) -> None:
               f"fora: {sum(motivos.values())}" + (f" ({partes})" if partes else ""), file=saida)
         print(f"{ano}: conteúdo na planilha, das que entram: "
               + ", ".join(f"{k} {v}" for k, v in sorted(rotulos.items())), file=saida)
-    veiculos = {m.veiculo.lower() for m in leitura.materias}
+    veiculos = {_chave_do_veiculo(m.veiculo) for m in leitura.materias}
     print(f"total: {sum(leitura.lidas.values())} linhas; {len(leitura.materias)} matérias distintas em "
           f"{len(veiculos)} veículos; {len(leitura.fora)} fora", file=saida)
     if leitura.avisos:
