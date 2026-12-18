@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479) e saas_clipping_3 (MOT-490) num Postgres 17
+# Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479), saas_clipping_3 (MOT-490) e saas_clipping_4
+# (MOT-511) num Postgres 17
 # descartável (Docker), sem tocar o Supabase.
-# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3]   (sem argumento, os três)
+# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4]   (sem argumento, os quatro)
 # Aplica o pedaço do auth do Supabase que o ensaio usa (saas_geo/0_auth_minimo_local.sql), a saas_geo_1 a saas_geo_4 (a
 # regra de saas.e_membro() que vale em produção desde 17/12/2026) e a saas_clipping_1, e roda o ensaio 1; depois aplica
 # a saas_clipping_2 e roda o ensaio 2, com a tabela casos_url_canonica.json (a mesma do teste do Python).
@@ -12,6 +13,8 @@
 # numa transação só (como o apply_migration), roda o ensaio 3, a corrida de duas criações do mesmo nome em caixas
 # diferentes e as rajadas (pgbench) de criações simultâneas do mesmo nome na mesma caixa, em read committed e em
 # repeatable read. MIGRACAO3=<arquivo> troca a saas_clipping_3 ensaiada (mutantes_3.py).
+# O 4 aplica a saas_clipping_4 numa transação só e roda o ensaio 4 (o tier em camadas). MIGRACAO4=<arquivo> troca a
+# saas_clipping_4 ensaiada (mutantes_4.py).
 # Sai 0 só se todos os casos dos ensaios pedidos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -60,7 +63,7 @@ sys.exit(1 if falhas or faltam else 0)
 ' "$1" "${2:-12}"
 }
 
-ensaios="${*:-1 2 3}"
+ensaios="${*:-1 2 3 4}"
 rc=0
 case " $ensaios " in *" 1 "*)
   { rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true; } | conferir 1 || rc=1 ;;
@@ -170,5 +173,20 @@ case " $ensaios " in *" 3 "*)
   # em repeatable read cada chamada custa mais (e as 40001 voltam): um nome por 100 ms garante a disputa mesmo com a
   # máquina carregada (com 3 ms, numa rodada lenta, saiu um nome por chamada e o teste não provou nada)
   rajada "rajada repeatable read" "Rajada RR 3" "repeatable read" 100 || rc=1 ;;
+esac
+case " $ensaios " in *" 4 "*)
+  # A saas_clipping_4 (MOT-511) vem depois da 3. Se o 3 não rodou, aplica o que ele aplicaria (a semente do
+  # levantamento do MOT-490 e a saas_clipping_3, em a_aplicar/ ou já em migracoes/). A 4 não tem trava de dado.
+  case " $ensaios " in *" 3 "*) ;; *)
+    case " $ensaios " in *" 2 "*) ;; *)
+      rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
+      rodar < "$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql" ;;
+    esac
+    rodar < "$aqui/3_semente_veiculos.sql"
+    mig3_4="$(ls "$mig"/a_aplicar/saas_clipping_3_veiculos_sem_caixa.sql "$mig"/*_saas_clipping_3_veiculos_sem_caixa.sql 2>/dev/null | head -1 || true)"
+    rodar -1 < "$mig3_4" ;;
+  esac
+  rodar -1 < "${MIGRACAO4:-$mig/a_aplicar/saas_clipping_4_tier_em_camadas.sql}"
+  { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1 ;;
 esac
 exit $rc
