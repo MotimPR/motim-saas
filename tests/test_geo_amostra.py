@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
@@ -140,6 +141,45 @@ def test_sorteio_recusa_resposta_repetida_e_time_maior_que_a_amostra():
 # Pasta de saída: fora do repositório
 
 
+@contextlib.contextmanager
+def _nada_novo_em(alvo: Path):
+    """Confere que o bloco não cria nada em ``alvo`` e, no fim, apaga só o que ele criou.
+
+    Se a pasta já existia antes (alguém guardou algo ali), o que já estava fica intacto.
+    """
+    existia = alvo.exists()
+    antes = {p for p in alvo.rglob("*")} if existia else set()
+    try:
+        yield
+        assert ({p for p in alvo.rglob("*")} == antes) if existia else not alvo.exists()
+    finally:
+        # Se uma regressão gravar ali, a sobra não pode ficar no clone e envenenar as próximas rodadas.
+        if not existia:
+            shutil.rmtree(alvo, ignore_errors=True)
+        else:
+            for p in sorted(({p for p in alvo.rglob("*")} - antes), key=lambda p: len(p.parts), reverse=True):
+                shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+
+
+def test_limpeza_apaga_so_o_que_o_bloco_criou(tmp_path: Path):
+    # Pasta que já existia: o arquivo plantado sobrevive, o que a regressão gravou sai, e o teste falha.
+    guardada = tmp_path / "guardada"
+    (guardada / "sub").mkdir(parents=True)
+    (guardada / "plantado.txt").write_text("de alguém", encoding="utf-8")
+    with pytest.raises(AssertionError), _nada_novo_em(guardada):
+        (guardada / "nova").mkdir()
+        (guardada / "nova" / "planilha.csv").write_text("x", encoding="utf-8")
+        (guardada / "sub" / "outra.csv").write_text("x", encoding="utf-8")
+    assert sorted(p.relative_to(guardada).as_posix() for p in guardada.rglob("*")) == ["plantado.txt", "sub"]
+    assert (guardada / "plantado.txt").read_text(encoding="utf-8") == "de alguém"
+    # Pasta que não existia: sai inteira, e o teste falha.
+    nova = tmp_path / "nova"
+    with pytest.raises(AssertionError), _nada_novo_em(nova):
+        nova.mkdir()
+        (nova / "planilha.csv").write_text("x", encoding="utf-8")
+    assert not nova.exists()
+
+
 def test_pasta_padrao_fica_fora_do_repositorio():
     padrao = am.pasta_padrao("acme").resolve()
     assert RAIZ_REPOSITORIO.resolve() not in (padrao, *padrao.parents)
@@ -148,13 +188,8 @@ def test_pasta_padrao_fica_fora_do_repositorio():
 def test_exportar_recusa_pasta_dentro_do_repositorio_e_nao_cria_nada():
     alvo = RAIZ_REPOSITORIO / "data" / "geo-rotulagem-teste-mot440"
     amostra = am.sortear(_candidatas({m: 30 for m in MOTORES}), "acme")
-    try:
-        with pytest.raises(am.ErroAmostra, match="dentro do repositório git"):
-            am.exportar(amostra, alvo)
-        assert not alvo.exists()
-    finally:
-        # Se uma regressão criar a pasta, ela não pode sobrar e envenenar as próximas rodadas.
-        shutil.rmtree(alvo, ignore_errors=True)
+    with _nada_novo_em(alvo), pytest.raises(am.ErroAmostra, match="dentro do repositório git"):
+        am.exportar(amostra, alvo)
 
 
 def test_exportar_recusa_pasta_dentro_de_qualquer_repositorio_git(tmp_path: Path):
@@ -365,14 +400,10 @@ def test_cli_recusa_saida_no_repositorio_e_falta_de_candidatas(tmp_path: Path):
     dados = _dados(tmp_path / "dados", {m: 15 for m in MOTORES})
     erro = io.StringIO()
     alvo = RAIZ_REPOSITORIO / "data" / "mot440"
-    try:
+    with _nada_novo_em(alvo):
         assert am.main(["sortear", "--dados", str(dados), "--marca", "acme", "--pools", str(tmp_path / "pools"),
                         "--saida", str(alvo)], erro=erro) == am.SAIDA_FALHA
-        assert "dentro do repositório git" in erro.getvalue()
-        assert not alvo.exists()
-    finally:
-        # Se uma regressão gravar a planilha, a pasta não pode sobrar dentro do clone.
-        shutil.rmtree(alvo, ignore_errors=True)
+    assert "dentro do repositório git" in erro.getvalue()
     pouco = _dados(tmp_path / "pouco", {"claude": 5})
     erro = io.StringIO()
     assert am.main(["sortear", "--dados", str(pouco), "--marca", "acme", "--pools", str(tmp_path / "pools"),
