@@ -113,23 +113,48 @@ case " $ensaios " in *" 3 "*)
   fi
   rodar -1 < "$mig3"
   { rodar < "$aqui/3_veiculos_sem_caixa.sql" 2>&1 || true; } | conferir 3 8 || rc=1
-  # A corrida: A cria "Veiculo corrida 3" e segura a transação; B pede o mesmo nome em maiúscula enquanto isso. B tem de
-  # esperar (pelo menos 2 s, senão a corrida não aconteceu) e devolver o id de A, sem 23505 e sem uma segunda linha.
-  docker exec "$nome" psql -U postgres -v ON_ERROR_STOP=1 -qAt \
-    -c "begin" -c "select clipping.veiculo_por_nome('Veiculo corrida 3')" -c "select pg_sleep(6)" -c "commit" \
-    > "/tmp/corrida-a-$$" 2>&1 &
-  pid_a=$!
-  sleep 2
-  inicio_b="$(date +%s%3N)"
-  id_b="$(rodar -At -c "select clipping.veiculo_por_nome('VEICULO CORRIDA 3')" 2>&1 || true)"
-  espera_b=$(( $(date +%s%3N) - inicio_b ))
-  wait "$pid_a" || true
-  id_a="$(head -1 "/tmp/corrida-a-$$")"; rm -f "/tmp/corrida-a-$$"
-  linhas="$(rodar -At -c "select count(*) from clipping.veiculos where lower(nome) = 'veiculo corrida 3'")"
-  if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ] && [ "$linhas" = "1" ] && [ "$espera_b" -ge 2000 ]; then
-    echo "CORRIDA saas_clipping_3: ok (os dois com o id $id_a; B esperou $espera_b ms)"
+  # As corridas: A cria o nome e segura a transação 6 s; B pede o mesmo nome 2 s depois, em outra caixa ou na mesma. B tem
+  # de esperar (pelo menos 2 s, senão a corrida não aconteceu) e devolver o id de A, sem 23505 e sem uma segunda linha.
+  # A de mesma caixa pega o 23505 da veiculos_nome_unico, que não é árbitro do on conflict.
+  corrida() {  # $1 = rótulo, $2 = nome de A, $3 = nome de B
+    local pid_a inicio_b id_b espera_b id_a linhas
+    docker exec "$nome" psql -U postgres -v ON_ERROR_STOP=1 -qAt \
+      -c "begin" -c "select clipping.veiculo_por_nome('$2')" -c "select pg_sleep(6)" -c "commit" \
+      > "/tmp/corrida-a-$$" 2>&1 &
+    pid_a=$!
+    sleep 2
+    inicio_b="$(date +%s%3N)"
+    id_b="$(rodar -At -c "select clipping.veiculo_por_nome('$3')" 2>&1 || true)"
+    espera_b=$(( $(date +%s%3N) - inicio_b ))
+    wait "$pid_a" || true
+    id_a="$(head -1 "/tmp/corrida-a-$$")"; rm -f "/tmp/corrida-a-$$"
+    linhas="$(rodar -At -c "select count(*) from clipping.veiculos where lower(nome) = lower('$2')")"
+    if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ] && [ "$linhas" = "1" ] && [ "$espera_b" -ge 2000 ]; then
+      echo "CORRIDA saas_clipping_3 ($1): ok (os dois com o id $id_a; B esperou $espera_b ms)"
+    else
+      echo "CORRIDA saas_clipping_3 ($1): FALHOU (A=$id_a; B=$(printf '%s' "$id_b" | tr '\n' ' '); linhas=$linhas; B esperou $espera_b ms)"
+      return 1
+    fi
+  }
+  corrida "caixas diferentes" "Veiculo corrida 3" "VEICULO CORRIDA 3" || rc=1
+  # A rajada: 24 clientes por 5 s pedem o mesmo nome novo ao mesmo tempo (um nome por 3 ms, na mesma caixa). Pega o 23505
+  # da veiculos_nome_unico, que não é árbitro do on conflict, quando as duas inserções passam juntas da pré-checagem do
+  # árbitro (a corrida de cima, com A segurando a transação, não chega nesse caminho). Na revisão da #137 a função sem o
+  # tratamento do 23505 abortou nas 3 rodadas.
+  printf '%s\n' "select clipping.veiculo_por_nome('Rajada 3 ' || ((extract(epoch from clock_timestamp()) * 1000)::bigint / 3));" \
+    | docker exec -i "$nome" sh -c 'cat > /tmp/rajada.sql'
+  if saida_rajada="$(docker exec "$nome" pgbench -U postgres -n -c 24 -j 4 -T 5 -f /tmp/rajada.sql postgres 2>&1)" \
+     && ! printf '%s' "$saida_rajada" | grep -q "duplicate key"; then
+    repetidos="$(rodar -At -c "select count(*) from (select lower(nome) from clipping.veiculos where nome like 'Rajada 3 %' group by 1 having count(*) > 1) r")"
+    feitas="$(printf '%s' "$saida_rajada" | sed -n 's/^number of transactions actually processed: \([0-9]*\).*/\1/p')"
+    nomes="$(rodar -At -c "select count(*) from clipping.veiculos where nome like 'Rajada 3 %'")"
+    if [ "$repetidos" = "0" ] && [ -n "$feitas" ] && [ "$nomes" -lt "$feitas" ]; then
+      echo "CORRIDA saas_clipping_3 (rajada): ok ($feitas chamadas, $nomes nomes, nenhum 23505)"
+    else
+      echo "CORRIDA saas_clipping_3 (rajada): FALHOU (chamadas $feitas, nomes $nomes, repetidos $repetidos)"; rc=1
+    fi
   else
-    echo "CORRIDA saas_clipping_3: FALHOU (A=$id_a; B=$(printf '%s' "$id_b" | tr '\n' ' '); linhas=$linhas; B esperou $espera_b ms)"
+    echo "CORRIDA saas_clipping_3 (rajada): FALHOU ($(printf '%s' "$saida_rajada" | grep -m1 -E 'ERROR|duplicate|aborted' | cut -c1-200))"
     rc=1
   fi ;;
 esac

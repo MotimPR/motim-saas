@@ -196,7 +196,8 @@ def test_duas_grafias_do_mesmo_veiculo_no_arquivo_viram_um(tmp_path):
 
 
 def test_falso_recusa_o_mesmo_veiculo_em_outra_caixa():
-    # o falso imita o índice único em lower(nome): sem isso, os dois testes de cima passariam com a carga antiga
+    # o falso imita o índice único em lower(nome): é este teste que segura a imitação (os dois de cima falham com a
+    # carga antiga pelas contagens)
     falso = PostgrestFalso()
     api = _api(falso)
     api.inserir("veiculos", [{"nome": "Veículo Um"}], "nome", "gravar veículos")

@@ -56,6 +56,9 @@ MUTANTES = [
     ("depois_do_conflito_busca_exata",
      "      select id into v_id from clipping.veiculos where lower(nome) = lower(v_nome);\n    end if;",
      "      select id into v_id from clipping.veiculos where nome = v_nome;\n    end if;"),
+    ("sem_tratar_23505_do_nome_exato",
+     "    exception when unique_violation then\n      -- o 23505 da veiculos_nome_unico (nome exato), que não é árbitro do on conflict: mesma corrida, mesma releitura\n      v_id := null;\n",
+     ""),
     ("funcao_definer", "volatile\nsecurity invoker", "volatile\nsecurity definer"),
     ("funcao_sem_search_path", "security invoker\nset search_path = ''\n", "security invoker\n"),
 ]
@@ -96,8 +99,9 @@ def onde_morreu(saida):
     if not m or m.group(1) != "0" or m.group(2).strip() != "0":
         falhas = re.findall(r'"(c\d+)": "FALHOU', saida)
         mortes.append("ensaio" + (" " + ",".join(falhas) if falhas else ""))
-    if "CORRIDA saas_clipping_3: ok" not in saida:
-        mortes.append("corrida")
+    for rotulo in ("caixas diferentes", "rajada"):
+        if f"CORRIDA saas_clipping_3 ({rotulo}): ok" not in saida:
+            mortes.append(f"corrida {rotulo}")
     return mortes
 
 

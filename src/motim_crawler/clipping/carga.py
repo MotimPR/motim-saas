@@ -147,7 +147,8 @@ def _id(linha: dict, onde: str) -> int:
 
 def _chave_do_veiculo(nome: str) -> str:
     """O nome como o índice único de clipping.veiculos o compara, lower(nome) (MOT-490): a mesma grafia em outra caixa
-    é o mesmo veículo."""
+    é o mesmo veículo. str.lower() e o lower() ICU de produção divergem só em code points raros (Unicode 16/17,
+    medido na revisão da #137); se divergirem, o banco recusa com 23505 e a carga falha, sem gravar errado."""
     return nome.lower()
 
 

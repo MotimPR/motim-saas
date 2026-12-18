@@ -13,10 +13,16 @@
 --   - entra o índice único veiculos_nome_unico_sem_caixa, em lower(nome): um cadastro com o mesmo nome em outra caixa
 --     passa a ser recusado (23505). A restrição veiculos_nome_unico (nome exato) FICA: a carga em Python grava veículo
 --     pelo PostgREST com on_conflict=nome, que é ON CONFLICT (nome) e precisa de uma restrição única exatamente em nome
---     (sem ela, 42P10 em toda carga com veículo novo). Ela é redundante com o índice novo, e não custa nada;
+--     (sem ela, 42P10 em toda carga com veículo novo). Ela é redundante com o índice novo, mas não é árbitro do
+--     on conflict da veiculo_por_nome: por isso a função trata o 23505 dela (abaixo);
 --   - clipping.veiculo_por_nome procura só por lower(nome) e o insert dela cai no conflito do índice novo
---     (on conflict ((lower(nome)))): duas criações simultâneas do mesmo nome em caixas diferentes devolvem o mesmo id,
---     em vez de 23505 numa delas.
+--     (on conflict ((lower(nome)))) e, se ainda assim vier 23505 (o do nome exato, que não é árbitro, numa corrida do
+--     mesmo nome na mesma caixa), relê por lower(nome): duas criações simultâneas do mesmo nome, na mesma caixa ou em
+--     caixas diferentes, devolvem o mesmo id, como na saas_clipping_2. O 23505 da incluir_materia e da
+--     corrigir_materia segue querendo dizer só "link já lançado";
+--   - a carga em Python grava pelo on_conflict=nome; ela contra o app (ou contra outra carga), ao mesmo tempo e com o
+--     mesmo veículo novo em caixas diferentes, leva 23505 no índice em lower(nome) e falha inteira, sem gravar o
+--     lote: rodar de novo resolve.
 --
 -- Trava: antes de mudar qualquer coisa a migração confere que o banco está como no levantamento (311 veículos; os 9
 -- grupos repetidos são exatamente os 18 ids e nomes abaixo; 24 matérias nos ids que saem; tier_padrao nulo nos que
@@ -150,9 +156,14 @@ declare
 begin
   select id into v_id from clipping.veiculos where lower(nome) = lower(v_nome);
   if v_id is null then
-    insert into clipping.veiculos (nome) values (v_nome)
-      on conflict ((lower(nome))) do nothing
-      returning id into v_id;
+    begin
+      insert into clipping.veiculos (nome) values (v_nome)
+        on conflict ((lower(nome))) do nothing
+        returning id into v_id;
+    exception when unique_violation then
+      -- o 23505 da veiculos_nome_unico (nome exato), que não é árbitro do on conflict: mesma corrida, mesma releitura
+      v_id := null;
+    end;
     if v_id is null then
       -- outra transação criou o mesmo nome (em qualquer caixa) entre o select e o insert
       select id into v_id from clipping.veiculos where lower(nome) = lower(v_nome);
