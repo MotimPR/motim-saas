@@ -451,15 +451,16 @@ function redeCom(conn: Deno.Conn) {
 
 Deno.test("transporte: corpo em pedaços de 100 bytes, sem tamanho declarado, não cresce com o quadrado", async () => {
   const enc = new TextEncoder();
-  const corpo = "<p>" + "x".repeat(300_000) + "</p>";
+  // No teto real da página (2 MB): quase 20.000 leituras. Copiar o que já chegou a cada leitura estoura o prazo.
+  const corpo = "<p>" + "x".repeat(1_990_000) + "</p>";
   const { conn, leituras } = conexaoEmPedacos(enc.encode("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" + corpo), 100);
   const inicio = performance.now();
-  const r = await transporteDeno(USER_AGENT, redeCom(conn))(new URL("http://site.example/"), 2_000_000, Date.now() + 15_000);
+  const r = await transporteDeno(USER_AGENT, redeCom(conn))(new URL("http://site.example/"), 2_000_000, Date.now() + 5_000);
   const ms = performance.now() - inicio;
   assertEquals(r.status, 200);
   assertEquals(r.corpo.length, corpo.length);
-  assert(leituras() > 3000, String(leituras()));
-  assert(ms < 700, `${ms.toFixed(0)} ms`);
+  assert(leituras() > 19_000, String(leituras()));
+  assert(ms < 3000, `${ms.toFixed(0)} ms`);
 });
 
 Deno.test("transporte: chunked e Content-Length em pedaços pequenos terminam sem esperar o site fechar", async () => {
@@ -477,6 +478,46 @@ Deno.test("transporte: chunked e Content-Length em pedaços pequenos terminam se
     assertEquals(r.corpo.length, esperado);
     assert(performance.now() - inicio < 1500, "esperou o prazo");
   }
+});
+
+Deno.test("transporte: o fim do cabeçalho dividido entre leituras é achado (pedaços de 1, 2 e 3 bytes)", async () => {
+  const enc = new TextEncoder();
+  for (const [tamanho, prefixo] of [[1, ""], [2, ""], [2, "HTTP/1.1 100 Continue\r\n\r\n"], [3, ""]] as const) {
+    // A espera fica pendurada depois do corpo: só termina cedo se o Content-Length for lido.
+    const bruto = enc.encode(prefixo + "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    for (const deslocamento of [0, 1]) {
+      const { conn } = conexaoEmPedacos(enc.encode(" ".repeat(0)), 1, true);
+      const partes = deslocamento ? [bruto.subarray(0, 1), bruto.subarray(1)] : [bruto];
+      let i = 0;
+      let pos = 0;
+      (conn as unknown as { read: (b: Uint8Array) => Promise<number | null> }).read = (buf) => {
+        while (i < partes.length && pos >= partes[i].length) (i++, pos = 0);
+        if (i >= partes.length) return new Promise(() => {});
+        const p = partes[i].subarray(pos, pos + Math.min(tamanho, buf.length));
+        buf.set(p);
+        pos += p.length;
+        return Promise.resolve(p.length);
+      };
+      const inicio = Date.now();
+      const r = await transporteDeno(USER_AGENT, redeCom(conn))(new URL("http://site.example/"), 1000, Date.now() + 2000);
+      assertEquals(new TextDecoder().decode(r.corpo), "ok", `${tamanho}/${deslocamento}`);
+      assert(Date.now() - inicio < 1000, `esperou o prazo com pedaços de ${tamanho} (deslocamento ${deslocamento})`);
+    }
+  }
+});
+
+Deno.test("status: 1xx com 4 dígitos não é pulado; linha de status sem frase vale", () => {
+  const enc = new TextEncoder();
+  let erro: unknown = null;
+  try {
+    lerResposta(enc.encode("HTTP/1.1 1000 X\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"), 100);
+  } catch (e) {
+    erro = e;
+  }
+  assert(erro instanceof FalhaRede, "1000 pulado como 1xx");
+  assert(respostaCompleta(enc.encode("HTTP/1.1 200\r\nContent-Length: 2\r\n\r\nok")), "200 sem frase");
+  assert(respostaCompleta(enc.encode("HTTP/1.1 100\r\nX-A: b\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")), "100 sem frase, com cabeçalho");
+  assertEquals(lerResposta(enc.encode("HTTP/1.1 100\r\n\r\nHTTP/1.1 200\r\nContent-Length: 2\r\n\r\nok"), 100).status, 200);
 });
 
 Deno.test("prazo: a leitura usa 20 s, e o transporte para no prazo em cada etapa pendurada", async () => {
@@ -579,7 +620,10 @@ Deno.test("corpo do pedido: lido em fluxo, para ao passar de 8 KB sem Content-Le
   const grande = new Request("https://f.example/", { method: "POST", body: fluxo });
   assertEquals(grande.headers.get("content-length"), null);
   assertEquals(await corpoComTeto(grande), null);
-  assert(puxados < 20, String(puxados));
+  // 8 pedaços de 1 KB enchem o teto; o 9º passa dele. O fluxo pode ter pedido 1 pedaço adiantado.
+  assert(puxados <= 10, String(puxados));
   const cabe = '{"url":"' + "a".repeat(TETO_CORPO - 10) + '"}';
-  assertEquals((await corpoComTeto(new Request("https://f.example/", { method: "POST", body: cabe })))?.length, TETO_CORPO);
+  const pedido = (corpo: string) => new Request("https://f.example/", { method: "POST", body: corpo });
+  assertEquals((await corpoComTeto(pedido(cabe)))?.length, TETO_CORPO);
+  assertEquals(await corpoComTeto(pedido(cabe + " ")), null);
 });

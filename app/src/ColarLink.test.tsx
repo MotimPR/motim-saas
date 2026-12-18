@@ -143,6 +143,16 @@ describe("colar o link preenche a matéria", () => {
     expect(screen.queryByText(F.lendo)).toBeNull();
   });
 
+  it("leitura que lança erro não deixa o botão preso", async () => {
+    const fonte = fonteComLeitura(() => Promise.reject(new Error("rede")));
+    await abrirFormulario(fonte);
+    await userEvent.type(campo(F.url), "https://novo.example/x");
+    await userEvent.click(screen.getByRole("button", { name: F.ler }));
+    const botao = await screen.findByRole("button", { name: F.ler });
+    expect((botao as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(F.lendo)).toBeNull();
+  });
+
   it("sem a leitura na fonte, o formulário não oferece o botão", async () => {
     const base = fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO);
     render(<LinksDePr fonte={base} />);

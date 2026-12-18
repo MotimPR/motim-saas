@@ -107,7 +107,7 @@ export function lerResposta(entrada: Uint8Array, maxBytes: number): Resposta {
   let bruto = entrada;
   let fimCabecalho = fimDoCabecalho(bruto, 0);
   // Respostas informativas (100 Continue, 103 Early Hints) vêm antes da final: pula cada uma (até 5).
-  for (let n = 0; n < 5 && fimCabecalho >= 0 && /^HTTP\/1\.[01] 1\d\d/.test(new TextDecoder("latin1").decode(bruto.subarray(0, 16))); n++) {
+  for (let n = 0; n < 5 && fimCabecalho >= 0 && /^HTTP\/1\.[01] 1\d\d(?: |\r|$)/.test(new TextDecoder("latin1").decode(bruto.subarray(0, 16))); n++) {
     bruto = bruto.subarray(fimCabecalho + 4);
     fimCabecalho = fimDoCabecalho(bruto, 0);
   }
@@ -229,7 +229,7 @@ export function planoDeFim(bruto: Uint8Array): PlanoDeFim | null {
     // Cabeçalho acima do teto: a resposta já é inválida; lê até fechar ou ao teto, sem procurar de novo.
     if (fim < 0) return bruto.length - base >= TETO_CABECALHO ? { tipo: "fechar" } : null;
     const cabecalho = new TextDecoder("latin1").decode(bruto.subarray(base, fim)).toLowerCase();
-    const status = /^http\/1\.[01] (\d{3})(?: |$)/.exec(cabecalho)?.[1] ?? "";
+    const status = /^http\/1\.[01] (\d{3})(?: |\r|$)/.exec(cabecalho)?.[1] ?? "";
     if (status.startsWith("1")) {
       base = fim + 4;
       continue;

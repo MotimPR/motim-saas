@@ -80,7 +80,12 @@ export function Formulario({
     }
     lendo.current = url;
     setLeitura({ tipo: "lendo" });
-    const l = await lerPagina(url);
+    let l: LeituraDaPagina;
+    try {
+      l = await lerPagina(url);
+    } catch {
+      l = { ok: false, motivo: "indisponivel" }; // a fonte já não lança; se lançar, o botão não fica preso
+    }
     // Link trocado (ou outra leitura pedida) enquanto lia: esta leitura não vale mais.
     if (lendo.current !== url || atual.current.url.trim() !== url) {
       // Esta era a leitura da vez, mas o link mudou (digitado, sem leitura nova): o botão volta a valer.
