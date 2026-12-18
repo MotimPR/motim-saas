@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Ensaios das migrações saas_clipping_1 (MOT-430) e saas_clipping_2 (MOT-479) num Postgres 17 descartável (Docker), sem
-# tocar o Supabase.
-# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2]   (sem argumento, os dois)
+# Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479) e saas_clipping_3 (MOT-490) num Postgres 17
+# descartável (Docker), sem tocar o Supabase.
+# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3]   (sem argumento, os três)
 # Aplica o pedaço do auth do Supabase que o ensaio usa (saas_geo/0_auth_minimo_local.sql), a saas_geo_1 a saas_geo_4 (a
 # regra de saas.e_membro() que vale em produção desde 17/12/2026) e a saas_clipping_1, e roda o ensaio 1; depois aplica
 # a saas_clipping_2 e roda o ensaio 2, com a tabela casos_url_canonica.json (a mesma do teste do Python).
 # MIGRACAO=<arquivo> troca a saas_clipping_1 ensaiada e MIGRACAO2=<arquivo> a saas_clipping_2: usados para conferir que
 # os ensaios pegam erro (mutantes_1.py e mutantes_2.py).
+# O 3 aplica a saas_clipping_2 se o 2 não rodou, a semente 3_semente_veiculos.sql (o esquema como produção estava no
+# levantamento do MOT-490), confere que a saas_clipping_3 recusa cada desvio do levantamento sem gravar nada, aplica-a
+# numa transação só (como o apply_migration), roda o ensaio 3 e a corrida de duas criações do mesmo nome em caixas
+# diferentes. MIGRACAO3=<arquivo> troca a saas_clipping_3 ensaiada (mutantes_3.py).
 # Sai 0 só se todos os casos dos ensaios pedidos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -35,7 +39,7 @@ rodar < "$mig/20261217025126_saas_geo_4_acesso_por_dominio.sql"
 rodar < "$aqui/0_privilegio_padrao_hostil.sql"
 rodar < "${MIGRACAO:-$mig/20261217144216_saas_clipping_1_materias_e_checagens.sql}"
 
-conferir() {  # $1 = número do ensaio; lê a saída do psql na entrada
+conferir() {  # $1 = número do ensaio, $2 = quantos casos (12 se omitido); lê a saída do psql na entrada
   local saida json
   saida="$(cat)"
   echo "$saida"
@@ -47,15 +51,15 @@ conferir() {  # $1 = número do ensaio; lê a saída do psql na entrada
   printf '%s' "$json" | python -I -c '
 import json, sys
 r = json.load(sys.stdin)
-esperado = [f"c{i}" for i in range(1, 13)]
+esperado = [f"c{i}" for i in range(1, int(sys.argv[2]) + 1)]
 faltam = [k for k in esperado if k not in r]
 falhas = {k: v for k, v in r.items() if v != "ok"}
 print(f"saas_clipping_{sys.argv[1]}: casos {len(r)} de {len(esperado)}; falhas: {falhas or 0}; faltam: {faltam or 0}")
 sys.exit(1 if falhas or faltam else 0)
-' "$1"
+' "$1" "${2:-12}"
 }
 
-ensaios="${*:-1 2}"
+ensaios="${*:-1 2 3}"
 rc=0
 case " $ensaios " in *" 1 "*)
   { rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true; } | conferir 1 || rc=1 ;;
@@ -69,5 +73,62 @@ case " $ensaios " in *" 2 "*)
   casos="$(python -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8")), ensure_ascii=True))' "$aqui/casos_url_canonica.json")"
   { { printf "select set_config('ensaio.casos_url', :'casos', false);\n"; cat "$aqui/2_gravar_por_cliente.sql"; } \
       | rodar -v casos="$casos" 2>&1 || true; } | conferir 2 || rc=1 ;;
+esac
+case " $ensaios " in *" 3 "*)
+  case " $ensaios " in *" 2 "*) ;; *)
+    rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
+    rodar < "$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql" ;;
+  esac
+  rodar < "$aqui/3_semente_veiculos.sql"
+  mig3="${MIGRACAO3:-$mig/a_aplicar/saas_clipping_3_veiculos_sem_caixa.sql}"
+  # Cada desvio do levantamento, numa transação com a migração que termina em rollback: tem de abortar na conferência.
+  # Recusado ou não, nada fica gravado; o estado é conferido depois.
+  desvios=(
+    "insert into clipping.veiculos (nome) values ('Veículo de teste 3 extra')"
+    "delete from clipping.veiculos where id = 300"
+    "update clipping.veiculos set nome = 'veículo de teste 3 5' where id = 6"
+    "update clipping.veiculos set nome = 'AdNEWS' where id = 15"
+    "update clipping.veiculos set nome = 'PropMark 2' where id = 238"
+    "update clipping.materias set veiculo_id = 7 where url_canonica = 'https://exemplo3.test/v1/1'"
+    "update clipping.materias set veiculo_id = 1 where url_canonica = 'https://exemplo3.test/v7/1'"
+    "update clipping.veiculos set tier_padrao = 2 where id = 15"
+    "drop function clipping.veiculo_por_nome(text)"
+  )
+  recusas=0
+  for d in "${desvios[@]}"; do
+    if saida="$({ printf 'begin;\n%s;\n' "$d"; cat "$mig3"; printf '\nrollback;\n'; } | rodar 2>&1)"; then
+      echo "DESVIO NÃO RECUSADO: $d"
+    elif printf '%s' "$saida" | grep -q "MOT-490: o banco não está como no levantamento"; then
+      recusas=$((recusas + 1))
+    else
+      echo "DESVIO RECUSADO POR OUTRO ERRO: $d: $(printf '%s' "$saida" | tr '\n' ' ' | cut -c1-200)"
+    fi
+  done
+  estado="$(rodar -At -c "select count(*) || ' ' || (select count(*) from clipping.materias) || ' ' || coalesce((select string_agg(id || ':' || nome, ',' order by id) from clipping.veiculos where id in (6, 10, 15, 238) or tier_padrao is not null), '') || ' ' || (to_regprocedure('clipping.veiculo_por_nome(text)') is not null) from clipping.veiculos")"
+  if [ "$recusas" -eq "${#desvios[@]}" ] && [ "$estado" = "311 99 6:Veículo de teste 3 6,10:ADNews,15:AdNews,238:PropMark true" ]; then
+    echo "DESVIOS saas_clipping_3: $recusas de ${#desvios[@]} recusados; estado intacto"
+  else
+    echo "DESVIOS saas_clipping_3: $recusas de ${#desvios[@]} recusados; estado depois: $estado"
+    rc=1
+  fi
+  rodar -1 < "$mig3"
+  { rodar < "$aqui/3_veiculos_sem_caixa.sql" 2>&1 || true; } | conferir 3 7 || rc=1
+  # A corrida: A cria "Veiculo corrida 3" e segura a transação; B pede o mesmo nome em maiúscula enquanto isso. B tem de
+  # esperar e devolver o id de A, sem 23505 e sem uma segunda linha.
+  docker exec "$nome" psql -U postgres -v ON_ERROR_STOP=1 -qAt \
+    -c "begin" -c "select clipping.veiculo_por_nome('Veiculo corrida 3')" -c "select pg_sleep(4)" -c "commit" \
+    > "/tmp/corrida-a-$$" 2>&1 &
+  pid_a=$!
+  sleep 1.5
+  id_b="$(rodar -At -c "select clipping.veiculo_por_nome('VEICULO CORRIDA 3')" 2>&1 || true)"
+  wait "$pid_a" || true
+  id_a="$(head -1 "/tmp/corrida-a-$$")"; rm -f "/tmp/corrida-a-$$"
+  linhas="$(rodar -At -c "select count(*) from clipping.veiculos where lower(nome) = 'veiculo corrida 3'")"
+  if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ] && [ "$linhas" = "1" ]; then
+    echo "CORRIDA saas_clipping_3: ok (os dois com o id $id_a)"
+  else
+    echo "CORRIDA saas_clipping_3: FALHOU (A=$id_a; B=$(printf '%s' "$id_b" | tr '\n' ' '); linhas=$linhas)"
+    rc=1
+  fi ;;
 esac
 exit $rc
