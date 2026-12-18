@@ -26,6 +26,7 @@ export function Formulario({
   gravar,
   aoGravar,
   aoCancelar,
+  aoMudarGravando,
 }: {
   T: Textos;
   cliente: string; // o nome do cliente, só para o título
@@ -34,6 +35,7 @@ export function Formulario({
   gravar: (dados: DadosDaMateria) => Promise<number>;
   aoGravar: (id: number) => void;
   aoCancelar: () => void;
+  aoMudarGravando?: (gravando: boolean) => void; // a tela trava a troca de cliente enquanto grava
 }) {
   const F = T.formulario;
   const [r, setR] = useState<Rascunho>(original ? rascunhoDe(original) : RASCUNHO_VAZIO);
@@ -42,6 +44,8 @@ export function Formulario({
   const [gravando, setGravando] = useState(false);
   const idVeiculos = useId();
   const veiculos = [...new Set(materias.map((m) => m.veiculo))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const veiculoDigitado = r.veiculo.trim().toLocaleLowerCase("pt-BR");
+  const veiculoNovo = veiculoDigitado !== "" && !veiculos.some((v) => v.trim().toLocaleLowerCase("pt-BR") === veiculoDigitado);
   const mudar = (campo: keyof Rascunho) => (valor: string) => setR((atual) => ({ ...atual, [campo]: valor }));
 
   async function enviar(e: FormEvent) {
@@ -55,15 +59,29 @@ export function Formulario({
     }
     setProblemas({});
     setGravando(true);
+    aoMudarGravando?.(true);
     try {
-      aoGravar(await gravar(c.dados));
+      const id = await gravar(c.dados);
+      setGravando(false);
+      aoMudarGravando?.(false);
+      aoGravar(id);
     } catch (falha) {
+      setGravando(false);
+      aoMudarGravando?.(false);
       const t = erroDaTela(falha);
       const ja = t.id === undefined ? undefined : materias.find((m) => m.id === t.id);
       const titulo = ja ? (tituloUtil(ja.titulo) ?? ja.veiculo) : null;
-      setErro(t.chave === "duplicado" && titulo ? preencher(F.erros.duplicado_com, { titulo }) : F.erros[t.chave]);
-    } finally {
-      setGravando(false);
+      setErro(
+        t.texto !== undefined
+          ? t.texto
+          : t.chave !== "duplicado"
+            ? F.erros[t.chave]
+            : titulo
+              ? preencher(F.erros.duplicado_com, { titulo })
+              : t.id !== undefined
+                ? F.erros.duplicado_fora_da_lista
+                : F.erros.duplicado,
+      );
     }
   }
 
@@ -77,7 +95,7 @@ export function Formulario({
             <input id={id} type="date" required value={r.publicado_em} aria-describedby={ajuda} aria-invalid={!!problemas.publicado_em} onChange={(e) => mudar("publicado_em")(e.target.value)} />
           )}
         </Campo>
-        <Campo rotulo={F.veiculo} problema={problemas.veiculo} ajuda={F.veiculo_ajuda} T={T}>
+        <Campo rotulo={F.veiculo} problema={problemas.veiculo} ajuda={veiculoNovo ? `${F.veiculo_ajuda} ${F.veiculo_novo}` : F.veiculo_ajuda} T={T}>
           {(id, ajuda) => (
             <>
               <input id={id} type="text" required list={idVeiculos} maxLength={200} value={r.veiculo} aria-describedby={ajuda} aria-invalid={!!problemas.veiculo} onChange={(e) => mudar("veiculo")(e.target.value)} />

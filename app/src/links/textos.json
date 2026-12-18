@@ -14,6 +14,7 @@
   "corrigir_rotulo": "Corrigir a matéria {titulo}",
   "gravada": "Matéria lançada.",
   "corrigida": "Matéria corrigida.",
+  "releitura_falhou": "Mas a lista não foi relida: recarregue a página para ver a matéria.",
   "limpar": "Limpar filtros",
   "resumo": {
     "total": "{n} matérias",
@@ -148,6 +149,7 @@
     "data": "Data da publicação",
     "veiculo": "Veículo",
     "veiculo_ajuda": "Escreva como aparece na lista; maiúscula e minúscula não contam.",
+    "veiculo_novo": "Este veículo não aparece nas matérias deste cliente. Se o nome não bater com nenhum veículo já cadastrado, um veículo novo será criado: confira a grafia.",
     "titulo": "Título",
     "url": "Link da matéria",
     "url_ajuda": "O endereço da matéria no veículo, não de Drive nem encurtado.",
@@ -174,13 +176,14 @@
       "url_drive": "Link de Drive não é a matéria no veículo: cole o link da matéria publicada.",
       "url_encurtador": "Link encurtado não é a matéria no veículo: cole o endereço completo da matéria.",
       "tipo": "Escolha o tipo.",
-      "alcance": "O alcance é um número inteiro, sem vírgula.",
+      "alcance": "O alcance é um número inteiro, sem vírgula nem casa decimal (ex.: 2.500.000).",
       "alcance_fonte": "Diga de onde veio o alcance.",
       "fonte_sem_alcance": "Informe o alcance ou apague a fonte."
     },
     "erros": {
       "duplicado": "Este link já está lançado neste cliente.",
       "duplicado_com": "Este link já está lançado neste cliente: {titulo}.",
+      "duplicado_fora_da_lista": "Este link já está lançado neste cliente, numa matéria que não aparece na lista (pode ter sido excluída).",
       "url": "O banco não aceitou este link. Confira se é o endereço completo da matéria.",
       "sem_permissao": "Sua conta não pode lançar matérias. Entre com a conta da MOTIM.",
       "sem_cliente": "Este cliente não existe mais. Recarregue a página.",

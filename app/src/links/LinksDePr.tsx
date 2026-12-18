@@ -47,6 +47,10 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   const [filtros, setFiltros] = useState<Filtros>(SEM_FILTRO);
   const [edicao, setEdicao] = useState<Edicao>({ tipo: "fechada" });
   const [aviso, setAviso] = useState<string | null>(null);
+  // Enquanto grava, a troca de cliente fica travada: o resultado (aviso ou erro) é do cliente em que a pessoa gravou.
+  const [gravando, setGravando] = useState(false);
+  // A gravação deu certo, mas a releitura da lista falhou: a lista antiga fica, com o aviso de recarregar.
+  const [releituraFalhou, setReleituraFalhou] = useState(false);
   const idCliente = useId();
 
   useEffect(() => {
@@ -69,8 +73,17 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     let vivo = true;
     setCarga((atual) => (atual.tipo === "pronto" && versao > 0 ? atual : { tipo: "carregando" }));
     fonte.listarMaterias(marca).then(
-      (materias) => vivo && setCarga({ tipo: "pronto", valor: materias }),
-      () => vivo && setCarga({ tipo: "erro" }),
+      (materias) => {
+        if (!vivo) return;
+        setCarga({ tipo: "pronto", valor: materias });
+        setReleituraFalhou(false);
+      },
+      () => {
+        if (!vivo) return;
+        // Depois de gravar (versao > 0), a lista antiga fica na tela: trocar tudo pelo erro some com o "Matéria lançada.".
+        if (versao > 0) setReleituraFalhou(true);
+        setCarga((atual) => (atual.tipo === "pronto" && versao > 0 ? atual : { tipo: "erro" }));
+      },
     );
     return () => {
       vivo = false;
@@ -81,11 +94,13 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   const escolhido = lista.find((c) => c.marca === marca) ?? null;
 
   function trocarCliente(nova: string) {
+    if (gravando) return;
     setMarca(nova);
     setVersao(0);
     setFiltros(SEM_FILTRO);
     setEdicao({ tipo: "fechada" });
     setAviso(null);
+    setReleituraFalhou(false);
   }
 
   const cabecalho = (
@@ -94,7 +109,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
       {lista.length ? (
         <span className="campo escolha-cliente">
           <label htmlFor={idCliente}>{T.cliente}</label>
-          <select id={idCliente} value={marca ?? ""} onChange={(e) => trocarCliente(e.target.value)}>
+          <select id={idCliente} value={marca ?? ""} disabled={gravando} onChange={(e) => trocarCliente(e.target.value)}>
             {lista.map((c) => (
               <option key={c.marca} value={c.marca}>
                 {preencher(T.opcao_cliente, { nome: c.nome, n: c.materias.toLocaleString("pt-BR") })}
@@ -126,7 +141,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
         </button>
         {aviso ? (
           <p className="aviso-gravado" role="status">
-            {aviso}
+            {releituraFalhou ? `${aviso} ${T.releitura_falhou}` : aviso}
           </p>
         ) : null}
       </div>
@@ -142,6 +157,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
         }
         aoGravar={gravou(edicao.tipo === "corrigir" ? T.corrigida : T.gravada)}
         aoCancelar={() => setEdicao({ tipo: "fechada" })}
+        aoMudarGravando={setGravando}
       />
     );
 
@@ -166,7 +182,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
         materias={materias}
         filtros={filtros}
         aoMudar={setFiltros}
-        aoCorrigir={(m) => (setAviso(null), setEdicao({ tipo: "corrigir", materia: m }), window.scrollTo?.({ top: 0 }))}
+        aoCorrigir={(m) => gravando || (setAviso(null), setEdicao({ tipo: "corrigir", materia: m }), window.scrollTo?.({ top: 0 }))}
       />
     </>
   );

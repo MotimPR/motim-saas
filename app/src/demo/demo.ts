@@ -32,6 +32,10 @@ export const acessoDemo: Acesso = {
   },
 };
 
+// A demonstração não grava; a tela mostra esta frase em vez do "tente de novo em instantes".
+const NAO_GRAVA = () =>
+  Object.assign(new Error("a demonstração não grava"), { textoDaTela: "A demonstração não grava: os dados são de exemplo." });
+
 export const fonteDemo: Fonte = {
   async listarRodadas() {
     return [
@@ -50,10 +54,10 @@ export const fonteDemo: Fonte = {
   },
   // A demonstração não grava: o formulário mostra o erro de sempre.
   async incluirMateria() {
-    throw new Error("a demonstração não grava");
+    throw NAO_GRAVA();
   },
   async corrigirMateria() {
-    throw new Error("a demonstração não grava");
+    throw NAO_GRAVA();
   },
   async lerCockpit(dia) {
     return dia ? { ...COCKPIT_DEMO, dia } : COCKPIT_DEMO;

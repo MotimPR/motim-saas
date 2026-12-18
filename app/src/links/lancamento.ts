@@ -80,10 +80,16 @@ export function conferir(r: Rascunho, hoje: string, original?: MateriaGravada): 
   if (!/^https?:\/\/[^\s/?#]+/i.test(url) || url.length > 2000) problemas.url = "url";
   else {
     const tipo = tipoDeLink(url);
-    if ((RECUSADOS as readonly string[]).includes(tipo)) problemas.url = tipo === "drive" ? "url_drive" : "url_encurtador";
+    // Na correção, o link que já estava gravado passa como está, mesmo de Drive ou encurtador: corrigir o título de uma
+    // matéria antiga não obriga a trocar o link. Link novo (no lançamento, ou trocado na correção) segue a regra.
+    const mesmoLink = original !== undefined && url === original.url_original.trim();
+    if (!mesmoLink && (RECUSADOS as readonly string[]).includes(tipo)) problemas.url = tipo === "drive" ? "url_drive" : "url_encurtador";
   }
   if (!(TIPOS_DE_CONTEUDO as readonly string[]).includes(r.tipo_conteudo)) problemas.tipo_conteudo = "tipo";
-  const alcanceTexto = r.alcance.replace(/[.\s]/g, "");
+  // Ponto e espaço só como separador de milhar ("2.500.000", "2 500 000"); "1.5" e "1,5" não são alcance, para não
+  // virar 15 em silêncio.
+  const alcanceBruto = r.alcance.trim();
+  const alcanceTexto = /^\d{1,3}([.\s]\d{3})+$/.test(alcanceBruto) ? alcanceBruto.replace(/[.\s]/g, "") : alcanceBruto;
   const fonte = r.alcance_fonte.trim();
   let alcance: number | null = null;
   if (alcanceTexto) {
@@ -112,9 +118,18 @@ export function conferir(r: Rascunho, hoje: string, original?: MateriaGravada): 
 }
 
 // O erro do banco na chave de textos.json (formulario.erros), mais o id da matéria que já tem o link, quando é repetido.
-export type ErroDaTela = { chave: "duplicado" | "url" | "sem_permissao" | "sem_cliente" | "sumiu" | "dados" | "outro"; id?: number };
+export type ErroDaTela = {
+  chave: "duplicado" | "url" | "sem_permissao" | "sem_cliente" | "sumiu" | "dados" | "outro";
+  id?: number;
+  texto?: string; // a frase que o próprio erro traz para a tela (a fonte de exemplo do modo dev:demo, que não grava)
+};
 
 export function erroDaTela(e: unknown): ErroDaTela {
+  // Só erro que não veio do banco pode trazer a própria frase: o do banco é sempre ErroDeGravacao e usa os textos da tela.
+  if (!(e instanceof ErroDeGravacao) && e instanceof Error) {
+    const texto = (e as { textoDaTela?: unknown }).textoDaTela;
+    if (typeof texto === "string" && texto) return { chave: "outro", texto };
+  }
   if (!(e instanceof ErroDeGravacao)) return { chave: "outro" };
   switch (e.codigo) {
     case "23505": {

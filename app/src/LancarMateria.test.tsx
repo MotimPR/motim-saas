@@ -1,7 +1,8 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { LEITURA_DEMO } from "./demo/dados";
+import { fonteDemo } from "./demo/demo";
 import { MATERIAS_DEMO } from "./demo/materias";
 import { ErroDeGravacao, type DadosDaMateria, type Fonte, type Materia } from "./fonte";
 import { clienteInicial, LinksDePr, MARCA_LINKS_DE_PR } from "./links/LinksDePr";
@@ -179,6 +180,68 @@ describe("lançar uma matéria", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(F.erros.sem_permissao);
   });
 
+  // Revisão da #139: trocar de cliente com a gravação em andamento mostrava o aviso no cliente errado ou sumia com o erro.
+  it.each([
+    ["dá certo", null],
+    ["o banco recusa", new ErroDeGravacao("repetido", "23505")],
+  ] as const)("enquanto grava, o cliente não troca; quando %s, o resultado aparece no cliente em que gravou", async (_, erro) => {
+    let terminar!: () => void;
+    const fonte = fonteDeClientes();
+    fonte.incluirMateria = (marca: string, dados: DadosDaMateria) =>
+      new Promise<number>((ok, falha) => {
+        terminar = () => (erro ? falha(erro) : ok(9001));
+        fonte.gravacoes.push([`incluir ${marca}`, dados]);
+      });
+    await abrir(fonte);
+    await userEvent.click(screen.getByRole("button", { name: T.lancar }));
+    await preencher(VALIDO);
+    await userEvent.click(screen.getByRole("button", { name: F.gravar }));
+    const escolha = screen.getByLabelText(T.cliente) as HTMLSelectElement;
+    await waitFor(() => expect(escolha.disabled).toBe(true));
+    fireEvent.change(escolha, { target: { value: "marca-exemplo" } });
+    terminar();
+    if (erro) expect((await screen.findByRole("alert")).textContent).toBe(F.erros.duplicado);
+    else expect(await screen.findByText(T.gravada)).toBeTruthy();
+    expect(escolha.disabled).toBe(false);
+    expect(escolha.value).toBe("motim");
+    expect(fonte.lidas.includes("marca-exemplo")).toBe(false);
+    expect(fonte.gravacoes.map(([o]) => o)).toEqual(["incluir motim"]);
+  });
+
+  it("gravou, mas a releitura falhou: a lista antiga fica e o aviso pede para recarregar", async () => {
+    const fonte = fonteDeClientes();
+    const ler = fonte.listarMaterias;
+    fonte.listarMaterias = async (marca: string) => {
+      if (fonte.lidas.length) throw new Error("rede");
+      return ler(marca);
+    };
+    await abrir(fonte);
+    await userEvent.click(screen.getByRole("button", { name: T.lancar }));
+    await preencher(VALIDO);
+    await userEvent.click(screen.getByRole("button", { name: F.gravar }));
+    expect(await screen.findByText(`${T.gravada} ${T.releitura_falhou}`)).toBeTruthy();
+    expect(document.querySelectorAll("table.tabela-links tbody tr").length).toBeGreaterThan(0);
+  });
+
+  it("veículo fora das matérias do cliente: a ajuda avisa que pode virar veículo novo", async () => {
+    await abrir(fonteDeClientes());
+    await userEvent.click(screen.getByRole("button", { name: T.lancar }));
+    const campo = within(form()).getByLabelText(F.veiculo);
+    const ajuda = () => document.getElementById(campo.getAttribute("aria-describedby")!)!.textContent;
+    await preencher({ veiculo: MATERIAS_DEMO[0]!.veiculo.toUpperCase() });
+    expect(ajuda()).toBe(F.veiculo_ajuda);
+    await preencher({ veiculo: "Jornal Que Não Existe" });
+    expect(ajuda()).toBe(`${F.veiculo_ajuda} ${F.veiculo_novo}`);
+  });
+
+  it("link repetido de uma matéria fora da lista (excluída): a tela diz que ela não aparece", async () => {
+    await abrir(fonteDeClientes(new ErroDeGravacao("repetido", "23505", "id 999999")));
+    await userEvent.click(screen.getByRole("button", { name: T.lancar }));
+    await preencher(VALIDO);
+    await userEvent.click(screen.getByRole("button", { name: F.gravar }));
+    expect((await screen.findByRole("alert")).textContent).toBe(F.erros.duplicado_fora_da_lista);
+  });
+
   it("cancelar fecha o formulário sem gravar", async () => {
     const fonte = fonteDeClientes();
     await abrir(fonte);
@@ -253,6 +316,13 @@ describe("funções puras do formulário", () => {
     const ok = conferir(r({ alcance: "1.234.567", alcance_fonte: "F" }), "2026-12-01");
     expect(ok.ok && ok.dados.alcance).toBe(1234567);
     expect(conferir(r({ alcance: "12,5", alcance_fonte: "F" }), "2026-12-01")).toEqual({ ok: false, problemas: { alcance: "alcance" } });
+    // Revisão da #139: ponto só como milhar; "1.5" virava 15 em silêncio.
+    for (const errado of ["1.5", "12.50", "1.5000", "1..000", ".500"])
+      expect(conferir(r({ alcance: errado, alcance_fonte: "F" }), "2026-12-01")).toEqual({ ok: false, problemas: { alcance: "alcance" } });
+    const espacos = conferir(r({ alcance: " 2 500 000 ", alcance_fonte: "F" }), "2026-12-01");
+    expect(espacos.ok && espacos.dados.alcance).toBe(2500000);
+    const semPonto = conferir(r({ alcance: "2500000", alcance_fonte: "F" }), "2026-12-01");
+    expect(semPonto.ok && semPonto.dados.alcance).toBe(2500000);
     expect(conferir(r({ alcance: "-3", alcance_fonte: "F" }), "2026-12-01")).toEqual({ ok: false, problemas: { alcance: "alcance" } });
     expect(conferir(r({ alcance: "10" }), "2026-12-01")).toEqual({ ok: false, problemas: { alcance_fonte: "alcance_fonte" } });
     expect(conferir(r({ alcance_fonte: "F" }), "2026-12-01")).toEqual({ ok: false, problemas: { alcance_fonte: "fonte_sem_alcance" } });
@@ -263,6 +333,14 @@ describe("funções puras do formulário", () => {
     expect(conferir(r({ url: "javascript:alert(1)" }), "2026-12-01")).toEqual({ ok: false, problemas: { url: "url" } });
     expect(conferir(r({ url: "https://www.instagram.com/p/x/" }), "2026-12-01").ok).toBe(true);
     expect(conferir(r({ tipo_conteudo: "entrevista" }), "2026-12-01")).toEqual({ ok: false, problemas: { tipo_conteudo: "tipo" } });
+  });
+
+  it("correção: o link de Drive que já estava gravado passa; trocar para outro link de Drive, não", () => {
+    const drive = "https://drive.google.com/file/d/x/view";
+    const antiga = { ...MATERIAS_DEMO[0]!, url_original: drive };
+    expect(conferir(r({ url: drive }), "2026-12-01", antiga).ok).toBe(true);
+    expect(conferir(r({ url: drive }), "2026-12-01")).toEqual({ ok: false, problemas: { url: "url_drive" } });
+    expect(conferir(r({ url: "https://drive.google.com/file/d/y/view" }), "2026-12-01", antiga)).toEqual({ ok: false, problemas: { url: "url_drive" } });
   });
 
   it("rascunhoDe aceita o alcance em texto (bigint) e o backlink nos três estados", () => {
@@ -278,6 +356,16 @@ describe("funções puras do formulário", () => {
     expect(erroDaTela(new ErroDeGravacao("x", "23503"))).toEqual({ chave: "sem_cliente" });
     expect(erroDaTela(new ErroDeGravacao("x", "23514"))).toEqual({ chave: "dados" });
     expect(erroDaTela(new Error("rede"))).toEqual({ chave: "outro" });
+    // A frase própria só vale para erro que não é do banco.
+    expect(erroDaTela(Object.assign(new Error("x"), { textoDaTela: "Frase" }))).toEqual({ chave: "outro", texto: "Frase" });
+    expect(erroDaTela(Object.assign(new ErroDeGravacao("x", "42501"), { textoDaTela: "Frase" }))).toEqual({ chave: "sem_permissao" });
+  });
+
+  it("a demonstração recusa a gravação com a frase dela, não com o 'tente de novo'", async () => {
+    const recusa = await fonteDemo.incluirMateria("motim", {} as DadosDaMateria).catch((e: unknown) => e);
+    const frase = { chave: "outro", texto: "A demonstração não grava: os dados são de exemplo." };
+    expect(erroDaTela(recusa)).toEqual(frase);
+    expect(erroDaTela(await fonteDemo.corrigirMateria(1, {} as DadosDaMateria).catch((e: unknown) => e))).toEqual(frase);
   });
 
   it("hoje em São Paulo: 02h UTC ainda é o dia anterior", () => {
