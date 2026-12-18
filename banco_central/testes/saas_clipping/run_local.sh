@@ -137,17 +137,17 @@ case " $ensaios " in *" 3 "*)
     fi
   }
   corrida "caixas diferentes" "Veiculo corrida 3" "VEICULO CORRIDA 3" || rc=1
-  # As rajadas: 24 clientes por 5 s pedem o mesmo nome novo ao mesmo tempo (um nome por 3 ms, na mesma caixa). Pegam o
+  # As rajadas: 24 clientes por 5 s pedem o mesmo nome novo ao mesmo tempo (um nome por janela de ms, na mesma caixa). Pegam o
   # 23505 da veiculos_nome_unico, que não é árbitro do on conflict, quando as duas inserções passam juntas da
   # pré-checagem do árbitro (a corrida de cima, com A segurando a transação, não chega nesse caminho); na revisão da
   # #137 a função sem o tratamento do 23505 abortou nas 3 rodadas. A de repeatable read pega o id nulo: a releitura não
   # vê a linha da outra transação, e a função tem de dar 40001 (o pgbench tenta de novo, --max-tries) em vez de devolver
   # nulo; nulo vira divisão por zero e aborta o cliente.
-  rajada() {  # $1 = rótulo, $2 = prefixo do nome, $3 = nível de isolamento
+  rajada() {  # $1 = rótulo, $2 = prefixo do nome, $3 = nível de isolamento, $4 = ms por nome
     local saida feitas nomes repetidos falhas
     {
       printf 'begin isolation level %s;\n' "$3"
-      printf '%s\n' "select (clipping.veiculo_por_nome('$2 ' || ((extract(epoch from clock_timestamp()) * 1000)::bigint / 3)) is null)::int as nulo \\gset"
+      printf '%s\n' "select (clipping.veiculo_por_nome('$2 ' || ((extract(epoch from clock_timestamp()) * 1000)::bigint / $4)) is null)::int as nulo \\gset"
       printf 'commit;\n\\if :nulo = 1\nselect 1 / 0;\n\\endif\n'
     } | docker exec -i "$nome" sh -c 'cat > /tmp/rajada.sql'
     if saida="$(docker exec "$nome" pgbench -U postgres -n -c 24 -j 4 -T 5 --max-tries=100 -f /tmp/rajada.sql postgres 2>&1)"; then
@@ -165,7 +165,9 @@ case " $ensaios " in *" 3 "*)
     echo "CORRIDA saas_clipping_3 ($1): FALHOU ($(printf '%s' "$saida" | grep -m1 -E 'ERROR|duplicate|aborted' | cut -c1-200))"
     return 1
   }
-  rajada "rajada" "Rajada 3" "read committed" || rc=1
-  rajada "rajada repeatable read" "Rajada RR 3" "repeatable read" || rc=1 ;;
+  rajada "rajada" "Rajada 3" "read committed" 3 || rc=1
+  # em repeatable read cada chamada custa mais (e as 40001 voltam): um nome por 100 ms garante a disputa mesmo com a
+  # máquina carregada (com 3 ms, numa rodada lenta, saiu um nome por chamada e o teste não provou nada)
+  rajada "rajada repeatable read" "Rajada RR 3" "repeatable read" 100 || rc=1 ;;
 esac
 exit $rc
