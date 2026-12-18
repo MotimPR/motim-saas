@@ -81,7 +81,7 @@ case " $ensaios " in *" 3 "*)
     rodar < "$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql" ;;
   esac
   rodar < "$aqui/3_semente_veiculos.sql"
-  mig3="${MIGRACAO3:-$mig/a_aplicar/saas_clipping_3_veiculos_sem_caixa.sql}"
+  mig3="${MIGRACAO3:-$mig/20261218130224_saas_clipping_3_veiculos_sem_caixa.sql}"
   # Cada desvio do levantamento, numa transação com a migração que termina em rollback: tem de abortar na conferência.
   # Recusado ou não, nada fica gravado; o estado é conferido depois.
   desvios=(

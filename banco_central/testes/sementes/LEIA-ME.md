@@ -21,6 +21,7 @@ arquivo da migração não muda: o md5 dele é conferido contra o `schema_migrat
 | `repositorio_12_abas_fila_por_nome` | `.antes` | uma linha na aba da fila; entram as 26 pessoas que a `repositorio_14` pede e mais uma que fica na aba depois dela |
 | `repositorio_14_perfil_nao_achado` | nenhuma | usa a semente da `repositorio_12` |
 | `repositorio_15_perfil_achado_volta` | `.depois` | nada; aqui fica a limpeza de todas as sementes acima |
+| `saas_clipping_3_veiculos_sem_caixa` (MOT-525, 18/12/2026) | `.antes` e `.depois` | 311 veículos, com os 18 ids e nomes dos 9 grupos repetidos pela caixa que estão na migração, e 24 matérias nos 9 ids que saem; o `.depois` confere que só há o dado da semente, apaga veículos e matérias e volta as duas sequências ao começo |
 
 Só o número dos IDs vem das migrações. Nome e chave das pessoas são de teste (`Pessoa de teste <id>`,
 `teste:repositorio_13:<id>`). O repositório é público: nada de dado real, nome de pessoa ou de cliente numa semente.
