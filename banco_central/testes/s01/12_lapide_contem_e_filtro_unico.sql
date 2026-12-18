@@ -30,8 +30,10 @@ begin
     null, '   ',
     'linkedin:teste-apagada-v0',             -- lápide da versão 0 (sha256 puro)
     'linkedin:teste-outro-v0',
-    'apagada@exemplo.test']);                -- sem o prefixo email: não é a mesma chave
-  assert b = array[false, true, true, false, false, true, false, false], 'respostas: ' || coalesce(b::text, '(nula)');
+    'apagada@exemplo.test',                  -- sem o prefixo email: não dá para conferir (nula)
+    'HUBSPOT:123']);                         -- a lápide guarda hubspot: em minúsculas: nula, nunca "sem lápide"
+  assert b is not distinct from array[false, true, true, null, null, true, false, null, null]::boolean[],
+    'respostas: ' || coalesce(b::text, '(nula)');
   assert banco_central.lapide_contem('{}') = '{}'::boolean[] and banco_central.lapide_contem(null) = '{}'::boolean[],
     'lista vazia e nula';
   raise notice 'lapide_contem: uma resposta por chave, na ordem, com a normalização e as duas versões do hash';
@@ -57,7 +59,8 @@ insert into banco_central.empresas (chave, chave_fraca, nome, icp, porte_faixa) 
 insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url, papel)
 select 'linkedin:' || k, 'Pessoa ' || k, 'CMO', (select id from banco_central.empresas where chave = 'linkedin:empresa-filtro-unico'),
        'https://www.linkedin.com/in/' || k, 'decisor'
-from (values ('fu-nao-quero'), ('fu-nao-quero-excluida'), ('fu-nao-excluido'), ('fu-interessada'), ('fu-opt-out')) v(k);
+from (values ('fu-nao-quero'), ('fu-nao-quero-excluida'), ('fu-nao-excluido'), ('fu-interessada'), ('fu-opt-out'),
+             ('fu-sem-pessoa')) v(k);
 update banco_central.pessoas set opt_out = true where chave = 'linkedin:fu-opt-out';
 insert into banco_central.estrategias (codigo, nome) values ('E-FU', 'Estratégia de teste');
 insert into banco_central.cadencias (estrategia_id, codigo, nome)
@@ -78,6 +81,15 @@ where inscricao_id = (select i.id from banco_central.inscricoes i join banco_cen
                       where p.chave = 'linkedin:fu-nao-excluido');
 update banco_central.inscricoes set excluido_em = now()
 where pessoa_id = (select id from banco_central.pessoas where chave = 'linkedin:fu-nao-quero-excluida');
+-- "não quero" numa inscrição SEM pessoa ligada, com a chave de contato da fu-sem-pessoa (noutra cadência)
+insert into banco_central.cadencias (estrategia_id, codigo, nome)
+select id, 'C-FU2', 'Cadência de teste 2' from banco_central.estrategias where codigo = 'E-FU';
+insert into banco_central.inscricoes (cadencia_id, pessoa_id, empresa_id, chave_contato)
+select c.id, null, null, 'linkedin:fu-sem-pessoa' from banco_central.cadencias c where c.codigo = 'C-FU2';
+insert into banco_central.respostas (inscricao_id, tipo, interesse)
+select i.id, 'humana', 'nao' from banco_central.inscricoes i
+join banco_central.cadencias c on c.id = i.cadencia_id
+where c.codigo = 'C-FU2' and i.chave_contato = 'linkedin:fu-sem-pessoa';
 
 do $$
 declare t text;
@@ -85,6 +97,6 @@ begin
   select string_agg(substr(p.chave, 10), ',' order by p.chave) into t
   from banco_central.pessoas p join cockpit.pessoas_bloqueadas() b on b.pessoa_id = p.id
   where p.chave like 'linkedin:fu-%';
-  assert t = 'fu-nao-quero,fu-nao-quero-excluida,fu-opt-out', 'bloqueadas: ' || coalesce(t, '(nenhuma)');
-  raise notice 'pessoas_bloqueadas: "não quero" (também em inscrição excluída) e opt-out; o "não quero" excluído e o interessado ficam fora';
+  assert t = 'fu-nao-quero,fu-nao-quero-excluida,fu-opt-out,fu-sem-pessoa', 'bloqueadas: ' || coalesce(t, '(nenhuma)');
+  raise notice 'pessoas_bloqueadas: "não quero" (também em inscrição excluída e em inscrição sem pessoa, pela chave) e opt-out; o "não quero" excluído e o interessado ficam fora';
 end $$;

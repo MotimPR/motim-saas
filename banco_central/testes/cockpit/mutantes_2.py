@@ -61,6 +61,8 @@ MUTANTES = [
     # grants da Fila
     ("sem_revoke_funcao",
      "revoke all on function cockpit.ler_fila_do_dia(date) from public, anon, authenticated, service_role;\n", "", None),
+    ("rel_sem_revoke_funcao",
+     "revoke all on function cockpit.ler_relacionamentos(date) from public, anon, authenticated, service_role;\n", "", None),
     ("anon_executa", "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;",
      "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated, anon;", None),
     ("service_role_executa", "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;",
@@ -115,6 +117,17 @@ MUTANTES = [
      "join banco_central.historico_contatos hc on hc.id = hp.pessoa_id", "bloq"),
     # o filtro único: "não quero"
     ("sem_nao_quero", "  where x.excluido_em is null and x.interesse = 'nao'\n", "  where false\n", "bloq"),
+    # o "não quero" da inscrição sem pessoa ligada (pré-revisão da #147)
+    ("nao_sem_pessoa_pela_chave_fora", "  join banco_central.pessoas p on p.chave = i.chave_contato\n",
+     "  join banco_central.pessoas p on false\n", "bloq"),
+    ("nao_sem_pessoa_outra_inscricao_fora", "  join banco_central.inscricoes o on o.chave_contato = i.chave_contato\n",
+     "  join banco_central.inscricoes o on false\n", "bloq"),
+    ("nao_sem_pessoa_excluido_conta",
+     "  where i.pessoa_id is null and x.excluido_em is null and x.interesse = 'nao'\n",
+     "  where i.pessoa_id is null and x.interesse = 'nao'\n", "bloq"),
+    ("nao_outra_inscricao_excluido_conta",
+     "  where i.pessoa_id is null and o.pessoa_id is not null and x.excluido_em is null and x.interesse = 'nao'\n",
+     "  where i.pessoa_id is null and o.pessoa_id is not null and x.interesse = 'nao'\n", "bloq"),
     ("nao_quero_excluido_conta", "  where x.excluido_em is null and x.interesse = 'nao'\n",
      "  where x.interesse = 'nao'\n", "bloq"),
     ("nao_quero_qualquer_interesse", "  where x.excluido_em is null and x.interesse = 'nao'\n",
@@ -277,6 +290,14 @@ MUTANTES = [
     ("lapide_sem_ordem", "    order by u.posicao);", "    order by u.chave);", "lapide"),
     ("lapide_todas_juntas", "banco_central.tem_lapide(array[u.chave])", "banco_central.tem_lapide(chaves)", "lapide"),
     ("lapide_nula_vira_nulo", "    return '{}'::boolean[];", "    return null;", "lapide"),
+    # chave que não dá para conferir: nula, nunca false (pré-revisão da #147)
+    ("lapide_invalida_vira_false", "               then null\n", "               then false\n", "lapide"),
+    ("lapide_formato_livre", "               or not (btrim(u.chave)", "               or false and not (btrim(u.chave)", "lapide"),
+    ("lapide_sem_teto_de_tamanho", "length(u.chave) > 400", "length(u.chave) > 100000", "lapide"),
+    ("lapide_teto_de_tamanho_maior", "length(u.chave) > 400", "length(u.chave) > 401", "lapide"),
+    ("lapide_prefixo_sem_caixa", "btrim(u.chave) ~ '^(apollo|", "btrim(u.chave) ~* '^(apollo|", "lapide"),
+    ("lapide_sem_prefixo_email", "~* '^(email|linkedin|nome)", "~* '^(linkedin|nome)", "lapide"),
+    ("lapide_prefixo_vazio_passa", "|nome):\\s*\\S'", "|nome):'", "lapide"),
     ("lapide_sem_coalesce", "coalesce(banco_central.tem_lapide(array[u.chave]), false)",
      "banco_central.tem_lapide(array[u.chave])", "lapide"),
 ]
@@ -343,7 +364,7 @@ def ensaios():
 
 def aplicar(sql):
     for parte in (LIMPA, COCKPIT_1.read_text(encoding="utf-8"), COCKPIT_2.read_text(encoding="utf-8"),
-                  COCKPIT_3.read_text(encoding="utf-8")):
+                  COCKPIT_3.read_text(encoding="utf-8"), (AQUI / "0_deriva_de_grant.sql").read_text(encoding="utf-8")):
         s = psql(parte)
         if s.returncode != 0:
             return s

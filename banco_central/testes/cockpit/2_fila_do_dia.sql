@@ -9,7 +9,9 @@
 --
 -- Pessoas que nunca podem aparecer: o nome, o e-mail e o perfil delas começam com BLOQUEADA (opt-out, excluido_motivo,
 -- cada bloqueio do histórico, inscrição excluída, "não quero" na própria inscrição, "não quero" numa inscrição
--- excluída). Controles negativos que aparecem: a pessoa 27 tem histórico SEM bloqueio; a pessoa 30 tem um "não quero"
+-- excluída, "não quero" numa inscrição SEM pessoa ligada que casa pela chave de contato com a chave da pessoa 32 ou com
+-- outra inscrição da pessoa 33). As pessoas 34 e 35 têm o mesmo caso com o "não quero" EXCLUÍDO e não podem estar entre
+-- as bloqueadas (f14). Controles negativos que aparecem: a pessoa 27 tem histórico SEM bloqueio; a pessoa 30 tem um "não quero"
 -- EXCLUÍDO e uma resposta humana "interessado"; e o caso f13 tira o "não quero" da pessoa 28 e confere que ela volta.
 -- Os e-mails e telefones que a regra não mostra (status extrapolated ou fora da lista) começam com ADIVINHADO ou
 -- DESCONHECIDO.
@@ -69,7 +71,7 @@ declare
     'v_toques.id', 'v_toques.inscricao_id', 'v_toques.toque_n', 'v_toques.canal', 'v_toques.envio',
     'v_toques.enviado_em', 'v_toques.excluido_em',
     'v_respostas.inscricao_id', 'v_respostas.tipo', 'v_respostas.interesse', 'v_respostas.excluido_em',
-    'inscricoes.id', 'inscricoes.pessoa_id',
+    'inscricoes.id', 'inscricoes.pessoa_id', 'inscricoes.chave_contato', 'pessoas.chave',
     'v_reunioes.situacao', 'v_copia_diaria_ultima.situacao', 'v_resumo_estrategia.codigo',
     'v_resumo_estrategia.situacao',
     'v_relacionamentos.situacao', 'v_relacionamentos.motivo_abertura', 'v_relacionamentos.canal',
@@ -115,7 +117,16 @@ begin
     (28, 'BLOQUEADA-28', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-28', false, null),   -- "não quero" na inscrição
     (29, 'BLOQUEADA-29', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-29', false, null),   -- "não quero" em inscrição excluída
     (30, 'Pessoa Trinta Teste', null, 1000, null, false, null),     -- "não quero" excluído: aparece
-    (31, 'Pessoa Trinta e Um Teste', null, 1001, null, false, null);  -- desempate do próximo toque
+    (31, 'Pessoa Trinta e Um Teste', null, 1001, null, false, null),  -- desempate do próximo toque
+    (32, 'BLOQUEADA-32', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-32', false, null),   -- "não quero" sem pessoa, pela chave
+    (33, 'BLOQUEADA-33', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-33', false, null),   -- idem, pela outra inscrição
+    (34, 'Pessoa Trinta e Quatro Teste', null, 1000, null, false, null),  -- o mesmo caso da 32, com o "nao" excluído
+    (35, 'Pessoa Trinta e Cinco Teste', null, 1000, null, false, null);   -- o mesmo caso da 33, com o "nao" excluído
+  -- a chave da pessoa (as outras ficam nulas: pessoas.chave é livre, para a sentinela não casar todas as chaves)
+  update banco_central.pessoas set chave = 'linkedin:teste-sem-pessoa-32-inventado' where id = 32;
+  update banco_central.pessoas set chave = 'linkedin:teste-pessoa-33-inventado' where id = 33;
+  update banco_central.pessoas set chave = 'linkedin:teste-sem-pessoa-34-inventado' where id = 34;
+  update banco_central.pessoas set chave = 'linkedin:teste-pessoa-35-inventado' where id = 35;
   -- a pessoa 26 não existe: apagada por LGPD, a inscrição 126 ficou sem pessoa
   insert into banco_central.contatos (id, pessoa_id, tipo, valor, status) values
     (1,  1, 'email',    'um-verificado@exemplo.test', 'verified'),
@@ -166,13 +177,27 @@ begin
     (128, 10, 28, 1000, 'Em trabalho', null),
     (129, 10, 29, 1000, 'Em trabalho', null),
     (130, 10, 30, 1000, 'Em trabalho', null),
-    (131, 10, 31, null, 'Em trabalho', null);
+    (131, 10, 31, null, 'Em trabalho', null),
+    (132, 10, 32, 1000, 'Em trabalho', null),
+    (133, 10, 33, 1000, 'Em trabalho', null);
   -- a tabela inscricoes (o "não quero" vale para qualquer inscrição da pessoa, inclusive a excluída, que a v_inscricoes
   -- não mostra): as mesmas da visão e a 229, excluída, da pessoa 29
   insert into banco_central.inscricoes (id, cadencia_id, pessoa_id, empresa_id, andamento, excluido_em)
   select id, cadencia_id, pessoa_id, empresa_id, andamento, excluido_em from banco_central.v_inscricoes;
   insert into banco_central.inscricoes (id, cadencia_id, pessoa_id, empresa_id, andamento, excluido_em) values
-    (229, 20, 29, 1000, 'Finalizou', '2026-12-01 12:00+00');
+    (229, 20, 29, 1000, 'Finalizou', '2026-12-01 12:00+00'),
+    (135, 20, 35, 1000, 'Finalizou', null),
+    -- inscrições sem pessoa ligada (pessoa_id nulo), com "não quero": 232 e 233 valem; 234 e 235 têm o "nao" excluído
+    (232, 20, null, null, 'Finalizou', null),
+    (233, 20, null, null, 'Finalizou', null),
+    (234, 20, null, null, 'Finalizou', null),
+    (235, 20, null, null, 'Finalizou', null);
+  -- a chave de contato (as outras ficam nulas, como a pessoas.chave): a 232 casa com a chave da pessoa 32; a 233, com a
+  -- inscrição 133 da pessoa 33 (a chave da pessoa 33 é outra); a 234 e a 235, o mesmo com as pessoas 34 e 35
+  update banco_central.inscricoes set chave_contato = 'linkedin:teste-sem-pessoa-32-inventado' where id = 232;
+  update banco_central.inscricoes set chave_contato = 'email:teste-33@exemplo.test' where id in (133, 233);
+  update banco_central.inscricoes set chave_contato = 'linkedin:teste-sem-pessoa-34-inventado' where id = 234;
+  update banco_central.inscricoes set chave_contato = 'email:teste-35@exemplo.test' where id in (135, 235);
   insert into banco_central.v_toques (id, inscricao_id, toque_n, canal, envio, enviado_em, excluido_em) values
     (1,  100, 3, 'Telefone', 'planejado',   '2026-12-15 12:00+00', null),
     (2,  100, 2, 'E-mail',   'enviado',     '2026-12-15 11:00+00', null),
@@ -205,7 +230,9 @@ begin
     (31, 130, 2, 'E-mail',   'planejado',   '2026-12-15 15:00+00', null),
     -- desempate: os dois no dia 15/12 em São Paulo; o de toque_n 2 é o mais tarde no horário e tem canal em branco
     (32, 131, 6, 'Telefone', 'planejado',   '2026-12-15 12:00+00', null),
-    (33, 131, 2, '   ',      'planejado',   '2026-12-16 01:00+00', null);  -- 15/12 22:00 em SP
+    (33, 131, 2, '   ',      'planejado',   '2026-12-16 01:00+00', null),  -- 15/12 22:00 em SP
+    (34, 132, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null),
+    (35, 133, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null);
   insert into banco_central.v_respostas (id, inscricao_id, tipo, interesse, recebida_em, excluido_em) values
     (1, 100, 'humana',        null,          '2026-12-14 20:00+00', null),
     (2, 103, 'humana',        null,          '2026-12-14 20:00+00', null),
@@ -217,7 +244,11 @@ begin
     (8, 128, 'humana',        'nao',         '2026-12-14 20:00+00', null),   -- "não quero": sai
     (9, 229, 'humana',        'nao',         '2026-11-20 20:00+00', null),   -- "não quero" na inscrição excluída: sai
     (10, 130, 'humana',       'nao',         '2026-12-14 20:00+00', '2026-12-14 21:00+00'),  -- excluído: não conta
-    (11, 130, 'humana',       'interessado', '2026-12-14 22:00+00', null);
+    (11, 130, 'humana',       'interessado', '2026-12-14 22:00+00', null),
+    (12, 232, 'humana',       'nao',         '2026-12-10 20:00+00', null),   -- sem pessoa: sai a pessoa 32, pela chave
+    (13, 233, 'humana',       'nao',         '2026-12-10 20:00+00', null),   -- sem pessoa: sai a pessoa 33, pela 133
+    (14, 234, 'humana',       'nao',         '2026-12-10 20:00+00', '2026-12-11 20:00+00'),  -- excluído: não conta
+    (15, 235, 'humana',       'nao',         '2026-12-10 20:00+00', '2026-12-11 20:00+00');  -- excluído: não conta
 
   -- controle dos checks: uma pessoa e uma empresa de enchimento para cada valor de check que a Fila não usou
   insert into banco_central.pessoas (id, nome, papel) select 9000 + x.o, 'Pessoa Enchimento Teste', x.v
@@ -392,7 +423,7 @@ begin
   if strpos(coalesce(saida::text, ''), 'BLOQUEADA') > 0 then falhas := falhas || ' BLOQUEADA na saída;'; end if;
   select string_agg(x ->> 'inscricao', ',') into t
   from jsonb_array_elements(coalesce(saida -> 'vence_hoje', '[]') || coalesce(saida -> 'atrasadas', '[]')) x
-  where (x ->> 'inscricao')::int in (120, 121, 122, 123, 124, 125, 126, 128, 129);
+  where (x ->> 'inscricao')::int in (120, 121, 122, 123, 124, 125, 126, 128, 129, 132, 133);
   if t is not null then falhas := falhas || ' inscrições bloqueadas na saída: ' || t || ';'; end if;
   -- controle: a pessoa com histórico sem bloqueio aparece; cada bloqueada tem um toque planejado que venceria hoje
   if not exists (select 1 from jsonb_array_elements(coalesce(saida -> 'vence_hoje', '[]')) x where x ->> 'inscricao' = '127')
@@ -400,9 +431,9 @@ begin
   if not exists (select 1 from jsonb_array_elements(coalesce(saida -> 'vence_hoje', '[]')) x where x ->> 'inscricao' = '130')
     then falhas := falhas || ' controle: a 130 ("não quero" excluído) sumiu;'; end if;
   select count(distinct inscricao_id) into n from banco_central.v_toques
-  where inscricao_id in (120, 121, 122, 123, 124, 125, 126, 128, 129) and envio = 'planejado'
+  where inscricao_id in (120, 121, 122, 123, 124, 125, 126, 128, 129, 132, 133) and envio = 'planejado'
     and (enviado_em at time zone 'America/Sao_Paulo')::date = '2026-12-15';
-  if n <> 9 then falhas := falhas || ' controle: ' || n || ' de 9 bloqueadas com toque de hoje;'; end if;
+  if n <> 11 then falhas := falhas || ' controle: ' || n || ' de 11 bloqueadas com toque de hoje;'; end if;
   r := r || jsonb_build_object('f6', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- f7: a forma exata
@@ -451,7 +482,7 @@ begin
     if t::int > 0 then falhas := falhas || ' controle: ' || col.table_name || '.' || col.column_name || ' sem sentinela;'; end if;
   end loop;
   -- as colunas de texto, data e número (não booleanas) das 17 tabelas do ensaio menos as livres (contado em 18/12/2026)
-  if n <> 246 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 246;'; end if;
+  if n <> 244 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 244;'; end if;
   -- todo valor de check das tabelas que a função lê tem linha (pg_constraint de produção, 17/12/2026)
   for t in
     select x from unnest(array[
@@ -563,7 +594,7 @@ begin
      or (select f.proacl is null from pg_proc f where f.oid = 'cockpit.pessoas_bloqueadas()'::regprocedure) then
     falhas := falhas || ' pessoas_bloqueadas com execute para papel de fora;'; end if;
   select string_agg(b.pessoa_id::text, ',' order by b.pessoa_id) into t from cockpit.pessoas_bloqueadas() b;
-  if t is distinct from '20,21,22,23,24,28,29' then falhas := falhas || ' bloqueadas: ' || coalesce(t, '(nenhuma)') || ';'; end if;
+  if t is distinct from '20,21,22,23,24,28,29,32,33' then falhas := falhas || ' bloqueadas: ' || coalesce(t, '(nenhuma)') || ';'; end if;
   for t in select unnest(array['cockpit.ler_fila_do_dia(date)', 'cockpit.ler_relacionamentos(date)']) loop
     cond := pg_get_functiondef(t::regprocedure);
     if strpos(cond, 'cockpit.pessoas_bloqueadas()') = 0 then falhas := falhas || ' ' || t || ' sem o filtro único;'; end if;

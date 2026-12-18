@@ -19,7 +19,9 @@
 --      - qualquer bloqueio no histórico de abordagens (v_historico_pessoa + historico_contatos.bloqueio: descadastro,
 --        recusou_comunicacao, eliminacao_lgpd);
 --      - "não quero": resposta não excluída com interesse = 'nao' em qualquer inscrição da pessoa, inclusive inscrição
---        excluída (a tabela inscricoes, não a visão: a resposta é da pessoa; mesma regra da cockpit_3).
+--        excluída (a tabela inscricoes, não a visão: a resposta é da pessoa; mesma regra da cockpit_3). Na inscrição
+--        sem pessoa ligada (pessoa_id nulo; 1 caso em produção em 18/12/2026), o "não quero" vale pela chave de contato:
+--        para a pessoa com essa chave e para a pessoa de qualquer outra inscrição com a mesma chave (pré-revisão da #147).
 --      Pessoa apagada por LGPD não tem linha em pessoas e cai pelo join de quem lê. Security invoker, sem execute para
 --      nenhum papel de fora: só as funções security definer do Cockpit (do mesmo dono) a chamam.
 --   2. cockpit.ler_fila_do_dia(dia), mesma assinatura, mesmo JSON (versao continua 'cockpit_2': a forma não mudou, e o
@@ -27,10 +29,11 @@
 --      pelo toque_n e o canal em branco como "sem canal". Quem respondeu "não quero" sai das listas e das contagens,
 --      como o excluído e o bloqueado (sem contagem própria: nenhum motivo de bloqueio aparece na tela).
 --   3. cockpit.ler_relacionamentos(dia), mesma assinatura e mesmo JSON, com o filtro único no lugar da CTE própria (a
---      regra é a mesma da cockpit_3: as quatro fontes já estavam lá).
+--      cockpit_3 já tinha as quatro fontes; ganha só o "não quero" da inscrição sem pessoa, do item 1).
 --   4. banco_central.lapide_contem(chaves text[]): para cada chave, na mesma ordem, se ela tem lápide. Só booleanos:
 --      nunca o hash, a chave guardada nem qual lápide. Usa a banco_central.tem_lapide da lgpd_1 chave a chave (a mesma
---      normalização e o mesmo segredo). Security definer, sem execute para nenhum papel de fora nesta migração: o chat
+--      normalização e o mesmo segredo). Nula para a chave que não dá para conferir (nula, em branco, longa demais ou
+--      fora do formato), para quem chama não ler "sem lápide" onde só houve chave errada. Security definer, sem execute para nenhum papel de fora nesta migração: o chat
 --      (PR 4 do MOT-497) ganha o acesso por uma função do Cockpit que confere saas.e_membro(), revisada lá.
 --   Nenhuma tabela, visão, coluna, grant de tabela ou política. O esquema banco_central ganha só a função do item 4.
 
@@ -47,6 +50,14 @@ begin
   end if;
   if to_regclass('banco_central.inscricoes') is null then
     raise exception 'cockpit_4: falta a tabela banco_central.inscricoes';
+  end if;
+  -- a pessoas_bloqueadas() é security invoker e sem execute para papel de fora: só funciona chamada pelas funções do
+  -- Cockpit se tiver o mesmo dono delas (criada por outro papel, a Fila e os Relacionamentos dariam erro 42501)
+  if (select pg_get_userbyid(f.proowner) from pg_proc f where f.oid = 'cockpit.ler_fila_do_dia(date)'::regprocedure)
+     is distinct from current_user then
+    raise exception 'cockpit_4: aplique como o dono das funções do Cockpit (%), não como %',
+      (select pg_get_userbyid(f.proowner) from pg_proc f where f.oid = 'cockpit.ler_fila_do_dia(date)'::regprocedure),
+      current_user;
   end if;
   if to_regprocedure('cockpit.pessoas_bloqueadas()') is not null
      or to_regprocedure('banco_central.lapide_contem(text[])') is not null then
@@ -77,10 +88,22 @@ as $f$
   select i.pessoa_id from banco_central.inscricoes i
   join banco_central.v_respostas x on x.inscricao_id = i.id
   where x.excluido_em is null and x.interesse = 'nao'
+  union
+  -- "não quero" em inscrição sem pessoa ligada (pessoa_id nulo): vale pela chave de contato, para a pessoa com essa chave
+  select p.id from banco_central.inscricoes i
+  join banco_central.v_respostas x on x.inscricao_id = i.id
+  join banco_central.pessoas p on p.chave = i.chave_contato
+  where i.pessoa_id is null and x.excluido_em is null and x.interesse = 'nao'
+  union
+  -- e para a pessoa de qualquer outra inscrição com a mesma chave de contato
+  select o.pessoa_id from banco_central.inscricoes i
+  join banco_central.v_respostas x on x.inscricao_id = i.id
+  join banco_central.inscricoes o on o.chave_contato = i.chave_contato
+  where i.pessoa_id is null and o.pessoa_id is not null and x.excluido_em is null and x.interesse = 'nao'
 $f$;
 
 comment on function cockpit.pessoas_bloqueadas() is
-  'Filtro único de LGPD do Cockpit (MOT-499): os ids de pessoa com opt-out, exclusão marcada, bloqueio no histórico de abordagens ou resposta "não quero" (interesse = nao, não excluída, em qualquer inscrição). Nenhuma leitura do Cockpit mostra nem conta essas pessoas. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
+  'Filtro único de LGPD do Cockpit (MOT-499): os ids de pessoa com opt-out, exclusão marcada, bloqueio no histórico de abordagens ou resposta "não quero" (interesse = nao, não excluída, em qualquer inscrição; na inscrição sem pessoa ligada, pela chave de contato). Nenhuma leitura do Cockpit mostra nem conta essas pessoas. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
 
 revoke all on function cockpit.pessoas_bloqueadas() from public, anon, authenticated, service_role;
 
@@ -315,7 +338,10 @@ grant execute on function cockpit.ler_relacionamentos(date) to authenticated;
 
 -- Cada chave no formato da lápide (lgpd_1, banco_central.chave_lapide): email:<endereço>, linkedin:<slug>,
 -- hubspot:<id>, apollo:<id>, nome:<nome>|<empresa>, historico:<fonte>:<id>. A normalização é a da tem_lapide
--- (e-mail em minúsculas, sem mailto: e sem o nome antes de <...>; perfil por slug_pct). Chave nula ou em branco: false.
+-- (e-mail em minúsculas, sem mailto: e sem o nome antes de <...>; perfil por slug_pct).
+-- Resposta nula quando a chave não dá para conferir: nula, em branco, com mais de 400 caracteres ou fora do formato
+-- (sem um dos prefixos; apollo:, hubspot:, historico:, salesnav: e linkedin_md5: em minúsculas, como a lápide os guarda).
+-- false quer dizer "pode mostrar"; quem chama trata tudo que não é false como bloqueado.
 -- No máximo 1000 chaves por chamada (cada uma pode pedir o segredo e um HMAC); lista de mais de uma dimensão é recusada,
 -- para a posição de cada resposta ser a da chave.
 create function banco_central.lapide_contem(chaves text[])
@@ -336,13 +362,19 @@ begin
     raise exception 'lapide_contem: no máximo 1000 chaves por chamada' using errcode = '22023';
   end if;
   return array(
-    select coalesce(banco_central.tem_lapide(array[u.chave]), false)
+    select case
+             when u.chave is null or length(u.chave) > 400
+               or not (btrim(u.chave) ~* '^(email|linkedin|nome):\s*\S'
+                       or btrim(u.chave) ~ '^(apollo|hubspot|historico|salesnav|linkedin_md5):\s*\S')
+               then null
+             else coalesce(banco_central.tem_lapide(array[u.chave]), false)
+           end
     from unnest(chaves) with ordinality u(chave, posicao)
     order by u.posicao);
 end;
 $f$;
 
 comment on function banco_central.lapide_contem(text[]) is
-  'Para cada chave (formato da lápide: email:, linkedin:, hubspot:, apollo:, nome:, historico:), na mesma ordem, diz se ela tem lápide da exclusão por LGPD. Só booleanos: nunca o hash nem qual lápide. Até 1000 chaves. Sem execute para papel de fora: o acesso do chat do Cockpit vem por uma função do Cockpit que confere o membro (MOT-497, PR 4). MOT-499.';
+  'Para cada chave (formato da lápide: email:, linkedin:, hubspot:, apollo:, nome:, historico:), na mesma ordem, diz se ela tem lápide da exclusão por LGPD. Só booleanos: nunca o hash nem qual lápide; nulo para a chave que não dá para conferir (nula, em branco, longa demais ou fora do formato), que quem chama trata como bloqueada. Até 1000 chaves. Sem execute para papel de fora: o acesso do chat do Cockpit vem por uma função do Cockpit que confere o membro (MOT-497, PR 4). MOT-499.';
 
 revoke all on function banco_central.lapide_contem(text[]) from public, anon, authenticated, service_role;

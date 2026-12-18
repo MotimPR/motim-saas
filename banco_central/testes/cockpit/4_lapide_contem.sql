@@ -10,7 +10,9 @@
 --   l1  sem execute para nenhum papel de fora: nem public, nem anon, nem authenticated, nem service_role; o esquema
 --       banco_central segue sem usage para anon e authenticated
 --   l2  security definer, volatile, search_path vazio, devolve boolean[], um argumento text[]
---   l3  a resposta de cada chave na posição dela, com chave nula e em branco como false (e as duas com lápide como true)
+--   l3  a resposta de cada chave na posição dela (as duas com lápide como true); nula para a chave que não dá para
+--       conferir: nula, em branco, sem prefixo, prefixo fora da lista, apollo:/hubspot: em maiúsculas (a lápide os
+--       guarda em minúsculas) e mais de 400 caracteres; controle: com 400 caracteres ainda confere
 --   l4  lista vazia e lista nula devolvem a lista vazia
 --   l5  1000 chaves passam (1000 respostas); 1001 são recusadas (22023)
 --   l6  lista de duas dimensões é recusada (22023)
@@ -46,8 +48,12 @@ begin
   -- l3: uma resposta por chave, na ordem
   b := banco_central.lapide_contem(array['email:outra@exemplo.test', ' EMAIL:Apagada@Exemplo.test ', null, '',
                                          'linkedin:teste-apagada-inventado', 'linkedin:teste-outro-inventado',
-                                         'email:apagada@exemplo.test']);
-  r := r || jsonb_build_object('l3', case when b = array[false, true, false, false, true, false, true]
+                                         'email:apagada@exemplo.test', 'apagada@exemplo.test', 'telefone:+55 11 0000-0001',
+                                         'HUBSPOT:123', 'Apollo:abc', 'hubspot:123', 'email:',
+                                         'email:' || repeat('a', 381) || '@exemplo.test',
+                                         'email:' || repeat('a', 382) || '@exemplo.test']);
+  r := r || jsonb_build_object('l3', case when b is not distinct from
+      array[false, true, null, null, true, false, true, null, null, null, null, false, null, false, null]::boolean[]
     then 'ok' else 'FALHOU: ' || coalesce(b::text, '(nula)') end);
 
   -- l4: vazia e nula

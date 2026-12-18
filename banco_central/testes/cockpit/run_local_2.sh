@@ -4,8 +4,8 @@
 # Uso, da raiz do repositório: bash banco_central/testes/cockpit/run_local_2.sh
 # Aplica o pedaço do auth do Supabase que o ensaio usa, a saas_geo_1 a saas_geo_4 (a regra de saas.e_membro()), o
 # banco_central mínimo das três etapas (0_banco_central_minimo_local.sql, 0_fila_minimo_local.sql e
-# 0_relacionamentos_minimo_local.sql), o pior caso de privilégio padrão, a cockpit_1, a cockpit_2, a cockpit_3 e a
-# cockpit_4, e roda o ensaio 2 (a Fila), o ensaio 3 (Relacionamentos, que a cockpit_4 também troca para o filtro único)
+# 0_relacionamentos_minimo_local.sql), o pior caso de privilégio padrão, a cockpit_1, a cockpit_2, a cockpit_3, uma
+# deriva de grant (0_deriva_de_grant.sql) e a cockpit_4, e roda o ensaio 2 (a Fila), o ensaio 3 (Relacionamentos, que a cockpit_4 também troca para o filtro único)
 # e o ensaio 4 (a lapide_contem, com o substituto da tem_lapide do 0_lapide_minimo_local.sql).
 # Cada migração vale de onde estiver: em banco_central/migracoes/ com data ou ainda em a_aplicar/.
 # MIGRACAO=<arquivo> troca a cockpit_4 ensaiada: usado para conferir que o ensaio pega erro (mutantes_2.py).
@@ -54,6 +54,7 @@ rodar < "$raiz/banco_central/testes/saas_clipping/0_privilegio_padrao_hostil.sql
 rodar < "$cockpit_1"
 rodar < "$cockpit_2"
 rodar < "$cockpit_3"
+rodar < "$aqui/0_deriva_de_grant.sql"   # execute a mais antes: só o revoke da cockpit_4 limpa
 rodar < "$cockpit_4"
 
 rc=0
