@@ -1,7 +1,9 @@
 import { supabase } from "./supabase";
 
 // De onde os módulos leem. Em produção, só as funções do banco: o Presença em IA por geo.listar_rodadas e geo.ler_painel
-// (migração saas_geo_3, MOT-422), os Links de PR por clipping.listar_materias (migração saas_clipping_1, MOT-430), o Cockpit
+// (migração saas_geo_3, MOT-422), os Links de PR por clipping.listar_materias (migração saas_clipping_1, MOT-430) e, para
+// escolher o cliente e gravar, clipping.listar_clientes, clipping.incluir_materia e clipping.corrigir_materia (migração
+// saas_clipping_2, MOT-479), o Cockpit
 // de pré-vendas por cockpit.ler_painel_do_dia (migração cockpit_1, MOT-455) e cockpit.ler_fila_do_dia (migração cockpit_2,
 // MOT-477). A conta logada não tem select direto em
 // tabela nenhuma de geo, de clipping nem do banco_central. No modo de demonstração (npm run dev:demo), um
@@ -37,10 +39,39 @@ export interface Materia {
   url_final: string | null;
 }
 
+// Um cliente atendido (clipping.listar_clientes): o slug de clipping.materias.marca, o nome da tela e quantas matérias não
+// excluídas ele tem.
+export interface Cliente {
+  marca: string;
+  nome: string;
+  materias: number;
+}
+
+// O que a tela grava numa matéria (clipping.incluir_materia e clipping.corrigir_materia). A URL canônica, o veículo por
+// nome, quem lançou e a recusa do link repetido são do banco.
+export interface DadosDaMateria {
+  veiculo: string;
+  url: string;
+  titulo: string;
+  publicado_em: string; // AAAA-MM-DD
+  tipo_conteudo: string;
+  midia: string | null;
+  tier: number | null;
+  alcance: number | null;
+  alcance_fonte: string | null;
+  backlink: boolean | null;
+}
+
 export interface Fonte {
   listarRodadas(): Promise<Rodada[]>;
   lerPainel(marca: string, rodada: string): Promise<Painel | null>;
   listarMaterias(marca: string): Promise<Materia[]>;
+  // Os clientes, por nome; nenhum para quem não é membro.
+  listarClientes(): Promise<Cliente[]>;
+  // Lança uma matéria no cliente e devolve o id; erro do banco vira ErroDeGravacao, com o código.
+  incluirMateria(marca: string, dados: DadosDaMateria): Promise<number>;
+  // Corrige uma matéria não excluída e devolve o id.
+  corrigirMateria(id: number, dados: DadosDaMateria): Promise<number>;
   // O JSON do Cockpit para o dia (AAAA-MM-DD), ou para ontem em São Paulo com null; null se a função não devolveu linha
   // (quem não é membro). O formato se confere na tela (cockpit/painel.ts).
   lerCockpit(dia: string | null): Promise<unknown | null>;
@@ -61,6 +92,40 @@ export class ErroDeLeitura extends Error {
   ) {
     super(message);
   }
+}
+
+// Erro do banco ao gravar uma matéria. O código é o do Postgres, que a tela traduz: 23505 (o link já está neste cliente;
+// o detalhe traz "id N"), 22023 (endereço que não serve), 42501 (quem não é membro), 23503 (cliente que não existe),
+// P0002 (matéria inexistente ou excluída), 23514 (um check da tabela).
+export class ErroDeGravacao extends Error {
+  constructor(
+    message: string,
+    readonly codigo?: string,
+    readonly detalhe?: string,
+  ) {
+    super(message);
+  }
+}
+
+function argumentos(dados: DadosDaMateria) {
+  return {
+    p_veiculo: dados.veiculo,
+    p_url: dados.url,
+    p_titulo: dados.titulo,
+    p_publicado_em: dados.publicado_em,
+    p_tipo_conteudo: dados.tipo_conteudo,
+    p_midia: dados.midia,
+    p_tier: dados.tier,
+    p_alcance: dados.alcance,
+    p_alcance_fonte: dados.alcance_fonte,
+    p_backlink: dados.backlink,
+  };
+}
+
+function idGravado(nome: string, data: unknown, error: { message: string; code?: string; details?: string } | null): number {
+  if (error) throw new ErroDeGravacao(error.message, error.code, error.details ?? undefined);
+  if (typeof data !== "number") throw new ErroDeGravacao(`${nome} não devolveu o id`);
+  return data;
 }
 
 // A API do Supabase corta toda resposta no max_rows do projeto (1000 por padrão), sem erro nem aviso (MOT-468). Por isso
@@ -103,6 +168,28 @@ export const fonteSupabase: Fonte = {
     return lerEmPaginas<Materia>("clipping.listar_materias", (de, ate) =>
       supabase().schema("clipping").rpc("listar_materias", { p_marca: marca }).range(de, ate),
     );
+  },
+  async listarClientes() {
+    const { data, error } = await supabase().schema("clipping").rpc("listar_clientes");
+    if (error) throw new ErroDeLeitura(error.message, error.code);
+    if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("clipping.listar_clientes não devolveu uma lista");
+    return ((data ?? []) as Array<{ marca: string; nome: string; materias: number | string }>).map((c) => ({
+      marca: c.marca,
+      nome: c.nome,
+      materias: Number(c.materias),
+    }));
+  },
+  async incluirMateria(marca, dados) {
+    const { data, error } = await supabase()
+      .schema("clipping")
+      .rpc("incluir_materia", { p_marca: marca, ...argumentos(dados) });
+    return idGravado("clipping.incluir_materia", data, error);
+  },
+  async corrigirMateria(id, dados) {
+    const { data, error } = await supabase()
+      .schema("clipping")
+      .rpc("corrigir_materia", { p_id: id, ...argumentos(dados) });
+    return idGravado("clipping.corrigir_materia", data, error);
   },
   async lerCockpit(dia) {
     const { data, error } = await supabase().schema("cockpit").rpc("ler_painel_do_dia", { p_dia: dia });
