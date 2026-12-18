@@ -35,6 +35,9 @@ Regras:
 - retomada: rodar o ``classificar`` de novo na mesma pasta só faz as chamadas que faltam no arquivo;
 - resposta repetida no arquivo da rodada (a mesma coleta: marca, pergunta, motor e hora; o mesmo artefato juntado duas
   vezes) é classificada uma vez só, como o ``banco.py``, que grava a primeira (revisão da #115, achado 35);
+- a linha da rodada que o ``banco.py`` descarta (sem desfecho em texto ou sem hora com fuso) não é classificada nem
+  conta como a coleta: a linha válida seguinte da mesma coleta, que é a que o banco grava, ganha o rótulo (revisão da
+  #135, achado 20);
 - no ``gravar``, a linha com falha (API, chave, teto) não substitui a mesma chamada já lida sem falha: a retomada nunca
   escreve uma falha depois de um desfecho, então só um arquivo juntado à mão chega aqui (achado 35);
 - caractere substituto solto (U+D800 a U+DFFF) no nome ou no trecho vira U+FFFD, como o ``banco.py`` faz com o
@@ -103,15 +106,24 @@ def _chave_da_resposta(linha: dict) -> tuple[str, str, str, str]:
     return (linha["marca"], linha["prompt_id"], linha["motor"], str(linha.get("coletado_em")))
 
 
-def _chave_da_coleta(linha: dict) -> tuple[str, str, str, object]:
-    """A coleta como o ``banco.ler_lotes`` a vê: a hora lida em UTC (``Z`` e ``+00:00`` são a mesma)."""
-    coletado_em = linha.get("coletado_em")
-    return (linha["marca"], linha["prompt_id"], linha["motor"], banco._instante(coletado_em) or str(coletado_em))
+def _chave_da_coleta(linha: dict) -> tuple[str, str, str, datetime] | None:
+    """A coleta como o ``banco.ler_lotes`` a vê: a hora lida em UTC (``Z`` e ``+00:00`` são a mesma).
+
+    None na linha que o banco descarta (sem marca, pergunta ou motor, sem desfecho em texto ou sem hora com fuso): ela
+    não vai ao banco, então não toma o lugar da coleta nem é paga (revisão da #135, achado 20, MOT-498).
+    """
+    instante = banco._instante(linha.get("coletado_em"))
+    desfecho = linha.get("desfecho")
+    if not linha["marca"] or not linha["prompt_id"] or not linha["motor"] or not isinstance(desfecho, str) or (
+            not desfecho) or instante is None:
+        return None
+    return (linha["marca"], linha["prompt_id"], linha["motor"], instante)
 
 
 def planejar(dados: Path, pools: Mapping[str, Pool], nomes: Sequence[str]) -> tuple[list[Tarefa], dict[str, int]]:
     """As respostas a classificar em todas as rodadas da pasta, e as contagens do que ficou de fora (e por quê)."""
-    contagem = {"respostas": 0, "sem_texto": 0, "sem_nome": 0, "sem_pool": 0, "ja_feitas": 0, "repetidas": 0}
+    contagem = {"respostas": 0, "sem_texto": 0, "sem_nome": 0, "sem_pool": 0, "ja_feitas": 0, "repetidas": 0,
+                "descartadas": 0}
     tarefas: list[Tarefa] = []
     for rodada in rodadas.listar_rodadas(dados):
         feitas: dict[tuple[str, str, str, str], set[str]] = {}
@@ -119,10 +131,14 @@ def planejar(dados: Path, pools: Mapping[str, Pool], nomes: Sequence[str]) -> tu
             # A chamada que falhou não conta como feita: a retomada a refaz (achado 80 da #115).
             if linha.get("versao_regra") == classificacao.VERSAO_REGRA and linha.get("falha") is None:
                 feitas.setdefault(_chave_da_resposta(linha), set()).add(str(linha.get("classificador")))
-        vistas: set[tuple[str, str, str, object]] = set()
+        vistas: set[tuple[str, str, str, datetime]] = set()
         for linha in rodadas.ler_rodada(dados, rodada)[0]:
-            # A mesma coleta repetida no arquivo: vale a primeira, como no banco.py, e não se paga duas vezes.
             coleta = _chave_da_coleta(linha)
+            if coleta is None:
+                contagem["descartadas"] += 1
+                continue
+            # A mesma coleta repetida no arquivo: vale a primeira, como no banco.py, e não se paga duas vezes. A coleta
+            # é vista antes do filtro de desfecho: a 1ª linha é a que o banco grava, mesmo que não seja gravável.
             if coleta in vistas:
                 contagem["repetidas"] += 1
                 continue
@@ -229,7 +245,8 @@ def _classificar(args: argparse.Namespace, ambiente: Mapping[str, str], saida: T
     print(f"classificação em {dados} (regra {classificacao.VERSAO_REGRA}): {contagem['respostas']} respostas, "
           f"{len(tarefas)} a classificar, {chamadas} chamadas; fora: {contagem['sem_texto']} sem texto, "
           f"{contagem['sem_nome']} sem nome do pool no texto, {contagem['sem_pool']} de marca sem pool, "
-          f"{contagem['ja_feitas']} já classificadas, {contagem['repetidas']} repetidas (vale a primeira); "
+          f"{contagem['ja_feitas']} já classificadas, {contagem['repetidas']} repetidas (vale a primeira), "
+          f"{contagem['descartadas']} descartadas (o banco não as grava); "
           f"pior caso US$ {pior:.4f} (teto US$ "
           f"{classificadores.TETO_RODADA_USD:.2f})", file=saida)
     if not tarefas:
