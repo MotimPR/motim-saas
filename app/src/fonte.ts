@@ -48,6 +48,9 @@ export interface Fonte {
   // devolveu linha (quem não é membro). Traz nome e contato, só para membro (decisão do Felipe, 17/12/2026, MOT-477). O
   // formato se confere na tela (cockpit/fila.ts).
   lerFila(dia: string | null): Promise<unknown | null>;
+  // O JSON de Relacionamentos do Cockpit (MOT-496) para o dia (AAAA-MM-DD), ou para hoje em São Paulo com null; null se
+  // a função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/relacionamentos.ts).
+  lerRelacionamentos(dia: string | null): Promise<unknown | null>;
 }
 
 export class ErroDeLeitura extends Error {
@@ -114,6 +117,13 @@ export const fonteSupabase: Fonte = {
     if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_fila_do_dia não devolveu uma lista");
     const linhas = (data ?? []) as Array<{ fila: unknown }>;
     return linhas[0]?.fila ?? null;
+  },
+  async lerRelacionamentos(dia) {
+    const { data, error } = await supabase().schema("cockpit").rpc("ler_relacionamentos", { p_dia: dia });
+    if (error) throw new ErroDeLeitura(error.message, error.code);
+    if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_relacionamentos não devolveu uma lista");
+    const linhas = (data ?? []) as Array<{ relacionamentos: unknown }>;
+    return linhas[0]?.relacionamentos ?? null;
   },
 };
 

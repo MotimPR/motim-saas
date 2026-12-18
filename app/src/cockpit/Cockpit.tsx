@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { ErroDeLeitura, type Fonte } from "../fonte";
 import { Fila } from "./FilaDeHoje";
+import { Relacionamentos } from "./RelacionamentosEmAbas";
 import { Rolagem, Tabela } from "../painel/comum";
 import { ddmm, ddmmaaaa, doDicionario, preencher } from "../painel/numeros";
 import {
@@ -18,7 +19,8 @@ import {
 // dia, as Atividades e o Painel, só com contagens, do time inteiro. Lê só por cockpit.ler_painel_do_dia, que devolve os
 // mesmos números das skills cockpit-status-manha e cockpit-rotina-qualificador. Linha sem dado sai com o texto que a
 // função manda ("falta: HubSpot", "sem meta definida"), nunca como zero. A etapa 2 (MOT-477) põe a Fila de hoje acima
-// do Painel, com leitura e estado próprios (cockpit/FilaDeHoje.tsx). Relacionamentos e Copies ficam para as próximas etapas.
+// do Painel, com leitura e estado próprios (cockpit/FilaDeHoje.tsx). A etapa 3 (MOT-496) põe Relacionamentos logo abaixo
+// da Fila, também com leitura e estado próprios (cockpit/RelacionamentosEmAbas.tsx). Copies fica para a próxima etapa.
 
 type Carga =
   | { tipo: "carregando" }
@@ -94,6 +96,7 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
       {cabecalho}
       <div className="cockpit-topo">
         <Fila fonte={fonte} T={T} />
+        <Relacionamentos fonte={fonte} T={T} />
       </div>
       {corpo}
     </>

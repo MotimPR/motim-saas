@@ -402,6 +402,13 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
 .tabela-fila td { vertical-align: top; }
 .tabela-fila tr.respondeu td:first-child { box-shadow: inset 3px 0 0 var(--roxo-motim); }
 .contato-fila a, .contato-fila span { overflow-wrap: anywhere; }
+.abas-cockpit { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.abas-cockpit [role="tab"] { font: 700 14px/20px var(--fonte-lato); padding: 6px 12px; border: 2px solid var(--tinta); background: transparent; color: var(--tinta); cursor: pointer; }
+.abas-cockpit [role="tab"][aria-selected="true"] { background: var(--tinta); color: var(--branco); }
+.abas-cockpit [role="tab"]:focus-visible { outline: 3px solid var(--roxo-motim); outline-offset: 2px; }
+.relacionamentos-cockpit [role="tabpanel"] > h3 { font: 700 16px/24px var(--fonte-lato); margin: 24px 0 0; }
+.tabela-relacionamentos td > span, .tabela-relacionamentos td > details { display: block; }
+.tabela-relacionamentos details ul { margin: 4px 0 0; padding-left: 16px; }
 .bloco-cockpit { padding-top: 32px; font: var(--t-corpo); }
 .bloco-cockpit + .bloco-cockpit { margin-top: 24px; border-top: 2px solid var(--tinta); }
 .bloco-cockpit > h2 { font: 900 20px/26px var(--fonte-lato); margin: 0 0 8px; }

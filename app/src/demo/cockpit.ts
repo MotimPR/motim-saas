@@ -1,6 +1,7 @@
 // Números INVENTADOS para o modo de demonstração e os testes do Cockpit de pré-vendas (MOT-455), no formato de
 // cockpit.ler_painel_do_dia (migração cockpit_1). Códigos de estratégia fictícios ("exemplo_*"): nenhum dado do banco.
 import type { FilaDoDia } from "../cockpit/fila";
+import type { ItemDeRelacionamento, Relacionamentos } from "../cockpit/relacionamentos";
 import type { PainelDoCockpit } from "../cockpit/painel";
 
 export const COCKPIT_DEMO: PainelDoCockpit = {
@@ -148,4 +149,111 @@ export const FILA_DEMO: FilaDoDia = {
     },
   ],
   sem_dado: { data_do_proximo_toque: "falta: data do próximo toque", tarefas_hubspot: "falta: HubSpot" },
+};
+
+// Relacionamentos INVENTADOS (MOT-496), no formato de cockpit.ler_relacionamentos (migração cockpit_3). Mesmas regras da
+// Fila: nomes "Pessoa Exemplo", empresas "Empresa Exemplo", e-mails exemplo.test, telefones 0000 e perfis de exemplo.
+const VAZIO_REL: Omit<ItemDeRelacionamento, "relacionamento" | "situacao" | "nome"> = {
+  motivo_abertura: null,
+  canal: null,
+  contexto: null,
+  proximo_passo: null,
+  prometido: null,
+  responsavel: null,
+  retomar_em: null,
+  retomar_mes: null,
+  faixa: null,
+  dias_de_atraso: null,
+  atualizado_em: "2026-12-10",
+  estrategia: "exemplo_alfa",
+  inscricao: null,
+  reuniao_situacao: null,
+  reuniao_em: null,
+  historico: [],
+  cargo: null,
+  empresa: null,
+  email: null,
+  telefone: null,
+  linkedin: null,
+};
+
+export const RELACIONAMENTOS_DEMO: Relacionamentos = {
+  versao: "cockpit_3",
+  dia: "2026-12-15",
+  escopo: "time inteiro",
+  contagens: { retomar: 3, retomar_ate_hoje: 1, retomar_agendados: 1, retomar_sem_data: 1, com_vendas: 1, historico: 0 },
+  retomar: [
+    {
+      ...VAZIO_REL,
+      relacionamento: 8001,
+      situacao: "retomar",
+      motivo_abertura: "pediu_material",
+      canal: "linkedin",
+      contexto: "Pediu o material de exemplo depois do segundo toque.",
+      proximo_passo: "Mandar o material de exemplo.",
+      prometido: "Material de exemplo até sexta.",
+      responsavel: "Pessoa do time",
+      retomar_em: "2026-12-12",
+      faixa: "ate_hoje",
+      dias_de_atraso: 3,
+      inscricao: 9101,
+      reuniao_situacao: "marcada",
+      reuniao_em: "2026-12-20",
+      historico: [
+        { em: "2026-12-11", canal: "email", resumo: "Conversa de exemplo, pediu o material." },
+        { em: "2026-12-08", canal: "linkedin", resumo: "Conversa de exemplo, respondeu ao convite." },
+      ],
+      nome: "Pessoa Exemplo Cinco",
+      cargo: "Cargo de exemplo",
+      empresa: "Empresa Exemplo Alfa",
+      email: "pessoa.cinco@exemplo.test",
+      telefone: "+55 11 0000-0005",
+      linkedin: "https://www.linkedin.com/in/perfil-de-exemplo-0005",
+    },
+    {
+      ...VAZIO_REL,
+      relacionamento: 8002,
+      situacao: "retomar",
+      motivo_abertura: "mais_para_frente",
+      proximo_passo: "Retomar no começo do ano.",
+      retomar_mes: "2027-01-01",
+      faixa: "agendado",
+      nome: "Pessoa Exemplo Seis",
+      empresa: "Empresa Exemplo Beta",
+    },
+    {
+      ...VAZIO_REL,
+      relacionamento: 8003,
+      situacao: "retomar",
+      motivo_abertura: "indicou",
+      faixa: "sem_data",
+      estrategia: null,
+      nome: "Pessoa Exemplo Sete",
+    },
+  ],
+  com_vendas: [
+    {
+      ...VAZIO_REL,
+      relacionamento: 8004,
+      situacao: "com_vendas",
+      motivo_abertura: "reuniao_realizada",
+      canal: "reuniao",
+      contexto: "Reunião de exemplo com a área de comunicação.",
+      proximo_passo: "Vendas manda a proposta de exemplo.",
+      responsavel: "Pessoa do time",
+      reuniao_situacao: "realizada",
+      reuniao_em: "2026-12-09",
+      nome: "Pessoa Exemplo Oito",
+      cargo: "Outro cargo de exemplo",
+      empresa: "Empresa Exemplo Gama",
+      email: "pessoa.oito@exemplo.test",
+    },
+  ],
+  historico: [],
+  sem_dado: {
+    historico_da_conversa: "falta: histórico da conversa",
+    prometido: "falta: o que prometemos",
+    responsavel: "falta: dono",
+    reuniao_hubspot: "falta: reunião realizada no HubSpot",
+  },
 };
