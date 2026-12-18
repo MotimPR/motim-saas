@@ -24,7 +24,11 @@ O que elas provam:
 - o resumo da execução e o log não levam leitura de cliente (presença, concorrentes);
 - o classificador (MOT-437) roda no mesmo passo pago, só com o interruptor ``GEO_CLASSIFICAR`` em "true", e a falha
   dele deixa a execução vermelha sem impedir as respostas de subirem; os rótulos vão ao banco depois das respostas, só
-  com a gravação delas verde (o bash do passo roda de verdade, com um ``python`` falso).
+  com a gravação delas verde (o bash do passo roda de verdade, com um ``python`` falso);
+- (MOT-492, achados da revisão da #115) os rótulos vão ao banco também quando a gravação das respostas sai com 5
+  (achado 50); a falha da classificação deixa vermelho o job ``classificacao``, sem segredo, checkout nem IA, e nunca
+  o ``rodar`` pago, que sai só com o código da coleta (achado 45); valor do interruptor que não é "true" nem "false"
+  avisa, sem mostrar o valor (achado 20). Os bash dos passos rodam de verdade, com um ``python`` falso.
 """
 
 from __future__ import annotations
@@ -86,6 +90,12 @@ SEGREDOS_DO_BANCO = ("SUPABASE_SECRET_KEY", "GEO_ARTEFATO_CHAVE_PRIVADA")
 SEGREDOS_DO_BANCO_POR_JOB = {"gravar": set(SEGREDOS_DO_BANCO), "conferir": {"SUPABASE_SECRET_KEY"}}
 IF_DO_CONFERIR = "${{ github.ref == 'refs/heads/main' && github.event.inputs.so_gravar != 'true' }}"
 IF_DO_RODAR = "${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}"
+# O passo que grava as respostas: o código do banco.py vai no output, para os rótulos rodarem também com o 5 (MOT-492).
+GRAVAR_RUN = ["set +e", "python -m motim_crawler.geo.banco --dados saida_geo", "codigo=$?",
+              'echo "codigo=$codigo" >> "$GITHUB_OUTPUT"', 'exit "$codigo"']
+IF_DOS_ROTULOS = "${{ !cancelled() && (steps.gravar.outcome == 'success' || steps.gravar.outputs.codigo == '5') }}"
+IF_DA_CLASSIFICACAO = ("${{ !cancelled() && needs.rodar.outputs.classificou != '' "
+                       "&& needs.rodar.outputs.classificou != '0' }}")
 IF_DO_GRAVAR = ("${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event.inputs.so_gravar == 'true' "
                 "|| needs.rodar.outputs.respostas == 'success') }}")
 
@@ -480,7 +490,7 @@ def test_o_painel_sai_do_banco_e_so_depois_da_gravacao_dar_certo(jobs):
                        "motim_crawler.geo.historico_banco --destino historico_geo",
                        "motim_crawler.geo painel --dados historico_geo")]
     assert ordem == sorted(ordem)
-    assert _passo(gravar, "gravar")["run"].strip() == "python -m motim_crawler.geo.banco --dados saida_geo"
+    assert _linhas_de_run(_passo(gravar, "gravar")["run"]) == GRAVAR_RUN
     # Gravação pela metade não vira painel (revisão da #91, achado 60): o histórico só é lido com a gravação verde,
     # ou no "so_gravar", que não grava respostas.
     assert _uma_linha(_passo(gravar, "historico")["if"]) == (
@@ -522,7 +532,8 @@ def test_os_rotulos_vao_ao_banco_depois_das_respostas(jobs):
     ids = [p.get("id") for p in _passos(gravar)]
     assert ids.index("gravar") + 1 == ids.index("rotulos") < ids.index("historico")
     rotulos = _passo(gravar, "rotulos")
-    assert _uma_linha(rotulos["if"]) == "${{ !cancelled() && steps.gravar.outcome == 'success' }}"
+    # Com a gravação verde ou com o 5 dela (MOT-492, achado 50): comparado inteiro.
+    assert _uma_linha(rotulos["if"]) == IF_DOS_ROTULOS
     assert rotulos["env"] == {"SUPABASE_URL": "https://ouljcwujlcbjfbcguesa.supabase.co",
                               "SUPABASE_SECRET_KEY": "${{ secrets.SUPABASE_SECRET_KEY }}"}
     assert rotulos["run"].strip() == "python -m motim_crawler.geo.classificar_rodada gravar --dados saida_geo"
@@ -533,9 +544,19 @@ def test_os_rotulos_vao_ao_banco_depois_das_respostas(jobs):
 _BASH = shutil.which("bash")
 
 
+class _Execucao:
+    """O que um passo rodado de verdade deixou: o código de saída, as chamadas ao ``python`` falso, o GITHUB_OUTPUT, o
+    resumo e o log (saída padrão e de erro juntas)."""
+
+    def __init__(self, codigo: int, chamadas: list[str], saida: str, resumo: str, log: str):
+        self.codigo, self.chamadas, self.saida, self.resumo, self.log = codigo, chamadas, saida, resumo, log
+
+
 @pytest.fixture
-def rodar_o_passo(jobs, tmp_path):
-    """Roda o bash do passo "rodar" de verdade, com um ``python`` falso que só anota e devolve o código pedido."""
+def rodar_bash(tmp_path):
+    """Roda o bash de um passo de verdade, como o GitHub (``bash --noprofile --norc -eo pipefail``), com um ``python``
+    falso que só anota e devolve o código pedido: ``CODIGO_CLASSIFICA`` para o classificador, ``CODIGO_PYTHON`` para o
+    resto."""
     if _BASH is None:
         pytest.skip("sem bash")
     bin_ = tmp_path / "bin"
@@ -544,38 +565,143 @@ def rodar_o_passo(jobs, tmp_path):
     falso.write_text('#!/bin/sh\n'
                      'echo "$*" >> "$CHAMADAS"\n'
                      'case "$*" in *classificar_rodada*) exit "$CODIGO_CLASSIFICA";; esac\n'
-                     'exit "$CODIGO_RODADA"\n', encoding="utf-8", newline="\n")
+                     'exit "$CODIGO_PYTHON"\n', encoding="utf-8", newline="\n")
     falso.chmod(0o755)
-    script = tmp_path / "passo.sh"
-    script.write_text(_passo(jobs["rodar"], "rodar")["run"], encoding="utf-8", newline="\n")
+    contador = iter(range(1000))
 
-    def rodar(codigo_rodada: int, codigo_classifica: int = 0, interruptor: str = "true"):
-        chamadas = tmp_path / f"chamadas-{codigo_rodada}-{codigo_classifica}-{interruptor}.txt"
-        chamadas.write_text("", encoding="utf-8")
+    def rodar(run: str, env: dict[str, str]) -> _Execucao:
+        pasta = tmp_path / f"execucao-{next(contador)}"
+        pasta.mkdir()
+        script, chamadas = pasta / "passo.sh", pasta / "chamadas.txt"
+        saida, resumo = pasta / "saida.txt", pasta / "resumo.txt"
+        script.write_text(run, encoding="utf-8", newline="\n")
+        for arquivo in (chamadas, saida, resumo):
+            arquivo.write_text("", encoding="utf-8")
         ambiente = {**os.environ, "PATH": str(bin_) + os.pathsep + os.environ.get("PATH", ""),
-                    "CHAMADAS": chamadas.as_posix(), "CODIGO_RODADA": str(codigo_rodada),
-                    "CODIGO_CLASSIFICA": str(codigo_classifica), "GEO_CLASSIFICAR": interruptor,
-                    "GITHUB_OUTPUT": (tmp_path / "saida.txt").as_posix(),
-                    "GITHUB_STEP_SUMMARY": (tmp_path / "resumo.txt").as_posix(),
-                    "MARCA": "", "MOTORES": "", "LIMITE": "", "RODADA": "", "EVENTO": "workflow_dispatch",
-                    "AGENDA": "", "JA_COLETADAS": ""}
+                    "CHAMADAS": chamadas.as_posix(), "CODIGO_PYTHON": "0", "CODIGO_CLASSIFICA": "0",
+                    "GITHUB_OUTPUT": saida.as_posix(), "GITHUB_STEP_SUMMARY": resumo.as_posix(), **env}
         feito = subprocess.run([_BASH, "--noprofile", "--norc", "-eo", "pipefail", script.as_posix()],
                                env=ambiente, capture_output=True, text=True, encoding="utf-8", timeout=60)
         lidas = [l for l in chamadas.read_text(encoding="utf-8").splitlines() if l]
-        return feito.returncode, [("classificar" if "classificar_rodada" in l else "rodada") for l in lidas]
+        return _Execucao(feito.returncode, lidas, saida.read_text(encoding="utf-8"),
+                         resumo.read_text(encoding="utf-8"), feito.stdout + feito.stderr)
 
     return rodar
 
 
-@pytest.mark.parametrize(("rodada", "classifica", "interruptor", "codigo", "chamadas"), [
-    (0, 0, "true", 0, ["rodada", "classificar"]),
-    (0, 1, "true", 1, ["rodada", "classificar"]),  # "Grava a coleta, fica vermelho"
-    (5, 0, "true", 0, ["rodada", "classificar"]),  # parcial continua verde
-    (5, 7, "true", 7, ["rodada", "classificar"]),
-    (1, 0, "true", 1, ["rodada", "classificar"]),  # a coleta vermelha continua vermelha
-    (3, 0, "true", 0, ["rodada"]),                 # dia já coletado: nada a classificar
-    (0, 1, "", 0, ["rodada"]),                     # interruptor desligado (o padrão)
-    (0, 1, "TRUE", 0, ["rodada"]),                 # só "true" liga
+@pytest.fixture
+def rodar_o_passo(jobs, rodar_bash):
+    """Roda o bash do passo "rodar" de verdade."""
+
+    def rodar(codigo_rodada: int, codigo_classifica: int = 0, interruptor: str = "true") -> _Execucao:
+        return rodar_bash(_passo(jobs["rodar"], "rodar")["run"],
+                          {"CODIGO_PYTHON": str(codigo_rodada), "CODIGO_CLASSIFICA": str(codigo_classifica),
+                           "GEO_CLASSIFICAR": interruptor, "MARCA": "", "MOTORES": "", "LIMITE": "", "RODADA": "",
+                           "EVENTO": "workflow_dispatch", "AGENDA": "", "JA_COLETADAS": ""})
+
+    return rodar
+
+
+# O passo pago sai só com o código da coleta; o do classificador vai no output "classificou", que o job
+# "classificacao" lê (MOT-492, achado 45). Vazio = o passo saiu antes do classificador.
+@pytest.mark.parametrize(("rodada", "classifica", "interruptor", "codigo", "chamadas", "classificou"), [
+    (0, 0, "true", 0, ["rodada", "classificar"], "0"),
+    (0, 1, "true", 0, ["rodada", "classificar"], "1"),  # "Grava a coleta, fica vermelho", no job classificacao
+    (5, 0, "true", 0, ["rodada", "classificar"], "0"),  # parcial continua verde
+    (5, 7, "true", 0, ["rodada", "classificar"], "7"),
+    (1, 0, "true", 1, ["rodada", "classificar"], "0"),  # a coleta vermelha continua vermelha
+    (1, 1, "true", 1, ["rodada", "classificar"], "1"),
+    (7, 0, "true", 7, ["rodada", "classificar"], "0"),
+    (3, 0, "true", 0, ["rodada"], ""),                  # dia já coletado: nada a classificar
+    (0, 1, "", 0, ["rodada"], "0"),                     # interruptor desligado (o padrão)
+    (0, 1, "TRUE", 0, ["rodada"], "0"),                 # só "true" liga
 ])
-def test_o_bash_do_passo_com_o_classificador(rodar_o_passo, rodada, classifica, interruptor, codigo, chamadas):
-    assert rodar_o_passo(rodada, classifica, interruptor) == (codigo, chamadas)
+def test_o_bash_do_passo_com_o_classificador(rodar_o_passo, rodada, classifica, interruptor, codigo, chamadas,
+                                             classificou):
+    feito = rodar_o_passo(rodada, classifica, interruptor)
+    assert (feito.codigo, [("classificar" if "classificar_rodada" in l else "rodada") for l in feito.chamadas]) == (
+        codigo, chamadas)
+    linhas = [l for l in feito.saida.splitlines() if l.startswith("classificou=")]
+    assert linhas == ([f"classificou={classificou}"] if classificou else [])
+
+
+# --- MOT-492: os achados 50, 45 e 20 da revisão da #115 ---
+
+def test_o_codigo_da_gravacao_vai_no_output_e_o_passo_sai_com_ele(jobs, rodar_bash):
+    passo = _passo(jobs["gravar"], "gravar")
+    assert _linhas_de_run(passo["run"]) == GRAVAR_RUN
+    for codigo in (0, 1, 5, 7):
+        feito = rodar_bash(passo["run"], {"CODIGO_PYTHON": str(codigo)})
+        assert feito.codigo == codigo
+        assert feito.chamadas == ["-m motim_crawler.geo.banco --dados saida_geo"]
+        assert feito.saida.splitlines() == [f"codigo={codigo}"]
+
+
+def test_os_rotulos_rodam_com_a_gravacao_verde_ou_com_o_5(jobs):
+    # Achado 50: sem o 5, os rótulos pagos da rodada inteira se perdem. Com 1, 2 ou 7 (nada certo no banco), não rodam.
+    gravar = jobs["gravar"]
+    assert _uma_linha(_passo(gravar, "rotulos")["if"]) == IF_DOS_ROTULOS
+    # O código lido pelo "if" dos rótulos é o que o passo "gravar" escreve, e só ele escreve "codigo=" no gravar.
+    escrevem = [p.get("id") for p in _passos(gravar) if "GITHUB_OUTPUT" in p.get("run", "")]
+    assert escrevem == ["gravar", "topo"]
+    assert "codigo=" not in _passo(gravar, "topo")["run"]
+    # O histórico (e com ele o painel) continua só com a gravação verde: o 5 não monta painel.
+    assert "codigo" not in _passo(gravar, "historico")["if"]
+
+
+def test_o_rodar_entrega_o_codigo_do_classificador(jobs):
+    assert jobs["rodar"]["outputs"]["classificou"] == "${{ steps.rodar.outputs.classificou }}"
+    linhas = _linhas_de_run(_passo(jobs["rodar"], "rodar")["run"])
+    assert linhas.count('echo "classificou=$classificou" >> "$GITHUB_OUTPUT"') == 1
+    # Escrito depois do classificador e antes de qualquer saída do desfecho da rodada.
+    escrita = linhas.index('echo "classificou=$classificou" >> "$GITHUB_OUTPUT"')
+    assert linhas.index("classificou=$?") < escrita < linhas.index('if [ "$codigo" -eq 5 ]; then')
+    # O passo pago nunca sai com o código do classificador.
+    assert not any(re.search(r"exit\s+\"?\$classificou", l) for l in linhas), linhas
+
+
+def test_o_job_que_fica_vermelho_pela_classificacao_nao_tem_segredo_nem_paga(jobs):
+    # Achado 45: repetir este job ("Re-run failed jobs") é grátis. Comparado inteiro: nada de checkout, pip, segredo,
+    # variável, environment ou action; um passo só, que lê o código pelo env.
+    job = jobs["classificacao"]
+    assert set(job) == {"needs", "if", "runs-on", "timeout-minutes", "steps"}
+    assert job["needs"] == "rodar"
+    assert _uma_linha(job["if"]) == IF_DA_CLASSIFICACAO
+    assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 5
+    assert len(job["steps"]) == 1
+    passo = job["steps"][0]
+    assert set(passo) == {"name", "env", "run"}
+    assert passo["env"] == {"CLASSIFICOU": "${{ needs.rodar.outputs.classificou }}"}
+    texto = yaml.safe_dump(job, allow_unicode=True)
+    assert not re.search(r"secrets|vars\s*\.|github\s*\.\s*token|python|pip|curl|gh ", texto, re.IGNORECASE), texto
+    # Só o rodar chama as IAs; os jobs são os conhecidos.
+    assert set(jobs) == {"conferir", "rodar", "classificacao", "so_gravar_fora_da_main", "gravar"}
+
+
+@pytest.mark.parametrize("classificou", ["1", "7", "5", "fora; rm -rf /"])
+def test_o_job_da_classificacao_sai_vermelho(jobs, rodar_bash, classificou):
+    feito = rodar_bash(jobs["classificacao"]["steps"][0]["run"], {"CLASSIFICOU": classificou})
+    assert feito.codigo == 1
+    assert feito.chamadas == []
+    assert "::error::A classificação falhou" in feito.log
+    if not classificou.isdigit():
+        assert classificou not in feito.log and "fora do formato" in feito.log
+
+
+@pytest.mark.parametrize("interruptor", ["True", " true", "true ", "TRUE", "1", "sim-ligar"])
+def test_valor_quase_certo_no_interruptor_avisa_sem_mostrar_o_valor(rodar_o_passo, interruptor):
+    # Achado 20: desligado, com aviso no log e no resumo, sem o valor (a variável é do repositório público).
+    feito = rodar_o_passo(0, 0, interruptor)
+    assert feito.codigo == 0
+    assert [("classificar" if "classificar_rodada" in l else "rodada") for l in feito.chamadas] == ["rodada"]
+    aviso = '::warning::A variável GEO_CLASSIFICAR não é "true" nem "false"'
+    assert aviso in feito.log
+    assert "GEO_CLASSIFICAR" in feito.resumo
+    if interruptor.strip() not in ("true",):
+        assert interruptor.strip() not in feito.log + feito.resumo
+
+
+@pytest.mark.parametrize("interruptor", ["", "false", "true"])
+def test_desligado_de_proposito_ou_ligado_nao_avisa(rodar_o_passo, interruptor):
+    feito = rodar_o_passo(0, 0, interruptor)
+    assert "GEO_CLASSIFICAR" not in feito.log + feito.resumo
