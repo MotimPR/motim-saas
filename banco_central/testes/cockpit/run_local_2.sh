@@ -44,7 +44,7 @@ rodar < "$aqui/0_banco_central_minimo_local.sql"
 rodar < "$aqui/0_fila_minimo_local.sql"
 rodar < "$raiz/banco_central/testes/saas_clipping/0_privilegio_padrao_hostil.sql"
 rodar < "$cockpit_1"
-rodar < "${MIGRACAO:-$mig/a_aplicar/cockpit_2_fila_de_hoje.sql}"
+rodar < "${MIGRACAO:-$mig/20261218000509_cockpit_2_fila_de_hoje.sql}"
 
 saida="$(rodar < "$aqui/2_fila_do_dia.sql" 2>&1 || true)"
 echo "$saida"
