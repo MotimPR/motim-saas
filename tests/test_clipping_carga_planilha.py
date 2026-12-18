@@ -261,3 +261,23 @@ def test_cli_sem_ambiente(planilhas):
     erro = io.StringIO()
     args = ["carregar-planilha", "--marca", "cliente-x", "--planilha", f"2025={planilhas[0][1]}", "--gravar"]
     assert main(args, ambiente={}, saida=io.StringIO(), erro=erro) == 7
+
+
+def test_mesmo_veiculo_em_caixas_diferentes_vira_um_so(tmp_path):
+    """Com o índice único em lower(nome) (MOT-490), mandar o mesmo nome em outra caixa daria 23505: a carga casa por
+    lower(nome) com o banco e entre as linhas, e manda cada veículo novo uma vez."""
+    linhas = [["2", "1", "01.janeiro", "Veículo Cinco", "site", "1", "X", "1", "não", "matéria", "não",
+               "https://cinco.test/x"],
+              ["3", "2", "01.janeiro", "VEÍCULO CINCO", "site", "1", "Y", "1", "não", "matéria", "não",
+               "https://cinco.test/y"],
+              ["4", "3", "01.janeiro", "veículo seis", "site", "1", "Z", "1", "não", "matéria", "não",
+               "https://seis.test/z"]]
+    falso = PostgrestFalso()
+    falso.tabelas["clientes"].append({"id": 1001, "marca": "cliente-x", "nome": "Cliente X"})
+    falso.tabelas["veiculos"].append({"id": 1002, "nome": "Veículo Seis"})
+    materias = cp.ler_planilhas([(2025, _csv(tmp_path / "c.csv", CABECALHO_A, linhas))]).materias
+    resultado = cp.carregar(_api(falso), materias, "cliente-x", "")
+    assert (resultado.veiculos_novos, resultado.inseridas) == (1, 3)
+    assert sorted(v["nome"] for v in falso.tabelas["veiculos"]) == ["Veículo Cinco", "Veículo Seis"]
+    ids = {m["url_canonica"]: m["veiculo_id"] for m in falso.tabelas["materias"]}
+    assert ids["https://cinco.test/x"] == ids["https://cinco.test/y"] and ids["https://seis.test/z"] == 1002
