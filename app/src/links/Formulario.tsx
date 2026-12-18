@@ -1,5 +1,5 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
-import type { DadosDaMateria, Materia } from "../fonte";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { DadosDaMateria, LeituraDaPagina, Materia } from "../fonte";
 import { preencher } from "../painel/numeros";
 import {
   conferir,
@@ -12,11 +12,18 @@ import {
   type Problema,
   type Rascunho,
 } from "./lancamento";
+import { motivoDaLeitura, preencherComLeitura, veiculoPeloLink } from "./leitura";
 import { tituloUtil, type Textos } from "./materias";
+import { RECUSADOS, tipoDeLink } from "./tiposDeLink";
 
 // O formulário de lançar uma matéria no cliente escolhido ou de corrigir uma já lançada (MOT-481). Só membro grava: o
 // banco recusa os outros (42501), e a tela diz isso. A recusa do link repetido também é do banco (23505); a tela mostra
 // qual matéria já tem o link.
+//
+// Colar o link (MOT-482): com lerPagina, colar o link no campo vazio (ou o botão "Buscar dados do link") lê a página
+// pela Edge Function ler-pagina-materia e preenche título, veículo e data, só nos campos ainda vazios, para a pessoa
+// conferir antes de lançar. O veículo vem das matérias já lançadas pelo domínio (materiasDoVeiculo, de todos os
+// clientes); sem nenhuma, o nome do site. Quando não dá para ler, a tela diz o motivo, e a pessoa preenche à mão.
 
 export function Formulario({
   T,
@@ -27,6 +34,8 @@ export function Formulario({
   aoGravar,
   aoCancelar,
   aoMudarGravando,
+  lerPagina,
+  materiasDoVeiculo,
 }: {
   T: Textos;
   cliente: string; // o nome do cliente, só para o título
@@ -36,17 +45,72 @@ export function Formulario({
   aoGravar: (id: number) => void;
   aoCancelar: () => void;
   aoMudarGravando?: (gravando: boolean) => void; // a tela trava a troca de cliente enquanto grava
+  lerPagina?: (url: string) => Promise<LeituraDaPagina>; // sem ela, o formulário não oferece a leitura
+  materiasDoVeiculo?: ReadonlyArray<{ url_original: string; veiculo: string }>; // as de todos os clientes; sem elas, as do cliente
 }) {
   const F = T.formulario;
   const [r, setR] = useState<Rascunho>(original ? rascunhoDe(original) : RASCUNHO_VAZIO);
   const [problemas, setProblemas] = useState<Partial<Record<keyof Rascunho, Problema>>>({});
   const [erro, setErro] = useState<string | null>(null);
   const [gravando, setGravando] = useState(false);
+  const [leitura, setLeitura] = useState<{ tipo: "parada" } | { tipo: "lendo" } | { tipo: "aviso"; texto: string; erro: boolean }>({ tipo: "parada" });
+  // O rascunho de agora, para a leitura que termina depois preencher só o que ainda está vazio.
+  const atual = useRef(r);
+  atual.current = r;
+  const lendo = useRef<string | null>(null);
   const idVeiculos = useId();
+  const idLeitura = useId();
   const veiculos = [...new Set(materias.map((m) => m.veiculo))].sort((a, b) => a.localeCompare(b, "pt-BR"));
   const veiculoDigitado = r.veiculo.trim().toLocaleLowerCase("pt-BR");
   const veiculoNovo = veiculoDigitado !== "" && !veiculos.some((v) => v.trim().toLocaleLowerCase("pt-BR") === veiculoDigitado);
   const mudar = (campo: keyof Rascunho) => (valor: string) => setR((atual) => ({ ...atual, [campo]: valor }));
+
+  async function lerLink(texto: string) {
+    if (!lerPagina || gravando) return;
+    const url = texto.trim();
+    if (!/^https?:\/\/[^\s/?#]+/i.test(url) || url.length > 2000) {
+      setLeitura({ tipo: "aviso", texto: F.leitura.url, erro: true });
+      return;
+    }
+    const tipo = tipoDeLink(url);
+    if ((RECUSADOS as readonly string[]).includes(tipo)) {
+      setProblemas((p) => ({ ...p, url: tipo === "drive" ? "url_drive" : "url_encurtador" }));
+      setLeitura({ tipo: "parada" });
+      return;
+    }
+    lendo.current = url;
+    setLeitura({ tipo: "lendo" });
+    let l: LeituraDaPagina;
+    try {
+      l = await lerPagina(url);
+    } catch {
+      l = { ok: false, motivo: "indisponivel" }; // a fonte já não lança; se lançar, o botão não fica preso
+    }
+    // Link trocado (ou outra leitura pedida) enquanto lia: esta leitura não vale mais.
+    if (lendo.current !== url || atual.current.url.trim() !== url) {
+      // Esta era a leitura da vez, mas o link mudou (digitado, sem leitura nova): o botão volta a valer.
+      if (lendo.current === url) {
+        lendo.current = null;
+        setLeitura({ tipo: "parada" });
+      }
+      return;
+    }
+    lendo.current = null;
+    if (!l.ok) {
+      const { rascunho, campos } = veiculoPeloLink(atual.current, materiasDoVeiculo ?? materias);
+      if (campos.length) setR(rascunho);
+      const motivo = F.leitura[motivoDaLeitura(l.motivo)];
+      setLeitura({ tipo: "aviso", texto: campos.length ? `${motivo} ${F.veiculo_pelo_dominio}` : motivo, erro: true });
+      return;
+    }
+    const { rascunho, campos } = preencherComLeitura(atual.current, l, materiasDoVeiculo ?? materias);
+    setR(rascunho);
+    setLeitura({
+      tipo: "aviso",
+      texto: campos.length ? preencher(F.lido, { campos: campos.map((c) => F.campos_lidos[c]).join(", ") }) : F.lido_nada_novo,
+      erro: false,
+    });
+  }
 
   async function enviar(e: FormEvent) {
     e.preventDefault();
@@ -114,7 +178,36 @@ export function Formulario({
         </Campo>
         <Campo rotulo={F.url} problema={problemas.url} ajuda={F.url_ajuda} classe="largo" T={T}>
           {(id, ajuda) => (
-            <input id={id} type="url" required maxLength={2000} value={r.url} aria-describedby={ajuda} aria-invalid={!!problemas.url} onChange={(e) => mudar("url")(e.target.value)} />
+            <>
+              <input
+                id={id}
+                type="url"
+                required
+                maxLength={2000}
+                value={r.url}
+                aria-describedby={[ajuda, lerPagina ? idLeitura : ""].filter(Boolean).join(" ") || undefined}
+                aria-invalid={!!problemas.url}
+                onChange={(e) => mudar("url")(e.target.value)}
+                onPaste={(e) => {
+                  // Colar no campo vazio já busca os dados; colar no meio de um link digitado, não.
+                  const colado = e.clipboardData.getData("text");
+                  if (!r.url.trim() && colado.trim()) {
+                    setProblemas((p) => ({ ...p, url: undefined }));
+                    void lerLink(colado);
+                  }
+                }}
+              />
+              {lerPagina ? (
+                <span className="leitura-link">
+                  <button type="button" className="botao secundario" onClick={() => void lerLink(r.url)} disabled={gravando || leitura.tipo === "lendo"}>
+                    {leitura.tipo === "lendo" ? F.lendo : F.ler}
+                  </button>
+                  <span id={idLeitura} className={"pequeno" + (leitura.tipo === "aviso" && leitura.erro ? " problema" : "")} role="status">
+                    {leitura.tipo === "aviso" ? leitura.texto : leitura.tipo === "lendo" ? F.lendo : ""}
+                  </span>
+                </span>
+              ) : null}
+            </>
           )}
         </Campo>
         <Campo rotulo={F.tipo} problema={problemas.tipo_conteudo} T={T}>
