@@ -1,6 +1,6 @@
 // Peças comuns dos testes do app (App.test.tsx e Secoes.test.tsx). Só os testes importam este arquivo.
 import type { Acesso, Estado } from "./acesso";
-import type { Fonte, Materia, Painel, Rodada } from "./fonte";
+import type { Cliente, DadosDaMateria, Fonte, Materia, Painel, Rodada } from "./fonte";
 
 export function acessoFixo(estado: Estado): Acesso & { saidas: number } {
   const a = {
@@ -23,6 +23,12 @@ export const RODADAS: Rodada[] = [
   { marca: "marca-exemplo", rodada: "2026-12-09", gravada_em: "2026-12-09T12:00:00Z", painel_gerado_em: null },
 ];
 
+// Os clientes inventados dos testes: a MOTIM (que a tela abre) e uma marca de exemplo.
+export const CLIENTES: Cliente[] = [
+  { marca: "marca-exemplo", nome: "Marca Exemplo", materias: 12 },
+  { marca: "motim", nome: "MOTIM", materias: 12 },
+];
+
 export function fonteCom(
   leitura: unknown,
   rodadas = RODADAS,
@@ -30,8 +36,16 @@ export function fonteCom(
   cockpit: unknown = null,
   fila: unknown = null,
   relacionamentos: unknown = null,
-): Fonte & { pedidos: string[]; pedidosFila: string[]; pedidosRelacionamentos: string[] } {
+  clientes: Cliente[] = CLIENTES,
+): Fonte & {
+  pedidos: string[];
+  pedidosFila: string[];
+  pedidosRelacionamentos: string[];
+  gravacoes: Array<[string, unknown]>;
+} {
   const f = {
+    // As gravações dos Links de PR (MOT-481), na ordem: ["incluir <marca>" | "corrigir <id>", dados].
+    gravacoes: [] as Array<[string, unknown]>,
     pedidos: [] as string[],
     // A Fila de hoje (MOT-477) tem a lista dela, para os testes do Painel não mudarem com ela.
     pedidosFila: [] as string[],
@@ -48,6 +62,17 @@ export function fonteCom(
     async listarMaterias(marca: string): Promise<Materia[]> {
       f.pedidos.push(`materias ${marca}`);
       return materias;
+    },
+    async listarClientes(): Promise<Cliente[]> {
+      return clientes;
+    },
+    async incluirMateria(marca: string, dados: DadosDaMateria): Promise<number> {
+      f.gravacoes.push([`incluir ${marca}`, dados]);
+      return 9000 + f.gravacoes.length;
+    },
+    async corrigirMateria(id: number, dados: DadosDaMateria): Promise<number> {
+      f.gravacoes.push([`corrigir ${id}`, dados]);
+      return id;
     },
     async lerCockpit(dia: string | null): Promise<unknown> {
       f.pedidos.push(`cockpit ${dia ?? "padrão"}`);

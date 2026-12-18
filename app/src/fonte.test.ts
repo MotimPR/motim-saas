@@ -153,3 +153,58 @@ describe("fonteSupabase.lerRelacionamentos", () => {
     expect(await fonteSupabase.lerRelacionamentos(null).catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
   });
 });
+
+describe("Links de PR: clientes e gravação pelas funções do banco (MOT-481)", () => {
+  const dados = {
+    veiculo: "Jornal Exemplo",
+    url: "https://jornal.example/a",
+    titulo: "Título",
+    publicado_em: "2026-12-01",
+    tipo_conteudo: "materia",
+    midia: null,
+    tier: 2,
+    alcance: 1000,
+    alcance_fonte: "Fonte A",
+    backlink: true,
+  };
+  const argumentos = {
+    p_veiculo: "Jornal Exemplo",
+    p_url: "https://jornal.example/a",
+    p_titulo: "Título",
+    p_publicado_em: "2026-12-01",
+    p_tipo_conteudo: "materia",
+    p_midia: null,
+    p_tier: 2,
+    p_alcance: 1000,
+    p_alcance_fonte: "Fonte A",
+    p_backlink: true,
+  };
+
+  it("listar_clientes: o count (bigint) vira número", async () => {
+    resposta.chamadas = [];
+    resposta.atual = { data: [{ marca: "marca-exemplo", nome: "Marca Exemplo", materias: "12" }], error: null };
+    expect(await fonteSupabase.listarClientes()).toEqual([{ marca: "marca-exemplo", nome: "Marca Exemplo", materias: 12 }]);
+    expect(resposta.chamadas).toEqual([["clipping", "listar_clientes", undefined]]);
+  });
+
+  it("incluir_materia e corrigir_materia: os argumentos com os nomes da função e o id devolvido", async () => {
+    resposta.chamadas = [];
+    resposta.atual = { data: 41, error: null };
+    expect(await fonteSupabase.incluirMateria("marca-exemplo", dados)).toBe(41);
+    expect(await fonteSupabase.corrigirMateria(7, dados)).toBe(41);
+    expect(resposta.chamadas).toEqual([
+      ["clipping", "incluir_materia", { p_marca: "marca-exemplo", ...argumentos }],
+      ["clipping", "corrigir_materia", { p_id: 7, ...argumentos }],
+    ]);
+  });
+
+  it("erro do banco vira ErroDeGravacao com o código e o detalhe; resposta sem id também é erro", async () => {
+    const { ErroDeGravacao } = await import("./fonte");
+    resposta.atual = { data: null, error: { message: "repetido", code: "23505", details: "id 3" } };
+    const e = await fonteSupabase.incluirMateria("marca-exemplo", dados).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ErroDeGravacao);
+    expect([(e as InstanceType<typeof ErroDeGravacao>).codigo, (e as InstanceType<typeof ErroDeGravacao>).detalhe]).toEqual(["23505", "id 3"]);
+    resposta.atual = { data: null, error: null };
+    await expect(fonteSupabase.corrigirMateria(1, dados)).rejects.toBeInstanceOf(ErroDeGravacao);
+  });
+});

@@ -1,0 +1,187 @@
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import type { DadosDaMateria, Materia } from "../fonte";
+import { preencher } from "../painel/numeros";
+import {
+  conferir,
+  erroDaTela,
+  hojeEmSaoPaulo,
+  RASCUNHO_VAZIO,
+  rascunhoDe,
+  TIPOS_DE_CONTEUDO,
+  type MateriaGravada,
+  type Problema,
+  type Rascunho,
+} from "./lancamento";
+import { tituloUtil, type Textos } from "./materias";
+
+// O formulário de lançar uma matéria no cliente escolhido ou de corrigir uma já lançada (MOT-481). Só membro grava: o
+// banco recusa os outros (42501), e a tela diz isso. A recusa do link repetido também é do banco (23505); a tela mostra
+// qual matéria já tem o link.
+
+export function Formulario({
+  T,
+  cliente,
+  original,
+  materias,
+  gravar,
+  aoGravar,
+  aoCancelar,
+}: {
+  T: Textos;
+  cliente: string; // o nome do cliente, só para o título
+  original: MateriaGravada | null; // null = lançar
+  materias: Materia[]; // as do cliente, para sugerir o veículo e nomear a matéria que já tem o link
+  gravar: (dados: DadosDaMateria) => Promise<number>;
+  aoGravar: (id: number) => void;
+  aoCancelar: () => void;
+}) {
+  const F = T.formulario;
+  const [r, setR] = useState<Rascunho>(original ? rascunhoDe(original) : RASCUNHO_VAZIO);
+  const [problemas, setProblemas] = useState<Partial<Record<keyof Rascunho, Problema>>>({});
+  const [erro, setErro] = useState<string | null>(null);
+  const [gravando, setGravando] = useState(false);
+  const idVeiculos = useId();
+  const veiculos = [...new Set(materias.map((m) => m.veiculo))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const mudar = (campo: keyof Rascunho) => (valor: string) => setR((atual) => ({ ...atual, [campo]: valor }));
+
+  async function enviar(e: FormEvent) {
+    e.preventDefault();
+    if (gravando) return;
+    setErro(null);
+    const c = conferir(r, hojeEmSaoPaulo(), original ?? undefined);
+    if (!c.ok) {
+      setProblemas(c.problemas);
+      return;
+    }
+    setProblemas({});
+    setGravando(true);
+    try {
+      aoGravar(await gravar(c.dados));
+    } catch (falha) {
+      const t = erroDaTela(falha);
+      const ja = t.id === undefined ? undefined : materias.find((m) => m.id === t.id);
+      const titulo = ja ? (tituloUtil(ja.titulo) ?? ja.veiculo) : null;
+      setErro(t.chave === "duplicado" && titulo ? preencher(F.erros.duplicado_com, { titulo }) : F.erros[t.chave]);
+    } finally {
+      setGravando(false);
+    }
+  }
+
+  const titulo = preencher(original ? F.titulo_corrigir : F.titulo_lancar, { cliente });
+  return (
+    <form className="formulario-materia" onSubmit={enviar} aria-label={titulo} noValidate>
+      <h2>{titulo}</h2>
+      <div className="campos-materia">
+        <Campo rotulo={F.data} problema={problemas.publicado_em} T={T}>
+          {(id, ajuda) => (
+            <input id={id} type="date" required value={r.publicado_em} aria-describedby={ajuda} aria-invalid={!!problemas.publicado_em} onChange={(e) => mudar("publicado_em")(e.target.value)} />
+          )}
+        </Campo>
+        <Campo rotulo={F.veiculo} problema={problemas.veiculo} ajuda={F.veiculo_ajuda} T={T}>
+          {(id, ajuda) => (
+            <>
+              <input id={id} type="text" required list={idVeiculos} maxLength={200} value={r.veiculo} aria-describedby={ajuda} aria-invalid={!!problemas.veiculo} onChange={(e) => mudar("veiculo")(e.target.value)} />
+              <datalist id={idVeiculos}>
+                {veiculos.map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
+            </>
+          )}
+        </Campo>
+        <Campo rotulo={F.titulo} problema={problemas.titulo} classe="largo" T={T}>
+          {(id, ajuda) => (
+            <input id={id} type="text" required maxLength={1000} value={r.titulo} aria-describedby={ajuda} aria-invalid={!!problemas.titulo} onChange={(e) => mudar("titulo")(e.target.value)} />
+          )}
+        </Campo>
+        <Campo rotulo={F.url} problema={problemas.url} ajuda={F.url_ajuda} classe="largo" T={T}>
+          {(id, ajuda) => (
+            <input id={id} type="url" required maxLength={2000} value={r.url} aria-describedby={ajuda} aria-invalid={!!problemas.url} onChange={(e) => mudar("url")(e.target.value)} />
+          )}
+        </Campo>
+        <Campo rotulo={F.tipo} problema={problemas.tipo_conteudo} T={T}>
+          {(id, ajuda) => (
+            <select id={id} value={r.tipo_conteudo} aria-describedby={ajuda} onChange={(e) => mudar("tipo_conteudo")(e.target.value)}>
+              {TIPOS_DE_CONTEUDO.map((t) => (
+                <option key={t} value={t}>
+                  {T.tipos[t]}
+                </option>
+              ))}
+            </select>
+          )}
+        </Campo>
+        <Campo rotulo={F.alcance} problema={problemas.alcance} T={T}>
+          {(id, ajuda) => (
+            <input id={id} type="text" inputMode="numeric" value={r.alcance} aria-describedby={ajuda} aria-invalid={!!problemas.alcance} onChange={(e) => mudar("alcance")(e.target.value)} />
+          )}
+        </Campo>
+        <Campo rotulo={F.alcance_fonte} problema={problemas.alcance_fonte} ajuda={F.alcance_ajuda} T={T}>
+          {(id, ajuda) => (
+            <input id={id} type="text" maxLength={200} value={r.alcance_fonte} aria-describedby={ajuda} aria-invalid={!!problemas.alcance_fonte} onChange={(e) => mudar("alcance_fonte")(e.target.value)} />
+          )}
+        </Campo>
+        <Campo rotulo={F.backlink} T={T}>
+          {(id, ajuda) => (
+            <select id={id} value={r.backlink} aria-describedby={ajuda} onChange={(e) => mudar("backlink")(e.target.value)}>
+              {(["", "sim", "nao"] as const).map((b) => (
+                <option key={b} value={b}>
+                  {F.backlink_opcoes[b]}
+                </option>
+              ))}
+            </select>
+          )}
+        </Campo>
+      </div>
+      {erro ? (
+        <p className="erro-formulario" role="alert">
+          {erro}
+        </p>
+      ) : null}
+      <div className="acoes-formulario">
+        <button type="submit" className="botao" disabled={gravando}>
+          {gravando ? F.gravando : original ? F.gravar_correcao : F.gravar}
+        </button>
+        <button type="button" className="botao secundario" onClick={aoCancelar} disabled={gravando}>
+          {F.cancelar}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Campo({
+  T,
+  rotulo,
+  problema,
+  ajuda,
+  classe,
+  children,
+}: {
+  T: Textos;
+  rotulo: string;
+  problema?: Problema;
+  ajuda?: string;
+  classe?: string;
+  children: (id: string, ajuda: string | undefined) => ReactNode;
+}) {
+  const id = useId();
+  const idAjuda = useId();
+  const idProblema = useId();
+  const descritos = [ajuda ? idAjuda : "", problema ? idProblema : ""].filter(Boolean).join(" ") || undefined;
+  return (
+    <span className={"campo" + (classe ? " " + classe : "")}>
+      <label htmlFor={id}>{rotulo}</label>
+      {children(id, descritos)}
+      {ajuda ? (
+        <span id={idAjuda} className="pequeno ajuda">
+          {ajuda}
+        </span>
+      ) : null}
+      {problema ? (
+        <span id={idProblema} className="pequeno problema">
+          {T.formulario.problemas[problema]}
+        </span>
+      ) : null}
+    </span>
+  );
+}

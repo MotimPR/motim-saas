@@ -387,8 +387,28 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
 .ponto-situacao.aviso { background: var(--branco); box-shadow: inset 0 0 0 2px var(--grafite); }
 .ponto-situacao.morto { background: var(--painel-queda); }
 .selo-link.morto .ponto-situacao { background: var(--branco); }
+/* Escolher o cliente, lançar e corrigir (MOT-481). */
+.escolha-cliente { display: inline-flex; align-items: center; gap: 8px; font: var(--t-pequeno); color: var(--grafite); }
+.escolha-cliente select { font: inherit; font-size: 14px; font-weight: 700; color: var(--tinta); min-height: 36px; max-width: 320px; }
+.edicao-links { padding: 20px 24px 0; max-width: 1180px; }
+.barra-lancar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.barra-lancar .botao { min-height: 40px; padding: 0 18px; font-size: 15px; }
+.aviso-gravado { margin: 0; font-weight: 700; color: var(--roxo-motim); }
+.formulario-materia { border: 2px solid var(--tinta); border-radius: var(--raio-medio); padding: 16px 20px 20px; background: var(--branco); }
+.formulario-materia h2 { font-size: 18px; font-weight: 900; margin: 0 0 12px; }
+.campos-materia { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px 16px; }
+.campos-materia .campo { display: flex; flex-direction: column; gap: 4px; font: var(--t-pequeno); color: var(--grafite); min-width: 0; }
+.campos-materia .campo.largo { grid-column: 1 / -1; }
+.campos-materia input, .campos-materia select { font: inherit; font-size: 15px; color: var(--tinta); min-height: 40px; width: 100%; box-sizing: border-box; }
+.campos-materia input[aria-invalid="true"] { outline: 2px solid var(--painel-queda); outline-offset: 0; }
+.campos-materia .ajuda { color: var(--grafite); }
+.campos-materia .problema { color: var(--painel-queda); font-weight: 700; }
+.erro-formulario { margin: 14px 0 0; padding: 10px 12px; border-left: 4px solid var(--painel-queda); background: var(--fundo-cinza); color: var(--tinta); font-weight: 700; }
+.acoes-formulario { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.tabela-links .corrigir { min-height: 32px; padding: 0 12px; font-size: 13px; }
 @media (max-width: 767px) {
   .links { padding: 0 16px 64px; }
+  .edicao-links { padding: 16px 16px 0; }
   .filtros-links input, .filtros-links select { max-width: 100%; }
 }
 

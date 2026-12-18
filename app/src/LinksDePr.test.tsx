@@ -22,6 +22,8 @@ async function abrir(materias: Materia[] = MATERIAS_DEMO, textos = T) {
   const fonte = fonteCom(LEITURA_DEMO, undefined, materias);
   render(<LinksDePr fonte={fonte} textos={textos} />);
   await screen.findByRole("heading", { name: textos.titulo });
+  // Os clientes chegam antes das matérias (MOT-481); o botão de lançar só aparece com as matérias lidas.
+  await screen.findByRole("button", { name: textos.lancar });
   return fonte;
 }
 
@@ -228,7 +230,8 @@ describe("estados", () => {
       listarMaterias: () => new Promise<Materia[]>((r) => (soltar = r)),
     };
     render(<LinksDePr fonte={fonte} />);
-    expect(screen.getByText(T.carregando)).toBeTruthy();
+    expect(screen.getByText(T.carregando_clientes)).toBeTruthy();
+    expect(await screen.findByText(T.carregando)).toBeTruthy();
     soltar(MATERIAS_DEMO);
     await screen.findByRole("table");
   });
@@ -262,6 +265,15 @@ describe("as frases da tela vêm de textos.json (regra de 16/12)", () => {
     };
     guardar();
     await userEvent.type(screen.getByLabelText("⟦filtros.busca⟧"), "nada disso existe");
+    guardar();
+    // O formulário (MOT-481): aberto, mandado vazio (os problemas aparecem) e com um link de Drive.
+    await userEvent.click(screen.getByRole("button", { name: "⟦lancar⟧" }));
+    guardar();
+    await userEvent.click(screen.getByRole("button", { name: "⟦formulario.gravar⟧" }));
+    guardar();
+    await userEvent.type(screen.getByLabelText("⟦formulario.url⟧"), "https://drive.google.com/x");
+    await userEvent.type(screen.getByLabelText("⟦formulario.alcance_fonte⟧"), "planilha");
+    await userEvent.click(screen.getByRole("button", { name: "⟦formulario.gravar⟧" }));
     guardar();
     const tudo = vistos.join("\n");
     // os dados inventados da Marca Exemplo podem repetir palavras dos textos ("matéria"); só os pedaços que não estão nos dados contam

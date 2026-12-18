@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import type { Fonte, Materia } from "../fonte";
+import type { Cliente, Fonte, Materia } from "../fonte";
 import { LinkSeguro } from "../painel/comum";
 import { ddmmaaaa, doDicionario, preencher } from "../painel/numeros";
 import { diaEmBrasilia } from "../painel/PresencaEmIa";
@@ -19,61 +19,137 @@ import {
 } from "./materias";
 import { tipoDeLink } from "./tiposDeLink";
 import { MesPronto } from "./MesPronto";
+import { Formulario } from "./Formulario";
 
-// O módulo Links de PR (MOT-465; PRD do SaaS, seção 4, funcionalidades 3, 4 e 5, para a persona Malu): a lista das
-// matérias da marca, lida só por clipping.listar_materias, com o selo de link vivo da última checagem, filtros, busca e
-// o resumo do topo. Só lê: gravar pelo app é outro card.
+// O módulo Links de PR (MOT-465; PRD do SaaS, seção 4, funcionalidades 2 a 5, para a persona Malu): escolher o cliente
+// (clipping.listar_clientes), a lista das matérias dele (clipping.listar_materias) com o selo de link vivo da última
+// checagem, filtros, busca e o resumo do topo, e lançar ou corrigir uma matéria pela tela (clipping.incluir_materia e
+// clipping.corrigir_materia, MOT-481). Os clientes vêm do banco: nenhum nome de cliente neste repositório, que é público.
 
-// Nesta etapa o cadastro é só da MOTIM (decisão do Felipe, 17/12/2026; PRD, seção 8). O slug é o de clipping.materias.marca.
+// O cliente que a tela abre quando ele está na lista: a própria MOTIM, a marca que já tinha matérias antes dos clientes.
+// Sem ela na lista, o primeiro por nome.
 export const MARCA_LINKS_DE_PR = "motim";
 
-type Carga = { tipo: "carregando" } | { tipo: "erro" } | { tipo: "pronto"; materias: Materia[] };
+type Carga<T> = { tipo: "carregando" } | { tipo: "erro" } | { tipo: "pronto"; valor: T };
+type Edicao = { tipo: "fechada" } | { tipo: "lancar" } | { tipo: "corrigir"; materia: Materia };
+
+export function clienteInicial(clientes: Cliente[]): string | null {
+  if (!clientes.length) return null;
+  return clientes.some((c) => c.marca === MARCA_LINKS_DE_PR) ? MARCA_LINKS_DE_PR : clientes[0]!.marca;
+}
 
 export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; textos?: Textos }) {
   const T = textos;
-  const [carga, setCarga] = useState<Carga>({ tipo: "carregando" });
+  const [clientes, setClientes] = useState<Carga<Cliente[]>>({ tipo: "carregando" });
+  const [marca, setMarca] = useState<string | null>(null);
+  const [carga, setCarga] = useState<Carga<Materia[]>>({ tipo: "carregando" });
+  const [versao, setVersao] = useState(0);
   const [filtros, setFiltros] = useState<Filtros>(SEM_FILTRO);
+  const [edicao, setEdicao] = useState<Edicao>({ tipo: "fechada" });
+  const [aviso, setAviso] = useState<string | null>(null);
+  const idCliente = useId();
 
   useEffect(() => {
     let vivo = true;
-    fonte.listarMaterias(MARCA_LINKS_DE_PR).then(
-      (materias) => vivo && setCarga({ tipo: "pronto", materias }),
-      () => vivo && setCarga({ tipo: "erro" }),
+    fonte.listarClientes().then(
+      (lista) => {
+        if (!vivo) return;
+        setClientes({ tipo: "pronto", valor: lista });
+        setMarca(clienteInicial(lista));
+      },
+      () => vivo && setClientes({ tipo: "erro" }),
     );
     return () => {
       vivo = false;
     };
   }, [fonte]);
 
+  useEffect(() => {
+    if (marca === null) return;
+    let vivo = true;
+    setCarga((atual) => (atual.tipo === "pronto" && versao > 0 ? atual : { tipo: "carregando" }));
+    fonte.listarMaterias(marca).then(
+      (materias) => vivo && setCarga({ tipo: "pronto", valor: materias }),
+      () => vivo && setCarga({ tipo: "erro" }),
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [fonte, marca, versao]);
+
+  const lista = clientes.tipo === "pronto" ? clientes.valor : [];
+  const escolhido = lista.find((c) => c.marca === marca) ?? null;
+
+  function trocarCliente(nova: string) {
+    setMarca(nova);
+    setVersao(0);
+    setFiltros(SEM_FILTRO);
+    setEdicao({ tipo: "fechada" });
+    setAviso(null);
+  }
+
   const cabecalho = (
     <div className="linha-modulo">
       <h1>{T.titulo}</h1>
-      <span className="dado">{T.marca}</span>
+      {lista.length ? (
+        <span className="campo escolha-cliente">
+          <label htmlFor={idCliente}>{T.cliente}</label>
+          <select id={idCliente} value={marca ?? ""} onChange={(e) => trocarCliente(e.target.value)}>
+            {lista.map((c) => (
+              <option key={c.marca} value={c.marca}>
+                {preencher(T.opcao_cliente, { nome: c.nome, n: c.materias.toLocaleString("pt-BR") })}
+              </option>
+            ))}
+          </select>
+        </span>
+      ) : null}
     </div>
   );
 
-  if (carga.tipo === "carregando") {
-    return (
-      <>
-        {cabecalho}
-        <p className="painel-estado">{T.carregando}</p>
-      </>
+  if (clientes.tipo === "carregando") return estado(cabecalho, T.carregando_clientes);
+  if (clientes.tipo === "erro") return estado(cabecalho, T.erro_clientes, true);
+  if (!escolhido) return vazio(cabecalho, T.sem_clientes);
+  if (carga.tipo === "carregando") return estado(cabecalho, T.carregando);
+  if (carga.tipo === "erro") return estado(cabecalho, T.erro, true);
+
+  const materias = carga.valor;
+  const gravou = (texto: string) => () => {
+    setEdicao({ tipo: "fechada" });
+    setAviso(texto);
+    setVersao((v) => v + 1);
+  };
+  const painelDeEdicao =
+    edicao.tipo === "fechada" ? (
+      <div className="barra-lancar">
+        <button type="button" className="botao" onClick={() => (setAviso(null), setEdicao({ tipo: "lancar" }))}>
+          {T.lancar}
+        </button>
+        {aviso ? (
+          <p className="aviso-gravado" role="status">
+            {aviso}
+          </p>
+        ) : null}
+      </div>
+    ) : (
+      <Formulario
+        key={edicao.tipo === "corrigir" ? `corrigir-${edicao.materia.id}` : "lancar"}
+        T={T}
+        cliente={escolhido.nome}
+        original={edicao.tipo === "corrigir" ? edicao.materia : null}
+        materias={materias}
+        gravar={(dados) =>
+          edicao.tipo === "corrigir" ? fonte.corrigirMateria(edicao.materia.id, dados) : fonte.incluirMateria(escolhido.marca, dados)
+        }
+        aoGravar={gravou(edicao.tipo === "corrigir" ? T.corrigida : T.gravada)}
+        aoCancelar={() => setEdicao({ tipo: "fechada" })}
+      />
     );
-  }
-  if (carga.tipo === "erro") {
+
+  if (!materias.length) {
     return (
       <>
         {cabecalho}
-        <p className="painel-estado" role="alert">
-          {T.erro}
-        </p>
-      </>
-    );
-  }
-  if (!carga.materias.length) {
-    return (
-      <>
-        {cabecalho}
+        <div className="edicao-links">{painelDeEdicao}</div>
         <div className="vazio">
           <p>{T.sem_materias}</p>
         </div>
@@ -83,8 +159,37 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   return (
     <>
       {cabecalho}
-      <MesPronto materias={carga.materias} textos={T.mes} tipos={T.tipos} />
-      <ListaDeMaterias T={T} materias={carga.materias} filtros={filtros} aoMudar={setFiltros} />
+      <div className="edicao-links">{painelDeEdicao}</div>
+      <MesPronto materias={materias} textos={T.mes} tipos={T.tipos} />
+      <ListaDeMaterias
+        T={T}
+        materias={materias}
+        filtros={filtros}
+        aoMudar={setFiltros}
+        aoCorrigir={(m) => (setAviso(null), setEdicao({ tipo: "corrigir", materia: m }), window.scrollTo?.({ top: 0 }))}
+      />
+    </>
+  );
+}
+
+function estado(cabecalho: ReactNode, texto: string, alerta = false) {
+  return (
+    <>
+      {cabecalho}
+      <p className="painel-estado" role={alerta ? "alert" : undefined}>
+        {texto}
+      </p>
+    </>
+  );
+}
+
+function vazio(cabecalho: ReactNode, texto: string) {
+  return (
+    <>
+      {cabecalho}
+      <div className="vazio">
+        <p>{texto}</p>
+      </div>
     </>
   );
 }
@@ -94,11 +199,13 @@ function ListaDeMaterias({
   materias,
   filtros,
   aoMudar,
+  aoCorrigir,
 }: {
   T: Textos;
   materias: Materia[];
   filtros: Filtros;
   aoMudar: (f: Filtros) => void;
+  aoCorrigir: (m: Materia) => void;
 }) {
   const visiveis = useMemo(() => filtrar(materias, filtros), [materias, filtros]);
   const veiculos = useMemo(() => contarPor(materias, (m) => m.veiculo), [materias]);
@@ -162,7 +269,7 @@ function ListaDeMaterias({
             </thead>
             <tbody>
               {visiveis.map((m) => (
-                <LinhaDaMateria key={m.id} T={T} m={m} />
+                <LinhaDaMateria key={m.id} T={T} m={m} aoCorrigir={aoCorrigir} />
               ))}
             </tbody>
           </table>
@@ -199,7 +306,7 @@ function Ponto({ s }: { s: Situacao }) {
   return <i className={"ponto-situacao " + tom(s)} aria-hidden="true" />;
 }
 
-function LinhaDaMateria({ T, m }: { T: Textos; m: Materia }) {
+function LinhaDaMateria({ T, m, aoCorrigir }: { T: Textos; m: Materia; aoCorrigir: (m: Materia) => void }) {
   const data = ddmmaaaa(m.publicado_em.slice(0, 10));
   const titulo = tituloUtil(m.titulo);
   const texto = titulo ?? preencher(T.sem_titulo, { veiculo: m.veiculo, data });
@@ -214,6 +321,16 @@ function LinhaDaMateria({ T, m }: { T: Textos; m: Materia }) {
       <td>{doDicionario(T.tipos, m.tipo_conteudo) ?? m.tipo_conteudo}</td>
       <td>
         <Selo T={T} m={m} />
+      </td>
+      <td>
+        <button
+          type="button"
+          className="botao secundario corrigir"
+          aria-label={preencher(T.corrigir_rotulo, { titulo: texto })}
+          onClick={() => aoCorrigir(m)}
+        >
+          {T.corrigir}
+        </button>
       </td>
     </tr>
   );

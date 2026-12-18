@@ -45,6 +45,16 @@ export const fonteDemo: Fonte = {
   async listarMaterias() {
     return MATERIAS_DEMO;
   },
+  async listarClientes() {
+    return [{ marca: "motim", nome: "Marca Exemplo", materias: MATERIAS_DEMO.length }];
+  },
+  // A demonstração não grava: o formulário mostra o erro de sempre.
+  async incluirMateria() {
+    throw new Error("a demonstração não grava");
+  },
+  async corrigirMateria() {
+    throw new Error("a demonstração não grava");
+  },
   async lerCockpit(dia) {
     return dia ? { ...COCKPIT_DEMO, dia } : COCKPIT_DEMO;
   },
