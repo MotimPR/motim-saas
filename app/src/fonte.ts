@@ -168,13 +168,16 @@ export function leituraConferida(data: unknown): LeituraDaPagina {
   if (data === null || typeof data !== "object") return { ok: false, motivo: "indisponivel" };
   const d = data as Record<string, unknown>;
   if (d.ok === true && typeof d.url_final === "string") {
-    const dia = texto(d.publicado_em, 10);
+    // Segunda defesa (o servidor já confere): só AAAA-MM-DD exato e que existe no calendário.
+    const bruto = typeof d.publicado_em === "string" ? d.publicado_em.trim() : "";
+    const data = /^\d{4}-\d{2}-\d{2}$/.test(bruto) ? new Date(bruto + "T12:00:00Z") : null;
+    const dia = data && !Number.isNaN(data.getTime()) && data.toISOString().slice(0, 10) === bruto ? bruto : null;
     return {
       ok: true,
       url_final: d.url_final,
       titulo: texto(d.titulo, 1000),
       site: texto(d.site, 200),
-      publicado_em: dia && /^\d{4}-\d{2}-\d{2}$/.test(dia) ? dia : null,
+      publicado_em: dia,
     };
   }
   if (d.ok === false && typeof d.motivo === "string") {

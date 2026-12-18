@@ -2,9 +2,10 @@
 // Sem rede: o pedido é um falso, exceto o teste de transporteDeno contra 127.0.0.1, que precisa recusar sem conectar.
 
 import { enderecoPublico, hostInterno } from "./endereco.ts";
-import { EnderecoNaoPublico, FalhaRede, lerResposta, respostaCompleta, semPedacos, transporteDeno, type Pedir, type Resposta } from "./http.ts";
+import { EnderecoNaoPublico, FalhaRede, lerResposta, PrazoEsgotado, respostaCompleta, semPedacos, transporteDeno, type Pedir, type Resposta } from "./http.ts";
 import { lerPagina, TETO_PEDIDOS, USER_AGENT } from "./ler.ts";
 import { diaDe, metadados } from "./pagina.ts";
+import { corpoComTeto, TETO_CORPO } from "./corpo.ts";
 import { casa, lerRobots } from "./robots.ts";
 
 // Sem biblioteca de fora: as duas conferências que os testes usam.
@@ -416,4 +417,169 @@ Deno.test("robots.txt compara %xx sem diferença de caixa", () => {
   assert(!r.permite("/%c3%a9/x"));
   const s = lerRobots("User-agent: *\nDisallow: /%c3%a9\n", "MotimNews");
   assert(!s.permite("/%C3%A9/x"));
+});
+
+// ---- Reentrega da revisão N3 (#150) ----
+
+// Conexão falsa que entrega a resposta em pedaços de `tamanho` bytes e depois fecha (ou fica pendurada).
+function conexaoEmPedacos(resposta: Uint8Array, tamanho: number, pendura = false): { conn: Deno.Conn; leituras: () => number } {
+  let pos = 0;
+  let n = 0;
+  const conn = {
+    remoteAddr: { transport: "tcp", hostname: "8.8.8.8", port: 80 },
+    write: (b: Uint8Array) => Promise.resolve(b.length),
+    read: (buf: Uint8Array) => {
+      n++;
+      if (pos >= resposta.length) return pendura ? new Promise<number | null>(() => {}) : Promise.resolve(null);
+      const pedaco = resposta.subarray(pos, Math.min(pos + tamanho, pos + buf.length));
+      buf.set(pedaco);
+      pos += pedaco.length;
+      return Promise.resolve(pedaco.length);
+    },
+    close: () => {},
+  } as unknown as Deno.Conn;
+  return { conn, leituras: () => n };
+}
+
+function redeCom(conn: Deno.Conn) {
+  return {
+    resolveDns: (_h: string, tipo: "A" | "AAAA") => Promise.resolve(tipo === "A" ? ["8.8.8.8"] : []),
+    connect: () => Promise.resolve(conn),
+    startTls: () => Promise.reject(new Error("http")),
+  };
+}
+
+Deno.test("transporte: corpo em pedaços de 100 bytes, sem tamanho declarado, não cresce com o quadrado", async () => {
+  const enc = new TextEncoder();
+  const corpo = "<p>" + "x".repeat(300_000) + "</p>";
+  const { conn, leituras } = conexaoEmPedacos(enc.encode("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" + corpo), 100);
+  const inicio = performance.now();
+  const r = await transporteDeno(USER_AGENT, redeCom(conn))(new URL("http://site.example/"), 2_000_000, Date.now() + 15_000);
+  const ms = performance.now() - inicio;
+  assertEquals(r.status, 200);
+  assertEquals(r.corpo.length, corpo.length);
+  assert(leituras() > 3000, String(leituras()));
+  assert(ms < 700, `${ms.toFixed(0)} ms`);
+});
+
+Deno.test("transporte: chunked e Content-Length em pedaços pequenos terminam sem esperar o site fechar", async () => {
+  const enc = new TextEncoder();
+  const pedacos = Array.from({ length: 2000 }, () => "40\r\n" + "y".repeat(64) + "\r\n").join("") + "0\r\n\r\n";
+  for (
+    const [bruto, esperado] of [
+      ["HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + pedacos, 128_000],
+      ["HTTP/1.1 200 OK\r\nContent-Length: 50000\r\n\r\n" + "z".repeat(50_000), 50_000],
+    ] as const
+  ) {
+    const { conn } = conexaoEmPedacos(enc.encode(bruto), 37, true);
+    const inicio = performance.now();
+    const r = await transporteDeno(USER_AGENT, redeCom(conn))(new URL("http://site.example/"), 2_000_000, Date.now() + 3000);
+    assertEquals(r.corpo.length, esperado);
+    assert(performance.now() - inicio < 1500, "esperou o prazo");
+  }
+});
+
+Deno.test("prazo: a leitura usa 20 s, e o transporte para no prazo em cada etapa pendurada", async () => {
+  let prazoVisto = 0;
+  const agora = () => 1_000_000;
+  await lerPagina("https://site.example/m", (_u, _m, prazo) => ((prazoVisto = prazo), Promise.resolve(resp(404))), agora);
+  assertEquals(prazoVisto - agora(), 20_000);
+
+  const nunca = <T>() => new Promise<T>(() => {});
+  const { conn } = conexaoEmPedacos(new Uint8Array(0), 1, true);
+  const redes = {
+    dns: { ...redeCom(conn), resolveDns: () => nunca<string[]>() },
+    conexao: { ...redeCom(conn), connect: () => nunca<Deno.Conn>() },
+    leitura: redeCom(conn),
+    tls: { ...redeCom(conn), startTls: () => nunca<Deno.Conn>() },
+  };
+  for (const [etapa, rede] of Object.entries(redes)) {
+    const url = new URL(etapa === "tls" ? "https://site.example/" : "http://site.example/");
+    const inicio = Date.now();
+    let erro: unknown = null;
+    try {
+      await transporteDeno(USER_AGENT, rede)(url, 1000, Date.now() + 150);
+    } catch (e) {
+      erro = e;
+    }
+    assert(erro instanceof PrazoEsgotado, `${etapa}: ${erro}`);
+    assert(Date.now() - inicio < 1000, `${etapa} passou do prazo`);
+  }
+});
+
+Deno.test("transporte: AAAA interno barra mesmo com A público; erro só no AAAA vale o A", async () => {
+  let conectou = false;
+  const { conn } = conexaoEmPedacos(new TextEncoder().encode("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"), 1000);
+  for (const interno of ["::1", "fd00:ec2::254", "::ffff:169.254.169.254"]) {
+    const rede = {
+      ...redeCom(conn),
+      resolveDns: (_h: string, tipo: "A" | "AAAA") => Promise.resolve(tipo === "A" ? ["8.8.8.8"] : [interno]),
+      connect: () => ((conectou = true), Promise.resolve(conn)),
+    };
+    let erro: unknown = null;
+    try {
+      await transporteDeno(USER_AGENT, rede)(new URL("http://site.example/"), 1000, Date.now() + 2000);
+    } catch (e) {
+      erro = e;
+    }
+    assert(erro instanceof EnderecoNaoPublico, interno);
+    assert(!conectou, interno);
+  }
+  const rede = {
+    ...redeCom(conn),
+    resolveDns: (_h: string, tipo: "A" | "AAAA") => tipo === "A" ? Promise.resolve(["8.8.8.8"]) : Promise.reject(new Error("servfail")),
+  };
+  const r = await transporteDeno(USER_AGENT, rede)(new URL("http://site.example/"), 1000, Date.now() + 2000);
+  assertEquals(r.status, 200);
+});
+
+Deno.test("endereço público: faixas de documentação, 6to4 relay e IETF", () => {
+  for (const ip of ["192.0.0.8", "192.88.99.1", "198.51.100.7", "203.0.113.9", "::ffff:203.0.113.9"]) assert(!enderecoPublico(ip), ip);
+  for (const ip of ["192.0.1.1", "192.88.98.1", "198.51.101.1", "203.0.114.1"]) assert(enderecoPublico(ip), ip);
+});
+
+Deno.test("robots.txt: padrão acima de 500 caracteres e regra acima de 2.000 são ignorados", () => {
+  const longo = "/" + "a".repeat(500);
+  assert(lerRobots(`User-agent: *\nDisallow: ${longo}\n`, "MotimNews").permite(longo), "501 caracteres vale");
+  assert(!lerRobots(`User-agent: *\nDisallow: ${longo.slice(0, 500)}\n`, "MotimNews").permite(longo), "500 caracteres não vale");
+  const enche = (n: number) => Array.from({ length: n }, (_, i) => `Disallow: /f${i}`).join("\n");
+  assert(lerRobots(`User-agent: *\n${enche(2000)}\nDisallow: /x\n`, "MotimNews").permite("/x"), "regra 2.001 vale");
+  assert(!lerRobots(`User-agent: *\n${enche(1999)}\nDisallow: /x\n`, "MotimNews").permite("/x"), "regra 2.000 não vale");
+});
+
+Deno.test("resposta: status com mais de 3 dígitos e Content-Length repetido diferente são recusados", () => {
+  const enc = new TextEncoder();
+  let erro: unknown = null;
+  try {
+    lerResposta(enc.encode("HTTP/1.1 2000 OK\r\n\r\nx"), 100);
+  } catch (e) {
+    erro = e;
+  }
+  assert(erro instanceof FalhaRede, "2000");
+  erro = null;
+  try {
+    lerResposta(enc.encode("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 5\r\n\r\nokokok"), 100);
+  } catch (e) {
+    erro = e;
+  }
+  assert(erro instanceof FalhaRede, "2 e 5");
+  const igual = lerResposta(enc.encode("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nokok"), 100);
+  assertEquals(new TextDecoder().decode(igual.corpo), "ok");
+});
+
+Deno.test("corpo do pedido: lido em fluxo, para ao passar de 8 KB sem Content-Length", async () => {
+  let puxados = 0;
+  const fluxo = new ReadableStream<Uint8Array>({
+    pull(c) {
+      puxados++;
+      if (puxados > 1000) return c.close();
+      c.enqueue(new Uint8Array(1024).fill(97));
+    },
+  });
+  const grande = new Request("https://f.example/", { method: "POST", body: fluxo });
+  assertEquals(grande.headers.get("content-length"), null);
+  assertEquals(await corpoComTeto(grande), null);
+  assert(puxados < 20, String(puxados));
+  const cabe = '{"url":"' + "a".repeat(TETO_CORPO - 10) + '"}';
+  assertEquals((await corpoComTeto(new Request("https://f.example/", { method: "POST", body: cabe })))?.length, TETO_CORPO);
 });

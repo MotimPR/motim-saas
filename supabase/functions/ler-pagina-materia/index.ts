@@ -12,9 +12,9 @@
 
 import { lerPagina, USER_AGENT } from "./ler.ts";
 import { transporteDeno } from "./http.ts";
+import { corpoComTeto, TETO_CORPO } from "./corpo.ts";
 
 const ORIGENS = new Set(["https://saas.motim.cc", "http://localhost:5173"]);
-const TETO_CORPO = 8 * 1024;
 
 function cors(req: Request): Record<string, string> {
   const origem = req.headers.get("origin") ?? "";
@@ -57,31 +57,6 @@ async function eMembro(autorizacao: string): Promise<boolean> {
     return false;
   }
   return (await r.json()) === true;
-}
-
-// O corpo do pedido lido em fluxo, parando ao passar do teto (sem Content-Length, o req.text() leria tudo antes).
-async function corpoComTeto(req: Request): Promise<string | null> {
-  if (!req.body) return "";
-  const leitor = req.body.getReader();
-  const partes: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await leitor.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > TETO_CORPO) {
-      await leitor.cancel().catch(() => {});
-      return null;
-    }
-    partes.push(value);
-  }
-  const junto = new Uint8Array(total);
-  let pos = 0;
-  for (const p of partes) {
-    junto.set(p, pos);
-    pos += p.byteLength;
-  }
-  return new TextDecoder().decode(junto);
 }
 
 Deno.serve(async (req) => {

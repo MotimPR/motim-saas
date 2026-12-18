@@ -137,6 +137,10 @@ describe("colar o link preenche a matéria", () => {
     soltar({ ok: true, url_final: "https://novo.example/x", titulo: "Velho", site: "S", publicado_em: null });
     await new Promise((r) => setTimeout(r, 20));
     expect(campo(F.titulo).value).toBe("");
+    // A leitura velha não pode deixar o botão preso em "Lendo a página…" (revisão N3 da #150).
+    const botao = screen.getByRole("button", { name: F.ler });
+    expect((botao as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(F.lendo)).toBeNull();
   });
 
   it("sem a leitura na fonte, o formulário não oferece o botão", async () => {
@@ -185,6 +189,15 @@ describe("funções puras da leitura", () => {
       titulo: null,
       site: "S",
       publicado_em: null,
+    });
+    // Data que não existe no calendário, ou com hora junto, não passa (a função já filtra; esta é a segunda defesa).
+    for (const data of ["2026-13-45T00:00", "2026-02-30", "2026-13-01", "2026-12-01T10:00", "aaaa-bb-cc"]) {
+      expect(leituraConferida({ ok: true, url_final: "https://x.example/", titulo: "T", site: "S", publicado_em: data })).toMatchObject({
+        publicado_em: null,
+      });
+    }
+    expect(leituraConferida({ ok: true, url_final: "https://x.example/", titulo: "T", site: "S", publicado_em: "2024-02-29" })).toMatchObject({
+      publicado_em: "2024-02-29",
     });
   });
 });

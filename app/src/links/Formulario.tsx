@@ -82,7 +82,14 @@ export function Formulario({
     setLeitura({ tipo: "lendo" });
     const l = await lerPagina(url);
     // Link trocado (ou outra leitura pedida) enquanto lia: esta leitura não vale mais.
-    if (lendo.current !== url || atual.current.url.trim() !== url) return;
+    if (lendo.current !== url || atual.current.url.trim() !== url) {
+      // Esta era a leitura da vez, mas o link mudou (digitado, sem leitura nova): o botão volta a valer.
+      if (lendo.current === url) {
+        lendo.current = null;
+        setLeitura({ tipo: "parada" });
+      }
+      return;
+    }
     lendo.current = null;
     if (!l.ok) {
       const { rascunho, campos } = veiculoPeloLink(atual.current, materiasDoVeiculo ?? materias);

@@ -70,8 +70,10 @@ async function resolver(rede: Rede, host: string, prazo: number): Promise<string
       throw e;
     }
   };
-  const [v4, v6] = await comPrazo(Promise.all([busca("A"), busca("AAAA")]), prazo);
-  return [...v4, ...v6];
+  // Erro no AAAA (que não é "não existe") com A respondido: vale o A. Erro no A derruba a leitura (falha fechada).
+  const [v4, v6] = await comPrazo(Promise.all([busca("A"), busca("AAAA").catch(() => null)]), prazo);
+  if (v6 === null && !v4.length) throw new FalhaRede("dns");
+  return [...v4, ...(v6 ?? [])];
 }
 
 function hostDoCabecalho(url: URL): string {
@@ -112,7 +114,7 @@ export function lerResposta(entrada: Uint8Array, maxBytes: number): Resposta {
   if (fimCabecalho < 0) throw new FalhaRede("resposta sem cabeçalho completo");
   const cabecalho = new TextDecoder("latin1").decode(bruto.subarray(0, fimCabecalho));
   const [primeira, ...resto] = cabecalho.split("\r\n");
-  const m = /^HTTP\/1\.[01] (\d{3})/.exec(primeira);
+  const m = /^HTTP\/1\.[01] (\d{3})(?: |$)/.exec(primeira);
   if (!m || m[1].startsWith("1")) throw new FalhaRede("linha de status inválida");
   const cabecalhos = new Map<string, string>();
   for (const linha of resto) {
@@ -125,7 +127,10 @@ export function lerResposta(entrada: Uint8Array, maxBytes: number): Resposta {
   let corpo = bruto.subarray(fimCabecalho + 4);
   if ((cabecalhos.get("transfer-encoding") ?? "").toLowerCase().includes("chunked")) corpo = semPedacos(corpo, maxBytes);
   else {
-    const declarado = Number(cabecalhos.get("content-length"));
+    // Content-Length repetido só vale se todos os valores forem iguais ("2, 2"); diferentes, a resposta é ambígua.
+    const valores = (cabecalhos.get("content-length") ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+    if (valores.length && valores.some((v) => v !== valores[0])) throw new FalhaRede("content-length ambíguo");
+    const declarado = valores.length ? Number(valores[0]) : NaN;
     if (Number.isInteger(declarado) && declarado >= 0 && declarado < corpo.length) corpo = corpo.subarray(0, declarado);
   }
   return { status: Number(m[1]), cabecalhos, corpo: corpo.subarray(0, maxBytes) };
@@ -191,7 +196,7 @@ export function transporteDeno(userAgent: string, rede: Rede = REDE_DENO): Pedir
       if (!enderecoPublico(remoto.hostname)) throw new EnderecoNaoPublico("endereço que não é público");
       let canal: Deno.Conn = conexao;
       if (https) {
-        canal = await comPrazo(rede.startTls(conexao as Deno.TcpConn, { hostname: host }), prazo);
+        canal = await comPrazo(rede.startTls(conexao as Deno.TcpConn, { hostname: host }), prazo, (tardio) => tardio.close());
         conexao = canal;
       }
       await comPrazo(escreverTudo(canal, pedidoGet(url, userAgent)), prazo);
@@ -213,56 +218,79 @@ async function escreverTudo(c: Deno.Conn, dados: Uint8Array): Promise<void> {
   while (enviado < dados.length) enviado += await c.write(dados.subarray(enviado));
 }
 
-// Se a resposta já chegou inteira: Content-Length completo, ou o último pedaço do chunked. O site que ignora o
-// "Connection: close" e deixa a conexão aberta não faz a leitura esperar o prazo (pré-revisão do MOT-482).
-export function respostaCompleta(bruto: Uint8Array): boolean {
-  let fim = fimDoCabecalho(bruto, 0);
+// Como saber que a resposta terminou, decidido uma vez quando o cabeçalho final chega (depois dos 1xx): pelo
+// Content-Length, pelo último pedaço do chunked, ou só quando o site fecha.
+type PlanoDeFim = { tipo: "tamanho"; fim: number } | { tipo: "pedacos"; inicio: number } | { tipo: "fechar" };
+
+export function planoDeFim(bruto: Uint8Array): PlanoDeFim | null {
   let base = 0;
-  while (fim >= 0 && /^HTTP\/1\.[01] 1\d\d/.test(new TextDecoder("latin1").decode(bruto.subarray(base, base + 16)))) {
-    base = fim + 4;
-    fim = fimDoCabecalho(bruto, base);
+  for (let n = 0; n < 6; n++) {
+    const fim = fimDoCabecalho(bruto, base);
+    // Cabeçalho acima do teto: a resposta já é inválida; lê até fechar ou ao teto, sem procurar de novo.
+    if (fim < 0) return bruto.length - base >= TETO_CABECALHO ? { tipo: "fechar" } : null;
+    const cabecalho = new TextDecoder("latin1").decode(bruto.subarray(base, fim)).toLowerCase();
+    const status = /^http\/1\.[01] (\d{3})(?: |$)/.exec(cabecalho)?.[1] ?? "";
+    if (status.startsWith("1")) {
+      base = fim + 4;
+      continue;
+    }
+    if (/\r\ntransfer-encoding:[^\r]*chunked/.test(cabecalho)) return { tipo: "pedacos", inicio: fim + 4 };
+    const cl = /\r\ncontent-length:\s*(\d+)\s*(?:\r|$)/.exec(cabecalho);
+    if (cl) return { tipo: "tamanho", fim: fim + 4 + Number(cl[1]) };
+    if (status === "204" || status === "304") return { tipo: "tamanho", fim: fim + 4 };
+    return { tipo: "fechar" };
   }
-  if (fim < 0) return false;
-  const cabecalho = new TextDecoder("latin1").decode(bruto.subarray(base, fim)).toLowerCase();
-  const corpo = bruto.length - (fim + 4);
-  if (/\r\ntransfer-encoding:[^\r]*chunked/.test(cabecalho)) {
-    const cauda = new TextDecoder("latin1").decode(bruto.subarray(Math.max(fim + 4, bruto.length - 7)));
-    return /(^|\r\n)0\r\n\r\n$/.test(cauda) || cauda.endsWith("\r\n0\r\n\r\n");
-  }
-  const cl = /\r\ncontent-length:\s*(\d+)/.exec(cabecalho);
-  if (cl) return corpo >= Number(cl[1]);
-  const status = /^http\/1\.[01] (\d{3})/.exec(cabecalho)?.[1] ?? "";
-  return status === "204" || status === "304"; // sem tamanho declarado: lê até o site fechar (ou o teto, ou o prazo)
+  return { tipo: "fechar" };
 }
 
+function terminou(plano: PlanoDeFim, bruto: Uint8Array): boolean {
+  if (plano.tipo === "tamanho") return bruto.length >= plano.fim;
+  if (plano.tipo === "pedacos") {
+    if (bruto.length - plano.inicio < 5) return false;
+    const cauda = new TextDecoder("latin1").decode(bruto.subarray(Math.max(plano.inicio, bruto.length - 7)));
+    return cauda === "0\r\n\r\n" || cauda.endsWith("\r\n0\r\n\r\n");
+  }
+  return false;
+}
+
+// Se a resposta já chegou inteira (para os testes e para quem tiver o corpo todo na mão).
+export function respostaCompleta(bruto: Uint8Array): boolean {
+  const plano = planoDeFim(bruto);
+  return plano !== null && terminou(plano, bruto);
+}
+
+function temFimDeCabecalho(buf: Uint8Array, de: number, ate: number): boolean {
+  for (let i = de; i + 3 < ate; i++) {
+    if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) return true;
+  }
+  return false;
+}
+
+// Lê até o teto, o fim da conexão ou a resposta completa, num buffer único (sem copiar o que já chegou a cada leitura:
+// site que manda pedaços pequenos fazia o custo crescer com o quadrado do tamanho, revisão da #150). O cabeçalho é
+// procurado só até ser achado; depois, cada leitura custa o tamanho dela.
 async function lerAte(c: Deno.Conn, teto: number, prazo: number): Promise<Uint8Array> {
-  const partes: Uint8Array[] = [];
+  const buf = new Uint8Array(teto);
   let total = 0;
-  const buf = new Uint8Array(64 * 1024);
+  let plano: PlanoDeFim | null = null;
   while (total < teto) {
-    if (total > 0 && respostaCompleta(juntar(partes, total, teto))) break;
     let n: number | null;
     try {
-      n = await comPrazo(c.read(buf), prazo);
+      n = await comPrazo(c.read(buf.subarray(total)), prazo);
     } catch (e) {
       if (e instanceof PrazoEsgotado) throw e;
       if (total > 0) break; // conexão cortada depois de algum dado: usa o que chegou
       throw new FalhaRede(e instanceof Error ? e.name : "erro de leitura");
     }
     if (n === null) break;
-    partes.push(buf.slice(0, n));
+    const antes = total;
     total += n;
+    if (plano === null) {
+      // Só procura o cabeçalho de novo quando um "\r\n\r\n" chegou agora (contando 3 bytes antes): no máximo uma vez por
+      // resposta 1xx e uma pela final, e não a cada pedaço.
+      if (temFimDeCabecalho(buf, Math.max(0, antes - 3), total)) plano = planoDeFim(buf.subarray(0, total));
+    }
+    if (plano !== null && terminou(plano, buf.subarray(0, total))) break;
   }
-  return juntar(partes, total, teto);
-}
-
-function juntar(partes: Uint8Array[], total: number, teto: number): Uint8Array {
-  const junto = new Uint8Array(Math.min(total, teto));
-  let pos = 0;
-  for (const p of partes) {
-    const cabe = Math.min(p.length, junto.length - pos);
-    junto.set(p.subarray(0, cabe), pos);
-    pos += cabe;
-  }
-  return junto;
+  return buf.subarray(0, total);
 }
