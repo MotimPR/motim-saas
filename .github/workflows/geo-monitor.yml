@@ -70,10 +70,12 @@
 # as chaves das IAs continuem só nele (MOT-454). O resultado vai em
 # <rodada>.classificacoes.jsonl, dentro do mesmo artefato cifrado, e o job
 # "gravar" o grava em geo.chamadas_classificacao e geo.classificacoes depois
-# das respostas. A classificação que falha não impede a coleta de subir e ir ao
-# banco, mas deixa a execução vermelha ("Grava a coleta, fica vermelho"). A
-# saída inválida de um juiz vai ao banco como chamada com erro e não deixa
-# vermelho ("Verde, conta no log").
+# das respostas (também quando a gravação delas sai com 5: MOT-492). A
+# classificação que falha não impede a coleta de subir e ir ao banco, mas deixa a
+# execução vermelha ("Grava a coleta, fica vermelho") no job "classificacao",
+# que não paga nada, e não no "rodar" (MOT-492). A saída inválida de um juiz vai
+# ao banco como chamada com erro e não deixa vermelho ("Verde, conta no log").
+# Valor do interruptor que não é "true" nem "false" desliga, com aviso no log.
 #
 # Para remontar e regravar os painéis a partir do banco, sem chamar as IAs
 # (o caso em que o cálculo do painel mudou na main durante uma execução):
@@ -189,6 +191,9 @@ jobs:
       # O nome do artefato, com a tentativa em que ele foi guardado: o "Re-run job" do gravar roda numa tentativa nova
       # e baixa o artefato pelo nome que este job deixou.
       artefato: geo-rodada-${{ github.run_id }}-${{ github.run_attempt }}
+      # O código do classificador (0 com o interruptor desligado; vazio se o passo saiu antes dele): o job
+      # "classificacao" fica vermelho quando ele não é 0 (MOT-492).
+      classificou: ${{ steps.rodar.outputs.classificou }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -233,6 +238,12 @@ jobs:
           GEO_CLASSIFICAR: ${{ vars.GEO_CLASSIFICAR }}
         run: |
           set +e
+          # Valor quase certo no interruptor ("True", " true", "1") deixa a classificação desligada: avisa, sem mostrar o
+          # valor (MOT-492, achado 20 da revisão da #115). Vazio e "false" são o desligado de propósito.
+          if [ -n "$GEO_CLASSIFICAR" ] && [ "$GEO_CLASSIFICAR" != "true" ] && [ "$GEO_CLASSIFICAR" != "false" ]; then
+            echo "::warning::A variável GEO_CLASSIFICAR não é \"true\" nem \"false\": a classificação fica desligada nesta execução."
+            echo "A variável GEO_CLASSIFICAR não é \"true\" nem \"false\": a classificação fica desligada nesta execução." >> "$GITHUB_STEP_SUMMARY"
+          fi
           argumentos=(--dados saida_geo --apply)
           # As entradas passam por conferência de formato antes de virar argumento.
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi
@@ -260,29 +271,29 @@ jobs:
             exit 0
           fi
           # Classificador (MOT-437), com o interruptor ligado: depois da coleta, com qualquer desfecho dela. A falha não
-          # impede as respostas de subirem e irem ao banco, mas deixa a execução vermelha.
+          # impede as respostas de subirem e irem ao banco, e deixa a execução vermelha no job "classificacao", e não
+          # aqui: este job é pago, e o "Re-run failed jobs" de um "rodar" vermelho pagaria a coleta de novo (MOT-492,
+          # achado 45 da revisão da #115). Este passo sai só com o código da coleta.
           classificou=0
           if [ "$GEO_CLASSIFICAR" = "true" ]; then
             python -m motim_crawler.geo.classificar_rodada classificar --dados saida_geo --apply
             classificou=$?
             echo "Classificação terminou com o código $classificou." >> "$GITHUB_STEP_SUMMARY"
             if [ "$classificou" -ne 0 ]; then
-              echo "::error::A classificação falhou (código $classificou): as respostas sobem e vão ao banco do mesmo jeito (ver o log do passo)."
+              echo "::error::A classificação falhou (código $classificou): as respostas sobem e vão ao banco do mesmo jeito, e o job \"classificacao\" deixa a execução vermelha (ver o log deste passo)."
             fi
           fi
+          echo "classificou=$classificou" >> "$GITHUB_OUTPUT"
           # 5 é rodada parcial: todo motor respondeu alguma coisa e parte das perguntas ficou sem resposta. As respostas
           # gravadas valem; a execução fica verde, com aviso.
           if [ "$codigo" -eq 5 ]; then
             echo "::warning::Rodada parcial: parte das perguntas ficou sem resposta (ver o log do passo)."
             echo "Rodada parcial: parte das perguntas ficou sem resposta (ver o log do passo)." >> "$GITHUB_STEP_SUMMARY"
-            exit "$classificou"
+            exit 0
           fi
-          if [ "$codigo" -eq 0 ]; then
-            exit "$classificou"
-          fi
-          # Qualquer outro código diferente de zero deixa a execução vermelha: 1 (nada gravado, motor parado ou motor sem
-          # nenhuma resposta) e 7 (chave ausente). Rodada ou motor que não rodou não pode passar por rodada sem menção.
-          # As respostas que foram gravadas sobem como artefato cifrado do mesmo jeito.
+          # 0 sai verde. Qualquer outro código diferente de zero deixa a execução vermelha: 1 (nada gravado, motor parado
+          # ou motor sem nenhuma resposta) e 7 (chave ausente). Rodada ou motor que não rodou não pode passar por rodada
+          # sem menção. As respostas que foram gravadas sobem como artefato cifrado do mesmo jeito.
           exit "$codigo"
       # Cifra antes de subir: o artefato de um repositório público pode ser baixado por qualquer um. Só a chave pública
       # está aqui; quem abre é o job gravar. Sem a variável, o passo fica vermelho e nada sobe.
@@ -304,6 +315,24 @@ jobs:
           # 7 dias: é a janela do "Re-run job" do gravar. O arquivo é cifrado; guardar mais não vaza nada.
           retention-days: 7
           if-no-files-found: error
+
+  # A falha do classificador (MOT-437) deixa a execução vermelha AQUI, e não no "rodar", que é pago (MOT-492, achado 45
+  # da revisão da #115): com o "rodar" verde, o "Re-run failed jobs" repete só este job, que não tem segredo, checkout
+  # nem IA, e só lê o código que o "rodar" deixou. Repetir este job é grátis. A decisão do Felipe fica: "Grava a
+  # coleta, fica vermelho".
+  classificacao:
+    needs: rodar
+    if: ${{ !cancelled() && needs.rodar.outputs.classificou != '' && needs.rodar.outputs.classificou != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Deixar a execução vermelha
+        env:
+          CLASSIFICOU: ${{ needs.rodar.outputs.classificou }}
+        run: |
+          [[ "$CLASSIFICOU" =~ ^[0-9]+$ ]] || CLASSIFICOU="fora do formato"
+          echo "::error::A classificação falhou (código $CLASSIFICOU). As respostas foram ao banco do mesmo jeito; o log está no passo \"Rodar o pool nas IAs\". Repetir este job não chama as IAs."
+          exit 1
 
   # "so_gravar" fora da main: os outros dois jobs não rodam, e a execução ficaria verde sem fazer nada.
   so_gravar_fora_da_main:
@@ -356,14 +385,22 @@ jobs:
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         # Qualquer saída diferente de zero deixa a execução vermelha, inclusive 5 (gravou o resto, mas ficaram linhas
-        # fora do banco).
-        run: python -m motim_crawler.geo.banco --dados saida_geo
-      # Os rótulos do classificador (MOT-437), presos às respostas que o passo de cima acabou de gravar: só com ele
-      # verde. Sem arquivo de classificações (interruptor desligado), sai verde sem nenhuma requisição. A falha deixa a
-      # execução vermelha, mas não impede o painel, que não lê os rótulos.
+        # fora do banco). O código vai no output, para os rótulos rodarem também com o 5 (MOT-492).
+        run: |
+          set +e
+          python -m motim_crawler.geo.banco --dados saida_geo
+          codigo=$?
+          echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
+          exit "$codigo"
+      # Os rótulos do classificador (MOT-437), presos às respostas que o passo de cima acabou de gravar: com ele verde,
+      # ou com o código 5 dele (linhas descartadas ou ilegíveis; o resto da rodada está no banco). Sem o 5, os rótulos
+      # pagos da rodada inteira se perderiam: o re-run repete o 5, e o artefato some em 7 dias (MOT-492, achado 50 da
+      # revisão da #115). Um rótulo de resposta que ficou fora do banco derruba só a marca dele (vermelho). Sem arquivo
+      # de classificações (interruptor desligado), sai verde sem nenhuma requisição. A falha deixa a execução vermelha,
+      # mas não impede o painel, que não lê os rótulos.
       - name: Gravar os rótulos do classificador
         id: rotulos
-        if: ${{ !cancelled() && steps.gravar.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.gravar.outcome == 'success' || steps.gravar.outputs.codigo == '5') }}
         env:
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
