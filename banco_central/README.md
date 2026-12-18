@@ -117,10 +117,10 @@ Todo membro vê e lança as matérias de todos os clientes (decisão do Felipe, 
 - `clipping.tier_por_setor` e `clipping.tier_por_cliente`: as exceções de um veículo, com tier, subtipo, motivo, quem e quando;
 - `clipping.curadores`: os e-mails @motim.cc que mudam a régua. Entram por dado, como dono do banco; nome de pessoa não entra no repositório;
 - `clipping.tier_historico`: uma linha por mudança da régua (padrão do veículo, exceção de setor ou de cliente, setor do cliente), gravada por gatilho em qualquer caminho (`origem` "app" com conta logada, "direto" na carga com a chave secreta). Recusa update, delete e truncate, também do dono;
-- `clipping.tier_efetivo(materia)`: o tier, o subtipo e a camada (`materia`, `cliente`, `setor`, `veiculo`; nulos sem tier), para membro. A regra mora na interna `clipping.tier_calculado(marca, veiculo, tier da matéria)`;
+- `clipping.tier_efetivo(materia)`: o tier, o subtipo e a camada (`materia`, `cliente`, `setor`, `veiculo`; nulos sem tier), para membro. A regra mora na interna `clipping.tier_calculado(marca, veiculo, tier da matéria)`. Quando a matéria decide com tier 2, o subtipo vem só da camada logo abaixo dela, se essa também der 2 (decisão do Felipe na revisão da #152, 18/12/2026);
 - `clipping.definir_setor`, `definir_setor_do_cliente`, `definir_tier_veiculo`, `definir_tier_setor` e `definir_tier_cliente`: as rotas de escrita da régua, só para curador (senão 42501); tier nulo tira a exceção ou o padrão.
 
-`clipping.listar_materias` não muda: a tela passa ao tier efetivo no MOT-519, e a matriz de veículos entra no MOT-517 (com a chave secreta, direto nas tabelas; o histórico registra).
+`clipping.listar_materias` não muda: a tela passa ao tier efetivo no MOT-519, e a matriz de veículos entra no MOT-517 (com a chave secreta, direto nas tabelas; o histórico registra). A chave secreta insere e troca setores; nas exceções insere sem `definido_por` e troca só tier, subtipo, motivo e `definido_em`, nunca a chave da exceção nem o autor; não apaga exceção. Quem aplica a migração precisa de BYPASSRLS, porque o histórico tem RLS forçada: o topo do arquivo confere e aborta sem ele.
 
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 

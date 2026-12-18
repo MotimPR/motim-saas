@@ -12,23 +12,28 @@
 --   c3 tier_efetivo e e_curador security definer stable; definir_* security definer volatile; todas com search_path
 --      vazio e dono com bypassrls; tier_calculado security invoker stable com search_path vazio
 --   c4 RLS ligada e forçada nas 9 tabelas; as 4 políticas novas só de select, só para authenticated, por
---      saas.e_membro(); curadores sem política; service_role com select, insert e update (e só isso) em setores,
---      tier_por_setor e tier_por_cliente, só select no histórico e nada em curadores
+--      saas.e_membro(); curadores sem política; service_role com select, insert e update (e só isso) em setores; nas
+--      exceções, select, insert sem definido_por e update só de tier, subtipo, motivo e definido_em; só select no
+--      histórico e nada em curadores
 --   c5 a regra das camadas: veículo, setor, cliente e matéria, cada um decidindo; o subtipo da camada que decide, e o
 --      da primeira camada abaixo com tier 2 quando a matéria decide; tudo nulo sem tier; cliente sem setor não usa a
---      camada de setor; o critério do card (exceção do cliente devolve o tier dela e a camada "cliente")
+--      camada de setor; o critério do card (exceção do cliente devolve o tier dela e a camada "cliente"); a matéria 2
+--      sobre um cliente 3 fica sem subtipo, mesmo com o veículo 2 ("Só a camada logo abaixo")
 --   c6 tier_efetivo: membro lê uma linha; não membro e matéria excluída ou inexistente, zero linhas; anon não executa
 --   c7 curador: definir_setor (o mesmo setor em outra caixa devolve o mesmo id), definir_setor_do_cliente,
---      definir_tier_veiculo, definir_tier_setor e definir_tier_cliente gravam, com definido_por; tier nulo tira a exceção
+--      definir_tier_veiculo (também a troca só do subtipo), definir_tier_setor e definir_tier_cliente gravam, com
+--      definido_por; tier nulo tira a exceção; o curador cujo e-mail no auth.users tem maiúscula também muda a régua
 --   c8 membro que não é curador, curador inativo, conta de outro domínio e conta por senha nova recebem 42501 nas 5
 --      definir_*; nada foi gravado
 --   c9 a entrada fora da regra é recusada: tier 2 sem subtipo, subtipo fora do tier 2, subtipo inventado, tier 4,
 --      motivo vazio (23514) ou nulo (23502), setor e veículo inexistentes (23503 / P0002), setor vazio, curador de outro
 --      domínio, setor repetido em outra caixa
---   c10 o histórico: cada mudança da régua (padrão do veículo, exceção de setor e de cliente, inclusão, troca e tirada,
---      setor do cliente) vira uma linha com antes, depois, motivo, quem e origem; mudança sem efeito não vira linha; o
---      histórico recusa update, delete e truncate, mesmo do dono
---   c11 service_role grava setor e exceção direto na tabela (o histórico registra origem "direto" e quem nulo), não
+--   c10 o histórico: cada mudança da régua (padrão do veículo, troca só do subtipo, exceção de setor e de cliente,
+--      inclusão, troca e tirada, setor do cliente com o de antes, veículo apagado) vira uma linha com antes, depois,
+--      motivo, quem e origem; mudança sem efeito não vira linha; o histórico recusa update, delete e truncate, mesmo do
+--      dono
+--   c11 service_role grava setor e exceção direto na tabela (o histórico registra origem "direto" e quem nulo, também
+--      na troca só do subtipo do veículo), troca tier e motivo da exceção mas não a chave nem definido_por (42501), não
 --      apaga exceção, não lê curadores, não grava no histórico e não executa as definir_* nem tier_efetivo
 --   c12 o que não muda: listar_materias com as mesmas colunas de antes, e a matéria lançada pelo app segue com o tier do
 --      formulário
@@ -61,6 +66,7 @@ declare
   u_inat   uuid := '00000000-0000-4000-8000-0000000e0003';  -- curador inativo
   u_fora   uuid := '00000000-0000-4000-8000-0000000e0004';  -- Google de outro domínio, na lista de curadores? não pode
   u_senha  uuid := '00000000-0000-4000-8000-0000000e0005';  -- conta por senha nova de @motim.cc, na lista de curadores
+  u_maiusc uuid := '00000000-0000-4000-8000-0000000e0006';  -- curador cujo e-mail no auth.users tem maiúscula
   v_reg bigint; v_esp bigint; v_sem bigint; v_t1 bigint;
   s_a bigint; s_b bigint;
   m_a bigint; m_b bigint; m_c bigint; m_d bigint; m_e bigint; m_f bigint; m_g bigint; m_exc bigint;
@@ -113,7 +119,8 @@ begin
     (u_membro, 'teste-clip4-membro@motim.cc', now(), 'authenticated', 'authenticated'),
     (u_inat,   'teste-clip4-inativo@motim.cc', now(), 'authenticated', 'authenticated'),
     (u_fora,   'teste-clip4@outro.example', now(), 'authenticated', 'authenticated'),
-    (u_senha,  'teste-clip4-senha@motim.cc', now(), 'authenticated', 'authenticated');
+    (u_senha,  'teste-clip4-senha@motim.cc', now(), 'authenticated', 'authenticated'),
+    (u_maiusc, 'Teste-Clip4-Maiusc@motim.cc', now(), 'authenticated', 'authenticated');
   insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at) values
     (gen_random_uuid(), u_cur, 'google', 'teste-e-1',
      '{"email": "teste-clip4@motim.cc", "email_verified": true, "custom_claims": {"hd": "motim.cc"}}', now(), now()),
@@ -124,9 +131,12 @@ begin
     (gen_random_uuid(), u_fora, 'google', 'teste-e-4',
      '{"email": "teste-clip4@outro.example", "email_verified": true, "custom_claims": {"hd": "outro.example"}}', now(), now()),
     (gen_random_uuid(), u_senha, 'email', 'teste-e-5',
-     '{"email": "teste-clip4-senha@motim.cc", "email_verified": true}', now(), now());
+     '{"email": "teste-clip4-senha@motim.cc", "email_verified": true}', now(), now()),
+    (gen_random_uuid(), u_maiusc, 'google', 'teste-e-6',
+     '{"email": "Teste-Clip4-Maiusc@motim.cc", "email_verified": true, "custom_claims": {"hd": "motim.cc"}}', now(), now());
   insert into clipping.curadores (email, ativo) values
-    ('teste-clip4@motim.cc', true), ('teste-clip4-inativo@motim.cc', false), ('teste-clip4-senha@motim.cc', true);
+    ('teste-clip4@motim.cc', true), ('teste-clip4-inativo@motim.cc', false), ('teste-clip4-senha@motim.cc', true),
+    ('teste-clip4-maiusc@motim.cc', true);
 
   -- c1: nenhum privilégio para anon e authenticated
   r := r || jsonb_build_object('c1', case when not exists (
@@ -195,7 +205,8 @@ begin
           tem := tem || case when tem = '' then '' else ',' end || priv;
         end if;
       end loop;
-      esperado := case tab when 'tier_historico' then 'select' when 'curadores' then '' else 'select,insert,update' end;
+      esperado := case tab when 'tier_historico' then 'select' when 'curadores' then ''
+                           when 'setores' then 'select,insert,update' else 'select' end;
       if tem <> esperado then
         falhou := falhou || format(' %s=%s;', tab, tem);
       end if;
@@ -214,6 +225,28 @@ begin
                   and (cmd <> 'SELECT' or roles <> '{authenticated}')) then
       falhou := falhou || ' políticas;';
     end if;
+    -- nas exceções, update só de tier, subtipo, motivo e definido_em; insert de tudo menos definido_por
+    declare
+      col text; tem_upd text := ''; tem_ins text := '';
+    begin
+      foreach tab in array array['tier_por_setor', 'tier_por_cliente'] loop
+        for col in select a.attname from pg_attribute a
+                    where a.attrelid = ('clipping.' || tab)::regclass and a.attnum > 0 and not a.attisdropped
+                    order by a.attname loop
+          if has_column_privilege('service_role', 'clipping.' || tab, col, 'update') then
+            tem_upd := tem_upd || tab || '.' || col || ',';
+          end if;
+          if not has_column_privilege('service_role', 'clipping.' || tab, col, 'insert') then
+            tem_ins := tem_ins || tab || '.' || col || ',';
+          end if;
+        end loop;
+      end loop;
+      if tem_upd <> 'tier_por_setor.definido_em,tier_por_setor.motivo,tier_por_setor.subtipo_tier2,tier_por_setor.tier,'
+                    'tier_por_cliente.definido_em,tier_por_cliente.motivo,tier_por_cliente.subtipo_tier2,tier_por_cliente.tier,'
+         or tem_ins <> 'tier_por_setor.definido_por,tier_por_cliente.definido_por,' then
+        falhou := falhou || format(' colunas: update=%s sem insert=%s;', tem_upd, tem_ins);
+      end if;
+    end;
     if has_any_column_privilege('service_role', 'clipping.veiculos', 'update') is not true
        or has_table_privilege('service_role', 'clipping.veiculos', 'delete') then
       falhou := falhou || ' veiculos;';
@@ -244,6 +277,13 @@ begin
   t := (select coalesce(subtipo_tier2, '') || '|' || camada from clipping.tier_calculado('teste-clip4-b', v_reg, 2::smallint));
   if t <> 'especializado|materia' then
     falhas := falhas || ' subtipo da camada abaixo deu ' || t || ';';
+  end if;
+  -- só a camada logo abaixo (DECIDIDO na revisão da #152): matéria 2, cliente 3, veículo 2 regional_premium = sem subtipo
+  update clipping.tier_por_cliente set tier = 3, subtipo_tier2 = null where marca = 'teste-clip4-b' and veiculo_id = v_reg;
+  t := (select coalesce(tier::text, '') || '|' || coalesce(subtipo_tier2, '') || '|' || camada
+          from clipping.tier_calculado('teste-clip4-b', v_reg, 2::smallint));
+  if t <> '2||materia' then
+    falhas := falhas || ' matéria 2 sobre cliente 3 e veículo 2 deu ' || t || ';';
   end if;
   delete from clipping.tier_por_cliente where marca = 'teste-clip4-b' and veiculo_id = v_reg;
   -- tier 1 e 3 nunca levam subtipo, nem quando uma camada abaixo é 2
@@ -296,6 +336,11 @@ begin
     if t <> '' or (select tier_padrao || subtipo_tier2 from clipping.veiculos where id = v_sem) <> '2especializado' then
       falhas := falhas || ' tier do veículo ' || t || ';';
     end if;
+    -- a troca só do subtipo também é mudança da régua
+    t := pg_temp.um(format('select clipping.definir_tier_veiculo(%s, 2::smallint, ''regional_premium'')::text', v_sem), 'authenticated', u_cur);
+    if t <> '' or (select tier_padrao || subtipo_tier2 from clipping.veiculos where id = v_sem) <> '2regional_premium' then
+      falhas := falhas || ' subtipo do veículo ' || t || ';';
+    end if;
     t := pg_temp.um(format('select clipping.definir_tier_setor(%s, %s, 1::smallint, null, '' topo do setor novo '')::text',
                            s_novo, v_sem), 'authenticated', u_cur);
     if t <> '' or not exists (select 1 from clipping.tier_por_setor where setor_id = s_novo::bigint and veiculo_id = v_sem
@@ -332,6 +377,11 @@ begin
     t := pg_temp.um('select clipping.definir_setor_do_cliente(''teste-clip4-b'', null)::text', 'authenticated', u_cur);
     if t <> '' or (select setor_id from clipping.clientes where marca = 'teste-clip4-b') is not null then
       falhas := falhas || ' tirar setor do cliente ' || t || ';';
+    end if;
+    -- o curador cujo e-mail no auth.users tem maiúscula (a lista guarda em minúscula)
+    t := pg_temp.um('select clipping.definir_setor(''Setor de teste 4 maiuscula'')::text', 'authenticated', u_maiusc);
+    if t !~ '^\d+$' then
+      falhas := falhas || ' curador com maiúscula=' || t || ';';
     end if;
   end;
   r := r || jsonb_build_object('c7', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
@@ -429,15 +479,22 @@ begin
       into h
       from clipping.tier_historico where mudado_por = u_cur and origem = 'app';
     if h is distinct from
-       'setor_do_cliente:->-:->-:- veiculo:->2:->especializado:- setor:->1:->-:topo do setor novo cliente:->3:->-:pedido '
+       'setor_do_cliente:->-:->-:- veiculo:->2:->especializado:- veiculo:2>2:especializado>regional_premium:- '
+       'setor:->1:->-:topo do setor novo cliente:->3:->-:pedido '
        'cliente:3>2:->regional_premium:troca cliente:2>-:regional_premium>-:troca setor:1>-:->-:topo do setor novo '
-       'veiculo:2>-:especializado>-:- setor_do_cliente:->-:->-:-' then
+       'veiculo:2>-:regional_premium>-:- setor_do_cliente:->-:->-:-' then
       falhas := falhas || ' linhas do curador: ' || coalesce(h, '<nenhuma>') || ';';
     end if;
     if exists (select 1 from clipping.tier_historico where mudado_por = u_cur
                and (mudado_em is null or (camada in ('cliente', 'setor_do_cliente') and marca is distinct from 'teste-clip4-b')
                     or (camada in ('veiculo', 'setor', 'cliente') and veiculo_id is distinct from v_sem))) then
       falhas := falhas || ' quem, quando ou o quê;';
+    end if;
+    -- o setor do cliente: o de antes e o novo
+    if (select string_agg(coalesce(setor_antes_id::text, '-') || '>' || coalesce(setor_id::text, '-'), ' ' order by id)
+          from clipping.tier_historico where mudado_por = u_cur and camada = 'setor_do_cliente')
+       is distinct from (select '->' || s.id || ' ' || s.id || '>-' from clipping.setores s where s.nome = 'Setor de teste 4 Novo') then
+      falhas := falhas || ' setor de antes;';
     end if;
     -- mudança sem efeito não vira linha
     select count(*) into antes from clipping.tier_historico;
@@ -455,6 +512,17 @@ begin
        or exists (select 1 from clipping.tier_historico where camada = 'veiculo' and veiculo_id = v_sem and origem = 'direto') then
       falhas := falhas || ' inserções diretas;';
     end if;
+    -- o veículo com tier padrão apagado (só o dono apaga, como na junção da saas_clipping_3) fica no histórico
+    declare
+      v_apagar bigint;
+    begin
+      insert into clipping.veiculos (nome, tier_padrao) values ('Veículo de teste 4 apagar', 1) returning id into v_apagar;
+      delete from clipping.veiculos where id = v_apagar;
+      if not exists (select 1 from clipping.tier_historico where camada = 'veiculo' and veiculo_id = v_apagar
+                     and tier_antes = 1 and tier_depois is null) then
+        falhas := falhas || ' delete do veículo fora do histórico;';
+      end if;
+    end;
     -- só cresce, mesmo para o dono
     begin
       update clipping.tier_historico set motivo = 'apagado';
@@ -506,6 +574,30 @@ begin
                              and origem = 'direto' and tier_antes = 2 and subtipo_antes = 'especializado' and tier_depois = 1) then
     falhas := falhas || ' padrão do veículo pela carga=' || t || ';';
   end if;
+  -- a troca só do subtipo, direto pela carga, entra no histórico
+  t := pg_temp.um(format('with u as (update clipping.veiculos set subtipo_tier2 = ''especializado'' where id = %s returning 1) select count(*)::text from u', v_reg),
+                  'service_role', null);
+  if t <> '1' or not exists (select 1 from clipping.tier_historico where camada = 'veiculo' and veiculo_id = v_reg
+                             and origem = 'direto' and tier_antes = 2 and tier_depois = 2
+                             and subtipo_antes = 'regional_premium' and subtipo_depois = 'especializado') then
+    falhas := falhas || ' subtipo do veículo pela carga=' || t || ';';
+  end if;
+  -- a carga troca tier e motivo da exceção, mas não a chave dela nem o autor
+  t := pg_temp.um(format('with u as (update clipping.tier_por_cliente set tier = 3, motivo = ''matriz nova'' where marca = ''teste-clip4-b'' and veiculo_id = %s returning 1) select count(*)::text from u', v_esp),
+                  'service_role', null);
+  if t <> '1' then falhas := falhas || ' trocar tier da exceção=' || t || ';'; end if;
+  foreach x in array array[
+      format('update clipping.tier_por_cliente set veiculo_id = %s where marca = ''teste-clip4-b'' and veiculo_id = %s', v_sem, v_esp),
+      format('update clipping.tier_por_cliente set marca = ''teste-clip4-a'' where marca = ''teste-clip4-b'' and veiculo_id = %s', v_esp),
+      format('update clipping.tier_por_cliente set definido_por = %L where marca = ''teste-clip4-b''', u_cur),
+      format('update clipping.tier_por_setor set setor_id = %s where setor_id = %s', s_b, s_a),
+      format('update clipping.tier_por_setor set veiculo_id = %s where setor_id = %s', v_sem, s_a),
+      format('update clipping.tier_por_setor set definido_por = %L where setor_id = %s', u_cur, s_a),
+      format('insert into clipping.tier_por_cliente (marca, veiculo_id, tier, motivo, definido_por) values (''teste-clip4-c'', %s, 1, ''m'', %L)', v_esp, u_cur),
+      format('insert into clipping.tier_por_setor (setor_id, veiculo_id, tier, motivo, definido_por) values (%s, %s, 1, ''m'', %L)', s_b, v_esp, u_cur)] loop
+    t := pg_temp.um('with q as (' || x || ' returning 1) select count(*)::text from q', 'service_role', null);
+    if t <> 'ERRO 42501' then falhas := falhas || format(' [%s] deu %s;', left(x, 70), t); end if;
+  end loop;
   r := r || jsonb_build_object('c11', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- c12: o que não muda

@@ -37,8 +37,9 @@
 --     padrão do veículo).
 --
 -- O subtipo: na camada que decide com tier 2 ele vem dela. Quando quem decide é a matéria (materias.tier = 2, sem
--- subtipo), ele vem da primeira camada abaixo (cliente, setor, veículo) que também dá tier 2 para o veículo; sem
--- nenhuma, fica nulo (o painel mostra "sem subtipo").
+-- subtipo), ele vem só da camada logo abaixo, a que decidiria sem a matéria (cliente, senão setor, senão veículo): se
+-- ela der tier 2, o subtipo dela; se der outro tier, ou se não houver camada, fica nulo (o painel mostra "sem
+-- subtipo"). Decisão do Felipe na revisão da #152, 18/12/2026: "Só a camada logo abaixo".
 --
 -- O que não muda: clipping.listar_materias segue igual (mesmas colunas, tier e tier_padrao), e o app lê como hoje; a
 -- tela passa a usar o tier efetivo no MOT-519. incluir_materia e corrigir_materia não mudam: o tier da matéria segue
@@ -48,11 +49,27 @@
 --   - anon: nada;
 --   - authenticated: execute só em tier_efetivo e nas cinco definir_*, além das quatro rotas de antes; nenhum grant de
 --     tabela nem de coluna. As políticas de select por saas.e_membro() nas tabelas novas não têm efeito sem grant;
---   - service_role (as cargas, com a chave secreta; o MOT-517 carrega a matriz): select, insert e update em setores,
---     tier_por_setor e tier_por_cliente, update na coluna nova de veículos e de clientes pelos grants de tabela que já
---     existem, e só select no histórico. Nada em curadores. Nenhum delete: a exceção sai pela definir_* do curador;
+--   - service_role (as cargas, com a chave secreta; o MOT-517 carrega a matriz): select, insert e update em setores;
+--     nas exceções (tier_por_setor e tier_por_cliente), select, insert sem definido_por e update só de tier,
+--     subtipo_tier2, motivo e definido_em: a chave da exceção (veículo, setor, cliente) não muda por update, para o
+--     histórico não perder a exceção que some, e definido_por só a definir_* grava (com o auth.uid() do curador).
+--     Update na coluna nova de veículos e de clientes pelos grants de tabela que já existem, e só select no histórico.
+--     Nada em curadores. Nenhum delete: a exceção sai pela definir_* do curador;
 --   - o histórico não aceita update nem delete de ninguém (gatilho), nem do dono.
 -- Os esquemas banco_central, saas e geo não são tocados.
+--
+-- Aplicar só numa transação (apply_migration do Supabase, ou psql -1 -v ON_ERROR_STOP=1): uma segunda aplicação para
+-- no primeiro "add column", sem gravar nada. As tabelas novas têm RLS forçada sem política de escrita: quem aplica
+-- (o dono das funções security definer) precisa de BYPASSRLS, e a trava abaixo confere isso antes de tudo. Em
+-- 18/12/2026 o postgres de produção tinha BYPASSRLS [medido na revisão da #152].
+
+do $conferir$
+begin
+  if not coalesce((select r.rolbypassrls or r.rolsuper from pg_roles r where r.rolname = current_user), false) then
+    raise exception 'MOT-511: quem aplica (%) não tem BYPASSRLS; as funções da régua não conseguiriam escrever', current_user;
+  end if;
+end;
+$conferir$;
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- clipping.veiculos: o subtipo do Tier 2
@@ -158,6 +175,7 @@ create table clipping.tier_historico (
   camada         text not null,
   veiculo_id     bigint,
   setor_id       bigint,
+  setor_antes_id bigint,
   marca          text,
   tier_antes     smallint,
   subtipo_antes  text,
@@ -170,7 +188,7 @@ create table clipping.tier_historico (
 create index tier_historico_veiculo on clipping.tier_historico (veiculo_id, mudado_em desc);
 
 comment on table clipping.tier_historico is
-  'Uma linha por mudança da régua de tier, gravada por gatilho: o padrão do veículo (camada veiculo), a exceção de um setor (setor) ou de um cliente (cliente), e o setor de um cliente (setor_do_cliente; setor_id é o novo). mudado_por é o auth.uid() (nulo na chave secreta); origem "app" quando há conta logada (só as definir_* escrevem com ela), "direto" na carga. Sem chave estrangeira: o histórico sobrevive ao que descreve. Só cresce: update e delete são recusados.';
+  'Uma linha por mudança da régua de tier, gravada por gatilho: o padrão do veículo (camada veiculo), a exceção de um setor (setor) ou de um cliente (cliente), e o setor de um cliente (setor_do_cliente; setor_antes_id é o de antes e setor_id o novo). O delete de um veículo com tier padrão também entra (tier_depois nulo). mudado_por é o auth.uid() (nulo na chave secreta); origem "app" quando há conta logada (só as definir_* escrevem com ela), "direto" na carga. Sem chave estrangeira: o histórico sobrevive ao que descreve. Só cresce: update e delete são recusados.';
 
 -- quem escreve: o gatilho, como dono (security definer). Ninguém executa direto.
 create function clipping.gravar_tier_historico() returns trigger
@@ -183,6 +201,14 @@ declare
   v_origem text := case when auth.uid() is not null then 'app' else 'direto' end;
 begin
   if tg_table_name = 'veiculos' then
+    if tg_op = 'DELETE' then
+      if old.tier_padrao is null then
+        return null;
+      end if;
+      insert into clipping.tier_historico (mudado_por, origem, camada, veiculo_id, tier_antes, subtipo_antes)
+        values (v_por, v_origem, 'veiculo', old.id, old.tier_padrao, old.subtipo_tier2);
+      return null;
+    end if;
     if tg_op = 'INSERT' and new.tier_padrao is null then
       return null;
     end if;
@@ -202,8 +228,9 @@ begin
     if tg_op = 'INSERT' and new.setor_id is null then
       return null;
     end if;
-    insert into clipping.tier_historico (mudado_por, origem, camada, marca, setor_id)
-      values (v_por, v_origem, 'setor_do_cliente', new.marca, new.setor_id);
+    insert into clipping.tier_historico (mudado_por, origem, camada, marca, setor_antes_id, setor_id)
+      values (v_por, v_origem, 'setor_do_cliente', new.marca, case when tg_op = 'UPDATE' then old.setor_id end,
+              new.setor_id);
   elsif tg_table_name = 'tier_por_setor' then
     insert into clipping.tier_historico (mudado_por, origem, camada, veiculo_id, setor_id, tier_antes, subtipo_antes,
                                          tier_depois, subtipo_depois, motivo)
@@ -229,7 +256,7 @@ $$;
 
 revoke all on function clipping.gravar_tier_historico() from public, anon, authenticated, service_role;
 
-create trigger veiculos_tier_historico after insert or update of tier_padrao, subtipo_tier2 on clipping.veiculos
+create trigger veiculos_tier_historico after insert or update of tier_padrao, subtipo_tier2 or delete on clipping.veiculos
   for each row execute function clipping.gravar_tier_historico();
 create trigger clientes_setor_historico after insert or update of setor_id on clipping.clientes
   for each row execute function clipping.gravar_tier_historico();
@@ -272,7 +299,11 @@ revoke all on table clipping.setores, clipping.tier_por_setor, clipping.tier_por
   clipping.tier_historico from public, anon, authenticated, service_role;
 revoke all on sequence clipping.setores_id_seq, clipping.tier_historico_id_seq from public, anon, authenticated, service_role;
 
-grant select, insert, update on table clipping.setores, clipping.tier_por_setor, clipping.tier_por_cliente to service_role;
+grant select, insert, update on table clipping.setores to service_role;
+grant select on table clipping.tier_por_setor, clipping.tier_por_cliente to service_role;
+grant insert (setor_id, veiculo_id, tier, subtipo_tier2, motivo, definido_em) on clipping.tier_por_setor to service_role;
+grant insert (marca, veiculo_id, tier, subtipo_tier2, motivo, definido_em) on clipping.tier_por_cliente to service_role;
+grant update (tier, subtipo_tier2, motivo, definido_em) on clipping.tier_por_setor, clipping.tier_por_cliente to service_role;
 grant select on table clipping.tier_historico to service_role;
 
 create policy setores_leitura_membro on clipping.setores for select to authenticated using ((select saas.e_membro()));
@@ -342,7 +373,8 @@ as $$
   select d.tier,
          case when d.tier = 2 then coalesce(
            d.subtipo,
-           (select c2.subtipo from camadas c2 where c2.tier = 2 and c2.subtipo is not null order by c2.ordem limit 1))
+           -- só a camada logo abaixo da matéria; os checks garantem subtipo só no tier 2, então outro tier dá nulo
+           case when d.camada = 'materia' then (select c2.subtipo from camadas c2 where c2.ordem > 1 order by c2.ordem limit 1) end)
          end,
          d.camada
     from (select 1) um
@@ -350,7 +382,7 @@ as $$
 $$;
 
 comment on function clipping.tier_calculado(text, bigint, smallint) is
-  'A regra das camadas (MOT-511): o tier da matéria, senão a exceção do cliente, senão a do setor do cliente, senão o padrão do veículo. Devolve uma linha: o tier, o subtipo quando o tier é 2 (o da camada que decidiu; se a matéria decidiu, o da primeira camada abaixo que também dá 2) e a camada (materia, cliente, setor, veiculo). Tudo nulo quando nenhuma camada tem tier. Interna.';
+  'A regra das camadas (MOT-511): o tier da matéria, senão a exceção do cliente, senão a do setor do cliente, senão o padrão do veículo. Devolve uma linha: o tier, o subtipo quando o tier é 2 (o da camada que decidiu; se a matéria decidiu, o da camada logo abaixo dela, nulo se essa não der 2) e a camada (materia, cliente, setor, veiculo). Tudo nulo quando nenhuma camada tem tier. Interna.';
 
 revoke all on function clipping.tier_calculado(text, bigint, smallint) from public, anon, authenticated, service_role;
 

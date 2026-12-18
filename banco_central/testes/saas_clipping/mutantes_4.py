@@ -33,8 +33,11 @@ MUTANTES = [
      "      join clipping.tier_por_setor ts on ts.veiculo_id = p_veiculo_id\n     where c.marca = p_marca"),
     ("cliente_de_outra_marca", "     where tc.marca = p_marca and tc.veiculo_id = p_veiculo_id", "     where tc.veiculo_id = p_veiculo_id"),
     ("sem_subtipo_da_camada_abaixo",
-     "           d.subtipo,\n           (select c2.subtipo from camadas c2 where c2.tier = 2 and c2.subtipo is not null order by c2.ordem limit 1))",
-     "           d.subtipo, null)"),
+     "case when d.camada = 'materia' then (select c2.subtipo from camadas c2 where c2.ordem > 1 order by c2.ordem limit 1) end)",
+     "null)"),
+    # a regra antiga (a primeira camada abaixo que der 2), trocada pelo DECIDIDO "Só a camada logo abaixo" (#152)
+    ("regra_antiga_do_subtipo", "where c2.ordem > 1 order by c2.ordem limit 1",
+     "where c2.ordem > 1 and c2.tier = 2 and c2.subtipo is not null order by c2.ordem limit 1"),
     ("subtipo_em_qualquer_tier", "         case when d.tier = 2 then coalesce(", "         case when true then coalesce("),
     ("sem_linha_quando_nao_ha_tier", "    from (select 1) um\n    left join decide d on true;", "    from decide d;"),
     # tier_efetivo
@@ -81,8 +84,8 @@ MUTANTES = [
      "  v_origem text := 'app';"),
     # grants e revokes
     ("service_role_apaga_excecao",
-     "grant select, insert, update on table clipping.setores, clipping.tier_por_setor, clipping.tier_por_cliente to service_role;",
-     "grant select, insert, update, delete on table clipping.setores, clipping.tier_por_setor, clipping.tier_por_cliente to service_role;"),
+     "grant select on table clipping.tier_por_setor, clipping.tier_por_cliente to service_role;",
+     "grant select, delete on table clipping.tier_por_setor, clipping.tier_por_cliente to service_role;"),
     ("service_role_le_curadores", "grant select on table clipping.tier_historico to service_role;",
      "grant select on table clipping.tier_historico, clipping.curadores to service_role;"),
     ("sem_revoke_tabelas_novas",
@@ -98,6 +101,25 @@ MUTANTES = [
     ("sem_force_rls", "alter table clipping.curadores force row level security;\n", ""),
     ("sem_revoke_sequencias",
      "revoke all on sequence clipping.setores_id_seq, clipping.tier_historico_id_seq from public, anon, authenticated, service_role;\n", ""),
+    # achados da revisão da #152
+    ("exceção_update_de_tabela",
+     "grant update (tier, subtipo_tier2, motivo, definido_em) on clipping.tier_por_setor, clipping.tier_por_cliente to service_role;",
+     "grant update on clipping.tier_por_setor, clipping.tier_por_cliente to service_role;"),
+    ("exceção_insert_com_definido_por",
+     "grant insert (marca, veiculo_id, tier, subtipo_tier2, motivo, definido_em) on clipping.tier_por_cliente to service_role;",
+     "grant insert on clipping.tier_por_cliente to service_role;"),
+    ("gatilho_veiculo_sem_coluna_subtipo",
+     "after insert or update of tier_padrao, subtipo_tier2 or delete on clipping.veiculos",
+     "after insert or update of tier_padrao or delete on clipping.veiculos"),
+    ("sem_efeito_ignora_subtipo",
+     "    if tg_op = 'UPDATE' and new.tier_padrao is not distinct from old.tier_padrao\n       and new.subtipo_tier2 is not distinct from old.subtipo_tier2 then",
+     "    if tg_op = 'UPDATE' and new.tier_padrao is not distinct from old.tier_padrao then"),
+    ("curador_sem_lower", "join clipping.curadores c on c.email = lower(u.email)", "join clipping.curadores c on c.email = u.email"),
+    # opcionais feitos
+    ("veiculo_apagado_fora_do_historico", "after insert or update of tier_padrao, subtipo_tier2 or delete on clipping.veiculos",
+     "after insert or update of tier_padrao, subtipo_tier2 on clipping.veiculos"),
+    ("sem_setor_de_antes", "'setor_do_cliente', new.marca, case when tg_op = 'UPDATE' then old.setor_id end,",
+     "'setor_do_cliente', new.marca, null,"),
     ("efetivo_invoker", "language sql\nstable\nsecurity definer\nset search_path = ''\nas $$\n  select t.tier",
      "language sql\nstable\nsecurity invoker\nset search_path = ''\nas $$\n  select t.tier"),
 ]
@@ -109,10 +131,15 @@ EQUIVALENTES = {
                                  "com cliente e setor no mesmo número, o order by ordem empata e o Postgres devolve na "
                                  "ordem do union all (cliente antes); o resultado não é garantido, mas não há ensaio que "
                                  "o separe numa sessão. O setor_antes_do_cliente (ordem 5) é o que prova a ordem"),
-    "subtipo_de_reserva_sem_tier_2": ("where c2.tier = 2 and c2.subtipo is not null", "where c2.subtipo is not null",
-                                      "os checks de subtipo garantem que só tier 2 tem subtipo nas três camadas (e a "
-                                      "camada da matéria não tem subtipo): o filtro tier = 2 é redundante, fica pela "
-                                      "leitura"),
+    "subtipo_de_qualquer_camada_que_decide": ("case when d.camada = 'materia' then (select", "case when true then (select",
+                                              "os checks de subtipo exigem subtipo em todo tier 2 do veículo, do setor e "
+                                              "do cliente: quando uma delas decide com 2, o coalesce já para no subtipo "
+                                              "dela. O ramo só alcança a matéria, que não tem subtipo; o case fica pela "
+                                              "leitura"),
+    "sem_trava_bypassrls": ("  if not coalesce((select r.rolbypassrls or r.rolsuper from pg_roles r where r.rolname = current_user), false) then",
+                            "  if false then",
+                            "o ensaio aplica como postgres, superusuário e com BYPASSRLS: a trava nunca dispara aqui. "
+                            "Fica pela leitura, contra um dono sem BYPASSRLS em produção (medido: tem)"),
 }
 
 
