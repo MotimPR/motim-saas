@@ -99,7 +99,8 @@ def test_campos_da_materia(planilhas):
     assert (b.tipo_conteudo, b.conteudo_original) == ("materia", "entrevista")
     assert (a.conteudo_original, post.conteudo_original, e.conteudo_original) == ("materia", "artigo", "organico")
     assert post.tipo_conteudo == "post_do_veiculo" and post.alcance is None and post.backlink is None
-    assert (e.tipo_conteudo, e.tier, e.midia, e.publicado_em) == ("materia", 2, "site", "2026-01-06")
+    # a mídia entra como está na planilha, só sem os espaços das pontas, como o app grava
+    assert (e.tipo_conteudo, e.tier, e.midia, e.publicado_em) == ("materia", 2, "Site", "2026-01-06")
     # valor ilegível fica nulo e conta como aviso
     assert (f.tier, f.alcance, f.backlink) == (None, None, None)
     # sem tier na planilha, fica nulo: a carga não deduz
@@ -281,3 +282,91 @@ def test_mesmo_veiculo_em_caixas_diferentes_vira_um_so(tmp_path):
     assert sorted(v["nome"] for v in falso.tabelas["veiculos"]) == ["Veículo Cinco", "Veículo Seis"]
     ids = {m["url_canonica"]: m["veiculo_id"] for m in falso.tabelas["materias"]}
     assert ids["https://cinco.test/x"] == ids["https://cinco.test/y"] and ids["https://seis.test/z"] == 1002
+
+
+# --- reentrega da 1ª rodada (revisão N3 de 18/12) --------------------------------------------------------------------
+
+def _uma(url: str, veiculo: str = "Veículo Sete", titulo: str = "T", alcance: str = "1") -> list[str]:
+    return ["2", "1", "01.janeiro", veiculo, "site", "1", titulo, alcance, "não", "matéria", "não", url]
+
+
+def test_esquema_em_maiuscula_grava_em_minuscula_e_passa_no_check(tmp_path):
+    """O check materias_url_original do banco diferencia a caixa: HTTPS:// gravado cru daria 23514 no meio da carga."""
+    linhas = [_uma("HTTPS://veiculo.test/a"), _uma("Http://Veiculo.test/b"), _uma("https:// espaco.test/c"),
+              _uma("HTTPS:/sem-barra.test/d")]
+    linhas = [[str(i), *ln[1:]] for i, ln in enumerate(linhas, 2)]
+    leitura = cp.ler_planilhas([(2025, _csv(tmp_path / "u.csv", CABECALHO_A, linhas))])
+    assert [m.url_original for m in leitura.materias] == ["https://veiculo.test/a", "http://Veiculo.test/b"]
+    assert [(f.numero, f.motivo) for f in leitura.fora] == [("4", "link_nao_http"), ("5", "link_nao_http")]
+    falso = PostgrestFalso()
+    falso.tabelas["clientes"].append({"id": 1001, "marca": "cliente-x", "nome": "Cliente X"})
+    assert cp.carregar(_api(falso), leitura.materias, "cliente-x", "").inseridas == 2
+
+
+def test_falso_recusa_url_original_fora_do_check():
+    falso = PostgrestFalso()
+    falso.tabelas["clientes"].append({"id": 1001, "marca": "cliente-x", "nome": "Cliente X"})
+    with pytest.raises(ErroApi):
+        _api(falso).inserir("materias", [{"marca": "cliente-x", "url_canonica": "x", "url_original": "HTTPS://a.test"}],
+                            "marca,url_canonica", "gravar matérias")
+    assert falso.tabelas["materias"] == []
+
+
+def test_recusa_antes_da_saas_clipping_3_sem_gravar_nada(planilhas):
+    """Dois veículos que só diferem na caixa = a migração do MOT-490 não foi aplicada: a carga recusa antes de
+    qualquer escrita (rodar antes faria a conferência da migração abortar)."""
+    falso = PostgrestFalso()
+    falso.tabelas["veiculos"] += [{"id": 1002, "nome": "Veículo Dois"}, {"id": 1003, "nome": "VEÍCULO DOIS"}]
+    with pytest.raises(ErroCarga, match="saas_clipping_3"):
+        cp.carregar(_api(falso), cp.ler_planilhas(planilhas).materias, "cliente-x", "Cliente X")
+    assert falso.posts("clientes") == falso.posts("veiculos") == falso.posts("materias") == 0
+
+
+def test_cli_recusa_antes_da_saas_clipping_3(planilhas):
+    falso, erro = PostgrestFalso(), io.StringIO()
+    falso.tabelas["veiculos"] += [{"id": 1002, "nome": "Um"}, {"id": 1003, "nome": "um"}]
+    args = ["carregar-planilha", "--marca", "cliente-x", "--nome", "Cliente X", "--planilha",
+            f"2025={planilhas[0][1]}", "--gravar"]
+    assert main(args, transporte=falso, ambiente=AMBIENTE, saida=io.StringIO(), erro=erro,
+                dormir=lambda s: None) == 2
+    assert "saas_clipping_3" in erro.getvalue() and not any(p[0] == "POST" for p in falso.pedidos)
+
+
+@pytest.mark.parametrize("texto, valor", [("6.500", 6500), ("25.000.000", 25_000_000), ("12 000", 12000), ("7", 7),
+                                          ("", None), ("-", None), ("1.5", "ilegivel"), ("12345.0", "ilegivel"),
+                                          ("1.50", "ilegivel"), ("\u00b2", "ilegivel"), ("9" * 20, "ilegivel"),
+                                          ("mil", "ilegivel"), (str(2**63 - 1), 2**63 - 1)])
+def test_alcance_de(texto, valor):
+    assert cp.alcance_de(texto) == valor
+
+
+def test_csv_fora_de_utf8_da_erro_claro(tmp_path):
+    arquivo = tmp_path / "cp1252.csv"
+    arquivo.write_bytes(",".join(CABECALHO_A).encode("cp1252") + b"\r\n")
+    with pytest.raises(ErroCarga, match="UTF-8"):
+        cp.ler_csv(arquivo, 2025)
+
+
+def test_caractere_nulo_sai_do_texto(tmp_path):
+    leitura = cp.ler_planilhas([(2025, _csv(tmp_path / "n.csv", CABECALHO_A,
+                                            [_uma("https://n.test/a", veiculo="Vei\x00culo", titulo="Tí\x00tulo")]))])
+    (m,) = leitura.materias
+    assert (m.veiculo, m.titulo) == ("Veiculo", "Título")
+
+
+def test_espacos_de_dentro_do_veiculo_ficam_para_casar_com_o_banco(tmp_path):
+    falso = PostgrestFalso()
+    falso.tabelas["clientes"].append({"id": 1001, "marca": "cliente-x", "nome": "Cliente X"})
+    falso.tabelas["veiculos"].append({"id": 1002, "nome": "Folha  SP"})
+    materias = cp.ler_planilhas([(2025, _csv(tmp_path / "e.csv", CABECALHO_A,
+                                             [_uma("https://f.test/a", veiculo=" folha  sp ")]))]).materias
+    resultado = cp.carregar(_api(falso), materias, "cliente-x", "")
+    assert resultado.veiculos_novos == 0 and falso.tabelas["materias"][0]["veiculo_id"] == 1002
+
+
+def test_nome_de_cliente_repetido_para_sem_gravar_materia(planilhas):
+    falso = PostgrestFalso()
+    falso.tabelas["clientes"].append({"id": 1001, "marca": "outro", "nome": "Cliente X"})
+    with pytest.raises(ErroApi):
+        cp.carregar(_api(falso), cp.ler_planilhas(planilhas).materias, "cliente-x", "Cliente X")
+    assert falso.posts("materias") == 0 and len(falso.tabelas["clientes"]) == 1

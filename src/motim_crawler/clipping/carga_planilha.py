@@ -20,20 +20,32 @@ Regras (decisões do Felipe, 17 e 18/12/2026, no card MOT-480):
 - link de Drive ou de encurtador fica de fora e vai para a lista, sem derrubar a carga: o time troca pelo link
   público da matéria;
 - linha sem veículo, sem link, com link que não é http(s), sem data completa ou acima do teto do banco fica de fora;
+  o esquema do link vai em minúscula (``HTTPS://`` vira ``https://``), porque o check ``materias_url_original`` do banco
+  diferencia a caixa;
 - o mesmo link (URL canônica) duas vezes entra uma vez, a primeira, na ordem das planilhas passadas;
 - só insere o que é novo: matéria do cliente que já está no banco (lançada ou corrigida pelo app, excluída, ou de
   uma carga anterior) não é tocada. Uma segunda carga das mesmas planilhas não grava nada;
-- o veículo é achado por ``lower(nome)`` (MOT-490); nome novo entra como está na planilha, sem os espaços das pontas;
+- o veículo é achado por ``lower(nome)`` (MOT-490); nome novo entra como está na planilha, sem os espaços das pontas
+  (os espaços de dentro ficam, para casar com o nome que já está no banco);
+- a carga só grava com a ``saas_clipping_3`` (MOT-490) aplicada: antes dela, dois veículos que só diferem na caixa
+  ainda existem, e a carga recusa sem gravar nada. Rodar antes faria a conferência da migração abortar (ela conta os
+  veículos e casa os ids que saem);
 - o cliente é criado em ``clipping.clientes`` antes da primeira matéria (a chave estrangeira recusa matéria de cliente
   inexistente); se ele já existe, o nome não muda;
 - o rótulo de conteúdo da planilha (entrevista, artigo, nota...) não tem campo no banco ainda: ``--rotulos`` grava a
   lista local (ano, linha, URL canônica, conteúdo) para ele entrar quando o campo existir (entrevista é dado próprio,
   decisão do Felipe, 18/12/2026, MOT-417);
 - tier só entra quando a planilha traz (1, 2 ou 3): a carga não deduz tier; vazio fica nulo;
+- a mídia entra como está na planilha, sem os espaços das pontas, como o app grava;
 - mídia, tier, alcance (com a fonte ``planilha de resultados <ano>``), backlink e a mensagem de valor (em
   ``territorio``) entram quando a planilha traz; valor que não se lê fica nulo e conta como aviso;
 - no fim, lê de volta as matérias do cliente e confere, campo a campo, cada uma que a carga inseriu;
+- alcance com ponto só se lê como milhar (``6.500``, ``25.000.000``); ``1.5`` ou ``12345.0`` é ilegível;
+- o CSV precisa estar em UTF-8; caractere nulo (que o banco recusa) sai do texto;
 - sem ``--gravar`` é simulação: lê os arquivos, diz o que seria gravado e o que fica de fora e não abre conexão.
+
+O relatório imprime os links do Drive e de encurtador, que são do cliente: a carga roda no terminal local, nunca num
+log público (Actions).
 
 A carga grava direto nas tabelas, com a chave secreta (``service_role``), como prevê a saas_clipping_2: as funções
 ``incluir_materia`` e ``corrigir_materia`` são do app e recusam quem não é membro (decisão do Felipe, 18/12/2026).
@@ -42,6 +54,7 @@ A carga grava direto nas tabelas, com a chave secreta (``service_role``), como p
 from __future__ import annotations
 
 import csv
+import io
 import re
 import unicodedata
 from collections import Counter
@@ -102,7 +115,18 @@ def _chave(texto: str) -> str:
 
 
 def _texto(valor: str | None) -> str:
-    return " ".join((valor or "").split())
+    return " ".join((valor or "").replace("\x00", "").split())
+
+
+def _pontas(valor: str | None) -> str:
+    """Só tira os espaços das pontas (e o caractere nulo, que o banco recusa): os de dentro ficam."""
+    return (valor or "").replace("\x00", "").strip()
+
+
+# O check materias_url_original do banco (saas_clipping_1), com o esquema já em minúscula.
+URL_ORIGINAL = re.compile(r"^https?://[^\s/?#]+")
+ALCANCE = re.compile(r"^(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)$")
+ALCANCE_MAXIMO = 2**63 - 1  # bigint
 
 
 def mes_de(texto: str) -> int | None:
@@ -125,10 +149,14 @@ def tier_de(texto: str) -> int | None | str:
 
 
 def alcance_de(texto: str) -> int | None | str:
-    t = _texto(texto).replace(".", "").replace(" ", "")
+    """``6.500`` vira 6500. Ponto só como milhar; ``1.5``, ``12345.0``, ``²`` ou acima do bigint é ilegível."""
+    t = _texto(texto).replace(" ", "")
     if not t or t == "-":
         return None
-    return int(t) if t.isdigit() else "ilegivel"
+    if not ALCANCE.match(t):
+        return "ilegivel"
+    valor = int(t.replace(".", ""))
+    return valor if valor <= ALCANCE_MAXIMO else "ilegivel"
 
 
 def backlink_de(texto: str) -> bool | None | str:
@@ -198,7 +226,11 @@ def ler_csv(caminho: Path, ano: int) -> list[Linha]:
     """As linhas do CSV, com as colunas pelos nomes lógicos. ``ErroCarga`` quando falta coluna obrigatória."""
     if not caminho.is_file():
         raise ErroCarga(f"planilha não encontrada: {caminho.name}")
-    with caminho.open(encoding="utf-8-sig", newline="") as arquivo:
+    try:
+        texto = caminho.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise ErroCarga(f"{caminho.name}: o CSV não está em UTF-8 (exporte de novo em UTF-8)") from None
+    with io.StringIO(texto, newline="") as arquivo:
         leitor = csv.DictReader(arquivo)
         cabecalho = {_chave(c): c for c in (leitor.fieldnames or [])}
         mapa = {}
@@ -224,19 +256,21 @@ def classificar(linhas: Iterable[Linha], leitura: Leitura | None = None) -> Leit
     for ln in linhas:
         leitura.lidas[ln.ano] += 1
         d = ln.dados
-        url = (d.get("link") or "").strip()
+        url = _pontas(d.get("link"))
+        if re.match(r"^https?://", url, re.IGNORECASE):
+            url = url[:url.index(":")].lower() + url[url.index(":"):]  # o check do banco diferencia a caixa
 
         def fora(motivo: str) -> None:
             leitura.fora.append(Fora(ln.ano, ln.numero, motivo, url))
 
-        veiculo = _texto(d.get("veiculo"))
+        veiculo = _pontas(d.get("veiculo"))
         if not veiculo:
             fora("sem_veiculo")
             continue
         if not url:
             fora("sem_link")
             continue
-        if not re.match(r"^https?://", url, re.IGNORECASE):
+        if not URL_ORIGINAL.match(url):
             fora("link_nao_http")
             continue
         tipo = tipo_de_link(url)
@@ -250,7 +284,7 @@ def classificar(linhas: Iterable[Linha], leitura: Leitura | None = None) -> Leit
             continue
         dia, mes = _texto(d.get("dia")), mes_de(d.get("mes", ""))
         try:
-            publicado = date(ln.ano, mes or 0, int(dia)) if dia.isdigit() else None
+            publicado = date(ln.ano, mes or 0, int(dia)) if re.fullmatch(r"[0-9]{1,2}", dia) else None
         except ValueError:
             publicado = None
         if publicado is None:
@@ -265,7 +299,7 @@ def classificar(linhas: Iterable[Linha], leitura: Leitura | None = None) -> Leit
             fora("conteudo_desconhecido")
             continue
         titulo = _texto(d.get("titulo")) or url
-        midia = _chave(d.get("midia", "")) or None
+        midia = _pontas(d.get("midia")) or None
         mensagem = _texto(d.get("mensagem"))
         territorio = None if _chave(mensagem) in NAO else mensagem
         if (len(url) > 2000 or len(titulo) > 1000 or len(veiculo) > 200 or (midia and len(midia) > 100)
@@ -308,12 +342,20 @@ class Resultado:
 
 
 def _veiculos_por_nome(cliente: ClienteApi) -> dict[str, int]:
-    """``lower(nome)`` -> id; com nomes que só diferem na caixa (antes do MOT-490), o de menor id."""
+    """``lower(nome)`` -> id. ``ErroCarga`` se dois veículos só diferem na caixa: sinal de que a ``saas_clipping_3``
+    (MOT-490) não foi aplicada, e a carga não pode rodar antes dela (a conferência da migração conta os veículos)."""
     mapa: dict[str, int] = {}
+    repetidos = 0
     for linha in cliente.ler("veiculos", "id,nome", [], "ler veículos"):
         nome = linha.get("nome")
         if isinstance(nome, str):
-            mapa.setdefault(_chave_do_veiculo(nome), _id(linha, "ler veículos"))
+            chave = _chave_do_veiculo(nome)
+            if chave in mapa:
+                repetidos += 1
+            mapa.setdefault(chave, _id(linha, "ler veículos"))
+    if repetidos:
+        raise ErroCarga(f"{repetidos} veículos repetidos pela caixa no banco: a saas_clipping_3 (MOT-490) não foi "
+                        "aplicada, e a carga só roda depois dela. Nada foi gravado")
     return mapa
 
 
@@ -329,6 +371,7 @@ def carregar(cliente: ClienteApi, materias: list[MateriaDaPlanilha], marca: str,
         raise ErroCarga("marca precisa ser um slug (minúsculas, dígitos e hífen, até 60)")
     nome = _texto(nome)
     resultado = Resultado()
+    veiculos = _veiculos_por_nome(cliente)  # a guarda da saas_clipping_3 vem antes de qualquer escrita
 
     clientes = cliente.ler("clientes", "marca", [("marca", f"eq.{marca}")], "ler clientes", ordem="marca")
     if not clientes:
@@ -352,7 +395,6 @@ def carregar(cliente: ClienteApi, materias: list[MateriaDaPlanilha], marca: str,
         if linha.get("criado_por") is not None or linha.get("atualizado_por") is not None:
             resultado.ja_no_banco_pelo_app += 1
 
-    veiculos = _veiculos_por_nome(cliente)
     faltam: dict[str, str] = {}
     for m in novas:
         if _chave_do_veiculo(m.veiculo) not in veiculos:
