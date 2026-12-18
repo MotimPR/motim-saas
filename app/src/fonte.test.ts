@@ -129,3 +129,27 @@ describe("fonteSupabase.lerFila", () => {
     expect(await fonteSupabase.lerFila(null).catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
   });
 });
+
+// Relacionamentos (MOT-496) seguem o mesmo caminho: o código do PostgREST chega à tela, que mostra "não liberado".
+describe("fonteSupabase.lerRelacionamentos", () => {
+  it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {
+    resposta.atual = { data: null, error: { message: "ausente", code: codigo } };
+    const erro = await fonteSupabase.lerRelacionamentos(null).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroDeLeitura);
+    expect((erro as InstanceType<typeof ErroDeLeitura>).codigo).toBe(codigo);
+  });
+
+  it("chama cockpit.ler_relacionamentos com o dia; a linha vem como o JSON; sem linha, null", async () => {
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: [{ relacionamentos: { versao: "cockpit_3" } }], error: null };
+    expect(await fonteSupabase.lerRelacionamentos("2026-12-15")).toEqual({ versao: "cockpit_3" });
+    expect(resposta.chamadas).toEqual([["cockpit", "ler_relacionamentos", { p_dia: "2026-12-15" }]]);
+    resposta.atual = { data: [], error: null };
+    expect(await fonteSupabase.lerRelacionamentos(null)).toBeNull();
+  });
+
+  it("resposta que não é lista vira erro de leitura", async () => {
+    resposta.atual = { data: { relacionamentos: {} }, error: null };
+    expect(await fonteSupabase.lerRelacionamentos(null).catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
+  });
+});

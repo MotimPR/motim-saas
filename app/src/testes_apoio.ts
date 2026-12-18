@@ -29,11 +29,14 @@ export function fonteCom(
   materias: Materia[] = [],
   cockpit: unknown = null,
   fila: unknown = null,
-): Fonte & { pedidos: string[]; pedidosFila: string[] } {
+  relacionamentos: unknown = null,
+): Fonte & { pedidos: string[]; pedidosFila: string[]; pedidosRelacionamentos: string[] } {
   const f = {
     pedidos: [] as string[],
     // A Fila de hoje (MOT-477) tem a lista dela, para os testes do Painel não mudarem com ela.
     pedidosFila: [] as string[],
+    // Relacionamentos (MOT-496) também: os testes da Fila e do Painel não mudam com ela.
+    pedidosRelacionamentos: [] as string[],
     async listarRodadas() {
       f.pedidos.push("listar");
       return rodadas;
@@ -53,6 +56,10 @@ export function fonteCom(
     async lerFila(dia: string | null): Promise<unknown> {
       f.pedidosFila.push(`fila ${dia ?? "padrão"}`);
       return fila;
+    },
+    async lerRelacionamentos(dia: string | null): Promise<unknown> {
+      f.pedidosRelacionamentos.push(`relacionamentos ${dia ?? "padrão"}`);
+      return relacionamentos;
     },
   };
   return f;
