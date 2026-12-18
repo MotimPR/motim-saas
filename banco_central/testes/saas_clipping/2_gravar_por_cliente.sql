@@ -167,7 +167,10 @@ begin
   end if;
   foreach t in array array['ftp://exemplo2.test/a', 'https://', 'exemplo2.test/a', 'https://exem plo2.test/a',
                            'https://éxemplo2.test/a', 'https://:80/a', 'javascript:alert(1)', '',
-                           'https://exemplo2.test/d?utm_x=' || repeat('%C3%A9', 400)] loop
+                           'https://exemplo2.test/d?utm_x=' || repeat('%C3%A9', 400),
+                           -- espaço que o \s do Python casa e o do Postgres não, no meio: a carga recusa
+                           'https://exemplo2.test/a' || chr(160) || 'b', 'https://exemplo2.test/a' || chr(28) || 'b',
+                           'https://exemplo2.test/a' || chr(8239) || 'b'] loop
     begin
       perform clipping.url_canonica(t);
       falhas := falhas || format(' aceitou %L;', t);

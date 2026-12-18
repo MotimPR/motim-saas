@@ -144,6 +144,14 @@
   {
    "url": " \u001f\thttps://www.exemplo.test/varios?utm_source=x \r\n",
    "canonica": "https://exemplo.test/varios"
+  },
+  {
+   "url": "https://exemplo.test:abc/a",
+   "canonica": "https://exemplo.test/a"
+  },
+  {
+   "url": "https://www.exemplo.test:80:90/a/",
+   "canonica": "https://exemplo.test/a"
   }
  ]
 }

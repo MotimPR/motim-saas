@@ -57,7 +57,9 @@ MUTANTES = [
     # url_canonica e recodificar_consulta
     ("com_www", "if host like 'www.%' then", "if false then"),
     ("host_maiusculo", "host := rtrim(lower(autoridade), '.');", "host := rtrim(autoridade, '.');"),
-    ("com_porta", "  autoridade := regexp_replace(autoridade, ':[0-9]*$', '');      -- sem porta\n", ""),
+    ("com_porta", "  autoridade := regexp_replace(autoridade, ':.*$', '');          -- sem porta", "  null;  --"),
+    ("porta_so_numerica", "regexp_replace(autoridade, ':.*$', '')", "regexp_replace(autoridade, ':[0-9]*$', '')"),
+    ("confere_so_espaco_ascii", "[^\\s\\x1c-\\x1f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$'", "[^\\s]*$'"),
     ("com_usuario", "  autoridade := regexp_replace(autoridade, '^.*@', '');          -- sem usuário e senha\n", ""),
     ("barra_no_fim", "caminho := rtrim(m[2], '/');", "caminho := m[2];"),
     ("com_utm", "      continue when lower(chave) like 'utm\\_%';\n", ""),

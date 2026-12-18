@@ -168,7 +168,7 @@ begin
   end if;
   autoridade := m[1];
   autoridade := regexp_replace(autoridade, '^.*@', '');          -- sem usuário e senha
-  autoridade := regexp_replace(autoridade, ':[0-9]*$', '');      -- sem porta
+  autoridade := regexp_replace(autoridade, ':.*$', '');          -- sem porta: do 1º ':' em diante, como o partition(':') do Python
   host := rtrim(lower(autoridade), '.');
   if host like 'www.%' then
     host := substr(host, 5);
@@ -189,8 +189,11 @@ begin
   end if;
   canonica := 'https://' || host || caminho
               || case when cardinality(pares) > 0 then '?' || array_to_string(pares, '&') else '' end;
-  -- o mesmo teste da carga e do check de clipping.materias.url_canonica
-  if host = '' or canonica !~ '^https://[a-z0-9][^\s]*$' or length(canonica) > 2000 then
+  -- o mesmo teste da carga (mais estrito que o check de clipping.materias.url_canonica, que segue com '\s' e deixa
+  -- passar NBSP no meio: só esta função e a carga recusam; mudar o check pede outra migração)
+  -- o \s do Python casa os espaços de str.isspace (NBSP, U+2007, \x1c a \x1f...); o do Postgres, não: a classe vai explícita
+  if host = '' or canonica !~ '^https://[a-z0-9][^\s\x1c-\x1f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$'
+     or length(canonica) > 2000 then
     raise exception 'endereço sem host em minúsculas ASCII, com espaço ou longo demais' using errcode = '22023';
   end if;
   return canonica;
