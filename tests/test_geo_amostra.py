@@ -215,6 +215,15 @@ def test_texto_que_o_excel_leria_como_formula_ganha_apostrofo(tmp_path: Path):
     assert all(l["pergunta"] == "'=SOMA(A1)" and l["resposta"].startswith("'-lista") for l in linhas)
 
 
+@pytest.mark.parametrize("inicio", ["\t", "\r"])
+def test_resposta_que_comeca_com_tab_ou_cr_ganha_apostrofo(tmp_path: Path, inicio: str):
+    # O Excel também lê como fórmula a célula que começa com tab ou CR antes do "=".
+    texto = f"{inicio}=1+1 Acme"
+    lista = [am.Candidata("claude", "2026-11-01", f"p{i}", "t", "P?", "Acme", texto) for i in range(2)]
+    pasta = am.exportar(am.sortear(lista, "acme", tamanho=2, tamanho_time=1), tmp_path / "s")
+    assert [l["resposta"] for l in _ler_csv(pasta / am.ARQUIVO_FELIPE)] == ["'" + texto] * 2
+
+
 def _preencher(caminho: Path, rotulos: dict[str, tuple[str, str]], *, separador: str = ";") -> None:
     linhas = _ler_csv(caminho)
     saida = io.StringIO(newline="")
@@ -355,9 +364,15 @@ def test_cli_recusa_saida_no_repositorio_e_falta_de_candidatas(tmp_path: Path):
     falso.escrever_pool(tmp_path / "pools")
     dados = _dados(tmp_path / "dados", {m: 15 for m in MOTORES})
     erro = io.StringIO()
-    assert am.main(["sortear", "--dados", str(dados), "--marca", "acme", "--pools", str(tmp_path / "pools"),
-                    "--saida", str(RAIZ_REPOSITORIO / "data" / "mot440")], erro=erro) == am.SAIDA_FALHA
-    assert "dentro do repositório git" in erro.getvalue()
+    alvo = RAIZ_REPOSITORIO / "data" / "mot440"
+    try:
+        assert am.main(["sortear", "--dados", str(dados), "--marca", "acme", "--pools", str(tmp_path / "pools"),
+                        "--saida", str(alvo)], erro=erro) == am.SAIDA_FALHA
+        assert "dentro do repositório git" in erro.getvalue()
+        assert not alvo.exists()
+    finally:
+        # Se uma regressão gravar a planilha, a pasta não pode sobrar dentro do clone.
+        shutil.rmtree(alvo, ignore_errors=True)
     pouco = _dados(tmp_path / "pouco", {"claude": 5})
     erro = io.StringIO()
     assert am.main(["sortear", "--dados", str(pouco), "--marca", "acme", "--pools", str(tmp_path / "pools"),
