@@ -16,13 +16,15 @@
 --     (sem ela, 42P10 em toda carga com veículo novo). Ela é redundante com o índice novo, mas não é árbitro do
 --     on conflict da veiculo_por_nome: por isso a função trata o 23505 dela (abaixo);
 --   - clipping.veiculo_por_nome procura só por lower(nome) e o insert dela cai no conflito do índice novo
---     (on conflict ((lower(nome)))) e, se ainda assim vier 23505 (o do nome exato, que não é árbitro, numa corrida do
---     mesmo nome na mesma caixa), relê por lower(nome): duas criações simultâneas do mesmo nome, na mesma caixa ou em
+--     (on conflict ((lower(nome)))) e, se ainda assim vier 23505 da veiculos_nome_unico (o nome exato, que não é árbitro,
+--     numa corrida do mesmo nome na mesma caixa), relê por lower(nome); 23505 de outra restrição sobe como veio, e a
+--     releitura sem achar nada dá 40001 (tentar de novo), nunca id nulo: duas criações simultâneas do mesmo nome, na mesma caixa ou em
 --     caixas diferentes, devolvem o mesmo id, como na saas_clipping_2. O 23505 da incluir_materia e da
 --     corrigir_materia segue querendo dizer só "link já lançado";
---   - a carga em Python grava pelo on_conflict=nome; ela contra o app (ou contra outra carga), ao mesmo tempo e com o
---     mesmo veículo novo em caixas diferentes, leva 23505 no índice em lower(nome) e falha inteira, sem gravar o
---     lote: rodar de novo resolve.
+--   - a carga em Python grava pelo on_conflict=nome, que tem o nome exato como árbitro e não o índice em lower(nome):
+--     ela contra o app (ou contra outra carga), ao mesmo tempo e com o mesmo veículo novo, na mesma caixa ou em
+--     caixas diferentes, pode levar 23505 e falhar. Os pedaços de veículos já mandados ficam gravados (são veículos
+--     certos), nenhuma matéria é gravada, e rodar de novo resolve.
 --
 -- Trava: antes de mudar qualquer coisa a migração confere que o banco está como no levantamento (311 veículos; os 9
 -- grupos repetidos são exatamente os 18 ids e nomes abaixo; 24 matérias nos ids que saem; tier_padrao nulo nos que
@@ -153,6 +155,7 @@ as $$
 declare
   v_nome text := btrim(coalesce(p_nome, ''));
   v_id bigint;
+  v_restricao text;
 begin
   select id into v_id from clipping.veiculos where lower(nome) = lower(v_nome);
   if v_id is null then
@@ -161,12 +164,22 @@ begin
         on conflict ((lower(nome))) do nothing
         returning id into v_id;
     exception when unique_violation then
-      -- o 23505 da veiculos_nome_unico (nome exato), que não é árbitro do on conflict: mesma corrida, mesma releitura
+      -- só o 23505 da veiculos_nome_unico (nome exato), que não é árbitro do on conflict: mesma corrida, mesma
+      -- releitura. Qualquer outro (a chave, o índice em lower) sobe como veio.
+      get stacked diagnostics v_restricao = constraint_name;
+      if v_restricao is distinct from 'veiculos_nome_unico' then
+        raise;
+      end if;
       v_id := null;
     end;
     if v_id is null then
       -- outra transação criou o mesmo nome (em qualquer caixa) entre o select e o insert
       select id into v_id from clipping.veiculos where lower(nome) = lower(v_nome);
+      if v_id is null then
+        -- o conflito veio de uma linha que esta transação não enxerga (repeatable read, ou ela foi desfeita): nunca
+        -- devolver nulo, que viraria 23502 lá na frente
+        raise exception 'veículo em conflito e não visto, tentar de novo' using errcode = '40001';
+      end if;
     end if;
   end if;
   return v_id;
