@@ -120,6 +120,18 @@ describe("o que a Fila mostra", () => {
       for (const linha of linhas(rotulo)) for (const celula of linha) expect(celula.trim()).not.toBe("");
   });
 
+  it("toque sem número usa o texto sem_passo, e canal em branco vira 'sem canal' (MOT-499)", async () => {
+    const f = copia();
+    f.vence_hoje[0]!.passo = null;
+    f.vence_hoje[1]!.canal = "   ";
+    await abrir(f);
+    await screen.findByRole("heading", { name: "Fila de hoje · 15/12/2026" });
+    const [um, dois] = linhas(F.lista_hoje);
+    expect(um![3]).toBe("exemplo_alfa · cad. 10 · toque sem númeroTelefone");
+    expect(um![3]).not.toContain("?");
+    expect(dois![3]).toBe("exemplo_alfa · cad. 10 · toque 1sem canal");
+  });
+
   it("listas vazias dizem que não há ninguém, e zero não some", async () => {
     const f = copia();
     f.vence_hoje = [];
@@ -169,6 +181,12 @@ describe("contato vira link só quando é seguro", () => {
     expect(linkDoEmail("a b@c.test")).toBeNull();
     expect(linkDoEmail("a@b.test?bcc=x@y.test")).toBeNull();
     expect(linkDoEmail("a@b.test?bcc=x")).toBeNull();
+    // MOT-499: mais de um destinatário e escape codificado também não viram link
+    expect(linkDoEmail("a@b.test,c@d.test")).toBeNull();
+    expect(linkDoEmail("a@b.test;c@d.test")).toBeNull();
+    expect(linkDoEmail("a@b.test%2Cc@d.test")).toBeNull();
+    expect(linkDoEmail("a%40b@c.test")).toBeNull();
+    expect(linkDoEmail("a@b.test%3Fcc=x@y.test")).toBeNull();
     expect(linkDoTelefone("(11) 0000-0001")).toBe("tel:1100000001");
     expect(linkDoTelefone("ramal 12")).toBeNull();
   });

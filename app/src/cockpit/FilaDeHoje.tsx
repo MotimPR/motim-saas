@@ -118,12 +118,19 @@ function Lista({ T, itens, rotulo, vazio }: { T: Textos; itens: ItemDaFila[]; ro
               <Contato valor={x.linkedin} falta={F.falta_linkedin} link={linkDoLinkedin} texto={F.linkedin} />
             </td>
             <td>
-              {preencher(F.cadencia_passo, {
-                estrategia: x.estrategia ?? T.atividades.sem_estrategia,
-                cadencia: String(x.cadencia),
-                passo: x.passo === null ? "?" : String(x.passo),
-              })}
-              <span className="pequeno">{x.canal}</span>
+              {x.passo === null
+                ? preencher(F.cadencia_sem_passo, {
+                    estrategia: x.estrategia ?? T.atividades.sem_estrategia,
+                    cadencia: String(x.cadencia),
+                    sem_passo: F.sem_passo,
+                  })
+                : preencher(F.cadencia_passo, {
+                    estrategia: x.estrategia ?? T.atividades.sem_estrategia,
+                    cadencia: String(x.cadencia),
+                    passo: String(x.passo),
+                  })}
+              {/* O banco já troca canal nulo ou em branco por "sem canal" (cockpit_4); a tela repete a regra. */}
+              <span className="pequeno">{x.canal.trim() || F.sem_canal}</span>
             </td>
             <td className="num">
               {ddmmaaaa(x.vence_em)}

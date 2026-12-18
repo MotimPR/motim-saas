@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Ensaio da migração cockpit_2 (MOT-477) num Postgres 17 descartável (Docker), sem tocar o Supabase.
+# Ensaio da Fila de hoje (cockpit_2, MOT-477) como a cockpit_4 (MOT-499) a deixou, num Postgres 17 descartável (Docker),
+# sem tocar o Supabase.
 # Uso, da raiz do repositório: bash banco_central/testes/cockpit/run_local_2.sh
-# Aplica o pedaço do auth do Supabase que o ensaio usa, a saas_geo_1 a saas_geo_4 (a regra de saas.e_membro()), as 9
-# visões do banco_central da cockpit_1 e as 5 tabelas que a cockpit_2 lê a mais (0_banco_central_minimo_local.sql e
-# 0_fila_minimo_local.sql), o pior caso de privilégio padrão, a cockpit_1 e a cockpit_2, e roda o ensaio 2.
-# A cockpit_1 vale de onde estiver: em banco_central/migracoes/ com data (depois da #122) ou ainda em a_aplicar/.
-# MIGRACAO=<arquivo> troca a cockpit_2 ensaiada: usado para conferir que o ensaio pega erro (mutantes_2.py).
-# Sai 0 só se todos os casos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
+# Aplica o pedaço do auth do Supabase que o ensaio usa, a saas_geo_1 a saas_geo_4 (a regra de saas.e_membro()), o
+# banco_central mínimo das três etapas (0_banco_central_minimo_local.sql, 0_fila_minimo_local.sql e
+# 0_relacionamentos_minimo_local.sql), o pior caso de privilégio padrão, a cockpit_1, a cockpit_2, a cockpit_3, uma
+# deriva de grant (0_deriva_de_grant.sql) e a cockpit_4, e roda o ensaio 2 (a Fila), o ensaio 3 (Relacionamentos, que a cockpit_4 também troca para o filtro único)
+# e o ensaio 4 (a lapide_contem, com o substituto da tem_lapide do 0_lapide_minimo_local.sql).
+# Cada migração vale de onde estiver: em banco_central/migracoes/ com data ou ainda em a_aplicar/.
+# MIGRACAO=<arquivo> troca a cockpit_4 ensaiada: usado para conferir que o ensaio pega erro (mutantes_2.py).
+# Sai 0 só se todos os casos dos dois ensaios derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
@@ -15,14 +18,17 @@ raiz="$(cd "$aqui/../../.." && pwd)"
 mig="$raiz/banco_central/migracoes"
 nome="cockpit2-ensaio-$$"
 
-cockpit_1=""
-for f in "$mig"/*_cockpit_1_painel_e_atividades.sql "$mig"/a_aplicar/cockpit_1_painel_e_atividades.sql; do
-  if [ -f "$f" ]; then cockpit_1="$f"; break; fi
-done
-if [ -z "$cockpit_1" ]; then
-  echo "ENSAIO cockpit_2: a cockpit_1 não foi achada"
-  exit 1
-fi
+achar() {  # a migração com data em migracoes/ ou, se ainda não aplicada, em a_aplicar/
+  for f in "$mig"/*_"$1".sql "$mig/a_aplicar/$1.sql"; do
+    if [ -f "$f" ]; then echo "$f"; return 0; fi
+  done
+  echo "ENSAIO cockpit_2: a $1 não foi achada" >&2
+  return 1
+}
+cockpit_1="$(achar cockpit_1_painel_e_atividades)"
+cockpit_2="$(achar cockpit_2_fila_de_hoje)"
+cockpit_3="$(achar cockpit_3_relacionamentos)"
+cockpit_4="${MIGRACAO:-$(achar cockpit_4_fila_ajustes)}"
 
 docker run -d --rm --name "$nome" -e POSTGRES_PASSWORD=ensaio postgres:17-alpine -c jit=off >/dev/null
 trap 'docker rm -fv "$nome" >/dev/null 2>&1 || true' EXIT
@@ -42,23 +48,35 @@ rodar < "$mig/20261216220343_saas_geo_3_leitura_por_funcao.sql"
 rodar < "$mig/20261217025126_saas_geo_4_acesso_por_dominio.sql"
 rodar < "$aqui/0_banco_central_minimo_local.sql"
 rodar < "$aqui/0_fila_minimo_local.sql"
+rodar < "$aqui/0_relacionamentos_minimo_local.sql"
+rodar < "$aqui/0_lapide_minimo_local.sql"
 rodar < "$raiz/banco_central/testes/saas_clipping/0_privilegio_padrao_hostil.sql"
 rodar < "$cockpit_1"
-rodar < "${MIGRACAO:-$mig/20261218000509_cockpit_2_fila_de_hoje.sql}"
+rodar < "$cockpit_2"
+rodar < "$cockpit_3"
+rodar < "$aqui/0_deriva_de_grant.sql"   # execute a mais antes: só o revoke da cockpit_4 limpa
+rodar < "$cockpit_4"
 
-saida="$(rodar < "$aqui/2_fila_do_dia.sql" 2>&1 || true)"
-echo "$saida"
-json="$(printf '%s\n' "$saida" | sed -n 's/.*ENSAIO cockpit_2: //p' | head -1)"
-if [ -z "$json" ]; then
-  echo "ENSAIO cockpit_2 NÃO RODOU"
-  exit 1
-fi
-printf '%s' "$json" | python -I -c '
+rc=0
+for caso in "2_fila_do_dia:cockpit_2:f:14" "3_relacionamentos:cockpit_3:r:12" "4_lapide_contem:cockpit_4:l:7"; do
+  IFS=: read -r arq rotulo letra total <<< "$caso"
+  saida="$(rodar < "$aqui/$arq.sql" 2>&1 || true)"
+  echo "$saida"
+  json="$(printf '%s\n' "$saida" | sed -n "s/.*ENSAIO $rotulo: //p" | head -1)"
+  if [ -z "$json" ]; then
+    echo "ENSAIO $rotulo NÃO RODOU"
+    rc=1
+    continue
+  fi
+  printf '%s' "$json" | python -I -c '
 import json, sys
+rotulo, letra, total = sys.argv[1], sys.argv[2], int(sys.argv[3])
 r = json.load(sys.stdin)
-esperado = [f"f{i}" for i in range(1, 12)]
+esperado = [f"{letra}{i}" for i in range(1, total + 1)]
 faltam = [k for k in esperado if k not in r]
 falhas = {k: v for k, v in r.items() if v != "ok"}
-print(f"cockpit_2: casos {len(r)} de {len(esperado)}; falhas: {falhas or 0}; faltam: {faltam or 0}")
+print(f"{rotulo} (com a cockpit_4): casos {len(r)} de {len(esperado)}; falhas: {falhas or 0}; faltam: {faltam or 0}")
 sys.exit(1 if falhas or faltam else 0)
-'
+' "$rotulo" "$letra" "$total" || rc=1
+done
+exit $rc

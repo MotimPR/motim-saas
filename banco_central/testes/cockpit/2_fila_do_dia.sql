@@ -1,40 +1,56 @@
--- Ensaio da migração cockpit_2_fila_de_hoje (MOT-477): cockpit.ler_fila_do_dia(dia) devolve a Fila de hoje com nome,
--- empresa e contato, só para membro, sem nunca mostrar excluído nem opt-out, e sem coluna além da lista.
--- Roda num banco com a saas_geo_1 a saas_geo_4, o banco_central mínimo (0_banco_central_minimo_local.sql e
--- 0_fila_minimo_local.sql), a cockpit_1 e a cockpit_2, numa chamada só; o raise do fim desfaz tudo e devolve o resultado
--- de cada caso. Só dados INVENTADOS: contas teste-fila*@motim.cc e de um domínio inventado, nomes "Pessoa … Teste",
+-- Ensaio da Fila de hoje: cockpit.ler_fila_do_dia(dia) da cockpit_2 (MOT-477) como a cockpit_4 (MOT-499) a deixou:
+-- devolve a Fila de hoje com nome, empresa e contato, só para membro, sem nunca mostrar excluído, opt-out, bloqueio ou
+-- "não quero", e sem coluna além da lista; o filtro de LGPD é o único, cockpit.pessoas_bloqueadas().
+-- Roda num banco com a saas_geo_1 a saas_geo_4, o banco_central mínimo (0_banco_central_minimo_local.sql,
+-- 0_fila_minimo_local.sql e 0_relacionamentos_minimo_local.sql), a cockpit_1, a cockpit_2, a cockpit_3 e a cockpit_4,
+-- numa chamada só; o raise do fim desfaz tudo e devolve o resultado de cada caso. Só dados INVENTADOS: contas teste-fila*@motim.cc e de um domínio inventado, nomes "Pessoa … Teste",
 -- e-mails @exemplo.test, telefones +55 11 0000-…, perfis teste-…-inventado, ids 00000000-0000-4000-8000-0000000f…., e o
 -- dia 15/12/2026.
 --
 -- Pessoas que nunca podem aparecer: o nome, o e-mail e o perfil delas começam com BLOQUEADA (opt-out, excluido_motivo,
--- cada bloqueio do histórico, inscrição excluída). A pessoa 27 tem histórico SEM bloqueio e aparece: é o controle
--- negativo de que o filtro de bloqueio não tira todo mundo que tem histórico. Os e-mails e telefones que a regra não
--- mostra (status extrapolated ou fora da lista) começam com ADIVINHADO ou DESCONHECIDO.
+-- cada bloqueio do histórico, inscrição excluída, "não quero" na própria inscrição, "não quero" numa inscrição
+-- excluída, "não quero" numa inscrição SEM pessoa ligada que casa pela chave de contato com a chave da pessoa 32 ou com
+-- outra inscrição da pessoa 33). As pessoas 34 e 35 têm o mesmo caso com o "não quero" EXCLUÍDO e não podem estar entre
+-- as bloqueadas (f14). Controles negativos que aparecem: a pessoa 27 tem histórico SEM bloqueio; a pessoa 30 tem um "não quero"
+-- EXCLUÍDO e uma resposta humana "interessado"; e o caso f13 tira o "não quero" da pessoa 28 e confere que ela volta.
+-- Os e-mails e telefones que a regra não mostra (status extrapolated ou fora da lista) começam com ADIVINHADO ou
+-- DESCONHECIDO.
 --
--- Frase-sentinela: depois dos inserts, TODA coluna de texto, jsonb ou lista das tabelas e visões do banco_central que
--- não está na lista de livres (o que a Fila mostra, as categorias com check e as colunas de filtro) vira
--- "SENTINELA-NAO-PODE-SAIR". O controle confere que ela está mesmo nos dados e que todo valor de check das tabelas que a
--- função lê tem linha: um vazamento condicionado a um valor (só o contato extrapolated, só o histórico apollo) aparece.
+-- Frase-sentinela em TODA coluna que a função não pode mostrar (achado da revisão da #131, como no ensaio da
+-- cockpit_3): depois dos inserts, toda coluna das tabelas e visões do banco_central fora da lista de livres (o que a
+-- Fila mostra, as categorias com check e as colunas de filtro e de junção) recebe a sentinela do tipo dela: texto,
+-- jsonb e lista viram "SENTINELA-NAO-PODE-SAIR"; data vira 1901-02-03; data e hora vira 1901-02-03 12:00 UTC; número
+-- vira 987654321 (smallint: 32123). Booleano não tem valor-sentinela: o caso f12 inverte toda coluna booleana fora da
+-- lista e confere que a saída não muda. O controle confere que a sentinela está em toda coluna marcada e que todo valor
+-- de check das tabelas que a função lê tem linha: um vazamento condicionado a um valor (só o contato extrapolated, só o
+-- histórico apollo) aparece.
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   f1  execute de ler_fila_do_dia só para authenticated: nem public, nem anon, nem service_role
---   f2  as funções de cockpit que authenticated executa são exatamente ler_fila_do_dia e ler_painel_do_dia; anon não
---       executa nenhuma; o esquema segue sem usage para anon e sem create para authenticated
+--   f2  as funções de cockpit que authenticated executa são exatamente ler_fila_do_dia, ler_painel_do_dia e
+--       ler_relacionamentos; anon não executa nenhuma; o esquema segue sem usage para anon e sem create para
+--       authenticated
 --   f3  security definer, stable, search_path vazio, dono com bypassrls
 --   f4  quem não é membro lê 0 linhas (sem conta, Google de outro domínio, e-mail e senha de @motim.cc); anon nem executa
 --   f5  membro, dia 15/12/2026: o JSON inteiro é o esperado (vence hoje com a virada de dia em São Paulo, atrasadas
 --       separadas, futura fora, sem data só na contagem, cadência e andamento fora da regra fora, a ordem, o e-mail e o
---       telefone pela ordem de status, empresa da inscrição antes da da pessoa, "sem canal", campo vazio nulo)
---   f6  LGPD: nenhum BLOQUEADA na saída, nenhuma inscrição de pessoa bloqueada ou excluída; controle: a pessoa 27, com
---       histórico sem bloqueio, aparece, e cada pessoa bloqueada tem um toque que venceria hoje
+--       telefone pela ordem de status, empresa da inscrição antes da da pessoa, "sem canal" para canal nulo e em branco,
+--       campo vazio nulo, e o próximo toque pelo dia em São Paulo e, no empate, pelo menor toque_n)
+--   f6  LGPD e "não quero": nenhum BLOQUEADA na saída, nenhuma inscrição de pessoa bloqueada ou excluída; controle: as
+--       pessoas 27 e 30 aparecem, e cada pessoa bloqueada tem um toque que venceria hoje
 --   f7  forma: as chaves de cima, as de contagens e as de sem_dado são exatamente as da lista; cada item tem
 --       exatamente as 15 chaves
---   f8  sem coluna além da lista: nenhuma sentinela, ADIVINHADO ou DESCONHECIDO na saída; controle: a sentinela está
---       em toda coluna marcada de toda tabela com linha, e todo valor de check tem linha
+--   f8  sem coluna além da lista: nenhuma sentinela (texto, data ou número), ADIVINHADO ou DESCONHECIDO na saída;
+--       controle: a sentinela está em toda coluna marcada de toda tabela com linha, e todo valor de check tem linha
 --   f9  o membro, logado, não lê o banco_central direto (permission denied em cada tabela)
 --   f10 coerência: contagens.vence_hoje e contagens.atrasadas são o tamanho das listas, e ativas = vence_hoje +
 --       atrasadas + sem_data + depois_do_dia
---   f11 sem dia (null), a função usa hoje em São Paulo
+--   f11 sem dia (null), a função usa hoje em São Paulo; um dia no futuro também vira hoje
+--   f12 booleano: inverter toda coluna booleana fora da lista não muda a saída; controle: há coluna invertida
+--   f13 controle do "não quero": a pessoa 28, com a resposta trocada de "nao" para "neutro", volta à Fila
+--   f14 o filtro único: cockpit.pessoas_bloqueadas() é security invoker, stable, de search_path vazio, sem execute
+--       para nenhum papel de fora; devolve exatamente as pessoas bloqueadas do fixture; e a ler_fila_do_dia e a
+--       ler_relacionamentos a usam, sem CTE de bloqueio própria
 do $t$
 declare
   r jsonb := '{}'::jsonb;
@@ -42,18 +58,33 @@ declare
   u_fora   uuid := '00000000-0000-4000-8000-0000000f0002';
   u_senha  uuid := '00000000-0000-4000-8000-0000000f0003';
   sentinela constant text := 'SENTINELA-NAO-PODE-SAIR';
-  -- o que a Fila mostra, as categorias com check (não aceitam a sentinela) e as colunas de filtro
+  s_data constant date := '1901-02-03';
+  s_hora constant timestamptz := '1901-02-03 12:00+00';
+  s_num constant bigint := 987654321;
+  s_curto constant smallint := 32123;
+  -- o que a Fila mostra, as categorias com check (não aceitam a sentinela) e as colunas de filtro e de junção
   livres constant text[] := array[
-    'v_estrategias.codigo', 'v_estrategias.situacao', 'v_cadencias.situacao', 'v_toques.canal', 'v_toques.envio',
-    'v_respostas.tipo', 'v_respostas.interesse', 'v_reunioes.situacao', 'v_copia_diaria_ultima.situacao',
-    'v_resumo_estrategia.codigo', 'v_resumo_estrategia.situacao', 'v_inscricoes.andamento',
-    'pessoas.nome', 'pessoas.cargo', 'pessoas.linkedin_url', 'pessoas.excluido_motivo', 'pessoas.papel',
-    'pessoas.contexto', 'pessoas.direito_usp_epoca', 'pessoas.grau_ceo', 'pessoas.relacao_ceo', 'pessoas.area',
-    'empresas.nome', 'empresas.porte_faixa', 'empresas.icp', 'empresas.situacao_hubspot',
-    'contatos.tipo', 'contatos.valor', 'contatos.status',
-    'historico_contatos.fonte', 'historico_contatos.bloqueio'];
+    'v_estrategias.id', 'v_estrategias.codigo', 'v_estrategias.situacao',
+    'v_cadencias.id', 'v_cadencias.estrategia_id', 'v_cadencias.situacao',
+    'v_inscricoes.id', 'v_inscricoes.cadencia_id', 'v_inscricoes.pessoa_id', 'v_inscricoes.empresa_id',
+    'v_inscricoes.andamento', 'v_inscricoes.excluido_em',
+    'v_toques.id', 'v_toques.inscricao_id', 'v_toques.toque_n', 'v_toques.canal', 'v_toques.envio',
+    'v_toques.enviado_em', 'v_toques.excluido_em',
+    'v_respostas.inscricao_id', 'v_respostas.tipo', 'v_respostas.interesse', 'v_respostas.excluido_em',
+    'inscricoes.id', 'inscricoes.pessoa_id', 'inscricoes.chave_contato', 'pessoas.chave',
+    'v_reunioes.situacao', 'v_copia_diaria_ultima.situacao', 'v_resumo_estrategia.codigo',
+    'v_resumo_estrategia.situacao',
+    'v_relacionamentos.situacao', 'v_relacionamentos.motivo_abertura', 'v_relacionamentos.canal',
+    'v_relacionamentos.retomar_mes', 'v_relacionamento_interacoes.canal',
+    'pessoas.id', 'pessoas.nome', 'pessoas.cargo', 'pessoas.empresa_id', 'pessoas.linkedin_url', 'pessoas.opt_out',
+    'pessoas.excluido_motivo', 'pessoas.papel', 'pessoas.contexto', 'pessoas.direito_usp_epoca', 'pessoas.grau_ceo',
+    'pessoas.relacao_ceo', 'pessoas.area',
+    'empresas.id', 'empresas.nome', 'empresas.porte_faixa', 'empresas.icp', 'empresas.situacao_hubspot',
+    'contatos.id', 'contatos.pessoa_id', 'contatos.tipo', 'contatos.valor', 'contatos.status',
+    'historico_contatos.id', 'historico_contatos.fonte', 'historico_contatos.bloqueio',
+    'v_historico_pessoa.pessoa_id', 'v_historico_pessoa.contato_id'];
   col record;
-  saida jsonb; esperado jsonb; item jsonb; n int; falhas text; t text; p jsonb;
+  saida jsonb; saida2 jsonb; esperado jsonb; item jsonb; n int; falhas text; t text; p jsonb; cond text;
   chaves_item constant text[] := array['cadencia', 'canal', 'cargo', 'dias_de_atraso', 'email', 'empresa',
     'estrategia', 'inscricao', 'linkedin', 'nome', 'passo', 'respondeu', 'telefone', 'ultimo_toque_em', 'vence_em'];
 begin
@@ -82,7 +113,20 @@ begin
     (23, 'BLOQUEADA-23', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-23', false, null),   -- recusou_comunicacao
     (24, 'BLOQUEADA-24', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-24', false, null),   -- eliminacao_lgpd
     (25, 'BLOQUEADA-25', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-25', false, null),   -- inscrição excluída
-    (27, 'Pessoa Vinte e Sete Teste', '  ', 1001, 'https://www.linkedin.com/in/teste-vinte-e-sete-inventado', false, null);
+    (27, 'Pessoa Vinte e Sete Teste', '  ', 1001, 'https://www.linkedin.com/in/teste-vinte-e-sete-inventado', false, null),
+    (28, 'BLOQUEADA-28', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-28', false, null),   -- "não quero" na inscrição
+    (29, 'BLOQUEADA-29', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-29', false, null),   -- "não quero" em inscrição excluída
+    (30, 'Pessoa Trinta Teste', null, 1000, null, false, null),     -- "não quero" excluído: aparece
+    (31, 'Pessoa Trinta e Um Teste', null, 1001, null, false, null),  -- desempate do próximo toque
+    (32, 'BLOQUEADA-32', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-32', false, null),   -- "não quero" sem pessoa, pela chave
+    (33, 'BLOQUEADA-33', 'BLOQUEADA-CARGO', 1000, 'BLOQUEADA-PERFIL-33', false, null),   -- idem, pela outra inscrição
+    (34, 'Pessoa Trinta e Quatro Teste', null, 1000, null, false, null),  -- o mesmo caso da 32, com o "nao" excluído
+    (35, 'Pessoa Trinta e Cinco Teste', null, 1000, null, false, null);   -- o mesmo caso da 33, com o "nao" excluído
+  -- a chave da pessoa (as outras ficam nulas: pessoas.chave é livre, para a sentinela não casar todas as chaves)
+  update banco_central.pessoas set chave = 'linkedin:teste-sem-pessoa-32-inventado' where id = 32;
+  update banco_central.pessoas set chave = 'linkedin:teste-pessoa-33-inventado' where id = 33;
+  update banco_central.pessoas set chave = 'linkedin:teste-sem-pessoa-34-inventado' where id = 34;
+  update banco_central.pessoas set chave = 'linkedin:teste-pessoa-35-inventado' where id = 35;
   -- a pessoa 26 não existe: apagada por LGPD, a inscrição 126 ficou sem pessoa
   insert into banco_central.contatos (id, pessoa_id, tipo, valor, status) values
     (1,  1, 'email',    'um-verificado@exemplo.test', 'verified'),
@@ -129,7 +173,31 @@ begin
     (124, 10, 24, 1000, 'Em trabalho', null),
     (125, 10, 25, 1000, 'Em trabalho', '2026-12-01 12:00+00'),  -- inscrição excluída
     (126, 10, 26, 1000, 'Em trabalho', null),
-    (127, 10, 27, null, 'Em trabalho', null);
+    (127, 10, 27, null, 'Em trabalho', null),
+    (128, 10, 28, 1000, 'Em trabalho', null),
+    (129, 10, 29, 1000, 'Em trabalho', null),
+    (130, 10, 30, 1000, 'Em trabalho', null),
+    (131, 10, 31, null, 'Em trabalho', null),
+    (132, 10, 32, 1000, 'Em trabalho', null),
+    (133, 10, 33, 1000, 'Em trabalho', null);
+  -- a tabela inscricoes (o "não quero" vale para qualquer inscrição da pessoa, inclusive a excluída, que a v_inscricoes
+  -- não mostra): as mesmas da visão e a 229, excluída, da pessoa 29
+  insert into banco_central.inscricoes (id, cadencia_id, pessoa_id, empresa_id, andamento, excluido_em)
+  select id, cadencia_id, pessoa_id, empresa_id, andamento, excluido_em from banco_central.v_inscricoes;
+  insert into banco_central.inscricoes (id, cadencia_id, pessoa_id, empresa_id, andamento, excluido_em) values
+    (229, 20, 29, 1000, 'Finalizou', '2026-12-01 12:00+00'),
+    (135, 20, 35, 1000, 'Finalizou', null),
+    -- inscrições sem pessoa ligada (pessoa_id nulo), com "não quero": 232 e 233 valem; 234 e 235 têm o "nao" excluído
+    (232, 20, null, null, 'Finalizou', null),
+    (233, 20, null, null, 'Finalizou', null),
+    (234, 20, null, null, 'Finalizou', null),
+    (235, 20, null, null, 'Finalizou', null);
+  -- a chave de contato (as outras ficam nulas, como a pessoas.chave): a 232 casa com a chave da pessoa 32; a 233, com a
+  -- inscrição 133 da pessoa 33 (a chave da pessoa 33 é outra); a 234 e a 235, o mesmo com as pessoas 34 e 35
+  update banco_central.inscricoes set chave_contato = 'linkedin:teste-sem-pessoa-32-inventado' where id = 232;
+  update banco_central.inscricoes set chave_contato = 'email:teste-33@exemplo.test' where id in (133, 233);
+  update banco_central.inscricoes set chave_contato = 'linkedin:teste-sem-pessoa-34-inventado' where id = 234;
+  update banco_central.inscricoes set chave_contato = 'email:teste-35@exemplo.test' where id in (135, 235);
   insert into banco_central.v_toques (id, inscricao_id, toque_n, canal, envio, enviado_em, excluido_em) values
     (1,  100, 3, 'Telefone', 'planejado',   '2026-12-15 12:00+00', null),
     (2,  100, 2, 'E-mail',   'enviado',     '2026-12-15 11:00+00', null),
@@ -156,15 +224,31 @@ begin
     (25, 125, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null),
     (26, 126, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null),
     (27, 127, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null),
-    (28, 127, 1, 'E-mail',   'enviado',     '2026-12-11 15:00+00', '2026-12-12 12:00+00');  -- envio excluído
+    (28, 127, 1, 'E-mail',   'enviado',     '2026-12-11 15:00+00', '2026-12-12 12:00+00'),  -- envio excluído
+    (29, 128, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null),
+    (30, 129, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null),
+    (31, 130, 2, 'E-mail',   'planejado',   '2026-12-15 15:00+00', null),
+    -- desempate: os dois no dia 15/12 em São Paulo; o de toque_n 2 é o mais tarde no horário e tem canal em branco
+    (32, 131, 6, 'Telefone', 'planejado',   '2026-12-15 12:00+00', null),
+    (33, 131, 2, '   ',      'planejado',   '2026-12-16 01:00+00', null),  -- 15/12 22:00 em SP
+    (34, 132, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null),
+    (35, 133, 2, 'Telefone', 'planejado',   '2026-12-15 15:00+00', null);
   insert into banco_central.v_respostas (id, inscricao_id, tipo, interesse, recebida_em, excluido_em) values
     (1, 100, 'humana',        null,          '2026-12-14 20:00+00', null),
     (2, 103, 'humana',        null,          '2026-12-14 20:00+00', null),
     (3, 102, 'automatica',    'interessado', '2026-12-14 20:00+00', null),  -- os outros tipos: não é resposta
-    (4, 102, 'falha_entrega', 'nao',         '2026-12-14 20:00+00', null),
+    (4, 102, 'falha_entrega', 'neutro',      '2026-12-14 20:00+00', null),
     (5, 102, 'registro_time', 'neutro',      '2026-12-14 20:00+00', null),
     (6, 101, 'automatica',    'indicou',     '2026-12-14 20:00+00', null),
-    (7, 101, 'humana',        null,          '2026-12-14 20:00+00', '2026-12-14 21:00+00');  -- resposta excluída
+    (7, 101, 'humana',        null,          '2026-12-14 20:00+00', '2026-12-14 21:00+00'),  -- resposta excluída
+    (8, 128, 'humana',        'nao',         '2026-12-14 20:00+00', null),   -- "não quero": sai
+    (9, 229, 'humana',        'nao',         '2026-11-20 20:00+00', null),   -- "não quero" na inscrição excluída: sai
+    (10, 130, 'humana',       'nao',         '2026-12-14 20:00+00', '2026-12-14 21:00+00'),  -- excluído: não conta
+    (11, 130, 'humana',       'interessado', '2026-12-14 22:00+00', null),
+    (12, 232, 'humana',       'nao',         '2026-12-10 20:00+00', null),   -- sem pessoa: sai a pessoa 32, pela chave
+    (13, 233, 'humana',       'nao',         '2026-12-10 20:00+00', null),   -- sem pessoa: sai a pessoa 33, pela 133
+    (14, 234, 'humana',       'nao',         '2026-12-10 20:00+00', '2026-12-11 20:00+00'),  -- excluído: não conta
+    (15, 235, 'humana',       'nao',         '2026-12-10 20:00+00', '2026-12-11 20:00+00');  -- excluído: não conta
 
   -- controle dos checks: uma pessoa e uma empresa de enchimento para cada valor de check que a Fila não usou
   insert into banco_central.pessoas (id, nome, papel) select 9000 + x.o, 'Pessoa Enchimento Teste', x.v
@@ -191,17 +275,26 @@ begin
     from unnest(array['cliente', 'ex_cliente', 'negociacao_aberta', 'negociacao_perdida', 'lead', 'nenhuma'])
     with ordinality x(v, o);
 
-  -- a sentinela em toda coluna de texto, jsonb ou lista que não é livre (a chave_linkedin tem check 'linkedin:%')
+  -- os booleanos fora da lista começam falsos (o f12 inverte todos)
+  update banco_central.pessoas set direito_usp = false, direito_usp_graduacao_confirmada = false,
+    conversou_com_ceo = false, piloto_usp = false;
+  update banco_central.empresas set chave_fraca = false, agencia_ou_time_pr = false;
+  update banco_central.v_estrategias set usa_sequencia_hubspot = false;
+
+  -- a sentinela, do tipo da coluna, em toda coluna que não é livre (a chave_linkedin tem check 'linkedin:%')
   for col in
     select c.table_name, c.column_name, c.data_type
     from information_schema.columns c
-    where c.table_schema = 'banco_central'
-      and c.data_type in ('text', 'jsonb', 'ARRAY')
+    where c.table_schema = 'banco_central' and c.data_type <> 'boolean'
       and not (c.table_name || '.' || c.column_name = any (livres))
   loop
     execute format('update banco_central.%I set %I = %s', col.table_name, col.column_name,
       case when col.data_type = 'jsonb' then format('jsonb_build_object(%L, %L)', sentinela, sentinela)
            when col.data_type = 'ARRAY' then format('array[%L]', sentinela)
+           when col.data_type = 'date' then quote_literal(s_data)
+           when col.data_type like 'timestamp%' then quote_literal(s_hora)
+           when col.data_type = 'smallint' then s_curto::text
+           when col.data_type in ('bigint', 'integer', 'numeric') then s_num::text
            when col.table_name || '.' || col.column_name = 'historico_contatos.chave_linkedin'
              then quote_literal('linkedin:' || sentinela)
            else quote_literal(sentinela) end);
@@ -236,7 +329,7 @@ begin
   select string_agg(f.proname, ',' order by f.proname) into t
   from pg_proc f join pg_namespace ns on ns.oid = f.pronamespace
   where ns.nspname = 'cockpit' and has_function_privilege('authenticated', f.oid, 'execute');
-  r := r || jsonb_build_object('f2', case when t = 'ler_fila_do_dia,ler_painel_do_dia'
+  r := r || jsonb_build_object('f2', case when t = 'ler_fila_do_dia,ler_painel_do_dia,ler_relacionamentos'
       and has_schema_privilege('authenticated', 'cockpit', 'usage')
       and not has_schema_privilege('authenticated', 'cockpit', 'create')
       and not has_schema_privilege('anon', 'cockpit', 'usage')
@@ -286,8 +379,12 @@ begin
     'versao', 'cockpit_2',
     'dia', '2026-12-15',
     'escopo', 'time inteiro',
-    'contagens', jsonb_build_object('ativas', 7, 'vence_hoje', 3, 'atrasadas', 2, 'sem_data', 1, 'depois_do_dia', 1),
+    'contagens', jsonb_build_object('ativas', 9, 'vence_hoje', 5, 'atrasadas', 2, 'sem_data', 1, 'depois_do_dia', 1),
     'vence_hoje', jsonb_build_array(
+      jsonb_build_object('inscricao', 130, 'cadencia', 10, 'estrategia', 'est_a', 'passo', 2, 'canal', 'E-mail',
+        'vence_em', '2026-12-15', 'dias_de_atraso', 0, 'respondeu', true, 'ultimo_toque_em', null,
+        'nome', 'Pessoa Trinta Teste', 'cargo', null, 'empresa', 'Empresa Um Teste',
+        'email', null, 'telefone', null, 'linkedin', null),
       jsonb_build_object('inscricao', 100, 'cadencia', 10, 'estrategia', 'est_a', 'passo', 3, 'canal', 'Telefone',
         'vence_em', '2026-12-15', 'dias_de_atraso', 0, 'respondeu', true, 'ultimo_toque_em', '2026-12-15',
         'nome', 'Pessoa Um Teste', 'cargo', 'Cargo Um', 'empresa', 'Empresa Um Teste',
@@ -300,7 +397,11 @@ begin
       jsonb_build_object('inscricao', 127, 'cadencia', 10, 'estrategia', 'est_a', 'passo', 2, 'canal', 'Telefone',
         'vence_em', '2026-12-15', 'dias_de_atraso', 0, 'respondeu', false, 'ultimo_toque_em', null,
         'nome', 'Pessoa Vinte e Sete Teste', 'cargo', null, 'empresa', 'Empresa Dois Teste',
-        'email', null, 'telefone', null, 'linkedin', 'https://www.linkedin.com/in/teste-vinte-e-sete-inventado')),
+        'email', null, 'telefone', null, 'linkedin', 'https://www.linkedin.com/in/teste-vinte-e-sete-inventado'),
+      jsonb_build_object('inscricao', 131, 'cadencia', 10, 'estrategia', 'est_a', 'passo', 2, 'canal', 'sem canal',
+        'vence_em', '2026-12-15', 'dias_de_atraso', 0, 'respondeu', false, 'ultimo_toque_em', null,
+        'nome', 'Pessoa Trinta e Um Teste', 'cargo', null, 'empresa', 'Empresa Dois Teste',
+        'email', null, 'telefone', null, 'linkedin', null)),
     'atrasadas', jsonb_build_array(
       jsonb_build_object('inscricao', 103, 'cadencia', 10, 'estrategia', 'est_a', 'passo', 2, 'canal', 'LinkedIn',
         'vence_em', '2026-12-14', 'dias_de_atraso', 1, 'respondeu', true, 'ultimo_toque_em', null,
@@ -322,15 +423,17 @@ begin
   if strpos(coalesce(saida::text, ''), 'BLOQUEADA') > 0 then falhas := falhas || ' BLOQUEADA na saída;'; end if;
   select string_agg(x ->> 'inscricao', ',') into t
   from jsonb_array_elements(coalesce(saida -> 'vence_hoje', '[]') || coalesce(saida -> 'atrasadas', '[]')) x
-  where (x ->> 'inscricao')::int in (120, 121, 122, 123, 124, 125, 126);
+  where (x ->> 'inscricao')::int in (120, 121, 122, 123, 124, 125, 126, 128, 129, 132, 133);
   if t is not null then falhas := falhas || ' inscrições bloqueadas na saída: ' || t || ';'; end if;
   -- controle: a pessoa com histórico sem bloqueio aparece; cada bloqueada tem um toque planejado que venceria hoje
   if not exists (select 1 from jsonb_array_elements(coalesce(saida -> 'vence_hoje', '[]')) x where x ->> 'inscricao' = '127')
     then falhas := falhas || ' controle: a 127 (histórico sem bloqueio) sumiu;'; end if;
+  if not exists (select 1 from jsonb_array_elements(coalesce(saida -> 'vence_hoje', '[]')) x where x ->> 'inscricao' = '130')
+    then falhas := falhas || ' controle: a 130 ("não quero" excluído) sumiu;'; end if;
   select count(distinct inscricao_id) into n from banco_central.v_toques
-  where inscricao_id in (120, 121, 122, 123, 124, 125, 126) and envio = 'planejado'
+  where inscricao_id in (120, 121, 122, 123, 124, 125, 126, 128, 129, 132, 133) and envio = 'planejado'
     and (enviado_em at time zone 'America/Sao_Paulo')::date = '2026-12-15';
-  if n <> 7 then falhas := falhas || ' controle: ' || n || ' de 7 bloqueadas com toque de hoje;'; end if;
+  if n <> 11 then falhas := falhas || ' controle: ' || n || ' de 11 bloqueadas com toque de hoje;'; end if;
   r := r || jsonb_build_object('f6', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- f7: a forma exata
@@ -356,24 +459,30 @@ begin
 
   -- f8: sem coluna além da lista, com o controle
   falhas := '';
-  if strpos(coalesce(saida::text, ''), sentinela) > 0 then falhas := falhas || ' sentinela na saída;'; end if;
+  if strpos(coalesce(saida::text, ''), sentinela) > 0 then falhas := falhas || ' sentinela de texto na saída;'; end if;
+  if strpos(coalesce(saida::text, ''), '1901') > 0 then falhas := falhas || ' sentinela de data na saída;'; end if;
+  if strpos(coalesce(saida::text, ''), s_num::text) > 0 then falhas := falhas || ' sentinela de número na saída;'; end if;
+  if strpos(coalesce(saida::text, ''), s_curto::text) > 0 then falhas := falhas || ' sentinela smallint na saída;'; end if;
   if strpos(coalesce(saida::text, ''), 'ADIVINHADO') > 0 then falhas := falhas || ' e-mail adivinhado na saída;'; end if;
   if strpos(coalesce(saida::text, ''), 'DESCONHECIDO') > 0 then falhas := falhas || ' contato de status fora da lista;'; end if;
+  n := 0;
   for col in
-    select c.table_name, c.column_name
+    select c.table_name, c.column_name, c.data_type
     from information_schema.columns c
-    where c.table_schema = 'banco_central' and c.data_type in ('text', 'jsonb', 'ARRAY')
+    where c.table_schema = 'banco_central' and c.data_type <> 'boolean'
       and not (c.table_name || '.' || c.column_name = any (livres))
   loop
-    execute format('select count(*) from banco_central.%I where strpos(coalesce(%I::text, %L), %L) = 0',
-                   col.table_name, col.column_name, '', sentinela) into n;
-    if n > 0 then falhas := falhas || ' controle: ' || col.table_name || '.' || col.column_name || ' sem sentinela;'; end if;
+    n := n + 1;
+    cond := case when col.data_type = 'date' then format('%I = %L', col.column_name, s_data)
+                 when col.data_type like 'timestamp%' then format('%I = %L', col.column_name, s_hora)
+                 when col.data_type = 'smallint' then format('%I = %s', col.column_name, s_curto)
+                 when col.data_type in ('bigint', 'integer', 'numeric') then format('%I = %s', col.column_name, s_num)
+                 else format('strpos(coalesce(%I::text, %L), %L) > 0', col.column_name, '', sentinela) end;
+    execute format('select count(*) from banco_central.%I where not coalesce(%s, false)', col.table_name, cond) into t;
+    if t::int > 0 then falhas := falhas || ' controle: ' || col.table_name || '.' || col.column_name || ' sem sentinela;'; end if;
   end loop;
-  select count(*) into n from information_schema.columns c
-  where c.table_schema = 'banco_central' and c.data_type in ('text', 'jsonb', 'ARRAY')
-    and not (c.table_name || '.' || c.column_name = any (livres));
-  -- as colunas de texto, jsonb e lista das 14 tabelas do ensaio menos as livres (contado em 17/12/2026)
-  if n <> 115 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 115;'; end if;
+  -- as colunas de texto, data e número (não booleanas) das 17 tabelas do ensaio menos as livres (contado em 18/12/2026)
+  if n <> 244 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 244;'; end if;
   -- todo valor de check das tabelas que a função lê tem linha (pg_constraint de produção, 17/12/2026)
   for t in
     select x from unnest(array[
@@ -449,9 +558,62 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', u_membro, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
   select max(x.fila ->> 'dia') into t from cockpit.ler_fila_do_dia() x;
+  select max(x.fila ->> 'dia') into cond from cockpit.ler_fila_do_dia('2999-01-01') x;
   execute 'reset role';
   r := r || jsonb_build_object('f11', case when t = ((now() at time zone 'America/Sao_Paulo')::date)::text
-    then 'ok' else 'FALHOU: ' || coalesce(t, '(nulo)') end);
+      and cond = t
+    then 'ok' else 'FALHOU: sem dia ' || coalesce(t, '(nulo)') || ', futuro ' || coalesce(cond, '(nulo)') end);
+
+  -- f12: inverter todo booleano fora da lista não muda a saída
+  n := 0;
+  for col in
+    select c.table_name, c.column_name
+    from information_schema.columns c
+    where c.table_schema = 'banco_central' and c.data_type = 'boolean'
+      and not (c.table_name || '.' || c.column_name = any (livres))
+  loop
+    execute format('update banco_central.%I set %I = not coalesce(%I, false)', col.table_name, col.column_name,
+                   col.column_name);
+    n := n + 1;
+  end loop;
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', u_membro, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select max(x.fila::text)::jsonb into saida2 from cockpit.ler_fila_do_dia('2026-12-15') x;
+  execute 'reset role';
+  r := r || jsonb_build_object('f12', case when n > 0 and saida2 = saida and saida is not null then 'ok'
+    else 'FALHOU: ' || n || ' colunas invertidas, saída ' || coalesce(saida2::text, '(nula)') end);
+
+  -- f14 (antes do f13, que muda o fixture): o filtro único
+  falhas := '';
+  if not exists (select 1 from pg_proc f where f.oid = 'cockpit.pessoas_bloqueadas()'::regprocedure
+                 and not f.prosecdef and f.provolatile = 's' and f.proconfig = array['search_path=""']) then
+    falhas := falhas || ' pessoas_bloqueadas não é invoker, stable e de search_path vazio;'; end if;
+  if exists (select 1 from pg_proc f, aclexplode(f.proacl) a
+             where f.oid = 'cockpit.pessoas_bloqueadas()'::regprocedure and a.privilege_type = 'EXECUTE'
+               and a.grantee <> f.proowner)
+     or (select f.proacl is null from pg_proc f where f.oid = 'cockpit.pessoas_bloqueadas()'::regprocedure) then
+    falhas := falhas || ' pessoas_bloqueadas com execute para papel de fora;'; end if;
+  select string_agg(b.pessoa_id::text, ',' order by b.pessoa_id) into t from cockpit.pessoas_bloqueadas() b;
+  if t is distinct from '20,21,22,23,24,28,29,32,33' then falhas := falhas || ' bloqueadas: ' || coalesce(t, '(nenhuma)') || ';'; end if;
+  for t in select unnest(array['cockpit.ler_fila_do_dia(date)', 'cockpit.ler_relacionamentos(date)']) loop
+    cond := pg_get_functiondef(t::regprocedure);
+    if strpos(cond, 'cockpit.pessoas_bloqueadas()') = 0 then falhas := falhas || ' ' || t || ' sem o filtro único;'; end if;
+    if strpos(cond, 'bloqueio is not null') > 0 or strpos(cond, 'opt_out') > 0 or strpos(cond, 'interesse') > 0 then
+      falhas := falhas || ' ' || t || ' com filtro de bloqueio próprio;'; end if;
+  end loop;
+  r := r || jsonb_build_object('f14', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
+
+  -- f13: controle do "não quero": sem o "nao", a pessoa 28 volta
+  update banco_central.v_respostas set interesse = 'neutro' where inscricao_id = 128 and interesse = 'nao';
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', u_membro, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select max(x.fila::text)::jsonb into saida2 from cockpit.ler_fila_do_dia('2026-12-15') x;
+  execute 'reset role';
+  r := r || jsonb_build_object('f13', case when exists (
+      select 1 from jsonb_array_elements(coalesce(saida2 -> 'vence_hoje', '[]')) x
+      where x ->> 'inscricao' = '128' and x ->> 'nome' = 'BLOQUEADA-28')
+      and (saida2 #>> '{contagens,ativas}')::int = (saida #>> '{contagens,ativas}')::int + 1
+    then 'ok' else 'FALHOU: ' || coalesce(saida2::text, '(nula)') end);
 
   raise exception 'ENSAIO cockpit_2: %', r;
 end;

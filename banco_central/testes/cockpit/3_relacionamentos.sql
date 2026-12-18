@@ -91,6 +91,9 @@ declare
     'historico_contatos.id', 'historico_contatos.fonte', 'historico_contatos.bloqueio',
     'v_historico_pessoa.pessoa_id', 'v_historico_pessoa.contato_id',
     'inscricoes.id', 'inscricoes.pessoa_id', 'inscricoes.excluido_em',
+    -- a chave de contato e a da pessoa ficam nulas: com a sentinela em todas, o "não quero" da inscrição sem pessoa
+    -- (cockpit_4) casaria toda inscrição com toda outra
+    'inscricoes.chave_contato', 'pessoas.chave',
     'v_respostas.inscricao_id', 'v_respostas.interesse', 'v_respostas.excluido_em',
     'v_reunioes.id', 'v_reunioes.inscricao_id', 'v_reunioes.situacao', 'v_reunioes.data_reuniao',
     'v_reunioes.excluido_em',
@@ -457,7 +460,7 @@ begin
     if t::int > 0 then falhas := falhas || ' controle: ' || col.table_name || '.' || col.column_name || ' sem sentinela;'; end if;
   end loop;
   -- as colunas de texto, data e número (não booleanas) das 17 tabelas do ensaio menos as livres (contado em 18/12/2026)
-  if n <> 244 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 244;'; end if;
+  if n <> 242 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 242;'; end if;
   -- todo valor de check das tabelas que a função lê tem linha (pg_constraint de produção, 18/12/2026)
   for t in
     select x from unnest(array[

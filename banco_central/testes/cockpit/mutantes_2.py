@@ -1,13 +1,17 @@
-"""Mutantes da cockpit_2 (MOT-477): cada um tira ou afrouxa uma guarda da migração (grant, a conferência de membro, o
-security definer, um filtro de LGPD, uma regra da Fila ou a lista do que sai no JSON) e tem de morrer no ensaio 2
-(alguma chave do ENSAIO cockpit_2 diferente de "ok", ou o ensaio abortar). Mutante que não aplica (erro de SQL) conta
-como erro do mutante, não como morto.
+"""Mutantes da Fila de hoje e do filtro único de LGPD, na cockpit_4 (MOT-499; a Fila nasceu na cockpit_2, MOT-477):
+cada um tira ou afrouxa uma guarda da migração cockpit_4 (grant, a conferência de membro, o security definer, um filtro
+de LGPD ou do "não quero", uma regra da Fila, a lista do que sai no JSON, a troca dos Relacionamentos para o filtro
+único, ou uma guarda da lapide_contem) e tem de morrer em algum dos três ensaios: 2_fila_do_dia.sql,
+3_relacionamentos.sql e 4_lapide_contem.sql (alguma chave diferente de "ok", ou o ensaio abortar). Mutante que não aplica
+(erro de SQL) conta como erro do mutante, não como morto.
 Uso, da raiz do repositório: python -I banco_central/testes/cockpit/mutantes_2.py
 Sobe um Postgres 17 descartável (Docker, --rm, jit desligado), aplica uma vez o auth mínimo, a saas_geo_1 a 4, o
-banco_central mínimo das duas etapas e o privilégio padrão hostil (como o run_local_2.sh), e, para cada mutante, apaga
-o esquema cockpit, tira de novo todo grant do banco_central, aplica a cockpit_1 original e o arquivo da cockpit_2
-mutado, e roda o ensaio. No fim aplica o arquivo original e confere que o ensaio volta a dar tudo "ok". Sai 0 só se
-todos os mutantes morrerem e o original passar.
+banco_central mínimo das três etapas, o substituto da tem_lapide e o privilégio padrão hostil (como o run_local_2.sh),
+e, para cada mutante, apaga o esquema cockpit e a lapide_contem, tira de novo todo grant do banco_central, aplica a
+cockpit_1, a cockpit_2 e a cockpit_3 originais e o arquivo da cockpit_4 mutado, e roda os três ensaios. No fim aplica o
+arquivo original e confere que os ensaios voltam a dar tudo "ok". Sai 0 só se todos os mutantes morrerem (fora os
+equivalentes listados, que têm de sobreviver) e o original passar.
+--conferir: só confere que cada trecho aparece uma vez na região dele, sem Docker.
 """
 
 import json
@@ -21,118 +25,211 @@ import time
 AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
-ARQ = MIG / "20261218000509_cockpit_2_fila_de_hoje.sql"
-NOME = f"cockpit2-mutantes-{os.getpid()}"
-CASOS = 11
+NOME = f"cockpit4-mutantes-{os.getpid()}"
+ENSAIOS = [("2_fila_do_dia.sql", "cockpit_2", 14), ("3_relacionamentos.sql", "cockpit_3", 12),
+           ("4_lapide_contem.sql", "cockpit_4", 7)]
 
-# A cockpit_1 vale de onde estiver: em migracoes/ com data (depois da #122) ou ainda em a_aplicar/.
-COCKPIT_1 = next(iter(sorted(MIG.glob("*_cockpit_1_painel_e_atividades.sql"))), MIG / "a_aplicar/cockpit_1_painel_e_atividades.sql")
+
+def achar(nome):
+    """A migração com data em migracoes/ ou, se ainda não aplicada, em a_aplicar/."""
+    return next(iter(sorted(MIG.glob(f"*_{nome}.sql"))), MIG / f"a_aplicar/{nome}.sql")
+
+
+COCKPIT_1 = achar("cockpit_1_painel_e_atividades")
+COCKPIT_2 = achar("cockpit_2_fila_de_hoje")
+COCKPIT_3 = achar("cockpit_3_relacionamentos")
+ARQ = achar("cockpit_4_fila_ajustes")
+
+# Região de cada mutante: o corpo de uma função, do começo dela até o "$f$;" que a fecha. None = o arquivo inteiro.
+REGIOES = {
+    "bloq": "create function cockpit.pessoas_bloqueadas()",
+    "fila": "create or replace function cockpit.ler_fila_do_dia",
+    "rel": "create or replace function cockpit.ler_relacionamentos",
+    "lapide": "create function banco_central.lapide_contem",
+}
 
 FIM = "      'tarefas_hubspot', 'falta: HubSpot'));"
 
 
 def vaza(expr):
     """Mutante que pendura um texto no último rótulo do JSON: só o caso da sentinela (ou do marcador) mata."""
-    return FIM, f"      'tarefas_hubspot', 'falta: HubSpot' || coalesce(({expr}), '')));"
+    return FIM, f"      'tarefas_hubspot', 'falta: HubSpot' || coalesce(({expr}), '')));", "fila"
 
 
-# (nome, trecho original, trecho mutado). O trecho original tem de aparecer exatamente uma vez.
+# (nome, trecho original, trecho mutado, região). O trecho original tem de aparecer exatamente uma vez na região.
 MUTANTES = [
-    # grants
+    # grants da Fila
     ("sem_revoke_funcao",
-     "revoke all on function cockpit.ler_fila_do_dia(date) from public, anon, authenticated, service_role;\n", ""),
+     "revoke all on function cockpit.ler_fila_do_dia(date) from public, anon, authenticated, service_role;\n", "", None),
+    ("rel_sem_revoke_funcao",
+     "revoke all on function cockpit.ler_relacionamentos(date) from public, anon, authenticated, service_role;\n", "", None),
     ("anon_executa", "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;",
-     "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated, anon;"),
+     "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated, anon;", None),
     ("service_role_executa", "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;",
-     "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated, service_role;"),
+     "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated, service_role;", None),
     ("public_executa", "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;",
-     "grant execute on function cockpit.ler_fila_do_dia(date) to public;"),
+     "grant execute on function cockpit.ler_fila_do_dia(date) to public;", None),
     ("anon_usage_esquema", "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;",
      "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;\n"
-     "grant usage on schema cockpit to anon;"),
+     "grant usage on schema cockpit to anon;", None),
     ("grant_nas_tabelas", "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;",
      "grant execute on function cockpit.ler_fila_do_dia(date) to authenticated;\n"
      "grant usage on schema banco_central to authenticated;\n"
-     "grant select on table banco_central.pessoas to authenticated;"),
-    # a função
-    ("funcao_sem_membro", "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n", ""),
+     "grant select on table banco_central.pessoas to authenticated;", None),
+    # a função da Fila
+    ("funcao_sem_membro", "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n", "", "fila"),
     ("funcao_invoker", "stable\nsecurity definer\nset search_path = ''\nas $f$",
-     "stable\nsecurity invoker\nset search_path = ''\nas $f$"),
-    ("funcao_sem_search_path", "security definer\nset search_path = ''\nas $f$", "security definer\nas $f$"),
-    ("funcao_volatil", "language plpgsql\nstable", "language plpgsql\nvolatile"),
-    ("dia_padrao_ontem", "(now() at time zone 'America/Sao_Paulo')::date);",
-     "(now() at time zone 'America/Sao_Paulo')::date - 1);"),
-    # LGPD
-    ("sem_opt_out", "    where coalesce(p.opt_out, false) or p.excluido_motivo is not null\n",
-     "    where p.excluido_motivo is not null\n"),
-    ("sem_excluido_motivo", "    where coalesce(p.opt_out, false) or p.excluido_motivo is not null\n",
-     "    where coalesce(p.opt_out, false)\n"),
-    ("sem_bloqueio_historico", "    where hc.bloqueio is not null),", "    where false),"),
-    ("bloqueio_so_descadastro", "    where hc.bloqueio is not null),", "    where hc.bloqueio = 'descadastro'),"),
-    ("bloqueio_sem_eliminacao", "    where hc.bloqueio is not null),",
-     "    where hc.bloqueio in ('descadastro', 'recusou_comunicacao')),"),
-    ("bloqueio_qualquer_historico", "    where hc.bloqueio is not null),", "    where true),"),
-    ("sem_filtro_bloqueadas", "      and not exists (select 1 from bloqueadas b where b.pessoa_id = i.pessoa_id)),", "      ),"),
-    ("sem_excluido_inscricao", "    where i.excluido_em is null  -- a v_inscricoes já tira; a função não depende disso\n      and c.situacao",
-     "    where c.situacao"),
+     "stable\nsecurity invoker\nset search_path = ''\nas $f$", "fila"),
+    ("funcao_sem_search_path", "security definer\nset search_path = ''\nas $f$", "security definer\nas $f$", "fila"),
+    ("funcao_volatil", "language plpgsql\nstable", "language plpgsql\nvolatile", "fila"),
+    ("dia_padrao_ontem", "v_hoje date := (now() at time zone 'America/Sao_Paulo')::date;",
+     "v_hoje date := (now() at time zone 'America/Sao_Paulo')::date - 1;", "fila"),
+    ("dia_futuro_livre", "v_dia date := least(coalesce(p_dia, v_hoje), v_hoje);",
+     "v_dia date := coalesce(p_dia, v_hoje);", "fila"),
+    # o filtro único: a função
+    ("bloq_definer", "stable\nsecurity invoker\nset search_path = ''", "stable\nsecurity definer\nset search_path = ''",
+     "bloq"),
+    ("bloq_sem_search_path", "security invoker\nset search_path = ''\nas $f$", "security invoker\nas $f$", "bloq"),
+    ("bloq_volatil", "language sql\nstable", "language sql\nvolatile", "bloq"),
+    ("bloq_sem_revoke", "revoke all on function cockpit.pessoas_bloqueadas() from public, anon, authenticated, service_role;\n",
+     "", None),
+    ("bloq_authenticated_executa",
+     "revoke all on function cockpit.pessoas_bloqueadas() from public, anon, authenticated, service_role;\n",
+     "revoke all on function cockpit.pessoas_bloqueadas() from public, anon, authenticated, service_role;\n"
+     "grant execute on function cockpit.pessoas_bloqueadas() to authenticated;\n", None),
+    ("bloq_service_role_executa",
+     "revoke all on function cockpit.pessoas_bloqueadas() from public, anon, authenticated, service_role;\n",
+     "revoke all on function cockpit.pessoas_bloqueadas() from public, anon, authenticated, service_role;\n"
+     "grant execute on function cockpit.pessoas_bloqueadas() to service_role;\n", None),
+    # o filtro único: LGPD
+    ("sem_opt_out", "  where coalesce(p.opt_out, false) or p.excluido_motivo is not null\n",
+     "  where p.excluido_motivo is not null\n", "bloq"),
+    ("sem_excluido_motivo", "  where coalesce(p.opt_out, false) or p.excluido_motivo is not null\n",
+     "  where coalesce(p.opt_out, false)\n", "bloq"),
+    ("sem_bloqueio_historico", "  where hc.bloqueio is not null\n", "  where false\n", "bloq"),
+    ("bloqueio_so_descadastro", "  where hc.bloqueio is not null\n", "  where hc.bloqueio = 'descadastro'\n", "bloq"),
+    ("bloqueio_sem_eliminacao", "  where hc.bloqueio is not null\n",
+     "  where hc.bloqueio in ('descadastro', 'recusou_comunicacao')\n", "bloq"),
+    ("bloqueio_sem_recusou", "  where hc.bloqueio is not null\n",
+     "  where hc.bloqueio in ('descadastro', 'eliminacao_lgpd')\n", "bloq"),
+    ("bloqueio_qualquer_historico", "  where hc.bloqueio is not null\n", "  where true\n", "bloq"),
+    ("historico_junta_pela_pessoa", "join banco_central.historico_contatos hc on hc.id = hp.contato_id",
+     "join banco_central.historico_contatos hc on hc.id = hp.pessoa_id", "bloq"),
+    # o filtro único: "não quero"
+    ("sem_nao_quero", "  where x.excluido_em is null and x.interesse = 'nao'\n", "  where false\n", "bloq"),
+    # o "não quero" da inscrição sem pessoa ligada (pré-revisão da #147)
+    ("nao_sem_pessoa_pela_chave_fora", "  join banco_central.pessoas p on p.chave = i.chave_contato\n",
+     "  join banco_central.pessoas p on false\n", "bloq"),
+    ("nao_sem_pessoa_outra_inscricao_fora", "  join banco_central.inscricoes o on o.chave_contato = i.chave_contato\n",
+     "  join banco_central.inscricoes o on false\n", "bloq"),
+    ("nao_sem_pessoa_excluido_conta",
+     "  where i.pessoa_id is null and x.excluido_em is null and x.interesse = 'nao'\n",
+     "  where i.pessoa_id is null and x.interesse = 'nao'\n", "bloq"),
+    ("nao_outra_inscricao_excluido_conta",
+     "  where i.pessoa_id is null and o.pessoa_id is not null and x.excluido_em is null and x.interesse = 'nao'\n",
+     "  where i.pessoa_id is null and o.pessoa_id is not null and x.interesse = 'nao'\n", "bloq"),
+    ("nao_quero_excluido_conta", "  where x.excluido_em is null and x.interesse = 'nao'\n",
+     "  where x.interesse = 'nao'\n", "bloq"),
+    ("nao_quero_qualquer_interesse", "  where x.excluido_em is null and x.interesse = 'nao'\n",
+     "  where x.excluido_em is null and x.interesse is not null\n", "bloq"),
+    ("nao_quero_so_inscricao_viva", "select i.pessoa_id from banco_central.inscricoes i",
+     "select i.pessoa_id from banco_central.v_inscricoes i", "bloq"),
+    # a Fila usa o filtro
+    ("sem_filtro_bloqueadas",
+     "      and not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = i.pessoa_id)),",
+     "      ),", "fila"),
+    ("filtro_pela_inscricao",
+     "      and not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = i.pessoa_id)),",
+     "      and not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = i.id)),", "fila"),
+    ("sem_excluido_inscricao",
+     "    where i.excluido_em is null  -- a v_inscricoes já tira; a função não depende disso\n      and c.situacao",
+     "    where c.situacao", "fila"),
+    ("ativas_left_join_pessoas", "    join banco_central.pessoas p on p.id = i.pessoa_id\n",
+     "    left join banco_central.pessoas p on p.id = i.pessoa_id\n", "fila"),
     # regras da Fila
-    ("sem_filtro_andamento", "      and i.andamento in ('Em trabalho', 'Vai começar', 'Aguardando resposta')\n", ""),
+    ("sem_filtro_andamento", "      and i.andamento in ('Em trabalho', 'Vai começar', 'Aguardando resposta')\n", "", "fila"),
     ("andamento_nulo_entra", "      and i.andamento in ('Em trabalho', 'Vai começar', 'Aguardando resposta')\n",
-     "      and coalesce(i.andamento, 'Em trabalho') in ('Em trabalho', 'Vai começar', 'Aguardando resposta')\n"),
+     "      and coalesce(i.andamento, 'Em trabalho') in ('Em trabalho', 'Vai começar', 'Aguardando resposta')\n", "fila"),
     ("andamento_finalizou_entra", "      and i.andamento in ('Em trabalho', 'Vai começar', 'Aguardando resposta')\n",
-     "      and i.andamento in ('Em trabalho', 'Vai começar', 'Aguardando resposta', 'Finalizou')\n"),
-    ("cadencia_em_pausa_entra", "      and c.situacao = 'em_andamento'\n", "      and c.situacao in ('em_andamento', 'em_pausa')\n"),
-    ("cadencia_qualquer", "      and c.situacao = 'em_andamento'\n", "      and true\n"),
+     "      and i.andamento in ('Em trabalho', 'Vai começar', 'Aguardando resposta', 'Finalizou')\n", "fila"),
+    ("cadencia_em_pausa_entra", "      and c.situacao = 'em_andamento'\n",
+     "      and c.situacao in ('em_andamento', 'em_pausa')\n", "fila"),
+    ("cadencia_qualquer", "      and c.situacao = 'em_andamento'\n", "      and true\n", "fila"),
     ("toque_qualquer_envio", "and t.envio = 'planejado' and t.enviado_em is not null",
-     "and t.envio <> 'enviado' and t.enviado_em is not null"),
-    ("toque_excluido_entra", "    where t.excluido_em is null and t.envio = 'planejado'", "    where t.envio = 'planejado'"),
+     "and t.envio <> 'enviado' and t.enviado_em is not null", "fila"),
+    ("toque_excluido_entra", "    where t.excluido_em is null and t.envio = 'planejado'", "    where t.envio = 'planejado'",
+     "fila"),
     ("vence_em_utc", "t.canal, (t.enviado_em at time zone 'America/Sao_Paulo')::date vence_em",
-     "t.canal, (t.enviado_em at time zone 'UTC')::date vence_em"),
-    ("proximo_mais_novo", "    order by t.inscricao_id, t.enviado_em, t.toque_n nulls last, t.id),",
-     "    order by t.inscricao_id, t.enviado_em desc, t.toque_n nulls last, t.id),"),
-    ("futuras_entram", "    where pr.vence_em <= v_dia),", "    where true),"),
-    ("so_hoje", "    where pr.vence_em <= v_dia),", "    where pr.vence_em = v_dia),"),
-    ("atrasada_vira_hoje", "    select i.vence_em = v_dia hoje, jsonb_agg", "    select i.vence_em <= v_dia hoje, jsonb_agg"),
+     "t.canal, (t.enviado_em at time zone 'UTC')::date vence_em", "fila"),
+    ("proximo_mais_novo", "(t.enviado_em at time zone 'America/Sao_Paulo')::date, t.toque_n nulls last,",
+     "(t.enviado_em at time zone 'America/Sao_Paulo')::date desc, t.toque_n nulls last,", "fila"),
+    ("desempate_pelo_horario",
+     "    order by t.inscricao_id, (t.enviado_em at time zone 'America/Sao_Paulo')::date, t.toque_n nulls last,\n"
+     "             t.enviado_em, t.id),",
+     "    order by t.inscricao_id, t.enviado_em, t.toque_n nulls last, t.id),", "fila"),
+    ("desempate_dia_em_utc", "(t.enviado_em at time zone 'America/Sao_Paulo')::date, t.toque_n nulls last,",
+     "(t.enviado_em at time zone 'UTC')::date, t.toque_n nulls last,", "fila"),
+    ("desempate_maior_toque", "::date, t.toque_n nulls last,", "::date, t.toque_n desc nulls last,", "fila"),
+    ("futuras_entram", "    where pr.vence_em <= v_dia),", "    where true),", "fila"),
+    ("so_hoje", "    where pr.vence_em <= v_dia),", "    where pr.vence_em = v_dia),", "fila"),
+    ("atrasada_vira_hoje", "    select i.vence_em = v_dia hoje, jsonb_agg", "    select i.vence_em <= v_dia hoje, jsonb_agg",
+     "fila"),
     ("respondeu_qualquer_tipo", "                                                          and r.tipo = 'humana') respondeu",
-     "                                                          and true) respondeu"),
+     "                                                          and true) respondeu", "fila"),
     ("respondeu_excluida_conta", "where r.inscricao_id = a.id and r.excluido_em is null\n",
-     "where r.inscricao_id = a.id\n"),
+     "where r.inscricao_id = a.id\n", "fila"),
     ("ultimo_toque_qualquer_envio", "and t.excluido_em is null and t.envio = 'enviado') ultimo_toque_em",
-     "and t.excluido_em is null) ultimo_toque_em"),
+     "and t.excluido_em is null) ultimo_toque_em", "fila"),
     ("ultimo_toque_excluido_conta", "and t.excluido_em is null and t.envio = 'enviado') ultimo_toque_em",
-     "and t.envio = 'enviado') ultimo_toque_em"),
-    ("sem_canal_vira_nulo", "coalesce(pr.canal, 'sem canal') canal", "pr.canal canal"),
-    ("ordem_sem_respondeu", "order by i.respondeu desc, i.vence_em,", "order by i.vence_em,"),
-    ("dias_de_atraso_ao_contrario", "v_dia - pr.vence_em dias_de_atraso", "pr.vence_em - v_dia dias_de_atraso"),
+     "and t.envio = 'enviado') ultimo_toque_em", "fila"),
+    ("sem_canal_vira_nulo", "coalesce(nullif(btrim(pr.canal), ''), 'sem canal') canal", "pr.canal canal", "fila"),
+    ("canal_em_branco_passa", "coalesce(nullif(btrim(pr.canal), ''), 'sem canal') canal",
+     "coalesce(pr.canal, 'sem canal') canal", "fila"),
+    ("ordem_sem_respondeu", "order by i.respondeu desc, i.vence_em,", "order by i.vence_em,", "fila"),
+    ("dias_de_atraso_ao_contrario", "v_dia - pr.vence_em dias_de_atraso", "pr.vence_em - v_dia dias_de_atraso", "fila"),
     # contato
     ("email_com_adivinhado", "and ct.status in ('mandado_pela_pessoa', 'verified', 'visto_no_perfil')",
-     "and ct.status in ('mandado_pela_pessoa', 'verified', 'visto_no_perfil', 'extrapolated')"),
-    ("email_qualquer_status", "               and ct.status in ('mandado_pela_pessoa', 'verified', 'visto_no_perfil')\n", ""),
+     "and ct.status in ('mandado_pela_pessoa', 'verified', 'visto_no_perfil', 'extrapolated')", "fila"),
+    ("email_qualquer_status", "               and ct.status in ('mandado_pela_pessoa', 'verified', 'visto_no_perfil')\n",
+     "", "fila"),
     ("email_ordem_trocada", "array_position(array['mandado_pela_pessoa', 'verified', 'visto_no_perfil'], ct.status)",
-     "array_position(array['verified', 'mandado_pela_pessoa', 'visto_no_perfil'], ct.status)"),
-    ("telefone_qualquer_status", "               and ct.status in ('mandado_pela_pessoa', 'visto_no_perfil', 'work_hq')\n", ""),
+     "array_position(array['verified', 'mandado_pela_pessoa', 'visto_no_perfil'], ct.status)", "fila"),
+    ("telefone_qualquer_status", "               and ct.status in ('mandado_pela_pessoa', 'visto_no_perfil', 'work_hq')\n",
+     "", "fila"),
     ("telefone_ordem_trocada", "array_position(array['mandado_pela_pessoa', 'visto_no_perfil', 'work_hq'], ct.status)",
-     "array_position(array['work_hq', 'mandado_pela_pessoa', 'visto_no_perfil'], ct.status)"),
+     "array_position(array['work_hq', 'mandado_pela_pessoa', 'visto_no_perfil'], ct.status)", "fila"),
     ("email_em_branco_conta",
      "where ct.pessoa_id = p.id and ct.tipo = 'email' and nullif(btrim(ct.valor), '') is not null",
-     "where ct.pessoa_id = p.id and ct.tipo = 'email'"),
+     "where ct.pessoa_id = p.id and ct.tipo = 'email'", "fila"),
     ("email_vira_telefone", "where ct.pessoa_id = p.id and ct.tipo = 'email' and",
-     "where ct.pessoa_id = p.id and ct.tipo = 'telefone' and"),
+     "where ct.pessoa_id = p.id and ct.tipo = 'telefone' and", "fila"),
     ("empresa_da_pessoa_primeiro", "coalesce(nullif(btrim(ei.nome), ''), nullif(btrim(ep.nome), '')) empresa",
-     "coalesce(nullif(btrim(ep.nome), ''), nullif(btrim(ei.nome), '')) empresa"),
-    ("cargo_sem_trim", "nullif(btrim(p.cargo), '') cargo", "p.cargo cargo"),
-    ("linkedin_sem_trim", "nullif(btrim(p.linkedin_url), '') linkedin", "p.linkedin_url linkedin"),
+     "coalesce(nullif(btrim(ep.nome), ''), nullif(btrim(ei.nome), '')) empresa", "fila"),
+    ("cargo_sem_trim", "nullif(btrim(p.cargo), '') cargo", "p.cargo cargo", "fila"),
+    ("linkedin_sem_trim", "nullif(btrim(p.linkedin_url), '') linkedin", "p.linkedin_url linkedin", "fila"),
     # linha sem dado não vira zero
-    ("sem_data_zero", "'data_do_proximo_toque', 'falta: data do próximo toque',", "'data_do_proximo_toque', 0,"),
-    # coluna além da lista
+    ("sem_data_zero", "'data_do_proximo_toque', 'falta: data do próximo toque',", "'data_do_proximo_toque', 0,", "fila"),
+    # coluna além da lista (texto, data, número)
     ("vaza_chave_extra", "'email', i.email, 'telefone', i.telefone, 'linkedin', i.linkedin)",
-     "'email', i.email, 'telefone', i.telefone, 'linkedin', i.linkedin, 'pessoa', i.inscricao)"),
-    ("vaza_hubspot_id", "nullif(btrim(p.linkedin_url), '') linkedin", "coalesce(p.hubspot_id, p.linkedin_url) linkedin"),
-    ("vaza_chave_da_pessoa", "nullif(btrim(p.cargo), '') cargo", "coalesce(p.chave || p.cargo, p.cargo) cargo"),
+     "'email', i.email, 'telefone', i.telefone, 'linkedin', i.linkedin, 'pessoa', i.inscricao)", "fila"),
+    ("vaza_hubspot_id", "nullif(btrim(p.linkedin_url), '') linkedin", "coalesce(p.hubspot_id, p.linkedin_url) linkedin",
+     "fila"),
+    ("vaza_chave_da_pessoa", "nullif(btrim(p.cargo), '') cargo", "coalesce(p.chave || p.cargo, p.cargo) cargo", "fila"),
     ("vaza_origem_do_contato", "    (select ct.valor from banco_central.contatos ct\n             where ct.pessoa_id = p.id and ct.tipo = 'email'",
-     "    (select ct.valor || coalesce(ct.origem, '') from banco_central.contatos ct\n             where ct.pessoa_id = p.id and ct.tipo = 'email'"),
+     "    (select ct.valor || coalesce(ct.origem, '') from banco_central.contatos ct\n             where ct.pessoa_id = p.id and ct.tipo = 'email'",
+     "fila"),
     ("vaza_dominio_da_empresa", "coalesce(nullif(btrim(ei.nome), ''), nullif(btrim(ep.nome), '')) empresa",
-     "coalesce(ei.dominio, ei.nome) empresa"),
+     "coalesce(ei.dominio, ei.nome) empresa", "fila"),
+    ("vaza_visto_em_do_contato", "nullif(btrim(p.cargo), '') cargo",
+     "coalesce(nullif(btrim(p.cargo), ''), (select max(ct.visto_em)::text from banco_central.contatos ct "
+     "where ct.pessoa_id = p.id)) cargo", "fila"),
+    ("vaza_turma_da_pessoa", "nullif(btrim(p.cargo), '') cargo",
+     "coalesce(nullif(btrim(p.cargo), ''), p.direito_usp_turma::text) cargo", "fila"),
+    ("vaza_funcionarios_da_empresa", "coalesce(nullif(btrim(ei.nome), ''), nullif(btrim(ep.nome), '')) empresa",
+     "coalesce(nullif(btrim(ei.nome), ''), nullif(btrim(ep.nome), '')) || coalesce(ei.funcionarios::text, '') empresa",
+     "fila"),
+    ("vaza_booleano_piloto", "nullif(btrim(p.cargo), '') cargo",
+     "coalesce(nullif(btrim(p.cargo), ''), case when p.piloto_usp then 'piloto' end) cargo", "fila"),
     ("vaza_resumo_resposta",) + vaza("select string_agg(r.resumo, ',') from banco_central.v_respostas r"),
     ("vaza_texto_toque_suspenso",) + vaza(
         "select string_agg(t.texto, ',') from banco_central.v_toques t where t.envio = 'suspenso'"),
@@ -142,6 +239,9 @@ MUTANTES = [
         "select string_agg(ct.valor, ',') from banco_central.contatos ct where ct.status = 'status_novo'"),
     ("vaza_nome_bloqueada",) + vaza(
         "select string_agg(p.nome, ',') from banco_central.pessoas p where p.opt_out"),
+    ("vaza_nome_nao_quero",) + vaza(
+        "select string_agg(p.nome, ',') from banco_central.pessoas p where p.id in (select pessoa_id from "
+        "cockpit.pessoas_bloqueadas())"),
     ("vaza_historico_apollo",) + vaza(
         "select string_agg(hc.id_na_fonte, ',') from banco_central.historico_contatos hc where hc.fonte = 'apollo'"),
     ("vaza_empresa_icp_sim",) + vaza(
@@ -152,14 +252,66 @@ MUTANTES = [
         "select string_agg(c.nome, ',') from banco_central.v_cadencias c where c.situacao = 'planejada'"),
     ("vaza_fontes_da_pessoa",) + vaza(
         "select string_agg(array_to_string(p.fontes, ','), ',') from banco_central.pessoas p where p.id = 1"),
+    ("vaza_data_da_resposta",) + vaza(
+        "select max(r.recebida_em)::text from banco_central.v_respostas r"),
+    # Relacionamentos no filtro único
+    ("rel_sem_filtro_bloqueadas",
+     "      and not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = r.pessoa_id)),",
+     "      ),", "rel"),
+    ("rel_sem_membro", "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n", "", "rel"),
+    ("rel_dia_futuro_livre", "v_dia date := least(coalesce(p_dia, v_hoje), v_hoje);", "v_dia date := coalesce(p_dia, v_hoje);",
+     "rel"),
+    ("rel_invoker", "stable\nsecurity definer\nset search_path = ''\nas $f$",
+     "stable\nsecurity invoker\nset search_path = ''\nas $f$", "rel"),
+    ("rel_anon_executa", "grant execute on function cockpit.ler_relacionamentos(date) to authenticated;",
+     "grant execute on function cockpit.ler_relacionamentos(date) to authenticated, anon;", None),
+    # a lápide
+    ("lapide_authenticated_executa",
+     "revoke all on function banco_central.lapide_contem(text[]) from public, anon, authenticated, service_role;\n",
+     "revoke all on function banco_central.lapide_contem(text[]) from public, anon, authenticated, service_role;\n"
+     "grant execute on function banco_central.lapide_contem(text[]) to authenticated;\n", None),
+    ("lapide_service_role_executa",
+     "revoke all on function banco_central.lapide_contem(text[]) from public, anon, authenticated, service_role;\n",
+     "revoke all on function banco_central.lapide_contem(text[]) from public, anon, authenticated, service_role;\n"
+     "grant execute on function banco_central.lapide_contem(text[]) to service_role;\n", None),
+    ("lapide_sem_revoke",
+     "revoke all on function banco_central.lapide_contem(text[]) from public, anon, authenticated, service_role;\n", "", None),
+    ("lapide_usage_no_esquema",
+     "revoke all on function banco_central.lapide_contem(text[]) from public, anon, authenticated, service_role;\n",
+     "revoke all on function banco_central.lapide_contem(text[]) from public, anon, authenticated, service_role;\n"
+     "grant usage on schema banco_central to authenticated;\n", None),
+    ("lapide_invoker", "volatile\nsecurity definer\nset search_path = ''", "volatile\nsecurity invoker\nset search_path = ''",
+     "lapide"),
+    ("lapide_sem_search_path", "security definer\nset search_path = ''\nas $f$", "security definer\nas $f$", "lapide"),
+    ("lapide_sem_teto", "  if cardinality(chaves) > 1000 then", "  if false then", "lapide"),
+    ("lapide_teto_maior", "  if cardinality(chaves) > 1000 then", "  if cardinality(chaves) > 1001 then", "lapide"),
+    ("lapide_sem_dimensao", "  if coalesce(array_ndims(chaves), 1) > 1 then", "  if false then", "lapide"),
+    ("lapide_ordem_trocada", "    order by u.posicao);", "    order by u.posicao desc);", "lapide"),
+    ("lapide_sem_ordem", "    order by u.posicao);", "    order by u.chave);", "lapide"),
+    ("lapide_todas_juntas", "banco_central.tem_lapide(array[u.chave])", "banco_central.tem_lapide(chaves)", "lapide"),
+    ("lapide_nula_vira_nulo", "    return '{}'::boolean[];", "    return null;", "lapide"),
+    # chave que não dá para conferir: nula, nunca false (pré-revisão da #147)
+    ("lapide_invalida_vira_false", "               then null\n", "               then false\n", "lapide"),
+    ("lapide_formato_livre", "               or not (btrim(u.chave)", "               or false and not (btrim(u.chave)", "lapide"),
+    ("lapide_sem_teto_de_tamanho", "length(u.chave) > 400", "length(u.chave) > 100000", "lapide"),
+    ("lapide_teto_de_tamanho_maior", "length(u.chave) > 400", "length(u.chave) > 401", "lapide"),
+    ("lapide_prefixo_sem_caixa", "btrim(u.chave) ~ '^(apollo|", "btrim(u.chave) ~* '^(apollo|", "lapide"),
+    ("lapide_sem_prefixo_email", "~* '^(email|linkedin|nome)", "~* '^(linkedin|nome)", "lapide"),
+    ("lapide_prefixo_vazio_passa", "|nome):\\s*\\S'", "|nome):'", "lapide"),
+    ("lapide_sem_coalesce", "coalesce(banco_central.tem_lapide(array[u.chave]), false)",
+     "banco_central.tem_lapide(array[u.chave])", "lapide"),
 ]
 
 # Mutantes que sobrevivem por serem equivalentes à regra, com o porquê. Têm de sobreviver: se um morrer, a premissa
 # mudou e a lista é revista.
-EQUIVALENTES: dict[str, str] = {}
+EQUIVALENTES: dict[str, str] = {
+    "lapide_sem_coalesce": "a tem_lapide (a da lgpd_1 e o substituto do ensaio) nunca devolve nulo: chave nula ou em "
+                           "branco sai do chaves_lapide e vira false; o coalesce é só defesa",
+}
 
 LIMPA = """
 drop schema if exists cockpit cascade;
+drop function if exists banco_central.lapide_contem(text[]);
 revoke all on schema banco_central from public, anon, authenticated;
 revoke all on all tables in schema banco_central from public, anon, authenticated;
 """
@@ -180,27 +332,65 @@ def psql(sql):
 ultimo_erro = [""]
 
 
-def ensaio():
-    saida = psql((AQUI / "2_fila_do_dia.sql").read_text(encoding="utf-8"))
-    ultimo_erro[0] = " ".join(saida.stderr.split())
-    m = re.search(r"ENSAIO cockpit_2: (\{.*\})", saida.stdout + saida.stderr)
-    return json.loads(m.group(1)) if m else None
+def regiao(texto, nome):
+    """(início, fim) do trecho onde o mutante vale: o corpo de uma função, ou o arquivo inteiro."""
+    if nome is None:
+        return 0, len(texto)
+    i = texto.index(REGIOES[nome])
+    return i, texto.index("\n$f$;", i) + len("\n$f$;")
+
+
+def mutar(texto, antes, depois, nome_regiao):
+    i, j = regiao(texto, nome_regiao)
+    pedaco = texto[i:j]
+    n = pedaco.count(antes)
+    if n != 1:
+        return None, n
+    return texto[:i] + pedaco.replace(antes, depois) + texto[j:], 1
+
+
+def ensaios():
+    """{caso: resultado} dos três ensaios juntos, ou None se algum abortou sem devolver o JSON."""
+    todos = {}
+    for arq, rotulo, _ in ENSAIOS:
+        saida = psql((AQUI / arq).read_text(encoding="utf-8"))
+        m = re.search(rf"ENSAIO {rotulo}: (\{{.*\}})", saida.stdout + saida.stderr)
+        if not m:
+            ultimo_erro[0] = f"{arq}: " + " ".join(saida.stderr.split())
+            return None
+        todos.update(json.loads(m.group(1)))
+    return todos
 
 
 def aplicar(sql):
-    for parte in (LIMPA, COCKPIT_1.read_text(encoding="utf-8")):
+    for parte in (LIMPA, COCKPIT_1.read_text(encoding="utf-8"), COCKPIT_2.read_text(encoding="utf-8"),
+                  COCKPIT_3.read_text(encoding="utf-8"), (AQUI / "0_deriva_de_grant.sql").read_text(encoding="utf-8")):
         s = psql(parte)
         if s.returncode != 0:
             return s
     return psql(sql)
 
 
+def conferir(original):
+    nomes = [m[0] for m in MUTANTES]
+    erros = [f"nome repetido: {x}" for x in set(nomes) if nomes.count(x) > 1]
+    for nome, antes, depois, reg in MUTANTES:
+        if antes == depois:
+            erros.append(f"{nome}: o mutado é igual ao original")
+        _, n = mutar(original, antes, depois, reg)
+        if n != 1:
+            erros.append(f"{nome}: trecho aparece {n} vezes na região {reg}")
+    erros += [f"equivalente sem mutante: {x}" for x in EQUIVALENTES if x not in nomes]
+    return erros
+
+
 def main():
     original = ARQ.read_text(encoding="utf-8")
-    nomes = [m[0] for m in MUTANTES]
-    if len(nomes) != len(set(nomes)):
-        print("MUTANTES com nome repetido")
-        return 1
+    erros = conferir(original)
+    if erros or "--conferir" in sys.argv:
+        print(f"mutantes: {len(MUTANTES)}; erros de trecho: {erros or 0}")
+        return 1 if erros else 0
+    total = sum(n for _, _, n in ENSAIOS)
     docker("run", "-d", "--rm", "--name", NOME, "-e", "POSTGRES_PASSWORD=ensaio", "postgres:17-alpine", "-c", "jit=off")
     try:
         for _ in range(60):
@@ -215,25 +405,27 @@ def main():
                 MIG / "20261217025126_saas_geo_4_acesso_por_dominio.sql",
                 AQUI / "0_banco_central_minimo_local.sql",
                 AQUI / "0_fila_minimo_local.sql",
+                AQUI / "0_relacionamentos_minimo_local.sql",
+                AQUI / "0_lapide_minimo_local.sql",
                 RAIZ / "banco_central/testes/saas_clipping/0_privilegio_padrao_hostil.sql"]
         for arq in base:
             s = psql(arq.read_text(encoding="utf-8"))
             if s.returncode != 0:
                 print(f"BASE NÃO SUBIU: {arq.name}: {s.stderr.strip()}")
                 return 1
-        vivos, erros = [], []
-        for nome, antes, depois in MUTANTES:
-            if original.count(antes) != 1:
-                erros.append(f"{nome}: trecho aparece {original.count(antes)} vezes")
-                continue
-            s = aplicar(original.replace(antes, depois))
+        vivos = []
+        for nome, antes, depois, reg in MUTANTES:
+            mutado, _ = mutar(original, antes, depois, reg)
+            s = aplicar(mutado)
             if s.returncode != 0:
                 erros.append(f"{nome}: não aplicou: {s.stderr.strip()[:200]}")
                 continue
-            r = ensaio()
+            r = ensaios()
             if r is None:
-                # O ensaio abortou com erro: a regra mutada foi pega.
+                # Um ensaio abortou com erro: a regra mutada foi pega.
                 print(f"{nome}: morreu, o ensaio abortou: {ultimo_erro[0][:160]}")
+                if nome in EQUIVALENTES:
+                    erros.append(f"{nome}: equivalente que morreu (ensaio abortou)")
                 continue
             mortos_em = sorted(k for k, v in r.items() if v != "ok")
             if nome in EQUIVALENTES:
@@ -245,9 +437,9 @@ def main():
             if not mortos_em:
                 vivos.append(nome)
         s = aplicar(original)
-        r = ensaio() if s.returncode == 0 else None
-        original_ok = r is not None and all(v == "ok" for v in r.values()) and len(r) == CASOS
-        print(f"original: {'ok, ' + str(len(r)) + ' de ' + str(CASOS) if original_ok else 'FALHOU ' + str(r)}")
+        r = ensaios() if s.returncode == 0 else None
+        original_ok = r is not None and all(v == "ok" for v in r.values()) and len(r) == total
+        print(f"original: {'ok, ' + str(len(r)) + ' de ' + str(total) if original_ok else 'FALHOU ' + str(r) + ' ' + ultimo_erro[0][:300]}")
         print(f"mutantes: {len(MUTANTES)}; equivalentes: {len(EQUIVALENTES)}; "
               f"mortos: {len(MUTANTES) - len(EQUIVALENTES) - len(vivos) - len(erros)}; vivos: {vivos or 0}; erros: {erros or 0}")
         return 0 if original_ok and not vivos and not erros else 1

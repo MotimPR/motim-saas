@@ -84,8 +84,9 @@ export function linkDoLinkedin(url: string): string | null {
 }
 
 export function linkDoEmail(email: string): string | null {
-  // Sem ?, &, #, / nem : no endereço: o mailto não pode levar cópia, assunto ou outro destino escondido.
-  return /^[^\s@<>"?&#/:]+@[^\s@<>"?&#/:]+\.[^\s@<>"?&#/:]+$/.test(email) ? `mailto:${email}` : null;
+  // Sem ?, &, #, / nem : no endereço: o mailto não pode levar cópia, assunto ou outro destino escondido. Sem , nem ;
+  // (mais de um destinatário) e sem % (um destinatário ou um ? codificado, que o cliente de e-mail decodifica) (MOT-499).
+  return /^[^\s@<>"?&#/:,;%]+@[^\s@<>"?&#/:,;%]+\.[^\s@<>"?&#/:,;%]+$/.test(email) ? `mailto:${email}` : null;
 }
 
 export function linkDoTelefone(telefone: string): string | null {
