@@ -32,7 +32,13 @@ Regras:
   contrário (sem erro no banco e com erro no arquivo) não acontece numa retomada, que não refaz chamada certa: é erro;
 - a chave da API e o texto das respostas e dos rótulos nunca vão para o log, que é público: só contagens e o tipo da
   falha (o desfecho de ``motores``). O detalhe da falha vai só ao banco;
-- retomada: rodar o ``classificar`` de novo na mesma pasta só faz as chamadas que faltam no arquivo.
+- retomada: rodar o ``classificar`` de novo na mesma pasta só faz as chamadas que faltam no arquivo;
+- resposta repetida no arquivo da rodada (a mesma coleta: marca, pergunta, motor e hora; o mesmo artefato juntado duas
+  vezes) é classificada uma vez só, como o ``banco.py``, que grava a primeira (revisão da #115, achado 35);
+- no ``gravar``, a linha com falha (API, chave, teto) não substitui a mesma chamada já lida sem falha: a retomada nunca
+  escreve uma falha depois de um desfecho, então só um arquivo juntado à mão chega aqui (achado 35);
+- caractere substituto solto (U+D800 a U+DFFF) no nome ou no trecho vira U+FFFD, como o ``banco.py`` faz com o
+  texto da resposta: o JSON do pedido não o codifica em UTF-8 (achado 30).
 
 Códigos de saída: 0 certo; 1 falha (no ``classificar``, alguma chamada falhou; no ``gravar``, API, conferência ou
 chamada sem erro no banco com erro no arquivo); 2 argumento; 5 (no ``gravar``) gravou o resto, mas linhas ilegíveis ou
@@ -97,9 +103,15 @@ def _chave_da_resposta(linha: dict) -> tuple[str, str, str, str]:
     return (linha["marca"], linha["prompt_id"], linha["motor"], str(linha.get("coletado_em")))
 
 
+def _chave_da_coleta(linha: dict) -> tuple[str, str, str, object]:
+    """A coleta como o ``banco.ler_lotes`` a vê: a hora lida em UTC (``Z`` e ``+00:00`` são a mesma)."""
+    coletado_em = linha.get("coletado_em")
+    return (linha["marca"], linha["prompt_id"], linha["motor"], banco._instante(coletado_em) or str(coletado_em))
+
+
 def planejar(dados: Path, pools: Mapping[str, Pool], nomes: Sequence[str]) -> tuple[list[Tarefa], dict[str, int]]:
     """As respostas a classificar em todas as rodadas da pasta, e as contagens do que ficou de fora (e por quê)."""
-    contagem = {"respostas": 0, "sem_texto": 0, "sem_nome": 0, "sem_pool": 0, "ja_feitas": 0}
+    contagem = {"respostas": 0, "sem_texto": 0, "sem_nome": 0, "sem_pool": 0, "ja_feitas": 0, "repetidas": 0}
     tarefas: list[Tarefa] = []
     for rodada in rodadas.listar_rodadas(dados):
         feitas: dict[tuple[str, str, str, str], set[str]] = {}
@@ -107,7 +119,14 @@ def planejar(dados: Path, pools: Mapping[str, Pool], nomes: Sequence[str]) -> tu
             # A chamada que falhou não conta como feita: a retomada a refaz (achado 80 da #115).
             if linha.get("versao_regra") == classificacao.VERSAO_REGRA and linha.get("falha") is None:
                 feitas.setdefault(_chave_da_resposta(linha), set()).add(str(linha.get("classificador")))
+        vistas: set[tuple[str, str, str, object]] = set()
         for linha in rodadas.ler_rodada(dados, rodada)[0]:
+            # A mesma coleta repetida no arquivo: vale a primeira, como no banco.py, e não se paga duas vezes.
+            coleta = _chave_da_coleta(linha)
+            if coleta in vistas:
+                contagem["repetidas"] += 1
+                continue
+            vistas.add(coleta)
             if linha.get("desfecho") not in motores.GRAVAVEIS:
                 continue
             contagem["respostas"] += 1
@@ -210,7 +229,8 @@ def _classificar(args: argparse.Namespace, ambiente: Mapping[str, str], saida: T
     print(f"classificação em {dados} (regra {classificacao.VERSAO_REGRA}): {contagem['respostas']} respostas, "
           f"{len(tarefas)} a classificar, {chamadas} chamadas; fora: {contagem['sem_texto']} sem texto, "
           f"{contagem['sem_nome']} sem nome do pool no texto, {contagem['sem_pool']} de marca sem pool, "
-          f"{contagem['ja_feitas']} já classificadas; pior caso US$ {pior:.4f} (teto US$ "
+          f"{contagem['ja_feitas']} já classificadas, {contagem['repetidas']} repetidas (vale a primeira); "
+          f"pior caso US$ {pior:.4f} (teto US$ "
           f"{classificadores.TETO_RODADA_USD:.2f})", file=saida)
     if not tarefas:
         return SAIDA_OK
@@ -284,15 +304,20 @@ def _custo(valor: object) -> float | int | None:
     return valor
 
 
+_SUBSTITUTO = re.compile("[\ud800-\udfff]")
+
+
 def _texto_limpo(valor: object, campo: str, maximo: int) -> str:
     if not isinstance(valor, str) or not valor or valor != valor.strip() or len(valor) > maximo or "\x00" in valor:
         raise LinhaInvalida(f"{campo} fora do formato")
-    return valor
+    # Substituto solto não vai em UTF-8 e derrubaria o pedido: vira U+FFFD, com o mesmo tamanho (achado 30 da #115).
+    return _SUBSTITUTO.sub("\N{REPLACEMENT CHARACTER}", valor)
 
 
-def ler_chamada(linha: dict) -> tuple[tuple[str, str, datetime], dict, list[dict]]:
+def ler_chamada(linha: dict) -> tuple[tuple[str, str, datetime], dict, list[dict], bool]:
     """A chave da resposta (motor, pergunta, hora da coleta em UTC), a linha de ``chamadas_classificacao`` (sem o id da
-    resposta) e as de ``classificacoes`` (sem o id da chamada). Fora do formato das tabelas: ``LinhaInvalida``."""
+    resposta), as de ``classificacoes`` (sem o id da chamada) e se a chamada falhou (API, chave, teto). Fora do formato
+    das tabelas: ``LinhaInvalida``."""
     motor, prompt_id = linha.get("motor"), linha.get("prompt_id")
     instante = banco._instante(linha.get("coletado_em"))
     if not isinstance(motor, str) or not isinstance(prompt_id, str) or instante is None:
@@ -309,7 +334,8 @@ def ler_chamada(linha: dict) -> tuple[tuple[str, str, datetime], dict, list[dict
         if not isinstance(motivo, str) or not motivo.strip() or len(motivo) > ERRO_MAXIMO:
             raise LinhaInvalida("erro fora do formato")
         motivo = banco._TROCAR.sub("\N{REPLACEMENT CHARACTER}", motivo)
-    if linha.get("falha") is not None and motivo is None:
+    falhou = linha.get("falha") is not None
+    if falhou and motivo is None:
         raise LinhaInvalida("falha sem erro")
     classificado_em = banco._instante(linha.get("classificado_em"))
     if classificado_em is None:
@@ -336,7 +362,7 @@ def ler_chamada(linha: dict) -> tuple[tuple[str, str, datetime], dict, list[dict
         nomes.append({"nome": nome, "papel": papel, "recomendacao": recomendacao, "tom": tom, "trecho": trecho})
     if len({n["nome"] for n in nomes}) != len(nomes):
         raise LinhaInvalida("nome repetido")
-    return (motor, prompt_id, instante), chamada, nomes
+    return (motor, prompt_id, instante), chamada, nomes, falhou
 
 
 def _chamadas_no_banco(cliente: banco._Cliente, ids: Sequence[int], onde: str) -> dict[tuple[int, str, str], dict]:
@@ -363,14 +389,21 @@ def gravar_marca(cliente: banco._Cliente, marca: str, rodada: str, lidas: list[t
     if len(achadas) != 1:
         raise banco.ErroBanco(f"{onde}: a rodada não está no banco ({len(achadas)} linhas)")
     respostas = banco._respostas_no_banco(cliente, banco._id(achadas[0], onde), onde)
-    sem_resposta = [c for c, _, _ in lidas if c not in respostas]
+    sem_resposta = [c for c, _, _, _ in lidas if c not in respostas]
     if sem_resposta:
         raise banco.ErroBanco(f"{onde}: {len(sem_resposta)} chamadas de respostas que não estão no banco")
-    chamadas = {}
-    for chave, chamada, nomes in lidas:
+    chamadas: dict[tuple[int, str, str], tuple[dict, list[dict]]] = {}
+    sem_falha: set[tuple[int, str, str]] = set()
+    for chave, chamada, nomes, falhou in lidas:
         linha = {"resposta_id": respostas[chave], **chamada}
+        ident = (linha["resposta_id"], chamada["classificador"], chamada["versao_regra"])
         # A mesma chamada mais de uma vez no arquivo (a retomada refez a que falhou): vale a última, o desfecho final.
-        chamadas[(linha["resposta_id"], chamada["classificador"], chamada["versao_regra"])] = (linha, nomes)
+        # Só a falha não substitui um desfecho já lido sem falha (arquivo juntado à mão; achado 35 da #115).
+        if falhou and ident in sem_falha:
+            continue
+        if not falhou:
+            sem_falha.add(ident)
+        chamadas[ident] = (linha, nomes)
     linhas = [linha for linha, _ in chamadas.values()]
     for inicio in range(0, len(linhas), banco.FONTES_POR_PEDIDO):
         cliente.inserir("chamadas_classificacao", linhas[inicio:inicio + banco.FONTES_POR_PEDIDO],

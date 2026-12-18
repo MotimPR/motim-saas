@@ -195,6 +195,22 @@ def test_gravar_leva_o_ultimo_desfecho_da_chamada_refeita(dados, classificar, gr
     assert len(servidor.tabelas["classificacoes"]) == 4
 
 
+def test_resposta_repetida_no_arquivo_e_paga_uma_vez(dados, classificar, gravar):
+    # Achado 35 da #115: o mesmo artefato juntado duas vezes. Como no banco.py, vale a primeira.
+    tb.gravar_arquivo(dados, RODADA, resposta(), resposta(),
+                      resposta(coletado_em="2026-12-16T03:12:00Z"))  # a mesma hora, escrita de outro jeito
+    ias = IasFalsas()
+    codigo, saida, _ = classificar(ias, "--apply")
+    assert codigo == SAIDA_OK
+    assert ias.hosts() == ["api.anthropic.com", "api.openai.com"]
+    assert "1 a classificar, 2 chamadas" in saida and "2 repetidas (vale a primeira)" in saida
+    servidor = PostgrestComClassificacoes()
+    assert banco.main(["--dados", str(dados)], transporte=servidor, ambiente=tb.AMBIENTE, saida=io.StringIO(),
+                      erro=io.StringIO(), dormir=lambda _: None) == banco.SAIDA_OK
+    assert gravar(servidor)[0] == SAIDA_OK
+    assert len(servidor.tabelas["chamadas_classificacao"]) == 2 and len(servidor.tabelas["classificacoes"]) == 4
+
+
 def test_sem_uma_das_chaves_nenhuma_chamada_sai(dados, classificar):
     tb.gravar_arquivo(dados, RODADA, resposta())
     ias = IasFalsas()
@@ -364,6 +380,53 @@ def test_erro_ja_no_banco_fica_e_a_saida_e_5(rodada_no_banco, gravar):
     assert len(servidor.tabelas["chamadas_classificacao"]) == 4 and len(servidor.tabelas["classificacoes"]) == 6
 
 
+def _reescrever(dados: Path, linhas: list[dict]) -> None:
+    # ensure_ascii: o substituto solto só se escreve em UTF-8 escapado, e o json.loads o devolve solto.
+    rodadas.arquivo_de_classificacoes(dados, RODADA).write_text(
+        "".join(json.dumps(l) + "\n" for l in linhas), encoding="utf-8")
+
+
+@pytest.mark.parametrize("falha_por_ultimo", [True, False])
+def test_falha_no_arquivo_nao_substitui_o_desfecho_sem_falha(rodada_no_banco, gravar, dados, falha_por_ultimo):
+    # Achado 35 da #115: a mesma chamada com e sem falha (arquivo juntado à mão). Vale a sem falha, em qualquer ordem.
+    servidor = rodada_no_banco()
+    linhas = linhas_classificadas(dados)
+    certa = next(l for l in linhas if l["motor"] == "claude" and l["classificador"] == "gpt-6-luna")
+    falha = {**certa, "erro": "falhou: 400", "falha": "erro_conta", "classificacoes": [], "custo_usd": None,
+             "tokens_entrada": None, "tokens_saida": None}
+    outras = [l for l in linhas if l is not certa]
+    _reescrever(dados, outras + ([certa, falha] if falha_por_ultimo else [falha, certa]))
+    codigo, saida, _ = gravar(servidor)
+    assert codigo == SAIDA_OK and "4 chamadas no banco (0 com erro), 8 nomes conferidos" in saida
+    assert all(c["erro"] is None for c in servidor.tabelas["chamadas_classificacao"])
+
+
+def test_entre_desfechos_sem_falha_vale_o_ultimo(rodada_no_banco, gravar, dados):
+    # Saída inválida e saída válida da mesma chamada, nenhuma com falha: a regra da retomada segue, vale a última.
+    servidor = rodada_no_banco()
+    linhas = linhas_classificadas(dados)
+    certa = next(l for l in linhas if l["motor"] == "claude" and l["classificador"] == "gpt-6-luna")
+    invalida = {**certa, "erro": "saída inválida: x", "falha": None, "classificacoes": []}
+    _reescrever(dados, [l for l in linhas if l is not certa] + [certa, invalida])
+    codigo, saida, _ = gravar(servidor)
+    assert codigo == SAIDA_OK and "(1 com erro)" in saida
+
+
+def test_substituto_solto_no_trecho_vira_u_fffd_e_grava(rodada_no_banco, gravar, dados):
+    # Achado 30 da #115: antes, o pedido levantava UnicodeEncodeError e derrubava o gravar inteiro.
+    servidor = rodada_no_banco()
+    linhas = linhas_classificadas(dados)
+    linhas[0]["classificacoes"][0]["trecho"] = TRECHO + "\ud800"
+    linhas[0]["classificacoes"][0]["nome"] += "\udfff"
+    _reescrever(dados, linhas)
+    codigo, _, _ = gravar(servidor)
+    assert codigo == SAIDA_OK
+    trocados = [n for n in servidor.tabelas["classificacoes"] if "\N{REPLACEMENT CHARACTER}" in n["trecho"]]
+    assert len(trocados) == 1 and trocados[0]["trecho"] == TRECHO + "\N{REPLACEMENT CHARACTER}"
+    assert trocados[0]["nome"].endswith("\N{REPLACEMENT CHARACTER}")
+    assert len(servidor.tabelas["classificacoes"]) == 8
+
+
 def test_sem_erro_no_banco_e_com_erro_no_arquivo_e_falha(rodada_no_banco, gravar):
     servidor = rodada_no_banco(IasFalsas(openai="falha"))
     for resposta_banco in servidor.tabelas["respostas"]:
@@ -430,17 +493,47 @@ def test_sem_a_chave_do_banco_e_saida_7(dados, gravar):
     assert gravar(servidor, ambiente={})[0] == SAIDA_SEM_CONFIGURAR and servidor.requisicoes == []
 
 
+def _linha_base() -> dict:
+    return {"marca": "acme", "prompt_id": "acme-01", "motor": "claude", "coletado_em": "2026-12-16T03:12:00+00:00",
+            "classificador": "haiku-5-5", "versao_regra": classificacao.VERSAO_REGRA, "modelo": "claude-haiku-5-5",
+            "erro": None, "falha": None, "tokens_entrada": 1, "tokens_saida": 1, "custo_usd": 0.001,
+            "classificado_em": MOMENTO.isoformat(),
+            "classificacoes": [{"nome": "Acme", "papel": "marca", "recomendacao": "recomendada", "tom": "positivo",
+                                "trecho": TRECHO}]}
+
+
+_ACME = {"nome": "Acme", "papel": "marca", "recomendacao": "recomendada", "tom": "positivo", "trecho": TRECHO}
+
+
+@pytest.mark.parametrize(("mudanca", "motivo"), [
+    # Os 4 mutantes vivos da revisão da #115 (achado 25, B6). No banco, o 1º daria FK 23503 e o 3º o check do btrim,
+    # e os dois derrubariam a marca inteira em vez de deixar a linha de fora com saída 5.
+    ({"erro": "falhou: 400"}, "classificações fora do formato"),  # chamada com erro e com nomes
+    ({"falha": "erro_conta"}, "falha sem erro"),
+    ({"classificacoes": [_ACME, dict(_ACME)]}, "nome repetido"),
+    ({"classificacoes": [{**_ACME, "trecho": " " + TRECHO}]}, "trecho fora do formato"),
+    ({"classificacoes": [{**_ACME, "trecho": TRECHO + " "}]}, "trecho fora do formato"),
+    ({"classificacoes": [{**_ACME, "nome": " Acme"}]}, "nome fora do formato")])
+def test_ler_chamada_recusa_pelo_motivo_certo(mudanca, motivo):
+    ler_chamada(_linha_base())  # a linha base passa
+    with pytest.raises(ValueError, match=f"^{motivo}$"):
+        ler_chamada({**_linha_base(), **mudanca})
+
+
+def test_ler_chamada_diz_se_a_chamada_falhou():
+    assert ler_chamada(_linha_base())[3] is False
+    com_falha = {**_linha_base(), "erro": "falhou: 400", "falha": "erro_conta", "classificacoes": []}
+    assert ler_chamada(com_falha)[3] is True
+    invalida = {**_linha_base(), "erro": "saída inválida: x", "classificacoes": []}
+    assert ler_chamada(invalida)[3] is False
+
+
 @pytest.mark.parametrize(("campo", "valor"), [
     ("classificador", "Haiku 5.5"), ("versao_regra", "curta"), ("modelo", "modelo com espaço"), ("erro", " "),
     ("tokens_entrada", -1), ("custo_usd", float("nan")), ("classificado_em", "2026-12-16T18:00:00"),
     ("coletado_em", None)])
 def test_ler_chamada_recusa_o_que_o_banco_recusaria(campo, valor):
-    linha = {"marca": "acme", "prompt_id": "acme-01", "motor": "claude", "coletado_em": "2026-12-16T03:12:00+00:00",
-             "classificador": "haiku-5-5", "versao_regra": classificacao.VERSAO_REGRA, "modelo": "claude-haiku-5-5",
-             "erro": None, "falha": None, "tokens_entrada": 1, "tokens_saida": 1, "custo_usd": 0.001,
-             "classificado_em": MOMENTO.isoformat(),
-             "classificacoes": [{"nome": "Acme", "papel": "marca", "recomendacao": "recomendada", "tom": "positivo",
-                                 "trecho": TRECHO}]}
+    linha = _linha_base()
     ler_chamada(linha)  # a linha base passa
     linha[campo] = valor
     with pytest.raises(ValueError):
