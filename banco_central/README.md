@@ -100,7 +100,7 @@ O módulo 3 do SaaS guarda as matérias conquistadas pelo time de PR no esquema 
 
 O acesso segue o de `geo` desde a `saas_geo_3`: RLS ligada e forçada, nenhum grant de tabela a `anon` ou `authenticated`, e a `service_role` sem delete. As tabelas de `clipping` não ligam a auditoria de `banco_central` (`ligar_auditoria`), para a migração não tocar aquele esquema; a exclusão é marcação e a checagem é histórico.
 
-**O app grava, por cliente** (`saas_clipping_2_gravar_por_cliente`, MOT-479; em `migracoes/a_aplicar/` até ser aplicada):
+**O app grava, por cliente** (`saas_clipping_2_gravar_por_cliente`, MOT-479; `migracoes/20261218003953_saas_clipping_2_gravar_por_cliente.sql`, aplicada em 18/12/2026):
 
 - `clipping.clientes`: um por cliente atendido, com o slug (`marca`) e o nome que a tela mostra. Nasce com a MOTIM; cliente novo entra por dado (a carga dele, com a chave secreta), nunca pelo repositório, que é público. `clipping.materias.marca` aponta para ele;
 - `clipping.materias` ganha `criado_por` e `atualizado_por` (a conta que lançou e a da última correção pelo app; nulos nas linhas da carga) e um teto de tamanho nos campos de texto livre;
