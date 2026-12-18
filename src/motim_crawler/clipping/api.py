@@ -95,12 +95,14 @@ class ClienteApi:
                      {"content-type": "application/json", "content-profile": ESQUEMA,
                       "prefer": f"resolution={resolucao},return=minimal"}, onde)
 
-    def ler(self, tabela: str, colunas: str, filtros: Sequence[tuple[str, str]], onde: str) -> list[dict]:
-        """Todas as linhas do filtro, página por página, em ordem de id."""
+    def ler(self, tabela: str, colunas: str, filtros: Sequence[tuple[str, str]], onde: str, *,
+            ordem: str = "id") -> list[dict]:
+        """Todas as linhas do filtro, página por página, na ordem da coluna ``ordem`` (única, para a paginação não
+        pular linha): ``id`` nas tabelas que têm, ``marca`` em ``clientes``."""
         linhas: list[dict] = []
         deslocamento = 0
         while True:
-            consulta = [("select", colunas), *filtros, ("order", "id"), ("limit", str(POR_PAGINA)),
+            consulta = [("select", colunas), *filtros, ("order", ordem), ("limit", str(POR_PAGINA)),
                         ("offset", str(deslocamento))]
             resposta = self._chamar("GET", tabela, consulta, None, {"accept-profile": ESQUEMA}, onde)
             try:

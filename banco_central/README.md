@@ -131,6 +131,16 @@ python -m motim_crawler.clipping checar --marca motim --abrir --contato <URL ou 
 
 O `config/geo/links/<marca>.toml` continua sendo a fonte das matérias; o painel ainda o lê de lá. O arquivo da carga precisa se chamar `<marca>.toml`, e a origem gravada é o caminho dele. Matéria excluída no banco que segue no arquivo não volta: a carga avisa pelo id.
 
+As planilhas de resultados de um cliente entram por `carregar-planilha` (MOT-480): a aba de mensuração de cada ano exportada em CSV, com a coluna `link` trazendo o hiperlink da célula de título. A planilha, o CSV e o nome do cliente ficam **fora do repositório** (ele é público); o nome vai só para o banco, por `--nome`, na criação do cliente.
+
+```bash
+python -m motim_crawler.clipping carregar-planilha --marca <slug> --planilha 2025=<fora-do-repo>/2025.csv \
+  --planilha 2026=<fora-do-repo>/2026.csv --fora <fora-do-repo>/fora.csv            # simulação: conta e lista o que fica de fora
+python -m motim_crawler.clipping carregar-planilha --marca <slug> --nome "<nome na tela>" --planilha ... --gravar
+```
+
+Ela só insere o que é novo: matéria do cliente já no banco (lançada ou corrigida pelo app, excluída ou de outra carga) não é tocada. Link do Drive ou de encurtador fica de fora e sai numa lista, sem derrubar a carga; o veículo é achado por `lower(nome)`. Grava direto nas tabelas com a chave secreta, como prevê a `saas_clipping_2`.
+
 A checagem só pede endereço público: host que é IP interno (loopback, rede privada, link-local, reservado, multicast) ou `localhost` não é pedido, e nome de host é conferido na conexão, com o endereço que o DNS devolver, sem proxy. Isso vale para cada salto de redirecionamento, o do robots.txt incluído. O robots.txt é lido por origem (esquema, host e porta) e segue até 5 redirecionamentos. Nada que venha do site derruba a rodada, e as checagens já feitas são gravadas mesmo se ela parar no meio. A checagem nos links reais só roda com o OK do Felipe.
 
 ## Classificador de recomendação e tom (`geo.chamadas_classificacao`, `geo.classificacoes` e `geo.rotulos`, MOT-436)

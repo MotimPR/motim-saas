@@ -19,7 +19,8 @@ from motim_crawler.paginas.transporte import FalhaRede, Requisicao as Requisicao
 URL = "https://abcdefghijklmnopqrst.supabase.co"
 CHAVE = "sb_secret_sintetica0teste1so2para3teste"
 AMBIENTE = {"SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": CHAVE}
-UNICAS = {"veiculos": ("nome",), "materias": ("marca", "url_canonica"), "checagens": ("materia_id", "checada_em")}
+UNICAS = {"clientes": ("marca",), "veiculos": ("nome",), "materias": ("marca", "url_canonica"),
+          "checagens": ("materia_id", "checada_em")}
 # Além da chave do on_conflict, o banco tem o índice único veiculos_nome_unico_sem_caixa, em lower(nome) (MOT-490): o
 # mesmo nome em outra caixa não cai no on_conflict=nome, dá 23505 (409 no PostgREST) e nada do pedido é gravado.
 SEM_CAIXA = {"veiculos": "nome"}
@@ -85,14 +86,14 @@ class PostgrestFalso:
             if chave == "select":
                 colunas = valor.split(",")
             elif chave == "order":
-                assert valor == "id"
+                assert valor == ("marca" if tabela == "clientes" else "id"), (tabela, valor)
             elif chave == "limit":
                 limite = int(valor)
             elif chave == "offset":
                 deslocamento = int(valor)
             else:
                 filtros.append((chave, valor))
-        linhas = sorted(self.tabelas[tabela], key=lambda l: l["id"])
+        linhas = sorted(self.tabelas[tabela], key=lambda l: l["marca"] if tabela == "clientes" else l["id"])
         for coluna, filtro in filtros:
             if filtro == "is.null":
                 linhas = [l for l in linhas if l.get(coluna) is None]

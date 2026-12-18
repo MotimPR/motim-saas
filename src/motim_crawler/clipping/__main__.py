@@ -2,9 +2,11 @@
 
 ``python -m motim_crawler.clipping carregar --marca SLUG [--links ARQ] [--gravar]``
 ``python -m motim_crawler.clipping checar --marca SLUG [--limite N] [--abrir --contato URL_OU_EMAIL]``
+``python -m motim_crawler.clipping carregar-planilha --marca SLUG --planilha ANO=ARQ.csv [...] [--nome NOME] [--fora ARQ]
+[--gravar]``
 
-Os dois são simulação por padrão: ``carregar`` sem ``--gravar`` não abre conexão, e ``checar`` sem ``--abrir`` lê os
-links do banco e não abre nenhum. Variáveis de ambiente para gravar ou ler: ``SUPABASE_URL`` e ``SUPABASE_SECRET_KEY``
+Os três são simulação por padrão: ``carregar`` sem ``--gravar`` não abre conexão, e ``checar`` sem ``--abrir`` lê os
+links do banco e não abre nenhum, e ``carregar-planilha`` sem ``--gravar`` não abre conexão. Variáveis de ambiente para gravar ou ler: ``SUPABASE_URL`` e ``SUPABASE_SECRET_KEY``
 (a chave secreta, ``sb_secret_…``). Detalhes em ``carga`` e em ``checagem``.
 """
 
@@ -18,7 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from motim_crawler.clipping import carga, checagem
+from motim_crawler.clipping import carga, carga_planilha, checagem
 from motim_crawler.clipping.api import ClienteApi, ErroApi, conferir_ambiente
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.paginas.transporte import Transporte as TransportePaginas
@@ -34,6 +36,13 @@ def _argumentos() -> argparse.ArgumentParser:
     p = sub.add_parser("carregar", help="carrega o cadastro de links de PR da marca no esquema clipping")
     p.add_argument("--marca", required=True)
     p.add_argument("--links", help="arquivo de links (padrão: config/geo/links/<marca>.toml)")
+    p.add_argument("--gravar", action="store_true", help="grava no banco (sem ele, só simula)")
+    p = sub.add_parser("carregar-planilha", help="carrega as planilhas de resultados de um cliente (só o que é novo)")
+    p.add_argument("--marca", required=True, help="o slug do cliente em clipping.clientes")
+    p.add_argument("--planilha", action="append", required=True, metavar="ANO=ARQ.csv",
+                   help="a aba de mensuração de um ano, em CSV, com a coluna link (repita para cada ano)")
+    p.add_argument("--nome", default="", help="o nome do cliente na tela, só para criar o cliente (fica no banco)")
+    p.add_argument("--fora", help="grava neste CSV a lista do que ficou de fora (ano, linha, motivo, link)")
     p.add_argument("--gravar", action="store_true", help="grava no banco (sem ele, só simula)")
     p = sub.add_parser("checar", help="abre os links das matérias da marca e grava se a página existe")
     p.add_argument("--marca", required=True)
@@ -73,6 +82,46 @@ def _carregar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte:
         print(f"erro: {exc}", file=erro)
         return SAIDA_FALHA
     carga.relatar(resultado, len(materias), saida)
+    return SAIDA_OK
+
+
+def _planilhas(valores: Sequence[str]) -> list[tuple[int, Path]]:
+    saida = []
+    for valor in valores:
+        ano, sep, caminho = valor.partition("=")
+        if not sep or not ano.isdigit() or not 1990 <= int(ano) <= 2100 or not caminho:
+            raise carga.ErroCarga(f"--planilha fora do formato ANO=ARQ.csv: {valor.split('=')[0]}")
+        saida.append((int(ano), Path(caminho)))
+    return saida
+
+
+def _carregar_planilha(args: argparse.Namespace, ambiente: Mapping[str, str], transporte: Transporte,
+                       dormir: Callable[[float], None], saida: TextIO, erro: TextIO) -> int:
+    try:
+        if not carga.MARCA.match(args.marca):
+            raise carga.ErroCarga("marca precisa ser um slug (minúsculas, dígitos e hífen)")
+        leitura = carga_planilha.ler_planilhas(_planilhas(args.planilha))
+    except carga.ErroCarga as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_ARGUMENTO
+    carga_planilha.relatar_leitura(leitura, saida)
+    if args.fora:
+        carga_planilha.gravar_fora(leitura, Path(args.fora))
+    if not args.gravar:
+        print("simulação: nada foi gravado (passe --gravar para gravar só o que é novo)", file=saida)
+        return SAIDA_OK
+    api = _cliente_api(ambiente, transporte, dormir, erro)
+    if api is None:
+        return SAIDA_SEM_CONFIGURAR
+    try:
+        resultado = carga_planilha.carregar(api, leitura.materias, args.marca, args.nome)
+    except carga.ErroCarga as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_ARGUMENTO
+    except ErroApi as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_FALHA
+    carga_planilha.relatar(resultado, len(leitura.materias), saida)
     return SAIDA_OK
 
 
@@ -132,6 +181,8 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     dormir = dormir or time.sleep
     if args.comando == "carregar":
         return _carregar(args, ambiente, transporte, dormir, saida, erro)
+    if args.comando == "carregar-planilha":
+        return _carregar_planilha(args, ambiente, transporte, dormir, saida, erro)
     return _checar(args, ambiente, transporte, transporte_links, dormir, relogio, saida, erro)
 
 
