@@ -171,6 +171,42 @@ def test_gravacao_que_nao_pegou_e_falha_da_conferencia(tmp_path):
         carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path), "acme"), "acme")
 
 
+def test_veiculo_que_ja_existe_em_outra_caixa_e_usado(tmp_path):
+    # MOT-490: o banco tem um veículo por lower(nome); a carga casa o nome do arquivo sem diferenciar maiúscula
+    falso = PostgrestFalso()
+    falso.tabelas["veiculos"].append({"id": 900, "nome": "VEÍCULO UM"})
+    resultado = carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path), "acme"), "acme")
+    assert resultado.veiculos_novos == 1
+    assert sorted(v["nome"] for v in falso.tabelas["veiculos"]) == ["VEÍCULO UM", "Veículo Dois"]
+    um = [m for m in falso.tabelas["materias"] if "veiculo-um" in m["url_canonica"]]
+    assert len(um) == 2 and all(m["veiculo_id"] == 900 for m in um)
+    resultado = carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path), "acme"), "acme")
+    assert (resultado.iguais, resultado.veiculos_novos) == (3, 0)
+
+
+def test_duas_grafias_do_mesmo_veiculo_no_arquivo_viram_um(tmp_path):
+    falso = PostgrestFalso()
+    texto = TOML.replace('url = "https://veiculo-um.test/c"\nveiculo = "Veículo Um"',
+                         'url = "https://veiculo-um.test/c"\nveiculo = "veículo UM"')
+    resultado = carga.carregar(_api(falso), carga.ler_cadastro(_cadastro(tmp_path, texto), "acme"), "acme")
+    assert resultado.veiculos_novos == 2
+    assert sorted(v["nome"] for v in falso.tabelas["veiculos"]) == ["Veículo Dois", "Veículo Um"]
+    um = {m["veiculo_id"] for m in falso.tabelas["materias"] if "veiculo-um" in m["url_canonica"]}
+    assert len(um) == 1
+
+
+def test_falso_recusa_o_mesmo_veiculo_em_outra_caixa():
+    # o falso imita o índice único em lower(nome): é este teste que segura a imitação (os dois de cima falham com a
+    # carga antiga pelas contagens)
+    falso = PostgrestFalso()
+    api = _api(falso)
+    api.inserir("veiculos", [{"nome": "Veículo Um"}], "nome", "gravar veículos")
+    api.inserir("veiculos", [{"nome": "Veículo Um"}], "nome", "gravar veículos")
+    with pytest.raises(ErroApi, match="23505|duplicate"):
+        api.inserir("veiculos", [{"nome": "VEÍCULO UM"}], "nome", "gravar veículos")
+    assert [v["nome"] for v in falso.tabelas["veiculos"]] == ["Veículo Um"]
+
+
 def test_veiculo_gravado_e_nao_lido_e_falha(tmp_path):
     falso = PostgrestFalso()
     falso.ignorar_gravacao.add("veiculos")

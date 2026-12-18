@@ -145,9 +145,17 @@ def _id(linha: dict, onde: str) -> int:
     return valor
 
 
+def _chave_do_veiculo(nome: str) -> str:
+    """O nome como o índice único de clipping.veiculos o compara, lower(nome) (MOT-490): a mesma grafia em outra caixa
+    é o mesmo veículo. str.lower() e o lower() ICU de produção divergem só em code points raros (Unicode 16/17,
+    medido na revisão da #137); se divergirem, o banco recusa com 23505 e a carga falha, sem gravar errado."""
+    return nome.lower()
+
+
 def _veiculos_no_banco(cliente: ClienteApi) -> dict[str, int]:
-    return {linha["nome"]: _id(linha, "ler veículos") for linha in cliente.ler("veiculos", "id,nome", [], "ler veículos")
-            if isinstance(linha.get("nome"), str)}
+    """Os veículos do banco pela chave sem caixa."""
+    return {_chave_do_veiculo(linha["nome"]): _id(linha, "ler veículos")
+            for linha in cliente.ler("veiculos", "id,nome", [], "ler veículos") if isinstance(linha.get("nome"), str)}
 
 
 def _materias_no_banco(cliente: ClienteApi, marca: str) -> dict[str, dict]:
@@ -175,13 +183,18 @@ def carregar(cliente: ClienteApi, materias: list[Materia], marca: str) -> Result
     """Grava no banco o que falta ou mudou e confere tudo de volta. Levanta ``ErroApi`` na falha."""
     resultado = Resultado()
     veiculos = _veiculos_no_banco(cliente)
-    faltam = sorted({m.veiculo for m in materias} - set(veiculos))
+    # Um nome por chave sem caixa: o que já está no banco em outra caixa é usado; duas grafias novas do mesmo veículo
+    # no arquivo viram um veículo só (a primeira em ordem). Gravar a segunda daria 23505 no índice em lower(nome).
+    novos: dict[str, str] = {}
+    for nome in sorted({m.veiculo for m in materias}):
+        novos.setdefault(_chave_do_veiculo(nome), nome)
+    faltam = sorted(nome for chave, nome in novos.items() if chave not in veiculos)
     for pedaco in _pedacos([{"nome": nome} for nome in faltam]):
         cliente.inserir("veiculos", pedaco, "nome", "gravar veículos")
     resultado.veiculos_novos = len(faltam)
     if faltam:
         veiculos = _veiculos_no_banco(cliente)
-        sem_id = [nome for nome in faltam if nome not in veiculos]
+        sem_id = [nome for nome in faltam if _chave_do_veiculo(nome) not in veiculos]
         if sem_id:
             raise ErroApi(f"conferência: {len(sem_id)} veículos gravados e não lidos de volta")
 
@@ -191,12 +204,12 @@ def carregar(cliente: ClienteApi, materias: list[Materia], marca: str) -> Result
         linha = antes.get(materia.url_canonica)
         if linha is None:
             resultado.novas += 1
-        elif _diferencas(materia, linha, veiculos[materia.veiculo]):
+        elif _diferencas(materia, linha, veiculos[_chave_do_veiculo(materia.veiculo)]):
             resultado.atualizadas += 1
         else:
             resultado.iguais += 1
             continue
-        mandar.append(materia.linha(veiculos[materia.veiculo]))
+        mandar.append(materia.linha(veiculos[_chave_do_veiculo(materia.veiculo)]))
     for pedaco in _pedacos(mandar):
         cliente.inserir("materias", pedaco, "marca,url_canonica", "gravar matérias", atualizar=True)
 
@@ -204,7 +217,7 @@ def carregar(cliente: ClienteApi, materias: list[Materia], marca: str) -> Result
     divergentes = 0
     for materia in materias:
         linha = depois.get(materia.url_canonica)
-        if linha is None or _diferencas(materia, linha, veiculos[materia.veiculo]):
+        if linha is None or _diferencas(materia, linha, veiculos[_chave_do_veiculo(materia.veiculo)]):
             divergentes += 1
     if divergentes:
         raise ErroApi(f"conferência: {divergentes} matérias do arquivo faltando ou diferentes no banco depois de gravar")

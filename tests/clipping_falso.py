@@ -20,6 +20,9 @@ URL = "https://abcdefghijklmnopqrst.supabase.co"
 CHAVE = "sb_secret_sintetica0teste1so2para3teste"
 AMBIENTE = {"SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": CHAVE}
 UNICAS = {"veiculos": ("nome",), "materias": ("marca", "url_canonica"), "checagens": ("materia_id", "checada_em")}
+# Além da chave do on_conflict, o banco tem o índice único veiculos_nome_unico_sem_caixa, em lower(nome) (MOT-490): o
+# mesmo nome em outra caixa não cai no on_conflict=nome, dá 23505 (409 no PostgREST) e nada do pedido é gravado.
+SEM_CAIXA = {"veiculos": "nome"}
 
 
 class PostgrestFalso:
@@ -57,6 +60,15 @@ class PostgrestFalso:
         assert len({tuple(sorted(linha)) for linha in corpo}) == 1, "linhas com chaves diferentes num POST"
         if tabela in self.ignorar_gravacao:
             return RespostaHttp(201, {}, b"")
+        if tabela in SEM_CAIXA:
+            coluna = SEM_CAIXA[tabela]
+            vistos = {e[coluna]: e[coluna].lower() for e in self.tabelas[tabela]}
+            for linha in corpo:
+                if any(chave == linha[coluna].lower() and nome != linha[coluna] for nome, chave in vistos.items()):
+                    erro = {"code": "23505", "message": "duplicate key value violates unique constraint "
+                                                        "\"veiculos_nome_unico_sem_caixa\""}
+                    return RespostaHttp(409, {}, json.dumps(erro).encode("utf-8"))
+                vistos[linha[coluna]] = linha[coluna].lower()
         for linha in corpo:
             chave = tuple(linha[c] for c in unica)
             existente = next((e for e in self.tabelas[tabela] if tuple(e.get(c) for c in unica) == chave), None)
