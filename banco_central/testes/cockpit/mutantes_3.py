@@ -190,7 +190,12 @@ MUTANTES = [
 
 # Mutantes que sobrevivem por serem equivalentes à regra, com o porquê. Têm de sobreviver: se um morrer, a premissa
 # mudou e a lista é revista.
-EQUIVALENTES: dict[str, str] = {}
+EQUIVALENTES: dict[str, str] = {
+    "situacao_qualquer": "a situacao tem check com os 4 valores, e uma situacao fora deles cairia com aba nula, que "
+                         "nenhuma lista nem contagem lê; o filtro fica como defesa se a tabela ganhar um valor novo",
+    "ordem_retomar_sem_faixa": "a faixa é monótona na data efetiva (até hoje <= dia < agendado; sem data = nula, por "
+                               "último), então ordenar pela data já ordena pela faixa; a faixa fica na ordem por clareza",
+}
 
 LIMPA = """
 drop schema if exists cockpit cascade;

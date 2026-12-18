@@ -160,9 +160,10 @@ begin
     (1, 701, 'marcada',        '2026-12-20 15:00+00', null),
     (2, 702, 'cancelada',      '2026-12-01 15:00+00', null),
     (3, 702, 'nao_compareceu', '2026-12-05 15:00+00', null),   -- a mais recente da 702
-    (4, 707, 'realizada',      '2026-12-12 15:00+00', null),   -- a mais recente com data da 707
+    (4, 707, 'realizada',      '2026-12-12 01:30+00', null),   -- a mais recente com data da 707; 11/12 22:30 em São Paulo
     (5, 707, 'em_agendamento', null, null),                    -- sem data: por último
-    (6, 707, 'cancelada',      '2026-12-14 15:00+00', '2026-12-14 16:00+00');  -- excluída: não conta
+    (6, 707, 'cancelada',      '2026-12-14 15:00+00', '2026-12-14 16:00+00'),  -- excluída: não conta
+    (7, 708, 'realizada',      '2026-12-03 15:00+00', null);   -- Com Vendas: reunião mais recente primeiro (507 antes da 508)
 
   insert into banco_central.v_relacionamentos (id, pessoa_id, empresa_id, estrategia_id, inscricao_id, situacao,
       motivo_abertura, canal, contexto, proximo_passo, prometido, responsavel, retomar_em, retomar_mes, criado_em,
@@ -367,8 +368,9 @@ begin
         inscricao => 706, empresa => null)),
     'com_vendas', jsonb_build_array(
       pg_temp.item(507, 'com_vendas', 'Pessoa Sete Teste', retomar_em => '2026-12-01', inscricao => 707,
-        reuniao_situacao => 'realizada', reuniao_em => '2026-12-12'),
-      pg_temp.item(508, 'com_vendas', 'Pessoa Oito Teste', inscricao => 708)),
+        reuniao_situacao => 'realizada', reuniao_em => '2026-12-11'),
+      pg_temp.item(508, 'com_vendas', 'Pessoa Oito Teste', inscricao => 708,
+        reuniao_situacao => 'realizada', reuniao_em => '2026-12-03')),
     'historico', jsonb_build_array(
       pg_temp.item(509, 'historico', 'Pessoa Nove Teste', atualizado_em => '2026-12-14', inscricao => 709,
         historico => jsonb_build_array(
