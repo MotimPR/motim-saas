@@ -147,8 +147,10 @@ def _id(linha: dict, onde: str) -> int:
 
 def _chave_do_veiculo(nome: str) -> str:
     """O nome como o índice único de clipping.veiculos o compara, lower(nome) (MOT-490): a mesma grafia em outra caixa
-    é o mesmo veículo. str.lower() e o lower() ICU de produção divergem só em code points raros (Unicode 16/17,
-    medido na revisão da #137); se divergirem, o banco recusa com 23505 e a carga falha, sem gravar errado."""
+    é o mesmo veículo. str.lower() no Python 3.14 (Unicode 16) dobra alguns code points novos que o ICU de produção não conhece
+    (U+A7DA/U+A7DB, Garay U+10D50 a U+10D65; medido na revisão da #137): dois veículos distintos para o banco virariam
+    uma chave só aqui, e as matérias iriam para o id do outro. Risco aceito: não aparece em nome de veículo de
+    imprensa."""
     return nome.lower()
 
 

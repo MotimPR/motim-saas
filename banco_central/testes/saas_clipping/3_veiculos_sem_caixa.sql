@@ -23,6 +23,8 @@
 --      service_role com select, insert e update e nada para anon e authenticated
 --   c8 o caminho da carga em Python (PostgREST on_conflict=nome, ON CONFLICT (nome) DO NOTHING), como service_role:
 --      o nome que já existe é ignorado, um nome novo entra, e o mesmo nome em outra caixa dá 23505
+--   c9 veiculo_por_nome não engole 23505 de outra restrição: com a sequência atrasada (o próximo id já existe), o nome
+--      novo dá 23505 da veiculos_pkey, nada é gravado, e não volta id nulo nem o id de outro veículo
 do $t$
 declare
   r jsonb := '{}'::jsonb;
@@ -191,6 +193,28 @@ begin
     falhas := falhas || ' contagem depois do caminho da carga;';
   end if;
   r := r || jsonb_build_object('c8', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
+
+  -- c9
+  falhas := '';
+  perform setval(pg_get_serial_sequence('clipping.veiculos', 'id'), 299);
+  declare
+    restricao text;
+  begin
+    v := clipping.veiculo_por_nome('Veiculo de teste 3 sequencia atrasada');
+    falhas := falhas || format(' devolveu %s;', v);
+  exception when unique_violation then
+    get stacked diagnostics restricao = constraint_name;
+    if restricao is distinct from 'veiculos_pkey' then
+      falhas := falhas || ' 23505 de ' || coalesce(restricao, '?') || ';';
+    end if;
+  when others then
+    falhas := falhas || ' deu ' || sqlstate || ';';
+  end;
+  perform setval(pg_get_serial_sequence('clipping.veiculos', 'id'), (select max(id) from clipping.veiculos));
+  if exists (select 1 from clipping.veiculos where nome = 'Veiculo de teste 3 sequencia atrasada') then
+    falhas := falhas || ' gravou;';
+  end if;
+  r := r || jsonb_build_object('c9', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   raise exception 'ENSAIO saas_clipping_3: %', r;
 end;
