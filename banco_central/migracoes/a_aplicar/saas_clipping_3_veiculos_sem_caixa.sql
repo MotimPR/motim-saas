@@ -8,9 +8,12 @@
 -- matérias (no empate, a grafia do nome próprio); o 10 passa a "AdNews", a grafia da marca.
 --
 -- O que muda:
---   - as 24 matérias dos 9 ids que saem passam ao id que fica no par; os 9 ids saem; o 10 vira "AdNews". Ficam 302;
---   - a restrição veiculos_nome_unico (sensível à caixa) dá lugar ao índice único veiculos_nome_unico_sem_caixa, em
---     lower(nome): um cadastro com o mesmo nome em outra caixa passa a ser recusado (23505);
+--   - as 24 matérias dos 9 ids que saem passam ao id que fica no par; os 9 ids saem; o 10 vira "AdNews". Ficam 302.
+--     O gatilho troca o atualizado_em dessas 24 matérias e do 10; atualizado_por fica como está;
+--   - entra o índice único veiculos_nome_unico_sem_caixa, em lower(nome): um cadastro com o mesmo nome em outra caixa
+--     passa a ser recusado (23505). A restrição veiculos_nome_unico (nome exato) FICA: a carga em Python grava veículo
+--     pelo PostgREST com on_conflict=nome, que é ON CONFLICT (nome) e precisa de uma restrição única exatamente em nome
+--     (sem ela, 42P10 em toda carga com veículo novo). Ela é redundante com o índice novo, e não custa nada;
 --   - clipping.veiculo_por_nome procura só por lower(nome) e o insert dela cai no conflito do índice novo
 --     (on conflict ((lower(nome)))): duas criações simultâneas do mesmo nome em caixas diferentes devolvem o mesmo id,
 --     em vez de 23505 numa delas.
@@ -19,6 +22,11 @@
 -- grupos repetidos são exatamente os 18 ids e nomes abaixo; 24 matérias nos ids que saem; tier_padrao nulo nos que
 -- saem; clipping.veiculo_por_nome existe). Qualquer diferença aborta sem gravar nada: medir de novo e refazer.
 -- As tabelas ficam travadas contra escrita do começo ao fim, para nada entrar entre a conferência e a junção.
+--
+-- Aplicar só numa transação: pelo apply_migration do Supabase, ou psql -1 -v ON_ERROR_STOP=1. Fora de uma transação o
+-- lock table dá erro na primeira linha; e sem ON_ERROR_STOP o psql seguiria sem trava e sem o rollback do conjunto.
+-- Junto com esta migração vai a carga em Python casando veículo por lower(nome) (src/motim_crawler/clipping/carga.py):
+-- o motim.toml ainda tem as 9 grafias que saem, e a carga as acha no veículo que fica.
 --
 -- Quem lê e quem escreve: nada muda. Nenhum grant novo; o create or replace mantém o dono e os privilégios da
 -- veiculo_por_nome, e o revoke abaixo repete o da saas_clipping_2. Os esquemas banco_central, saas e geo não são
@@ -118,9 +126,8 @@ end;
 $juntar$;
 
 -- ---------------------------------------------------------------------------------------------------------------------
--- Um nome por veículo, sem diferenciar maiúscula
+-- Um nome por veículo, sem diferenciar maiúscula (a restrição veiculos_nome_unico, do nome exato, fica: ver o topo)
 
-alter table clipping.veiculos drop constraint veiculos_nome_unico;
 create unique index veiculos_nome_unico_sem_caixa on clipping.veiculos (lower(nome));
 
 comment on index clipping.veiculos_nome_unico_sem_caixa is

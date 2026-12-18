@@ -112,22 +112,24 @@ case " $ensaios " in *" 3 "*)
     rc=1
   fi
   rodar -1 < "$mig3"
-  { rodar < "$aqui/3_veiculos_sem_caixa.sql" 2>&1 || true; } | conferir 3 7 || rc=1
+  { rodar < "$aqui/3_veiculos_sem_caixa.sql" 2>&1 || true; } | conferir 3 8 || rc=1
   # A corrida: A cria "Veiculo corrida 3" e segura a transação; B pede o mesmo nome em maiúscula enquanto isso. B tem de
-  # esperar e devolver o id de A, sem 23505 e sem uma segunda linha.
+  # esperar (pelo menos 2 s, senão a corrida não aconteceu) e devolver o id de A, sem 23505 e sem uma segunda linha.
   docker exec "$nome" psql -U postgres -v ON_ERROR_STOP=1 -qAt \
-    -c "begin" -c "select clipping.veiculo_por_nome('Veiculo corrida 3')" -c "select pg_sleep(4)" -c "commit" \
+    -c "begin" -c "select clipping.veiculo_por_nome('Veiculo corrida 3')" -c "select pg_sleep(6)" -c "commit" \
     > "/tmp/corrida-a-$$" 2>&1 &
   pid_a=$!
-  sleep 1.5
+  sleep 2
+  inicio_b="$(date +%s%3N)"
   id_b="$(rodar -At -c "select clipping.veiculo_por_nome('VEICULO CORRIDA 3')" 2>&1 || true)"
+  espera_b=$(( $(date +%s%3N) - inicio_b ))
   wait "$pid_a" || true
   id_a="$(head -1 "/tmp/corrida-a-$$")"; rm -f "/tmp/corrida-a-$$"
   linhas="$(rodar -At -c "select count(*) from clipping.veiculos where lower(nome) = 'veiculo corrida 3'")"
-  if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ] && [ "$linhas" = "1" ]; then
-    echo "CORRIDA saas_clipping_3: ok (os dois com o id $id_a)"
+  if [ -n "$id_a" ] && [ "$id_a" = "$id_b" ] && [ "$linhas" = "1" ] && [ "$espera_b" -ge 2000 ]; then
+    echo "CORRIDA saas_clipping_3: ok (os dois com o id $id_a; B esperou $espera_b ms)"
   else
-    echo "CORRIDA saas_clipping_3: FALHOU (A=$id_a; B=$(printf '%s' "$id_b" | tr '\n' ' '); linhas=$linhas)"
+    echo "CORRIDA saas_clipping_3: FALHOU (A=$id_a; B=$(printf '%s' "$id_b" | tr '\n' ' '); linhas=$linhas; B esperou $espera_b ms)"
     rc=1
   fi ;;
 esac

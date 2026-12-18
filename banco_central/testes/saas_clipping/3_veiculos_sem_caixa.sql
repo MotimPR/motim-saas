@@ -12,8 +12,8 @@
 --      outros 293 seguem iguais; nenhum nome repetido sem diferenciar maiúscula
 --   c2 99 matérias, como na semente; cada uma está no veículo que fica do par em que nasceu (ou no mesmo, fora dos
 --      pares); as contagens por veículo que fica somam as do par
---   c3 a restrição veiculos_nome_unico saiu; o único índice único além da chave é veiculos_nome_unico_sem_caixa, em
---      lower(nome)
+--   c3 os índices únicos além da chave são dois: a restrição veiculos_nome_unico (nome exato, a do on_conflict=nome da
+--      carga) e veiculos_nome_unico_sem_caixa, em lower(nome)
 --   c4 como dono, inserir "adnews", "PROPMARK" ou "abc da comunicação" dá 23505; um nome novo entra
 --   c5 veiculo_por_nome acha o veículo em qualquer caixa e com espaço nas pontas, cria um nome novo uma vez só, segue
 --      security invoker com search_path vazio, e ninguém além do dono a executa
@@ -21,6 +21,8 @@
 --      sem criar veículo
 --   c7 os privilégios de clipping.veiculos não mudaram: RLS ligada e forçada, a política de leitura do membro, a
 --      service_role com select, insert e update e nada para anon e authenticated
+--   c8 o caminho da carga em Python (PostgREST on_conflict=nome, ON CONFLICT (nome) DO NOTHING), como service_role:
+--      o nome que já existe é ignorado, um nome novo entra, e o mesmo nome em outra caixa dá 23505
 do $t$
 declare
   r jsonb := '{}'::jsonb;
@@ -65,12 +67,13 @@ begin
 
   -- c3
   falhas := '';
-  if exists (select 1 from pg_constraint where conrelid = 'clipping.veiculos'::regclass and conname = 'veiculos_nome_unico') then
-    falhas := falhas || ' a restrição antiga ficou;';
+  if not exists (select 1 from pg_constraint where conrelid = 'clipping.veiculos'::regclass and conname = 'veiculos_nome_unico'
+                   and contype = 'u' and pg_get_constraintdef(oid) = 'UNIQUE (nome)') then
+    falhas := falhas || ' a restrição do nome exato saiu;';
   end if;
   select count(*) into n from pg_index i where i.indrelid = 'clipping.veiculos'::regclass and i.indisunique
      and not i.indisprimary;
-  if n <> 1 or not exists (
+  if n <> 2 or not exists (
       select 1 from pg_indexes where schemaname = 'clipping' and tablename = 'veiculos'
          and indexname = 'veiculos_nome_unico_sem_caixa'
          and indexdef = 'CREATE UNIQUE INDEX veiculos_nome_unico_sem_caixa ON clipping.veiculos USING btree (lower(nome))') then
@@ -166,6 +169,28 @@ begin
     falhas := falhas || ' anon ou authenticated com privilégio;';
   end if;
   r := r || jsonb_build_object('c7', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
+
+  -- c8
+  falhas := '';
+  execute 'set local role service_role';
+  begin
+    insert into clipping.veiculos (nome) values ('Propmark') on conflict (nome) do nothing;
+    insert into clipping.veiculos (nome) values ('Veiculo de teste 3 da carga') on conflict (nome) do nothing;
+  exception when others then
+    falhas := falhas || ' on conflict (nome) deu ' || sqlstate || ' ' || sqlerrm || ';';
+  end;
+  begin
+    insert into clipping.veiculos (nome) values ('PROPMARK') on conflict (nome) do nothing;
+    falhas := falhas || ' PROPMARK entrou;';
+  exception when unique_violation then null;
+  when others then falhas := falhas || ' PROPMARK deu ' || sqlstate || ';';
+  end;
+  execute 'reset role';
+  if (select count(*) from clipping.veiculos where lower(nome) = 'propmark') <> 1
+     or (select count(*) from clipping.veiculos where nome = 'Veiculo de teste 3 da carga') <> 1 then
+    falhas := falhas || ' contagem depois do caminho da carga;';
+  end if;
+  r := r || jsonb_build_object('c8', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   raise exception 'ENSAIO saas_clipping_3: %', r;
 end;

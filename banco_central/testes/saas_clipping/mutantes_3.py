@@ -49,7 +49,8 @@ MUTANTES = [
     ("nome_final_errado", "set nome = 'AdNews' where id = 10", "set nome = 'Adnews' where id = 10"),
     # o índice
     ("indice_sensivel_a_caixa", "on clipping.veiculos (lower(nome));", "on clipping.veiculos (nome);"),
-    ("mantem_restricao_antiga", "alter table clipping.veiculos drop constraint veiculos_nome_unico;\n", ""),
+    ("derruba_restricao_do_nome_exato", "create unique index veiculos_nome_unico_sem_caixa",
+     "alter table clipping.veiculos drop constraint veiculos_nome_unico;\ncreate unique index veiculos_nome_unico_sem_caixa"),
     # a função
     ("conflito_alvo_antigo", "on conflict ((lower(nome))) do nothing", "on conflict (nome) do nothing"),
     ("depois_do_conflito_busca_exata",
