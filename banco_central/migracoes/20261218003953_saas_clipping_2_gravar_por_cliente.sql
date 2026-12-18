@@ -1,5 +1,9 @@
 -- SaaS da MOTIM, Links de PR, parte 2: o app grava matérias, por cliente (MOT-479).
 -- Nome no Supabase: saas_clipping_2_gravar_por_cliente. Vem depois da saas_clipping_1 (MOT-430).
+-- Aplicada em 18/12/2026, versão 20261218003953. O SQL gravado em produção (md5 4798f80587737f38284b6f0888a82cd3)
+-- difere deste arquivo só na grafia: o conector trocou 27 dos 30 escapes de barra-u (linhas 142, 143 e 199 deste
+-- arquivo) pelo próprio caractere; os 3 de U+0085 ficaram. Para o Postgres é a mesma expressão (38 casos de URL
+-- conferidos em produção). Sem estas 4 linhas e com os 27 escapes trocados, o md5 é o de produção.
 --
 -- Por quê: até aqui o esquema clipping só tinha a marca da própria MOTIM, gravada pela carga com a chave secreta, e o
 -- app só lia (clipping.listar_materias). Em 17/12/2026 o Felipe abriu o cliente piloto do módulo e decidiu que todo

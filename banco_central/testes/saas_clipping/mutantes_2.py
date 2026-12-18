@@ -21,7 +21,7 @@ AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
 ARQ_1 = MIG / "20261217144216_saas_clipping_1_materias_e_checagens.sql"
-ARQ = MIG / "a_aplicar/saas_clipping_2_gravar_por_cliente.sql"
+ARQ = MIG / "20261218003953_saas_clipping_2_gravar_por_cliente.sql"
 NOME = f"saas-clipping2-mutantes-{os.getpid()}"
 CASOS = 12
 
