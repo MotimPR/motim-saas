@@ -16,11 +16,13 @@
 --     (sem ela, 42P10 em toda carga com veículo novo). Ela é redundante com o índice novo, mas não é árbitro do
 --     on conflict da veiculo_por_nome: por isso a função trata o 23505 dela (abaixo);
 --   - clipping.veiculo_por_nome procura só por lower(nome) e o insert dela cai no conflito do índice novo
---     (on conflict ((lower(nome)))) e, se ainda assim vier 23505 da veiculos_nome_unico (o nome exato, que não é árbitro,
---     numa corrida do mesmo nome na mesma caixa), relê por lower(nome); 23505 de outra restrição sobe como veio, e a
---     releitura sem achar nada dá 40001 (tentar de novo), nunca id nulo: duas criações simultâneas do mesmo nome, na mesma caixa ou em
---     caixas diferentes, devolvem o mesmo id, como na saas_clipping_2. O 23505 da incluir_materia e da
---     corrigir_materia segue querendo dizer só "link já lançado";
+--     (on conflict ((lower(nome)))). Se ainda assim vier 23505 da veiculos_nome_unico (o nome exato, que não é
+--     árbitro, numa corrida do mesmo nome na mesma caixa), relê por lower(nome). O 23505 de outra restrição sobe como
+--     veio, e a releitura sem achar nada dá 40001 (tentar de novo), nunca id nulo. Duas criações simultâneas do mesmo
+--     nome, na mesma caixa ou em caixas diferentes, devolvem o mesmo id, como na saas_clipping_2. A corrida de nome
+--     não chega mais à incluir_materia e à corrigir_materia como 23505; um 23505 de outra restrição (a chave com a
+--     sequência atrasada, por exemplo) chega com o mesmo código, e o que distingue o "link já lançado" é o detail
+--     'id N' dele;
 --   - a carga em Python grava pelo on_conflict=nome, que tem o nome exato como árbitro e não o índice em lower(nome):
 --     ela contra o app (ou contra outra carga), ao mesmo tempo e com o mesmo veículo novo, na mesma caixa ou em
 --     caixas diferentes, pode levar 23505 e falhar. Os pedaços de veículos já mandados ficam gravados (são veículos
@@ -52,6 +54,12 @@ declare
 begin
   if to_regprocedure('clipping.veiculo_por_nome(text)') is null then
     falhas := falhas || ' clipping.veiculo_por_nome não existe (a saas_clipping_2 não foi aplicada);';
+  end if;
+
+  -- a função nova trata o 23505 desta restrição pelo nome dela
+  if not exists (select 1 from pg_constraint where conrelid = 'clipping.veiculos'::regclass
+                   and conname = 'veiculos_nome_unico' and contype = 'u') then
+    falhas := falhas || ' a restrição veiculos_nome_unico não existe com esse nome;';
   end if;
 
   select count(*) into n from clipping.veiculos;
@@ -190,4 +198,5 @@ revoke all on function clipping.veiculo_por_nome(text) from public, anon, authen
 
 -- O ensaio (banco_central/testes/saas_clipping/3_veiculos_sem_caixa.sql, pelo run_local.sh 3) confere a junção sobre
 -- uma semente com os mesmos ids e contagens de produção, a recusa de cada desvio do levantamento, o índice novo, a
--- função e a corrida de duas criações do mesmo nome em caixas diferentes.
+-- função (c9: o 23505 de outra restrição sobe), a corrida de duas criações do mesmo nome em caixas diferentes e as
+-- rajadas (pgbench) do mesmo nome na mesma caixa, em read committed (sem 23505) e em repeatable read (sem id nulo).

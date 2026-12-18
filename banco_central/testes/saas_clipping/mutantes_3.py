@@ -54,8 +54,10 @@ MUTANTES = [
     # a função
     ("conflito_alvo_antigo", "on conflict ((lower(nome))) do nothing", "on conflict (nome) do nothing"),
     ("depois_do_conflito_busca_exata",
-     "      select id into v_id from clipping.veiculos where lower(nome) = lower(v_nome);\n    end if;",
-     "      select id into v_id from clipping.veiculos where nome = v_nome;\n    end if;"),
+     "      select id into v_id from clipping.veiculos where lower(nome) = lower(v_nome);\n      if v_id is null then\n",
+     "      select id into v_id from clipping.veiculos where nome = v_nome;\n      if v_id is null then\n"),
+    ("sem_conferir_restricao", "  if not exists (select 1 from pg_constraint where conrelid = 'clipping.veiculos'::regclass\n                   and conname = 'veiculos_nome_unico'",
+     "  if false and not exists (select 1 from pg_constraint where conrelid = 'clipping.veiculos'::regclass\n                   and conname = 'veiculos_nome_unico'"),
     ("sem_tratar_23505_do_nome_exato",
      "    exception when unique_violation then\n      -- só o 23505 da veiculos_nome_unico (nome exato), que não é árbitro do on conflict: mesma corrida, mesma\n      -- releitura. Qualquer outro (a chave, o índice em lower) sobe como veio.\n      get stacked diagnostics v_restricao = constraint_name;\n      if v_restricao is distinct from 'veiculos_nome_unico' then\n        raise;\n      end if;\n      v_id := null;\n",
      ""),

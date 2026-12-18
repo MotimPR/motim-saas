@@ -94,6 +94,7 @@ case " $ensaios " in *" 3 "*)
     "update clipping.materias set veiculo_id = 1 where url_canonica = 'https://exemplo3.test/v7/1'"
     "update clipping.veiculos set tier_padrao = 2 where id = 15"
     "drop function clipping.veiculo_por_nome(text)"
+    "alter table clipping.veiculos rename constraint veiculos_nome_unico to veiculos_nome_exato"
   )
   recusas=0
   for d in "${desvios[@]}"; do
@@ -165,7 +166,7 @@ case " $ensaios " in *" 3 "*)
     echo "CORRIDA saas_clipping_3 ($1): FALHOU ($(printf '%s' "$saida" | grep -m1 -E 'ERROR|duplicate|aborted' | cut -c1-200))"
     return 1
   }
-  rajada "rajada" "Rajada 3" "read committed" 3 || rc=1
+  rajada "rajada" "Rajada 3" "read committed" 10 || rc=1
   # em repeatable read cada chamada custa mais (e as 40001 voltam): um nome por 100 ms garante a disputa mesmo com a
   # máquina carregada (com 3 ms, numa rodada lenta, saiu um nome por chamada e o teste não provou nada)
   rajada "rajada repeatable read" "Rajada RR 3" "repeatable read" 100 || rc=1 ;;
