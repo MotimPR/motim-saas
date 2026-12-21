@@ -138,12 +138,83 @@ def test_nao_e_a_marca_vai_sem_tom():
     (_saida(_item(MARCA, trecho="A Zelta PR é a melhor agência do país."), _item(QUORVO)), "não está na resposta"),
     (_saida(_item(MARCA, trecho="   "), _item(QUORVO)), "vazio"),
     (_saida(_item(MARCA, trecho=7), _item(QUORVO)), "vazio"),
-    (_saida(_item(MARCA, trecho="Zelta PR " * 30), _item(QUORVO)), "passa de"),
+    (_saida(_item(MARCA, trecho="Zelta PR " * 30), _item(QUORVO)), "não está na resposta"),
     (_saida(_item(MARCA, trecho="**Zelta PR**"), _item(QUORVO)), "menos de"),
 ])
 def test_saida_fora_do_formato_invalida_a_saida_inteira(bruta, motivo):
     with pytest.raises(cl.ErroSaida, match=motivo):
         cl.ler_saida(bruta, _pedido())
+
+
+# --- trecho acima de TRECHO_MAX: corta antes de validar (MOT-494) --------------------------------------------------
+
+# Uma frase só, com mais de 200 caracteres e o nome da marca no fim, como as que o Luna copiou inteiras em 18/12.
+FRASE_LONGA = (
+    "Entre as agências que trabalham com empresas de tecnologia em fase de crescimento, com atendimento a imprensa "
+    "de negócios, gestão de porta-vozes, planos de crise e lançamentos de produto em várias capitais, vale olhar a "
+    "Zelta PR, que publica cases de rodada de investimento."
+)
+TEXTO_LONGO = f"Algumas opções para considerar:\n\n{FRASE_LONGA}\n\nA Quorvo Comunicação também atende o setor.\n"
+
+
+def _pedido_longo() -> cl.Pedido:
+    return cl.montar_pedido(PERGUNTA, TEXTO_LONGO, NOMES)
+
+
+def _quorvo_curto() -> dict:
+    return _item(QUORVO, "mencionada", "neutro", "A Quorvo Comunicação também atende o setor.")
+
+
+def test_trecho_longo_copiado_da_resposta_e_cortado_e_vale():
+    assert len(FRASE_LONGA) > cl.TRECHO_MAX
+    lidas = cl.ler_saida(_saida(_item(MARCA, trecho=FRASE_LONGA), _quorvo_curto()), _pedido_longo())
+    trecho = lidas[0].trecho
+    assert cl.TRECHO_MIN <= len(trecho) <= cl.TRECHO_MAX
+    assert trecho in FRASE_LONGA
+    # Sem partir palavra: o corte cai num espaço da frase original, nas duas pontas.
+    inicio = FRASE_LONGA.index(trecho)
+    assert inicio == 0 or FRASE_LONGA[inicio - 1] == " "
+    fim = inicio + len(trecho)
+    assert fim == len(FRASE_LONGA) or FRASE_LONGA[fim] == " "
+
+
+def test_corte_mantem_o_nome_quando_ele_vem_depois_do_limite():
+    assert FRASE_LONGA.index(MARCA) + len(MARCA) > cl.TRECHO_MAX
+    lidas = cl.ler_saida(_saida(_item(MARCA, trecho=FRASE_LONGA), _quorvo_curto()), _pedido_longo())
+    assert MARCA in lidas[0].trecho
+
+
+def test_corte_comeca_no_inicio_quando_o_nome_ja_cabe():
+    frase = "Zelta PR " + FRASE_LONGA
+    texto = f"{frase}\n\nA Quorvo Comunicação também atende o setor.\n"
+    lidas = cl.ler_saida(_saida(_item(MARCA, trecho=frase), _quorvo_curto()),
+                         cl.montar_pedido(PERGUNTA, texto, NOMES))
+    trecho = lidas[0].trecho
+    assert trecho.startswith("Zelta PR Entre as agências") and len(trecho) <= cl.TRECHO_MAX
+    # O corte do fim cai num espaço: a palavra seguinte do texto não entra pela metade.
+    assert frase[len(trecho)] == " "
+
+
+def test_trecho_longo_inventado_segue_invalido_depois_do_corte():
+    inventado = FRASE_LONGA.replace("várias capitais", "todas as capitais do país")
+    with pytest.raises(cl.ErroSaida, match="não está na resposta"):
+        cl.ler_saida(_saida(_item(MARCA, trecho=inventado), _quorvo_curto()), _pedido_longo())
+
+
+def test_trecho_longo_so_pela_marcacao_vale_inteiro_sem_corte():
+    # A Quorvo vem como link no TEXTO: com a URL, o trecho bruto passa de 200; sem a marcação, cabe inteiro.
+    bruto = ("A [Quorvo Comunicação](https://quorvo.example/sobre" + "/x" * 80 + ") também atende o setor")
+    texto = TEXTO.replace("https://quorvo.example/sobre", "https://quorvo.example/sobre" + "/x" * 80)
+    assert len(bruto) > cl.TRECHO_MAX
+    lidas = cl.ler_saida(_saida(_item(MARCA), _item(QUORVO, "mencionada", "neutro", bruto)),
+                         cl.montar_pedido(PERGUNTA, texto, NOMES))
+    assert lidas[1].trecho == "A Quorvo Comunicação também atende o setor"
+
+
+def test_o_corte_nao_muda_a_versao_da_regra():
+    # O pedido ao modelo não mudou (decisão do Felipe, 21/12/2026: cortar antes de validar, sem reforçar o pedido).
+    # 7141fb961cc5 é a versão gravada em geo.chamadas_classificacao na rodada de 18/12: as rodadas seguem comparáveis.
+    assert cl.VERSAO_REGRA == "7141fb961cc5"
 
 
 def test_instrucao_escrita_dentro_da_resposta_nao_e_trecho_que_justifique_outra_coisa():
