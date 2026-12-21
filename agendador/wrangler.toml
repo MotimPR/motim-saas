@@ -8,6 +8,23 @@
 #
 # Segredo (nunca neste arquivo nem no repositório): GITHUB_TOKEN_DISPARO,
 # posto pelo Felipe com `npx wrangler secret put GITHUB_TOKEN_DISPARO`.
+# Nunca usar .dev.vars com o token de verdade; ele e a pasta .wrangler/ estão
+# no .gitignore.
+#
+# Alcance do token (risco aceito pela decisão do Felipe de 21/12/2026): o
+# fine-grained token com Actions: write não fica preso à entrada "agendada".
+# Quem o tiver pode disparar qualquer workflow deste repositório (geo-monitor,
+# s10-simulacao, publicar-saas, testes), com qualquer entrada e em qualquer
+# ref, inclusive uma rodada com sufixo, que fura a guarda do dia e paga as IAs;
+# pode fazer "Re-run all jobs"; e pode cancelar ou apagar execuções e logs.
+# O que reduz o risco: validade curta do token (renovar antes de vencer), só o
+# Felipe editando Workers e segredos na conta da Cloudflare, e o teto de gasto
+# nas contas das IAs.
+#
+# Quando o Worker para (token vencido, por exemplo): o disparo dá 401 todo dia,
+# com uma linha vermelha em Cron Events na Cloudflare; a execução agendada de
+# reserva do GitHub coleta o dia, atrasada, e deixa um aviso no resumo ("o
+# agendador externo não coletou o dia").
 #
 # Plano Free da Cloudflare: 5 Cron Triggers por conta; este usa 1.
 

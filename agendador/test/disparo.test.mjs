@@ -54,3 +54,48 @@ for (const ambiente of [{}, { GITHUB_TOKEN_DISPARO: "" }, { GITHUB_TOKEN_DISPARO
 test("o Worker só tem o scheduled, sem endereço que dispare", () => {
   assert.deepEqual(Object.keys(trabalhador), ["scheduled"]);
 });
+
+// O scheduled de verdade (achado 1 da revisão da #158): ele dispara e entrega a promessa ao waitUntil, que rejeita
+// quando o GitHub recusa. Sem isto, um scheduled que não dispara, sem waitUntil ou que engole o erro passava verde.
+async function rodarScheduled(status, ambiente = { GITHUB_TOKEN_DISPARO: "token-sintetico" }) {
+  const pedidos = [];
+  const promessas = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, opcoes) => {
+    pedidos.push({ url, opcoes });
+    return { status };
+  };
+  try {
+    const retorno = trabalhador.scheduled({ cron: "17 15 * * *", scheduledTime: Date.now() }, ambiente,
+                                          { waitUntil: (promessa) => promessas.push(promessa) });
+    await retorno;
+    assert.equal(promessas.length, 1);
+    const resultado = await Promise.allSettled(promessas);
+    return { pedidos, resultado: resultado[0] };
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+test("o scheduled dispara uma vez, com o corpo certo, pelo waitUntil", async () => {
+  const { pedidos, resultado } = await rodarScheduled(204);
+  assert.equal(pedidos.length, 1);
+  assert.equal(pedidos[0].url, DISPARO);
+  assert.deepEqual(JSON.parse(pedidos[0].opcoes.body), { ref: "main", inputs: { agendada: "true" } });
+  assert.equal(resultado.status, "fulfilled");
+});
+
+for (const status of [401, 500]) {
+  test(`o scheduled com HTTP ${status} entrega ao waitUntil uma promessa que rejeita`, async () => {
+    const { pedidos, resultado } = await rodarScheduled(status);
+    assert.equal(pedidos.length, 1);
+    assert.equal(resultado.status, "rejected");
+    assert.equal(resultado.reason.message, `disparo do geo-monitor recusado: HTTP ${status}`);
+  });
+}
+
+test("o scheduled sem token rejeita sem chamar nada", async () => {
+  const { pedidos, resultado } = await rodarScheduled(204, {});
+  assert.equal(pedidos.length, 0);
+  assert.equal(resultado.status, "rejected");
+});

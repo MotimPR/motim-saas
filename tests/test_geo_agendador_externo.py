@@ -103,3 +103,22 @@ def test_o_disparo_externo_coleta_quando_o_dia_ainda_nao_tem_rodada(rodar, agend
     codigo, _, erro, transporte = rodar(agora, "--agenda", agenda_do_workflow,
                                         "--ja-coletadas", "acme:2026-12-20 beta:2026-12-20", apply=False)
     assert (codigo, erro, transporte.chamadas) == (SAIDA_OK, "", [])
+
+
+@pytest.mark.parametrize("caminho", ["agendador/.dev.vars", "agendador/.dev.vars.production", ".dev.vars",
+                                     "agendador/.wrangler/tmp/x.js", ".wrangler/state/x"])
+def test_os_segredos_locais_do_wrangler_ficam_fora_do_git(caminho):
+    # Achado 2 da revisão da #158: o .dev.vars do wrangler dev guarda segredos em texto claro, e o repositório é público.
+    git = shutil.which("git")
+    if git is None or not (RAIZ / ".git").exists():
+        pytest.skip("sem git")
+    feito = subprocess.run([git, "check-ignore", "-q", "--no-index", caminho], cwd=RAIZ, capture_output=True,
+                           timeout=60)
+    assert feito.returncode == 0, caminho
+
+
+def test_o_cabecalho_diz_o_alcance_do_token():
+    # Achado 3: o risco aceito fica escrito ao lado do Worker.
+    texto = (AGENDADOR / "wrangler.toml").read_text(encoding="utf-8")
+    for trecho in ("qualquer workflow", "Re-run all jobs", "apagar execuções", "validade curta", "teto de gasto"):
+        assert trecho in " ".join(l.lstrip("# ").strip() for l in texto.splitlines()), trecho

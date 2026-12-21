@@ -112,7 +112,7 @@ ENV_DO_DIA = {"MARCA": "${{ github.event.inputs.marca }}", "MOTORES": "${{ githu
               "LIMITE": "${{ github.event.inputs.limite }}", "RODADA": "${{ github.event.inputs.rodada }}",
               "EVENTO": "${{ github.event_name }}", "AGENDA": "${{ github.event.schedule }}",
               "AGENDADA": "${{ github.event.inputs.agendada }}", "AGENDA_DO_ARQUIVO": "17 15 * * *",
-              "JA_COLETADAS": "${{ needs.conferir.outputs.ja_coletadas }}"}
+              "LEU": "${{ needs.conferir.outputs.leu }}", "JA_COLETADAS": "${{ needs.conferir.outputs.ja_coletadas }}"}
 ENV_DO_PAGO = {"MOTIM_ANTHROPIC_TOKEN": "${{ secrets.CLAUDE_API_KEY }}",
                "MOTIM_OPENAI_TOKEN": "${{ secrets.CHATGPT_API_KEY }}",
                "MOTIM_PERPLEXITY_TOKEN": "${{ secrets.PERPLEXITY_API_KEY }}",
@@ -311,7 +311,8 @@ def test_o_conferir_so_le_o_banco_e_fica_preso_ao_environment_da_main(jobs):
     # Comparado inteiro: um "|| github.event_name == 'workflow_dispatch'" a mais soltaria a chave do banco da main.
     assert _uma_linha(conferir["if"]) == IF_DO_CONFERIR
     assert "needs" not in conferir
-    assert conferir["outputs"] == {"ja_coletadas": "${{ steps.conferir.outputs.ja_coletadas }}"}
+    assert conferir["outputs"] == {"ja_coletadas": "${{ steps.conferir.outputs.ja_coletadas }}",
+                                   "leu": "${{ steps.conferir.outputs.leu }}"}
     usados = {str(p["uses"]).split("@")[0] for p in _passos(conferir) if "uses" in p}
     assert usados == {"actions/checkout", "actions/setup-python"}
     passo = _passo(conferir, "conferir")
@@ -321,7 +322,7 @@ def test_o_conferir_so_le_o_banco_e_fica_preso_ao_environment_da_main(jobs):
     assert pythons == ['lista="$(python -m motim_crawler.geo.banco --ja-coletadas)"']
     # Sem a lista no formato, nada vai ao output: o rodar coleta (decisão do Felipe), e linha nova não entra no output.
     linhas = [l.strip() for l in passo["run"].splitlines()]
-    assert linhas.index('echo "ja_coletadas=$lista" >> "$GITHUB_OUTPUT"') > linhas.index(
+    assert linhas.index('{ echo "ja_coletadas=$lista"; echo "leu=sim"; } >> "$GITHUB_OUTPUT"') > linhas.index(
         'if [ "$codigo" -ne 0 ] || ! [[ "$lista" =~ $formato ]]; then')
     assert sum("GITHUB_OUTPUT" in l for l in linhas) == 1
 
@@ -660,7 +661,7 @@ def rodar_o_dia(jobs, rodar_bash, temporaria):
     def rodar(codigo_simulacao: int = 0, **entradas: str) -> _Execucao:
         return rodar_bash(_passo(jobs["rodar"], "dia")["run"],
                           {"CODIGO_PYTHON": str(codigo_simulacao), "MARCA": "", "MOTORES": "", "LIMITE": "",
-                           "RODADA": "", "EVENTO": "workflow_dispatch", "AGENDA": "", "AGENDADA": "",
+                           "RODADA": "", "EVENTO": "workflow_dispatch", "AGENDA": "", "AGENDADA": "", "LEU": "sim",
                            "AGENDA_DO_ARQUIVO": _passo(jobs["rodar"], "dia")["env"]["AGENDA_DO_ARQUIVO"],
                            "JA_COLETADAS": "",
                            "RUNNER_TEMP": temporaria.as_posix(), **entradas})
@@ -928,7 +929,9 @@ def test_dia_por_coletar_deixa_os_argumentos_para_o_pago(rodar_o_passo):
                 "[--ja-coletadas][motim:2026-12-16 motim:2026-12-17]")
     assert feito.dia.argumentos == [esperado]
     assert feito.argumentos == [esperado + "[--apply]"]
-    assert (feito.dia.codigo, feito.dia.log, feito.dia.resumo) == (0, "", "")
+    # A reserva com o dia por coletar avisa que o agendador externo não coletou (MOT-456).
+    assert (feito.dia.codigo, feito.dia.log.splitlines(), feito.dia.resumo.splitlines()) == (
+        0, [f"::warning::{_RESERVA_COLETA}"], [_RESERVA_COLETA])
     assert feito.codigo == 0
 
 
@@ -972,7 +975,7 @@ def test_o_conferir_escreve_so_a_contagem_no_resumo(jobs, rodar_bash, lista, qua
     # Achado 30: a lista vazia e a lista lida ficam distinguíveis no resumo, que é público: só o número, nunca a marca.
     feito = _conferir(jobs, rodar_bash, 0, lista)
     assert feito.codigo == 0
-    assert feito.saida.splitlines() == [f"ja_coletadas={lista}"]
+    assert feito.saida.splitlines() == [f"ja_coletadas={lista}", "leu=sim"]
     assert feito.resumo.splitlines() == [_CONTAGEM.format(quantas)]
     assert "motim" not in feito.resumo and "beta" not in feito.resumo
 
@@ -1109,3 +1112,49 @@ def test_sem_a_entrada_agendada_o_disparo_manual_nao_leva_agenda(rodar_o_passo, 
     feito = rodar_o_passo(0, 0, "", AGENDADA=agendada, RODADA="2026-12-18")
     assert feito.dia.chamadas == ["-m motim_crawler.geo rodada --dados saida_geo --rodada 2026-12-18"]
     assert _AGENDADA_RECUSADA not in feito.dia.log
+
+
+# --- reentrega da #158 (MOT-456): o achado 4 e o aviso, decisões do Felipe de 21/12/2026 ---
+
+_RESERVA_COLETA = "O agendador externo não coletou o dia: a execução agendada de reserva coleta agora."
+_RESERVA_SEM_LEITURA = ("A execução agendada de reserva não leu o banco: nada foi coletado, para não pagar o dia duas "
+                        "vezes.")
+
+
+@pytest.mark.parametrize("leu", ["", "nao", "SIM", " sim"])
+@pytest.mark.parametrize("lista", ["", "motim:2026-12-20"])
+def test_a_reserva_sem_leitura_do_banco_sai_vermelha_sem_chamar_nada(rodar_o_dia, temporaria, leu, lista):
+    # Achado 4: com dois gatilhos por dia, a leitura que falhou faria a reserva pagar o pool de novo. "(a) Reserva
+    # não paga": sem o "leu=sim" do conferir, a reserva para antes de qualquer python, vermelha.
+    feito = rodar_o_dia(0, EVENTO="schedule", AGENDA="17 15 * * *", LEU=leu, JA_COLETADAS=lista)
+    assert feito.codigo == 2
+    assert feito.chamadas == []
+    assert feito.log.splitlines() == [f"::error::{_RESERVA_SEM_LEITURA}"]
+    assert feito.resumo.splitlines() == [_RESERVA_SEM_LEITURA]
+    assert feito.saida == "" and list(temporaria.iterdir()) == []
+
+
+@pytest.mark.parametrize("entradas", [{"AGENDADA": "true"}, {}, {"RODADA": "2026-12-21"}])
+def test_sem_leitura_o_disparo_externo_e_o_manual_coletam_como_em_17_12(rodar_o_passo, entradas):
+    # A regra de 17/12 continua fora da reserva: sem a lista, coleta. E só a reserva avisa.
+    feito = rodar_o_passo(0, 0, "", LEU="", **entradas)
+    assert feito.codigo == 0 and len(feito.chamadas) == 1
+    assert _RESERVA_SEM_LEITURA not in feito.dia.log and _RESERVA_COLETA not in feito.dia.log + feito.dia.resumo
+
+
+def test_a_reserva_com_o_dia_ja_coletado_nao_avisa(rodar_o_dia):
+    feito = rodar_o_dia(3, EVENTO="schedule", AGENDA="17 15 * * *", JA_COLETADAS="motim:2026-12-21")
+    assert feito.saida.splitlines() == ["coletar=nao"]
+    assert _RESERVA_COLETA not in feito.log + feito.resumo
+
+
+@pytest.mark.parametrize(("codigo", "lista"), [(1, ""), (0, "lixo fora do formato")])
+def test_o_conferir_sem_leitura_nao_diz_que_leu(jobs, rodar_bash, codigo, lista):
+    feito = _conferir(jobs, rodar_bash, codigo, lista)
+    assert "leu=" not in feito.saida
+
+
+def test_o_rodar_recebe_o_leu_do_conferir(jobs):
+    assert _passo(jobs["rodar"], "dia")["env"]["LEU"] == "${{ needs.conferir.outputs.leu }}"
+    linhas = _linhas_de_run(_passo(jobs["rodar"], "dia")["run"])
+    assert [l for l in linhas if "LEU" in l] == ['if [ "$EVENTO" = "schedule" ] && [ "$LEU" != "sim" ]; then']

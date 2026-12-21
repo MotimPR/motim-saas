@@ -33,3 +33,8 @@ app/tsconfig.tsbuildinfo
 
 # Fichas de cliente do checar-geo-cliente ficam fora do git (repositório público desde 17/12/2026).
 .claude/skills/checar-geo-cliente/fichas/*.json
+
+# Agendador externo do GEO (agendador/, MOT-456): segredos locais do wrangler dev e o cache dele nunca entram no git
+# (repositório público).
+.dev.vars*
+.wrangler/
