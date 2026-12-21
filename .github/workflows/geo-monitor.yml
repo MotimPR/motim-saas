@@ -126,6 +126,11 @@ on:
         type: boolean
         required: false
         default: false
+      agendada:
+        description: "Só para o agendador externo (MOT-456): rodada da hora marcada no cron deste arquivo. Nenhuma outra entrada junto"
+        type: boolean
+        required: false
+        default: false
   schedule:
     # Todos os dias, 12h17 de Brasília (15h17 UTC). A hora é a pedido do Felipe
     # (17/12/2026: "pode ligar e programar pra 12pm"; o minuto 17 sai da hora
@@ -141,6 +146,15 @@ on:
     # Limite: um atraso acima de 24 h (ou um re-run do job rodar em outro dia)
     # não se distingue da ocorrência seguinte, porque o GitHub entrega só o cron.
     # O cron precisa da forma "M H * * D" (guarda em test_geo_workflow_publico).
+    # Agendador externo (MOT-456; decisões do Felipe de 21/12/2026): um Worker da
+    # Cloudflare (pasta agendador/) dispara este workflow na mesma hora, com
+    # "agendada" marcada, porque o agendador do GitHub atrasa e às vezes não sai
+    # (18/12/2026). O disparo leva só essa entrada; o cron vem do AGENDA_DO_ARQUIVO
+    # do passo "dia", igual a este (guarda nos testes), nunca de quem dispara. Este
+    # schedule fica como reserva: se sair depois do Worker, cai no mesmo dia, que
+    # já está no banco (MOT-452), e sai verde sem chamar as IAs.
+    # Sem a leitura do banco, a reserva não coleta e fica vermelha (decisão do
+    # Felipe de 21/12/2026); com o dia por coletar, ela avisa que o Worker falhou.
     - cron: "17 15 * * *"
 
 permissions:
@@ -164,6 +178,8 @@ jobs:
       PYTHONPATH: src
     outputs:
       ja_coletadas: ${{ steps.conferir.outputs.ja_coletadas }}
+      # "sim" só quando a leitura deu certo (MOT-456): a lista vazia e a leitura que falhou chegam iguais ao "dia".
+      leu: ${{ steps.conferir.outputs.leu }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -188,7 +204,7 @@ jobs:
             echo "Não deu para ler no banco os dias já coletados: a coleta segue sem essa conferência." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "ja_coletadas=$lista" >> "$GITHUB_OUTPUT"
+          { echo "ja_coletadas=$lista"; echo "leu=sim"; } >> "$GITHUB_OUTPUT"
           # Só a contagem e a janela (MOT-474, achado 30): o resumo é público, e a lista leva o nome das marcas. O log
           # também é público, e nele a lista aparece, sim: o runner imprime o bloco env do passo "dia" (JA_COLETADAS),
           # como já fazia no "rodar" antes do MOT-474; são marca e data, sem resposta nem presença. A janela
@@ -242,9 +258,31 @@ jobs:
           # Só a execução agendada tem cron; ele vira --agenda, e a rodada leva o dia da hora marcada (MOT-445).
           EVENTO: ${{ github.event_name }}
           AGENDA: ${{ github.event.schedule }}
+          # O disparo do agendador externo (MOT-456) diz só "agendada"; o cron é este, o mesmo do schedule acima.
+          AGENDADA: ${{ github.event.inputs.agendada }}
+          AGENDA_DO_ARQUIVO: "17 15 * * *"
+          # "sim" quando o conferir leu o banco (MOT-456); vazio quando a leitura falhou ou o conferir não rodou.
+          LEU: ${{ needs.conferir.outputs.leu }}
           # As marca:rodada sem sufixo que já têm resposta no banco (job conferir); vazio fora da main ou sem leitura.
           JA_COLETADAS: ${{ needs.conferir.outputs.ja_coletadas }}
         run: |
+          # O disparo do agendador externo (MOT-456) vale como a execução agendada: só no disparo manual e sem nenhuma
+          # outra entrada. Com marca, motor, limite ou rodada, a hora marcada não diria que dia é aquele.
+          if [ -n "$AGENDADA" ] && [ "$AGENDADA" != "false" ]; then
+            if [ "$AGENDADA" != "true" ] || [ "$EVENTO" != "workflow_dispatch" ] || [ -n "$MARCA$MOTORES$LIMITE$RODADA" ]; then
+              echo "::error::Disparo do agendador externo com outra entrada: nada foi coletado."
+              echo "Disparo do agendador externo com outra entrada: nada foi coletado." >> "$GITHUB_STEP_SUMMARY"
+              exit 2
+            fi
+          fi
+          # A reserva do GitHub sem a leitura do banco não coleta (MOT-456; decisão do Felipe de 21/12/2026, "(a) Reserva
+          # não paga"): o agendador externo pode já ter pago o dia, e sem a lista a reserva pagaria de novo. O disparo do
+          # agendador externo e o manual seguem a regra de 17/12: sem a lista, coletam.
+          if [ "$EVENTO" = "schedule" ] && [ "$LEU" != "sim" ]; then
+            echo "::error::A execução agendada de reserva não leu o banco: nada foi coletado, para não pagar o dia duas vezes."
+            echo "A execução agendada de reserva não leu o banco: nada foi coletado, para não pagar o dia duas vezes." >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
           argumentos=(--dados saida_geo)
           # As entradas passam por conferência de formato antes de virar argumento.
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi
@@ -260,6 +298,7 @@ jobs:
           fi
           # O cron vem deste arquivo, não de quem dispara; a forma é conferida no Python (rodadas.rodada_agendada).
           if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi
+          if [ "$AGENDADA" = "true" ]; then argumentos+=(--agenda "$AGENDA_DO_ARQUIVO"); fi
           formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
           [[ "$JA_COLETADAS" =~ $formato ]] || { echo "lista de dias já coletados inválida"; exit 2; }
           if [ -n "$JA_COLETADAS" ]; then argumentos+=(--ja-coletadas "$JA_COLETADAS"); fi
@@ -284,6 +323,12 @@ jobs:
           fi
           # Um argumento por item, separados por NUL: a lista de dias já coletados tem espaço e continua um argumento só.
           printf '%s\0' "${argumentos[@]}" > "$RUNNER_TEMP/geo-argumentos"
+          # A reserva só chega aqui com o dia por coletar: o agendador externo não coletou (MOT-456; o token venceu, por
+          # exemplo). O aviso é o único sinal no GitHub; na Cloudflare, uma linha vermelha em Cron Events.
+          if [ "$EVENTO" = "schedule" ]; then
+            echo "::warning::O agendador externo não coletou o dia: a execução agendada de reserva coleta agora."
+            echo "O agendador externo não coletou o dia: a execução agendada de reserva coleta agora." >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "coletar=sim" >> "$GITHUB_OUTPUT"
       # A impressão digital da chave que vai cifrar é conferida ANTES das IAs: com a chave trocada, a execução para
       # aqui, sem pagar nada (revisão da #106, achado 40). Também para se a chave fixada não cifra mais (expirada,

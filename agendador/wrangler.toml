@@ -1,0 +1,41 @@
+# Agendador externo do Monitor de GEO (MOT-456). Um Worker da Cloudflare que,
+# na hora marcada, dispara o geo-monitor.yml do MotimPR/motim-saas pelo
+# workflow_dispatch, com a entrada "agendada" marcada. Existe porque o
+# agendador do GitHub atrasa (8 de 15 execuções agendadas do S10 passaram de
+# 12 h) e às vezes não sai (18/12/2026). Decisões do Felipe de 21/12/2026:
+# Worker da Cloudflare, o schedule do GitHub fica como reserva, e o token é
+# um fine-grained token só deste repositório, com Actions: write.
+#
+# Segredo (nunca neste arquivo nem no repositório): GITHUB_TOKEN_DISPARO,
+# posto pelo Felipe com `npx wrangler secret put GITHUB_TOKEN_DISPARO`.
+# Nunca usar .dev.vars com o token de verdade; ele e a pasta .wrangler/ estão
+# no .gitignore.
+#
+# Alcance do token (risco aceito pela decisão do Felipe de 21/12/2026): o
+# fine-grained token com Actions: write não fica preso à entrada "agendada".
+# Quem o tiver pode disparar qualquer workflow deste repositório (geo-monitor,
+# s10-simulacao, publicar-saas, testes), com qualquer entrada e em qualquer
+# ref, inclusive uma rodada com sufixo, que fura a guarda do dia e paga as IAs;
+# pode fazer "Re-run all jobs"; e pode cancelar ou apagar execuções e logs.
+# O que reduz o risco: validade curta do token (renovar antes de vencer), só o
+# Felipe editando Workers e segredos na conta da Cloudflare, e o teto de gasto
+# nas contas das IAs.
+#
+# Quando o Worker para (token vencido, por exemplo): o disparo dá 401 todo dia,
+# com uma linha vermelha em Cron Events na Cloudflare; a execução agendada de
+# reserva do GitHub coleta o dia, atrasada, e deixa um aviso no resumo ("o
+# agendador externo não coletou o dia").
+#
+# Plano Free da Cloudflare: 5 Cron Triggers por conta; este usa 1.
+
+name = "motim-geo-agendador"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+# Sem endereço público: o Worker não tem fetch, só o scheduled.
+workers_dev = false
+preview_urls = false
+
+[triggers]
+# Em UTC. O mesmo cron do schedule do geo-monitor.yml e do AGENDA_DO_ARQUIVO
+# do passo "dia" (guarda em tests/test_geo_agendador_externo.py).
+crons = ["17 15 * * *"]

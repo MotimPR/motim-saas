@@ -6,6 +6,7 @@ guarda por substring deixava passar 6 de 8 regressões perigosas (``pull_request
 O que elas provam:
 - os gatilhos são só o disparo manual e o agendado, e a única permissão é ``contents: read``, no topo;
 - o cron é entendido pelo cálculo da rodada agendada, e só a execução agendada passa a agenda, pelo env (MOT-445);
+  o disparo do agendador externo (MOT-456) passa o cron do próprio arquivo, igual ao do schedule, e só sem outra entrada;
 - nenhum ``run:`` expande ``${{ }}`` (injeção) e nenhum passo pega os segredos em bloco;
 - as chaves das IAs e a do banco nunca ficam no mesmo job, lidas pelo nome sem diferença de caixa (MOT-454, achado 60
   da revisão da #106); as 4 chaves das IAs só no passo ``rodar``, o único que chama ``geo rodada`` (MOT-454, achado
@@ -110,7 +111,8 @@ IF_DO_PASSO_PAGO = "steps.dia.outputs.coletar == 'sim'"
 ENV_DO_DIA = {"MARCA": "${{ github.event.inputs.marca }}", "MOTORES": "${{ github.event.inputs.motores }}",
               "LIMITE": "${{ github.event.inputs.limite }}", "RODADA": "${{ github.event.inputs.rodada }}",
               "EVENTO": "${{ github.event_name }}", "AGENDA": "${{ github.event.schedule }}",
-              "JA_COLETADAS": "${{ needs.conferir.outputs.ja_coletadas }}"}
+              "AGENDADA": "${{ github.event.inputs.agendada }}", "AGENDA_DO_ARQUIVO": "17 15 * * *",
+              "LEU": "${{ needs.conferir.outputs.leu }}", "JA_COLETADAS": "${{ needs.conferir.outputs.ja_coletadas }}"}
 ENV_DO_PAGO = {"MOTIM_ANTHROPIC_TOKEN": "${{ secrets.CLAUDE_API_KEY }}",
                "MOTIM_OPENAI_TOKEN": "${{ secrets.CHATGPT_API_KEY }}",
                "MOTIM_PERPLEXITY_TOKEN": "${{ secrets.PERPLEXITY_API_KEY }}",
@@ -223,7 +225,12 @@ def test_so_a_execucao_agendada_passa_a_agenda_e_ela_entra_pelo_env(jobs):
     assert passo["env"]["EVENTO"] == "${{ github.event_name }}"
     assert passo["env"]["AGENDA"] == "${{ github.event.schedule }}"
     linhas = [l for l in _linhas_de_run(passo["run"]) if "AGENDA" in l or "--agenda" in l]
-    assert linhas == ['if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi']
+    # O disparo do agendador externo (MOT-456) passa o cron do arquivo, nunca um que venha de quem dispara.
+    assert linhas == ['if [ -n "$AGENDADA" ] && [ "$AGENDADA" != "false" ]; then',
+                      'if [ "$AGENDADA" != "true" ] || [ "$EVENTO" != "workflow_dispatch" ] '
+                      '|| [ -n "$MARCA$MOTORES$LIMITE$RODADA" ]; then',
+                      'if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi',
+                      'if [ "$AGENDADA" = "true" ]; then argumentos+=(--agenda "$AGENDA_DO_ARQUIVO"); fi']
 
 
 def test_so_contents_read_e_so_no_topo(fluxo, jobs):
@@ -304,7 +311,8 @@ def test_o_conferir_so_le_o_banco_e_fica_preso_ao_environment_da_main(jobs):
     # Comparado inteiro: um "|| github.event_name == 'workflow_dispatch'" a mais soltaria a chave do banco da main.
     assert _uma_linha(conferir["if"]) == IF_DO_CONFERIR
     assert "needs" not in conferir
-    assert conferir["outputs"] == {"ja_coletadas": "${{ steps.conferir.outputs.ja_coletadas }}"}
+    assert conferir["outputs"] == {"ja_coletadas": "${{ steps.conferir.outputs.ja_coletadas }}",
+                                   "leu": "${{ steps.conferir.outputs.leu }}"}
     usados = {str(p["uses"]).split("@")[0] for p in _passos(conferir) if "uses" in p}
     assert usados == {"actions/checkout", "actions/setup-python"}
     passo = _passo(conferir, "conferir")
@@ -314,7 +322,7 @@ def test_o_conferir_so_le_o_banco_e_fica_preso_ao_environment_da_main(jobs):
     assert pythons == ['lista="$(python -m motim_crawler.geo.banco --ja-coletadas)"']
     # Sem a lista no formato, nada vai ao output: o rodar coleta (decisão do Felipe), e linha nova não entra no output.
     linhas = [l.strip() for l in passo["run"].splitlines()]
-    assert linhas.index('echo "ja_coletadas=$lista" >> "$GITHUB_OUTPUT"') > linhas.index(
+    assert linhas.index('{ echo "ja_coletadas=$lista"; echo "leu=sim"; } >> "$GITHUB_OUTPUT"') > linhas.index(
         'if [ "$codigo" -ne 0 ] || ! [[ "$lista" =~ $formato ]]; then')
     assert sum("GITHUB_OUTPUT" in l for l in linhas) == 1
 
@@ -653,7 +661,9 @@ def rodar_o_dia(jobs, rodar_bash, temporaria):
     def rodar(codigo_simulacao: int = 0, **entradas: str) -> _Execucao:
         return rodar_bash(_passo(jobs["rodar"], "dia")["run"],
                           {"CODIGO_PYTHON": str(codigo_simulacao), "MARCA": "", "MOTORES": "", "LIMITE": "",
-                           "RODADA": "", "EVENTO": "workflow_dispatch", "AGENDA": "", "JA_COLETADAS": "",
+                           "RODADA": "", "EVENTO": "workflow_dispatch", "AGENDA": "", "AGENDADA": "", "LEU": "sim",
+                           "AGENDA_DO_ARQUIVO": _passo(jobs["rodar"], "dia")["env"]["AGENDA_DO_ARQUIVO"],
+                           "JA_COLETADAS": "",
                            "RUNNER_TEMP": temporaria.as_posix(), **entradas})
 
     return rodar
@@ -919,7 +929,9 @@ def test_dia_por_coletar_deixa_os_argumentos_para_o_pago(rodar_o_passo):
                 "[--ja-coletadas][motim:2026-12-16 motim:2026-12-17]")
     assert feito.dia.argumentos == [esperado]
     assert feito.argumentos == [esperado + "[--apply]"]
-    assert (feito.dia.codigo, feito.dia.log, feito.dia.resumo) == (0, "", "")
+    # A reserva com o dia por coletar avisa que o agendador externo não coletou (MOT-456).
+    assert (feito.dia.codigo, feito.dia.log.splitlines(), feito.dia.resumo.splitlines()) == (
+        0, [f"::warning::{_RESERVA_COLETA}"], [_RESERVA_COLETA])
     assert feito.codigo == 0
 
 
@@ -963,7 +975,7 @@ def test_o_conferir_escreve_so_a_contagem_no_resumo(jobs, rodar_bash, lista, qua
     # Achado 30: a lista vazia e a lista lida ficam distinguíveis no resumo, que é público: só o número, nunca a marca.
     feito = _conferir(jobs, rodar_bash, 0, lista)
     assert feito.codigo == 0
-    assert feito.saida.splitlines() == [f"ja_coletadas={lista}"]
+    assert feito.saida.splitlines() == [f"ja_coletadas={lista}", "leu=sim"]
     assert feito.resumo.splitlines() == [_CONTAGEM.format(quantas)]
     assert "motim" not in feito.resumo and "beta" not in feito.resumo
 
@@ -1035,3 +1047,114 @@ def test_o_dia_fica_vermelho_se_nao_conseguir_gravar_os_argumentos(rodar_o_dia, 
     feito = rodar_o_dia(0, RUNNER_TEMP=(tmp_path / "nao-existe").as_posix())
     assert feito.codigo != 0
     assert feito.saida == ""
+
+
+# --- MOT-456: o disparo do agendador externo (Worker da Cloudflare, pasta agendador/) ---
+
+_AGENDADA_RECUSADA = "Disparo do agendador externo com outra entrada: nada foi coletado."
+
+
+def test_o_cron_do_disparo_externo_e_o_do_schedule(fluxo, jobs):
+    # O AGENDA_DO_ARQUIVO do passo "dia" é o cron do schedule: se um mudar sem o outro, o disparo externo daria a
+    # rodada de outra hora marcada. O do Worker é conferido contra os dois em test_geo_agendador_externo.
+    gatilhos = fluxo.get("on", fluxo.get(True))
+    (agenda,) = [item["cron"] for item in gatilhos["schedule"]]
+    assert _passo(jobs["rodar"], "dia")["env"]["AGENDA_DO_ARQUIVO"] == agenda
+
+
+def test_a_entrada_agendada_e_booleana_e_desligada_por_padrao(fluxo):
+    entradas = fluxo.get("on", fluxo.get(True))["workflow_dispatch"]["inputs"]
+    assert {chave: valor for chave, valor in entradas["agendada"].items() if chave != "description"} == {
+        "type": "boolean", "required": False, "default": False}
+
+
+def test_o_disparo_externo_passa_a_agenda_do_arquivo(rodar_o_passo):
+    # O Worker dispara com agendada=true e nada mais: a rodada leva a data da hora marcada (MOT-445), como a agendada.
+    feito = rodar_o_passo(0, 0, "", AGENDADA="true", JA_COLETADAS="motim:2026-12-20")
+    esperado = ("[-m][motim_crawler.geo][rodada][--dados][saida_geo][--agenda][17 15 * * *]"
+                "[--ja-coletadas][motim:2026-12-20]")
+    assert feito.dia.argumentos == [esperado]
+    assert feito.argumentos == [esperado + "[--apply]"]
+    assert feito.codigo == 0
+
+
+def test_o_disparo_externo_num_dia_ja_coletado_nao_deixa_o_pago_rodar(rodar_o_dia, temporaria):
+    feito = rodar_o_dia(3, AGENDADA="true", JA_COLETADAS="motim:2026-12-21")
+    assert feito.codigo == 0
+    assert feito.chamadas == ["-m motim_crawler.geo rodada --dados saida_geo --agenda 17 15 * * * --ja-coletadas "
+                              "motim:2026-12-21"]
+    assert feito.saida.splitlines() == ["coletar=nao"]
+    assert list(temporaria.iterdir()) == []
+
+
+@pytest.mark.parametrize("entradas", [
+    {"MARCA": "motim"},
+    {"MOTORES": "claude"},
+    {"LIMITE": "1", "RODADA": "2026-12-21-teste"},
+    {"RODADA": "2026-12-20"},  # uma data escolhida por quem dispara não vale como hora marcada
+    {"EVENTO": "schedule", "AGENDA": "17 15 * * *"},  # o schedule nunca traz a entrada; se trouxer, para
+    {"AGENDADA": "True"},
+    {"AGENDADA": "1"},
+    {"AGENDADA": " true"},
+])
+def test_o_disparo_externo_com_outra_entrada_sai_com_2_sem_chamar_nada(rodar_o_dia, temporaria, entradas):
+    feito = rodar_o_dia(0, **{"AGENDADA": "true", **entradas})
+    assert feito.codigo == 2
+    assert feito.chamadas == []
+    assert feito.log.splitlines() == [f"::error::{_AGENDADA_RECUSADA}"]
+    assert feito.resumo.splitlines() == [_AGENDADA_RECUSADA]
+    assert feito.saida == "" and list(temporaria.iterdir()) == []
+
+
+@pytest.mark.parametrize("agendada", ["", "false"])
+def test_sem_a_entrada_agendada_o_disparo_manual_nao_leva_agenda(rodar_o_passo, agendada):
+    # O disparo manual de sempre (e o schedule, em que a entrada vem vazia) não muda: sem --agenda, é o dia de hoje.
+    feito = rodar_o_passo(0, 0, "", AGENDADA=agendada, RODADA="2026-12-18")
+    assert feito.dia.chamadas == ["-m motim_crawler.geo rodada --dados saida_geo --rodada 2026-12-18"]
+    assert _AGENDADA_RECUSADA not in feito.dia.log
+
+
+# --- reentrega da #158 (MOT-456): o achado 4 e o aviso, decisões do Felipe de 21/12/2026 ---
+
+_RESERVA_COLETA = "O agendador externo não coletou o dia: a execução agendada de reserva coleta agora."
+_RESERVA_SEM_LEITURA = ("A execução agendada de reserva não leu o banco: nada foi coletado, para não pagar o dia duas "
+                        "vezes.")
+
+
+@pytest.mark.parametrize("leu", ["", "nao", "SIM", " sim"])
+@pytest.mark.parametrize("lista", ["", "motim:2026-12-20"])
+def test_a_reserva_sem_leitura_do_banco_sai_vermelha_sem_chamar_nada(rodar_o_dia, temporaria, leu, lista):
+    # Achado 4: com dois gatilhos por dia, a leitura que falhou faria a reserva pagar o pool de novo. "(a) Reserva
+    # não paga": sem o "leu=sim" do conferir, a reserva para antes de qualquer python, vermelha.
+    feito = rodar_o_dia(0, EVENTO="schedule", AGENDA="17 15 * * *", LEU=leu, JA_COLETADAS=lista)
+    assert feito.codigo == 2
+    assert feito.chamadas == []
+    assert feito.log.splitlines() == [f"::error::{_RESERVA_SEM_LEITURA}"]
+    assert feito.resumo.splitlines() == [_RESERVA_SEM_LEITURA]
+    assert feito.saida == "" and list(temporaria.iterdir()) == []
+
+
+@pytest.mark.parametrize("entradas", [{"AGENDADA": "true"}, {}, {"RODADA": "2026-12-21"}])
+def test_sem_leitura_o_disparo_externo_e_o_manual_coletam_como_em_17_12(rodar_o_passo, entradas):
+    # A regra de 17/12 continua fora da reserva: sem a lista, coleta. E só a reserva avisa.
+    feito = rodar_o_passo(0, 0, "", LEU="", **entradas)
+    assert feito.codigo == 0 and len(feito.chamadas) == 1
+    assert _RESERVA_SEM_LEITURA not in feito.dia.log and _RESERVA_COLETA not in feito.dia.log + feito.dia.resumo
+
+
+def test_a_reserva_com_o_dia_ja_coletado_nao_avisa(rodar_o_dia):
+    feito = rodar_o_dia(3, EVENTO="schedule", AGENDA="17 15 * * *", JA_COLETADAS="motim:2026-12-21")
+    assert feito.saida.splitlines() == ["coletar=nao"]
+    assert _RESERVA_COLETA not in feito.log + feito.resumo
+
+
+@pytest.mark.parametrize(("codigo", "lista"), [(1, ""), (0, "lixo fora do formato")])
+def test_o_conferir_sem_leitura_nao_diz_que_leu(jobs, rodar_bash, codigo, lista):
+    feito = _conferir(jobs, rodar_bash, codigo, lista)
+    assert "leu=" not in feito.saida
+
+
+def test_o_rodar_recebe_o_leu_do_conferir(jobs):
+    assert _passo(jobs["rodar"], "dia")["env"]["LEU"] == "${{ needs.conferir.outputs.leu }}"
+    linhas = _linhas_de_run(_passo(jobs["rodar"], "dia")["run"])
+    assert [l for l in linhas if "LEU" in l] == ['if [ "$EVENTO" = "schedule" ] && [ "$LEU" != "sim" ]; then']

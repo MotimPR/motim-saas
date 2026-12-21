@@ -1,0 +1,8 @@
+{
+  "name": "motim-geo-agendador",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/disparo.test.mjs"
+  }
+}
