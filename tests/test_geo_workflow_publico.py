@@ -47,7 +47,7 @@ import os
 import re
 import shutil
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -202,9 +202,20 @@ def test_o_cron_e_entendido_pelo_calculo_da_rodada_agendada(fluxo):
     # Um cron fora da forma "M H * * D" deixaria toda execução agendada vermelha (MOT-445): barrado aqui, na PR.
     gatilhos = fluxo.get("on", fluxo.get(True))
     agendas = [item["cron"] for item in gatilhos["schedule"]]
-    assert agendas == ["17 15 * * 1-5"]
+    assert agendas == ["17 15 * * *"]
     for agenda in agendas:
         assert rodadas.rodada_agendada(datetime(2026, 12, 16, 15, 17, tzinfo=timezone.utc), agenda) == "2026-12-16"
+
+
+def test_o_cron_roda_todos_os_dias_as_12h17_de_brasilia(fluxo):
+    # Decisão do Felipe, 21/12/2026 (MOT-417): "Sim, 7 dias, 12h17". Sábado e domingo têm a própria hora marcada,
+    # 15h17 UTC: um minuto antes ainda é o dia anterior, e na hora marcada já é o próprio dia.
+    gatilhos = fluxo.get("on", fluxo.get(True))
+    (agenda,) = [item["cron"] for item in gatilhos["schedule"]]
+    for dia in range(14, 21):  # de segunda, 14/12/2026, a domingo, 20/12/2026
+        marcada = datetime(2026, 12, dia, 15, 17, tzinfo=timezone.utc)
+        assert rodadas.rodada_agendada(marcada, agenda) == f"2026-12-{dia}"
+        assert rodadas.rodada_agendada(marcada - timedelta(minutes=1), agenda) == f"2026-12-{dia - 1}"
 
 
 def test_so_a_execucao_agendada_passa_a_agenda_e_ela_entra_pelo_env(jobs):
@@ -890,9 +901,9 @@ def test_todo_passo_que_le_chave_de_ia_ou_confere_a_chave_tem_o_if_do_dia(jobs):
 def test_dia_ja_coletado_nao_deixa_o_pago_rodar(rodar_o_dia, temporaria):
     # Achado 35: o 3 da simulação vira "coletar=nao", verde, sem arquivo de argumentos; e com o "if" exato do passo
     # pago e do da chave (teste acima), nenhum dos dois roda. A simulação não leva --apply.
-    feito = rodar_o_dia(3, JA_COLETADAS="motim:2026-12-17", EVENTO="schedule", AGENDA="17 15 * * 1-5")
+    feito = rodar_o_dia(3, JA_COLETADAS="motim:2026-12-17", EVENTO="schedule", AGENDA="17 15 * * *")
     assert feito.codigo == 0
-    assert feito.chamadas == ["-m motim_crawler.geo rodada --dados saida_geo --agenda 17 15 * * 1-5 --ja-coletadas "
+    assert feito.chamadas == ["-m motim_crawler.geo rodada --dados saida_geo --agenda 17 15 * * * --ja-coletadas "
                               "motim:2026-12-17"]
     assert feito.saida.splitlines() == ["coletar=nao"]
     assert feito.log.splitlines() == _JA_NO_BANCO_DIA
@@ -903,8 +914,8 @@ def test_dia_ja_coletado_nao_deixa_o_pago_rodar(rodar_o_dia, temporaria):
 def test_dia_por_coletar_deixa_os_argumentos_para_o_pago(rodar_o_passo):
     # A lista do conferir tem espaço e chega ao pago como um argumento só, e o cron da agenda também.
     feito = rodar_o_passo(0, 0, "", JA_COLETADAS="motim:2026-12-16 motim:2026-12-17", EVENTO="schedule",
-                          AGENDA="17 15 * * 1-5")
-    esperado = ("[-m][motim_crawler.geo][rodada][--dados][saida_geo][--agenda][17 15 * * 1-5]"
+                          AGENDA="17 15 * * *")
+    esperado = ("[-m][motim_crawler.geo][rodada][--dados][saida_geo][--agenda][17 15 * * *]"
                 "[--ja-coletadas][motim:2026-12-16 motim:2026-12-17]")
     assert feito.dia.argumentos == [esperado]
     assert feito.argumentos == [esperado + "[--apply]"]
