@@ -328,7 +328,7 @@ function leituraDoRecorte(janela: Janela, filtro: Filtro, motor: string): Leitur
       custo_usd: JANELA_DIAS[janela].length * 0.4936,
       itens: [
         { ok: true, titulo: "Coleta completa (demonstração)", texto: "Todas as respostas esperadas chegaram, menos as de um dia sem coleta." },
-        { ok: false, titulo: "Um dia sem rodada (demonstração)", texto: "Um dia útil ficou sem coleta e fica fora das contas." },
+        { ok: false, titulo: "Um dia sem rodada (demonstração)", texto: "Um dia ficou sem coleta e fica fora das contas." },
       ],
     },
   };
