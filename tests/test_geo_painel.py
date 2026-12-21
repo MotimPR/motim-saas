@@ -68,7 +68,7 @@ def test_serie_janelas_e_eventos(demo):
     saude = dados["saude"]
     # A rodada de teste fica fora da série e aparece na saúde.
     assert saude["rodadas_de_teste"] == [f"{dados['dias'][-1]}-b"]
-    assert len(saude["dias_uteis_sem_rodada"]) == 1 and saude["ilegiveis"] == 1
+    assert len(saude["dias_sem_rodada"]) == 1 and saude["ilegiveis"] == 1
     parcial = next(r for r in saude["rodadas"] if r["rodada"] == dados["dias"][geo_demo.DIA_PARCIAL])
     chatgpt = next(m for m in parcial["motores"] if m["motor"] == "chatgpt")
     assert chatgpt["esperadas"] == 25 and chatgpt["recebidas"] <= 10 and chatgpt["sem_resposta"] >= 15
@@ -729,3 +729,29 @@ def test_nenhuma_frase_dos_textos_da_pagina_escrita_no_javascript(demo):
             if len(pedaco) >= 12 and pedaco in script:
                 achados.append((caminho, pedaco))
     assert achados == []
+
+
+# ------------------------------------------------------------- dias sem rodada (coleta diária desde 21/12, MOT-417)
+
+
+@pytest.mark.parametrize(("dias", "faltam"), [
+    # Sexta 18/12 e segunda 21/12, antes da coleta diária: o fim de semana não tinha rodada marcada.
+    (["2026-12-18", "2026-12-21"], []),
+    # Depois do marco, sábado e domingo sem rodada são falta como qualquer outro dia.
+    (["2026-12-25", "2026-12-28"], ["2026-12-26", "2026-12-27"]),
+    # Janela que cruza o marco: o fim de semana de antes fica fora; a terça de antes e o domingo de depois contam.
+    (["2026-12-18", "2026-12-21", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-28"],
+     ["2026-12-22", "2026-12-27"]),
+    # Uma rodada só não tem janela.
+    (["2026-12-26"], []),
+])
+def test_dias_sem_rodada_contam_todo_dia_desde_a_coleta_diaria(dias, faltam):
+    assert painel.COLETA_DIARIA_DESDE.isoformat() == "2026-12-21"
+    assert painel._dias_faltando(dias) == faltam
+
+
+def test_dias_sem_rodada_o_dia_do_marco_ja_conta(monkeypatch):
+    # Com o marco num sábado, o próprio sábado é dia de coleta, e o domingo da semana anterior não.
+    monkeypatch.setattr(painel, "COLETA_DIARIA_DESDE", painel.date(2026, 12, 26))
+    assert painel._dias_faltando(["2026-12-18", "2026-12-28"]) == [
+        "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"]

@@ -53,6 +53,10 @@ METRICAS = ("mencionada", "nas_fontes", "citada")
 SOMA = "soma"  # o filtro "todos os motores", só para tabelas
 DIAS_MEDIA_MOVEL = 5
 POSICAO_MIN_APARICOES = 10
+# O primeiro dia da coleta diária (Felipe, 21/12/2026: o monitor passa a rodar também no fim de semana). Antes dele,
+# o cron rodava só de segunda a sexta, e um sábado ou domingo sem rodada não é falta. A data é a do merge da PR que
+# mudou o cron do geo-monitor (#154, MOT-417): o primeiro dia em que o cron de todos os dias vale no main.
+COLETA_DIARIA_DESDE = date(2026, 12, 21)
 POSICAO_MIN_PRESENCA = 0.10
 LIMITE_DOMINIOS = 120
 LIMITE_LINKS = 150
@@ -292,14 +296,20 @@ def _maioria(valores: Iterable[str]) -> str:
     return contagem.most_common(1)[0][0] if contagem else ""
 
 
-def _dias_uteis_faltando(dias: list[str]) -> list[str]:
+def _dia_de_coleta(dia: date) -> bool:
+    """Se o dia tinha rodada marcada: todo dia desde a coleta diária; antes dela, só de segunda a sexta."""
+    return dia >= COLETA_DIARIA_DESDE or dia.weekday() < 5
+
+
+def _dias_faltando(dias: list[str]) -> list[str]:
+    """Os dias de coleta sem rodada entre a primeira e a última rodada da série."""
     if len(dias) < 2:
         return []
     presentes = set(dias)
     inicio, fim = date.fromisoformat(dias[0]), date.fromisoformat(dias[-1])
     faltam, atual = [], inicio
     while atual <= fim:
-        if atual.weekday() < 5 and atual.isoformat() not in presentes:
+        if _dia_de_coleta(atual) and atual.isoformat() not in presentes:
             faltam.append(atual.isoformat())
         atual += timedelta(days=1)
     return faltam
@@ -888,7 +898,7 @@ def _saude(rodadas_lidas: list[dict], pool: Pool, motores: list[str], dias_serie
         linhas.append({"rodada": rodada["rodada"], "serie": rodada["serie"], "ilegiveis": rodada["ilegiveis"],
                        "sem_pool": rodada["sem_pool"], "motores": por_motor})
     return {"rodadas": linhas, "esperadas_por_motor": esperadas,
-            "dias_uteis_sem_rodada": _dias_uteis_faltando(dias_serie),
+            "dias_sem_rodada": _dias_faltando(dias_serie),
             "ilegiveis": total_ilegiveis, "linhas_lidas": total_linhas,
             "taxa_ilegiveis": (total_ilegiveis / total_linhas) if total_linhas else None,
             "rodadas_de_teste": [r["rodada"] for r in rodadas_lidas if not r["serie"]]}

@@ -10698,7 +10698,7 @@
   "periodo": "De 16/11/2026 a 11/12/2026, 20 dias de coleta",
   "rodada": "Última rodada: 11/12/2026",
   "recorte": "Nas perguntas que não citam a Marca Exemplo, com as IAs somadas e uma linha por IA. Comparado com as 4 semanas anteriores, de 19/10/2026 a 13/11/2026.",
-  "metodo": "Todo dia útil, as mesmas 25 perguntas vão ao ChatGPT, ao Claude, ao Gemini e à Perplexity, com a busca na web ligada. A MOTIM conta em quantas respostas a Marca Exemplo aparece, que sites a IA leu e quais ela citou.",
+  "metodo": "Todo dia, as mesmas 25 perguntas vão ao ChatGPT, ao Claude, ao Gemini e à Perplexity, com a busca na web ligada. A MOTIM conta em quantas respostas a Marca Exemplo aparece, que sites a IA leu e quais ela citou.",
   "por_que_o_recorte": "Quando a pergunta não cita a Marca Exemplo, é a IA que decide de quem lembrar. É a medida mais próxima de como alguém que ainda não conhece a marca a encontra.",
   "incerteza": "Cada número vem com a faixa provável, de 95%. Quando a faixa da mudança passa por zero, a variação cabe na oscilação normal e não é lida como mudança.",
   "ias": {

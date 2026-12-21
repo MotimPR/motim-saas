@@ -225,7 +225,7 @@ def _coleta(esperadas: int, faltas: int, rodadas: int, sem_rodada: int = 0) -> d
     (_coleta(100, 0, 1), "Ainda é cedo: 1 rodada no período. A coleta veio completa, 100 de 100 respostas.", "cedo"),
     (_coleta(400, 1, 4), "Ainda é cedo: 4 rodadas no período. Na coleta, faltou 1 de 400 respostas.", "cedo"),
     (_coleta(200, 3, 2, sem_rodada=1),
-     "Ainda é cedo: 2 rodadas no período. Na coleta, faltaram 3 de 200 respostas e 1 dia útil ficou sem coleta.",
+     "Ainda é cedo: 2 rodadas no período. Na coleta, faltaram 3 de 200 respostas e 1 dia ficou sem coleta.",
      "cedo"),
     (_coleta(500, 0, 5), "Dá. Nenhuma resposta faltou em 5 dias de coleta.", "indicativo"),
     (_coleta(1000, 0, 10), "Dá. Nenhuma resposta faltou em 10 dias de coleta.", "firme"),

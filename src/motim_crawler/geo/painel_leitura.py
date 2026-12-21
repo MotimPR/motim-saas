@@ -658,7 +658,7 @@ def conferir_coleta(dados: dict, r: Recorte, t: TextoDaMarca) -> dict:
             cortadas += m["truncadas"]
             custo += m["custo_usd"] or 0
     inicio, fim = dias[0], dias[-1]
-    sem_rodada = [d for d in saude["dias_uteis_sem_rodada"] if inicio <= d <= fim]
+    sem_rodada = [d for d in saude["dias_sem_rodada"] if inicio <= d <= fim]
     trocas = [(m, e) for m in ias for e in dados["eventos"]["por_motor"].get(m, []) if inicio <= e["dia"] <= fim]
     gerais = [e for e in dados["eventos"]["gerais"] if inicio <= e["dia"] <= fim]
     testes = [x for x in saude["rodadas_de_teste"] if inicio <= x[:10] <= fim]
@@ -670,8 +670,8 @@ def conferir_coleta(dados: dict, r: Recorte, t: TextoDaMarca) -> dict:
                            f"{_contagem_ou_nenhuma(int(cortadas), 'resposta cortada', 'respostas cortadas').lower()}."})
     if len(dias) > 1:
         itens.append({"ok": not sem_rodada,
-                      "titulo": "Nenhum dia útil sem coleta" if not sem_rodada else
-                      f"{plural(len(sem_rodada), 'dia útil ficou', 'dias úteis ficaram')} sem coleta",
+                      "titulo": "Nenhum dia sem coleta" if not sem_rodada else
+                      f"{plural(len(sem_rodada), 'dia ficou', 'dias ficaram')} sem coleta",
                       "texto": (f"{plural(len(dias), 'rodada', 'rodadas')} entre {ddmm(inicio)} e {ddmm(fim)}." +
                                 (f" Sem coleta: {lista([ddmm(d) for d in sem_rodada])}." if sem_rodada else ""))})
     itens.append({"ok": not gerais,
@@ -710,7 +710,7 @@ def frase_confianca(dados: dict, r: Recorte, t: TextoDaMarca, coleta: dict) -> d
     if faltas:
         partes.append(f"{'faltou' if faltas == 1 else 'faltaram'} {num(faltas)} de {num(esperadas)} respostas")
     if sem_rodada:
-        partes.append(f"{plural(sem_rodada, 'dia útil ficou', 'dias úteis ficaram')} sem coleta")
+        partes.append(f"{plural(sem_rodada, 'dia ficou', 'dias ficaram')} sem coleta")
     if rodadas < INDICATIVO_RODADAS:
         # A frase segue o selo: com poucas rodadas o selo é "cedo para dizer", e um "Dá" ao lado dele se
         # contradiz (Felipe, 16/12). A coleta completa vira a segunda frase.
@@ -978,8 +978,8 @@ def _como_ler(titulo: str, *itens: tuple[str, str]) -> dict:
 def _serie_da_coleta(dados: dict) -> str:
     """A nota de toda a série, na seção 7: os números são da série inteira, não do recorte, e já vão no texto."""
     s = dados["saude"]
-    faltas = (f"dias úteis sem rodada em {', '.join(_ddmmaa(d) for d in s['dias_uteis_sem_rodada'])}"
-              if s["dias_uteis_sem_rodada"] else "nenhum dia útil sem rodada")
+    faltas = (f"dias sem rodada em {', '.join(_ddmmaa(d) for d in s['dias_sem_rodada'])}"
+              if s["dias_sem_rodada"] else "nenhum dia sem rodada")
     testes = (f"rodadas de teste, fora da conta: {', '.join(s['rodadas_de_teste'])}" if s["rodadas_de_teste"]
               else "nenhuma rodada de teste")
     ilegiveis = (f"{plural(s['ilegiveis'], 'linha ilegível', 'linhas ilegíveis')} de {num(s['linhas_lidas'])} "
@@ -1245,7 +1245,7 @@ def textos_da_pagina(dados: dict, t: TextoDaMarca) -> dict:
     return {
         "marca": t.como_dict(),
         "titulo": f"{t.Sujeito} nas respostas das IAs",
-        "metodo": f"Todo dia útil, as mesmas {n} perguntas vão {lista([ia(m, 'a') for m in motores])}, com a busca "
+        "metodo": f"Todo dia, as mesmas {n} perguntas vão {lista([ia(m, 'a') for m in motores])}, com a busca "
                   "na web ligada. Abaixo, o que elas responderam.",
         "perguntas": perguntas_da_pagina(t),
         "ias": {m: {k: ia(m, k) for k in ("nome", "sujeito", "de", "em", "a")} for m in motores},
