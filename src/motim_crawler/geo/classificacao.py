@@ -174,8 +174,8 @@ def _plano(texto: str) -> str:
 def _cortar(trecho: str, nome: str) -> str:
     """Trecho acima de ``TRECHO_MAX``: a janela de até ``TRECHO_MAX`` caracteres do texto plano, sem partir palavra.
 
-    O corte vem antes da checagem de presença, que continua valendo: um pedaço de uma cópia exata está na resposta, e
-    um trecho inventado segue inválido. A janela começa no início do trecho, ou perto do nome quando ele ficaria de fora.
+    Só se corta o trecho que já está inteiro na resposta (``ler_saida`` confere antes), e o pedaço de uma cópia exata
+    também está. A janela começa no início do trecho, ou perto do nome quando ele ficaria de fora.
     Na rodada de 18/12/2026, 10 das 11 saídas inválidas do Luna eram só trecho longo (MOT-494).
     """
     plano = _plano(trecho)
@@ -225,6 +225,10 @@ def ler_saida(bruta: str, pedido: Pedido) -> tuple[Classificacao, ...]:
         if not isinstance(trecho, str) or not trecho.strip():
             raise ErroSaida(f"trecho vazio para {nome!r}")
         if len(trecho) > TRECHO_MAX:
+            # Confere o trecho inteiro antes de cortar: cortar primeiro jogaria fora, sem aviso, a parte inventada que
+            # cai fora da janela (revisão da #155, achado 75).
+            if _plano(trecho) not in plano_texto:
+                raise ErroSaida(f"trecho de {nome!r} não está na resposta")
             trecho = _cortar(trecho, nome)
         if len(_plano(trecho)) < TRECHO_MIN:
             raise ErroSaida(f"trecho de {nome!r} tem menos de {TRECHO_MIN} caracteres")

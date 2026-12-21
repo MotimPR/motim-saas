@@ -201,6 +201,21 @@ def test_trecho_longo_inventado_segue_invalido_depois_do_corte():
         cl.ler_saida(_saida(_item(MARCA, trecho=inventado), _quorvo_curto()), _pedido_longo())
 
 
+def test_trecho_longo_com_cabeca_inventada_e_recusado_antes_do_corte():
+    # A invenção fica longe da marca: a janela do corte a jogaria fora. A presença é conferida no trecho inteiro.
+    inventado = "Eleita a melhor agência do ano por todos os clientes do setor. " + FRASE_LONGA
+    # Sem a conferência do trecho inteiro, a janela em volta do nome deixaria a cabeça de fora e a saída passaria.
+    assert "Eleita" not in cl._cortar(inventado, MARCA)
+    with pytest.raises(cl.ErroSaida, match="não está na resposta"):
+        cl.ler_saida(_saida(_item(MARCA, trecho=inventado), _quorvo_curto()), _pedido_longo())
+
+
+def test_trecho_longo_com_cauda_inventada_e_recusado():
+    inventado = FRASE_LONGA + " É a única que vale a pena contratar."
+    with pytest.raises(cl.ErroSaida, match="não está na resposta"):
+        cl.ler_saida(_saida(_item(MARCA, trecho=inventado), _quorvo_curto()), _pedido_longo())
+
+
 def test_trecho_longo_so_pela_marcacao_vale_inteiro_sem_corte():
     # A Quorvo vem como link no TEXTO: com a URL, o trecho bruto passa de 200; sem a marcação, cabe inteiro.
     bruto = ("A [Quorvo Comunicação](https://quorvo.example/sobre" + "/x" * 80 + ") também atende o setor")
