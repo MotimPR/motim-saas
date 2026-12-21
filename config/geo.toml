@@ -1,4 +1,4 @@
-# Monitor de GEO: as mesmas perguntas, todo dia útil, nas IAs, com a resposta
+# Monitor de GEO: as mesmas perguntas, todo dia, nas IAs, com a resposta
 # e as fontes guardadas (MOT-241; Plano do MVT GEO, no vault).
 #
 # Lido por motim_crawler/geo/config.py com tomllib. Toda chave é obrigatória e
@@ -93,9 +93,9 @@ preco_entrada = 0.30
 preco_saida = 2.50
 # No plano pago, dentro das 5 mil consultas grátis por mês (franquia do
 # projeto, dividida entre os modelos 3 e mais novos); acima disso, US$ 0,014
-# por consulta. A rotina da MOTIM faz cerca de 1.100 por mês (25 perguntas, 2
-# consultas cada, 22 dias úteis), então o preço fica em zero. Subir o pool ou
-# pôr outra marca no mesmo projeto pede refazer esta conta. No plano gratuito
-# este modelo não tem busca.
+# por consulta. A rotina da MOTIM faz cerca de 1.500 por mês (25 perguntas, até
+# 2 consultas cada, 30 dias; coleta diária desde 21/12/2026), então o preço
+# fica em zero. Subir o pool ou pôr outra marca no mesmo projeto pede refazer
+# esta conta. No plano gratuito este modelo não tem busca.
 preco_busca = 0.0
 opcoes = {}
