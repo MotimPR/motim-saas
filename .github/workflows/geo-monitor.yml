@@ -1,4 +1,4 @@
-# Monitor de GEO: roda o pool de perguntas de cada marca nas IAs, todo dia útil.
+# Monitor de GEO: roda o pool de perguntas de cada marca nas IAs, todo dia.
 #
 # Faz as perguntas de config/geo/<marca>.toml nos motores ligados em
 # config/geo.toml (Claude, ChatGPT, Perplexity e Gemini), pela API e com a
