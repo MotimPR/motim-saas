@@ -425,7 +425,7 @@
    "custo": "Custo no período: US$ {custo}",
    "custo_por_dia": ", ou US$ {por_dia} por dia de coleta.",
    "custo_fim": ".",
-   "serie": "Em toda a série: dias úteis sem rodada em 10/11/2026; rodadas de teste, fora da conta: 2026-12-11-b; 1 linha ilegível de 3.902 (menos de 0,1%), fora de todas as contas."
+   "serie": "Em toda a série: dias sem rodada em 10/11/2026; rodadas de teste, fora da conta: 2026-12-11-b; 1 linha ilegível de 3.902 (menos de 0,1%), fora de todas as contas."
   },
   "unidades": {
    "resposta": [

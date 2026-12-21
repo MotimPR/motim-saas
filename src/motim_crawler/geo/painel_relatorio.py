@@ -256,7 +256,7 @@ def textos_do_relatorio(dados: dict, t: TextoDaMarca) -> dict:
         "periodo": periodo,
         "rodada": f"Última rodada: {_ddmmaaaa(dias[-1])}" if dias else "",
         "recorte": f"Nas perguntas {filtros[FILTRO]}, com as IAs somadas e uma linha por IA. {anterior}",
-        "metodo": (f"Todo dia útil, as mesmas {n_perguntas} perguntas vão {ias_a}, com a busca na web ligada. A MOTIM "
+        "metodo": (f"Todo dia, as mesmas {n_perguntas} perguntas vão {ias_a}, com a busca na web ligada. A MOTIM "
                    f"conta em quantas respostas {t.sujeito} aparece, que sites a IA leu e quais ela citou."),
         "por_que_o_recorte": (f"Quando a pergunta não cita {t.sujeito}, é a IA que decide de quem lembrar. É a "
                               "medida mais próxima de como alguém que ainda não conhece a marca a encontra."),
