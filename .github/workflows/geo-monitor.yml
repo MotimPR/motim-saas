@@ -126,6 +126,11 @@ on:
         type: boolean
         required: false
         default: false
+      agendada:
+        description: "Só para o agendador externo (MOT-456): rodada da hora marcada no cron deste arquivo. Nenhuma outra entrada junto"
+        type: boolean
+        required: false
+        default: false
   schedule:
     # Todos os dias, 12h17 de Brasília (15h17 UTC). A hora é a pedido do Felipe
     # (17/12/2026: "pode ligar e programar pra 12pm"; o minuto 17 sai da hora
@@ -141,6 +146,13 @@ on:
     # Limite: um atraso acima de 24 h (ou um re-run do job rodar em outro dia)
     # não se distingue da ocorrência seguinte, porque o GitHub entrega só o cron.
     # O cron precisa da forma "M H * * D" (guarda em test_geo_workflow_publico).
+    # Agendador externo (MOT-456; decisões do Felipe de 21/12/2026): um Worker da
+    # Cloudflare (pasta agendador/) dispara este workflow na mesma hora, com
+    # "agendada" marcada, porque o agendador do GitHub atrasa e às vezes não sai
+    # (18/12/2026). O disparo leva só essa entrada; o cron vem do AGENDA_DO_ARQUIVO
+    # do passo "dia", igual a este (guarda nos testes), nunca de quem dispara. Este
+    # schedule fica como reserva: se sair depois do Worker, cai no mesmo dia, que
+    # já está no banco (MOT-452), e sai verde sem chamar as IAs.
     - cron: "17 15 * * *"
 
 permissions:
@@ -242,9 +254,21 @@ jobs:
           # Só a execução agendada tem cron; ele vira --agenda, e a rodada leva o dia da hora marcada (MOT-445).
           EVENTO: ${{ github.event_name }}
           AGENDA: ${{ github.event.schedule }}
+          # O disparo do agendador externo (MOT-456) diz só "agendada"; o cron é este, o mesmo do schedule acima.
+          AGENDADA: ${{ github.event.inputs.agendada }}
+          AGENDA_DO_ARQUIVO: "17 15 * * *"
           # As marca:rodada sem sufixo que já têm resposta no banco (job conferir); vazio fora da main ou sem leitura.
           JA_COLETADAS: ${{ needs.conferir.outputs.ja_coletadas }}
         run: |
+          # O disparo do agendador externo (MOT-456) vale como a execução agendada: só no disparo manual e sem nenhuma
+          # outra entrada. Com marca, motor, limite ou rodada, a hora marcada não diria que dia é aquele.
+          if [ -n "$AGENDADA" ] && [ "$AGENDADA" != "false" ]; then
+            if [ "$AGENDADA" != "true" ] || [ "$EVENTO" != "workflow_dispatch" ] || [ -n "$MARCA$MOTORES$LIMITE$RODADA" ]; then
+              echo "::error::Disparo do agendador externo com outra entrada: nada foi coletado."
+              echo "Disparo do agendador externo com outra entrada: nada foi coletado." >> "$GITHUB_STEP_SUMMARY"
+              exit 2
+            fi
+          fi
           argumentos=(--dados saida_geo)
           # As entradas passam por conferência de formato antes de virar argumento.
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi
@@ -260,6 +284,7 @@ jobs:
           fi
           # O cron vem deste arquivo, não de quem dispara; a forma é conferida no Python (rodadas.rodada_agendada).
           if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi
+          if [ "$AGENDADA" = "true" ]; then argumentos+=(--agenda "$AGENDA_DO_ARQUIVO"); fi
           formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
           [[ "$JA_COLETADAS" =~ $formato ]] || { echo "lista de dias já coletados inválida"; exit 2; }
           if [ -n "$JA_COLETADAS" ]; then argumentos+=(--ja-coletadas "$JA_COLETADAS"); fi
