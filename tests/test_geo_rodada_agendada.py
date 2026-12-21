@@ -18,7 +18,7 @@ from motim_crawler.geo import rodadas
 from motim_crawler.geo.__main__ import SAIDA_ARGUMENTO, SAIDA_OK, main
 from motim_crawler.relogio import relogio_fixo
 
-AGENDA = "17 15 * * 1-5"  # o cron do geo-monitor.yml: dias úteis, 15h17 UTC = 12h17 de Brasília
+AGENDA = "17 15 * * 1-5"  # dias úteis, 15h17 UTC = 12h17 de Brasília (o cron do geo-monitor.yml até 21/12/2026)
 UTC = timezone.utc
 QUARTA = datetime(2026, 12, 16, 15, 17, tzinfo=UTC)  # a hora marcada de quarta, 16/12/2026
 SEXTA = datetime(2026, 12, 18, 15, 17, tzinfo=UTC)

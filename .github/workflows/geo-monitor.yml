@@ -127,9 +127,11 @@ on:
         required: false
         default: false
   schedule:
-    # Dias úteis, 12h17 de Brasília (15h17 UTC), a pedido do Felipe (17/12/2026:
-    # "pode ligar e programar pra 12pm"; o minuto 17 sai da hora cheia, que é o
-    # pico do agendador do GitHub). Antes era 0h10.
+    # Todos os dias, 12h17 de Brasília (15h17 UTC). A hora é a pedido do Felipe
+    # (17/12/2026: "pode ligar e programar pra 12pm"; o minuto 17 sai da hora
+    # cheia, que é o pico do agendador do GitHub; antes era 0h10). Os 7 dias, em
+    # 21/12/2026 (MOT-417: "vamos rodar todos os dias"; "Sim, 7 dias, 12h17");
+    # até ali eram só os dias úteis.
     # O agendador atrasa neste repositório: no S10, de 25/11 a 16/12/2026, 8 das
     # 15 execuções agendadas começaram mais de 12 h depois da hora marcada (de
     # 13,2 a 21,6 h). Por isso a rodada agendada leva a data de Brasília da hora
@@ -139,7 +141,7 @@ on:
     # Limite: um atraso acima de 24 h (ou um re-run do job rodar em outro dia)
     # não se distingue da ocorrência seguinte, porque o GitHub entrega só o cron.
     # O cron precisa da forma "M H * * D" (guarda em test_geo_workflow_publico).
-    - cron: "17 15 * * 1-5"
+    - cron: "17 15 * * *"
 
 permissions:
   # Só o passo do topo lê o repositório (contents). Sem "actions: read": nenhum passo lista artefatos, e o download
