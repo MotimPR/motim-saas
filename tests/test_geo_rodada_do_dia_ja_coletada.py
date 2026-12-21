@@ -76,6 +76,32 @@ def test_a_manual_sem_sufixo_tambem_pula(rodar):
     assert codigo == SAIDA_JA_COLETADA and transporte.chamadas == []
 
 
+# A CLI SEM --apply é o que o passo "dia" do geo-monitor roda (MOT-474): o 3 dela é o "coletar=nao" que pula o passo
+# pago. Sem estes casos, um "if puladas and args.apply:" passava em toda a suíte de GEO e o pago voltava a rodar num dia
+# já coletado (achado 72 da revisão da #153, mutante S01). Sem chave nenhuma no ambiente, como no passo "dia".
+@pytest.mark.parametrize("extra", [("--agenda", AGENDA), ("--rodada", "2026-12-17"), ()])
+def test_sem_apply_o_dia_ja_coletado_sai_3_sem_chave_e_sem_chamar_nada(rodar, tmp_path, monkeypatch, extra):
+    monkeypatch.delenv("MOTIM_ANTHROPIC_TOKEN")
+    codigo, saida, erro, transporte = rodar(QUINTA, *extra, "--ja-coletadas", "acme:2026-12-17 beta:2026-12-17",
+                                            apply=False)
+    assert codigo == SAIDA_JA_COLETADA
+    assert transporte.chamadas == [] and erro == ""
+    assert "2026-12-17 já tem resposta no banco" in saida and "simulação" not in saida
+    assert not (tmp_path / "dados").exists()
+
+
+@pytest.mark.parametrize("lista", ["", "acme:2026-12-17", "acme:2026-12-16 beta:2026-12-16"])
+def test_sem_apply_o_dia_por_coletar_sai_0_sem_chave_e_sem_chamar_nada(rodar, tmp_path, monkeypatch, lista):
+    # Com alguma marca por coletar, a simulação sai 0 ("coletar=sim"): só ela não pagou nada nem gravou nada.
+    monkeypatch.delenv("MOTIM_ANTHROPIC_TOKEN")
+    codigo, saida, erro, transporte = rodar(QUINTA, "--agenda", AGENDA,
+                                            *(["--ja-coletadas", lista] if lista else []), apply=False)
+    assert codigo == SAIDA_OK
+    assert transporte.chamadas == [] and erro == ""
+    assert "simulação: nenhuma API foi chamada" in saida
+    assert not (tmp_path / "dados" / "rodadas").exists()
+
+
 def test_com_sufixo_coleta_de_novo(rodar):
     transporte = falso.TransporteGeoFalso(claude=[falso.claude()] * 10)
     codigo, saida, _, _ = rodar(QUINTA, "--rodada", "2026-12-17-b", "--limite", "1",

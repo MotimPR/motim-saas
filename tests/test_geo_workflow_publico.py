@@ -34,6 +34,11 @@ O que elas provam:
   Felipe de 18/12/2026); o passo "rodar" é rodado em cada código da coleta (0, 3, 5, 1, 2 e 7), com a saída, o
   GITHUB_OUTPUT e o resumo de cada um comparados inteiros; o job "classificacao" recusa o código fora de ``^[0-9]+$``
   também quando ele começa ou termina com dígito.
+- (MOT-474, achados 35 e 30 da revisão da #111) o dia já coletado é decidido no passo ``dia``, sem segredo, que roda a
+  CLI sem ``--apply`` e monta os argumentos; o passo que confere a chave e o passo pago só rodam com o ``if`` exato do
+  "coletar == sim" (tirar o ``if`` de um deles quebra a guarda), e o passo pago não lê nenhuma entrada do disparo, só
+  o arquivo de argumentos do ``dia``. Os bash do ``dia`` e do pago rodam em cadeia, com um ``python`` falso; o
+  ``conferir`` escreve no resumo só a contagem, com a janela do ``banco.py``.
 """
 
 from __future__ import annotations
@@ -62,7 +67,10 @@ _CITA_TEXTO_CLARO = re.compile(r"saida_geo|historico_geo|paineis_geo|rodadas|\.j
 # módulos do próprio projeto, que leem e escrevem nelas sem imprimir o conteúdo, a montagem dos argumentos e a criação
 # da pasta dos painéis. Linha nova que cite essas pastas entra aqui, numa PR revisada.
 LINHAS_PERMITIDAS = frozenset({
-    "argumentos=(--dados saida_geo --apply)",
+    # O passo "dia" monta os argumentos sem --apply; o pago confere que eles começam pelo --dados saida_geo (MOT-474).
+    "argumentos=(--dados saida_geo)",
+    '[ "${#argumentos[@]}" -ge 2 ] && [ "${argumentos[0]}" = "--dados" ] && [ "${argumentos[1]}" = "saida_geo" ] '
+    '|| { echo "::error::Argumentos do passo \\"dia\\" fora do formato: nada foi coletado."; exit 1; }',
     "python -m motim_crawler.geo.artefato cifrar --dados saida_geo --saida cifrado/geo-rodada.gpg",
     "python -m motim_crawler.geo.artefato decifrar --arquivo cifrado/geo-rodada.gpg --destino saida_geo",
     "python -m motim_crawler.geo.banco --dados saida_geo",
@@ -95,6 +103,18 @@ SEGREDOS_DO_BANCO = ("SUPABASE_SECRET_KEY", "GEO_ARTEFATO_CHAVE_PRIVADA")
 SEGREDOS_DO_BANCO_POR_JOB = {"gravar": set(SEGREDOS_DO_BANCO), "conferir": {"SUPABASE_SECRET_KEY"}}
 IF_DO_CONFERIR = "${{ github.ref == 'refs/heads/main' && github.event.inputs.so_gravar != 'true' }}"
 IF_DO_RODAR = "${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}"
+# O "if" do passo que confere a chave e do passo pago (MOT-474): só com o passo "dia" dizendo que o dia não foi coletado.
+IF_DO_PASSO_PAGO = "steps.dia.outputs.coletar == 'sim'"
+# O que cada passo recebe, comparado inteiro (MOT-474): as entradas do disparo só no "dia", que não tem segredo; o pago
+# só as 4 chaves e o interruptor.
+ENV_DO_DIA = {"MARCA": "${{ github.event.inputs.marca }}", "MOTORES": "${{ github.event.inputs.motores }}",
+              "LIMITE": "${{ github.event.inputs.limite }}", "RODADA": "${{ github.event.inputs.rodada }}",
+              "EVENTO": "${{ github.event_name }}", "AGENDA": "${{ github.event.schedule }}",
+              "JA_COLETADAS": "${{ needs.conferir.outputs.ja_coletadas }}"}
+ENV_DO_PAGO = {"MOTIM_ANTHROPIC_TOKEN": "${{ secrets.CLAUDE_API_KEY }}",
+               "MOTIM_OPENAI_TOKEN": "${{ secrets.CHATGPT_API_KEY }}",
+               "MOTIM_PERPLEXITY_TOKEN": "${{ secrets.PERPLEXITY_API_KEY }}",
+               "MOTIM_GEMINI_TOKEN": "${{ secrets.GEMINI_API_KEY }}", "GEO_CLASSIFICAR": "${{ vars.GEO_CLASSIFICAR }}"}
 # O passo que grava as respostas: o código do banco.py vai no output, para os rótulos rodarem também com o 5 (MOT-492).
 GRAVAR_RUN = ["set +e", "python -m motim_crawler.geo.banco --dados saida_geo", "codigo=$?",
               'echo "codigo=$codigo" >> "$GITHUB_OUTPUT"', 'exit "$codigo"']
@@ -188,7 +208,7 @@ def test_o_cron_e_entendido_pelo_calculo_da_rodada_agendada(fluxo):
 
 
 def test_so_a_execucao_agendada_passa_a_agenda_e_ela_entra_pelo_env(jobs):
-    passo = _passo(jobs["rodar"], "rodar")
+    passo = _passo(jobs["rodar"], "dia")
     assert passo["env"]["EVENTO"] == "${{ github.event_name }}"
     assert passo["env"]["AGENDA"] == "${{ github.event.schedule }}"
     linhas = [l for l in _linhas_de_run(passo["run"]) if "AGENDA" in l or "--agenda" in l]
@@ -239,20 +259,23 @@ def test_as_chaves_das_ias_so_no_passo_que_roda_o_pool(jobs):
                 assert lidos == set(CHAVES_IA)
             else:
                 assert not lidos, (nome, passo.get("name"), sorted(lidos))
-            # E só ele roda o pool.
+            # E só ele roda o pool com --apply; o "dia" (MOT-474) roda a mesma CLI em simulação, sem chave nenhuma.
             if re.search(r"motim_crawler\.geo\s+rodada", passo.get("run", "")):
-                assert (nome, passo.get("id")) == ("rodar", "rodar"), (nome, passo.get("name"))
+                assert (nome, passo.get("id")) in (("rodar", "rodar"), ("rodar", "dia")), (nome, passo.get("name"))
+    assert "apply" not in _passo(jobs["rodar"], "dia")["run"]
 
 
 def test_a_chave_que_cifra_e_conferida_antes_das_ias(jobs):
     # Revisão da #106, achado 40: com a chave trocada, a execução para antes da rodada paga, e não só no Cifrar.
     passos = _passos(jobs["rodar"])
     ids = [p.get("id") for p in passos]
-    assert ids.index("chave") < ids.index("rodar")
+    assert ids.index("dia") < ids.index("chave") < ids.index("rodar")
     chave = _passo(jobs["rodar"], "chave")
-    assert chave["run"].strip() == "python -m motim_crawler.geo.artefato conferir-chave" and "if" not in chave
-    # Sem "if" no passo das IAs: o padrão é success(), e a chave vermelha pula a rodada.
-    assert "if" not in _passo(jobs["rodar"], "rodar")
+    assert chave["run"].strip() == "python -m motim_crawler.geo.artefato conferir-chave"
+    # O "if" dos dois é só o do dia (MOT-474), comparado inteiro: sem função de status, o GitHub soma o success(), e a
+    # chave vermelha continua pulando a rodada. Um "always()" ou um "|| true" a mais não passa.
+    assert chave["if"] == IF_DO_PASSO_PAGO
+    assert _passo(jobs["rodar"], "rodar")["if"] == IF_DO_PASSO_PAGO
 
 
 def test_o_gravar_fica_preso_ao_environment_da_main(jobs):
@@ -290,7 +313,7 @@ def test_o_rodar_espera_o_conferir_mas_roda_sem_ele_e_confere_a_lista(jobs):
     assert rodar["needs"] == "conferir"
     # Sem "!cancelled()" o rodar seria pulado quando o conferir falha; a decisão do Felipe é coletar sem a lista.
     assert _uma_linha(rodar["if"]) == IF_DO_RODAR
-    passo = _passo(rodar, "rodar")
+    passo = _passo(rodar, "dia")
     assert passo["env"]["JA_COLETADAS"] == "${{ needs.conferir.outputs.ja_coletadas }}"
     linhas = [l.strip() for l in passo["run"].splitlines()]
     conferencia = linhas.index('[[ "$JA_COLETADAS" =~ $formato ]] || { echo "lista de dias já coletados inválida"; '
@@ -298,6 +321,7 @@ def test_o_rodar_espera_o_conferir_mas_roda_sem_ele_e_confere_a_lista(jobs):
     assert linhas.index('if [ -n "$JA_COLETADAS" ]; then argumentos+=(--ja-coletadas "$JA_COLETADAS"); fi') > conferencia
     # 3 é o dia que já tem rodada: verde, sem artefato (o cifrar só roda com arquivo de rodada).
     assert 'if [ "$codigo" -eq 3 ]; then' in linhas
+    assert 'if [ "$codigo" -eq 3 ]; then' in [l.strip() for l in _passo(rodar, "rodar")["run"].splitlines()]
 
 
 def test_todo_artefato_que_sobe_e_o_gpg_por_sete_dias(jobs):
@@ -524,7 +548,8 @@ def test_o_classificador_roda_no_passo_pago_e_so_com_o_interruptor(jobs):
     assert linhas.count(classificar) == 1
     assert linhas[linhas.index(classificar) - 1] == 'if [ "$GEO_CLASSIFICAR" = "true" ]; then'
     # Depois da coleta e da saída antecipada do dia já coletado (3), antes do desfecho da rodada.
-    assert (linhas.index('python -m motim_crawler.geo rodada "${argumentos[@]}"') < linhas.index('if [ "$codigo" -eq 3 ]; then')
+    assert (linhas.index('python -m motim_crawler.geo rodada "${argumentos[@]}" --apply')
+            < linhas.index('if [ "$codigo" -eq 3 ]; then')
             < linhas.index(classificar) < linhas.index('if [ "$codigo" -eq 5 ]; then'))
     for nome, job in jobs.items():
         for outro in _passos(job):
@@ -551,10 +576,13 @@ _BASH = shutil.which("bash")
 
 class _Execucao:
     """O que um passo rodado de verdade deixou: o código de saída, as chamadas ao ``python`` falso, o GITHUB_OUTPUT, o
-    resumo e o log (saída padrão e de erro juntas)."""
+    resumo e o log (saída padrão e de erro juntas). ``argumentos``: cada chamada com os argumentos um a um, entre
+    colchetes (um argumento com espaço fica inteiro). ``dia``: a execução do passo "dia" que veio antes, se houve."""
 
-    def __init__(self, codigo: int, chamadas: list[str], saida: str, resumo: str, log: str):
+    def __init__(self, codigo: int, chamadas: list[str], saida: str, resumo: str, log: str, argumentos: list[str]):
         self.codigo, self.chamadas, self.saida, self.resumo, self.log = codigo, chamadas, saida, resumo, log
+        self.argumentos = argumentos
+        self.dia: _Execucao | None = None
 
 
 @pytest.fixture
@@ -570,6 +598,8 @@ def rodar_bash(tmp_path):
     falso = bin_ / "python"
     falso.write_text('#!/bin/sh\n'
                      'echo "$*" >> "$CHAMADAS"\n'
+                     'printf "[%s]" "$@" >> "$ARGUMENTOS"; echo >> "$ARGUMENTOS"\n'
+                     'if [ -n "$SAIDA_PYTHON" ]; then printf "%s\\n" "$SAIDA_PYTHON"; fi\n'
                      'case "$*" in *classificar_rodada*) exit "$CODIGO_CLASSIFICA";; esac\n'
                      'exit "$CODIGO_PYTHON"\n', encoding="utf-8", newline="\n")
     falso.chmod(0o755)
@@ -579,31 +609,57 @@ def rodar_bash(tmp_path):
         pasta = tmp_path / f"execucao-{next(contador)}"
         pasta.mkdir()
         script, chamadas = pasta / "passo.sh", pasta / "chamadas.txt"
-        saida, resumo = pasta / "saida.txt", pasta / "resumo.txt"
+        saida, resumo, argumentos = pasta / "saida.txt", pasta / "resumo.txt", pasta / "argumentos.txt"
         script.write_text(run, encoding="utf-8", newline="\n")
-        for arquivo in (chamadas, saida, resumo):
+        for arquivo in (chamadas, saida, resumo, argumentos):
             arquivo.write_text("", encoding="utf-8")
         ambiente = {**os.environ, "PATH": str(bin_) + os.pathsep + os.environ.get("PATH", ""),
-                    "CHAMADAS": chamadas.as_posix(), "CODIGO_PYTHON": "0", "CODIGO_CLASSIFICA": "0",
-                    "GITHUB_OUTPUT": saida.as_posix(), "GITHUB_STEP_SUMMARY": resumo.as_posix(), **env}
+                    "CHAMADAS": chamadas.as_posix(), "ARGUMENTOS": argumentos.as_posix(), "CODIGO_PYTHON": "0",
+                    "CODIGO_CLASSIFICA": "0", "SAIDA_PYTHON": "", "GITHUB_OUTPUT": saida.as_posix(),
+                    "GITHUB_STEP_SUMMARY": resumo.as_posix(), **env}
         feito = subprocess.run([_BASH, "--noprofile", "--norc", "-e", script.as_posix()],
                                env=ambiente, capture_output=True, text=True, encoding="utf-8", timeout=60)
         lidas = [l for l in chamadas.read_text(encoding="utf-8").splitlines() if l]
         return _Execucao(feito.returncode, lidas, saida.read_text(encoding="utf-8"),
-                         resumo.read_text(encoding="utf-8"), feito.stdout + feito.stderr)
+                         resumo.read_text(encoding="utf-8"), feito.stdout + feito.stderr,
+                         argumentos.read_text(encoding="utf-8").splitlines())
 
     return rodar
 
 
 @pytest.fixture
-def rodar_o_passo(jobs, rodar_bash):
-    """Roda o bash do passo "rodar" de verdade."""
+def temporaria(tmp_path) -> Path:
+    """A pasta temporária do runner (RUNNER_TEMP), a mesma para os passos de um job."""
+    pasta = tmp_path / "runner-temp"
+    pasta.mkdir()
+    return pasta
+
+
+@pytest.fixture
+def rodar_o_dia(jobs, rodar_bash, temporaria):
+    """Roda o bash do passo "dia" de verdade (MOT-474), com o código pedido na simulação."""
+
+    def rodar(codigo_simulacao: int = 0, **entradas: str) -> _Execucao:
+        return rodar_bash(_passo(jobs["rodar"], "dia")["run"],
+                          {"CODIGO_PYTHON": str(codigo_simulacao), "MARCA": "", "MOTORES": "", "LIMITE": "",
+                           "RODADA": "", "EVENTO": "workflow_dispatch", "AGENDA": "", "JA_COLETADAS": "",
+                           "RUNNER_TEMP": temporaria.as_posix(), **entradas})
+
+    return rodar
+
+
+@pytest.fixture
+def rodar_o_passo(jobs, rodar_bash, rodar_o_dia, temporaria):
+    """Roda em cadeia os bash dos passos "dia" (saindo 0, que deixa o arquivo de argumentos) e "rodar", como o job."""
 
     def rodar(codigo_rodada: int, codigo_classifica: int = 0, interruptor: str = "true", **entradas: str) -> _Execucao:
-        return rodar_bash(_passo(jobs["rodar"], "rodar")["run"],
-                          {"CODIGO_PYTHON": str(codigo_rodada), "CODIGO_CLASSIFICA": str(codigo_classifica),
-                           "GEO_CLASSIFICAR": interruptor, "MARCA": "", "MOTORES": "", "LIMITE": "", "RODADA": "",
-                           "EVENTO": "workflow_dispatch", "AGENDA": "", "JA_COLETADAS": "", **entradas})
+        dia = rodar_o_dia(0, **entradas)
+        assert (dia.codigo, dia.saida) == (0, "coletar=sim\n"), dia.log
+        feito = rodar_bash(_passo(jobs["rodar"], "rodar")["run"],
+                           {"CODIGO_PYTHON": str(codigo_rodada), "CODIGO_CLASSIFICA": str(codigo_classifica),
+                            "GEO_CLASSIFICAR": interruptor, "RUNNER_TEMP": temporaria.as_posix()})
+        feito.dia = dia
+        return feito
 
     return rodar
 
@@ -771,15 +827,17 @@ _SEM_SUFIXO = ("Limite sem sufixo na rodada: teste parcial precisa de sufixo (po
     ("1", "2026-12-18-abcdefghijklm", ""),  # sufixo de 13: fora do formato de rodadas.conferir_rodada
     ("1", "teste", ""),
 ])
-def test_limite_sem_sufixo_na_rodada_sai_com_2_sem_chamar_as_ias(rodar_o_passo, limite, rodada, motores):
+def test_limite_sem_sufixo_na_rodada_sai_com_2_sem_chamar_as_ias(rodar_o_dia, temporaria, limite, rodada, motores):
     # Achado 45: com limite e sem sufixo, uma resposta basta para o dia contar como coletado, e a agendada desse dia
-    # não coleta o resto. Recusado antes de qualquer python, com a mensagem no log e no resumo.
-    feito = rodar_o_passo(0, 0, "true", LIMITE=limite, RODADA=rodada, MOTORES=motores)
+    # não coleta o resto. Recusado no passo "dia" (MOT-474) antes de qualquer python, com a mensagem no log e no resumo;
+    # sem "coletar" no output, o passo pago não roda, e sem o arquivo de argumentos ele não teria o que rodar.
+    feito = rodar_o_dia(0, LIMITE=limite, RODADA=rodada, MOTORES=motores)
     assert feito.codigo == 2
     assert feito.chamadas == []
     assert feito.log.splitlines() == [f"::error::{_SEM_SUFIXO}"]
     assert feito.resumo.splitlines() == [_SEM_SUFIXO]
     assert feito.saida == ""
+    assert list(temporaria.iterdir()) == []
 
 
 @pytest.mark.parametrize(("entradas", "argumentos"), [
@@ -793,5 +851,176 @@ def test_limite_sem_sufixo_na_rodada_sai_com_2_sem_chamar_as_ias(rodar_o_passo, 
 def test_limite_com_sufixo_e_motor_sem_sufixo_coletam(rodar_o_passo, entradas, argumentos):
     feito = rodar_o_passo(0, 0, "", **entradas)
     assert feito.codigo == 0
-    assert feito.chamadas == [f"-m motim_crawler.geo rodada --dados saida_geo --apply {argumentos}".rstrip()]
-    assert _SEM_SUFIXO not in feito.log + feito.resumo
+    # O "dia" simula com os argumentos, sem --apply; o pago roda os mesmos, com --apply no fim (MOT-474).
+    assert feito.dia.chamadas == [f"-m motim_crawler.geo rodada --dados saida_geo {argumentos}"]
+    assert feito.chamadas == [f"-m motim_crawler.geo rodada --dados saida_geo {argumentos} --apply"]
+    assert _SEM_SUFIXO not in feito.log + feito.resumo + feito.dia.log + feito.dia.resumo
+
+
+# --- MOT-474: os achados 35 e 30 da revisão da #111 ---
+
+_JA_NO_BANCO_DIA = [_JA_NO_BANCO_LOG]
+
+
+def test_o_dia_nao_tem_segredo_nem_variavel_e_o_pago_nao_le_entrada_do_disparo(jobs):
+    # Achado 35: o pulo sai do passo pago. O "dia" recebe só as entradas do disparo e a lista do conferir, comparado
+    # inteiro; o pago, só as 4 chaves e o interruptor. Nenhum "if" no dia: ele roda sempre que o job roda.
+    dia, pago = _passo(jobs["rodar"], "dia"), _passo(jobs["rodar"], "rodar")
+    assert dia["env"] == ENV_DO_DIA
+    assert pago["env"] == ENV_DO_PAGO
+    assert set(dia) == {"name", "id", "env", "run"}
+    texto = yaml.safe_dump(dia, allow_unicode=True)
+    assert not re.search(r"secrets|vars\s*\.|github\s*\.\s*token", texto, re.IGNORECASE), texto
+    # O "dia" é o único passo que escreve "coletar=" no job, e o pago lê os argumentos só do arquivo dele.
+    escrevem = [p.get("id") for p in _passos(jobs["rodar"]) if "coletar=" in p.get("run", "")]
+    assert escrevem == ["dia"]
+    assert "$RUNNER_TEMP/geo-argumentos" in dia["run"] and "$RUNNER_TEMP/geo-argumentos" in pago["run"]
+    assert not re.search(r"MARCA|MOTORES|LIMITE|RODADA|EVENTO|AGENDA|JA_COLETADAS", pago["run"])
+
+
+def test_todo_passo_que_le_chave_de_ia_ou_confere_a_chave_tem_o_if_do_dia(jobs):
+    # O mutante que tira o "if" do passo pago (ou do da chave) morre aqui e no teste da ordem acima; um passo pago novo
+    # sem o "if" também. Os outros passos do job não leem chave e não chamam as IAs.
+    for passo in _passos(jobs["rodar"]):
+        lidos = _segredos_citados(yaml.safe_dump(passo, allow_unicode=True)) & set(CHAVES_IA)
+        if lidos or "conferir-chave" in passo.get("run", "") or "--apply" in passo.get("run", ""):
+            assert passo.get("if") == IF_DO_PASSO_PAGO, passo.get("name")
+
+
+def test_dia_ja_coletado_nao_deixa_o_pago_rodar(rodar_o_dia, temporaria):
+    # Achado 35: o 3 da simulação vira "coletar=nao", verde, sem arquivo de argumentos; e com o "if" exato do passo
+    # pago e do da chave (teste acima), nenhum dos dois roda. A simulação não leva --apply.
+    feito = rodar_o_dia(3, JA_COLETADAS="motim:2026-12-17", EVENTO="schedule", AGENDA="17 15 * * 1-5")
+    assert feito.codigo == 0
+    assert feito.chamadas == ["-m motim_crawler.geo rodada --dados saida_geo --agenda 17 15 * * 1-5 --ja-coletadas "
+                              "motim:2026-12-17"]
+    assert feito.saida.splitlines() == ["coletar=nao"]
+    assert feito.log.splitlines() == _JA_NO_BANCO_DIA
+    assert feito.resumo.splitlines() == [_JA_NO_BANCO_RESUMO]
+    assert list(temporaria.iterdir()) == []
+
+
+def test_dia_por_coletar_deixa_os_argumentos_para_o_pago(rodar_o_passo):
+    # A lista do conferir tem espaço e chega ao pago como um argumento só, e o cron da agenda também.
+    feito = rodar_o_passo(0, 0, "", JA_COLETADAS="motim:2026-12-16 motim:2026-12-17", EVENTO="schedule",
+                          AGENDA="17 15 * * 1-5")
+    esperado = ("[-m][motim_crawler.geo][rodada][--dados][saida_geo][--agenda][17 15 * * 1-5]"
+                "[--ja-coletadas][motim:2026-12-16 motim:2026-12-17]")
+    assert feito.dia.argumentos == [esperado]
+    assert feito.argumentos == [esperado + "[--apply]"]
+    assert (feito.dia.codigo, feito.dia.log, feito.dia.resumo) == (0, "", "")
+    assert feito.codigo == 0
+
+
+@pytest.mark.parametrize("codigo", [1, 2, 4, 5, 7, 127])
+def test_dia_com_outro_codigo_fica_vermelho_sem_argumentos(rodar_o_dia, temporaria, codigo):
+    feito = rodar_o_dia(codigo)
+    assert feito.codigo == codigo
+    assert feito.saida == "" and list(temporaria.iterdir()) == []
+    assert feito.log.splitlines() == [f"::error::A conferência do dia terminou com o código {codigo}: nada foi "
+                                      "coletado (ver o log deste passo)."]
+
+
+@pytest.mark.parametrize("conteudo", [None, b"", b"--apply\0", b"--dados\0outra\0", b"--dados\0"])
+def test_o_pago_sem_os_argumentos_do_dia_para_antes_das_ias(jobs, rodar_bash, temporaria, conteudo):
+    # Sem o arquivo, ou com ele fora do formato, o pago não chama o python: coletar sem a lista de dias já coletados
+    # pagaria o dia de novo.
+    if conteudo is not None:
+        (temporaria / "geo-argumentos").write_bytes(conteudo)
+    feito = rodar_bash(_passo(jobs["rodar"], "rodar")["run"],
+                       {"GEO_CLASSIFICAR": "true", "RUNNER_TEMP": temporaria.as_posix()})
+    assert feito.codigo == 1
+    assert feito.chamadas == []
+    assert feito.saida == ""
+    # A mensagem diz qual das duas guardas parou: sem o arquivo, a de cima; com ele fora do formato, a de baixo.
+    erros = [l for l in feito.log.splitlines() if l.startswith("::error::")]
+    assert erros == (['::error::Faltam os argumentos do passo "dia": nada foi coletado.'] if conteudo is None
+                     else ['::error::Argumentos do passo "dia" fora do formato: nada foi coletado.'])
+
+
+def _conferir(jobs, rodar_bash, codigo: int, lista: str) -> _Execucao:
+    return rodar_bash(_passo(jobs["conferir"], "conferir")["run"],
+                      {"CODIGO_PYTHON": str(codigo), "SAIDA_PYTHON": lista})
+
+
+_CONTAGEM = "Conferência do banco: marca e dia já coletados (rodada sem sufixo) nos últimos 8 dias: {}."
+
+
+@pytest.mark.parametrize(("lista", "quantas"), [("", 0), ("motim:2026-12-17", 1),
+                                                ("motim:2026-12-16 motim:2026-12-17 beta:2026-12-17", 3)])
+def test_o_conferir_escreve_so_a_contagem_no_resumo(jobs, rodar_bash, lista, quantas):
+    # Achado 30: a lista vazia e a lista lida ficam distinguíveis no resumo, que é público: só o número, nunca a marca.
+    feito = _conferir(jobs, rodar_bash, 0, lista)
+    assert feito.codigo == 0
+    assert feito.saida.splitlines() == [f"ja_coletadas={lista}"]
+    assert feito.resumo.splitlines() == [_CONTAGEM.format(quantas)]
+    assert "motim" not in feito.resumo and "beta" not in feito.resumo
+
+
+@pytest.mark.parametrize(("codigo", "lista"), [(1, ""), (7, ""), (0, "lixo fora do formato")])
+def test_o_conferir_sem_leitura_avisa_e_nao_conta(jobs, rodar_bash, codigo, lista):
+    feito = _conferir(jobs, rodar_bash, codigo, lista)
+    assert feito.codigo == 0 and feito.saida == ""
+    assert feito.resumo.splitlines() == ["Não deu para ler no banco os dias já coletados: a coleta segue sem essa "
+                                         "conferência."]
+
+
+def test_a_janela_do_resumo_e_a_do_banco():
+    # O "8" do resumo é a JANELA_JA_COLETADAS de banco.py: mudar uma sem a outra quebra aqui.
+    from motim_crawler.geo import banco
+
+    assert _CONTAGEM.format(0) == ("Conferência do banco: marca e dia já coletados (rodada sem sufixo) nos últimos "
+                                   f"{banco.JANELA_JA_COLETADAS} dias: 0.")
+
+
+# --- reentrega da #153: os achados 55, 50, 30 e 25 da revisão ---
+
+# As variáveis que o run do passo pago pode ler: as 4 chaves e o interruptor chegam pelo env (comparado inteiro acima),
+# os arquivos do runner e as variáveis locais do próprio bash. Ler o evento do disparo ($GITHUB_EVENT_PATH), um env do
+# job ou qualquer outra variável não passa (achado 55, mutantes B01 e B23).
+_VARIAVEIS_DO_PAGO = frozenset({"GEO_CLASSIFICAR", "RUNNER_TEMP", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY",
+                                "argumentos", "codigo", "classificou"})
+
+
+def test_o_pago_le_so_a_lista_fechada_de_variaveis(jobs):
+    pago = _passo(jobs["rodar"], "rodar")
+    run = "\n".join(_linhas_de_run(pago["run"]))
+    citadas = set(re.findall(r"\$\{?#?([A-Za-z_][A-Za-z0-9_]*)", run))
+    assert citadas == _VARIAVEIS_DO_PAGO, citadas ^ _VARIAVEIS_DO_PAGO
+    # Nada do evento nem das entradas, por nenhum caminho: arquivo do evento, expressão ou ferramenta que o leia.
+    texto = yaml.safe_dump(pago, allow_unicode=True)
+    assert not re.search(r"github_event|github\s*\.\s*event|inputs|\bjq\b|\bcat\b|\bsource\b|\beval\b", texto,
+                         re.IGNORECASE), texto
+    # Os comandos que o pago roda são só estes: o python do pool, o do classificador e os echo/mapfile do bash.
+    pythons = [l for l in _linhas_de_run(pago["run"]) if re.search(r"\bpython", l)]
+    assert pythons == ['python -m motim_crawler.geo rodada "${argumentos[@]}" --apply',
+                       "python -m motim_crawler.geo.classificar_rodada classificar --dados saida_geo --apply"]
+    # Nenhum env acima do passo: no job rodar e no topo do workflow (o topo já é lista fechada, sem "env").
+    assert "env" not in jobs["rodar"]
+
+
+def test_o_arquivo_de_argumentos_so_e_escrito_pelo_dia_e_lido_pelo_pago(fluxo, jobs):
+    # Achado 50 (mutante B08): um passo novo entre o "dia" e o pago que anexe ao arquivo uma --marca não conferida
+    # passaria, porque o pago confere só os 2 primeiros itens. A pasta temporária do runner (por qualquer nome:
+    # RUNNER_TEMP, runner.temp ou o caminho _temp) só aparece nos dois passos, e cada um tem uma linha só com o arquivo,
+    # comparada inteira: o "dia" o cria do zero (">", nunca ">>"), e o pago só o lê.
+    padrao = re.compile(r"runner_temp|runner\s*\.\s*temp|_temp\b|geo-argumentos", re.IGNORECASE)
+    for nome, job in jobs.items():
+        for passo in _passos(job):
+            if padrao.search(yaml.safe_dump(passo, allow_unicode=True)):
+                assert (nome, passo.get("id")) in (("rodar", "dia"), ("rodar", "rodar")), (nome, passo.get("name"))
+    for chave in ("env", "outputs"):
+        for nome, job in jobs.items():
+            assert not padrao.search(yaml.safe_dump(job.get(chave) or {}, allow_unicode=True)), (nome, chave)
+    dia = [l for l in _linhas_de_run(_passo(jobs["rodar"], "dia")["run"]) if padrao.search(l)]
+    assert dia == ["printf '%s\\0' \"${argumentos[@]}\" > \"$RUNNER_TEMP/geo-argumentos\""]
+    pago = [l for l in _linhas_de_run(_passo(jobs["rodar"], "rodar")["run"]) if padrao.search(l)]
+    assert len(pago) == 1 and pago[0].startswith("mapfile -d '' -t argumentos < \"$RUNNER_TEMP/geo-argumentos\" || {")
+
+
+def test_o_dia_fica_vermelho_se_nao_conseguir_gravar_os_argumentos(rodar_o_dia, tmp_path):
+    # Achado 30 (mutante B02): sem o "set -e" depois do python, o printf que falha (pasta temporária ausente) deixava o
+    # "coletar=sim" sair, e o pago parava sem o arquivo; com ele, o "dia" para vermelho e não escreve "coletar".
+    feito = rodar_o_dia(0, RUNNER_TEMP=(tmp_path / "nao-existe").as_posix())
+    assert feito.codigo != 0
+    assert feito.saida == ""

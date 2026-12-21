@@ -62,7 +62,13 @@
 # Para coletar de novo de propósito, use sufixo. Se o "conferir" não conseguir
 # ler o banco, o "rodar" coleta mesmo assim, com aviso: pagar de novo (~US$ 2)
 # custa menos que perder o dia (decisões do Felipe de 17/12/2026). A chave do
-# banco fica no "conferir", que só lê; o "rodar" recebe só a lista.
+# banco fica no "conferir", que só lê; o "rodar" recebe só a lista. O pulo é
+# decidido ANTES do passo pago (MOT-474, achado 35 da revisão da #111): o passo
+# "dia", sem segredo nenhum, roda a mesma CLI sem --apply (o código 3 é o dia
+# já coletado), e o passo que confere a chave e o "Rodar o pool nas IAs" só
+# rodam quando ele diz "sim". O "conferir" escreve no resumo quantas rodadas
+# leu e a janela (MOT-474, achado 30): lista vazia e leitura que não trouxe
+# nada ficam distinguíveis a olho.
 #
 # Classificador (MOT-437): com a variável do repositório GEO_CLASSIFICAR igual a
 # "true" (o interruptor; desligado por padrão, decisão do Felipe de 17/12/2026),
@@ -181,6 +187,13 @@ jobs:
             exit 0
           fi
           echo "ja_coletadas=$lista" >> "$GITHUB_OUTPUT"
+          # Só a contagem e a janela (MOT-474, achado 30): o resumo é público, e a lista leva o nome das marcas. O log
+          # também é público, e nele a lista aparece, sim: o runner imprime o bloco env do passo "dia" (JA_COLETADAS),
+          # como já fazia no "rodar" antes do MOT-474; são marca e data, sem resposta nem presença. A janela
+          # é a JANELA_JA_COLETADAS de banco.py (guarda em test_geo_workflow_publico). Na agendada, os dias úteis da
+          # janela que já rodaram têm que entrar na conta; 0 com dias coletados é a leitura que não trouxe nada.
+          read -ra lidas <<< "$lista"
+          echo "Conferência do banco: marca e dia já coletados (rodada sem sufixo) nos últimos 8 dias: ${#lidas[@]}." >> "$GITHUB_STEP_SUMMARY"
 
   rodar:
     needs: conferir
@@ -211,17 +224,14 @@ jobs:
           echo "Execução fora da main: a rodada é coletada e guardada como artefato, mas não vai ao banco." >> "$GITHUB_STEP_SUMMARY"
       - name: Instalar o crawler (só a biblioteca padrão)
         run: pip install -e .
-      # A impressão digital da chave que vai cifrar é conferida ANTES das IAs: com a chave trocada, a execução para
-      # aqui, sem pagar nada (revisão da #106, achado 40). Também para se a chave fixada não cifra mais (expirada,
-      # revogada ou sem subchave de cifra; MOT-454). O passo "Cifrar as respostas" confere de novo. As 4 chaves das
-      # IAs ficam só no passo "Rodar o pool nas IAs" (MOT-454): nenhum outro passo tem como pagar.
-      - name: Conferir a chave que cifra
-        id: chave
-        env:
-          GEO_ARTEFATO_CHAVE_PUBLICA: ${{ vars.GEO_ARTEFATO_CHAVE_PUBLICA }}
-        run: python -m motim_crawler.geo.artefato conferir-chave
-      - name: Rodar o pool nas IAs
-        id: rodar
+      # O dia já coletado é decidido AQUI, antes do passo pago e sem segredo nenhum (MOT-474, achado 35 da revisão da
+      # #111): a mesma CLI, sem --apply, que nunca chama as IAs. Saída 3 = toda marca já tem a rodada do dia no banco:
+      # "coletar=nao", verde, e os passos "chave" e "rodar" não rodam (o "chave" também não: com a chave pública
+      # trocada, um dia que só pula ficaria vermelho). Saída 0 = "coletar=sim", e os argumentos, já conferidos, vão
+      # ao passo pago por um arquivo da pasta temporária do runner; o passo pago não lê nenhuma entrada do disparo.
+      # Outro código deixa o job vermelho sem pagar nada.
+      - name: Ver se o dia já foi coletado
+        id: dia
         env:
           MARCA: ${{ github.event.inputs.marca }}
           MOTORES: ${{ github.event.inputs.motores }}
@@ -232,23 +242,8 @@ jobs:
           AGENDA: ${{ github.event.schedule }}
           # As marca:rodada sem sufixo que já têm resposta no banco (job conferir); vazio fora da main ou sem leitura.
           JA_COLETADAS: ${{ needs.conferir.outputs.ja_coletadas }}
-          MOTIM_ANTHROPIC_TOKEN: ${{ secrets.CLAUDE_API_KEY }}
-          MOTIM_OPENAI_TOKEN: ${{ secrets.CHATGPT_API_KEY }}
-          MOTIM_PERPLEXITY_TOKEN: ${{ secrets.PERPLEXITY_API_KEY }}
-          MOTIM_GEMINI_TOKEN: ${{ secrets.GEMINI_API_KEY }}
-          # O interruptor do classificador (MOT-437): só "true" liga.
-          GEO_CLASSIFICAR: ${{ vars.GEO_CLASSIFICAR }}
         run: |
-          set +e
-          # Valor quase certo no interruptor ("True", " true", "1") deixa a classificação desligada: avisa (MOT-492, achado
-          # 20 da revisão da #115). O aviso e o resumo não repetem o valor, mas o log do passo mostra, sim: o runner
-          # imprime o bloco env de cada passo, e é vars, não segredo (MOT-473, achado 35 da revisão da #142). Vazio e
-          # "false" são o desligado de propósito.
-          if [ -n "$GEO_CLASSIFICAR" ] && [ "$GEO_CLASSIFICAR" != "true" ] && [ "$GEO_CLASSIFICAR" != "false" ]; then
-            echo "::warning::A variável GEO_CLASSIFICAR não é \"true\" nem \"false\": a classificação fica desligada nesta execução."
-            echo "A variável GEO_CLASSIFICAR não é \"true\" nem \"false\": a classificação fica desligada nesta execução." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          argumentos=(--dados saida_geo --apply)
+          argumentos=(--dados saida_geo)
           # As entradas passam por conferência de formato antes de virar argumento.
           if [ -n "$MARCA" ]; then [[ "$MARCA" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }; argumentos+=(--marca "$MARCA"); fi
           if [ -n "$LIMITE" ]; then [[ "$LIMITE" =~ ^[0-9]+$ ]] || { echo "limite inválido"; exit 2; }; argumentos+=(--limite "$LIMITE"); fi
@@ -270,13 +265,69 @@ jobs:
             [[ "$motor" =~ ^[a-z]+$ ]] || { echo "motor inválido"; exit 2; }
             argumentos+=(--motor "$motor")
           done
+          set +e
           python -m motim_crawler.geo rodada "${argumentos[@]}"
+          codigo=$?
+          set -e
+          # 3: a rodada do dia já tem resposta no banco em toda marca (MOT-452). Nenhuma IA é chamada e nada sobe.
+          if [ "$codigo" -eq 3 ]; then
+            echo "::notice::A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão com sufixo na rodada."
+            echo "A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão com sufixo na rodada (por exemplo, AAAA-MM-DD-b)." >> "$GITHUB_STEP_SUMMARY"
+            echo "coletar=nao" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$codigo" -ne 0 ]; then
+            echo "::error::A conferência do dia terminou com o código $codigo: nada foi coletado (ver o log deste passo)."
+            exit "$codigo"
+          fi
+          # Um argumento por item, separados por NUL: a lista de dias já coletados tem espaço e continua um argumento só.
+          printf '%s\0' "${argumentos[@]}" > "$RUNNER_TEMP/geo-argumentos"
+          echo "coletar=sim" >> "$GITHUB_OUTPUT"
+      # A impressão digital da chave que vai cifrar é conferida ANTES das IAs: com a chave trocada, a execução para
+      # aqui, sem pagar nada (revisão da #106, achado 40). Também para se a chave fixada não cifra mais (expirada,
+      # revogada ou sem subchave de cifra; MOT-454). O passo "Cifrar as respostas" confere de novo. As 4 chaves das
+      # IAs ficam só no passo "Rodar o pool nas IAs" (MOT-454): nenhum outro passo tem como pagar. Os dois só rodam
+      # com o "dia" dizendo "sim" (MOT-474); sem função de status no "if", o GitHub soma o success(), e a chave
+      # vermelha continua pulando a rodada.
+      - name: Conferir a chave que cifra
+        id: chave
+        if: steps.dia.outputs.coletar == 'sim'
+        env:
+          GEO_ARTEFATO_CHAVE_PUBLICA: ${{ vars.GEO_ARTEFATO_CHAVE_PUBLICA }}
+        run: python -m motim_crawler.geo.artefato conferir-chave
+      - name: Rodar o pool nas IAs
+        id: rodar
+        if: steps.dia.outputs.coletar == 'sim'
+        env:
+          MOTIM_ANTHROPIC_TOKEN: ${{ secrets.CLAUDE_API_KEY }}
+          MOTIM_OPENAI_TOKEN: ${{ secrets.CHATGPT_API_KEY }}
+          MOTIM_PERPLEXITY_TOKEN: ${{ secrets.PERPLEXITY_API_KEY }}
+          MOTIM_GEMINI_TOKEN: ${{ secrets.GEMINI_API_KEY }}
+          # O interruptor do classificador (MOT-437): só "true" liga.
+          GEO_CLASSIFICAR: ${{ vars.GEO_CLASSIFICAR }}
+        run: |
+          set +e
+          # Valor quase certo no interruptor ("True", " true", "1") deixa a classificação desligada: avisa (MOT-492, achado
+          # 20 da revisão da #115). O aviso e o resumo não repetem o valor, mas o log do passo mostra, sim: o runner
+          # imprime o bloco env de cada passo, e é vars, não segredo (MOT-473, achado 35 da revisão da #142). Vazio e
+          # "false" são o desligado de propósito.
+          if [ -n "$GEO_CLASSIFICAR" ] && [ "$GEO_CLASSIFICAR" != "true" ] && [ "$GEO_CLASSIFICAR" != "false" ]; then
+            echo "::warning::A variável GEO_CLASSIFICAR não é \"true\" nem \"false\": a classificação fica desligada nesta execução."
+            echo "A variável GEO_CLASSIFICAR não é \"true\" nem \"false\": a classificação fica desligada nesta execução." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Os argumentos que o passo "dia" montou e conferiu. Sem o arquivo, ou sem o --dados saida_geo na frente, o
+          # passo para vermelho antes de chamar as IAs: coletar sem a lista de dias já coletados pagaria o dia de novo.
+          mapfile -d '' -t argumentos < "$RUNNER_TEMP/geo-argumentos" || { echo "::error::Faltam os argumentos do passo \"dia\": nada foi coletado."; exit 1; }
+          [ "${#argumentos[@]}" -ge 2 ] && [ "${argumentos[0]}" = "--dados" ] && [ "${argumentos[1]}" = "saida_geo" ] || { echo "::error::Argumentos do passo \"dia\" fora do formato: nada foi coletado."; exit 1; }
+          python -m motim_crawler.geo rodada "${argumentos[@]}" --apply
           codigo=$?
           echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
           # O resumo da execução é público: só o código da rodada. As contagens de operação (chamadas, desfechos, custo e
           # o tipo de cada falha) estão no log deste passo; a presença e os concorrentes ficam no app (MOT-418, PR B).
           echo "Rodada terminou com o código $codigo. A leitura está no app." >> "$GITHUB_STEP_SUMMARY"
-          # 3: a rodada do dia já tem resposta no banco em toda marca (MOT-452). Nenhuma IA foi chamada e nada sobe.
+          # 3: a rodada do dia já tem resposta no banco em toda marca (MOT-452). Nenhuma IA foi chamada e nada sobe. Quem
+          # decide o pulo é o passo "dia" (MOT-474); aqui o 3 só volta se o nome da rodada mudar entre os dois passos (a
+          # virada do dia em Brasília num disparo sem rodada), e o Python continua pulando antes de ler as chaves.
           if [ "$codigo" -eq 3 ]; then
             echo "::notice::A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão com sufixo na rodada."
             echo "A rodada do dia já está no banco: nada foi coletado. Para coletar de novo, dispare à mão com sufixo na rodada (por exemplo, AAAA-MM-DD-b)." >> "$GITHUB_STEP_SUMMARY"
