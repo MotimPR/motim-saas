@@ -912,7 +912,7 @@ def test_dia_por_coletar_deixa_os_argumentos_para_o_pago(rodar_o_passo):
     assert feito.codigo == 0
 
 
-@pytest.mark.parametrize("codigo", [1, 2, 7])
+@pytest.mark.parametrize("codigo", [1, 2, 4, 5, 7, 127])
 def test_dia_com_outro_codigo_fica_vermelho_sem_argumentos(rodar_o_dia, temporaria, codigo):
     feito = rodar_o_dia(codigo)
     assert feito.codigo == codigo
@@ -971,3 +971,56 @@ def test_a_janela_do_resumo_e_a_do_banco():
 
     assert _CONTAGEM.format(0) == ("Conferência do banco: marca e dia já coletados (rodada sem sufixo) nos últimos "
                                    f"{banco.JANELA_JA_COLETADAS} dias: 0.")
+
+
+# --- reentrega da #153: os achados 55, 50, 30 e 25 da revisão ---
+
+# As variáveis que o run do passo pago pode ler: as 4 chaves e o interruptor chegam pelo env (comparado inteiro acima),
+# os arquivos do runner e as variáveis locais do próprio bash. Ler o evento do disparo ($GITHUB_EVENT_PATH), um env do
+# job ou qualquer outra variável não passa (achado 55, mutantes B01 e B23).
+_VARIAVEIS_DO_PAGO = frozenset({"GEO_CLASSIFICAR", "RUNNER_TEMP", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY",
+                                "argumentos", "codigo", "classificou"})
+
+
+def test_o_pago_le_so_a_lista_fechada_de_variaveis(jobs):
+    pago = _passo(jobs["rodar"], "rodar")
+    run = "\n".join(_linhas_de_run(pago["run"]))
+    citadas = set(re.findall(r"\$\{?#?([A-Za-z_][A-Za-z0-9_]*)", run))
+    assert citadas == _VARIAVEIS_DO_PAGO, citadas ^ _VARIAVEIS_DO_PAGO
+    # Nada do evento nem das entradas, por nenhum caminho: arquivo do evento, expressão ou ferramenta que o leia.
+    texto = yaml.safe_dump(pago, allow_unicode=True)
+    assert not re.search(r"github_event|github\s*\.\s*event|inputs|\bjq\b|\bcat\b|\bsource\b|\beval\b", texto,
+                         re.IGNORECASE), texto
+    # Os comandos que o pago roda são só estes: o python do pool, o do classificador e os echo/mapfile do bash.
+    pythons = [l for l in _linhas_de_run(pago["run"]) if re.search(r"\bpython", l)]
+    assert pythons == ['python -m motim_crawler.geo rodada "${argumentos[@]}" --apply',
+                       "python -m motim_crawler.geo.classificar_rodada classificar --dados saida_geo --apply"]
+    # Nenhum env acima do passo: no job rodar e no topo do workflow (o topo já é lista fechada, sem "env").
+    assert "env" not in jobs["rodar"]
+
+
+def test_o_arquivo_de_argumentos_so_e_escrito_pelo_dia_e_lido_pelo_pago(fluxo, jobs):
+    # Achado 50 (mutante B08): um passo novo entre o "dia" e o pago que anexe ao arquivo uma --marca não conferida
+    # passaria, porque o pago confere só os 2 primeiros itens. A pasta temporária do runner (por qualquer nome:
+    # RUNNER_TEMP, runner.temp ou o caminho _temp) só aparece nos dois passos, e cada um tem uma linha só com o arquivo,
+    # comparada inteira: o "dia" o cria do zero (">", nunca ">>"), e o pago só o lê.
+    padrao = re.compile(r"runner_temp|runner\s*\.\s*temp|_temp\b|geo-argumentos", re.IGNORECASE)
+    for nome, job in jobs.items():
+        for passo in _passos(job):
+            if padrao.search(yaml.safe_dump(passo, allow_unicode=True)):
+                assert (nome, passo.get("id")) in (("rodar", "dia"), ("rodar", "rodar")), (nome, passo.get("name"))
+    for chave in ("env", "outputs"):
+        for nome, job in jobs.items():
+            assert not padrao.search(yaml.safe_dump(job.get(chave) or {}, allow_unicode=True)), (nome, chave)
+    dia = [l for l in _linhas_de_run(_passo(jobs["rodar"], "dia")["run"]) if padrao.search(l)]
+    assert dia == ["printf '%s\\0' \"${argumentos[@]}\" > \"$RUNNER_TEMP/geo-argumentos\""]
+    pago = [l for l in _linhas_de_run(_passo(jobs["rodar"], "rodar")["run"]) if padrao.search(l)]
+    assert len(pago) == 1 and pago[0].startswith("mapfile -d '' -t argumentos < \"$RUNNER_TEMP/geo-argumentos\" || {")
+
+
+def test_o_dia_fica_vermelho_se_nao_conseguir_gravar_os_argumentos(rodar_o_dia, tmp_path):
+    # Achado 30 (mutante B02): sem o "set -e" depois do python, o printf que falha (pasta temporária ausente) deixava o
+    # "coletar=sim" sair, e o pago parava sem o arquivo; com ele, o "dia" para vermelho e não escreve "coletar".
+    feito = rodar_o_dia(0, RUNNER_TEMP=(tmp_path / "nao-existe").as_posix())
+    assert feito.codigo != 0
+    assert feito.saida == ""

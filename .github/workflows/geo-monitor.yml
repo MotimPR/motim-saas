@@ -187,7 +187,9 @@ jobs:
             exit 0
           fi
           echo "ja_coletadas=$lista" >> "$GITHUB_OUTPUT"
-          # Só a contagem e a janela (MOT-474, achado 30): o resumo é público, e a lista leva o nome das marcas. A janela
+          # Só a contagem e a janela (MOT-474, achado 30): o resumo é público, e a lista leva o nome das marcas. O log
+          # também é público, e nele a lista aparece, sim: o runner imprime o bloco env do passo "dia" (JA_COLETADAS),
+          # como já fazia no "rodar" antes do MOT-474; são marca e data, sem resposta nem presença. A janela
           # é a JANELA_JA_COLETADAS de banco.py (guarda em test_geo_workflow_publico). Na agendada, os dias úteis da
           # janela que já rodaram têm que entrar na conta; 0 com dias coletados é a leitura que não trouxe nada.
           read -ra lidas <<< "$lista"
