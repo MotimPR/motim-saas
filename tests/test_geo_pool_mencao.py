@@ -78,7 +78,7 @@ def test_pool_valido_e_filtro_por_marca(tmp_path: Path):
     pool = carregar_pool(tmp_path / "acme.toml")
     assert [p.id for p in pool.ativos()] == ["acme-01", "acme-02"] and pool.concorrentes[0].nome == "Rival"
     assert carregar_pools(tmp_path, ("acme",))[0].versao == pool.versao
-    with pytest.raises(ErroPool, match="marca sem pool: outra"):
+    with pytest.raises(ErroPool, match="1 de 1 marcas pedidas não têm pool"):
         carregar_pools(tmp_path, ("outra",))
     (tmp_path / "vazia").mkdir()
     with pytest.raises(ErroPool, match="nenhum pool"):
@@ -178,7 +178,7 @@ def test_versoes_do_arquivo_batem_com_o_historico_do_git(tmp_path: Path):
     ('funcao = "radar"', 'funcao = "talvez"', "funcao precisa ser"),
     ('tipo = "duvida"', 'tipo = "pergunta"', "tipo precisa ser"),
     ('pagina = "/preco/"', 'pagina = "/preco/"\nprioridade = 1', "chaves desconhecidas"),
-    ('dominios = ["acme.example"]', 'dominios = ["https://www.acme.example/"]', "domínio inválido"),
+    ('dominios = ["acme.example"]', 'dominios = ["https://www.acme.example/"]', "domínio 1 inválido"),
     ('apelidos = ["Acme Comunicação"]\napelidos_exatos = ["Acme"]', 'apelidos = []\napelidos_exatos = []',
      "ao menos um apelido"),
     ('texto = "Quanto custa uma agência sintética?"', 'texto = "Qual é a melhor agência sintética do país?"',
@@ -192,6 +192,11 @@ def test_pool_fora_do_formato_e_erro(tmp_path: Path, antes: str, depois: str, tr
     falso.escrever_pool(tmp_path, conteudo=falso.POOL_ACME.replace(antes, depois, trocas))
     with pytest.raises(ErroPool, match=trecho):
         carregar_pool(tmp_path / "acme.toml")
+    # Pela pasta, como o monitor chama, a mensagem (que vai ao log público) diz o lugar, e nunca um valor do arquivo.
+    with pytest.raises(ErroPool, match=trecho) as erro:
+        carregar_pools(tmp_path)
+    assert str(erro.value).startswith("pool 1") and "acme" not in str(erro.value).lower()
+    assert "outra" not in str(erro.value) and "prioridade" not in str(erro.value)
 
 
 def test_mencao_casa_palavra_inteira_sem_acento_e_respeita_o_apelido_exato():

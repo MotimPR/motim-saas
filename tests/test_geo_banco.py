@@ -166,6 +166,17 @@ def gravar_arquivo(dados: Path, rodada: str, *linhas: dict | str) -> None:
             arquivo.write((l if isinstance(l, str) else json.dumps(l, ensure_ascii=False)) + "\n")
 
 
+@pytest.fixture(autouse=True)
+def pasta_dos_pools(tmp_path: Path, monkeypatch) -> Path:
+    """A pasta de pools destes testes, que dá a posição de cada marca no log. Só os nomes dos arquivos contam."""
+    pasta = tmp_path / "pools-do-banco"
+    pasta.mkdir()
+    for slug in ("acme", "beta", "delta", "eta", "gama", "omega", "zeta"):
+        (pasta / f"{slug}.toml").write_text("", encoding="utf-8")
+    monkeypatch.setattr(banco, "PASTA_POOLS_PADRAO", pasta)
+    return pasta
+
+
 @pytest.fixture
 def dados(tmp_path: Path) -> Path:
     return tmp_path / "saida_geo"
@@ -209,7 +220,7 @@ def test_grava_rodada_respostas_e_fontes(dados, rodar):
     assert [(f["resposta_id"], f["posicao"], f["url"], f["citada"]) for f in fontes] == [
         (primeira["id"], 1, "https://rival.example/a", True), (primeira["id"], 2, "https://outro.example/b", False),
         (respostas[1]["id"], 1, "https://rival.example/a", True), (respostas[1]["id"], 2, "https://outro.example/b", False)]
-    assert "acme 2026-12-16: 3 coletas no banco (3 novas), 4 fontes conferidas" in saida
+    assert "marca 1 2026-12-16: 3 coletas no banco (3 novas), 4 fontes conferidas" in saida
 
 
 def test_so_a_chave_no_apikey_sem_authorization(dados, rodar):
@@ -443,7 +454,7 @@ def test_erro_da_api_mostra_so_o_status_e_o_codigo(dados, rodar):
     servidor.falhas = [RespostaHttp(403, {}, json.dumps(corpo).encode())]
     codigo, _, erro = rodar(servidor)
     assert codigo == SAIDA_FALHA
-    assert "erro: acme 2026-12-16: acme 2026-12-16: gravar a rodada: HTTP 403 42501\n" in erro
+    assert "erro: marca 1 2026-12-16: gravar a rodada: HTTP 403 42501\n" in erro
     for trecho in ("permission denied", "DETALHE-COM-VALOR", "DICA-COM-VALOR", "Abc123"):
         assert trecho not in erro
     assert len(servidor.requisicoes) == 1  # 4xx não tenta de novo
@@ -609,7 +620,7 @@ def test_erro_da_api_numa_marca_nao_para_as_outras(dados, rodar):
     servidor.falhas = [RespostaHttp(400, {}, b'{"code": "PGRST100", "message": "pedido recusado"}')]
     codigo, saida, erro = rodar(servidor)
     assert codigo == SAIDA_FALHA
-    assert "erro: acme 2026-12-16: " in erro and "1 marcas e rodadas não foram gravadas por inteiro" in erro
+    assert "erro: marca 1 2026-12-16: " in erro and "1 marcas e rodadas não foram gravadas por inteiro" in erro
     assert [(r["marca"], r["rodada"]) for r in servidor.tabelas["rodadas"]] == [
         ("beta", "2026-12-16"), ("acme", "2026-12-17")]
     # Gravar de novo completa a que faltou, sem duplicar as outras.
@@ -672,7 +683,7 @@ def paineis(tmp_path: Path) -> Path:
     return pasta
 
 
-def escrever_painel(pasta: Path, conteudo: dict | str, nome: str = "acme") -> Path:
+def escrever_painel(pasta: Path, conteudo: dict | str, nome: str = "1") -> Path:
     arquivo = pasta / f"{nome}.json"
     arquivo.write_text(conteudo if isinstance(conteudo, str) else json.dumps(conteudo, ensure_ascii=False),
                        encoding="utf-8")
@@ -710,7 +721,7 @@ def test_grava_o_painel_preso_a_ultima_rodada_com_gerado_em_explicito(dados, rod
     assert gravado["gerado_em"] == T1.isoformat()
     [post] = servidor.posts("paineis")
     assert json.loads(post.corpo)[0]["gerado_em"] == "2026-12-17T03:40:01.123456+00:00"
-    assert "acme 2026-12-16: painel: v2-0123456789ab gravado" in saida and "é o que o app lê" in saida
+    assert "marca 1 2026-12-16: painel: v2-0123456789ab gravado" in saida and "é o que o app lê" in saida
 
 
 def test_regravar_atualiza_a_mesma_linha_com_gerado_em_novo(dados, rodar, paineis):
@@ -829,7 +840,7 @@ def test_reexecucao_com_calculo_velho_nao_grava_o_painel_e_fica_vermelha(dados, 
     assert '"só gravar"' in erro
     assert [(p["versao_calculo"], p["leitura"]["aviso"]) for p in servidor.tabelas["paineis"]] == [
         (VERSAO_CALCULO, "cálculo novo")]
-    assert "acme 2026-12-16: 1 coletas no banco" in saida, "as respostas da reexecução vão ao banco do mesmo jeito"
+    assert "marca 1 2026-12-16: 1 coletas no banco" in saida, "as respostas da reexecução vão ao banco do mesmo jeito"
 
 
 @pytest.mark.parametrize("calculo", ["igual", "igual\n", " igual "])
@@ -858,20 +869,46 @@ def test_sha_com_o_mesmo_prefixo_do_topo_nao_e_o_topo(dados, rodar, paineis):
 
 def test_painel_fora_do_formato_nao_para_o_das_outras_marcas(dados, rodar, paineis):
     servidor = com_rodada(dados, rodar, "acme", "beta")
-    escrever_painel(paineis, painel_json("beta"), "beta")
-    escrever_painel(paineis, '{"versao": 2, "marca": {"slug": "acme"', "acme")  # cortado
-    escrever_painel(paineis, painel_json("beta"), "delta")  # arquivo de uma marca com o painel de outra
-    escrever_painel(paineis, painel_json("gama", versao=True), "gama")
-    escrever_painel(paineis, painel_json("omega", ultima="16/12/2026"), "omega")
-    escrever_painel(paineis, "[1, 2]", "zeta")
-    (paineis / "eta.json").write_bytes(b"\xff\xfe{}")
+    escrever_painel(paineis, painel_json("beta"), "2")
+    escrever_painel(paineis, '{"versao": 2, "marca": {"slug": "acme"', "1")  # cortado
+    escrever_painel(paineis, painel_json("beta"), "3")  # arquivo de uma marca com o painel de outra
+    escrever_painel(paineis, painel_json("gama", versao=True), "5")
+    escrever_painel(paineis, painel_json("omega", ultima="16/12/2026"), "6")
+    escrever_painel(paineis, "[1, 2]", "7")
+    (paineis / "4.json").write_bytes(b"\xff\xfe{}")
     codigo, saida, erro = gravar_paineis(servidor, paineis)
     assert codigo == SAIDA_FALHA and "6 painéis não foram gravados" in erro
-    for trecho in ("acme.json: painel ilegível", "delta.json: o arquivo é de outra marca (beta)",
-                   "gama.json: painel sem versão dos dados", "omega.json: painel com rodada fora do formato",
-                   "zeta.json: o painel não é um objeto JSON", "eta.json: painel ilegível"):
+    for trecho in ("1.json: painel ilegível", "3.json: o arquivo é de outra marca (marca 2)",
+                   "5.json: painel sem versão dos dados", "6.json: painel com rodada fora do formato",
+                   "7.json: o painel não é um objeto JSON", "4.json: painel ilegível"):
         assert trecho in erro
     assert [p["leitura"]["marca"]["slug"] for p in servidor.tabelas["paineis"]] == ["beta"]
+
+
+@pytest.mark.parametrize("nome", ["acme", "01", "0", "1-b"])
+def test_arquivo_de_painel_sem_a_posicao_no_nome_nao_grava_nem_repete_o_nome(dados, rodar, paineis, nome):
+    servidor = com_rodada(dados, rodar)
+    escrever_painel(paineis, painel_json(), nome)
+    codigo, saida, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_FALHA and "fora do padrão <posição da marca>.json" in erro and "acme" not in saida + erro
+    assert servidor.posts("paineis") == []
+
+
+def test_painel_de_marca_sem_pool_nao_grava(dados, rodar, paineis):
+    servidor = com_rodada(dados, rodar, "sumida")
+    escrever_painel(paineis, painel_json("sumida"))
+    codigo, _, erro = gravar_paineis(servidor, paineis)
+    assert codigo == SAIDA_FALHA and "1.json: o arquivo é de outra marca (marca fora dos pools)" in erro
+    assert servidor.posts("paineis") == []
+
+
+def test_resposta_de_marca_sem_pool_e_gravada_do_mesmo_jeito(dados, rodar):
+    # Tudo sempre é gravado (Felipe, 16/12/2026): a falta da posição muda só o log.
+    gravar_arquivo(dados, "2026-12-16", linha("sumida-01", marca="sumida"))
+    servidor = PostgrestFalso()
+    codigo, saida, erro = rodar(servidor)
+    assert codigo == SAIDA_OK and [r["marca"] for r in servidor.tabelas["rodadas"]] == ["sumida"]
+    assert "marca fora dos pools 2026-12-16: 1 coletas no banco" in saida and "sumida" not in saida + erro
 
 
 def test_valor_que_o_jsonb_nao_aceita_vira_nulo_ou_u_fffd(dados, rodar, paineis):
@@ -879,7 +916,7 @@ def test_valor_que_o_jsonb_nao_aceita_vira_nulo_ou_u_fffd(dados, rodar, paineis)
     texto = json.dumps(painel_json(aviso="a\u0000b")).replace('"respostas": 3', '"respostas": NaN')
     escrever_painel(paineis, texto)
     codigo, _, erro = gravar_paineis(servidor, paineis)
-    assert codigo == SAIDA_OK and "acme.json: 2 valores trocados" in erro
+    assert codigo == SAIDA_OK and "1.json: 2 valores trocados" in erro
     leitura = servidor.tabelas["paineis"][0]["leitura"]
     assert leitura["aviso"] == "a\ufffdb" and leitura["visao_geral"]["ultima"]["todas"]["soma"]["respostas"] is None
 
@@ -1031,7 +1068,7 @@ def _respostas_devolvem(servidor: PostgrestFalso, corpo: list):
 
 def test_ja_coletadas_servidor_normal_lista_o_dia():
     # O controle: sem lixo, o mesmo dia entra na lista. Os casos abaixo só mudam a resposta do servidor.
-    assert _lista(_servidor_com_um_dia()) == (SAIDA_OK, "acme:2026-12-17\n")
+    assert _lista(_servidor_com_um_dia()) == (SAIDA_OK, "1:2026-12-17\n")
 
 
 @pytest.mark.parametrize("corpo", [

@@ -94,7 +94,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     };
   }, [fonte, marca, versao]);
 
-  // As medições de audiência dos veículos do cliente (MOT-514), à parte: se falharem, só o indicador fica sem dado. De
+  // As medições de audiência dos veículos do cliente (MOT-514), à parte: se falharem, só o indicador fica como não lido. De
   // novo depois de cada gravação, porque a matéria nova pode trazer um veículo já medido em outro cliente.
   useEffect(() => {
     if (marca === null) return;

@@ -37,12 +37,14 @@ export function fonteCom(
   fila: unknown = null,
   relacionamentos: unknown = null,
   clientes: Cliente[] = CLIENTES,
+  taxas: unknown = null,
   audiencias: Audiencia[] = [],
 ): Fonte & {
   pedidos: string[];
   pedidosAudiencias: string[];
   pedidosFila: string[];
   pedidosRelacionamentos: string[];
+  pedidosTaxas: string[];
   gravacoes: Array<[string, unknown]>;
 } {
   const f = {
@@ -55,6 +57,8 @@ export function fonteCom(
     pedidosFila: [] as string[],
     // Relacionamentos (MOT-496) também: os testes da Fila e do Painel não mudam com ela.
     pedidosRelacionamentos: [] as string[],
+    // As taxas (MOT-522) também.
+    pedidosTaxas: [] as string[],
     async listarRodadas() {
       f.pedidos.push("listar");
       return rodadas;
@@ -93,6 +97,10 @@ export function fonteCom(
     async lerRelacionamentos(dia: string | null): Promise<unknown> {
       f.pedidosRelacionamentos.push(`relacionamentos ${dia ?? "padrão"}`);
       return relacionamentos;
+    },
+    async lerTaxas(dia: string | null): Promise<unknown> {
+      f.pedidosTaxas.push(`taxas ${dia ?? "padrão"}`);
+      return taxas;
     },
   };
   return f;

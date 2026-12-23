@@ -110,7 +110,7 @@ def test_o_painel_do_banco_e_igual_ao_painel_dos_arquivos(demo, tmp_path, monkey
     servidor.teto = 5
     servidor.requisicoes.clear()
     codigo, saida, _ = _ler(servidor, tmp_path / "historico", "motim")
-    assert codigo == SAIDA_OK and f"histórico de motim: {RODADAS_DA_PROVA} rodadas" in saida
+    assert codigo == SAIDA_OK and f"histórico da marca 1: {RODADAS_DA_PROVA} rodadas" in saida
     # Paginação por chave (revisão da #91, achado 70): offset relê as linhas puladas e o custo cresce ao quadrado.
     pedidos = [parse_qsl(urlsplit(r.url).query) for r in servidor.requisicoes if "/respostas" in r.url]
     assert not any(n == "offset" for p in pedidos for n, _ in p)

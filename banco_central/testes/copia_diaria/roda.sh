@@ -17,6 +17,11 @@ trap 'rm -rf "$TMP"' EXIT
 MANTER=1 PSQL="$PSQL" bash "$AQUI/../s01/roda.sh" > "$TMP/s01.txt" 2>&1 || { cat "$TMP/s01.txt"; echo "FALHOU a cadeia (roda.sh do S01)"; exit 1; }
 grep -E "^cadeia aplicada" "$TMP/s01.txt"
 
+# o 3_sem_conexao.sql executa o arquivo da repositorio_19 (a correção de dado e as travas): com data ou ainda em a_aplicar/
+MIGRACAO_19=$(ls "$AQUI"/../../migracoes/*_repositorio_19_*.sql "$AQUI"/../../migracoes/a_aplicar/repositorio_19_*.sql 2> /dev/null | head -1 || true)
+[ -n "$MIGRACAO_19" ] || { echo "FALHOU: não achei a migração repositorio_19"; exit 1; }
+export MIGRACAO_19
+
 falhas=0
 for t in "$AQUI"/[1-9]_*.sql; do
   [ -f "$t" ] || continue

@@ -10,10 +10,11 @@
 --   c3 a função é security definer, stable, com search_path vazio e dono com bypassrls
 --   c4 RLS ligada e forçada, sem política
 --   c5 os checks: métrica e fonte fora da lista (planilha e manual incluídas), valor zero e negativo, dia que não é 1, mês
---      futuro, veículo inexistente e nulos; o mês corrente passa
---   c6 uma medição por veículo, métrica e mês, mesmo com fonte diferente; outra métrica ou outro mês entra
+--      futuro, data antes de 2000 (e -infinity), veículo inexistente e nulos; o mês corrente passa
+--   c6 uma medição por veículo, métrica, fonte e mês; outra fonte, outra métrica ou outro mês entra; veículo com medição
+--      não se apaga
 --   c7 a leitura do membro: só os veículos do cliente, cada medição uma vez com três matérias do mesmo veículo, sem os da
---      matéria excluída, com as colunas certas e da mais nova para a mais antiga; marca inexistente ou nula, zero linhas
+--      matéria excluída (mesmo com matéria viva em outro cliente), com as colunas certas e da mais nova para a mais antiga; marca inexistente ou nula, zero linhas
 --   c8 quem não é membro lê zero linhas; anon recebe 42501
 --   c9 service_role insere e lê; update, delete, truncate, id e criado_em dão 42501
 --   c10 o que não muda: listar_materias devolve uma linha por matéria, com o alcance que estava gravado

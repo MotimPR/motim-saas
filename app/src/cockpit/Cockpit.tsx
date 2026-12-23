@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { ErroDeLeitura, type Fonte } from "../fonte";
 import { Fila } from "./FilaDeHoje";
 import { Relacionamentos } from "./RelacionamentosEmAbas";
+import { Taxas } from "./TaxasDoPeriodo";
 import { Rolagem, Tabela } from "../painel/comum";
 import { ddmm, ddmmaaaa, doDicionario, preencher } from "../painel/numeros";
 import {
@@ -20,7 +21,8 @@ import {
 // mesmos números das skills cockpit-status-manha e cockpit-rotina-qualificador. Linha sem dado sai com o texto que a
 // função manda ("falta: HubSpot", "sem meta definida"), nunca como zero. A etapa 2 (MOT-477) põe a Fila de hoje acima
 // do Painel, com leitura e estado próprios (cockpit/FilaDeHoje.tsx). A etapa 3 (MOT-496) põe Relacionamentos logo abaixo
-// da Fila, também com leitura e estado próprios (cockpit/RelacionamentosEmAbas.tsx). Copies fica para a próxima etapa.
+// da Fila, também com leitura e estado próprios (cockpit/RelacionamentosEmAbas.tsx). As taxas (MOT-522) ficam abaixo do Painel, no dia
+// escolhido nele, com leitura e estado próprios (cockpit/TaxasDoPeriodo.tsx). Copies fica para a próxima etapa.
 
 type Carga =
   | { tipo: "carregando" }
@@ -99,6 +101,7 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
         <Relacionamentos fonte={fonte} T={T} />
       </div>
       {corpo}
+      <Taxas fonte={fonte} T={T} dia={dia || null} />
     </>
   );
 }

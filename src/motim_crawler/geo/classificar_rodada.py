@@ -31,7 +31,8 @@ Regras:
   conta essas chamadas no log e sai com 5 (decisão do Felipe de 17/12/2026, "Fica o erro, aviso e saída 5"). O
   contrário (sem erro no banco e com erro no arquivo) não acontece numa retomada, que não refaz chamada certa: é erro;
 - a chave da API e o texto das respostas e dos rótulos nunca vão para o log, que é público: só contagens e o tipo da
-  falha (o desfecho de ``motores``). O detalhe da falha vai só ao banco;
+  falha (o desfecho de ``motores``). O detalhe da falha vai só ao banco. O nome da marca também não: o log diz a posição
+  dela na pasta dos pools (``log_publico``);
 - retomada: rodar o ``classificar`` de novo na mesma pasta só faz as chamadas que faltam no arquivo;
 - resposta repetida no arquivo da rodada (a mesma coleta: marca, pergunta, motor e hora; o mesmo artefato juntado duas
   vezes) é classificada uma vez só, como o ``banco.py``, que grava a primeira (revisão da #115, achado 35);
@@ -66,7 +67,9 @@ from typing import TextIO
 
 from motim_crawler.geo import banco, classificacao, classificadores, leitura, motores, rodadas
 from motim_crawler.geo.config import PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, pasta_dados
+from motim_crawler.geo.log_publico import executar, rotulo
 from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
+from motim_crawler.geo.pool import posicoes as posicoes_dos_pools
 from motim_crawler.http import Transporte, chave_bem_formada, transporte_urllib
 from motim_crawler.relogio import Relogio, relogio_sistema
 
@@ -396,12 +399,14 @@ def _chamadas_no_banco(cliente: banco._Cliente, ids: Sequence[int], onde: str) -
     return mapa
 
 
-def gravar_marca(cliente: banco._Cliente, marca: str, rodada: str, lidas: list[tuple], saida: TextIO) -> int:
+def gravar_marca(cliente: banco._Cliente, marca: str, rodada: str, lidas: list[tuple], saida: TextIO,
+                 no_log: str) -> int:
     """Grava as chamadas e as classificações de uma marca numa rodada, que já tem que estar no banco, e confere.
 
     Devolve quantas chamadas ficaram de fora porque o banco já as tem com erro e o arquivo as traz sem erro.
+    ``no_log`` é como o log público chama a marca (``log_publico.rotulo``).
     """
-    onde = f"{marca} {rodada}: classificações"
+    onde = f"{no_log} {rodada}: classificações"
     achadas = cliente.ler("rodadas", "id", [("marca", f"eq.{marca}"), ("rodada", f"eq.{rodada}")], onde)
     if len(achadas) != 1:
         raise banco.ErroBanco(f"{onde}: a rodada não está no banco ({len(achadas)} linhas)")
@@ -470,6 +475,7 @@ def _gravar(args: argparse.Namespace, cliente: banco._Cliente, saida: TextIO, er
     if not escolhidas:
         print(f"nenhum arquivo de classificações em {dados}: nada a gravar", file=saida)
         return SAIDA_OK
+    posicoes = posicoes_dos_pools(args.pools or PASTA_POOLS_PADRAO)
     de_fora = com_erro = 0
     for rodada in escolhidas:
         linhas, ilegiveis = rodadas.ler_classificacoes(dados, rodada)
@@ -481,15 +487,16 @@ def _gravar(args: argparse.Namespace, cliente: banco._Cliente, saida: TextIO, er
             except LinhaInvalida:
                 de_fora += 1
         for marca, lidas in por_marca.items():
+            no_log = rotulo(marca, posicoes)
             try:
-                presas = gravar_marca(cliente, marca, rodada, lidas, saida)
+                presas = gravar_marca(cliente, marca, rodada, lidas, saida, no_log)
             except banco.ErroBanco as exc:
                 com_erro += 1
                 print(f"erro: {exc}", file=erro)
                 continue
             if presas:
                 de_fora += presas
-                print(f"aviso: {marca} {rodada}: {presas} chamadas já estão no banco com erro e vieram sem erro no "
+                print(f"aviso: {no_log} {rodada}: {presas} chamadas já estão no banco com erro e vieram sem erro no "
                       "arquivo; o erro fica no banco (sem update), e o rótulo novo não entra", file=erro)
     if com_erro:
         print(f"erro: {com_erro} marcas e rodadas sem as classificações gravadas por inteiro. Gravar de novo completa "
@@ -516,6 +523,7 @@ def _argumentos() -> argparse.ArgumentParser:
     classifica.add_argument("--apply", action="store_true", help="chama as APIs de verdade (pagas)")
     grava = comandos.add_parser("gravar", help="grava os rótulos no banco (job gravar)")
     grava.add_argument("--dados", required=True, help="pasta com rodadas/")
+    grava.add_argument("--pools", help="pasta dos pools, que dá a posição de cada marca (padrão: config/geo)")
     return analisador
 
 
@@ -541,4 +549,4 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(executar(main))

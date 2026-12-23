@@ -99,12 +99,13 @@ describe("audiência potencial dos veículos na tela (MOT-514)", () => {
     render(<MesPronto materias={MATERIAS_DEMO} audiencias={{ tipo: "pronto", valor: [] }} />);
     expect(valor("audiencia")).toBe(T.sem_dado);
     expect(linha()).toContain("Veículos sem dado: 2 de 2.");
+    expect(document.querySelector('[data-indicador="audiencia"] [aria-live="polite"]')?.textContent).toContain("Veículos sem dado");
   });
 
   it("a leitura das audiências falha: só o indicador fica como não lido, com o motivo, e a página segue", async () => {
     const fonte: Fonte = { ...fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO), listarAudiencias: () => Promise.reject(new Error("caiu")) };
     render(<LinksDePr fonte={fonte} />);
-    expect(await screen.findByText(T.notas.audiencia_erro)).toBeTruthy();
+    expect((await screen.findByText(T.notas.audiencia_erro)).getAttribute("aria-live")).toBe("polite");
     expect(valor("audiencia")).toBe(T.nao_lido);
     expect(valor("insercoes")).toBe("2");
   });

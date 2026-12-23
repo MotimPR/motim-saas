@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+from motim_crawler.geo.log_publico import motivo_ilegivel
+
 FIRME_MARGEM = 0.08
 FIRME_RODADAS = 10
 INDICATIVO_MARGEM = 0.15
@@ -124,27 +126,32 @@ class TextoDaMarca:
                 "categoria_plural": self.categoria_plural, "neutro": self.neutro}
 
 
-def carregar_texto_da_marca(caminho: Path | str, nome: str) -> TextoDaMarca:
-    """O texto da marca. Arquivo ausente: texto neutro. Arquivo fora do formato: erro, para não sair frase errada."""
+def carregar_texto_da_marca(caminho: Path | str, nome: str, no_log: str | None = None) -> TextoDaMarca:
+    """O texto da marca. Arquivo ausente: texto neutro. Arquivo fora do formato: erro, para não sair frase errada.
+
+    ``no_log`` é como as mensagens chamam o arquivo (padrão: o nome dele). O monitor, de log público, passa a posição da
+    marca, porque o nome do arquivo é o dela.
+    """
     destino = Path(caminho)
+    no_log = no_log or destino.name
     try:
         dados = tomllib.loads(destino.read_bytes().decode("utf-8"))
     except FileNotFoundError:
         return TextoDaMarca(nome)
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise ErroTextoDaMarca(f"texto da marca ilegível em {destino}: {exc}") from None
+        raise ErroTextoDaMarca(f"{no_log}: texto da marca ilegível: {motivo_ilegivel(exc)}") from None
     chaves = {"artigo", "categoria", "categoria_plural", "artigo_categoria"}
     faltam, sobram = chaves - set(dados), set(dados) - chaves
     if faltam or sobram:
-        raise ErroTextoDaMarca(f"{destino.name}: chaves esperadas {', '.join(sorted(chaves))}"
+        raise ErroTextoDaMarca(f"{no_log}: chaves esperadas {', '.join(sorted(chaves))}"
                                + (f"; faltam {', '.join(sorted(faltam))}" if faltam else "")
-                               + (f"; desconhecidas {', '.join(sorted(sobram))}" if sobram else ""))
+                               + (f"; {len(sobram)} desconhecidas" if sobram else ""))
     for chave in ("artigo", "artigo_categoria"):
         if dados[chave] not in ("a", "o"):
-            raise ErroTextoDaMarca(f"{destino.name}: {chave} precisa ser \"a\" ou \"o\"")
+            raise ErroTextoDaMarca(f"{no_log}: {chave} precisa ser \"a\" ou \"o\"")
     for chave in ("categoria", "categoria_plural"):
         if not isinstance(dados[chave], str) or not dados[chave].strip():
-            raise ErroTextoDaMarca(f"{destino.name}: {chave} precisa ser texto não vazio")
+            raise ErroTextoDaMarca(f"{no_log}: {chave} precisa ser texto não vazio")
     return TextoDaMarca(nome, dados["artigo"], False, dados["categoria"].strip(), dados["categoria_plural"].strip(),
                         dados["artigo_categoria"])
 

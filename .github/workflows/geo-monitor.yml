@@ -22,7 +22,13 @@
 # log, o resumo da execução e os artefatos podem ser lidos por qualquer um):
 # - no log e no resumo da execução, só números de operação: chamadas, desfechos,
 #   custo, e o tipo de cada falha. Nada de presença, concorrente ou trecho de
-#   resposta (MOT-418, PR B; a leitura é do app);
+#   resposta (MOT-418, PR B; a leitura é do app). E nunca o nome de uma marca,
+#   que diria quem é cliente: o log diz a posição dela em config/geo, em ordem
+#   alfabética ("marca 2, pergunta 7"; o id da pergunta começa pelo nome). Vale
+#   para o que o runner imprime sozinho: o bloco env de cada passo, as saídas
+#   de passo e os arquivos do hashFiles no modo debug. Por isso a lista de dias
+#   coletados e os arquivos de painel usam a posição, e a entrada "marca" não
+#   passa por expressão nenhuma. Guarda: tests/test_geo_log_sem_marca.py;
 # - as respostas (JSONL), o arquivo de falhas e o de classificações da rodada, num único artefato
 #   CIFRADO (.gpg), guardado por 7 dias, para irem do job "rodar" ao job
 #   "gravar" da mesma execução e para o "Re-run job" do gravar. Cifra com a chave pública da variável
@@ -106,7 +112,7 @@ on:
   workflow_dispatch:
     inputs:
       marca:
-        description: "Só esta marca (o nome do arquivo do pool, sem .toml). Vazio = todas as de config/geo (hoje, só a MOTIM)"
+        description: "Só esta marca (o nome do arquivo do pool, sem .toml). O nome não aparece no log. Vazio = todas as de config/geo"
         required: false
         default: ""
       motores:
@@ -118,7 +124,7 @@ on:
         required: false
         default: ""
       rodada:
-        description: "Nome da rodada (AAAA-MM-DD, com sufixo opcional). Vazio = hoje, em Brasília"
+        description: "Nome da rodada (AAAA-MM-DD, com sufixo opcional). Aparece no log, que é público: nada de nome de marca no sufixo. Vazio = hoje, em Brasília"
         required: false
         default: ""
       so_gravar:
@@ -167,8 +173,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Só lê: quais marca:rodada sem sufixo já têm resposta no banco (MOT-452). Só na main, a única que grava; fora dela
-  # o environment recusaria o job, e não há dia do banco a proteger.
+  # Só lê: quais dias (posição da marca:rodada, sem sufixo) já têm resposta no banco (MOT-452). Só na main, a única que
+  # grava; fora dela o environment recusaria o job, e não há dia do banco a proteger.
   conferir:
     if: ${{ github.ref == 'refs/heads/main' && github.event.inputs.so_gravar != 'true' }}
     environment: geo-banco
@@ -198,16 +204,17 @@ jobs:
           lista="$(python -m motim_crawler.geo.banco --ja-coletadas)"
           codigo=$?
           set -e
-          formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
+          # A marca vai pela posição em config/geo: o formato só aceita número, então nenhum nome passa daqui.
+          formato='^([0-9]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
           if [ "$codigo" -ne 0 ] || ! [[ "$lista" =~ $formato ]]; then
             echo "::warning::Não deu para ler no banco os dias já coletados: a coleta segue sem essa conferência."
             echo "Não deu para ler no banco os dias já coletados: a coleta segue sem essa conferência." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           { echo "ja_coletadas=$lista"; echo "leu=sim"; } >> "$GITHUB_OUTPUT"
-          # Só a contagem e a janela (MOT-474, achado 30): o resumo é público, e a lista leva o nome das marcas. O log
-          # também é público, e nele a lista aparece, sim: o runner imprime o bloco env do passo "dia" (JA_COLETADAS),
-          # como já fazia no "rodar" antes do MOT-474; são marca e data, sem resposta nem presença. A janela
+          # Só a contagem e a janela (MOT-474, achado 30): a lista interessa ao "dia", não a quem lê. No log ela
+          # aparece, porque o runner imprime o bloco env do passo "dia" (JA_COLETADAS): são posição e data, sem o nome
+          # da marca, resposta nem presença. A janela
           # é a JANELA_JA_COLETADAS de banco.py (guarda em test_geo_workflow_publico). Na agendada, os dias da
           # janela que já rodaram têm que entrar na conta; 0 com dias coletados é a leitura que não trouxe nada.
           read -ra lidas <<< "$lista"
@@ -251,7 +258,7 @@ jobs:
       - name: Ver se o dia já foi coletado
         id: dia
         env:
-          MARCA: ${{ github.event.inputs.marca }}
+          # A entrada "marca" não entra aqui: o runner imprime este bloco no log público. O bash a lê do arquivo do evento.
           MOTORES: ${{ github.event.inputs.motores }}
           LIMITE: ${{ github.event.inputs.limite }}
           RODADA: ${{ github.event.inputs.rodada }}
@@ -263,9 +270,12 @@ jobs:
           AGENDA_DO_ARQUIVO: "17 15 * * *"
           # "sim" quando o conferir leu o banco (MOT-456); vazio quando a leitura falhou ou o conferir não rodou.
           LEU: ${{ needs.conferir.outputs.leu }}
-          # As marca:rodada sem sufixo que já têm resposta no banco (job conferir); vazio fora da main ou sem leitura.
+          # Os dias (posição da marca:rodada, sem sufixo) que já têm resposta no banco (job conferir); vazio fora da main ou
+          # sem leitura.
           JA_COLETADAS: ${{ needs.conferir.outputs.ja_coletadas }}
         run: |
+          # A entrada "marca" (vazia no schedule, que não tem entradas): lida do arquivo do evento, nunca impressa.
+          MARCA="$(python -c 'import json, os, sys; sys.stdout.write((json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8")).get("inputs") or {}).get("marca") or "")')"
           # O disparo do agendador externo (MOT-456) vale como a execução agendada: só no disparo manual e sem nenhuma
           # outra entrada. Com marca, motor, limite ou rodada, a hora marcada não diria que dia é aquele.
           if [ -n "$AGENDADA" ] && [ "$AGENDADA" != "false" ]; then
@@ -299,7 +309,7 @@ jobs:
           # O cron vem deste arquivo, não de quem dispara; a forma é conferida no Python (rodadas.rodada_agendada).
           if [ "$EVENTO" = "schedule" ]; then argumentos+=(--agenda "$AGENDA"); fi
           if [ "$AGENDADA" = "true" ]; then argumentos+=(--agenda "$AGENDA_DO_ARQUIVO"); fi
-          formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
+          formato='^([0-9]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'
           [[ "$JA_COLETADAS" =~ $formato ]] || { echo "lista de dias já coletados inválida"; exit 2; }
           if [ -n "$JA_COLETADAS" ]; then argumentos+=(--ja-coletadas "$JA_COLETADAS"); fi
           for motor in $MOTORES; do
@@ -530,31 +540,22 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
           set -euo pipefail
-          lista="$(python -c "from motim_crawler.geo.pool import carregar_pools; print(*[p.slug for p in carregar_pools('config/geo')], sep='\n')")"
-          mapfile -t marcas <<< "$lista"
-          [ "${#marcas[@]}" -gt 0 ] && [ -n "${marcas[0]}" ] || { echo "nenhuma marca em config/geo"; exit 1; }
-          argumentos=()
-          for slug in "${marcas[@]}"; do
-            [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }
-            argumentos+=(--marca "$slug")
-          done
-          python -m motim_crawler.geo.historico_banco --destino historico_geo "${argumentos[@]}"
+          # Todas as marcas de config/geo: nenhum nome passa pelo bash.
+          python -m motim_crawler.geo.historico_banco --destino historico_geo
       - name: Montar os painéis
         id: paineis
         if: ${{ !cancelled() && steps.historico.outcome == 'success' }}
         run: |
           set -euo pipefail
-          lista="$(python -c "from motim_crawler.geo.pool import carregar_pools; print(*[p.slug for p in carregar_pools('config/geo')], sep='\n')")"
-          mapfile -t marcas <<< "$lista"
-          [ "${#marcas[@]}" -gt 0 ] && [ -n "${marcas[0]}" ] || { echo "nenhuma marca em config/geo"; exit 1; }
+          total="$(python -m motim_crawler.geo contar)"
+          [ "$total" -ge 1 ] || { echo "nenhuma marca em config/geo"; exit 1; }
           mkdir -p paineis_geo
           # Uma marca que não monta (pool novo sem rodada da série, por exemplo) não impede as outras; o passo fica
-          # vermelho no fim.
+          # vermelho no fim. A marca e o arquivo vão pela posição em config/geo: o log é público.
           falhou=0
-          for slug in "${marcas[@]}"; do
-            [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "marca inválida"; exit 2; }
-            python -m motim_crawler.geo painel --dados historico_geo --marca "$slug" --json "paineis_geo/$slug.json" \
-              || { echo "::error::o painel de $slug não montou"; falhou=1; }
+          for ((posicao = 1; posicao <= total; posicao++)); do
+            python -m motim_crawler.geo painel --dados historico_geo --posicao "$posicao" --json "paineis_geo/$posicao.json" \
+              || { echo "::error::o painel da marca $posicao não montou"; falhou=1; }
           done
           exit "$falhou"
       # Só grava painel o cálculo do topo da main: o "Re-run" de uma execução antiga calcula com o código velho sobre o
