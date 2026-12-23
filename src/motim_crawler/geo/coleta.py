@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 
 from motim_crawler.geo import motores
 from motim_crawler.geo.config import ConfigGeo, ConfigMotor
+from motim_crawler.geo.log_publico import rotulo
 from motim_crawler.geo.pool import Pool, Prompt
 from motim_crawler.geo.rodadas import VERSAO_LINHA, Chave, Gravador
 from motim_crawler.http import Transporte
@@ -157,11 +158,21 @@ def _linha_de_falha(tarefa: Tarefa, rodada: str, config: ConfigGeo, desfecho: st
         "duracao_ms": duracao_ms}
 
 
+def _no_log(tarefa: Tarefa, posicoes: Mapping[str, int]) -> str:
+    """A tarefa no log público, sem o nome da marca nem o id da pergunta, que começa por ele: só as posições."""
+    pergunta = next((i for i, p in enumerate(tarefa.pool.prompts, 1) if p.id == tarefa.prompt.id), 0)
+    return f"{rotulo(tarefa.pool.slug, posicoes)}, pergunta {pergunta}, {tarefa.motor.nome}"
+
+
 def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapping[str, str], gravador: Gravador,
           transporte: Transporte, relogio: Relogio, dormir: Callable[[float], None] = time.sleep,
           perguntar: Callable[[motores.Pedido, Transporte], motores.Resposta] = motores.perguntar,
-          avisar: Callable[[str], None] | None = None, falhas: Gravador | None = None) -> Balanco:
-    """Faz as chamadas. ``gravador`` recebe as respostas; ``falhas``, quando há, uma linha por pergunta sem resposta."""
+          avisar: Callable[[str], None] | None = None, falhas: Gravador | None = None,
+          posicoes: Mapping[str, int] | None = None) -> Balanco:
+    """Faz as chamadas. ``gravador`` recebe as respostas; ``falhas``, quando há, uma linha por pergunta sem resposta.
+
+    ``avisar`` escreve no log público: a marca vai pela posição (``posicoes``, de ``pool.posicoes``), nunca pelo nome.
+    """
     balanco = Balanco()
     trava = threading.Lock()
     seguidas: Counter = Counter()
@@ -180,7 +191,7 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
         with trava:
             balanco.falhas.append((tarefa.chave, motivo))
         if avisar:
-            avisar(f"falhou {'/'.join(tarefa.chave)}: {so_o_tipo(motivo)}")
+            avisar(f"falhou {_no_log(tarefa, posicoes or {})}: {so_o_tipo(motivo)}")
         if falhas is None:
             return None
         duracao = None if inicio is None else int((time.monotonic() - inicio) * 1000)
@@ -191,7 +202,7 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
             with trava:
                 balanco.falhas_sem_linha += 1
             if avisar:
-                avisar(f"linha de falha não gravada {'/'.join(tarefa.chave)}: {type(exc).__name__}")
+                avisar(f"linha de falha não gravada {_no_log(tarefa, posicoes or {})}: {type(exc).__name__}")
             return None
         with trava:
             balanco.falhas_gravadas += 1
@@ -231,7 +242,7 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
                     else:
                         balanco.custo_usd += linha["custo_usd"]
                 if avisar:
-                    avisar(f"gravada {'/'.join(tarefa.chave)}: {resposta.desfecho}, {len(resposta.fontes)} fontes")
+                    avisar(f"gravada {_no_log(tarefa, posicoes or {})}: {resposta.desfecho}, {len(resposta.fontes)} fontes")
                 return None
             origem = "api" if todas_informadas else "estimado"
             if resposta.desfecho == motores.ERRO_CONTA:

@@ -44,10 +44,12 @@ O que elas provam:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -78,12 +80,14 @@ LINHAS_PERMITIDAS = frozenset({
     # O classificador (MOT-437): chama os juízes no passo pago e grava os rótulos no gravar.
     "python -m motim_crawler.geo.classificar_rodada classificar --dados saida_geo --apply",
     "python -m motim_crawler.geo.classificar_rodada gravar --dados saida_geo",
-    'python -m motim_crawler.geo.historico_banco --destino historico_geo "${argumentos[@]}"',
+    # Sem marca na linha de comando: os nomes não passam pelo bash (o log é público).
+    "python -m motim_crawler.geo.historico_banco --destino historico_geo",
     "mkdir -p paineis_geo",
-    'python -m motim_crawler.geo painel --dados historico_geo --marca "$slug" --json "paineis_geo/$slug.json" \\',
+    'python -m motim_crawler.geo painel --dados historico_geo --posicao "$posicao" '
+    '--json "paineis_geo/$posicao.json" \\',
     "python -m motim_crawler.geo.banco --paineis paineis_geo",
     # O formato da lista do conferir (MOT-452): o "*" é de regex, não glob; nenhuma pasta de texto claro.
-    "formato='^([a-z0-9-]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'",
+    "formato='^([0-9]+:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$'",
 })
 # A lista fechada das actions (MOT-442, achado 55): cada uma pinada pelo SHA do commit da tag do comentário. Uma action
 # nova (cache, pages, github-script) ou uma tag no lugar do SHA não passa.
@@ -108,7 +112,8 @@ IF_DO_RODAR = "${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}"
 IF_DO_PASSO_PAGO = "steps.dia.outputs.coletar == 'sim'"
 # O que cada passo recebe, comparado inteiro (MOT-474): as entradas do disparo só no "dia", que não tem segredo; o pago
 # só as 4 chaves e o interruptor.
-ENV_DO_DIA = {"MARCA": "${{ github.event.inputs.marca }}", "MOTORES": "${{ github.event.inputs.motores }}",
+# A entrada "marca" fica fora: o runner imprime o env no log público, e o bash a lê do arquivo do evento.
+ENV_DO_DIA = {"MOTORES": "${{ github.event.inputs.motores }}",
               "LIMITE": "${{ github.event.inputs.limite }}", "RODADA": "${{ github.event.inputs.rodada }}",
               "EVENTO": "${{ github.event_name }}", "AGENDA": "${{ github.event.schedule }}",
               "AGENDADA": "${{ github.event.inputs.agendada }}", "AGENDA_DO_ARQUIVO": "17 15 * * *",
@@ -615,7 +620,9 @@ def rodar_bash(tmp_path):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     falso = bin_ / "python"
+    # O "python -c" que lê o arquivo do evento roda de verdade; o falso é só para os módulos do projeto.
     falso.write_text('#!/bin/sh\n'
+                     'if [ "$1" = "-c" ]; then exec "$PYTHON_DE_VERDADE" "$@"; fi\n'
                      'echo "$*" >> "$CHAMADAS"\n'
                      'printf "[%s]" "$@" >> "$ARGUMENTOS"; echo >> "$ARGUMENTOS"\n'
                      'if [ -n "$SAIDA_PYTHON" ]; then printf "%s\\n" "$SAIDA_PYTHON"; fi\n'
@@ -634,7 +641,8 @@ def rodar_bash(tmp_path):
             arquivo.write_text("", encoding="utf-8")
         ambiente = {**os.environ, "PATH": str(bin_) + os.pathsep + os.environ.get("PATH", ""),
                     "CHAMADAS": chamadas.as_posix(), "ARGUMENTOS": argumentos.as_posix(), "CODIGO_PYTHON": "0",
-                    "CODIGO_CLASSIFICA": "0", "SAIDA_PYTHON": "", "GITHUB_OUTPUT": saida.as_posix(),
+                    "CODIGO_CLASSIFICA": "0", "SAIDA_PYTHON": "", "PYTHON_DE_VERDADE": Path(sys.executable).as_posix(),
+                    "GITHUB_OUTPUT": saida.as_posix(),
                     "GITHUB_STEP_SUMMARY": resumo.as_posix(), **env}
         feito = subprocess.run([_BASH, "--noprofile", "--norc", "-e", script.as_posix()],
                                env=ambiente, capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -655,12 +663,17 @@ def temporaria(tmp_path) -> Path:
 
 
 @pytest.fixture
-def rodar_o_dia(jobs, rodar_bash, temporaria):
+def rodar_o_dia(jobs, rodar_bash, temporaria, tmp_path):
     """Roda o bash do passo "dia" de verdade (MOT-474), com o código pedido na simulação."""
 
     def rodar(codigo_simulacao: int = 0, **entradas: str) -> _Execucao:
+        # A marca chega pelo arquivo do evento, como no GitHub. O schedule não tem "inputs".
+        marca = entradas.pop("MARCA", "")
+        evento = tmp_path / "evento.json"
+        evento.write_text(json.dumps({"schedule": "17 15 * * *"} if entradas.get("EVENTO") == "schedule"
+                                     else {"inputs": {"marca": marca}}), encoding="utf-8")
         return rodar_bash(_passo(jobs["rodar"], "dia")["run"],
-                          {"CODIGO_PYTHON": str(codigo_simulacao), "MARCA": "", "MOTORES": "", "LIMITE": "",
+                          {"CODIGO_PYTHON": str(codigo_simulacao), "GITHUB_EVENT_PATH": evento.as_posix(), "MOTORES": "", "LIMITE": "",
                            "RODADA": "", "EVENTO": "workflow_dispatch", "AGENDA": "", "AGENDADA": "", "LEU": "sim",
                            "AGENDA_DO_ARQUIVO": _passo(jobs["rodar"], "dia")["env"]["AGENDA_DO_ARQUIVO"],
                            "JA_COLETADAS": "",
@@ -911,10 +924,10 @@ def test_todo_passo_que_le_chave_de_ia_ou_confere_a_chave_tem_o_if_do_dia(jobs):
 def test_dia_ja_coletado_nao_deixa_o_pago_rodar(rodar_o_dia, temporaria):
     # Achado 35: o 3 da simulação vira "coletar=nao", verde, sem arquivo de argumentos; e com o "if" exato do passo
     # pago e do da chave (teste acima), nenhum dos dois roda. A simulação não leva --apply.
-    feito = rodar_o_dia(3, JA_COLETADAS="motim:2026-12-17", EVENTO="schedule", AGENDA="17 15 * * *")
+    feito = rodar_o_dia(3, JA_COLETADAS="1:2026-12-17", EVENTO="schedule", AGENDA="17 15 * * *")
     assert feito.codigo == 0
     assert feito.chamadas == ["-m motim_crawler.geo rodada --dados saida_geo --agenda 17 15 * * * --ja-coletadas "
-                              "motim:2026-12-17"]
+                              "1:2026-12-17"]
     assert feito.saida.splitlines() == ["coletar=nao"]
     assert feito.log.splitlines() == _JA_NO_BANCO_DIA
     assert feito.resumo.splitlines() == [_JA_NO_BANCO_RESUMO]
@@ -923,10 +936,10 @@ def test_dia_ja_coletado_nao_deixa_o_pago_rodar(rodar_o_dia, temporaria):
 
 def test_dia_por_coletar_deixa_os_argumentos_para_o_pago(rodar_o_passo):
     # A lista do conferir tem espaço e chega ao pago como um argumento só, e o cron da agenda também.
-    feito = rodar_o_passo(0, 0, "", JA_COLETADAS="motim:2026-12-16 motim:2026-12-17", EVENTO="schedule",
+    feito = rodar_o_passo(0, 0, "", JA_COLETADAS="1:2026-12-16 1:2026-12-17", EVENTO="schedule",
                           AGENDA="17 15 * * *")
     esperado = ("[-m][motim_crawler.geo][rodada][--dados][saida_geo][--agenda][17 15 * * *]"
-                "[--ja-coletadas][motim:2026-12-16 motim:2026-12-17]")
+                "[--ja-coletadas][1:2026-12-16 1:2026-12-17]")
     assert feito.dia.argumentos == [esperado]
     assert feito.argumentos == [esperado + "[--apply]"]
     # A reserva com o dia por coletar avisa que o agendador externo não coletou (MOT-456).
@@ -969,8 +982,8 @@ def _conferir(jobs, rodar_bash, codigo: int, lista: str) -> _Execucao:
 _CONTAGEM = "Conferência do banco: marca e dia já coletados (rodada sem sufixo) nos últimos 8 dias: {}."
 
 
-@pytest.mark.parametrize(("lista", "quantas"), [("", 0), ("motim:2026-12-17", 1),
-                                                ("motim:2026-12-16 motim:2026-12-17 beta:2026-12-17", 3)])
+@pytest.mark.parametrize(("lista", "quantas"), [("", 0), ("1:2026-12-17", 1),
+                                                ("1:2026-12-16 1:2026-12-17 2:2026-12-17", 3)])
 def test_o_conferir_escreve_so_a_contagem_no_resumo(jobs, rodar_bash, lista, quantas):
     # Achado 30: a lista vazia e a lista lida ficam distinguíveis no resumo, que é público: só o número, nunca a marca.
     feito = _conferir(jobs, rodar_bash, 0, lista)
@@ -1070,19 +1083,19 @@ def test_a_entrada_agendada_e_booleana_e_desligada_por_padrao(fluxo):
 
 def test_o_disparo_externo_passa_a_agenda_do_arquivo(rodar_o_passo):
     # O Worker dispara com agendada=true e nada mais: a rodada leva a data da hora marcada (MOT-445), como a agendada.
-    feito = rodar_o_passo(0, 0, "", AGENDADA="true", JA_COLETADAS="motim:2026-12-20")
+    feito = rodar_o_passo(0, 0, "", AGENDADA="true", JA_COLETADAS="1:2026-12-20")
     esperado = ("[-m][motim_crawler.geo][rodada][--dados][saida_geo][--agenda][17 15 * * *]"
-                "[--ja-coletadas][motim:2026-12-20]")
+                "[--ja-coletadas][1:2026-12-20]")
     assert feito.dia.argumentos == [esperado]
     assert feito.argumentos == [esperado + "[--apply]"]
     assert feito.codigo == 0
 
 
 def test_o_disparo_externo_num_dia_ja_coletado_nao_deixa_o_pago_rodar(rodar_o_dia, temporaria):
-    feito = rodar_o_dia(3, AGENDADA="true", JA_COLETADAS="motim:2026-12-21")
+    feito = rodar_o_dia(3, AGENDADA="true", JA_COLETADAS="1:2026-12-21")
     assert feito.codigo == 0
     assert feito.chamadas == ["-m motim_crawler.geo rodada --dados saida_geo --agenda 17 15 * * * --ja-coletadas "
-                              "motim:2026-12-21"]
+                              "1:2026-12-21"]
     assert feito.saida.splitlines() == ["coletar=nao"]
     assert list(temporaria.iterdir()) == []
 
@@ -1122,7 +1135,7 @@ _RESERVA_SEM_LEITURA = ("A execução agendada de reserva não leu o banco: nada
 
 
 @pytest.mark.parametrize("leu", ["", "nao", "SIM", " sim"])
-@pytest.mark.parametrize("lista", ["", "motim:2026-12-20"])
+@pytest.mark.parametrize("lista", ["", "1:2026-12-20"])
 def test_a_reserva_sem_leitura_do_banco_sai_vermelha_sem_chamar_nada(rodar_o_dia, temporaria, leu, lista):
     # Achado 4: com dois gatilhos por dia, a leitura que falhou faria a reserva pagar o pool de novo. "(a) Reserva
     # não paga": sem o "leu=sim" do conferir, a reserva para antes de qualquer python, vermelha.
@@ -1143,7 +1156,7 @@ def test_sem_leitura_o_disparo_externo_e_o_manual_coletam_como_em_17_12(rodar_o_
 
 
 def test_a_reserva_com_o_dia_ja_coletado_nao_avisa(rodar_o_dia):
-    feito = rodar_o_dia(3, EVENTO="schedule", AGENDA="17 15 * * *", JA_COLETADAS="motim:2026-12-21")
+    feito = rodar_o_dia(3, EVENTO="schedule", AGENDA="17 15 * * *", JA_COLETADAS="1:2026-12-21")
     assert feito.saida.splitlines() == ["coletar=nao"]
     assert _RESERVA_COLETA not in feito.log + feito.resumo
 
