@@ -136,7 +136,7 @@ def test_sem_lista_coleta(rodar):
 @pytest.mark.parametrize("lista", ["1", "1:2026-12-17-b", "acme:2026-12-17", "1:2026-12-17;x",
                                    "1:17-12-2026", "0:2026-12-17", "3:2026-12-17", "-1:2026-12-17"])
 def test_lista_fora_do_formato_e_recusada_sem_chamar_nada(rodar, lista):
-    codigo, _, erro, transporte = rodar(QUINTA, "--ja-coletadas", lista)
+    codigo, _, erro, transporte = rodar(QUINTA, f"--ja-coletadas={lista}")  # com "=": o Python 3.12 leria "-1:..." como opção
     assert codigo == SAIDA_ARGUMENTO and "--ja-coletadas" in erro and transporte.chamadas == []
     assert "acme" not in erro
 
