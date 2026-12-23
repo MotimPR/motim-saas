@@ -445,3 +445,16 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
   .cockpit { padding: 0 16px 64px; }
   .cockpit-topo { padding: 0 16px; }
 }
+
+/* Taxas do Cockpit (MOT-522): abaixo do Painel, com a mesma margem; o espaço do fim da página passa para elas. */
+.cockpit:has(+ .cockpit-taxas) { padding-bottom: 0; }
+.cockpit-taxas { padding: 0 24px 96px; max-width: 1180px; }
+.cockpit-taxas > .bloco-cockpit { margin-top: 24px; border-top: 2px solid var(--tinta); }
+.tabela-taxas td { vertical-align: top; }
+.tabela-taxas td:first-child { overflow-wrap: anywhere; min-width: 104px; }
+.tabela-taxas td.d { white-space: nowrap; }
+.tabela-taxas .pequeno { display: block; }
+@media (max-width: 767px) {
+  .cockpit-taxas { padding: 0 16px 64px; }
+  .tabela-taxas td.d { white-space: normal; }
+}
