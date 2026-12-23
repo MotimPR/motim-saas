@@ -10,11 +10,14 @@
 -- O que faz, numa transação:
 --   1. banco_central.texto_sem_conexao(text): verdadeiro só quando o texto INTEIRO é "sem conexão", sem olhar caixa,
 --      acento, espaço nem pontuação. "Estou sem conexão, me liga amanhã" é resposta e continua 'humana'.
---   2. carga_central_diaria: esse texto entra como 'registro_time' (anotação do time, valor que o check da tabela já
---      aceita), a menos que a análise diga interesse, recusa ou indicação: aí a pessoa respondeu, e segue 'humana'.
---      Quando a célula muda de "sem conexão" para uma resposta de verdade, ou o contrário, o tipo muda junto, mesmo sem
---      análise nova (antes, só a análise reclassificava, e a resposta que chegasse depois ficaria escondida). Resposta com
---      interesse já registrado não vira anotação. Tipo ajustado à mão segue valendo enquanto o texto não muda.
+--   2. carga_central_diaria: esse texto, sem nenhuma análise, entra como 'registro_time' (anotação do time, valor que o
+--      check da tabela já aceita). Com qualquer análise escrita ("Não quer ser contatado", "Quer reunião na quinta"),
+--      segue a regra de antes: a função só reconhece alguns começos de frase, e na dúvida a pessoa conta como resposta.
+--      Quando a célula muda de "sem conexão" para uma resposta de verdade, o tipo muda junto, mesmo sem análise nova
+--      (antes, só a análise reclassificava, e a resposta que chegasse depois ficaria escondida). O contrário não vale:
+--      quem já está como 'humana', pela cópia ou à mão, não vira anotação porque uma ligação seguinte não completou.
+--      E o interesse 'nao' só sai com uma análise nova que diga outro interesse; apagar ou trocar a análise por um texto
+--      que a função não reconhece não devolve à Fila quem disse "não quero" (defeito de antes, achado na revisão da 162).
 --   3. As 28 linhas gravadas nas cargas 53 e 57 passam de 'humana' para 'registro_time'. Só o tipo muda: o texto, o toque
 --      e a inscrição ficam. A auditoria guarda o antes e o depois de cada linha, e banco_central.restaurar(id) desfaz.
 -- O toque não muda: segue 'planejado', não conta como enviado, e a pessoa continua na Fila, sem o "respondeu".
@@ -29,8 +32,9 @@
 -- Ensaio: banco_central/testes/copia_diaria/3_sem_conexao.sql e mutantes_3.py.
 
 set local lock_timeout = '15s';
--- nenhuma cópia grava resposta entre a contagem e a correção
-lock table banco_central.respostas in share row exclusive mode;
+-- Nenhuma cópia grava resposta entre a contagem e a correção. A cópia insere em cargas logo no começo: com cargas na
+-- trava, a migração espera (e desiste no prazo) também a que ainda não chegou às respostas.
+lock table banco_central.cargas, banco_central.respostas in share row exclusive mode;
 
 -- 1. O texto -------------------------------------------------------------------------------------------------------
 
@@ -79,22 +83,29 @@ begin
   [$v$                        else t#>>'{resposta,interesse}' end;
 $v$,
    $n$                        else t#>>'{resposta,interesse}' end;
-          -- MOT-540: "sem conexão" é a ligação que não completou, anotada pelo time; só é resposta se a análise disser
-          -- interesse, recusa ou indicação
-          if v_tipo = 'humana' and v_int is null and texto_sem_conexao(t#>>'{resposta,texto}') then
+          -- MOT-540: "sem conexão" é a ligação que não completou, anotada pelo time; com qualquer análise escrita, conta
+          -- como resposta (o v_int só reconhece alguns começos de frase)
+          if v_tipo = 'humana' and v_int is null and nullif(btrim(t#>>'{resposta,analise}'), '') is null
+             and texto_sem_conexao(t#>>'{resposta,texto}') then
             v_tipo := 'registro_time';
           end if;
 $n$],
-  -- a célula que muda de "sem conexão" para resposta, ou o contrário, reclassifica
+  -- a célula que muda de "sem conexão" para resposta reclassifica; a resposta que existe não vira anotação
   [$v$              tipo = case when vr.analise is distinct from t#>>'{resposta,analise}' then v_tipo else vr.tipo end,
 $v$,
-   $n$              tipo = case when vr.analise is distinct from t#>>'{resposta,analise}' then v_tipo
-                          -- MOT-540: o texto deixou de ser "sem conexão" (a pessoa respondeu), ou passou a ser; quem já
-                          -- tem interesse registrado respondeu, e não vira anotação
+   $n$              -- MOT-540: quem já respondeu não vira anotação porque a ligação seguinte não completou
+              tipo = case when v_tipo = 'registro_time' and vr.tipo = 'humana' then vr.tipo
+                          when vr.analise is distinct from t#>>'{resposta,analise}' then v_tipo
+                          -- MOT-540: o texto deixou de ser "sem conexão": a pessoa respondeu
                           when texto_sem_conexao(vr.resumo) and not texto_sem_conexao(t#>>'{resposta,texto}') then v_tipo
-                          when texto_sem_conexao(t#>>'{resposta,texto}') and not texto_sem_conexao(vr.resumo)
-                               and vr.interesse is null then v_tipo
                           else vr.tipo end,
+$n$],
+  -- o "não quero" não se perde quando a análise é apagada ou trocada por um texto sem interesse reconhecido
+  [$v$              interesse = case when vr.analise is distinct from t#>>'{resposta,analise}' then v_int else vr.interesse end,
+$v$,
+   $n$              -- MOT-540: o "não quero" só sai com uma análise que diga outro interesse
+              interesse = case when vr.interesse = 'nao' and v_int is null then vr.interesse
+                               when vr.analise is distinct from t#>>'{resposta,analise}' then v_int else vr.interesse end,
 $n$]]);
 end $$;
 
@@ -115,8 +126,10 @@ begin
   end if;
   select coalesce(array_agg(r.id order by r.id), '{}') into v_ids
     from banco_central.respostas r
-   where r.tipo = 'humana' and r.interesse is null and banco_central.texto_sem_conexao(r.resumo);
-  if v_ids = '{}' and (select count(*) from banco_central.respostas r where r.id = any (c_ids) and r.tipo = 'registro_time') = cardinality(c_ids) then
+   where r.tipo = 'humana' and r.interesse is null and nullif(btrim(r.analise), '') is null
+     and banco_central.texto_sem_conexao(r.resumo);
+  -- outra linha 'humana' com esse texto pode existir depois: é a de quem respondeu antes da ligação que não completou
+  if (select count(*) from banco_central.respostas r where r.id = any (c_ids) and r.tipo = 'registro_time') = cardinality(c_ids) then
     raise notice 'repositorio_19: as % linhas já estão corrigidas; nada a fazer', cardinality(c_ids);
     return;
   end if;
@@ -134,7 +147,7 @@ begin
     join banco_central.cadencias c on c.id = i.cadencia_id
     join banco_central.estrategias e on e.id = c.estrategia_id
    where r.id = any (c_ids) and r.fonte = 'central' and r.excluido_em is null
-     and r.recebida_em is null and r.analise is null  -- sem interesse já é condição da contagem acima
+     and r.recebida_em is null  -- sem interesse e sem análise já são condição da contagem acima
      and t.envio = 'planejado' and t.excluido_em is null and i.excluido_em is null and e.codigo = 'superminas';
   if v_formato <> 28 or v_telefone <> 26 or v_sem_canal <> 2 then
     raise exception 'repositorio_19: das 28 linhas, % no formato medido (% no Telefone, % sem canal; esperado 28, 26 e 2); nada mudou',
@@ -151,7 +164,8 @@ begin
 
   if n <> 28
      or exists (select 1 from banco_central.respostas r
-                 where r.tipo = 'humana' and r.interesse is null and banco_central.texto_sem_conexao(r.resumo))
+                 where r.tipo = 'humana' and r.interesse is null and nullif(btrim(r.analise), '') is null
+                   and banco_central.texto_sem_conexao(r.resumo))
      or (select count(*) from banco_central.auditoria a
           where a.id > v_aud and a.tabela = 'respostas' and a.operacao = 'UPDATE' and (a.chave ->> 'id')::bigint = any (c_ids)
             and a.antes ->> 'tipo' = 'humana' and a.depois ->> 'tipo' = 'registro_time'

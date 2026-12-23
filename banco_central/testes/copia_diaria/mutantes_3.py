@@ -5,8 +5,8 @@ Uso, da raiz do repositório: python -I banco_central/testes/copia_diaria/mutant
 Sobe um Postgres 17 descartável (Docker, --rm, jit desligado), monta uma vez a cadeia inteira de migrações sem a
 repositorio_19 e, para cada mutante, copia esse banco, aplica o arquivo mutado e roda o ensaio com ele. Mutante que não
 aplica, ou que para o ensaio sem FALHOU, conta como erro, não como morto. Sai 0 só se todos morrerem e o original passar.
-Fora da lista, por não dar para provar neste ensaio: o lock table (pede duas sessões) e as conferências finais da
-correção (só disparam se o próprio update errar).
+Fora da lista, por serem equivalentes: o v_tipo = 'humana' da anotação (sem análise, o tipo é sempre 'humana') e o revoke
+repetido na função da carga (o create or replace preserva os grants). O prazo do lock_timeout não é medido.
 """
 
 import io
@@ -24,15 +24,19 @@ ARQ = next(iter(sorted(MIG.glob("*_repositorio_19_*.sql"))), None) or next(MIG.g
 NOME = f"copia3-mutantes-{os.getpid()}"
 PARALELO = 4
 
-ENTRADA = """          if v_tipo = 'humana' and v_int is null and texto_sem_conexao(t#>>'{resposta,texto}') then
+ENTRADA = """          if v_tipo = 'humana' and v_int is null and nullif(btrim(t#>>'{resposta,analise}'), '') is null
+             and texto_sem_conexao(t#>>'{resposta,texto}') then
             v_tipo := 'registro_time';
           end if;
 """
-VIROU_RESPOSTA = ("                          when texto_sem_conexao(vr.resumo) and not "
-                  "texto_sem_conexao(t#>>'{resposta,texto}') then v_tipo\n")
-VIROU_ANOTACAO = """                          when texto_sem_conexao(t#>>'{resposta,texto}') and not texto_sem_conexao(vr.resumo)
-                               and vr.interesse is null then v_tipo
+SEM_ANALISE = " and nullif(btrim(t#>>'{resposta,analise}'), '') is null\n"
+JA_RESPONDEU = "when v_tipo = 'registro_time' and vr.tipo = 'humana' then vr.tipo\n                          when"
+VIROU_RESPOSTA = "when texto_sem_conexao(vr.resumo) and not texto_sem_conexao(t#>>'{resposta,texto}') then v_tipo"
+NAO_QUERO = "when vr.interesse = 'nao' and v_int is null then vr.interesse\n                               when"
+LISTA = """   where r.tipo = 'humana' and r.interesse is null and nullif(btrim(r.analise), '') is null
+     and banco_central.texto_sem_conexao(r.resumo);
 """
+TRAVA = "lock table banco_central.cargas, banco_central.respostas in"
 
 # (nome, trecho original, trecho mutado): o trecho original tem de aparecer exatamente uma vez no arquivo.
 MUTANTES = [
@@ -49,17 +53,24 @@ MUTANTES = [
      "revoke all on function banco_central.texto_sem_conexao(text) from public, anon, authenticated, service_role;\n", ""),
     # a cópia
     ("tipo_falha_entrega", "            v_tipo := 'registro_time';", "            v_tipo := 'falha_entrega';"),
-    ("ignora_interesse", "if v_tipo = 'humana' and v_int is null and texto", "if v_tipo = 'humana' and texto"),
-    ("ignora_analise_de_falha", "if v_tipo = 'humana' and v_int is null and texto", "if v_int is null and texto"),
-    ("toda_resposta_sem_interesse", " and texto_sem_conexao(t#>>'{resposta,texto}') then\n            v_tipo", " then\n            v_tipo"),
-    ("resposta_depois_da_anotacao_escondida", VIROU_RESPOSTA, ""),
-    ("anotacao_reclassifica_o_ajuste_a_mao", "when texto_sem_conexao(vr.resumo) and not texto_sem_conexao(t#>>'{resposta,texto}') then v_tipo",
-     "when texto_sem_conexao(vr.resumo) then v_tipo"),
-    ("toda_mudanca_reclassifica", "when texto_sem_conexao(vr.resumo) and not texto_sem_conexao(t#>>'{resposta,texto}') then v_tipo",
-     "when not texto_sem_conexao(t#>>'{resposta,texto}') then v_tipo"),
-    ("celula_que_virou_anotacao_fica_humana", VIROU_ANOTACAO, ""),
-    ("anotacao_apaga_interessado", "\n                               and vr.interesse is null then v_tipo", " then v_tipo"),
-    ("anotacao_igual_reclassifica", " and not texto_sem_conexao(vr.resumo)\n", "\n"),
+    ("ignora_interesse", "if v_tipo = 'humana' and v_int is null and nullif", "if v_tipo = 'humana' and nullif"),
+    ("ignora_a_analise", SEM_ANALISE, "\n"),
+    ("analise_em_branco_conta", SEM_ANALISE, " and t#>>'{resposta,analise}' is null\n"),
+    ("toda_resposta_sem_analise", "             and texto_sem_conexao(t#>>'{resposta,texto}') then\n", "             then\n"),
+    ("resposta_vira_anotacao", JA_RESPONDEU, JA_RESPONDEU.replace("then vr.tipo", "then v_tipo")),
+    ("humana_perde_com_a_analise_apagada", JA_RESPONDEU, "when"),
+    ("automatica_nao_vira_anotacao", JA_RESPONDEU, JA_RESPONDEU.replace(" and vr.tipo = 'humana'", "")),
+    ("resposta_depois_da_anotacao_escondida", "                          " + VIROU_RESPOSTA + "\n", ""),
+    ("anotacao_reclassifica_o_ajuste_a_mao", VIROU_RESPOSTA, "when texto_sem_conexao(vr.resumo) then v_tipo"),
+    ("toda_mudanca_reclassifica", VIROU_RESPOSTA, "when not texto_sem_conexao(t#>>'{resposta,texto}') then v_tipo"),
+    ("nao_quero_se_perde", NAO_QUERO, "when"),
+    ("nao_quero_nunca_sai", NAO_QUERO, NAO_QUERO.replace(" and v_int is null", "")),
+    ("todo_interesse_congela", NAO_QUERO, NAO_QUERO.replace("vr.interesse = 'nao'", "vr.interesse is not null")),
+    # a função que a migração encontra, e as outras sessões
+    ("troca_sem_conferir", "    if n <> 1 then\n", "    if false then\n"),
+    ("sem_checar_o_mot_471", "::regprocedure)) = 0 then", "::regprocedure)) < 0 then"),
+    ("trava_sem_cargas", TRAVA, "lock table banco_central.respostas in"),
+    ("trava_sem_respostas", TRAVA, "lock table banco_central.cargas in"),
     # a correção: as travas
     ("sem_trava_da_lista", "  if v_ids <> c_ids then", "  if false then"),
     ("lista_so_pelo_tamanho", "  if v_ids <> c_ids then", "  if cardinality(v_ids) < 28 then"),
@@ -68,15 +79,16 @@ MUTANTES = [
     ("sem_trava_do_sem_canal", " or v_sem_canal <> 2 then", " then"),
     ("formato_sem_fonte", " and r.fonte = 'central' and r.excluido_em is null", " and r.excluido_em is null"),
     ("formato_com_excluida", " and r.fonte = 'central' and r.excluido_em is null", " and r.fonte = 'central'"),
-    ("formato_com_data", "     and r.recebida_em is null and r.analise is null", "     and r.analise is null"),
-    ("formato_com_analise", "     and r.recebida_em is null and r.analise is null", "     and r.recebida_em is null"),
-    ("lista_com_interesse", "   where r.tipo = 'humana' and r.interesse is null and banco_central.texto_sem_conexao(r.resumo);\n  if",
-     "   where r.tipo = 'humana' and banco_central.texto_sem_conexao(r.resumo);\n  if"),
+    ("formato_com_data", "     and r.recebida_em is null  --", "     --"),
+    ("lista_com_interesse", LISTA, LISTA.replace(" and r.interesse is null", "")),
+    ("lista_com_analise", LISTA, LISTA.replace(" and nullif(btrim(r.analise), '') is null", "")),
     ("formato_toque_enviado", "     and t.envio = 'planejado' and t.excluido_em is null", "     and t.excluido_em is null"),
     ("formato_toque_excluido", " and t.excluido_em is null and i.excluido_em is null", " and i.excluido_em is null"),
     ("formato_inscricao_excluida", " and t.excluido_em is null and i.excluido_em is null", " and t.excluido_em is null"),
     ("formato_toque_de_outra", "on t.id = r.toque_id and t.inscricao_id = r.inscricao_id", "on t.id = r.toque_id"),
     ("formato_outra_estrategia", " and e.codigo = 'superminas';", ";"),
+    ("sem_conferencia_final", "    raise exception 'repositorio_19: a correção não ficou como esperado (% linha(s)); nada mudou', n;", "    null;"),
+    ("conferencia_final_sem_o_texto", "\n            and a.antes - array['tipo', 'atualizado_em', 'atualizado_por'] = a.depois - array['tipo', 'atualizado_em', 'atualizado_por']", ""),
     # a correção: o que muda e o registro
     ("corrige_nada", "  update banco_central.respostas set tipo = 'registro_time' where id = any (c_ids);\n  get diagnostics n = row_count;\n",
      "  n := 28; return;\n"),
