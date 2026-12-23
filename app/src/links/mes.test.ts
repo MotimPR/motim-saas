@@ -188,3 +188,68 @@ describe("audiência potencial dos veículos (MOT-514)", () => {
     expect(r).toEqual({ valor: 6, veiculos: 5, semDado: 2, soOutraMedida: 0, meses: ["2026-09", "2026-10"] });
   });
 });
+
+describe("cada site conta uma vez (MOT-541)", () => {
+  const a = (veiculo: string, site: string | null, valor: number | string, campos: Partial<Audiencia> = {}): Audiencia => ({
+    veiculo,
+    metrica: "trafego_de_busca",
+    mes_referencia: "2026-10-01",
+    valor,
+    fonte: "semrush",
+    site,
+    base: "br",
+    ...campos,
+  });
+
+  it("dois veículos no mesmo site, os dois com matéria no mês, não dobram a audiência", () => {
+    const ms = [m(1, { veiculo: "Jornal Exemplo" }), m(2, { veiculo: "Exemplo Jornal" }), m(3, { veiculo: "Revista Modelo" })];
+    const medicoes = [a("Jornal Exemplo", "jornal.example", 1000), a("Exemplo Jornal", "jornal.example", 1000), a("Revista Modelo", "revista.example", 200)];
+    expect(indicadoresDoMes(ms, "2026-10", medicoes).audiencia).toEqual({ valor: 1200, veiculos: 3, semDado: 0, soOutraMedida: 0, meses: ["2026-10"] });
+    // o mesmo valor em sites diferentes soma os dois
+    expect(audienciaDoMes(["A", "B"], [a("A", "a.example", 1000), a("B", "b.example", 1000)], "2026-10").valor).toBe(2000);
+  });
+
+  it("no mesmo site com medições de meses diferentes, vale a mais nova, em qualquer ordem", () => {
+    const lista = [a("A", "a.example", 5, { mes_referencia: "2026-08-01" }), a("B", "a.example", 7, { mes_referencia: "2026-09-01" })];
+    for (const l of [lista, [...lista].reverse()]) {
+      expect(audienciaDoMes(["A", "B"], l, "2026-10")).toEqual({ valor: 7, veiculos: 2, semDado: 0, soOutraMedida: 0, meses: ["2026-09"] });
+    }
+  });
+
+  it("com o portal e a parte no mês, entra só o portal; só com a parte, entra a parte", () => {
+    const portal = a("Portal", "portal.example", 100);
+    for (const site of ["folha.portal.example", "portal.example/secao", "x.folha.portal.example/secao"]) {
+      const parte = a("Folha", site, 30, { mes_referencia: "2026-09-01" });
+      for (const l of [[portal, parte], [parte, portal]]) {
+        expect(audienciaDoMes(["Portal", "Folha"], l, "2026-10"), site).toEqual({ valor: 100, veiculos: 2, semDado: 0, soOutraMedida: 0, meses: ["2026-10"] });
+      }
+      expect(audienciaDoMes(["Folha"], [portal, parte], "2026-10").valor, site).toBe(30);
+    }
+  });
+
+  it("nome parecido não é parte: outro domínio que termina igual e duas seções do mesmo portal somam", () => {
+    expect(audienciaDoMes(["A", "B"], [a("A", "portal.example", 100), a("B", "meuportal.example", 30)], "2026-10").valor).toBe(130);
+    expect(audienciaDoMes(["A", "B"], [a("A", "portal.example/a", 100), a("B", "portal.example/b", 30)], "2026-10").valor).toBe(130);
+  });
+
+  it("portal com zero medido não tira a parte da conta", () => {
+    const r = audienciaDoMes(["Portal", "Folha"], [a("Portal", "portal.example", 0), a("Folha", "folha.portal.example", 30)], "2026-10");
+    expect(r).toMatchObject({ valor: 30, semDado: 1 });
+  });
+
+  it("zero medido é sem dado, não volta para a medição mais velha nem conta como outra medida", () => {
+    const l = [a("A", "a.example", 0), a("A", "a.example", 500, { mes_referencia: "2026-09-01" }), a("A", null, 9, { metrica: "visitas", base: null })];
+    expect(audienciaDoMes(["A"], l, "2026-10")).toEqual({ valor: null, veiculos: 1, semDado: 1, soOutraMedida: 0, meses: [] });
+  });
+
+  it("outra métrica com zero não conta como outra medida, e valor vazio não é medição", () => {
+    expect(audienciaDoMes(["A"], [a("A", null, 0, { metrica: "visitas", base: null })], "2026-10")).toMatchObject({ semDado: 1, soOutraMedida: 0 });
+    const l = [a("A", "a.example", ""), a("A", "a.example", 5, { mes_referencia: "2026-09-01" })];
+    expect(audienciaDoMes(["A"], l, "2026-10").valor).toBe(5);
+  });
+
+  it("medição de outra base de país não entra na soma e conta como outra medida", () => {
+    const l = [a("A", "a.example", 900, { base: "us" }), a("B", "b.example", 10)];
+    expect(audienciaDoMes(["A", "B"], l, "2026-10")).toEqual({ valor: 10, veiculos: 2, semDado: 1, soOutraMedida: 1, meses: ["2026-10"] });
+  });
+});

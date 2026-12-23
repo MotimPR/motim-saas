@@ -2,7 +2,7 @@
 # Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479), saas_clipping_3 (MOT-490) e saas_clipping_4
 # (MOT-511) num Postgres 17
 # descartável (Docker), sem tocar o Supabase.
-# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [5] [6]   (sem argumento, todos)
+# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [5] [6] [7]   (sem argumento, todos)
 # Aplica o pedaço do auth do Supabase que o ensaio usa (saas_geo/0_auth_minimo_local.sql), a saas_geo_1 a saas_geo_4 (a
 # regra de saas.e_membro() que vale em produção desde 17/12/2026) e a saas_clipping_1, e roda o ensaio 1; depois aplica
 # a saas_clipping_2 e roda o ensaio 2, com a tabela casos_url_canonica.json (a mesma do teste do Python).
@@ -19,6 +19,8 @@
 # corrigir recriadas têm de se comportar como antes. Pede o 4 na mesma chamada: run_local.sh 4 5.
 # O 6 aplica a saas_clipping_6 (MOT-514) e roda o ensaio 6 (a audiência dos veículos). Sozinho ("6"), roda sem a
 # saas_clipping_4: a 6 não depende dela. MIGRACAO6=<arquivo> troca a saas_clipping_6 ensaiada.
+# O 7 aplica a saas_clipping_7 (MOT-541) e roda o ensaio 7 (o site do veículo e da medição). Pede o 6: run_local.sh 6 7.
+# MIGRACAO7=<arquivo> troca a saas_clipping_7 ensaiada.
 # Sai 0 só se todos os casos dos ensaios pedidos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -67,7 +69,7 @@ sys.exit(1 if falhas or faltam else 0)
 ' "$1" "${2:-12}"
 }
 
-ensaios="${*:-1 2 3 4 5 6}"
+ensaios="${*:-1 2 3 4 5 6 7}"
 rc=0
 case " $ensaios " in *" 1 "*)
   { rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true; } | conferir 1 || rc=1 ;;
@@ -222,5 +224,28 @@ case " $ensaios " in *" 6 "*)
   esac
   rodar -1 < "${MIGRACAO6:-$mig/a_aplicar/saas_clipping_6_audiencia_dos_veiculos.sql}"
   { rodar < "$aqui/6_audiencia_dos_veiculos.sql" 2>&1 || true; } | conferir 6 10 || rc=1 ;;
+esac
+case " $ensaios " in *" 7 "*)
+  # A saas_clipping_7 (MOT-541) vem depois da 6, na mesma chamada. Antes dela, a trava: com medição gravada, ela recusa.
+  case " $ensaios " in *" 6 "*) ;; *) echo "o ensaio 7 pede o 6 na mesma chamada: run_local.sh 6 7"; exit 2 ;; esac
+  mig7="${MIGRACAO7:-$mig/a_aplicar/saas_clipping_7_site_do_veiculo.sql}"
+  if saida="$({ printf "begin;\ninsert into clipping.veiculo_audiencia (veiculo_id, metrica, mes_referencia, valor, fonte) select min(id), 'visitas', '2026-01-01', 1, 'semrush' from clipping.veiculos;\n"
+                cat "$mig7"; printf '\nrollback;\n'; } | rodar 2>&1)" || ! printf '%s' "$saida" | grep -q "MOT-541: já há medição gravada"; then
+    echo "TRAVA saas_clipping_7: NÃO RECUSOU a tabela com medição"; rc=1
+  else
+    echo "TRAVA saas_clipping_7: ok, recusa a tabela com medição"
+  fi
+  rodar -1 < "$mig7"
+  { rodar < "$aqui/7_site_do_veiculo.sql" 2>&1 || true; } | conferir 7 14 || rc=1
+  # A corrida: com uma matéria sendo gravada (a chave estrangeira trava o veículo), o preenchimento não pode esperar por ela
+  printf "%s\n" "begin;" "insert into clipping.materias (marca, veiculo_id, url_original, url_canonica, titulo, publicado_em, tipo_conteudo, origem)" \
+    "select (select min(marca) from clipping.clientes), min(id), 'https://corrida7.test/1', 'https://corrida7.test/1', 'x', '2026-10-01', 'materia', 'ensaio' from clipping.veiculos where site_preenchimento is null;" \
+    "select pg_advisory_lock(541);" "select pg_sleep(8);" "rollback;" | rodar >/dev/null 2>&1 &
+  carga7=$!
+  saida="$(printf "%s\n" "do \$\$ begin for i in 1..60 loop exit when exists (select 1 from pg_locks where locktype = 'advisory' and objid = 541); perform pg_sleep(0.1); if i = 60 then raise exception 'a carga nao comecou'; end if; end loop; end \$\$;" \
+    "begin;" "set local lock_timeout = '2s';" "select 'PREENCHEU ' || clipping.preencher_sites();" "rollback;" | rodar 2>&1)" || true
+  wait "$carga7" || true
+  if printf '%s' "$saida" | grep -q "PREENCHEU [0-9]"; then echo "CORRIDA saas_clipping_7: ok, o preenchimento não espera a carga de matérias"
+  else echo "CORRIDA saas_clipping_7: FALHOU: $saida"; rc=1; fi ;;
 esac
 exit $rc

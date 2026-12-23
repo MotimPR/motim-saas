@@ -137,7 +137,7 @@
       "tier_sem": "Falta o tier nas matérias e nos veículos.",
       "entrevistas_sem": "O cadastro ainda não tem como marcar uma entrevista.",
       "backlinks_sem": "Falta marcar o backlink nas matérias.",
-      "audiencia": "Tráfego de busca estimado (Semrush), cada veículo contado uma vez. Medição de {meses}.",
+      "audiencia": "Tráfego de busca estimado no Brasil (Semrush), cada site contado uma vez. Medição de {meses}.",
       "audiencia_sem": "Ainda não há medição de tráfego de busca (Semrush) destes veículos no mês nem nos {meses} meses anteriores.",
       "audiencia_sem_dado": "Veículos sem dado: {n} de {total}.",
       "audiencia_outra_medida": "Destes, com outra medida, fora da soma: {n}.",

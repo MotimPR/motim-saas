@@ -89,7 +89,7 @@ describe("audiência potencial dos veículos na tela (MOT-514)", () => {
     render(<MesPronto materias={MATERIAS_DEMO} audiencias={{ tipo: "pronto", valor: AUDIENCIAS_DEMO }} />);
     expect(valor("audiencia")).toBe((1200000).toLocaleString("pt-BR"));
     expect(linha()).toContain("Audiência potencial dos veículos");
-    expect(linha()).toContain("Tráfego de busca estimado (Semrush), cada veículo contado uma vez. Medição de out/2026.");
+    expect(linha()).toContain("Tráfego de busca estimado no Brasil (Semrush), cada site contado uma vez. Medição de out/2026.");
     expect(linha()).toContain("Veículos sem dado: 1 de 2.");
     expect(linha()).toContain("fora da soma: 1.");
     expect(document.body.textContent).not.toMatch(/R\$|Impactos/);
