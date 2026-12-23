@@ -33,17 +33,21 @@
 --
 -- Dado pessoal: o porta-voz é nome e cargo. Quem sai do cliente fica com ativo = false. Para apagar a pessoa a pedido
 -- dela, como dono do banco:
---   1. Procurar em todos os clientes, por um pedaço do nome (a mesma pessoa pode ter um cadastro em cada um, e grafias
---      diferentes), e conferir um a um quem é ela:
---        select id, marca, nome, cargo from clipping.porta_vozes where nome ilike '%<pedaço do nome>%';
+--   1. Procurar em todos os clientes (a mesma pessoa pode ter um cadastro em cada um, e grafias diferentes) e conferir um a
+--      um quem é ela. O <padrão> leva _ no lugar de cada letra que pode ter acento e % no lugar de cada espaço, senão a
+--      busca perde linhas sem avisar: para José Exemplo, Jos_%Exemplo. Repetir com cada nome por que ela é conhecida:
+--        select id, marca, nome, cargo from clipping.porta_vozes where nome ilike '%<padrão>%';
 --   2. Para cada id achado, numa transação (a ligação sai junto, por cascata; a matéria fica):
 --        update clipping.materias m set porta_voz = null from clipping.porta_vozes p
 --         where p.id = <id> and m.marca = p.marca and lower(clipping.nome_limpo(m.porta_voz)) = lower(p.nome);
 --        delete from clipping.porta_vozes where id = <id>;
---   3. Procurar o que sobrou em texto livre, também nas matérias excluídas, e decidir caso a caso:
---        select id, marca, titulo, porta_voz, pauta from clipping.materias
---         where concat_ws(' ', titulo, porta_voz, pauta) ilike '%<pedaço do nome>%';
---        select id, marca, nome from clipping.pautas where nome ilike '%<pedaço do nome>%';
+--   3. Procurar o que sobrou em texto livre e nos endereços, também nas matérias excluídas, e decidir caso a caso:
+--        select id, marca, titulo, porta_voz, pauta, url_original, motivo_exclusao from clipping.materias
+--         where clipping.nome_limpo(concat_ws(' ', titulo, porta_voz, pauta, url_original, url_canonica, territorio,
+--                                             alcance_fonte, motivo_exclusao)) ilike '%<padrão>%';
+--        select id, materia_id, titulo_lido, url_final, detalhe from clipping.checagens
+--         where clipping.nome_limpo(concat_ws(' ', titulo_lido, url_final, detalhe)) ilike '%<padrão>%';
+--        select id, marca, nome from clipping.pautas where nome ilike '%<padrão>%';
 -- O que isto não cobre: banco_central.apagar_pessoa_lgpd não olha o esquema clipping, e esta receita não olha o
 -- banco_central: a pessoa que está nos dois sai pelos dois. Nome e cargo recusados por uma regra (nome repetido, longo
 -- demais) podem ficar no log de erro do banco até o log expirar.
@@ -68,14 +72,18 @@ $conferir$;
 -- ---------------------------------------------------------------------------------------------------------------------
 -- clipping.nome_limpo(texto): interna; a forma única de um nome nos cadastros. btrim só tira o espaço comum, e o nome
 -- colado de outro lugar traz espaço não separável, tab, espaço duplo ou acento decomposto: a mesma pessoa entraria duas
--- vezes. Aqui o acento é composto (NFC) e cada sequência de espaços, visíveis ou não, vira um espaço comum.
+-- vezes. Aqui saem os caracteres invisíveis que vêm junto na cópia (largura zero, marcas de direção, hífen opcional), o
+-- acento é composto (NFC) e cada sequência de espaços vira um espaço comum. Ficam os juntores U+200C e U+200D, que têm
+-- uso legítimo em outras escritas.
 
 create function clipping.nome_limpo(p text) returns text
 language sql
 immutable
 set search_path = ''
 as $$
-  select btrim(regexp_replace(normalize(p, NFC), '[\s\u0085\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+', ' ', 'g'));
+  select btrim(regexp_replace(
+    normalize(regexp_replace(p, '[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]+', '', 'g'), NFC),
+    '[\s\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
 $$;
 
 revoke all on function clipping.nome_limpo(text) from public, anon, authenticated, service_role;

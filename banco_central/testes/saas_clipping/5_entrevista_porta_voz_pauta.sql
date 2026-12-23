@@ -129,7 +129,8 @@ begin
           and ((p.prosecdef and p.provolatile = 's' and p.proname in ('listar_porta_vozes', 'listar_pautas', 'listar_participacoes'))
                or (p.prosecdef and p.provolatile = 'v' and p.proname in ('incluir_materia', 'corrigir_materia', 'incluir_porta_voz',
                    'corrigir_porta_voz', 'incluir_pauta', 'corrigir_pauta'))
-               or (not p.prosecdef and p.provolatile = 'v' and p.proname = 'gravar_indicadores'))) = 10
+               or (not p.prosecdef and p.provolatile = 'v' and p.proname = 'gravar_indicadores')
+               or (not p.prosecdef and p.provolatile = 'i' and p.proname = 'nome_limpo'))) = 11
     then 'ok' else 'FALHOU' end);
 
   -- c4
@@ -379,6 +380,10 @@ begin
       ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Pessoa Um\0009'')::text'],
       ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', ''Pessoa  Um'')::text'],
       ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''\FEFFPessoa Um\200B'')::text'],
+      ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Pes\200Bsoa Um'')::text'],
+      ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''\200E\202APes\00ADsoa\2060 \2066Um\2069\202C'')::text'],
+      ['ERRO 23514', 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''\2060'')::text'],
+      ['ERRO 23505 id ' || t, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Jose\200B\0301 Dois'')::text'],
       ['ERRO 23505 id ' || t, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Jose\0301 Dois'')::text'],
       ['ERRO 23505 id ' || x, 'select clipping.incluir_pauta(''teste-clip5-a'', U&''Lanc\0327amento\00A0Um'', ''reativa'')::text'],
       ['ERRO 23505', format('select clipping.corrigir_porta_voz(%s, U&''Pessoa\00A0Um'', null, true)::text', pv2)],
