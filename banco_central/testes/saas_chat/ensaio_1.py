@@ -9,9 +9,10 @@ aplica a saas_chat_1 numa cópia do banco e roda:
   - x2: a resposta e uma pergunta com o perfil da pessoa chegam enquanto a exclusão roda, e esperam;
   - x3: a exclusão começa enquanto uma resposta está sendo gravada, e espera;
   - x4: a pergunta, a gravação e a exclusão recusam isolamento acima de read committed (25001);
-  - x5: repetir uma gravação já feita não segura a exclusão, e uma transação presa a faz parar no prazo, com o que fazer.
-E confere que a migração recusa ser aplicada de novo e recusa uma apagar_pessoa_lgpd diferente da conferida ou quem não
-tem bypassrls.
+  - x5: repetir uma gravação já feita não segura a exclusão, e uma transação presa a faz parar no prazo, com o que fazer;
+  - x6: a falha que chega enquanto a resposta é gravada não apaga o custo dela.
+E as travas da aplicação: recusa ser aplicada de novo (t1), uma apagar_pessoa_lgpd diferente da conferida (t2), quem não
+tem bypassrls (t3), um chat_registro que já existe (t4) e quem não é o dono da apagar_pessoa_lgpd (t5).
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só se todos os casos derem "ok".
 """
 
@@ -29,7 +30,7 @@ AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
 NOME = f"saas-chat-ensaio-{os.getpid()}"
-CASOS = ("a1 a2 a3 a4 a5 a6 a7 b1 b2 b3 b4 b5 b6 b7 c1 c2 c3 c4 l1 l2 l3 l4 l5 l6 l7 l8 l9 x1 x2 x3 x4 x5").split()
+CASOS = ("a1 a2 a3 a4 a5 a6 a7 b1 b2 b3 b4 b5 b6 b7 c1 c2 c3 c4 c5 l1 l2 l3 l4 l5 l6 l7 l8 l9 x1 x2 x3 x4 x5 x6 t1 t2 t3 t4 t5").split()
 MD5_PRODUCAO = "1e7cdca664f788f5c59044c83855df24"
 
 
@@ -137,13 +138,14 @@ COMO_MEMBRO = f"set local role authenticated; select set_config('request.jwt.cla
 
 
 def gravar(pergunta, pessoas="'{}'"):
+    """pergunta = "id, 'chave'", como o abrir_uma de simultaneos devolve."""
     return (f"select saas_chat.chat_gravar_resposta({pergunta}, 'Falei com Ciclana Simultanea.', {pessoas}, '[]', 1, 1, 1, 1, 0.01, 'claude-sonnet-5-5', 'end_turn')")
 
 
 def simultaneos():
     r = {}
     if psql(PREPARO).returncode != 0:
-        return {k: "FALHOU: preparo" for k in ("x1", "x2", "x3", "x4", "x5")}
+        return {k: "FALHOU: preparo" for k in ("x1", "x2", "x3", "x4", "x5", "x6")}
 
     def uma(sql):
         return psql(sql, "ensaio", "-At").stdout.strip()
@@ -159,48 +161,78 @@ def simultaneos():
     psql("update saas.chat_config set limite_diario_usd = 100, reserva_por_pergunta_usd = 0.01")
     pessoa = uma("select id from banco_central.pessoas where chave = 'linkedin:ciclana-simultanea'")
     apagar = f"select 'APAGOU ' || (banco_central.apagar_pessoa_lgpd({pessoa}, 'pedido', 'teste') ->> 'pessoas')"
-    perguntas = uma(f"select set_config('request.jwt.claims', '{{\"sub\":\"{UID}\"}}', false) is null; "
-                    "select saas.chat_abrir_pergunta(null, 'Com quem falei?') ->> 'pergunta' from generate_series(1, 2)").split()[-2:]
+    def abrir_uma(texto):
+        """Uma pergunta nova, confirmada: (id, "id, 'chave'")."""
+        s = uma(f"select set_config('request.jwt.claims', '{{\"sub\":\"{UID}\"}}', false) is null; "
+                f"select (j ->> 'pergunta') || ',' || (j ->> 'chave') from saas.chat_abrir_pergunta(null, '{texto}') j").split()[-1]
+        i, chave = s.split(",")
+        return i, f"{i}, '{chave}'"
+
+    perguntas = [abrir_uma("Com quem falei?") for _ in range(2)]
     # x2: a exclusão roda e segura a transação; a resposta, com o nome e a pessoa, chega no meio
     s = em_paralelo([(0, f"begin; {apagar}; select pg_sleep(1.5) \\g /dev/null\ncommit;"),
-                     (0.5, "set role chat_registro; " + gravar(perguntas[0], f"array[{pessoa}]") + ";"),
+                     (0.5, "set role chat_registro; " + gravar(perguntas[0][1], f"array[{pessoa}]") + ";"),
                      (0.5, "begin; " + COMO_MEMBRO + "select 'P ' || (saas.chat_abrir_pergunta(null, 'E linkedin.com/in/ciclana-simultanea?') ->> 'pergunta'); commit;")])
     nova = (re.search(r"P (\d+)", s[2]) or [0, "0"])[1]
-    texto = uma(f"select string_agg(texto, '|') from saas.chat_mensagens where pergunta_id = {perguntas[0]} or id = {nova}")
+    texto = uma(f"select string_agg(texto, '|') from saas.chat_mensagens where pergunta_id = {perguntas[0][0]} or id = {nova}")
     r["x2"] = "ok" if "APAGOU 1" in s[0] and texto == "|".join(["[removido por pedido de exclusão]"] * 2) else f"FALHOU: {texto} | {s}"
 
     # x3: outra pessoa; a resposta está gravada mas ainda não confirmada quando a exclusão começa
     psql("insert into banco_central.pessoas (chave, nome) values ('linkedin:ciclana-segunda', 'Ciclana Simultanea')")
     pessoa = uma("select id from banco_central.pessoas where chave = 'linkedin:ciclana-segunda'")
-    s = em_paralelo([(0, "begin; set local role chat_registro; " + gravar(perguntas[1], f"array[{pessoa}]") + "; select pg_sleep(1.5) \\g /dev/null\ncommit;"),
+    s = em_paralelo([(0, "begin; set local role chat_registro; " + gravar(perguntas[1][1], f"array[{pessoa}]") + "; select pg_sleep(1.5) \\g /dev/null\ncommit;"),
                      (0.5, f"select 'APAGOU ' || (banco_central.apagar_pessoa_lgpd({pessoa}, 'pedido', 'teste') ->> 'chat_mensagens');")])
-    texto = uma(f"select texto from saas.chat_mensagens where pergunta_id = {perguntas[1]}")
+    texto = uma(f"select texto from saas.chat_mensagens where pergunta_id = {perguntas[1][0]}")
     r["x3"] = "ok" if "APAGOU 1" in s[1] and texto == "[removido por pedido de exclusão]" else f"FALHOU: {texto} | {s}"
 
     # x4: cada função numa transação repeatable read
     s = em_paralelo([(0, "begin isolation level repeatable read; " + c) for c in (
-        COMO_MEMBRO + "select saas.chat_abrir_pergunta(null, 'oi');", gravar(perguntas[0]) + ";",
-        "select saas_chat.mascarar_pessoa('{}', '{}', null, '{}', '{}', '{}');")])
+        COMO_MEMBRO + "select saas.chat_abrir_pergunta(null, 'oi');", gravar(perguntas[0][1]) + ";",
+        "select saas_chat.mascarar_pessoa('{}', '{}', '{}', null, '{}', '{}', '{}');")])
     r["x4"] = "ok" if all("25001" in x for x in s) else f"FALHOU: {s}"
 
     # x5: o prazo de 10 s encurtado para o ensaio; primeiro uma repetição, depois uma gravação de verdade, presas por 1,5 s
-    psql("alter function saas_chat.mascarar_pessoa(bigint[],text[],text,text[],text[],text[]) set lock_timeout = '500ms'")
-    nova = uma(f"select set_config('request.jwt.claims', '{{\"sub\":\"{UID}\"}}', false) is null; select saas.chat_abrir_pergunta(null, 'Presa?') ->> 'pergunta'").split()[-1]
-    limpar = "select 'LIVRE' from saas_chat.mascarar_pessoa('{}', '{}', null, '{}', '{}', '{}');"
+    psql("alter function saas_chat.mascarar_pessoa(bigint[],text[],text[],text,text[],text[],text[]) set lock_timeout = '500ms'")
+    nova = abrir_uma("Presa?")[1]
+    limpar = "select 'LIVRE' from saas_chat.mascarar_pessoa('{}', '{}', '{}', null, '{}', '{}', '{}');"
     presa = "begin; set local role chat_registro; {}; select pg_sleep(1.5) \\g /dev/null\ncommit;"
-    a = em_paralelo([(0, presa.format(gravar(perguntas[0]))), (0.5, limpar)])
+    a = em_paralelo([(0, presa.format(gravar(perguntas[0][1]))), (0.5, limpar)])
     b = em_paralelo([(0, presa.format(gravar(nova))), (0.5, limpar)])
     r["x5"] = "ok" if "LIVRE" in a[1] and "55P03" in b[1] and "nada foi excluído" in b[1] else f"FALHOU: {a} | {b}"
+
+    # x6: a resposta (US$ 0,01) está gravada e não confirmada quando chega uma falha com custo zero
+    i, pk = abrir_uma("Falha no meio?")
+    s = em_paralelo([(0, "begin; set local role chat_registro; " + gravar(pk) + "; select pg_sleep(1) \\g /dev/null\ncommit;"),
+                     (0.4, f"set role chat_registro; select saas_chat.chat_gravar_falha({pk}, null, 0, 0, 0, 0, 0, null, null);")])
+    uso = uma(f"select situacao || ' ' || custo_usd from saas.chat_uso where pergunta_id = {i}")
+    r["x6"] = "ok" if uso == "respondida 0.010000" and "55000" in s[1] else f"FALHOU: {uso} | {s}"
     return r
 
 
-def ensaiar(sql, com_simultaneos=True):
-    """Aplica e roda tudo. Devolve (erro ao aplicar ou None, resultado dos casos ou None se o ensaio abortou)."""
+def travas(sql):
+    """t1 a t5: cada recusa da seção 0 da migração, pela mensagem dela."""
+    outra = ("do $$ begin execute replace(pg_get_functiondef('banco_central.apagar_pessoa_lgpd(bigint,text,text,bigint[])'::regprocedure), "
+             "'-- 8. Apaga', '-- 8. apaga'); end $$;\n")
+    papel = "create role {0} {1}; grant create on database ensaio to {0}; grant usage on schema saas, banco_central to {0}; set local role {0};\n"
+    aplicar(sql)
+    tentativas = {"t1": (psql(sql, "ensaio", "-1"), "já aplicada"), "t2": (aplicar(outra + sql), "não é a versão conferida"),
+                  "t3": (aplicar(papel.format("sem_bypass", "") + sql), "que tenha bypassrls"),
+                  "t4": (aplicar("create role chat_registro;\n" + sql), "confira de onde veio"),
+                  "t5": (aplicar(papel.format("outro_dono", "bypassrls") + sql), "aplique como o dono")}
+    return {k: "ok" if s.returncode != 0 and msg in s.stderr else f"FALHOU: {s.stderr[:300]}" for k, (s, msg) in tentativas.items()}
+
+
+def ensaiar(sql, grupos="xt"):
+    """Aplica e roda os casos de uma sessão e, conforme os grupos, os simultâneos (x) e as travas (t). Devolve (erro ao
+    aplicar ou None, resultado dos casos ou None se o ensaio abortou)."""
     s = aplicar(sql)
     if s.returncode != 0:
         return s.stderr.strip(), None
     r = caso_unico()
-    return None, None if r is None else r | (simultaneos() if com_simultaneos else {})
+    if r is not None:
+        r |= simultaneos() if "x" in grupos else {}
+        r |= travas(sql) if "t" in grupos else {}
+    return None, r
 
 
 def main():
@@ -218,17 +250,7 @@ def main():
                 print(f"  {k}: {r.get(k, 'faltou')}")
         certos = sum(r.get(k) == "ok" for k in CASOS)
         print(f"saas_chat_1: {certos} de {len(CASOS)} casos ok")
-        de_novo = psql(ARQ.read_text(encoding="utf-8"), "ensaio", "-1")
-        travou = de_novo.returncode != 0 and "já aplicada" in de_novo.stderr
-        print(f"aplicar de novo: {'recusado, como esperado' if travou else 'FALHOU: ' + de_novo.stderr[:300]}")
-        outra = aplicar("do $$ begin execute replace(pg_get_functiondef('banco_central.apagar_pessoa_lgpd(bigint,text,text,bigint[])'::regprocedure), "
-                        "'-- 8. Apaga', '-- 8. apaga'); end $$;\n" + ARQ.read_text(encoding="utf-8"))
-        recusou = outra.returncode != 0 and "não é a versão conferida" in outra.stderr
-        print(f"apagar_pessoa_lgpd diferente: {'recusado, como esperado' if recusou else 'FALHOU: ' + outra.stderr[:300]}")
-        sem = aplicar("create role sem_bypass; grant create on database ensaio to sem_bypass; set local role sem_bypass;\n" + ARQ.read_text(encoding="utf-8"))
-        barrou = sem.returncode != 0 and "que tenha bypassrls" in sem.stderr
-        print(f"papel sem bypassrls: {'recusado, como esperado' if barrou else 'FALHOU: ' + sem.stderr[:300]}")
-        return 0 if certos == len(CASOS) and travou and recusou and barrou and set(r) == set(CASOS) else 1
+        return 0 if certos == len(CASOS) and set(r) == set(CASOS) else 1
     finally:
         descer()
 

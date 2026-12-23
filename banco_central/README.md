@@ -183,9 +183,9 @@ O ensaio 5 sobe com o privilégio padrão hostil de `saas_clipping/` e com um se
 A `saas_chat_1_historico_e_registro` (em `a_aplicar/`) cria o histórico das conversas, o registro de uso e o limite do chat:
 
 - **Quem lê:** membro (`saas.e_membro()`) lê as conversas de todos, por select com RLS. O anon e a `service_role` não têm nada.
-- **Quem escreve:** o membro só chama `saas.chat_abrir_pergunta`, que confere o limite do dia (São Paulo) e reserva o custo da pergunta. O papel `chat_registro` só executa `saas_chat.chat_gravar_resposta` e `saas_chat.chat_gravar_falha`; não lê nem escreve tabela. Ele nasce sem login e sem senha.
+- **Quem escreve:** o membro só chama `saas.chat_abrir_pergunta`, que confere o limite do dia (São Paulo), reserva o custo da pergunta e devolve a chave dela. O papel `chat_registro` só executa `saas_chat.chat_gravar_resposta` e `saas_chat.chat_gravar_falha`; as duas exigem a chave da pergunta, e ele não lê nem escreve tabela. A `chat_uso` guarda só o hash da chave. Ele nasce sem login e sem senha.
 - **O limite:** `saas.chat_config` tem o limite por pessoa por dia e a reserva por pergunta. O gasto soma o custo real das perguntas fechadas e a reserva das abertas; a que passaria do limite dá `PT429` (HTTP 429).
-- **A exclusão pela LGPD:** `banco_central.apagar_pessoa_lgpd` mascara as mensagens e os títulos que citam a pessoa, mesmo quando o nome é também de outra gente. Mensagem com só uma palavra do nome, em conversa que nada liga à pessoa, volta em `citacoes_para_revisar.chat_mensagens_com_parte_do_nome`, para conferir à mão.
+- **A exclusão pela LGPD:** `banco_central.apagar_pessoa_lgpd` mascara as mensagens e os títulos que citam a pessoa, mesmo quando o nome é também de outra gente. Voltam em `citacoes_para_revisar.chat_mensagens_a_conferir`, para conferir à mão, a mensagem com só uma palavra do nome e, nas conversas atingidas, o que veio depois e ficou.
 
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações:
 

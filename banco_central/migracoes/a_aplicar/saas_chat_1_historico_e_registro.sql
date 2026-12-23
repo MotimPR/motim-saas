@@ -129,6 +129,7 @@ create table saas.chat_uso (
   pergunta_id            bigint primary key references saas.chat_mensagens (id) on delete cascade,
   usuario                uuid not null,
   dia                    date not null,
+  chave_hash             bytea not null,
   situacao               text not null default 'aberta',
   reserva_usd            numeric(8, 4) not null,
   custo_usd              numeric(12, 6),
@@ -145,7 +146,7 @@ create table saas.chat_uso (
   constraint chat_uso_fechada check ((situacao = 'aberta') = (custo_usd is null) and (situacao = 'aberta') = (fechada_em is null)),
   constraint chat_uso_reserva check (reserva_usd >= 0 and reserva_usd <= 5),
   -- o teto também barra 'NaN', que o numeric aceita e que é maior que qualquer número
-  constraint chat_uso_custo check (custo_usd >= 0 and custo_usd <= 5),
+  constraint chat_uso_custo check (custo_usd >= 0 and custo_usd <= 100),
   constraint chat_uso_tokens check (coalesce(tokens_entrada, 0) >= 0 and coalesce(tokens_cache_leitura, 0) >= 0
                                     and coalesce(tokens_cache_escrita, 0) >= 0 and coalesce(tokens_saida, 0) >= 0),
   constraint chat_uso_ferramentas check (jsonb_typeof(ferramentas) = 'array'),
@@ -154,7 +155,7 @@ create table saas.chat_uso (
 );
 create index chat_uso_pessoa_dia on saas.chat_uso (usuario, dia);
 comment on table saas.chat_uso is
-  'O registro de cada pergunta: quem, o dia em São Paulo, a reserva, o custo real, os tokens, o modelo que respondeu e as ferramentas chamadas (só nome, duração e se deu certo, nunca o que receberam ou devolveram). Aberta = ainda sem custo: conta no limite pela reserva.';
+  'O registro de cada pergunta: quem, o dia em São Paulo, a reserva, o custo real, os tokens, o modelo que respondeu e as ferramentas chamadas (só nome, duração e se deu certo, nunca o que receberam ou devolveram). chave_hash: o sha256 da chave que a chat_abrir_pergunta devolve e a gravação exige; a chave em si não se guarda, porque todo membro lê esta tabela. Aberta = ainda sem custo: conta no limite pela reserva.';
 
 -- 2. Acesso às tabelas -----------------------------------------------------------------------------------------------
 
@@ -241,7 +242,7 @@ declare
   v_texto text := btrim(coalesce(p_texto, ''), E' \t\r\n');
   v_dia date;
   v_limite numeric; v_reserva numeric; v_gasto numeric;
-  v_conversa bigint; v_pergunta bigint; v_mascara boolean; v_agora timestamptz;
+  v_conversa bigint; v_pergunta bigint; v_mascara boolean; v_agora timestamptz; v_chave uuid := gen_random_uuid();
 begin
   if v_uid is null or not coalesce((select saas.e_membro()), false) then
     raise exception 'chat: só para membro do SaaS' using errcode = '42501';
@@ -291,19 +292,21 @@ begin
   values (v_conversa, 'pergunta', v_uid, v_email, case when v_mascara then saas_chat.texto_removido() else v_texto end,
           v_agora, case when v_mascara then v_agora end)
   returning id into v_pergunta;
-  insert into saas.chat_uso (pergunta_id, usuario, dia, reserva_usd) values (v_pergunta, v_uid, v_dia, v_reserva);
+  insert into saas.chat_uso (pergunta_id, chave_hash, usuario, dia, reserva_usd)
+  values (v_pergunta, sha256(uuid_send(v_chave)), v_uid, v_dia, v_reserva);
 
-  return jsonb_build_object('conversa', v_conversa, 'pergunta', v_pergunta, 'reserva_usd', v_reserva,
+  return jsonb_build_object('conversa', v_conversa, 'pergunta', v_pergunta, 'chave', v_chave, 'reserva_usd', v_reserva,
                             'gasto_hoje_usd', v_gasto, 'limite_usd', v_limite, 'mascarada', v_mascara);
 end $$;
 comment on function saas.chat_abrir_pergunta(bigint, text) is
-  'Abre uma pergunta do chat do Cockpit para o membro logado (conversa nula = conversa nova; só quem criou continua uma conversa). Confere o limite do dia em São Paulo, contando a reserva das perguntas em andamento, grava a pergunta e a reserva e devolve os ids. PT429 (HTTP 429) quando passaria do limite; 42501 para quem não é membro. mascarada = o texto cita o e-mail ou o perfil de alguém já excluído pela LGPD: quem chama não manda a pergunta ao modelo. MOT-539.';
+  'Abre uma pergunta do chat do Cockpit para o membro logado (conversa nula = conversa nova; só quem criou continua uma conversa). Confere o limite do dia em São Paulo, contando a reserva das perguntas em andamento, grava a pergunta e a reserva e devolve os ids e a chave da pergunta, que a gravação exige. PT429 (HTTP 429) quando passaria do limite; 42501 para quem não é membro. mascarada = o texto cita o e-mail ou o perfil de alguém já excluído pela LGPD: quem chama não manda a pergunta ao modelo. MOT-539.';
 
 -- 5. A gravação do uso: só o papel chat_registro ---------------------------------------------------------------------
 
--- Fecha o uso de uma pergunta aberta. Devolve falso quando ela já estava fechada na mesma situação (repetição da
+-- Fecha o uso de uma pergunta aberta. A chave é a que a chat_abrir_pergunta devolveu a quem perguntou: a credencial do
+-- chat_registro sozinha não fecha a pergunta de ninguém (os ids são em sequência) nem chega na trava das conversas. Devolve falso quando ela já estava fechada na mesma situação (repetição da
 -- chamada): nada muda. Um uso fechado nunca é reescrito.
-create function saas_chat.fechar_uso(p_pergunta bigint, p_situacao text, p_ferramentas jsonb, p_tokens_entrada bigint,
+create function saas_chat.fechar_uso(p_pergunta bigint, p_chave uuid, p_situacao text, p_ferramentas jsonb, p_tokens_entrada bigint,
   p_tokens_cache_leitura bigint, p_tokens_cache_escrita bigint, p_tokens_saida bigint, p_custo_usd numeric, p_modelo text,
   p_stop_reason text) returns boolean
 language plpgsql volatile set search_path = '' as $$
@@ -313,9 +316,10 @@ begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'chat: isolamento % não aceito', current_setting('transaction_isolation') using errcode = '25001';
   end if;
-  select u.situacao into v_situacao from saas.chat_uso u where u.pergunta_id = p_pergunta for update;
+  select u.situacao into v_situacao from saas.chat_uso u
+   where u.pergunta_id = p_pergunta and u.chave_hash = sha256(uuid_send(p_chave)) for update;
   if not found then
-    raise exception 'chat: pergunta % inexistente', p_pergunta using errcode = '22023';
+    raise exception 'chat: pergunta % inexistente ou chave errada', p_pergunta using errcode = '22023';
   end if;
   if v_situacao <> 'aberta' then
     if v_situacao = p_situacao then return false; end if;
@@ -349,24 +353,28 @@ begin
   return true;
 end $$;
 
-create function saas_chat.chat_gravar_resposta(p_pergunta bigint, p_texto text, p_pessoas bigint[], p_ferramentas jsonb,
+create function saas_chat.chat_gravar_resposta(p_pergunta bigint, p_chave uuid, p_texto text, p_pessoas bigint[], p_ferramentas jsonb,
   p_tokens_entrada bigint, p_tokens_cache_leitura bigint, p_tokens_cache_escrita bigint, p_tokens_saida bigint,
   p_custo_usd numeric, p_modelo text, p_stop_reason text) returns bigint
 language plpgsql volatile security definer set search_path = '' as $$
 declare v_resposta bigint; v_conversa bigint; v_mascara boolean; v_pessoas bigint[];
 begin
+  if p_texto is null or btrim(p_texto) = '' or length(p_texto) > 200000 then
+    raise exception 'chat: a resposta tem de ter de 1 a 200000 caracteres; sem resposta, use a chat_gravar_falha' using errcode = '22023';
+  end if;
   v_pessoas := array(select distinct x from unnest(p_pessoas) x where x is not null);
   if cardinality(v_pessoas) > 5000 then
     raise exception 'chat: no máximo 5000 pessoas por resposta' using errcode = '22023';
   end if;
-  if not saas_chat.fechar_uso(p_pergunta, 'respondida', p_ferramentas, p_tokens_entrada, p_tokens_cache_leitura,
+  if not saas_chat.fechar_uso(p_pergunta, p_chave, 'respondida', p_ferramentas, p_tokens_entrada, p_tokens_cache_leitura,
                               p_tokens_cache_escrita, p_tokens_saida, p_custo_usd, p_modelo, p_stop_reason) then
     select m.id into v_resposta from saas.chat_mensagens m where m.pergunta_id = p_pergunta;
     return v_resposta;
   end if;
   -- A exclusão pela LGPD pode ter rodado entre a pergunta e a resposta. A resposta nasce mascarada se alguma mensagem da
   -- conversa (a pergunta inclusive) foi mascarada depois que a pergunta abriu, porque o modelo pode ter lido o texto de
-  -- antes; se alguma pessoa que as ferramentas devolveram não existe mais no banco; ou se o texto traz o e-mail ou o perfil
+  -- antes; se alguma pessoa que as ferramentas devolveram não existe mais no banco (inclusive por
+  -- junção com outro registro: sai a mais, e a pergunta se refaz); ou se o texto traz o e-mail ou o perfil
   -- de quem tem lápide. Com a trava, na mesma ordem da exclusão, a exclusão ou já terminou ou verá esta linha.
   lock table saas.chat_conversas in row exclusive mode;
   select m.conversa_id, exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.mascarada_em >= m.criada_em)
@@ -383,33 +391,35 @@ begin
   end if;
   return v_resposta;
 end $$;
-comment on function saas_chat.chat_gravar_resposta(bigint, text, bigint[], jsonb, bigint, bigint, bigint, bigint, numeric, text, text) is
+comment on function saas_chat.chat_gravar_resposta(bigint, uuid, text, bigint[], jsonb, bigint, bigint, bigint, bigint, numeric, text, text) is
   'Grava a resposta do modelo, as pessoas do banco que as ferramentas devolveram e o uso real, e fecha a pergunta. p_pessoas tem de trazer TODA pessoa devolvida ao modelo nesta pergunta: é por ela que a exclusão pela LGPD acha a resposta. Repetir a chamada não muda nada e devolve o mesmo id. Só o papel chat_registro executa. MOT-539.';
 
-create function saas_chat.chat_gravar_falha(p_pergunta bigint, p_ferramentas jsonb, p_tokens_entrada bigint,
+create function saas_chat.chat_gravar_falha(p_pergunta bigint, p_chave uuid, p_ferramentas jsonb, p_tokens_entrada bigint,
   p_tokens_cache_leitura bigint, p_tokens_cache_escrita bigint, p_tokens_saida bigint, p_custo_usd numeric, p_modelo text,
   p_stop_reason text) returns void
 language plpgsql volatile security definer set search_path = '' as $$
 begin
-  perform saas_chat.fechar_uso(p_pergunta, 'falhou', p_ferramentas, p_tokens_entrada, p_tokens_cache_leitura,
+  perform saas_chat.fechar_uso(p_pergunta, p_chave, 'falhou', p_ferramentas, p_tokens_entrada, p_tokens_cache_leitura,
                                p_tokens_cache_escrita, p_tokens_saida, p_custo_usd, p_modelo, p_stop_reason);
 end $$;
-comment on function saas_chat.chat_gravar_falha(bigint, jsonb, bigint, bigint, bigint, bigint, numeric, text, text) is
+comment on function saas_chat.chat_gravar_falha(bigint, uuid, jsonb, bigint, bigint, bigint, bigint, numeric, text, text) is
   'Fecha uma pergunta que ficou sem resposta (erro, recusa ou cancelamento), com o custo que ela teve, inclusive zero. Só o papel chat_registro executa. MOT-539.';
 
 -- 6. A exclusão pela LGPD --------------------------------------------------------------------------------------------
 
--- Mascara o que cita a pessoa, em três voltas:
+-- Mascara o que cita a pessoa, em quatro voltas:
 --   a. as respostas em que as ferramentas devolveram a pessoa, e toda mensagem com o nome (duas palavras quaisquer do nome,
 --      juntas ou a até 3 palavras; ou uma delas a até 8 palavras do nome da empresa), o e-mail, o perfil do LinkedIn ou o
 --      telefone;
 --   b. nas conversas atingidas, também a mensagem que só tem uma palavra do nome;
---   c. a resposta de cada pergunta mascarada.
+--   c. nas mesmas conversas, a resposta posterior que não veio de ferramenta: ela pode falar da pessoa sem o nome;
+--   d. a resposta de cada pergunta mascarada.
 -- O título é o começo da primeira pergunta, às vezes cortado no meio do nome: sai quando ela sai.
--- Devolve só contagens, e os ids das mensagens de outras conversas que têm só uma palavra do nome, para revisão manual.
--- p_nomes: o nome de hoje primeiro. Nome antigo que não divide palavra com ele (um cargo gravado no lugar do nome, por
--- exemplo) só é procurado inteiro.
-create function saas_chat.mascarar_pessoa(p_ids bigint[], p_nomes text[], p_empresa text, p_emails text[], p_slugs text[],
+-- Devolve só contagens, e os ids para revisão manual: as mensagens que têm só uma palavra do nome e, nas conversas atingidas,
+-- o que veio depois e ficou (pergunta sem o nome, resposta ligada só a outra pessoa).
+-- p_nomes: o nome de hoje e os dos registros juntados. p_antigos: os que este registro já teve; o que não divide palavra
+-- com nenhum de p_nomes (um cargo gravado no lugar do nome, por exemplo) só sai inteiro, e em partes vai para revisão.
+create function saas_chat.mascarar_pessoa(p_ids bigint[], p_nomes text[], p_antigos text[], p_empresa text, p_emails text[], p_slugs text[],
                                           p_telefones text[]) returns jsonb
 language plpgsql volatile set search_path = '' set lock_timeout = '10s' as $$
 declare
@@ -437,14 +447,15 @@ begin
   end;
 
   v_emp := saas_chat.texto_norm(p_empresa);
-  v_atual := saas_chat.palavras_do_nome(p_nomes[1]);
-  foreach v_nome in array coalesce(p_nomes, '{}') loop
+  v_atual := array(select w from unnest(p_nomes) x, unnest(saas_chat.palavras_do_nome(x)) w);
+  foreach v_nome in array coalesce(p_nomes, '{}') || coalesce(p_antigos, '{}') loop
     v_n := saas_chat.texto_norm(v_nome);
     if v_n = '' then continue; end if;
     if position(' ' in v_n) > 0 then v_fortes := v_fortes || v_n; end if;
     v_pal := saas_chat.palavras_do_nome(v_nome);
+    -- para a revisão, também o que vem depois de vírgula, parêntese ou barra: "José (Zeca) Dias", "Prado, Zulmira"
+    v_todas := v_todas || v_pal || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '));
     if cardinality(v_pal) = 0 or (cardinality(v_atual) > 0 and not v_pal && v_atual) then continue; end if;
-    v_todas := v_todas || v_pal;
     v_fracas := v_fracas || array(select x from unnest(v_pal) x where length(x) >= 3);
     -- cada palavra com as que vêm depois dela no nome: na ordem (também coladas, "#FulanaApagar") e na ordem trocada
     for i in 1 .. cardinality(v_pal) - 1 loop
@@ -477,7 +488,7 @@ begin
   r_fraca := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_fracas) x), '|'), '') || ')( |$)';
   r_parte := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_todas) x), '|'), '') || ')( |$)';
   -- telefone: os 8 últimos dígitos, com até 3 sinais entre eles. Antes deles só pode vir o começo do próprio número, com ou
-  -- sem 0 e 55, para "pedido 4412345678" não valer pelo telefone 1234-5678 de outro DDD.
+  -- sem 0, operadora e 55, para "pedido 4412345678" não valer pelo telefone 1234-5678 de outro DDD.
   foreach v_s in array coalesce(p_telefones, '{}') loop
     v_n := regexp_replace(coalesce(v_s, ''), '[^0-9]', '', 'g');
     if length(v_n) < 8 then continue; end if;
@@ -485,7 +496,7 @@ begin
     for i in 1 .. length(v_n) - 8 loop
       v_ini := '(' || v_ini || substr(v_n, i, 1) || '_)?';
     end loop;
-    v_tels := v_tels || replace('(5_5_)?(0_)?' || v_ini || array_to_string(regexp_split_to_array(right(v_n, 8), ''), '_'),
+    v_tels := v_tels || replace('(5_5_)?(0_([0-9]_[0-9]_)?)?' || v_ini || array_to_string(regexp_split_to_array(right(v_n, 8), ''), '_'),
                                 '_', '[^0-9[:alpha:]]{0,3}');
   end loop;
   r_tel := '(^|[^0-9])(' || nullif(array_to_string(array(select distinct x from unnest(v_tels) x), '|'), '') || ')($|[^0-9])';
@@ -504,7 +515,12 @@ begin
   v_ids := v_ids || array(select m.id from saas.chat_mensagens m
                            where m.conversa_id = any (v_conv) and m.mascarada_em is null and not m.id = any (v_ids)
                              and coalesce(saas_chat.texto_norm(m.texto) ~ r_fraca, false));
-  -- c. a resposta de cada pergunta mascarada
+  -- c. a resposta que veio depois, sem ferramenta: o modelo respondeu com o que já estava na conversa ("Ela se formou em...")
+  v_ids := v_ids || array(select m.id from saas.chat_mensagens m
+                           where m.papel = 'resposta' and m.mascarada_em is null and not m.id = any (v_ids)
+                             and not exists (select 1 from saas.chat_mensagem_pessoas mp where mp.mensagem_id = m.id)
+                             and exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.id < m.id and o.id = any (v_ids)));
+  -- d. a resposta de cada pergunta mascarada
   v_ids := v_ids || array(select m.id from saas.chat_mensagens m
                            where m.pergunta_id = any (v_ids) and m.mascarada_em is null and not m.id = any (v_ids));
 
@@ -516,17 +532,20 @@ begin
   delete from saas.chat_mensagem_pessoas mp where mp.mensagem_id = any (v_ids);
 
   v_revisar := array(select m.id from saas.chat_mensagens m
-                      where m.mascarada_em is null and coalesce(saas_chat.texto_norm(m.texto) ~ r_parte, false) order by m.id);
+                      where m.mascarada_em is null
+                        and (coalesce(saas_chat.texto_norm(m.texto) ~ r_parte, false)
+                             or exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.id < m.id and o.id = any (v_ids)))
+                      order by m.id);
   select count(*) into v_homonimos from banco_central.pessoas o
    where not o.id = any (p_ids)
-     and saas_chat.texto_norm(o.nome) = any (array(select saas_chat.texto_norm(x) from unnest(p_nomes) x where btrim(coalesce(x, '')) ~ '\s'));
+     and saas_chat.texto_norm(o.nome) = any (array(select saas_chat.texto_norm(x) from unnest(p_nomes || p_antigos) x where btrim(coalesce(x, '')) ~ '\s'));
 
   return jsonb_build_object(
     'contagens', jsonb_build_object('chat_mensagens', cardinality(v_ids), 'chat_mensagens_so_pelo_nome', v_so_nome,
                                     'chat_titulos', v_titulos, 'chat_pessoas_com_o_mesmo_nome', v_homonimos),
     'revisar', to_jsonb(v_revisar));
 end $$;
-comment on function saas_chat.mascarar_pessoa(bigint[], text[], text, text[], text[], text[]) is
+comment on function saas_chat.mascarar_pessoa(bigint[], text[], text[], text, text[], text[], text[]) is
   'O passo do chat na exclusão pela LGPD: troca por "[removido por pedido de exclusão]" toda mensagem e todo título que cita a pessoa. Só a banco_central.apagar_pessoa_lgpd chama. Devolve contagens e ids, nunca o texto. MOT-539.';
 
 -- O passo entra no texto que está no banco (conferido pelo md5 lá em cima); cada trecho tem de aparecer uma vez só.
@@ -557,9 +576,10 @@ $v$,
    $n$  -- 7b. Conversas do chat do Cockpit (MOT-539), enquanto o nome, os telefones e a auditoria ainda existem: mascara as
   --     mensagens e os títulos que citam a pessoa, com os nomes de hoje, os antigos e os dos registros juntados.
   v_chat := saas_chat.mascarar_pessoa(v_ids,
-    vp.nome || array(select distinct x from (
-      select v.x from auditoria a, lateral (values (a.antes ->> 'nome'), (a.depois ->> 'nome')) v(x)
-       where a.tabela = 'pessoas' and a.chave ->> 'id' = any(v_ids::text[])) s(x) where nullif(btrim(x), '') is not null),
+    vp.nome || array(select distinct v.x from auditoria a, lateral (values (a.antes ->> 'nome'), (a.depois ->> 'nome')) v(x)
+                      where a.tabela = 'pessoas' and a.chave ->> 'id' = any(v_ids::text[]) and a.chave ->> 'id' <> vp.id::text and v.x is not null),
+    array(select distinct v.x from auditoria a, lateral (values (a.antes ->> 'nome'), (a.depois ->> 'nome')) v(x)
+           where a.tabela = 'pessoas' and a.chave ->> 'id' = vp.id::text and v.x is not null),
     v_emp_nome, v_emails, v_slugs,
     array(select valor from contatos where pessoa_id = vp.id and tipo = 'telefone' and status is distinct from 'work_hq'
           union select v.l ->> 'valor' from auditoria a, lateral (values (a.antes), (a.depois)) v(l)
@@ -573,9 +593,9 @@ $n$],
 $v$,
    $n$  v_cit := citacoes_da_pessoa(vp.nome, v_lap, v_slugs);
   if jsonb_array_length(v_chat -> 'revisar') > 0 then
-    v_cit := v_cit || jsonb_build_object('chat_mensagens_com_parte_do_nome',
+    v_cit := v_cit || jsonb_build_object('chat_mensagens_a_conferir',
                         jsonb_build_object('quantidade', jsonb_array_length(v_chat -> 'revisar'),
-                                           'ids', (select jsonb_agg(x order by o) from jsonb_array_elements(v_chat -> 'revisar') with ordinality j(x, o) where o <= 100)));
+                                           'ids', v_chat -> 'revisar'));   -- todos: a lista cortada esconderia a citação real
   end if;
 $n$]]);
 
@@ -591,7 +611,9 @@ end $$;
 -- Nasce sem login e sem senha. Na aplicação, com o Felipe, o login entra com a senha já em SCRAM (nunca em texto: o banco
 -- registra comando DDL no log). O passo a passo está na PR.
 create role chat_registro nologin noinherit connection limit 20;
--- Os dois prazos são só o valor inicial: quem tem a credencial pode mudá-los na sessão. Não contam como controle.
+-- Os dois prazos são só o valor inicial: quem tem a credencial pode mudá-los, na sessão e no próprio
+-- papel (alter role), e também trocar a própria senha. Não contam como controle. Depois de um vazamento: nologin, encerrar as
+-- sessões, alter role chat_registro reset all, repor os dois prazos e só então a senha nova.
 alter role chat_registro set statement_timeout = '15s';
 alter role chat_registro set idle_in_transaction_session_timeout = '15s';
 
@@ -607,5 +629,5 @@ revoke all on function banco_central.apagar_pessoa_lgpd(bigint, text, text, bigi
 
 grant execute on function saas.chat_abrir_pergunta(bigint, text) to authenticated;
 grant usage on schema saas_chat to chat_registro;
-grant execute on function saas_chat.chat_gravar_resposta(bigint, text, bigint[], jsonb, bigint, bigint, bigint, bigint, numeric, text, text) to chat_registro;
-grant execute on function saas_chat.chat_gravar_falha(bigint, jsonb, bigint, bigint, bigint, bigint, numeric, text, text) to chat_registro;
+grant execute on function saas_chat.chat_gravar_resposta(bigint, uuid, text, bigint[], jsonb, bigint, bigint, bigint, bigint, numeric, text, text) to chat_registro;
+grant execute on function saas_chat.chat_gravar_falha(bigint, uuid, jsonb, bigint, bigint, bigint, bigint, numeric, text, text) to chat_registro;

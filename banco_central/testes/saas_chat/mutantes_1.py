@@ -2,10 +2,11 @@
 
 Uso, da raiz do repositório: python -I banco_central/testes/saas_chat/mutantes_1.py [palavra para filtrar]
 Reparte os mutantes por 4 containers descartáveis (os papéis do Postgres são do servidor inteiro, então dois mutantes não
-dividem um). Cada troca tem de achar o trecho exatamente uma vez; um mutante que não aplica, que aborta o ensaio ou que
+dividem um). PARTES=2 numa máquina ocupada. Cada troca tem de achar o trecho exatamente uma vez; um mutante que não aplica, que aborta o ensaio ou que
 morre só em outro caso conta como erro do teste. No fim, o arquivo original roda de novo e tem de passar em tudo.
 """
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ensaio_1 as e  # noqa: E402
 
-PARTES = 4
+PARTES = int(os.environ.get("PARTES", "4"))
 
 # (nome, caso que tem de falhar, [(de, para), ...])
 M = [
@@ -50,7 +51,6 @@ M = [
     ("a aberta vence em 1 hora", "b6", [("u.usuario = v_uid and u.dia = v_dia;", "u.usuario = v_uid and u.dia = v_dia and (u.situacao <> 'aberta' or u.aberta_em > now() - interval '1 hour');")]),
     ("o limite é do time", "b4", [("where u.usuario = v_uid and u.dia = v_dia", "where u.dia = v_dia")]),
     ("o limite é de sempre", "b4", [("where u.usuario = v_uid and u.dia = v_dia", "where u.usuario = v_uid")]),
-    ("sem configuração passa", "b7", [("  if not found then\n    raise exception 'chat: falta a configuração", "  if false then\n    raise exception 'chat: falta a configuração"), ("  insert into saas.chat_uso (pergunta_id, usuario, dia, reserva_usd) values (v_pergunta, v_uid, v_dia, v_reserva)", "  insert into saas.chat_uso (pergunta_id, usuario, dia, reserva_usd) values (v_pergunta, v_uid, v_dia, coalesce(v_reserva, 0))")]),
     ("continua a conversa de outra pessoa", "b2", [("where c.id = p_conversa and c.criada_por = v_uid", "where c.id = p_conversa")]),
     ("pergunta com e-mail de excluído fica", "l7", [("  v_mascara := banco_central.tem_lapide(banco_central.chaves_do_texto(v_texto));", "  v_mascara := false;")]),
     ("título com e-mail de excluído fica", "l7", [("values (v_uid, case when v_mascara then", "values (v_uid, case when false then")]),
@@ -72,7 +72,6 @@ M = [
     ("não procura por e-mail nem perfil", "l1", [("or coalesce(t.n ~ r_chave, false)", "")]),
     ("não procura por telefone", "l1", [(" or coalesce(m.texto ~ r_tel, false))", ")")]),
     ("não procura pelo nome", "l1", [("coalesce(saas_chat.texto_norm(m.texto) ~ r_nome, false);", "false;")]),
-    ("a resposta da pergunta mascarada fica", "l1", [("  v_ids := v_ids || array(select m.id from saas.chat_mensagens m\n                           where m.pergunta_id = any (v_ids) and m.mascarada_em is null and not m.id = any (v_ids));\n", "")]),
     ("o primeiro nome solto fica na conversa atingida", "l1", [("coalesce(saas_chat.texto_norm(m.texto) ~ r_fraca, false)", "false")]),
     ("o nome solto sai de toda conversa", "l3", [("where m.conversa_id = any (v_conv) and m.mascarada_em is null", "where m.mascarada_em is null")]),
     ("o título fica", "l3", [("     and (select m.mascarada_em is not null from saas.chat_mensagens m where m.conversa_id = c.id order by m.id limit 1);", "     and false;")]),
@@ -82,8 +81,6 @@ M = [
     ("não conta o nome em comum", "l4", [("'chat_pessoas_com_o_mesmo_nome', v_homonimos", "'chat_pessoas_com_o_mesmo_nome', 0")]),
     ("não conta as só pelo nome", "l4", [("'chat_mensagens_so_pelo_nome', v_so_nome", "'chat_mensagens_so_pelo_nome', 0")]),
     ("contagens fora da devolução", "l4", [("  n := n || (v_chat -> 'contagens');\n", "")]),
-    ("sem a lista de revisão", "l5", [("  if jsonb_array_length(v_chat -> 'revisar') > 0 then", "  if false then")]),
-    ("sem os registros juntados", "l1", [("saas_chat.mascarar_pessoa(v_ids,", "saas_chat.mascarar_pessoa(array[vp.id],")]),
     ("sem os e-mails", "l1", [("    v_emp_nome, v_emails, v_slugs,\n", "    v_emp_nome, '{}', v_slugs,\n")]),
     ("sem os perfis", "l1", [("    v_emp_nome, v_emails, v_slugs,\n", "    v_emp_nome, v_emails, '{}',\n")]),
     ("sem a empresa", "l1", [("    v_emp_nome, v_emails, v_slugs,\n", "    null, v_emails, v_slugs,\n")]),
@@ -101,9 +98,6 @@ M = [
     ("prazo estourado sem dizer o que fazer", "x5", [("  exception when lock_not_available then", "  exception when division_by_zero then")]),
     ("sem prazo para a trava", "a2", [(" set lock_timeout = '10s' as $$", " as $$")]),
     ("erro da gravação devolve a linha", "c4", [("  exception when check_violation then", "  exception when division_by_zero then")]),
-    ("custo NaN", "c4", [("check (custo_usd >= 0 and custo_usd <= 5)", "check (custo_usd >= 0)")]),
-    ("custo até 100", "c4", [("check (custo_usd >= 0 and custo_usd <= 5)", "check (custo_usd >= 0 and custo_usd <= 100)")]),
-    ("custo negativo", "c4", [("check (custo_usd >= 0 and custo_usd <= 5)", "check (custo_usd <= 5)")]),
     ("resposta de conversa mascarada fica", "l6", [("exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.mascarada_em >= m.criada_em)", "m.mascarada_em is not null")]),
     ("conversa mascarada uma vez não responde mais", "l6", [("o.mascarada_em >= m.criada_em", "o.mascarada_em is not null")]),
     ("palavras do nome só coladas ou vizinhas", "l1", [("'( ([^ ]+ ){0,3})?'", "'( )?'")]),
@@ -114,19 +108,49 @@ M = [
     ("empresa e nome ficam", "l1", [(" || (v_emp || '( [^ ]+){0,8} ' || v_s)", "")]),
     ("empresa a qualquer distância", "l9", [("(v_s || '( [^ ]+){0,8} ' || v_emp)", "(v_s || ' (.* )?' || v_emp)")]),
     ("nome de 2 letras com a empresa", "l9", [("v_s := '(' || array_to_string(array(select distinct x from unnest(v_fracas) x)", "v_s := '(' || array_to_string(array(select distinct x from unnest(v_todas) x)"), ("if length(v_emp) >= 3 and cardinality(v_fracas) > 0", "if length(v_emp) >= 3")]),
-    ("nome antigo alheio vale em partes", "l9", [("or (cardinality(v_atual) > 0 and not v_pal && v_atual)", "")]),
     ("nome antigo nunca vale em partes", "l9", [("or (cardinality(v_atual) > 0 and not v_pal && v_atual)", "or v_pal <> v_atual")]),
     ("letra de 2 fora da revisão", "l9", [("from unnest(v_todas) x), '|'), '') || ')( |$)';", "from unnest(v_fracas) x), '|'), '') || ')( |$)';")]),
     ("sem ø nem ł", "l9", [("'øłđðı', 'olddi'", "'', ''")]),
     ("telefone no meio de outro número", "l9", [("r_tel := '(^|[^0-9])('", "r_tel := '('")]),
     ("telefone seguido de dígito", "l9", [("|| ')($|[^0-9])';", "|| ')';")]),
-    ("telefone sem 0 nem 55", "l9", [("replace('(5_5_)?(0_)?' || v_ini", "replace('' || v_ini")]),
     ("telefone gravado sem DDD só vale sem DDD", "l9", [("then '([0-9]_[0-9]_)?' else", "then '' else")]),
     ("telefone nulo derruba", "l9", [("regexp_replace(coalesce(v_s, ''), '[^0-9]'", "regexp_replace(v_s, '[^0-9]'")]),
     ("telefone curto vale", "l8", [("    if length(v_n) < 8 then continue; end if;\n", "")]),
-    ("telefone antigo fica", "l1", [("where a.tabela = 'contatos' and v.l ->> 'pessoa_id'", "where false and v.l ->> 'pessoa_id'")]),
-    ("sem os nomes antigos", "l1", [("       where a.tabela = 'pessoas' and a.chave ->> 'id' = any(v_ids::text[])) s(x)", "       where false) s(x)")]),
     ("tratamento conta como nome", "l8", [("'dr', 'dra', 'me', 'sr'", "'me', 'sr'")]),
+    ("sem configuração passa", "b7", [("  if not found then\n    raise exception 'chat: falta a configuração", "  if false then\n    raise exception 'chat: falta a configuração"), ("sha256(uuid_send(v_chave)), v_uid, v_dia, v_reserva)", "sha256(uuid_send(v_chave)), v_uid, v_dia, coalesce(v_reserva, 0))")]),
+    ("custo NaN", "c4", [("check (custo_usd >= 0 and custo_usd <= 100)", "check (custo_usd >= 0)")]),
+    ("custo negativo", "c4", [("check (custo_usd >= 0 and custo_usd <= 100)", "check (custo_usd <= 100)")]),
+    ("texto vazio ou nulo", "c4", [("if p_texto is null or btrim(p_texto) = '' or", "if")]),
+    ("texto sem teto próprio", "c4", [(" or length(p_texto) > 200000 then", " then")]),
+    ("grava sem conferir a chave", "c5", [(" and u.chave_hash = sha256(uuid_send(p_chave)) for update", " for update")]),
+    ("chave nula passa", "c5", [("u.chave_hash = sha256(uuid_send(p_chave))", "u.chave_hash = coalesce(sha256(uuid_send(p_chave)), u.chave_hash)")]),
+    ("a chave fica legível na tabela", "c5", [("sha256(uuid_send(v_chave)), v_uid", "uuid_send(v_chave), v_uid"), ("u.chave_hash = sha256(uuid_send(p_chave))", "u.chave_hash = uuid_send(p_chave)")]),
+    ("sem travar a linha do uso", "x6", [("sha256(uuid_send(p_chave)) for update;", "sha256(uuid_send(p_chave));")]),
+    ("devolve a reserva errada", "b5", [("'reserva_usd', v_reserva,", "'reserva_usd', 0,")]),
+    ("devolve o gasto errado", "b5", [("'gasto_hoje_usd', v_gasto, 'limite_usd', v_limite, 'mascarada'", "'gasto_hoje_usd', 0, 'limite_usd', v_limite, 'mascarada'")]),
+    ("nome antigo alheio vale em partes", "l9", [(" or (cardinality(v_atual) > 0 and not v_pal && v_atual)", "")]),
+    ("nome antigo alheio fora da revisão", "l9", [("    v_todas := v_todas || v_pal || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '));\n", ""), ("    v_fracas := v_fracas || array(", "    v_todas := v_todas || v_pal || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '));\n    v_fracas := v_fracas || array(")]),
+    ("depois do parêntese fora da revisão", "l9", [(" || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '))", "")]),
+    ("telefone sem 0, operadora nem 55", "l9", [("replace('(5_5_)?(0_([0-9]_[0-9]_)?)?' || v_ini", "replace('' || v_ini")]),
+    ("telefone sem a operadora", "l9", [("(0_([0-9]_[0-9]_)?)?", "(0_)?")]),
+    ("sem os nomes antigos", "l1", [("           where a.tabela = 'pessoas' and a.chave ->> 'id' = vp.id::text and v.x is not null),", "           where false),")]),
+    ("sem os nomes dos registros juntados", "l1", [("a.chave ->> 'id' = any(v_ids::text[]) and a.chave ->> 'id' <> vp.id::text and v.x is not null),", "false),")]),
+    ("nome do registro juntado só inteiro", "l1", [("    vp.nome || array(select distinct v.x", "    array[vp.nome], array(select distinct v.x"), ("and a.chave ->> 'id' <> vp.id::text and v.x is not null),\n    array(select", "and a.chave ->> 'id' <> vp.id::text and v.x is not null) || array(select")]),
+    ("sem os ids dos registros juntados", "l1", [("saas_chat.mascarar_pessoa(v_ids,", "saas_chat.mascarar_pessoa(array[vp.id],")]),
+    ("telefone antigo fica", "l1", [("where a.tabela = 'contatos' and v.l ->> 'pessoa_id'", "where false and v.l ->> 'pessoa_id'")]),
+    ("telefone do registro juntado fica", "l1", [("v.l ->> 'pessoa_id' = any(v_ids::text[]) and v.l ->> 'tipo'", "v.l ->> 'pessoa_id' = vp.id::text and v.l ->> 'tipo'")]),
+    ("a resposta de seguimento fica", "l1", [("where m.papel = 'resposta' and m.mascarada_em is null", "where false and m.mascarada_em is null")]),
+    ("a resposta de antes também sai", "l3", [("o.id < m.id and o.id = any (v_ids)));\n  -- d.", "o.id = any (v_ids)));\n  -- d.")]),
+    ("a resposta ligada a outra pessoa sai", "l3", [("                             and not exists (select 1 from saas.chat_mensagem_pessoas mp where mp.mensagem_id = m.id)\n", "")]),
+    ("a resposta da pergunta mascarada fica", "l1", [("  -- d. a resposta de cada pergunta mascarada\n  v_ids := v_ids || array(select m.id from saas.chat_mensagens m\n                           where m.pergunta_id = any (v_ids)", "  v_ids := v_ids || array(select m.id from saas.chat_mensagens m\n                           where false")]),
+    ("o seguimento que ficou não vai para revisão", "l5", [("                             or exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.id < m.id and o.id = any (v_ids)))\n                      order by", "                             or false)\n                      order by")]),
+    ("sem a lista de revisão", "l5", [("  if jsonb_array_length(v_chat -> 'revisar') > 0 then", "  if false then")]),
+    ("lista de revisão cortada em 100", "l5", [("'ids', v_chat -> 'revisar'));", "'ids', (select jsonb_agg(x order by o) from jsonb_array_elements(v_chat -> 'revisar') with ordinality j(x, o) where o <= 100)));")]),
+    ("aplica de novo", "t1", [("    raise exception 'saas_chat_1: já aplicada';", "    null;")]),
+    ("aplica sobre outra versão da exclusão", "t2", [("    raise exception 'saas_chat_1: a apagar_pessoa_lgpd não é a versão conferida; releia antes de mudar';", "    null;")]),
+    ("aplica sem bypassrls", "t3", [("  if not (select r.rolbypassrls or r.rolsuper", "  if false and not (select r.rolbypassrls or r.rolsuper")]),
+    ("aplica com o papel já criado", "t4", [("  if exists (select 1 from pg_catalog.pg_roles where rolname = 'chat_registro') then", "  if false then")]),
+    ("aplica sem ser o dono", "t5", [("::regprocedure) is distinct from current_user then", "::regprocedure) is null then")]),
 ]
 
 
@@ -144,7 +168,7 @@ def parte(i, lista):
     e.subir()
     try:
         for nome, caso, trocas in lista[i::PARTES]:
-            erro, r = e.ensaiar(mutar(sql, trocas, nome), com_simultaneos=caso[0] == "x")
+            erro, r = e.ensaiar(mutar(sql, trocas, nome), grupos=caso[0])
             falhos = [k for k, v in (r or {}).items() if v != "ok"]
             if erro:
                 fim = f"INVÁLIDO, não aplicou: {erro[:200]}"

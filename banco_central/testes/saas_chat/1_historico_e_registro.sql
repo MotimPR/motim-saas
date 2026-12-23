@@ -1,6 +1,6 @@
 -- Ensaio da migração saas_chat_1 (MOT-539) sobre a cadeia inteira de migrações: a saas.e_membro(), a lápide e a
 -- banco_central.apagar_pessoa_lgpd são as de verdade. Só dados INVENTADOS. Quem chama é o ensaio_1.py; as perguntas e
--- exclusões simultâneas, que pedem mais de uma sessão, ficam lá (casos x1 a x5).
+-- exclusões simultâneas, que pedem mais de uma sessão, ficam lá (casos x1 a x6), com as travas da aplicação (t1 a t5).
 -- Numa chamada só: o raise do fim desfaz tudo e devolve o resultado de cada caso ("ok" ou "FALHOU: ...").
 --
 --   a1  grants das 5 tabelas e das sequências: só select para authenticated; nada para public, anon, service_role e chat_registro
@@ -21,6 +21,7 @@
 --   c2  a gravação da resposta, chamada pelo papel
 --   c3  repetir não muda nada; o que fechou não reabre nem troca de situação
 --   c4  a gravação recusa custo, tokens, modelo e ferramenta fora do formato, sem devolver a linha no erro
+--   c5  a chave da pergunta: sem ela, ou com a errada, o papel não grava nada, e a tabela só guarda o hash
 --   l1  a exclusão mascara toda mensagem que cita a pessoa, por nome, e-mail, perfil, telefone e ligação
 --   l2  depois da exclusão, nenhuma linha das 5 tabelas traz o nome, o e-mail, o perfil ou o telefone dela
 --   l3  o que não cita a pessoa ficam como estava, e os títulos que citam saem
@@ -37,14 +38,18 @@ begin
   if p is not null then perform set_config('role', 'authenticated', true); end if;
 end $$;
 create function pg_temp.dono() returns void language plpgsql as $$ begin perform set_config('role', 'none', true); end $$;
+create temp table chaves (pergunta bigint, chave uuid);
+-- "id, 'chave'", para montar a chamada de gravação
+create function pg_temp.pk(p bigint) returns text language sql as $$ select format('%s, %L', p, (select chave from chaves where pergunta = p)) $$;
 create function pg_temp.perg(p uuid, c bigint, t text) returns bigint language plpgsql as $$
 declare j jsonb;
-begin perform pg_temp.sou(p); j := saas.chat_abrir_pergunta(c, t); perform pg_temp.dono(); return (j ->> 'pergunta')::bigint; end $$;
+begin perform pg_temp.sou(p); j := saas.chat_abrir_pergunta(c, t); perform pg_temp.dono();
+  insert into chaves values ((j ->> 'pergunta')::bigint, (j ->> 'chave')::uuid); return (j ->> 'pergunta')::bigint; end $$;
 create function pg_temp.resp(p bigint, t text, pes bigint[] default '{}', custo numeric default 0.01) returns bigint language plpgsql as $$
-declare r bigint;
+declare r bigint; v uuid := (select chave from chaves where pergunta = p);
 begin
   perform pg_temp.dono(); perform set_config('role', 'chat_registro', true);
-  r := saas_chat.chat_gravar_resposta(p, t, pes, '[{"nome":"fila_do_dia","duracao_ms":12,"ok":true}]', 10, 20, 30, 40, custo, 'claude-sonnet-5-5', 'end_turn');
+  r := saas_chat.chat_gravar_resposta(p, v, t, pes, '[{"nome":"fila_do_dia","duracao_ms":12,"ok":true}]', 10, 20, 30, 40, custo, 'claude-sonnet-5-5', 'end_turn');
   perform pg_temp.dono(); return r;
 end $$;
 create function pg_temp.conv(p bigint) returns bigint language sql as $$ select conversa_id from saas.chat_mensagens where id = p $$;
@@ -72,7 +77,7 @@ declare
   hoje date := (now() at time zone 'America/Sao_Paulo')::date;
   removido text := '[removido por pedido de exclusão]';
   t text; e text; s text; n int; n2 int; q bigint; q2 bigint; a bigint; c bigint; j jsonb; antes jsonb;
-  fulana bigint; dobro bigint; homonima bigint; outra bigint; soltos bigint; emp bigint;
+  fulana bigint; dobro bigint; dobro2 bigint; conferir bigint[] := '{}'; homonima bigint; outra bigint; emp bigint;
   saem bigint[]; ficam bigint[]; aberta bigint; tardia bigint; x bigint; titulos_fora bigint[];
   nomes text[]; empresa text; fones text[]; sai boolean; rever boolean;
 begin
@@ -111,7 +116,7 @@ begin
                         where ns.nspname = 'saas_chat' and ac.grantee <> ns.nspowner and coalesce(g.rolname, 'public') || ac.privilege_type <> 'chat_registroUSAGE'), 'uso do esquema';
     assert not exists (select 1 from pg_proc f where (f.pronamespace = 'saas_chat'::regnamespace or f.oid = 'saas.chat_abrir_pergunta(bigint,text)'::regprocedure)
                         and not coalesce(f.proconfig @> array['search_path=""'], false)), 'search_path';
-    assert (select f.proconfig @> array['lock_timeout=10s'] from pg_proc f where f.oid = 'saas_chat.mascarar_pessoa(bigint[],text[],text,text[],text[],text[])'::regprocedure), 'prazo da trava';
+    assert (select f.proconfig @> array['lock_timeout=10s'] from pg_proc f where f.oid = 'saas_chat.mascarar_pessoa(bigint[],text[],text[],text,text[],text[],text[])'::regprocedure), 'prazo da trava';
     r := r || '{"a2":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('a2', 'FALHOU: ' || sqlerrm); end;
 
@@ -159,8 +164,8 @@ begin
     foreach t in array array['select 1 from saas.chat_uso', 'select 1 from saas.chat_mensagens', 'select 1 from banco_central.pessoas', 'select 1 from auth.users',
                              'insert into saas.chat_uso (pergunta_id, usuario, dia, reserva_usd) values (1, gen_random_uuid(), now()::date, 0)',
                              'update saas.chat_config set limite_diario_usd = 100', 'select saas.chat_abrir_pergunta(null, ''oi'')', 'select saas.e_membro()',
-                             'select saas_chat.mascarar_pessoa(''{}'', ''{}'', null, ''{}'', ''{}'', ''{}'')', 'create table saas_chat.t (a int)', 'create table public.t (a int)',
-                             'select saas_chat.fechar_uso(1, ''falhou'', null, null, null, null, null, 0, null, null)'] loop
+                             'select saas_chat.mascarar_pessoa(''{}'', ''{}'', ''{}'', null, ''{}'', ''{}'', ''{}'')', 'create table saas_chat.t (a int)', 'create table public.t (a int)',
+                             'select saas_chat.fechar_uso(1, null, ''falhou'', null, null, null, null, null, 0, null, null)'] loop
       assert pg_temp.erro(m1, 'chat_registro', t) = '42501', 'chat_registro conseguiu: ' || t;
     end loop;
     r := r || '{"c1":"ok"}';
@@ -176,6 +181,9 @@ begin
     (fulana, 'telefone', '+55 11 3000-1122', 'teste', 'work_hq'), (fulana, 'telefone', '+55 21 97777-6655', 'teste', 'visto_no_perfil');
   update banco_central.contatos set valor = '+55 21 96666-5544' where pessoa_id = fulana and valor like '%7777%';   -- o antigo fica na auditoria
   insert into banco_central.pessoas (chave, nome, empresa_id) values ('salesnav:ACwDobro', 'F. Testelli', emp) returning id into dobro;
+  insert into banco_central.pessoas (chave, nome, empresa_id) values ('salesnav:ACwDobro2', 'Beatriz Cardoso Nunes', emp) returning id into dobro2;
+  insert into banco_central.contatos (pessoa_id, tipo, valor, origem, status) values (dobro2, 'telefone', '+55 31 95555-4433', 'teste', 'visto_no_perfil');
+  delete from banco_central.contatos where pessoa_id = dobro2;   -- só a auditoria guarda o telefone do registro juntado
   insert into banco_central.pessoas (chave, nome, linkedin_url) values ('linkedin:outra-fulana', 'Fulana Maria Testelli', 'https://www.linkedin.com/in/outra-fulana/') returning id into homonima;
   update banco_central.pessoas set nome = 'Fulána Maria Testelli, MBA' where id = homonima;
   insert into banco_central.pessoas (chave, nome) values ('linkedin:beltrano-fica', 'Beltrano Fica') returning id into outra;
@@ -199,13 +207,13 @@ begin
   begin
     antes := (select jsonb_build_array(to_jsonb(u), (select count(*) from saas.chat_mensagens)) from saas.chat_uso u where u.pergunta_id = q2);
     assert pg_temp.resp(q2, 'outro texto', '{}', 0) = a, 'repetição devolve o mesmo id';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', q2)) = '55000', 'falha depois da resposta';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(q2))) = '55000', 'falha depois da resposta';
     assert antes = (select jsonb_build_array(to_jsonb(u), (select count(*) from saas.chat_mensagens)) from saas.chat_uso u where u.pergunta_id = q2) and pg_temp.txt(a) = 'Amanhã vence o Beltrano.', 'mudou';
     q := pg_temp.perg(m1, null, 'Vai falhar');
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, ''[]'', 1, 0, 0, 0, 0.003, ''claude-sonnet-5-5'', ''refusal'')', q)) is null, 'falha';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, ''[]'', 1, 0, 0, 0, 0.003, ''claude-sonnet-5-5'', ''refusal'')', pg_temp.pk(q))) is null, 'falha';
     assert (select situacao = 'falhou' and custo_usd = 0.003 and stop_reason = 'refusal' from saas.chat_uso where pergunta_id = q), 'uso da falha';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_resposta(%s, ''x'', null, null, 0, 0, 0, 0, 0, null, null)', q)) = '55000', 'resposta depois da falha';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', q)) is null
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_resposta(%s, ''x'', null, null, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(q))) = '55000', 'resposta depois da falha';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(q))) is null
        and (select custo_usd = 0.003 from saas.chat_uso where pergunta_id = q), 'falha repetida não reescreve o custo';
     r := r || '{"c3":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('c3', 'FALHOU: ' || sqlerrm); end;
@@ -213,20 +221,39 @@ begin
   -- c4 ----------------------------------------------------------------------------------------------------------------
   begin
     q := pg_temp.perg(m1, null, 'Formato');
-    foreach t in array array['-0.01', '''NaN''', '5.01', 'null'] loop
-      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, %s, null, null)', q, t)) = '22023', 'custo ' || t;
+    foreach t in array array['-0.01', '''NaN''', '100.01', 'null'] loop
+      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, %s, null, null)', pg_temp.pk(q), t)) = '22023', 'custo ' || t;
     end loop;
     foreach t in array array['{}', '[1]', '[{"nome":"x","duracao_ms":1}]', '[{"nome":"x","duracao_ms":1,"ok":true,"entrada":"Fulana"}]',
                              '[{"nome":"Fulana Testelli","duracao_ms":1,"ok":true}]', '[{"nome":"x","duracao_ms":"Fulana","ok":true}]', '[{"nome":"x","duracao_ms":1,"ok":"Fulana"}]'] loop
-      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, %L, 0, 0, 0, 0, 0, null, null)', q, t)) = '22023', 'ferramentas ' || t;
+      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, %L, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(q), t)) = '22023', 'ferramentas ' || t;
     end loop;
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, ''Fulana T'', null)', q)) = '22023', 'modelo';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, ''Fulana T'')', q)) = '22023', 'stop_reason';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, -1, 0, 0, 0, 0, null, null)', q)) = '22023', 'tokens';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', a)) = '22023', 'o id de uma resposta';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, ''Fulana T'', null)', pg_temp.pk(q))) = '22023', 'modelo';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, ''Fulana T'')', pg_temp.pk(q))) = '22023', 'stop_reason';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, -1, 0, 0, 0, 0, null, null)', pg_temp.pk(q))) = '22023', 'tokens';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(a))) = '22023', 'o id de uma resposta';
+    foreach t in array array['null', '''''', ''' ''', 'repeat(''a'', 200001)'] loop
+      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_resposta(%s, %s, null, null, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(q), t)) = '22023', 'texto ' || t;
+    end loop;
     assert (select situacao = 'aberta' from saas.chat_uso where pergunta_id = q), 'segue aberta';
     r := r || '{"c4":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('c4', 'FALHOU: ' || sqlerrm); end;
+
+  -- c5 ----------------------------------------------------------------------------------------------------------------
+  begin
+    q := pg_temp.perg(m1, null, 'Com chave'); q2 := pg_temp.perg(m1, null, 'Com outra chave');
+    -- nula, qualquer uma, a de outra pergunta, e as montadas com o hash que todo membro lê
+    foreach t in array array['null', quote_literal(gen_random_uuid()), (select quote_literal(chave) from chaves where pergunta = q2),
+        (select quote_literal(encode(substr(chave_hash, 1, 16), 'hex')) from saas.chat_uso where pergunta_id = q),
+        (select quote_literal(encode(substr(chave_hash, 17, 16), 'hex')) from saas.chat_uso where pergunta_id = q)] loop
+      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, %s, null, 0, 0, 0, 0, 0, null, null)', q, t)) = '22023', 'falha com a chave ' || t;
+      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_resposta(%s, %s, ''x'', null, null, 0, 0, 0, 0, 0, null, null)', q, t)) = '22023', 'resposta com a chave ' || t;
+    end loop;
+    assert (select situacao = 'aberta' from saas.chat_uso where pergunta_id = q), 'fechou';
+    assert not exists (select 1 from saas.chat_uso u, chaves k where position(replace(k.chave::text, '-', '') in replace(to_jsonb(u)::text, '-', '')) > 0), 'a chave está na tabela';
+    assert pg_temp.txt(pg_temp.resp(q, 'Certa.')) = 'Certa.', 'a chave certa';
+    r := r || '{"c5":"ok"}';
+  exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('c5', 'FALHOU: ' || sqlerrm); end;
 
   -- a3 a a7: com linha em toda tabela ------------------------------------------------------------------------------------
   begin
@@ -266,8 +293,8 @@ begin
       'insert into saas.chat_mensagem_pessoas values (1, 1)', 'update saas.chat_mensagem_pessoas set pessoa_id = 1', 'delete from saas.chat_mensagem_pessoas',
       'insert into saas.chat_uso (pergunta_id, usuario, dia, reserva_usd) values (1, auth.uid(), now()::date, 0)',
       'update saas.chat_uso set custo_usd = 0', 'delete from saas.chat_uso', 'truncate saas.chat_uso',
-      'select saas_chat.chat_gravar_falha(1, null, 0, 0, 0, 0, 0, null, null)', 'select saas_chat.chat_gravar_resposta(1, ''x'', null, null, 0, 0, 0, 0, 0, null, null)',
-      'select saas_chat.fechar_uso(1, ''falhou'', null, 0, 0, 0, 0, 0, null, null)'] loop
+      'select saas_chat.chat_gravar_falha(1, null, null, 0, 0, 0, 0, 0, null, null)', 'select saas_chat.chat_gravar_resposta(1, null, ''x'', null, null, 0, 0, 0, 0, 0, null, null)',
+      'select saas_chat.fechar_uso(1, null, ''falhou'', null, 0, 0, 0, 0, 0, null, null)'] loop
       assert pg_temp.erro(m1, null, t) = '42501', 'membro conseguiu: ' || t;
     end loop;
     -- o set role confere quem abriu a sessão (aqui, o superusuário do ensaio); por isso a pergunta é ao catálogo
@@ -317,6 +344,9 @@ begin
     perform pg_temp.resp(q2, 'cara', '{}', 0.55);           -- acima da reserva: vale o real
     perform pg_temp.resp(x, 'x', '{}', 0); perform pg_temp.resp(q, 'x', '{}', 0);
     assert pg_temp.erro(m2, null, 'select saas.chat_abrir_pergunta(null, ''seis'')') = 'PT429', 'a cara contou só a reserva';
+    update saas.chat_config set limite_diario_usd = 0.80;
+    perform pg_temp.sou(m2); j := saas.chat_abrir_pergunta(null, 'sete'); perform pg_temp.dono();
+    assert (j ->> 'reserva_usd')::numeric = 0.20 and (j ->> 'gasto_hoje_usd')::numeric = 0.56 and (j ->> 'limite_usd')::numeric = 0.80, 'devolução: ' || j;
     r := r || '{"b5":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('b5', 'FALHOU: ' || sqlerrm); end;
   begin
@@ -325,7 +355,7 @@ begin
     q := pg_temp.perg(m2, null, 'um'); q2 := pg_temp.perg(m2, null, 'dois'); x := pg_temp.perg(m2, null, 'três');
     update saas.chat_uso set aberta_em = now() - interval '9 hours' where usuario = m2;
     assert pg_temp.erro(m2, null, 'select saas.chat_abrir_pergunta(null, ''quatro'')') = 'PT429', 'a abandonada deixou de contar';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', q)) is null, 'falha com zero';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(q))) is null, 'falha com zero';
     assert pg_temp.perg(m2, null, 'quatro') is not null, 'a falha com custo zero devolve a reserva';
     r := r || '{"b6":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('b6', 'FALHOU: ' || sqlerrm); end;
@@ -358,6 +388,8 @@ begin
       'liga no 11 98888.7766',                              -- telefone com outra grafia
       'liga no 5511988887766',                              -- telefone só com dígitos
       'liga no (21) 97777-6655',                            -- o telefone que ela tinha antes
+      'liga no (31) 95555-4433',                            -- o telefone do registro juntado
+      'a Beatriz Nunes respondeu?',                         -- o nome do registro juntado, em partes
       'a Maria Testelli topou?',                            -- o segundo nome e o sobrenome
       'reunião com #FulanaTestelli amanhã',                 -- colado
       'o Sr. Testelli da Quitanda Chat respondeu?'] loop    -- sobrenome e empresa
@@ -370,13 +402,19 @@ begin
     -- na mesma conversa, só o primeiro nome ou só o sobrenome
     q := pg_temp.perg(m1, c, 'E a Fulana, respondeu?'); saem := saem || q || pg_temp.resp(q, 'Sim, ontem.');
     q := pg_temp.perg(m1, c, 'Qual o cargo da Testelli?'); saem := saem || q || pg_temp.resp(q, 'CMO.');
-    q := pg_temp.perg(m1, c, 'E o Beltrano?'); a := pg_temp.resp(q, 'O Beltrano ainda não.', array[outra]); ficam := ficam || q || a;
+    q := pg_temp.perg(m1, c, 'E o Beltrano?'); a := pg_temp.resp(q, 'O Beltrano ainda não.', array[outra]); ficam := ficam || q || a; conferir := conferir || q || a;
+    -- o seguimento sem nome e sem ferramenta: o modelo respondeu com o que já estava na conversa
+    q := pg_temp.perg(m1, c, 'E onde ela se formou?'); saem := saem || pg_temp.resp(q, 'Ela se formou em Direito e mora em Moema.'); ficam := ficam || q; conferir := conferir || q;
+    -- a resposta de antes da citação, sem ferramenta, fica; a da pergunta mascarada sai mesmo ligada só a outra pessoa
+    q := pg_temp.perg(m1, null, 'Quantos toques tem a cadência?'); ficam := ficam || q || pg_temp.resp(q, 'São 8 toques.');
+    q := pg_temp.perg(m1, pg_temp.conv(q), 'Fulana Testelli e Beltrano toparam?'); saem := saem || q || pg_temp.resp(q, 'Só o segundo.', array[outra]);
     -- a resposta traz o nome; a pergunta não
     q := pg_temp.perg(m2, null, 'Quem está atrasado?'); a := pg_temp.resp(q, '1. Beltrano Fica 2. Fulana M. Testelli (Quitanda)');
     saem := saem || a; ficam := ficam || q;
     -- o registro em dobro, que a juntar_pessoas apagou: a ligação guarda o id antigo
     q := pg_temp.perg(m2, null, 'Quem é o segundo?'); a := pg_temp.resp(q, 'É da área de marketing.', array[dobro]); saem := saem || a; ficam := ficam || q;
     perform banco_central.juntar_pessoas(fulana, dobro, 'mesma pessoa', 'teste');
+    perform banco_central.juntar_pessoas(fulana, dobro2, 'mesma pessoa', 'teste');
     -- o título corta o nome no meio: sai porque a primeira pergunta saiu
     q := pg_temp.perg(m1, null, repeat('z', 74) || ' Fulana Testelli'); saem := saem || q || pg_temp.resp(q, 'Sim.'); titulos_fora := titulos_fora || pg_temp.conv(q);
     assert (select titulo from saas.chat_conversas where id = pg_temp.conv(q)) !~ 'Fulana', 'o título devia estar cortado antes do nome';
@@ -386,14 +424,14 @@ begin
       q := pg_temp.perg(m2, null, t); ficam := ficam || q || pg_temp.resp(q, 'Resposta neutra: ' || t);
     end loop;
     -- só o primeiro nome, numa conversa que nada liga a ela: não dá para saber de quem é, vai para revisão manual
-    soltos := pg_temp.perg(m2, null, 'A Fulana respondeu?');
+    for i in 1 .. 101 loop conferir := conferir || pg_temp.perg(m2, null, 'A Fulana respondeu?'); end loop;
     -- em andamento no momento da exclusão
     aberta := pg_temp.perg(m2, null, 'Resuma a conversa com Fulana Testelli'); saem := saem || aberta; titulos_fora := titulos_fora || pg_temp.conv(aberta);
     x := pg_temp.perg(m2, null, 'Qual foi o último toque?');
     -- em andamento, neutra, numa conversa que já falava dela: o modelo pode ter lido o texto de antes
     q := pg_temp.perg(m2, null, 'Quem cuida do marketing?'); ficam := ficam || q; saem := saem || pg_temp.resp(q, 'A Fulana Testelli.', array[fulana]);
-    tardia := pg_temp.perg(m2, pg_temp.conv(q), 'E onde trabalhou antes?'); ficam := ficam || tardia;
-    antes := (select jsonb_object_agg(m.id, to_jsonb(m)) from saas.chat_mensagens m where m.id = any (ficam || soltos));
+    tardia := pg_temp.perg(m2, pg_temp.conv(q), 'E onde trabalhou antes?'); ficam := ficam || tardia; conferir := conferir || tardia;
+    antes := (select jsonb_object_agg(m.id, to_jsonb(m)) from saas.chat_mensagens m where m.id = any (ficam || conferir));
 
     j := banco_central.apagar_pessoa_lgpd(fulana, 'pedido por e-mail', 'teste');
 
@@ -403,11 +441,11 @@ begin
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l1', 'FALHOU: ' || sqlerrm); end;
 
   begin
-    -- pela busca crua, sem a normalização da migração; a mensagem solta só tem o primeiro nome e vai para revisão
+    -- pela busca crua, sem a normalização da migração; a que só tem o primeiro nome vai para revisão
     select string_agg(z.linha, ' | ') into e from (
-      select to_jsonb(m)::text linha from saas.chat_mensagens m where m.id <> soltos union all select to_jsonb(cv)::text from saas.chat_conversas cv where cv.id <> pg_temp.conv(soltos)
+      select to_jsonb(m)::text linha from saas.chat_mensagens m where m.id <> all (conferir) union all select to_jsonb(cv)::text from saas.chat_conversas cv where cv.id not in (select conversa_id from saas.chat_mensagens where id = any (conferir))
       union all select to_jsonb(u)::text from saas.chat_uso u union all select to_jsonb(mp)::text from saas.chat_mensagem_pessoas mp) z
-     where z.linha ~* 'testelli|contato\.ft|ftesta|98888.?7766"|ful[aá]na([^2]|$)';
+     where z.linha ~* 'testelli|contato\.ft|ftesta|98888.?7766"|95555|beatriz|direito|ful[aá]na([^2]|$)';
     assert (select count(*) from saas.chat_mensagens) > 40, 'sem mensagens para conferir';
     assert e is null, 'sobrou: ' || e;
     assert not exists (select 1 from saas.chat_mensagem_pessoas where pessoa_id in (fulana, dobro)), 'ligação';
@@ -415,8 +453,8 @@ begin
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l2', 'FALHOU: ' || sqlerrm); end;
 
   begin
-    assert cardinality(ficam) > 15 and antes = (select jsonb_object_agg(m.id, to_jsonb(m)) from saas.chat_mensagens m where m.id = any (ficam || soltos)),
-      'mudou: ' || (select string_agg(m.id || ' ' || (antes -> m.id::text ->> 'texto'), ' | ') from saas.chat_mensagens m where m.id = any (ficam || soltos) and to_jsonb(m) <> antes -> m.id::text);
+    assert cardinality(ficam) > 15 and antes = (select jsonb_object_agg(m.id, to_jsonb(m)) from saas.chat_mensagens m where m.id = any (ficam || conferir)),
+      'mudou: ' || (select string_agg(m.id || ' ' || (antes -> m.id::text ->> 'texto'), ' | ') from saas.chat_mensagens m where m.id = any (ficam || conferir) and to_jsonb(m) <> antes -> m.id::text);
     select string_agg(cv.titulo, ' | ') into e from saas.chat_conversas cv where cv.id = any (titulos_fora) and cv.titulo <> removido;
     assert e is null, 'título ficou: ' || e;
     select count(*) into n from saas.chat_conversas cv where cv.titulo = removido;
@@ -428,13 +466,13 @@ begin
   begin
     assert (j ->> 'chat_mensagens')::int = cardinality(saem), format('%s mascaradas, esperado %s', j ->> 'chat_mensagens', cardinality(saem));
     assert (j ->> 'chat_titulos')::int = cardinality(titulos_fora), 'títulos: ' || (j ->> 'chat_titulos');
-    assert (j ->> 'chat_mensagens_so_pelo_nome')::int = 13, 'só pelo nome: ' || (j ->> 'chat_mensagens_so_pelo_nome');
+    assert (j ->> 'chat_mensagens_so_pelo_nome')::int = 15, 'só pelo nome: ' || (j ->> 'chat_mensagens_so_pelo_nome');
     assert (j ->> 'chat_pessoas_com_o_mesmo_nome')::int = 1 and exists (select 1 from banco_central.pessoas where id = homonima), 'mesmo nome: ' || (j ->> 'chat_pessoas_com_o_mesmo_nome');
     r := r || '{"l4":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l4', 'FALHOU: ' || sqlerrm); end;
 
   begin
-    assert j -> 'citacoes_para_revisar' -> 'chat_mensagens_com_parte_do_nome' = jsonb_build_object('quantidade', 1, 'ids', jsonb_build_array(soltos)), 'revisão: ' || (j -> 'citacoes_para_revisar');
+    assert j -> 'citacoes_para_revisar' -> 'chat_mensagens_a_conferir' = jsonb_build_object('quantidade', cardinality(conferir), 'ids', (select jsonb_agg(z order by z) from unnest(conferir) z)), 'revisão: ' || (j -> 'citacoes_para_revisar');
     assert j::text !~* 'fulana|testelli|ftesta|contato\.ft|7766', 'a devolução tem dado';
     select a2.depois into antes from banco_central.auditoria a2 where a2.origem like 'apagar_pessoa_lgpd: %' order by a2.id desc limit 1;
     assert (antes ->> 'chat_mensagens')::int = cardinality(saem) and antes ? 'chat_titulos' and antes::text !~* 'fulana|testelli|ftesta|7766', 'auditoria: ' || antes;
@@ -472,11 +510,11 @@ begin
        and saas_chat.palavras_do_nome('Mariana') = '{mariana}' and saas_chat.palavras_do_nome(null) = '{}', 'palavras: ' || saas_chat.palavras_do_nome('Dra. Ana de Souza Filho | CMO')::text;
     -- perfil de uma palavra só, igual a um nome comum: só vale com o endereço; perfil com %: vale decodificado
     q := pg_temp.perg(m1, null, 'a mariana respondeu?'); q2 := pg_temp.perg(m1, null, 'linkedin.com/in/mariana respondeu?'); x := pg_temp.perg(m1, null, 'e o joão-9?');
-    perform saas_chat.mascarar_pessoa('{}', '{}', null, '{}', array['mariana', 'jo%c3%a3o-9'], '{}');
+    perform saas_chat.mascarar_pessoa('{}', '{}', '{}', null, '{}', array['mariana', 'jo%c3%a3o-9'], '{}');
     assert pg_temp.txt(q) <> removido and pg_temp.txt(q2) = removido and pg_temp.txt(x) = removido, 'perfil de uma palavra';
     -- sem nada para procurar, nada sai (o telefone 123 é curto demais para valer)
     perform pg_temp.perg(m1, null, 'são 123 empresas?');
-    j := saas_chat.mascarar_pessoa('{}', array['', '  '], '', array[''], array[''], array['123']);
+    j := saas_chat.mascarar_pessoa('{}', array['', '  '], '{}', '', array[''], array[''], array['123']);
     assert j = '{"contagens":{"chat_mensagens":0,"chat_mensagens_so_pelo_nome":0,"chat_titulos":0,"chat_pessoas_com_o_mesmo_nome":0},"revisar":[]}', 'vazio: ' || j;
     r := r || '{"l8":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l8', 'FALHOU: ' || sqlerrm); end;
@@ -491,12 +529,15 @@ begin
       (array['Zulmira Prado'], 'Acme', '{}', '1. Zulmira Costa, diretora na Record, com dez anos de casa e muita rede. 3. Pedro, da Acme', false, true),
       (array['Li Wei'], 'Acme', '{}', 'Eu li o relatório da Acme', false, true),
       (array['Li Wei'], 'Acme', '{}', 'o Wei Li topou', true, false),
-      (array['Carla Nunes', 'Head of Marketing at Acme'], null, '{}', 'Quem é o Head of Growth da Natura?', false, false),
+      (array['Carla Nunes', 'Head of Marketing at Acme'], null, '{}', 'Quem é o Head of Growth da Natura?', false, true),
       (array['Carla Nunes', 'Head of Marketing at Acme'], null, '{}', 'o Head of Marketing at Acme respondeu?', true, false),
       (array['Carla Nunes', 'Carla Beatriz Dias'], null, '{}', 'a Carla Dias respondeu?', true, false),
+      (array['José Carlos (Zeca) Dias'], 'Acme Seguros', '{}', 'o Sr. Dias da Acme Seguros', false, true),
       (array['Søren Østergaard'], null, '{}', 'Soren Ostergaard topou', true, false),
       (array['Zulmira Prado'], null, array['+55 11 91234-5678'], 'pedido 4412345678 aprovado', false, false),
       (array['Zulmira Prado'], null, array['+55 11 91234-5678'], 'liga no 011 91234-5678', true, false),
+      (array['Zulmira Prado'], null, array['+55 11 91234-5678'], 'liga no 0151191234-5678', true, false),
+      (array['Zulmira Prado'], null, array['+55 11 91234-5678'], 'liga no 00551191234-5678', true, false),
       (array['Zulmira Prado'], null, array['11 91234-5678'], 'liga no 5511912345678', true, false),
       (array['Zulmira Prado'], null, array['91234-5678'], 'liga no 11912345678', true, false),
       (array['Zulmira Prado'], null, array['91234-5678'], 'liga no 1234-56789', false, false),
@@ -504,7 +545,7 @@ begin
       (array[repeat('Aaa Bbb Ccc Ddd Eee Fff Ggg Hhh Iii Jjj Kkk Lll ', 2)] || array(select 'Aaa Sobrenome' || i from generate_series(1, 30) i), 'Acme Comunicação Integrada', '{}', 'o Bbb Kkk respondeu?', true, false)
     loop
       q := pg_temp.perg(m1, null, t);
-      j := saas_chat.mascarar_pessoa('{}', nomes, empresa, '{}', '{}', fones);
+      j := saas_chat.mascarar_pessoa('{}', nomes[1:1], nomes[2:], empresa, '{}', '{}', fones);
       assert (pg_temp.txt(q) = removido) = sai, format('%s: %L', case when sai then 'escapou' else 'saiu' end, t);
       assert (j -> 'revisar' @> to_jsonb(q)) = rever, format('revisão %s: %L', j -> 'revisar', t);
     end loop;
