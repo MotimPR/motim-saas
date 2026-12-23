@@ -30,6 +30,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from motim_crawler.geo import estatistica as est
 from motim_crawler.geo import leitura
+from motim_crawler.geo.log_publico import motivo_ilegivel
 from motim_crawler.geo.mencao import dominio_casa, dominio_de, posicoes, trechos
 from motim_crawler.geo import painel_leitura, painel_relatorio
 from motim_crawler.geo.config import versao_comparavel as versao_comparavel_da_configuracao
@@ -100,21 +101,21 @@ def carregar_tipos(caminho: Path | str) -> TiposDeFonte:
     except FileNotFoundError:
         raise ErroPainel(f"dicionário de tipos de fonte não encontrado em {destino}") from None
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise ErroPainel(f"dicionário de tipos de fonte ilegível em {destino}: {exc}") from None
+        raise ErroPainel(f"dicionário de tipos de fonte ilegível em {destino}: {motivo_ilegivel(exc)}") from None
     sobram = set(dados) - {"versao", "dominios"}
     if sobram:
-        raise ErroPainel(f"{destino.name}: chaves desconhecidas: {', '.join(sorted(sobram))}")
+        raise ErroPainel(f"{destino.name}: {len(sobram)} chaves desconhecidas (aceitas: dominios, versao)")
     versao = dados.get("versao")
     if not isinstance(versao, str) or not versao.strip():
         raise ErroPainel(f"{destino.name}: versao precisa ser texto não vazio")
     dominios = dados.get("dominios")
     if not isinstance(dominios, dict):
         raise ErroPainel(f"{destino.name}: falta a tabela [dominios]")
-    for dominio, tipo in dominios.items():
+    for i, (dominio, tipo) in enumerate(dominios.items(), 1):
         if not _DOMINIO.match(dominio) or dominio.startswith("www."):
-            raise ErroPainel(f"{destino.name}: domínio inválido: {dominio!r} (minúsculas, sem http, sem www)")
+            raise ErroPainel(f"{destino.name}: domínio inválido, o {i}º da tabela (minúsculas, sem http, sem www)")
         if tipo not in TIPOS_DO_DICIONARIO:
-            raise ErroPainel(f"{destino.name}: tipo inválido para {dominio}: {tipo!r} "
+            raise ErroPainel(f"{destino.name}: tipo inválido no {i}º domínio da tabela "
                              f"(aceitos: {', '.join(TIPOS_DO_DICIONARIO)})")
     return TiposDeFonte(versao.strip(), dict(dominios))
 
@@ -128,32 +129,37 @@ class LinkDePr:
     titulo: str
 
 
-def carregar_links(caminho: Path | str) -> tuple[LinkDePr, ...]:
-    """O cadastro de links de PR da marca. Arquivo ausente é cadastro vazio; arquivo fora do formato é erro."""
+def carregar_links(caminho: Path | str, no_log: str | None = None) -> tuple[LinkDePr, ...]:
+    """O cadastro de links de PR da marca. Arquivo ausente é cadastro vazio; arquivo fora do formato é erro.
+
+    ``no_log`` é como as mensagens chamam o arquivo (padrão: o nome dele). O monitor, de log público, passa a posição da
+    marca, porque o nome do arquivo é o dela.
+    """
     destino = Path(caminho)
+    no_log = no_log or destino.name
     try:
         dados = tomllib.loads(destino.read_bytes().decode("utf-8"))
     except FileNotFoundError:
         return ()
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise ErroPainel(f"cadastro de links ilegível em {destino}: {exc}") from None
+        raise ErroPainel(f"{no_log}: cadastro de links ilegível: {motivo_ilegivel(exc)}") from None
     sobram = set(dados) - {"links"}
     if sobram:
-        raise ErroPainel(f"{destino.name}: chaves desconhecidas: {', '.join(sorted(sobram))}")
+        raise ErroPainel(f"{no_log}: {len(sobram)} chaves desconhecidas (aceita: links)")
     itens = dados.get("links", [])
     if not isinstance(itens, list):
-        raise ErroPainel(f"{destino.name}: links precisa ser uma lista de [[links]]")
+        raise ErroPainel(f"{no_log}: links precisa ser uma lista de [[links]]")
     chaves = {"url", "veiculo", "tipo", "publicado", "titulo"}
     saida, vistos = [], set()
     for i, item in enumerate(itens, 1):
-        onde = f"{destino.name} link {i}"
+        onde = f"{no_log} link {i}"
         if not isinstance(item, dict):
             raise ErroPainel(f"{onde} precisa ser uma tabela")
         faltam, desconhecidas = chaves - set(item), set(item) - chaves
         if faltam:
             raise ErroPainel(f"{onde} sem as chaves: {', '.join(sorted(faltam))}")
         if desconhecidas:
-            raise ErroPainel(f"{onde} com chaves desconhecidas: {', '.join(sorted(desconhecidas))}")
+            raise ErroPainel(f"{onde} com {len(desconhecidas)} chaves desconhecidas (aceitas: {', '.join(sorted(chaves))})")
         url = item["url"]
         if not isinstance(url, str) or not url.startswith(("http://", "https://")) or not dominio_de(url):
             raise ErroPainel(f"{onde}: url precisa começar com http:// ou https:// e ter domínio")
@@ -990,7 +996,7 @@ def montar_dados(dados: Path | str, pool: Pool, tipos: TiposDeFonte, links: tupl
                       "ilegiveis": ilegiveis})
     serie = [l for l in lidas if l["serie"] and l["registros"]]
     if not serie:
-        raise SemRodada(f"nenhuma rodada da série com resposta legível da marca {pool.slug} em {pasta / 'rodadas'}")
+        raise SemRodada(f"nenhuma rodada da série com resposta legível da marca em {pasta / 'rodadas'}")
     registros = [r for l in serie for r in l["registros"]]
     dias = [l["rodada"] for l in serie]
     motores = sorted({r.motor for r in registros})

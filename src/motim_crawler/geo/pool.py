@@ -21,6 +21,9 @@ campos ``territorio`` e ``grupo`` são os do experimento do MVT GEO e ficam
 vazios até o experimento começar.
 
 Chave desconhecida é erro, em todo nível.
+
+As mensagens de erro vão ao log público do monitor: dizem o lugar ("pool 2 prompt 7") e nunca repetem um valor do
+arquivo nem o nome dele, que é o da marca (``log_publico``).
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+from motim_crawler.geo.log_publico import motivo_ilegivel
 
 FUNCOES = ("placar", "radar")
 TIPOS = ("indicacao", "duvida", "defesa", "marca")
@@ -103,7 +108,7 @@ def _chaves(onde: str, dados: object, chaves: set[str]) -> dict:
     if faltam:
         raise ErroPool(f"{onde} sem as chaves: {', '.join(sorted(faltam))}")
     if desconhecidas:
-        raise ErroPool(f"{onde} com chaves desconhecidas: {', '.join(sorted(desconhecidas))}")
+        raise ErroPool(f"{onde} com {len(desconhecidas)} chaves desconhecidas (aceitas: {', '.join(sorted(chaves))})")
     return dados
 
 
@@ -121,9 +126,9 @@ def _nome(onde: str, dados: dict) -> Nome:
     if not isinstance(nome, str) or not nome.strip():
         raise ErroPool(f"{onde} nome precisa ser texto não vazio")
     dominios = tuple(d.lower() for d in _lista(f"{onde} dominios", dados["dominios"]))
-    for dominio in dominios:
+    for i, dominio in enumerate(dominios, 1):
         if not _DOMINIO.match(dominio) or dominio.startswith("www."):
-            raise ErroPool(f"{onde} domínio inválido: {dominio!r} (sem http, sem www, sem caminho)")
+            raise ErroPool(f"{onde} domínio {i} inválido (sem http, sem www, sem caminho)")
     apelidos = _lista(f"{onde} apelidos", dados["apelidos"])
     exatos = _lista(f"{onde} apelidos_exatos", dados["apelidos_exatos"])
     if not apelidos and not exatos:
@@ -140,7 +145,7 @@ def _prompt(onde: str, dados: object, slug: str) -> Prompt:
         raise ErroPool(f"{onde} ativo precisa ser true ou false")
     ident = item["id"].strip()
     if not _SLUG.match(ident) or not ident.startswith(f"{slug}-"):
-        raise ErroPool(f"{onde} id inválido: {ident!r} (minúsculas, números e hífen, começando por {slug}-)")
+        raise ErroPool(f"{onde} id inválido (minúsculas, números e hífen, começando pelo slug da marca e hífen)")
     texto = " ".join(item["texto"].split())
     if len(texto) < 10:
         raise ErroPool(f"{onde} texto curto demais para ser uma pergunta")
@@ -166,24 +171,27 @@ def versao_comparavel(valor: str) -> str:
     return VERSOES_DO_ARQUIVO.get(valor, valor)
 
 
-def carregar_pool(caminho: Path | str) -> Pool:
+def carregar_pool(caminho: Path | str, onde: str | None = None) -> Pool:
+    """O pool do arquivo. ``onde`` é como as mensagens de erro o chamam (padrão: o nome do arquivo, só para uso local)."""
     destino = Path(caminho)
+    onde = onde or destino.name
     try:
         bruto = destino.read_bytes()
     except FileNotFoundError:
-        raise ErroPool(f"pool não encontrado em {destino}") from None
+        raise ErroPool(f"{onde}: pool não encontrado") from None
+    except OSError as exc:
+        raise ErroPool(f"{onde}: pool ilegível: {type(exc).__name__}") from None
     try:
         dados = tomllib.loads(bruto.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise ErroPool(f"pool ilegível em {destino}: {exc}") from None
-    onde = destino.name
+        raise ErroPool(f"{onde}: pool ilegível: {motivo_ilegivel(exc)}") from None
     raiz = _chaves(onde, dados, {"marca", "concorrentes", "prompts"})
     marca = _chaves(f"{onde} [marca]", raiz["marca"], _CHAVES_MARCA)
     slug = marca["slug"]
     if not isinstance(slug, str) or not _SLUG.match(slug):
         raise ErroPool(f"{onde} [marca] slug inválido (minúsculas, números e hífen)")
     if slug != destino.stem:
-        raise ErroPool(f"{onde}: o slug {slug!r} precisa ser o nome do arquivo ({destino.stem!r})")
+        raise ErroPool(f"{onde}: o slug precisa ser o nome do arquivo, sem .toml")
     if not isinstance(raiz["concorrentes"], list) or not isinstance(raiz["prompts"], list):
         raise ErroPool(f"{onde}: concorrentes e prompts precisam ser listas")
     concorrentes = tuple(
@@ -204,16 +212,31 @@ def carregar_pool(caminho: Path | str) -> Pool:
     return Pool(slug, _nome(f"{onde} [marca]", marca), concorrentes, prompts, versao_das_perguntas(prompts))
 
 
+def _arquivos(pasta: Path) -> dict[str, Path]:
+    """Os arquivos de pool da pasta, por slug (o nome do arquivo), em ordem alfabética."""
+    return {p.stem: p for p in sorted(pasta.glob("*.toml")) if p.name not in ARQUIVOS_DE_APOIO}
+
+
+def posicoes(pasta: Path | str) -> dict[str, int]:
+    """A posição de cada marca na pasta dos pools, a partir de 1: é ela que vai ao log público (``log_publico``).
+
+    Só lê os nomes dos arquivos, então vale mesmo com um pool fora do formato. Pasta ausente ou vazia: sem posição. Os
+    jobs de uma execução leem o mesmo commit, então a posição é a mesma em todos eles.
+    """
+    return {slug: i for i, slug in enumerate(_arquivos(Path(pasta)), 1)}
+
+
 def carregar_pools(pasta: Path | str, marcas: tuple[str, ...] = ()) -> tuple[Pool, ...]:
     """Os pools da pasta, em ordem de slug. Com ``marcas``, só os pedidos; marca sem arquivo é erro."""
     base = Path(pasta)
     marcas = tuple(dict.fromkeys(marcas))  # marca repetida no pedido é uma marca só
     if not base.is_dir():
         raise ErroPool(f"pasta de pools não encontrada: {base}")
-    disponiveis = {p.stem: p for p in sorted(base.glob("*.toml")) if p.name not in ARQUIVOS_DE_APOIO}
+    disponiveis = _arquivos(base)
     if not disponiveis:
         raise ErroPool(f"nenhum pool em {base}")
     faltam = [m for m in marcas if m not in disponiveis]
     if faltam:
-        raise ErroPool(f"marca sem pool: {', '.join(faltam)} (existem: {', '.join(disponiveis)})")
-    return tuple(carregar_pool(disponiveis[slug]) for slug in (marcas or tuple(disponiveis)))
+        raise ErroPool(f"{len(faltam)} de {len(marcas)} marcas pedidas não têm pool em {base} (há {len(disponiveis)} pools)")
+    lugar = posicoes(base)
+    return tuple(carregar_pool(disponiveis[slug], f"pool {lugar[slug]}") for slug in (marcas or tuple(disponiveis)))

@@ -1,6 +1,9 @@
 """Monta o histórico do painel a partir do banco (esquema ``geo``), e não dos artefatos do Actions.
 
-``python -m motim_crawler.geo.historico_banco --destino DIR --marca SLUG [--marca SLUG ...]``
+``python -m motim_crawler.geo.historico_banco --destino DIR [--marca SLUG ...] [--pools DIR]``
+
+Sem ``--marca``, todas as marcas da pasta dos pools: é assim que o workflow chama, para nenhum nome de marca passar pelo
+bash nem pelo log, que é público. As mensagens dizem a posição da marca (``log_publico``).
 
 Escreve ``DIR/rodadas/<rodada>.jsonl`` no mesmo formato que a rodada grava e que o painel lê. Assim, o painel não
 muda: só muda de onde vêm as linhas. Roda no job ``gravar`` do ``geo-monitor.yml``, o único com a chave do banco, e
@@ -51,7 +54,11 @@ from typing import TextIO
 
 from motim_crawler.geo import rodadas
 from motim_crawler.geo.banco import _SLUG, IDS_POR_LEITURA, ErroBanco, _Cliente, cliente_do_ambiente
+from motim_crawler.geo.config import PASTA_POOLS_PADRAO
+from motim_crawler.geo.log_publico import executar, rotulo
 from motim_crawler.geo.motores import GRAVAVEIS
+from motim_crawler.geo.pool import ErroPool, carregar_pools
+from motim_crawler.geo.pool import posicoes as posicoes_dos_pools
 from motim_crawler.http import Transporte, transporte_urllib
 
 SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 7
@@ -86,9 +93,12 @@ def _id(valor: object, onde: str) -> int:
     raise ErroBanco(f"{onde}: id fora do formato")
 
 
-def ler_marca(cliente: _Cliente, marca: str) -> dict[str, list[dict]]:
-    """As linhas de cada rodada da marca, em ordem de coleta: ``{rodada: [linha, ...]}``. Rodada sem resposta fica fora."""
-    onde = f"histórico de {marca}"
+def ler_marca(cliente: _Cliente, marca: str, no_log: str) -> dict[str, list[dict]]:
+    """As linhas de cada rodada da marca, em ordem de coleta: ``{rodada: [linha, ...]}``. Rodada sem resposta fica fora.
+
+    ``no_log`` é como o log público chama a marca (``log_publico.rotulo``).
+    """
+    onde = f"histórico da {no_log}"
     nomes: dict[int, str] = {}
     for linha in cliente.ler("rodadas", "id,rodada", [("marca", f"eq.{marca}")], onde, contar=True):
         nome = linha.get("rodada")
@@ -142,7 +152,9 @@ def _argumentos() -> argparse.ArgumentParser:
     analisador = argparse.ArgumentParser(prog="python -m motim_crawler.geo.historico_banco",
                                          description="Monta o histórico do painel a partir do banco.")
     analisador.add_argument("--destino", required=True, help="pasta nova (ou vazia) que recebe rodadas/")
-    analisador.add_argument("--marca", action="append", required=True, help="slug da marca (pode repetir)")
+    analisador.add_argument("--marca", action="append", default=[],
+                            help="slug da marca (pode repetir). Sem ele, todas as marcas dos pools")
+    analisador.add_argument("--pools", help="pasta dos pools (padrão: config/geo)")
     return analisador
 
 
@@ -164,14 +176,23 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     if destino.exists() and (not destino.is_dir() or any(destino.iterdir())):
         print(f"erro: {destino} já existe e não está vazia", file=erro)
         return SAIDA_ARGUMENTO
+    pasta_pools = Path(args.pools) if args.pools else PASTA_POOLS_PADRAO
+    if not marcas:
+        try:
+            marcas = [p.slug for p in carregar_pools(pasta_pools)]
+        except ErroPool as exc:
+            print(f"erro: {exc}. Nada foi escrito.", file=erro)
+            return SAIDA_FALHA
+    posicoes = posicoes_dos_pools(pasta_pools)
     cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
     if cliente is None:
         return SAIDA_SEM_CONFIGURAR
     lidos: dict[str, list[dict]] = {}
     try:
         for marca in marcas:
-            historico = ler_marca(cliente, marca)
-            print(f"histórico de {marca}: {len(historico)} rodadas, "
+            no_log = rotulo(marca, posicoes)
+            historico = ler_marca(cliente, marca, no_log)
+            print(f"histórico da {no_log}: {len(historico)} rodadas, "
                   f"{sum(len(v) for v in historico.values())} respostas", file=saida)
             for rodada, linhas in historico.items():
                 lidos.setdefault(rodada, []).extend(linhas)
@@ -183,4 +204,4 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(executar(main))

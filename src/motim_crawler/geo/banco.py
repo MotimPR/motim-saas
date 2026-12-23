@@ -10,7 +10,7 @@ coleta (pergunta, motor e hora da coleta, com a linha inteira do arquivo em
 ``registro``) e as fontes de cada resposta em ``geo.fontes``. Sem ``--rodada``,
 grava todas as rodadas da pasta.
 
-Com ``--paineis``, lê cada ``DIR_PAINEIS/<marca>.json`` (o que
+Com ``--paineis``, lê cada ``DIR_PAINEIS/<posição da marca>.json`` (o que
 ``python -m motim_crawler.geo painel --json`` grava) e grava em ``geo.paineis``
 a leitura do painel, presa à rodada ``cobertura.ultima`` da marca (a última da
 série), que já tem que estar no banco. Uma linha por rodada e
@@ -74,15 +74,20 @@ Outras regras:
   linhas isso aconteceu;
 - nunca imprime a chave nem o conteúdo das respostas: só contagens, e do erro
   da API só o status HTTP e o código do PostgREST, sem a mensagem, que pode
-  citar o valor recusado (MOT-434).
+  citar o valor recusado (MOT-434). Nem o nome da marca: o log é público, e
+  cada mensagem diz a posição dela na pasta dos pools (``log_publico``). Marca
+  sem pool é gravada do mesmo jeito e sai como "marca fora dos pools".
 
 Com ``--ja-coletadas`` (MOT-452), só lê: imprime numa linha só, separadas por
-espaço, as ``marca:rodada`` dos últimos ``JANELA_JA_COLETADAS`` dias (rodada sem
-sufixo, a data pura) que já têm ao menos uma resposta recebida, truncada ou
+espaço, as ``posição:rodada`` dos últimos ``JANELA_JA_COLETADAS`` dias (rodada sem
+sufixo, a data pura; a posição é a da marca na pasta dos pools, porque o Actions
+imprime a lista no log público) que já têm ao menos uma resposta recebida, truncada ou
 recusada no banco. É o que o job ``conferir`` passa ao ``rodar``, para a
 execução agendada (e a manual sem sufixo) não pagar as IAs de novo por um dia
 que já foi coletado. Rodada só com falhas não conta: o dia em que tudo falhou
-pode ser coletado de novo.
+pode ser coletado de novo. Marca do banco sem pool não entra (não há o que
+coletar), e a pasta de pools vazia é falha: sem posição, a lista sairia vazia e o
+dia seria pago de novo.
 
 Códigos de saída: 0 certo; 1 falha (API, conferência, painel ilegível ou nada
 para gravar); 2 argumento; 5 gravou o resto, mas ficaram linhas de fora
@@ -109,6 +114,9 @@ from typing import TextIO
 from urllib.parse import urlencode
 
 from motim_crawler.geo import motores, rodadas
+from motim_crawler.geo.config import PASTA_POOLS_PADRAO
+from motim_crawler.geo.log_publico import executar, rotulo
+from motim_crawler.geo.pool import posicoes as posicoes_dos_pools
 from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, Transporte, cabecalho, chave_bem_formada,
                                 ler_retry_after, transporte_urllib)
 from motim_crawler.relogio import Relogio, relogio_sistema
@@ -507,8 +515,8 @@ def ja_coletadas(cliente: _Cliente, agora: datetime) -> list[tuple[str, str]]:
     return sorted(set(achadas))
 
 
-def gravar_lote(cliente: _Cliente, lote: Lote, execucao: int | None, saida: TextIO) -> None:
-    onde = f"{lote.marca} {lote.rodada}"
+def gravar_lote(cliente: _Cliente, lote: Lote, execucao: int | None, saida: TextIO, onde: str) -> None:
+    """Grava e confere o lote. ``onde`` é como o log público o chama: a posição da marca e a rodada."""
     cliente.inserir("rodadas", [{"marca": lote.marca, "rodada": lote.rodada, "execucao": execucao}], "marca,rodada",
                     f"{onde}: gravar a rodada")
     achadas = cliente.ler("rodadas", "id", [("marca", f"eq.{lote.marca}"), ("rodada", f"eq.{lote.rodada}")],
@@ -566,11 +574,14 @@ class Painel:
     trocas: int
 
 
-def ler_painel(arquivo: Path) -> Painel:
+def ler_painel(arquivo: Path, posicoes: Mapping[str, int]) -> Painel:
     """O JSON de ``python -m motim_crawler.geo painel --json``. Fora do formato, ``ErroBanco``.
 
     A rodada do painel é a última da série (``cobertura.ultima``): o painel é calculado com todo o histórico até ela.
+    O nome do arquivo é a posição da marca nos pools, e a marca de dentro tem que ser a dessa posição.
     """
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", arquivo.stem):
+        raise ErroBanco("arquivo de painel fora do padrão <posição da marca>.json")
     onde = arquivo.name
     try:
         leitura = json.loads(arquivo.read_bytes().decode("utf-8"))
@@ -588,8 +599,8 @@ def ler_painel(arquivo: Path) -> Painel:
         raise ErroBanco(f"{onde}: painel sem versão dos dados")
     if not isinstance(slug, str) or not _SLUG.match(slug):
         raise ErroBanco(f"{onde}: painel sem marca")
-    if slug != arquivo.stem:
-        raise ErroBanco(f"{onde}: o arquivo é de outra marca ({slug})")
+    if str(posicoes.get(slug)) != arquivo.stem:
+        raise ErroBanco(f"{onde}: o arquivo é de outra marca ({rotulo(slug, posicoes)})")
     if not isinstance(rodada, str):
         raise ErroBanco(f"{onde}: painel sem rodada (cobertura.ultima)")
     try:
@@ -604,7 +615,7 @@ def _versao_dos_dados(valor: object) -> int | None:
 
 
 def gravar_painel(cliente: _Cliente, painel: Painel, versao_calculo: str, gerado_em: datetime, saida: TextIO) -> None:
-    onde = f"{painel.marca} {painel.rodada}: painel"
+    onde = f"marca {Path(painel.arquivo).stem} {painel.rodada}: painel"
     achadas = cliente.ler("rodadas", "id", [("marca", f"eq.{painel.marca}"), ("rodada", f"eq.{painel.rodada}")],
                           f"{onde}: ler a rodada")
     if not achadas:
@@ -655,21 +666,23 @@ def _argumentos() -> argparse.ArgumentParser:
     analisador.add_argument("--dados", help="pasta com rodadas/<rodada>.jsonl")
     analisador.add_argument("--rodada", action="append", default=[],
                             help="só esta rodada (pode repetir). Sem ela, todas as rodadas da pasta")
-    analisador.add_argument("--paineis", help="pasta com <marca>.json, o painel de cada marca (painel --json)")
+    analisador.add_argument("--paineis", help="pasta com <posição da marca>.json, o painel de cada marca (painel --json)")
     analisador.add_argument("--ja-coletadas", action="store_true",
-                            help="só lê: as marca:rodada sem sufixo dos últimos dias que já têm resposta no banco")
+                            help="só lê: as posição:rodada sem sufixo dos últimos dias que já têm resposta no banco")
+    analisador.add_argument("--pools", help="pasta dos pools, que dá a posição de cada marca (padrão: config/geo)")
     return analisador
 
 
-def _gravar_paineis(pasta: Path, cliente: _Cliente, sha: str, relogio: Relogio, saida: TextIO, erro: TextIO) -> int:
+def _gravar_paineis(pasta: Path, cliente: _Cliente, sha: str, relogio: Relogio, saida: TextIO, erro: TextIO,
+                    posicoes: Mapping[str, int]) -> int:
     arquivos = sorted(pasta.glob("*.json")) if pasta.is_dir() else []
     if not arquivos:
-        print(f"erro: nenhum painel (<marca>.json) em {pasta}", file=erro)
+        print(f"erro: nenhum painel (<posição da marca>.json) em {pasta}", file=erro)
         return SAIDA_FALHA
     com_erro = 0
     for arquivo in arquivos:
         try:
-            painel = ler_painel(arquivo)
+            painel = ler_painel(arquivo, posicoes)
             if painel.trocas:
                 print(f"aviso: {arquivo.name}: {painel.trocas} valores trocados (U+FFFD ou nulo)", file=erro)
             gravar_painel(cliente, painel, f"v{painel.versao}-{sha[:12]}", relogio(), saida)
@@ -683,7 +696,8 @@ def _gravar_paineis(pasta: Path, cliente: _Cliente, sha: str, relogio: Relogio, 
     return SAIDA_OK
 
 
-def _gravar(args: argparse.Namespace, cliente: _Cliente, execucao: int | None, saida: TextIO, erro: TextIO) -> int:
+def _gravar(args: argparse.Namespace, cliente: _Cliente, execucao: int | None, saida: TextIO, erro: TextIO,
+            posicoes: Mapping[str, int]) -> int:
     dados = Path(args.dados)
     try:
         pedidas = [rodadas.conferir_rodada(r) for r in args.rodada]
@@ -715,12 +729,13 @@ def _gravar(args: argparse.Namespace, cliente: _Cliente, execucao: int | None, s
         if not leitura.lotes:
             print(f"aviso: rodada {rodada} sem nenhuma resposta para gravar", file=erro)
         for lote in leitura.lotes:
+            onde = f"{rotulo(lote.marca, posicoes)} {lote.rodada}"
             try:
-                gravar_lote(cliente, lote, execucao, saida)
+                gravar_lote(cliente, lote, execucao, saida, onde)
             except ErroBanco as exc:
                 # A próxima marca e a próxima rodada são gravadas do mesmo jeito; a saída é falha no fim.
                 com_erro += 1
-                print(f"erro: {lote.marca} {lote.rodada}: {exc}", file=erro)
+                print(f"erro: {exc}", file=erro)
     if com_erro:
         print(f"erro: {com_erro} marcas e rodadas não foram gravadas por inteiro. O que já foi gravado fica no banco; "
               "gravar de novo completa sem duplicar.", file=erro)
@@ -773,13 +788,21 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
     if cliente is None:
         return SAIDA_SEM_CONFIGURAR
+    posicoes = posicoes_dos_pools(args.pools or PASTA_POOLS_PADRAO)
     if args.ja_coletadas:
+        if not posicoes:
+            print("erro: nenhum pool na pasta dos pools: sem a posição das marcas não há lista", file=erro)
+            return SAIDA_FALHA
         try:
             lista = ja_coletadas(cliente, relogio())
         except ErroBanco as exc:
             print(f"erro: {exc}", file=erro)
             return SAIDA_FALHA
-        print(" ".join(f"{marca}:{rodada}" for marca, rodada in lista), file=saida)
+        com_pool = sorted((posicoes[marca], rodada) for marca, rodada in lista if marca in posicoes)
+        if len(com_pool) != len(lista):
+            print(f"aviso: {len(lista) - len(com_pool)} dias já coletados são de marca fora dos pools e ficam fora da "
+                  "lista", file=erro)
+        print(" ".join(f"{posicao}:{rodada}" for posicao, rodada in com_pool), file=saida)
         return SAIDA_OK
     sha = ambiente.get("GITHUB_SHA", "").strip()
     if args.paineis is not None and not _SHA.match(sha):
@@ -795,7 +818,7 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     execucao = int(bruta) if bruta.isascii() and bruta.isdigit() and len(bruta) <= 18 else None
     codigos = []
     if args.dados is not None:
-        codigos.append(_gravar(args, cliente, execucao, saida, erro))
+        codigos.append(_gravar(args, cliente, execucao, saida, erro, posicoes))
         if codigos[-1] == SAIDA_ARGUMENTO:
             return SAIDA_ARGUMENTO
     if args.paineis is not None:
@@ -804,7 +827,7 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
             if sha != topo:
                 print(f"o commit desta execução ({sha[:12]}) não é o topo da main ({topo[:12]}), mas o cálculo do painel "
                       "é o mesmo: grava", file=saida)
-            codigos.append(_gravar_paineis(Path(args.paineis), cliente, sha, relogio, saida, erro))
+            codigos.append(_gravar_paineis(Path(args.paineis), cliente, sha, relogio, saida, erro, posicoes))
         else:
             print(f"erro: o cálculo do painel mudou na main depois do commit desta execução ({sha[:12]}; topo "
                   f"{topo[:12]}): os painéis não vão ao banco, para o cálculo velho não passar à frente do novo. Dispare "
@@ -817,4 +840,4 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(executar(main))

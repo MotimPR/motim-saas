@@ -5,7 +5,12 @@
   APIs, que são pagas;
 - ``resumo``: a presença de cada marca numa rodada gravada;
 - ``painel``: o painel em HTML, um arquivo só, com todas as rodadas gravadas; com
-  ``--json``, os mesmos dados em JSON, que o job ``gravar`` leva a ``geo.paineis``.
+  ``--json``, os mesmos dados em JSON, que o job ``gravar`` leva a ``geo.paineis``;
+- ``contar``: quantos pools há, depois de conferir todos. O job ``gravar`` monta o painel de cada um pela posição.
+
+O log do monitor é público: ``rodada``, ``painel`` e ``contar`` nunca dizem o nome de uma marca, só a posição dela na
+pasta dos pools (``log_publico``). ``validar`` e ``resumo`` dizem, e por isso nenhum workflow os chama (guarda em
+``tests/test_geo_log_sem_marca.py``).
 
 Códigos de saída: 0 certo; 1 falha (na rodada: nada gravado, motor parado ou
 motor sem nenhuma resposta na rodada; no painel: nenhuma rodada legível); 2 argumento, inclusive rodada inválida;
@@ -30,15 +35,17 @@ from typing import TextIO
 from motim_crawler.geo import coleta, leitura, rodadas
 from motim_crawler.geo.config import (MOTORES, PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, ConfigGeo, ErroConfigGeo,
                                       carregar_config, pasta_dados)
+from motim_crawler.geo.log_publico import executar, rotulo
 from motim_crawler.geo.painel import ErroPainel
 from motim_crawler.geo.painel_leitura import ErroTextoDaMarca, carregar_texto_da_marca
 from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
+from motim_crawler.geo.pool import posicoes as posicoes_dos_pools
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.relogio import Relogio, relogio_sistema
 
 SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_JA_COLETADA, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR = 0, 1, 2, 3, 5, 7
-# "marca:rodada", a rodada sem sufixo: o que ``python -m motim_crawler.geo.banco --ja-coletadas`` imprime.
-_JA_COLETADA = re.compile(r"([a-z0-9-]+):([0-9]{4}-[0-9]{2}-[0-9]{2})", re.ASCII)
+# "posição da marca:rodada", a rodada sem sufixo: o que ``python -m motim_crawler.geo.banco --ja-coletadas`` imprime.
+_JA_COLETADA = re.compile(r"([1-9][0-9]{0,5}):([0-9]{4}-[0-9]{2}-[0-9]{2})", re.ASCII)
 
 
 def _argumentos() -> argparse.ArgumentParser:
@@ -59,14 +66,16 @@ def _argumentos() -> argparse.ArgumentParser:
                         "dia, em Brasília, da hora marcada, e não o da hora em que roda")
     rodada.add_argument("--apply", action="store_true", help="chama as APIs de verdade (pagas)")
     rodada.add_argument("--ja-coletadas", default="",
-                        help="marca:rodada separadas por espaço, as que já têm resposta no banco (o job conferir): a "
+                        help="posição da marca nos pools:rodada, separadas por espaço, as que já têm resposta no banco (o job conferir): a "
                         "rodada sem sufixo dessas marcas não é coletada de novo (MOT-452)")
     resumo = comandos.add_parser("resumo", parents=[comum], help="a presença numa rodada gravada")
     resumo.add_argument("--rodada", help="nome da rodada (padrão: a última gravada)")
     painel = comandos.add_parser("painel", parents=[comum], help="gera o painel em HTML e/ou em JSON")
+    painel.add_argument("--posicao", type=int, help="a marca pela posição dela nos pools, a partir de 1 (em vez de --marca)")
     painel.add_argument("--saida", help="arquivo HTML a gravar")
     painel.add_argument("--json", help="arquivo JSON a gravar com os dados do painel (o que vai a geo.paineis)")
     painel.add_argument("--aviso", help="faixa fixa no topo da página (por exemplo, para dados de demonstração)")
+    comandos.add_parser("contar", parents=[comum], help="confere todos os pools e diz quantos são")
     return analisador
 
 
@@ -78,14 +87,24 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
         print("o painel é de uma marca só: passe um --marca", file=erro)
         return SAIDA_ARGUMENTO
     pasta_pools = Path(args.pools) if args.pools else PASTA_POOLS_PADRAO
-    if marcas and not (pasta_pools / f"{marcas[0]}.toml").is_file():
-        print(f"marca sem pool em {pasta_pools}: {marcas[0]}", file=erro)
+    posicoes = posicoes_dos_pools(pasta_pools)
+    if args.posicao is not None:
+        if marcas:
+            print("--posicao e --marca não andam juntas", file=erro)
+            return SAIDA_ARGUMENTO
+        marcas = tuple(slug for slug, i in posicoes.items() if i == args.posicao)
+        if not marcas:
+            print(f"--posicao fora da pasta dos pools: há {len(posicoes)}", file=erro)
+            return SAIDA_ARGUMENTO
+    if marcas and marcas[0] not in posicoes:
+        print(f"marca sem pool em {pasta_pools}", file=erro)
         return SAIDA_ARGUMENTO
     pools = carregar_pools(pasta_pools, marcas)
     if len(pools) != 1:
         print(f"há {len(pools)} pools em {pasta_pools}: escolha a marca com --marca", file=erro)
         return SAIDA_ARGUMENTO
     pool = pools[0]
+    no_log = rotulo(pool.slug, posicoes)
     if not args.saida and not args.json:
         print("passe --saida (HTML), --json ou os dois", file=erro)
         return SAIDA_ARGUMENTO
@@ -98,8 +117,9 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
         print("--json precisa terminar em .json", file=erro)
         return SAIDA_ARGUMENTO
     tipos = painel.carregar_tipos(pasta_pools / "tipos_de_fonte.toml")
-    links = painel.carregar_links(pasta_pools / "links" / f"{pool.slug}.toml")
-    texto = carregar_texto_da_marca(pasta_pools / "painel" / f"{pool.slug}.toml", pool.marca.nome)
+    links = painel.carregar_links(pasta_pools / "links" / f"{pool.slug}.toml", f"links da {no_log}")
+    texto = carregar_texto_da_marca(pasta_pools / "painel" / f"{pool.slug}.toml", pool.marca.nome,
+                                    f"texto da {no_log}")
     dados = pasta_dados(args.dados)
     try:
         conteudo = painel.montar_dados(dados, pool, tipos, links, relogio=relogio, aviso=args.aviso, texto=texto)
@@ -116,7 +136,8 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
         temporario = alvo.with_name(alvo.name + ".parcial")
         temporario.write_text(texto, encoding="utf-8", newline="\n")
         temporario.replace(alvo)
-        print(f"painel de {pool.marca.nome} gravado em {alvo}: {cobertura['rodadas']} rodada{'s' if cobertura['rodadas'] != 1 else ''}, de "
+        # Sem o nome da marca nem o caminho, que pode trazê-lo: o log é público.
+        print(f"painel da {no_log} gravado em {alvo.suffix[1:].upper()}: {cobertura['rodadas']} rodada{'s' if cobertura['rodadas'] != 1 else ''}, de "
               f"{cobertura['primeira']} a {cobertura['ultima']}, {cobertura['respostas_validas']} respostas válidas, "
               f"{len(texto.encode('utf-8')) // 1024} KB", file=saida)
     return SAIDA_OK
@@ -171,17 +192,23 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
     else:
         nome = args.rodada or rodadas.rodada_do_dia(relogio())
     rodada = rodadas.conferir_rodada(nome)
+    posicoes = posicoes_dos_pools(args.pools or PASTA_POOLS_PADRAO)
     ja = set()
-    for item in args.ja_coletadas.split():
+    for i, item in enumerate(args.ja_coletadas.split(), 1):
         achado = _JA_COLETADA.fullmatch(item)
         if not achado:
-            print(f"--ja-coletadas fora do formato marca:AAAA-MM-DD: {item!r}", file=erro)
+            print(f"--ja-coletadas fora do formato posição:AAAA-MM-DD no item {i}", file=erro)
             return SAIDA_ARGUMENTO
-        ja.add((achado.group(1), achado.group(2)))
+        if int(achado.group(1)) > len(posicoes):
+            # A lista saiu de outra pasta de pools: pular a marca errada deixaria um dia sem coleta.
+            print(f"--ja-coletadas com a posição {achado.group(1)}, e há {len(posicoes)} pools", file=erro)
+            return SAIDA_ARGUMENTO
+        ja.add((int(achado.group(1)), achado.group(2)))
     # Só a rodada sem sufixo: o sufixo (2026-12-17-b) é o caminho para coletar de novo de propósito (MOT-452).
-    puladas = [p.slug for p in pools if (p.slug, rodada) in ja]
+    puladas = [p.slug for p in pools if (posicoes[p.slug], rodada) in ja]
     if puladas:
-        print(f"rodada {rodada} já tem resposta no banco, não é coletada de novo: {', '.join(puladas)}. Para coletar "
+        print(f"rodada {rodada} já tem resposta no banco, não é coletada de novo: {len(puladas)} de {len(pools)} marcas "
+              f"({', '.join(rotulo(s, posicoes) for s in puladas)}). Para coletar "
               "de novo de propósito, dispare à mão com sufixo (por exemplo, "
               f"{rodada}-b).", file=saida)
         pools = tuple(p for p in pools if p.slug not in puladas)
@@ -215,7 +242,7 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
 
     balanco = coleta.rodar(tarefas, rodada=rodada, config=config, chaves=chaves,
                            gravador=rodadas.Gravador(dados, rodada), transporte=transporte, relogio=relogio,
-                           dormir=dormir, avisar=avisar, falhas=rodadas.Gravador(dados, rodada, falhas=True))
+                           dormir=dormir, avisar=avisar, falhas=rodadas.Gravador(dados, rodada, falhas=True), posicoes=posicoes)
     desfechos = ", ".join(f"{n} {d}" for d, n in sorted(balanco.desfechos.items())) or "nenhuma"
     print(f"gravadas {balanco.gravadas} de {len(tarefas)} ({desfechos}); {balanco.sem_busca} sem busca; "
           f"custo estimado US$ {balanco.custo_usd:.4f}"
@@ -286,6 +313,9 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     try:
         if args.comando == "painel":
             return _painel(args, saida, erro, relogio)
+        if args.comando == "contar":
+            print(len(carregar_pools(args.pools or PASTA_POOLS_PADRAO, tuple(args.marca))), file=saida)
+            return SAIDA_OK
         config, pools = _carregar(args)
         if args.comando == "validar":
             return _validar(config, pools, saida)
@@ -301,4 +331,4 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(executar(main))
