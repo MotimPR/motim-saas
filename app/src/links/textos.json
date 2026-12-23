@@ -93,7 +93,7 @@
   },
   "mes": {
     "titulo": "O mês pronto",
-    "explica": "Os indicadores do relatório mensal, contados das matérias cadastradas. O que o cadastro ainda não tem aparece como \"sem dado\", nunca como zero.",
+    "explica": "Os indicadores do relatório mensal, contados das matérias cadastradas; a audiência vem das medições dos veículos. O que o cadastro ainda não tem aparece como \"sem dado\", nunca como zero.",
     "mes": "Mês",
     "meses": [
       "jan",
@@ -112,6 +112,8 @@
     "rotulo_mes": "{mes}/{ano}",
     "tabela": "Indicadores do mês",
     "sem_dado": "sem dado",
+    "carregando": "carregando",
+    "nao_lido": "não lido",
     "cobertura": "{n} de {total} matérias com o dado",
     "indicadores": {
       "insercoes": "Inserções",
@@ -122,7 +124,7 @@
       "tier2": "Especializados (tier 2)",
       "entrevistas": "Entrevistas",
       "backlinks": "Backlinks",
-      "impactos": "Impactos (audiência dos veículos)",
+      "audiencia": "Audiência potencial dos veículos",
       "meta": "Meta contra alcançado",
       "porta_voz": "Por porta-voz",
       "pauta": "Por pauta"
@@ -135,8 +137,12 @@
       "tier_sem": "Falta o tier nas matérias e nos veículos.",
       "entrevistas_sem": "O cadastro ainda não tem como marcar uma entrevista.",
       "backlinks_sem": "Falta marcar o backlink nas matérias.",
-      "impactos_fonte": "Fonte: {fontes}.",
-      "impactos_sem": "Falta o alcance dos veículos nas matérias.",
+      "audiencia": "Tráfego de busca estimado (Semrush), cada veículo contado uma vez. Medição de {meses}.",
+      "audiencia_sem": "Ainda não há medição de tráfego de busca (Semrush) destes veículos no mês nem nos {meses} meses anteriores.",
+      "audiencia_sem_dado": "Veículos sem dado: {n} de {total}.",
+      "audiencia_outra_medida": "Destes, com outra medida, fora da soma: {n}.",
+      "audiencia_carregando": "Carregando as medições de audiência…",
+      "audiencia_erro": "Não deu para ler as medições de audiência agora. Recarregue a página em instantes.",
       "meta_sem": "A meta do cliente ainda não está cadastrada.",
       "porta_voz_sem": "Falta o porta-voz nas matérias.",
       "pauta_sem": "Falta a pauta nas matérias.",

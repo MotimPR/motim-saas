@@ -3,7 +3,8 @@ import { supabase } from "./supabase";
 // De onde os módulos leem. Em produção, só as funções do banco: o Presença em IA por geo.listar_rodadas e geo.ler_painel
 // (migração saas_geo_3, MOT-422), os Links de PR por clipping.listar_materias (migração saas_clipping_1, MOT-430) e, para
 // escolher o cliente e gravar, clipping.listar_clientes, clipping.incluir_materia e clipping.corrigir_materia (migração
-// saas_clipping_2, MOT-479), o Cockpit
+// saas_clipping_2, MOT-479), a audiência dos veículos por clipping.listar_audiencias (migração saas_clipping_6, MOT-514),
+// o Cockpit
 // de pré-vendas por cockpit.ler_painel_do_dia (migração cockpit_1, MOT-455) e cockpit.ler_fila_do_dia (migração cockpit_2,
 // MOT-477). A conta logada não tem select direto em
 // tabela nenhuma de geo, de clipping nem do banco_central. No modo de demonstração (npm run dev:demo), um
@@ -39,6 +40,16 @@ export interface Materia {
   url_final: string | null;
 }
 
+// Uma medição de audiência de um veículo (clipping.listar_audiencias, MOT-514): o veículo é o mesmo nome de Materia.veiculo,
+// e o mês de referência vem no dia 1 (AAAA-MM-01). Qual medição vale no mês do relatório é regra de links/mes.ts.
+export interface Audiencia {
+  veiculo: string;
+  metrica: string; // trafego_de_busca, visitantes_unicos, visitas ou circulacao
+  mes_referencia: string;
+  valor: number | string;
+  fonte: string;
+}
+
 // Um cliente atendido (clipping.listar_clientes): o slug de clipping.materias.marca, o nome da tela e quantas matérias não
 // excluídas ele tem.
 export interface Cliente {
@@ -72,6 +83,9 @@ export interface Fonte {
   listarRodadas(): Promise<Rodada[]>;
   lerPainel(marca: string, rodada: string): Promise<Painel | null>;
   listarMaterias(marca: string): Promise<Materia[]>;
+  // As medições de audiência dos veículos do cliente. Banco ainda sem a função (o app pode ser publicado antes da
+  // migração): lista vazia, que a tela mostra como "sem dado". Outro erro é ErroDeLeitura.
+  listarAudiencias(marca: string): Promise<Audiencia[]>;
   // Os clientes, por nome; nenhum para quem não é membro.
   listarClientes(): Promise<Cliente[]>;
   // Lança uma matéria no cliente e devolve o id; erro do banco vira ErroDeGravacao, com o código.
@@ -205,6 +219,16 @@ export const fonteSupabase: Fonte = {
     return lerEmPaginas<Materia>("clipping.listar_materias", (de, ate) =>
       supabase().schema("clipping").rpc("listar_materias", { p_marca: marca }).range(de, ate),
     );
+  },
+  async listarAudiencias(marca) {
+    try {
+      return await lerEmPaginas<Audiencia>("clipping.listar_audiencias", (de, ate) =>
+        supabase().schema("clipping").rpc("listar_audiencias", { p_marca: marca }).range(de, ate),
+      );
+    } catch (e) {
+      if (e instanceof ErroDeLeitura && e.codigo === "PGRST202") return [];
+      throw e;
+    }
   },
   async listarClientes() {
     const { data, error } = await supabase().schema("clipping").rpc("listar_clientes");

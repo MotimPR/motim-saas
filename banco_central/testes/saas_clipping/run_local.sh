@@ -2,7 +2,7 @@
 # Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479), saas_clipping_3 (MOT-490) e saas_clipping_4
 # (MOT-511) num Postgres 17
 # descartável (Docker), sem tocar o Supabase.
-# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4]   (sem argumento, os quatro)
+# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [6]   (sem argumento, todos)
 # Aplica o pedaço do auth do Supabase que o ensaio usa (saas_geo/0_auth_minimo_local.sql), a saas_geo_1 a saas_geo_4 (a
 # regra de saas.e_membro() que vale em produção desde 17/12/2026) e a saas_clipping_1, e roda o ensaio 1; depois aplica
 # a saas_clipping_2 e roda o ensaio 2, com a tabela casos_url_canonica.json (a mesma do teste do Python).
@@ -15,6 +15,8 @@
 # repeatable read. MIGRACAO3=<arquivo> troca a saas_clipping_3 ensaiada (mutantes_3.py).
 # O 4 aplica a saas_clipping_4 numa transação só e roda o ensaio 4 (o tier em camadas). MIGRACAO4=<arquivo> troca a
 # saas_clipping_4 ensaiada (mutantes_4.py).
+# O 6 aplica a saas_clipping_6 (MOT-514) e roda o ensaio 6 (a audiência dos veículos). Sozinho ("6"), roda sem a
+# saas_clipping_4: a 6 não depende dela. MIGRACAO6=<arquivo> troca a saas_clipping_6 ensaiada.
 # Sai 0 só se todos os casos dos ensaios pedidos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -63,7 +65,7 @@ sys.exit(1 if falhas or faltam else 0)
 ' "$1" "${2:-12}"
 }
 
-ensaios="${*:-1 2 3 4}"
+ensaios="${*:-1 2 3 4 6}"
 rc=0
 case " $ensaios " in *" 1 "*)
   { rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true; } | conferir 1 || rc=1 ;;
@@ -187,5 +189,18 @@ case " $ensaios " in *" 4 "*)
   esac
   rodar -1 < "${MIGRACAO4:-$mig/a_aplicar/saas_clipping_4_tier_em_camadas.sql}"
   { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1 ;;
+esac
+case " $ensaios " in *" 6 "*)
+  # Sem o 3 e sem o 4, aplica a saas_clipping_2, a semente e a saas_clipping_3, como o 4 faz.
+  case " $ensaios " in *" 3 "* | *" 4 "*) ;; *)
+    case " $ensaios " in *" 2 "*) ;; *)
+      rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
+      rodar < "$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql" ;;
+    esac
+    rodar < "$aqui/3_semente_veiculos.sql"
+    rodar -1 < "$mig/20261218130224_saas_clipping_3_veiculos_sem_caixa.sql" ;;
+  esac
+  rodar -1 < "${MIGRACAO6:-$mig/a_aplicar/saas_clipping_6_audiencia_dos_veiculos.sql}"
+  { rodar < "$aqui/6_audiencia_dos_veiculos.sql" 2>&1 || true; } | conferir 6 10 || rc=1 ;;
 esac
 exit $rc

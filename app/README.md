@@ -11,7 +11,7 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
 ## Segurança, em uma lista
 
 - A única configuração no navegador é o endereço do Supabase e a **chave pública** (`src/config.ts`). Nenhuma chave secreta entra aqui.
-- Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, `geo.listar_rodadas()`, `geo.ler_painel()` e `clipping.listar_materias()`, e as três últimas devolvem zero linhas para quem não é membro (migrações `saas_geo_1` e `saas_geo_3`, MOT-422; `saas_clipping_1`, MOT-430; quem é membro, `saas_geo_4`, MOT-424, na seção abaixo).
+- Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, `geo.listar_rodadas()`, `geo.ler_painel()`, `clipping.listar_materias()` e `clipping.listar_audiencias()`, e as quatro últimas devolvem zero linhas para quem não é membro (migrações `saas_geo_1` e `saas_geo_3`, MOT-422; `saas_clipping_1`, MOT-430; `saas_clipping_6`, MOT-514; quem é membro, `saas_geo_4`, MOT-424, na seção abaixo).
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
 - Texto e número do banco entram só como texto do React (`textContent`). O teste `src/App.test.tsx` falha se aparecer `innerHTML`, `dangerouslySetInnerHTML`, `eval` ou `fetch` direto no código.
 - `public/_headers` fecha as requisições do navegador no próprio site e no Supabase (`connect-src`). O `npm run build` termina com `scripts/conferir_build.mjs`, que falha se o build tiver outro host, dados de demonstração ou chave secreta.
