@@ -4,12 +4,14 @@ Uso, da raiz do repositório: python -I banco_central/testes/saas_chat/ensaio_1.
 Monta a cadeia inteira de migrações com o próprio testes/s01/roda.sh (sem os casos do S01 e sem as saas_chat_*), põe o
 pior caso de privilégio padrão, confere que a apagar_pessoa_lgpd da cadeia é a de produção (o md5 que a migração exige),
 aplica a saas_chat_1 numa cópia do banco e roda:
-  - 1_historico_e_registro.sql, numa sessão só (casos a1 a l8);
+  - 1_historico_e_registro.sql, numa sessão só (casos a1 a l9);
   - x1: 8 perguntas ao mesmo tempo, da mesma pessoa, com vaga para 2;
   - x2: a resposta e uma pergunta com o perfil da pessoa chegam enquanto a exclusão roda, e esperam;
   - x3: a exclusão começa enquanto uma resposta está sendo gravada, e espera;
-  - x4: a pergunta, a gravação e a exclusão recusam isolamento acima de read committed (25001).
-E confere que a migração recusa ser aplicada de novo e recusa uma apagar_pessoa_lgpd diferente da conferida.
+  - x4: a pergunta, a gravação e a exclusão recusam isolamento acima de read committed (25001);
+  - x5: repetir uma gravação já feita não segura a exclusão, e uma transação presa a faz parar no prazo, com o que fazer.
+E confere que a migração recusa ser aplicada de novo e recusa uma apagar_pessoa_lgpd diferente da conferida ou quem não
+tem bypassrls.
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só se todos os casos derem "ok".
 """
 
@@ -27,7 +29,7 @@ AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
 NOME = f"saas-chat-ensaio-{os.getpid()}"
-CASOS = ("a1 a2 a3 a4 a5 a6 a7 b1 b2 b3 b4 b5 b6 b7 c1 c2 c3 c4 l1 l2 l3 l4 l5 l6 l7 l8 x1 x2 x3 x4").split()
+CASOS = ("a1 a2 a3 a4 a5 a6 a7 b1 b2 b3 b4 b5 b6 b7 c1 c2 c3 c4 l1 l2 l3 l4 l5 l6 l7 l8 l9 x1 x2 x3 x4 x5").split()
 MD5_PRODUCAO = "1e7cdca664f788f5c59044c83855df24"
 
 
@@ -141,7 +143,7 @@ def gravar(pergunta, pessoas="'{}'"):
 def simultaneos():
     r = {}
     if psql(PREPARO).returncode != 0:
-        return {k: "FALHOU: preparo" for k in ("x1", "x2", "x3", "x4")}
+        return {k: "FALHOU: preparo" for k in ("x1", "x2", "x3", "x4", "x5")}
 
     def uma(sql):
         return psql(sql, "ensaio", "-At").stdout.strip()
@@ -180,6 +182,15 @@ def simultaneos():
         COMO_MEMBRO + "select saas.chat_abrir_pergunta(null, 'oi');", gravar(perguntas[0]) + ";",
         "select saas_chat.mascarar_pessoa('{}', '{}', null, '{}', '{}', '{}');")])
     r["x4"] = "ok" if all("25001" in x for x in s) else f"FALHOU: {s}"
+
+    # x5: o prazo de 10 s encurtado para o ensaio; primeiro uma repetição, depois uma gravação de verdade, presas por 1,5 s
+    psql("alter function saas_chat.mascarar_pessoa(bigint[],text[],text,text[],text[],text[]) set lock_timeout = '500ms'")
+    nova = uma(f"select set_config('request.jwt.claims', '{{\"sub\":\"{UID}\"}}', false) is null; select saas.chat_abrir_pergunta(null, 'Presa?') ->> 'pergunta'").split()[-1]
+    limpar = "select 'LIVRE' from saas_chat.mascarar_pessoa('{}', '{}', null, '{}', '{}', '{}');"
+    presa = "begin; set local role chat_registro; {}; select pg_sleep(1.5) \\g /dev/null\ncommit;"
+    a = em_paralelo([(0, presa.format(gravar(perguntas[0]))), (0.5, limpar)])
+    b = em_paralelo([(0, presa.format(gravar(nova))), (0.5, limpar)])
+    r["x5"] = "ok" if "LIVRE" in a[1] and "55P03" in b[1] and "nada foi excluído" in b[1] else f"FALHOU: {a} | {b}"
     return r
 
 
@@ -214,7 +225,10 @@ def main():
                         "'-- 8. Apaga', '-- 8. apaga'); end $$;\n" + ARQ.read_text(encoding="utf-8"))
         recusou = outra.returncode != 0 and "não é a versão conferida" in outra.stderr
         print(f"apagar_pessoa_lgpd diferente: {'recusado, como esperado' if recusou else 'FALHOU: ' + outra.stderr[:300]}")
-        return 0 if certos == len(CASOS) and travou and recusou and set(r) == set(CASOS) else 1
+        sem = aplicar("create role sem_bypass; grant create on database ensaio to sem_bypass; set local role sem_bypass;\n" + ARQ.read_text(encoding="utf-8"))
+        barrou = sem.returncode != 0 and "que tenha bypassrls" in sem.stderr
+        print(f"papel sem bypassrls: {'recusado, como esperado' if barrou else 'FALHOU: ' + sem.stderr[:300]}")
+        return 0 if certos == len(CASOS) and travou and recusou and barrou and set(r) == set(CASOS) else 1
     finally:
         descer()
 

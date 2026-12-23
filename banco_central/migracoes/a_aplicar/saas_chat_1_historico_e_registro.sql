@@ -24,7 +24,7 @@
 -- O limite e as perguntas em andamento: o custo de uma pergunta só se sabe no fim. Ao abrir, a pergunta reserva
 -- chat_config.reserva_por_pergunta_usd. O gasto do dia soma o custo real das fechadas e a reserva das abertas, e a
 -- pergunta que passaria do limite é recusada (PT429, que o PostgREST devolve como HTTP 429). Perguntas simultâneas da
--- mesma pessoa entram uma de cada vez (trava por pessoa), então cada uma enxerga a reserva da outra. A pergunta que nunca
+-- mesma pessoa entram uma de cada vez (trava na linha da chat_config), então cada uma enxerga a reserva da outra. A que nunca
 -- fechou (a edge function caiu no meio) segue contando pela reserva até a meia-noite: o gasto dela não é conhecido, e
 -- soltar a reserva por tempo abriria um jeito de furar o limite. A reserva volta para quem chama: a edge function para
 -- o laço quando o custo da pergunta chega nela. Se o custo real passar da reserva, vale o real.
@@ -38,6 +38,10 @@
 
 do $$
 begin
+  -- as tabelas do chat têm RLS forçada, sem regra de escrita: as funções só gravam se o dono delas passa por cima da RLS
+  if not (select r.rolbypassrls or r.rolsuper from pg_catalog.pg_roles r where r.rolname = current_user) then
+    raise exception 'saas_chat_1: aplique com um papel que tenha bypassrls, não como %', current_user;
+  end if;
   if to_regprocedure('saas.e_membro()') is null then
     raise exception 'saas_chat_1: aplique antes a saas_geo_1 e a saas_geo_4';
   end if;
@@ -97,7 +101,7 @@ create table saas.chat_mensagens (
   autor         uuid,
   autor_email   text,
   texto         text not null,
-  criada_em     timestamptz not null default now(),
+  criada_em     timestamptz not null default clock_timestamp(),   -- a hora de depois da trava, não a do começo da transação
   mascarada_em  timestamptz,
   constraint chat_mensagens_papel check (papel in ('pergunta', 'resposta')),
   constraint chat_mensagens_forma check (
@@ -141,7 +145,7 @@ create table saas.chat_uso (
   constraint chat_uso_fechada check ((situacao = 'aberta') = (custo_usd is null) and (situacao = 'aberta') = (fechada_em is null)),
   constraint chat_uso_reserva check (reserva_usd >= 0 and reserva_usd <= 5),
   -- o teto também barra 'NaN', que o numeric aceita e que é maior que qualquer número
-  constraint chat_uso_custo check (custo_usd >= 0 and custo_usd <= 100),
+  constraint chat_uso_custo check (custo_usd >= 0 and custo_usd <= 5),
   constraint chat_uso_tokens check (coalesce(tokens_entrada, 0) >= 0 and coalesce(tokens_cache_leitura, 0) >= 0
                                     and coalesce(tokens_cache_escrita, 0) >= 0 and coalesce(tokens_saida, 0) >= 0),
   constraint chat_uso_ferramentas check (jsonb_typeof(ferramentas) = 'array'),
@@ -188,12 +192,13 @@ language sql immutable set search_path = '' as $$
   select '[removido por pedido de exclusão]'::text;
 $$;
 
--- Texto para comparar: sem acento, sem letra estilizada, sem caractere invisível, em minúsculas, e tudo o que não é letra
+-- Texto para comparar: sem acento, sem letra estilizada, sem caractere invisível, com ø, ł, ß e parecidas em letra comum, em minúsculas, e tudo o que não é letra
 -- nem número vira um espaço. Assim "Fulána  APAGAR", "fulana-apagar" e "fulana.apagar@x.com" se comparam por palavra.
 create function saas_chat.texto_norm(t text) returns text
 language sql immutable set search_path = '' as $$
-  select btrim(regexp_replace(lower(regexp_replace(normalize(coalesce(t, ''), NFKD),
-                 '[\u0300-\u036f\u00ad\u200b-\u200f\u2060\ufeff]', '', 'g')), '[^[:alnum:]]+', ' ', 'g'));
+  select btrim(regexp_replace(replace(replace(replace(translate(lower(regexp_replace(normalize(coalesce(t, ''), NFKD),
+                 '[\u0300-\u036f\u00ad\u200b-\u200f\u2060\ufeff]', '', 'g')), 'øłđðı', 'olddi'),
+                 'ß', 'ss'), 'æ', 'ae'), 'œ', 'oe'), '[^[:alnum:]]+', ' ', 'g'));
 $$;
 
 -- "jo%c3%a3o-silva" -> "joão-silva". O que não for UTF-8 válido volta como veio.
@@ -209,7 +214,7 @@ exception when others then
 end $$;
 
 -- As palavras que identificam alguém pelo nome: sem o que vem depois de vírgula, parêntese ou barra, sem preposição,
--- tratamento nem título. A primeira é o primeiro nome.
+-- tratamento nem título.
 create function saas_chat.palavras_do_nome(p_nome text) returns text[]
 language sql immutable set search_path = '' as $$
   with cortes(corte, prefere) as (
@@ -218,7 +223,7 @@ language sql immutable set search_path = '' as $$
     select c.prefere, array(select w.w from regexp_split_to_table(saas_chat.texto_norm(c.corte), ' ') with ordinality w(w, o)
                              where length(w.w) >= 2
                                and w.w <> all (array['de', 'da', 'do', 'das', 'dos', 'del', 'della', 'di', 'du', 'la', 'van', 'von', 'der', 'den',
-                                                     'dr', 'dra', 'sr', 'sra', 'prof', 'profa', 'eng', 'mba', 'phd', 'msc', 'ma', 'jr', 'junior',
+                                                     'dr', 'dra', 'me', 'sr', 'sra', 'prof', 'profa', 'eng', 'mba', 'phd', 'msc', 'ma', 'jr', 'junior',
                                                      'filho', 'neto', 'sobrinho', 'ii', 'iii'])
                              order by w.o) as l
       from cortes c)
@@ -236,7 +241,7 @@ declare
   v_texto text := btrim(coalesce(p_texto, ''), E' \t\r\n');
   v_dia date;
   v_limite numeric; v_reserva numeric; v_gasto numeric;
-  v_conversa bigint; v_pergunta bigint; v_mascara boolean;
+  v_conversa bigint; v_pergunta bigint; v_mascara boolean; v_agora timestamptz;
 begin
   if v_uid is null or not coalesce((select saas.e_membro()), false) then
     raise exception 'chat: só para membro do SaaS' using errcode = '42501';
@@ -249,13 +254,13 @@ begin
     raise exception 'chat: isolamento % não aceito', current_setting('transaction_isolation') using errcode = '25001';
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended('saas.chat_abrir_pergunta:' || v_uid::text, 0));
-  v_dia := (clock_timestamp() at time zone 'America/Sao_Paulo')::date;
-
-  select c.limite_diario_usd, c.reserva_por_pergunta_usd into v_limite, v_reserva from saas.chat_config c;
+  -- a fila: uma pergunta de cada vez (o time é pequeno e isto dura milissegundos). Na linha da configuração, e não numa
+  -- trava consultiva, porque trava consultiva qualquer papel do banco consegue segurar
+  select c.limite_diario_usd, c.reserva_por_pergunta_usd into v_limite, v_reserva from saas.chat_config c for update;
   if not found then
     raise exception 'chat: falta a configuração do limite (saas.chat_config)' using errcode = '55000';
   end if;
+  v_dia := (clock_timestamp() at time zone 'America/Sao_Paulo')::date;
   select coalesce(sum(coalesce(u.custo_usd, u.reserva_usd)), 0) into v_gasto
     from saas.chat_uso u where u.usuario = v_uid and u.dia = v_dia;
   if v_gasto + v_reserva > v_limite then
@@ -266,6 +271,7 @@ begin
   -- a mesma ordem de travas da exclusão (conversas, depois mensagens): ou a exclusão vê esta pergunta, ou esta pergunta
   -- já encontra a lápide
   lock table saas.chat_conversas in row exclusive mode;
+  v_agora := clock_timestamp();
   v_mascara := banco_central.tem_lapide(banco_central.chaves_do_texto(v_texto));
   select lower(u.email) into v_email from auth.users u where u.id = v_uid;
 
@@ -281,9 +287,9 @@ begin
     end if;
   end if;
 
-  insert into saas.chat_mensagens (conversa_id, papel, autor, autor_email, texto, mascarada_em)
+  insert into saas.chat_mensagens (conversa_id, papel, autor, autor_email, texto, criada_em, mascarada_em)
   values (v_conversa, 'pergunta', v_uid, v_email, case when v_mascara then saas_chat.texto_removido() else v_texto end,
-          case when v_mascara then now() end)
+          v_agora, case when v_mascara then v_agora end)
   returning id into v_pergunta;
   insert into saas.chat_uso (pergunta_id, usuario, dia, reserva_usd) values (v_pergunta, v_uid, v_dia, v_reserva);
 
@@ -307,7 +313,6 @@ begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'chat: isolamento % não aceito', current_setting('transaction_isolation') using errcode = '25001';
   end if;
-  lock table saas.chat_conversas in row exclusive mode;   -- a mesma ordem da exclusão
   select u.situacao into v_situacao from saas.chat_uso u where u.pergunta_id = p_pergunta for update;
   if not found then
     raise exception 'chat: pergunta % inexistente', p_pergunta using errcode = '22023';
@@ -330,12 +335,17 @@ begin
                                               and jsonb_typeof(f -> 'ok') = 'boolean', false) end) then
     raise exception 'chat: ferramentas fora do formato [{nome, duracao_ms, ok}]' using errcode = '22023';
   end if;
-  update saas.chat_uso u
-     set situacao = p_situacao, custo_usd = p_custo_usd, ferramentas = v_ferramentas,
-         tokens_entrada = p_tokens_entrada, tokens_cache_leitura = p_tokens_cache_leitura,
-         tokens_cache_escrita = p_tokens_cache_escrita, tokens_saida = p_tokens_saida,
-         modelo = p_modelo, stop_reason = p_stop_reason, fechada_em = now()
-   where u.pergunta_id = p_pergunta;
+  begin
+    update saas.chat_uso u
+       set situacao = p_situacao, custo_usd = p_custo_usd, ferramentas = v_ferramentas,
+           tokens_entrada = p_tokens_entrada, tokens_cache_leitura = p_tokens_cache_leitura,
+           tokens_cache_escrita = p_tokens_cache_escrita, tokens_saida = p_tokens_saida,
+           modelo = p_modelo, stop_reason = p_stop_reason, fechada_em = now()
+     where u.pergunta_id = p_pergunta;
+  exception when check_violation then
+    -- o erro do Postgres traz a linha inteira, com o uuid de quem perguntou: quem grava não o recebe
+    raise exception 'chat: custo, tokens, modelo ou stop_reason fora do formato' using errcode = '22023';
+  end;
   return true;
 end $$;
 
@@ -354,17 +364,19 @@ begin
     select m.id into v_resposta from saas.chat_mensagens m where m.pergunta_id = p_pergunta;
     return v_resposta;
   end if;
-  -- A exclusão pela LGPD pode ter rodado entre a pergunta e a resposta. A resposta nasce mascarada se a pergunta foi
-  -- mascarada, se alguma pessoa que as ferramentas devolveram não existe mais no banco, ou se o texto traz o e-mail ou o
-  -- perfil de quem tem lápide. A trava da fechar_uso garante que a exclusão ou já terminou ou verá esta linha.
-  select m.conversa_id, m.mascarada_em is not null into v_conversa, v_mascara
-    from saas.chat_mensagens m where m.id = p_pergunta;
+  -- A exclusão pela LGPD pode ter rodado entre a pergunta e a resposta. A resposta nasce mascarada se alguma mensagem da
+  -- conversa (a pergunta inclusive) foi mascarada depois que a pergunta abriu, porque o modelo pode ter lido o texto de
+  -- antes; se alguma pessoa que as ferramentas devolveram não existe mais no banco; ou se o texto traz o e-mail ou o perfil
+  -- de quem tem lápide. Com a trava, na mesma ordem da exclusão, a exclusão ou já terminou ou verá esta linha.
+  lock table saas.chat_conversas in row exclusive mode;
+  select m.conversa_id, exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.mascarada_em >= m.criada_em)
+    into v_conversa, v_mascara from saas.chat_mensagens m where m.id = p_pergunta;
   v_mascara := v_mascara
     or exists (select 1 from unnest(v_pessoas) x where not exists (select 1 from banco_central.pessoas p where p.id = x))
     or banco_central.tem_lapide(banco_central.chaves_do_texto(p_texto));
   insert into saas.chat_mensagens (conversa_id, papel, pergunta_id, texto, mascarada_em)
   values (v_conversa, 'resposta', p_pergunta, case when v_mascara then saas_chat.texto_removido() else p_texto end,
-          case when v_mascara then now() end)
+          case when v_mascara then clock_timestamp() end)
   returning id into v_resposta;
   if not v_mascara then
     insert into saas.chat_mensagem_pessoas (mensagem_id, pessoa_id) select v_resposta, x from unnest(v_pessoas) x;
@@ -388,23 +400,26 @@ comment on function saas_chat.chat_gravar_falha(bigint, jsonb, bigint, bigint, b
 -- 6. A exclusão pela LGPD --------------------------------------------------------------------------------------------
 
 -- Mascara o que cita a pessoa, em três voltas:
---   a. as respostas em que as ferramentas devolveram a pessoa, e toda mensagem com o nome (o primeiro nome e qualquer
---      sobrenome dela a até 3 palavras, em qualquer ordem próxima; ou o primeiro nome e a empresa), o e-mail, o perfil do
---      LinkedIn ou o telefone;
---   b. nas conversas atingidas, também a mensagem que só tem o primeiro nome ou só um sobrenome;
+--   a. as respostas em que as ferramentas devolveram a pessoa, e toda mensagem com o nome (duas palavras quaisquer do nome,
+--      juntas ou a até 3 palavras; ou uma delas a até 8 palavras do nome da empresa), o e-mail, o perfil do LinkedIn ou o
+--      telefone;
+--   b. nas conversas atingidas, também a mensagem que só tem uma palavra do nome;
 --   c. a resposta de cada pergunta mascarada.
 -- O título é o começo da primeira pergunta, às vezes cortado no meio do nome: sai quando ela sai.
--- Devolve só contagens, e os ids das mensagens de outras conversas que têm só o primeiro nome, para revisão manual.
+-- Devolve só contagens, e os ids das mensagens de outras conversas que têm só uma palavra do nome, para revisão manual.
+-- p_nomes: o nome de hoje primeiro. Nome antigo que não divide palavra com ele (um cargo gravado no lugar do nome, por
+-- exemplo) só é procurado inteiro.
 create function saas_chat.mascarar_pessoa(p_ids bigint[], p_nomes text[], p_empresa text, p_emails text[], p_slugs text[],
                                           p_telefones text[]) returns jsonb
-language plpgsql volatile set search_path = '' as $$
+language plpgsql volatile set search_path = '' set lock_timeout = '10s' as $$
 declare
-  v_nome text; v_pal text[]; v_prim text; v_outras text; v_emp text; v_n text; v_s text;
+  v_nome text; v_pal text[]; v_atual text[]; v_emp text; v_n text; v_s text; v_ini text; i int;
   v_fortes text[] := '{}';     -- só pelo nome
   v_chaves text[] := '{}';     -- e-mail e perfil
-  v_fracas text[] := '{}';     -- palavras soltas do nome
-  v_primeiros text[] := '{}';
-  r_nome text; r_chave text; r_tel text; r_fraca text; r_prim text;
+  v_fracas text[] := '{}';     -- palavras soltas do nome, de 3 letras ou mais
+  v_todas text[] := '{}';      -- as mesmas, também as de 2
+  v_tels text[] := '{}';
+  r_nome text; r_chave text; r_tel text; r_fraca text; r_parte text;
   v_ids bigint[]; v_ligadas bigint[]; v_so_nome int; v_conv bigint[]; v_titulos int; v_revisar bigint[]; v_homonimos int;
 begin
   -- num isolamento mais alto, a consulta de depois da trava ainda veria o banco de antes da exclusão
@@ -412,27 +427,35 @@ begin
     raise exception 'chat: isolamento % não aceito', current_setting('transaction_isolation') using errcode = '25001';
   end if;
   -- a mesma ordem de travas da pergunta e da gravação: nenhuma mensagem entra entre a busca e o fim da exclusão
-  lock table saas.chat_conversas in share row exclusive mode;
-  lock table saas.chat_mensagens in share row exclusive mode;
+  -- O prazo (10 s) existe porque uma sessão presa do chat_registro seguraria a exclusão, e com ela todo o chat.
+  begin
+    lock table saas.chat_conversas in share row exclusive mode;
+    lock table saas.chat_mensagens in share row exclusive mode;
+  exception when lock_not_available then
+    raise exception 'chat: outra sessão segura as conversas há mais que o prazo; nada foi excluído' using errcode = '55P03',
+      hint = 'Ache a sessão em pg_locks e pg_stat_activity, encerre com pg_terminate_backend e repita. Se for do chat_registro, tire o login dele antes.';
+  end;
 
   v_emp := saas_chat.texto_norm(p_empresa);
+  v_atual := saas_chat.palavras_do_nome(p_nomes[1]);
   foreach v_nome in array coalesce(p_nomes, '{}') loop
     v_n := saas_chat.texto_norm(v_nome);
     if v_n = '' then continue; end if;
     if position(' ' in v_n) > 0 then v_fortes := v_fortes || v_n; end if;
     v_pal := saas_chat.palavras_do_nome(v_nome);
-    if cardinality(v_pal) = 0 then continue; end if;
-    v_prim := v_pal[1];
-    v_primeiros := v_primeiros || v_prim;
+    if cardinality(v_pal) = 0 or (cardinality(v_atual) > 0 and not v_pal && v_atual) then continue; end if;
+    v_todas := v_todas || v_pal;
     v_fracas := v_fracas || array(select x from unnest(v_pal) x where length(x) >= 3);
-    if cardinality(v_pal) >= 2 then
-      v_outras := '(' || array_to_string(v_pal[2:], '|') || ')';
-      v_fortes := v_fortes || (v_prim || '( [^ ]+){0,3} ' || v_outras) || (v_outras || '( [^ ]+){0,1} ' || v_prim);
-    end if;
-    if length(v_emp) >= 3 then
-      v_fortes := v_fortes || (v_prim || ' (.* )?' || v_emp) || (v_emp || ' (.* )?' || v_prim);
-    end if;
+    -- cada palavra com as que vêm depois dela no nome: na ordem (também coladas, "#FulanaApagar") e na ordem trocada
+    for i in 1 .. cardinality(v_pal) - 1 loop
+      v_s := '(' || array_to_string(v_pal[i + 1:], '|') || ')';
+      v_fortes := v_fortes || (v_pal[i] || '( ([^ ]+ ){0,3})?' || v_s) || (v_s || '( [^ ]+)? ' || v_pal[i]);
+    end loop;
   end loop;
+  if length(v_emp) >= 3 and cardinality(v_fracas) > 0 then
+    v_s := '(' || array_to_string(array(select distinct x from unnest(v_fracas) x), '|') || ')';
+    v_fortes := v_fortes || (v_s || '( [^ ]+){0,8} ' || v_emp) || (v_emp || '( [^ ]+){0,8} ' || v_s);
+  end if;
   foreach v_s in array coalesce(p_emails, '{}') loop
     v_n := saas_chat.texto_norm(v_s);
     if position(' ' in v_n) > 0 then v_chaves := v_chaves || v_n; end if;
@@ -452,12 +475,20 @@ begin
   r_nome := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_fortes) x), '|'), '') || ')( |$)';
   r_chave := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_chaves) x), '|'), '') || ')( |$)';
   r_fraca := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_fracas) x), '|'), '') || ')( |$)';
-  r_prim := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_primeiros) x where length(x) >= 3), '|'), '') || ')( |$)';
-  -- telefone: os 8 últimos dígitos, com até 3 sinais entre eles
-  r_tel := '(' || nullif(array_to_string(array(
-             select distinct array_to_string(regexp_split_to_array(right(d.d, 8), ''), '[^0-9[:alpha:]]{0,3}')
-               from unnest(coalesce(p_telefones, '{}')) t, lateral (select regexp_replace(t, '[^0-9]', '', 'g') d) d
-              where length(d.d) >= 8), '|'), '') || ')(?![0-9])';
+  r_parte := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_todas) x), '|'), '') || ')( |$)';
+  -- telefone: os 8 últimos dígitos, com até 3 sinais entre eles. Antes deles só pode vir o começo do próprio número, com ou
+  -- sem 0 e 55, para "pedido 4412345678" não valer pelo telefone 1234-5678 de outro DDD.
+  foreach v_s in array coalesce(p_telefones, '{}') loop
+    v_n := regexp_replace(coalesce(v_s, ''), '[^0-9]', '', 'g');
+    if length(v_n) < 8 then continue; end if;
+    v_ini := case when length(v_n) <= 9 then '([0-9]_[0-9]_)?' else '' end;   -- gravado sem o DDD: qualquer um
+    for i in 1 .. length(v_n) - 8 loop
+      v_ini := '(' || v_ini || substr(v_n, i, 1) || '_)?';
+    end loop;
+    v_tels := v_tels || replace('(5_5_)?(0_)?' || v_ini || array_to_string(regexp_split_to_array(right(v_n, 8), ''), '_'),
+                                '_', '[^0-9[:alpha:]]{0,3}');
+  end loop;
+  r_tel := '(^|[^0-9])(' || nullif(array_to_string(array(select distinct x from unnest(v_tels) x), '|'), '') || ')($|[^0-9])';
 
   -- a. ligadas às ferramentas, por chave ou telefone, e pelo nome
   select coalesce(array_agg(m.id), '{}') into v_ligadas
@@ -477,7 +508,7 @@ begin
   v_ids := v_ids || array(select m.id from saas.chat_mensagens m
                            where m.pergunta_id = any (v_ids) and m.mascarada_em is null and not m.id = any (v_ids));
 
-  update saas.chat_mensagens m set texto = saas_chat.texto_removido(), mascarada_em = now() where m.id = any (v_ids);
+  update saas.chat_mensagens m set texto = saas_chat.texto_removido(), mascarada_em = clock_timestamp() where m.id = any (v_ids);
   update saas.chat_conversas c set titulo = saas_chat.texto_removido()
    where c.titulo <> saas_chat.texto_removido()
      and (select m.mascarada_em is not null from saas.chat_mensagens m where m.conversa_id = c.id order by m.id limit 1);
@@ -485,7 +516,7 @@ begin
   delete from saas.chat_mensagem_pessoas mp where mp.mensagem_id = any (v_ids);
 
   v_revisar := array(select m.id from saas.chat_mensagens m
-                      where m.mascarada_em is null and coalesce(saas_chat.texto_norm(m.texto) ~ r_prim, false) order by m.id);
+                      where m.mascarada_em is null and coalesce(saas_chat.texto_norm(m.texto) ~ r_parte, false) order by m.id);
   select count(*) into v_homonimos from banco_central.pessoas o
    where not o.id = any (p_ids)
      and saas_chat.texto_norm(o.nome) = any (array(select saas_chat.texto_norm(x) from unnest(p_nomes) x where btrim(coalesce(x, '')) ~ '\s'));
@@ -526,12 +557,14 @@ $v$,
    $n$  -- 7b. Conversas do chat do Cockpit (MOT-539), enquanto o nome, os telefones e a auditoria ainda existem: mascara as
   --     mensagens e os títulos que citam a pessoa, com os nomes de hoje, os antigos e os dos registros juntados.
   v_chat := saas_chat.mascarar_pessoa(v_ids,
-    array(select distinct x from (
-      select vp.nome union all
+    vp.nome || array(select distinct x from (
       select v.x from auditoria a, lateral (values (a.antes ->> 'nome'), (a.depois ->> 'nome')) v(x)
        where a.tabela = 'pessoas' and a.chave ->> 'id' = any(v_ids::text[])) s(x) where nullif(btrim(x), '') is not null),
     v_emp_nome, v_emails, v_slugs,
-    array(select valor from contatos where pessoa_id = vp.id and tipo = 'telefone' and status is distinct from 'work_hq'));
+    array(select valor from contatos where pessoa_id = vp.id and tipo = 'telefone' and status is distinct from 'work_hq'
+          union select v.l ->> 'valor' from auditoria a, lateral (values (a.antes), (a.depois)) v(l)
+           where a.tabela = 'contatos' and v.l ->> 'pessoa_id' = any(v_ids::text[]) and v.l ->> 'tipo' = 'telefone'
+             and v.l ->> 'status' is distinct from 'work_hq' and v.l ->> 'valor' is not null));
   n := n || (v_chat -> 'contagens');
 
   -- 8. Apaga de vez, na ordem das chaves (as tabelas do outbound não são em cascata).
@@ -540,7 +573,7 @@ $n$],
 $v$,
    $n$  v_cit := citacoes_da_pessoa(vp.nome, v_lap, v_slugs);
   if jsonb_array_length(v_chat -> 'revisar') > 0 then
-    v_cit := v_cit || jsonb_build_object('chat_mensagens_so_com_o_primeiro_nome',
+    v_cit := v_cit || jsonb_build_object('chat_mensagens_com_parte_do_nome',
                         jsonb_build_object('quantidade', jsonb_array_length(v_chat -> 'revisar'),
                                            'ids', (select jsonb_agg(x order by o) from jsonb_array_elements(v_chat -> 'revisar') with ordinality j(x, o) where o <= 100)));
   end if;
@@ -558,6 +591,7 @@ end $$;
 -- Nasce sem login e sem senha. Na aplicação, com o Felipe, o login entra com a senha já em SCRAM (nunca em texto: o banco
 -- registra comando DDL no log). O passo a passo está na PR.
 create role chat_registro nologin noinherit connection limit 20;
+-- Os dois prazos são só o valor inicial: quem tem a credencial pode mudá-los na sessão. Não contam como controle.
 alter role chat_registro set statement_timeout = '15s';
 alter role chat_registro set idle_in_transaction_session_timeout = '15s';
 

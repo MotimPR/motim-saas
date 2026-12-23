@@ -1,6 +1,6 @@
 -- Ensaio da migração saas_chat_1 (MOT-539) sobre a cadeia inteira de migrações: a saas.e_membro(), a lápide e a
 -- banco_central.apagar_pessoa_lgpd são as de verdade. Só dados INVENTADOS. Quem chama é o ensaio_1.py; as perguntas e
--- exclusões simultâneas, que pedem mais de uma sessão, ficam lá (casos x1 a x3).
+-- exclusões simultâneas, que pedem mais de uma sessão, ficam lá (casos x1 a x5).
 -- Numa chamada só: o raise do fim desfaz tudo e devolve o resultado de cada caso ("ok" ou "FALHOU: ...").
 --
 --   a1  grants das 5 tabelas e das sequências: só select para authenticated; nada para public, anon, service_role e chat_registro
@@ -20,7 +20,7 @@
 --   c1  o papel chat_registro: sem login, sem atributo, sem membro, sem acesso a nenhuma tabela, e só as duas funções
 --   c2  a gravação da resposta, chamada pelo papel
 --   c3  repetir não muda nada; o que fechou não reabre nem troca de situação
---   c4  a gravação recusa custo e ferramenta fora do formato
+--   c4  a gravação recusa custo, tokens, modelo e ferramenta fora do formato, sem devolver a linha no erro
 --   l1  a exclusão mascara toda mensagem que cita a pessoa, por nome, e-mail, perfil, telefone e ligação
 --   l2  depois da exclusão, nenhuma linha das 5 tabelas traz o nome, o e-mail, o perfil ou o telefone dela
 --   l3  o que não cita a pessoa ficam como estava, e os títulos que citam saem
@@ -28,6 +28,7 @@
 --   l5  a exclusão devolve e audita só contagens e ids
 --   l6  a pergunta em andamento durante a exclusão recebe a resposta já mascarada
 --   l7  texto novo com o e-mail ou o perfil de quem foi excluído nasce mascarado
+--   l9  o que não pode sair em massa nem escapar: pares de palavras, empresa, nome curto, nome antigo, telefone, nome longo
 --   l8  a normalização: acento, letra estilizada, caractere invisível, %, e as palavras do nome
 create function pg_temp.sou(p uuid) returns void language plpgsql as $$
 begin
@@ -72,7 +73,8 @@ declare
   removido text := '[removido por pedido de exclusão]';
   t text; e text; s text; n int; n2 int; q bigint; q2 bigint; a bigint; c bigint; j jsonb; antes jsonb;
   fulana bigint; dobro bigint; homonima bigint; outra bigint; soltos bigint; emp bigint;
-  saem bigint[]; ficam bigint[]; aberta bigint; x bigint; titulos_fora bigint[];
+  saem bigint[]; ficam bigint[]; aberta bigint; tardia bigint; x bigint; titulos_fora bigint[];
+  nomes text[]; empresa text; fones text[]; sai boolean; rever boolean;
 begin
   insert into auth.users (id, email, email_confirmed_at) values
     (m1, 'Qualifica.Um@motim.cc', now()), (m2, 'qualifica.dois@motim.cc', now()), (fora, 'alguem@gmail.com', now());
@@ -109,6 +111,7 @@ begin
                         where ns.nspname = 'saas_chat' and ac.grantee <> ns.nspowner and coalesce(g.rolname, 'public') || ac.privilege_type <> 'chat_registroUSAGE'), 'uso do esquema';
     assert not exists (select 1 from pg_proc f where (f.pronamespace = 'saas_chat'::regnamespace or f.oid = 'saas.chat_abrir_pergunta(bigint,text)'::regprocedure)
                         and not coalesce(f.proconfig @> array['search_path=""'], false)), 'search_path';
+    assert (select f.proconfig @> array['lock_timeout=10s'] from pg_proc f where f.oid = 'saas_chat.mascarar_pessoa(bigint[],text[],text,text[],text[],text[])'::regprocedure), 'prazo da trava';
     r := r || '{"a2":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('a2', 'FALHOU: ' || sqlerrm); end;
 
@@ -170,7 +173,8 @@ begin
   update banco_central.pessoas set nome = 'Fulána Maria Testelli, MBA' where id = fulana;
   insert into banco_central.contatos (pessoa_id, tipo, valor, origem, status) values
     (fulana, 'email', 'contato.ft@quitanda-chat.com.br', 'teste', 'verified'), (fulana, 'telefone', '+55 (11) 98888-7766', 'teste', 'visto_no_perfil'),
-    (fulana, 'telefone', '+55 11 3000-1122', 'teste', 'work_hq');
+    (fulana, 'telefone', '+55 11 3000-1122', 'teste', 'work_hq'), (fulana, 'telefone', '+55 21 97777-6655', 'teste', 'visto_no_perfil');
+  update banco_central.contatos set valor = '+55 21 96666-5544' where pessoa_id = fulana and valor like '%7777%';   -- o antigo fica na auditoria
   insert into banco_central.pessoas (chave, nome, empresa_id) values ('salesnav:ACwDobro', 'F. Testelli', emp) returning id into dobro;
   insert into banco_central.pessoas (chave, nome, linkedin_url) values ('linkedin:outra-fulana', 'Fulana Maria Testelli', 'https://www.linkedin.com/in/outra-fulana/') returning id into homonima;
   update banco_central.pessoas set nome = 'Fulána Maria Testelli, MBA' where id = homonima;
@@ -209,16 +213,16 @@ begin
   -- c4 ----------------------------------------------------------------------------------------------------------------
   begin
     q := pg_temp.perg(m1, null, 'Formato');
-    foreach t in array array['-0.01', '''NaN''', '100.01', 'null'] loop
-      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, %s, null, null)', q, t)) in ('23514', '22023'), 'custo ' || t;
+    foreach t in array array['-0.01', '''NaN''', '5.01', 'null'] loop
+      assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, %s, null, null)', q, t)) = '22023', 'custo ' || t;
     end loop;
     foreach t in array array['{}', '[1]', '[{"nome":"x","duracao_ms":1}]', '[{"nome":"x","duracao_ms":1,"ok":true,"entrada":"Fulana"}]',
                              '[{"nome":"Fulana Testelli","duracao_ms":1,"ok":true}]', '[{"nome":"x","duracao_ms":"Fulana","ok":true}]', '[{"nome":"x","duracao_ms":1,"ok":"Fulana"}]'] loop
       assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, %L, 0, 0, 0, 0, 0, null, null)', q, t)) = '22023', 'ferramentas ' || t;
     end loop;
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, ''Fulana T'', null)', q)) = '23514', 'modelo';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, ''Fulana T'')', q)) = '23514', 'stop_reason';
-    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, -1, 0, 0, 0, 0, null, null)', q)) = '23514', 'tokens';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, ''Fulana T'', null)', q)) = '22023', 'modelo';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, ''Fulana T'')', q)) = '22023', 'stop_reason';
+    assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, -1, 0, 0, 0, 0, null, null)', q)) = '22023', 'tokens';
     assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', a)) = '22023', 'o id de uma resposta';
     assert (select situacao = 'aberta' from saas.chat_uso where pergunta_id = q), 'segue aberta';
     r := r || '{"c4":"ok"}';
@@ -352,7 +356,11 @@ begin
       'veja https://www.linkedin.com/in/ftesta-9z.',        -- perfil, com ponto no fim
       'o perfil ftesta-9z é dela?',                         -- perfil sem o endereço
       'liga no 11 98888.7766',                              -- telefone com outra grafia
-      'liga no 5511988887766'] loop                         -- telefone só com dígitos
+      'liga no 5511988887766',                              -- telefone só com dígitos
+      'liga no (21) 97777-6655',                            -- o telefone que ela tinha antes
+      'a Maria Testelli topou?',                            -- o segundo nome e o sobrenome
+      'reunião com #FulanaTestelli amanhã',                 -- colado
+      'o Sr. Testelli da Quitanda Chat respondeu?'] loop    -- sobrenome e empresa
       q := pg_temp.perg(m1, null, t); a := pg_temp.resp(q, 'Respondeu ontem, com interesse.');
       saem := saem || q || a; titulos_fora := titulos_fora || pg_temp.conv(q);
     end loop;
@@ -382,6 +390,9 @@ begin
     -- em andamento no momento da exclusão
     aberta := pg_temp.perg(m2, null, 'Resuma a conversa com Fulana Testelli'); saem := saem || aberta; titulos_fora := titulos_fora || pg_temp.conv(aberta);
     x := pg_temp.perg(m2, null, 'Qual foi o último toque?');
+    -- em andamento, neutra, numa conversa que já falava dela: o modelo pode ter lido o texto de antes
+    q := pg_temp.perg(m2, null, 'Quem cuida do marketing?'); ficam := ficam || q; saem := saem || pg_temp.resp(q, 'A Fulana Testelli.', array[fulana]);
+    tardia := pg_temp.perg(m2, pg_temp.conv(q), 'E onde trabalhou antes?'); ficam := ficam || tardia;
     antes := (select jsonb_object_agg(m.id, to_jsonb(m)) from saas.chat_mensagens m where m.id = any (ficam || soltos));
 
     j := banco_central.apagar_pessoa_lgpd(fulana, 'pedido por e-mail', 'teste');
@@ -417,13 +428,13 @@ begin
   begin
     assert (j ->> 'chat_mensagens')::int = cardinality(saem), format('%s mascaradas, esperado %s', j ->> 'chat_mensagens', cardinality(saem));
     assert (j ->> 'chat_titulos')::int = cardinality(titulos_fora), 'títulos: ' || (j ->> 'chat_titulos');
-    assert (j ->> 'chat_mensagens_so_pelo_nome')::int = 10, 'só pelo nome: ' || (j ->> 'chat_mensagens_so_pelo_nome');
+    assert (j ->> 'chat_mensagens_so_pelo_nome')::int = 13, 'só pelo nome: ' || (j ->> 'chat_mensagens_so_pelo_nome');
     assert (j ->> 'chat_pessoas_com_o_mesmo_nome')::int = 1 and exists (select 1 from banco_central.pessoas where id = homonima), 'mesmo nome: ' || (j ->> 'chat_pessoas_com_o_mesmo_nome');
     r := r || '{"l4":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l4', 'FALHOU: ' || sqlerrm); end;
 
   begin
-    assert j -> 'citacoes_para_revisar' -> 'chat_mensagens_so_com_o_primeiro_nome' = jsonb_build_object('quantidade', 1, 'ids', jsonb_build_array(soltos)), 'revisão: ' || (j -> 'citacoes_para_revisar');
+    assert j -> 'citacoes_para_revisar' -> 'chat_mensagens_com_parte_do_nome' = jsonb_build_object('quantidade', 1, 'ids', jsonb_build_array(soltos)), 'revisão: ' || (j -> 'citacoes_para_revisar');
     assert j::text !~* 'fulana|testelli|ftesta|contato\.ft|7766', 'a devolução tem dado';
     select a2.depois into antes from banco_central.auditoria a2 where a2.origem like 'apagar_pessoa_lgpd: %' order by a2.id desc limit 1;
     assert (antes ->> 'chat_mensagens')::int = cardinality(saem) and antes ? 'chat_titulos' and antes::text !~* 'fulana|testelli|ftesta|7766', 'auditoria: ' || antes;
@@ -437,6 +448,10 @@ begin
     a := pg_temp.resp(x, 'O da Fulana Testelli.', array[outra, fulana]);
     assert pg_temp.txt(a) = removido and (select mascarada_em is not null from saas.chat_mensagens where id = a), 'pessoa que sumiu: ' || pg_temp.txt(a);
     assert (select situacao = 'respondida' and custo_usd = 0.01 from saas.chat_uso where pergunta_id = x), 'o uso ficam';
+    a := pg_temp.resp(tardia, 'Fulana Testelli foi gerente na Beta.');
+    assert pg_temp.txt(a) = removido, 'conversa mascarada com a pergunta aberta: ' || pg_temp.txt(a);
+    q := pg_temp.perg(m2, pg_temp.conv(tardia), 'E o que mais?'); a := pg_temp.resp(q, 'Nada mais.');
+    assert pg_temp.txt(a) = 'Nada mais.', 'pergunta aberta depois da exclusão: ' || pg_temp.txt(a);
     r := r || '{"l6":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l6', 'FALHOU: ' || sqlerrm); end;
 
@@ -465,6 +480,36 @@ begin
     assert j = '{"contagens":{"chat_mensagens":0,"chat_mensagens_so_pelo_nome":0,"chat_titulos":0,"chat_pessoas_com_o_mesmo_nome":0},"revisar":[]}', 'vazio: ' || j;
     r := r || '{"l8":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l8', 'FALHOU: ' || sqlerrm); end;
+
+  begin
+    truncate saas.chat_conversas cascade;
+    -- (nomes, empresa, telefones, texto, sai?, vai para revisão?)
+    for nomes, empresa, fones, t, sai, rever in values
+      (array['Me. Zulmira Prado'], 'Acme', '{}'::text[], 'a Zulmira Prado respondeu?', true, false),
+      (array['Me. Zulmira Prado'], 'Acme', '{}', 'Me passa os contatos da Acme?', false, false),
+      (array['Zulmira Prado'], 'Acme', '{}', 'F. Prado pediu proposta', false, true),
+      (array['Zulmira Prado'], 'Acme', '{}', '1. Zulmira Costa, diretora na Record, com dez anos de casa e muita rede. 3. Pedro, da Acme', false, true),
+      (array['Li Wei'], 'Acme', '{}', 'Eu li o relatório da Acme', false, true),
+      (array['Li Wei'], 'Acme', '{}', 'o Wei Li topou', true, false),
+      (array['Carla Nunes', 'Head of Marketing at Acme'], null, '{}', 'Quem é o Head of Growth da Natura?', false, false),
+      (array['Carla Nunes', 'Head of Marketing at Acme'], null, '{}', 'o Head of Marketing at Acme respondeu?', true, false),
+      (array['Carla Nunes', 'Carla Beatriz Dias'], null, '{}', 'a Carla Dias respondeu?', true, false),
+      (array['Søren Østergaard'], null, '{}', 'Soren Ostergaard topou', true, false),
+      (array['Zulmira Prado'], null, array['+55 11 91234-5678'], 'pedido 4412345678 aprovado', false, false),
+      (array['Zulmira Prado'], null, array['+55 11 91234-5678'], 'liga no 011 91234-5678', true, false),
+      (array['Zulmira Prado'], null, array['11 91234-5678'], 'liga no 5511912345678', true, false),
+      (array['Zulmira Prado'], null, array['91234-5678'], 'liga no 11912345678', true, false),
+      (array['Zulmira Prado'], null, array['91234-5678'], 'liga no 1234-56789', false, false),
+      (array['Zulmira ( [Prado* +?', null], 'Ac(me', array[null, '()'], 'a Zulmira Prado respondeu?', true, false),
+      (array[repeat('Aaa Bbb Ccc Ddd Eee Fff Ggg Hhh Iii Jjj Kkk Lll ', 2)] || array(select 'Aaa Sobrenome' || i from generate_series(1, 30) i), 'Acme Comunicação Integrada', '{}', 'o Bbb Kkk respondeu?', true, false)
+    loop
+      q := pg_temp.perg(m1, null, t);
+      j := saas_chat.mascarar_pessoa('{}', nomes, empresa, '{}', '{}', fones);
+      assert (pg_temp.txt(q) = removido) = sai, format('%s: %L', case when sai then 'escapou' else 'saiu' end, t);
+      assert (j -> 'revisar' @> to_jsonb(q)) = rever, format('revisão %s: %L', j -> 'revisar', t);
+    end loop;
+    r := r || '{"l9":"ok"}';
+  exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l9', 'FALHOU: ' || sqlerrm); end;
 
   raise exception 'ENSAIO saas_chat_1: %', r;
 end $t$;
