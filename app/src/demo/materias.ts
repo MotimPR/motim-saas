@@ -1,6 +1,6 @@
 // Matérias INVENTADAS para o modo de demonstração e os testes do módulo Links de PR (MOT-465). Veículos e endereços
 // fictícios (domínios .example), da "Marca Exemplo": nenhum nome de cliente nem dado coletado.
-import type { Materia } from "../fonte";
+import type { Audiencia, Materia } from "../fonte";
 
 function materia(id: number, campos: Partial<Materia>): Materia {
   return {
@@ -34,4 +34,10 @@ export const MATERIAS_DEMO: Materia[] = [
   materia(10, { url_original: "https://jornal.example/10", publicado_em: "2026-02-02", checada_em: CHECADA, resultado: "redirecionamentos_demais" }),
   materia(11, { veiculo: "Gazeta Exemplar", url_original: "https://gazeta.example/11", titulo: "   ", publicado_em: "2025-12-12" }),
   materia(12, { veiculo: "Gazeta Exemplar", url_original: "https://gazeta.example/12", titulo: "Gestão de crise na Marca Exemplo", publicado_em: "2025-06-30", tipo_conteudo: "conteudo_de_marca" }),
+];
+
+// Medições INVENTADAS de audiência (MOT-514): um veículo com tráfego de busca, um só com visitantes únicos e o resto sem medição.
+export const AUDIENCIAS_DEMO: Audiencia[] = [
+  { veiculo: "Jornal Exemplo", metrica: "trafego_de_busca", mes_referencia: "2026-10-01", valor: 1200000, fonte: "semrush" },
+  { veiculo: "Revista Modelo", metrica: "visitantes_unicos", mes_referencia: "2026-10-01", valor: 90000, fonte: "midia_kit" },
 ];

@@ -18,7 +18,7 @@ import {
   type Textos,
 } from "./materias";
 import { tipoDeLink } from "./tiposDeLink";
-import { MesPronto } from "./MesPronto";
+import { MesPronto, type CargaDaAudiencia } from "./MesPronto";
 import { Formulario } from "./Formulario";
 
 // O módulo Links de PR (MOT-465; PRD do SaaS, seção 4, funcionalidades 2 a 5, para a persona Malu): escolher o cliente
@@ -43,6 +43,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   const [clientes, setClientes] = useState<Carga<Cliente[]>>({ tipo: "carregando" });
   const [marca, setMarca] = useState<string | null>(null);
   const [carga, setCarga] = useState<Carga<Materia[]>>({ tipo: "carregando" });
+  const [audiencias, setAudiencias] = useState<CargaDaAudiencia>({ tipo: "carregando" });
   const [versao, setVersao] = useState(0);
   const [filtros, setFiltros] = useState<Filtros>(SEM_FILTRO);
   const [edicao, setEdicao] = useState<Edicao>({ tipo: "fechada" });
@@ -87,6 +88,21 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
         if (versao > 0) setReleituraFalhou(true);
         setCarga((atual) => (atual.tipo === "pronto" && versao > 0 ? atual : { tipo: "erro" }));
       },
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [fonte, marca, versao]);
+
+  // As medições de audiência dos veículos do cliente (MOT-514), à parte: se falharem, só o indicador fica sem dado. De
+  // novo depois de cada gravação, porque a matéria nova pode trazer um veículo já medido em outro cliente.
+  useEffect(() => {
+    if (marca === null) return;
+    let vivo = true;
+    setAudiencias((atual) => (atual.tipo === "pronto" && versao > 0 ? atual : { tipo: "carregando" }));
+    fonte.listarAudiencias(marca).then(
+      (valor) => vivo && setAudiencias({ tipo: "pronto", valor }),
+      () => vivo && setAudiencias({ tipo: "erro" }),
     );
     return () => {
       vivo = false;
@@ -199,7 +215,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     <>
       {cabecalho}
       <div className="edicao-links">{painelDeEdicao}</div>
-      <MesPronto materias={materias} textos={T.mes} tipos={T.tipos} />
+      <MesPronto materias={materias} audiencias={audiencias} textos={T.mes} tipos={T.tipos} />
       <ListaDeMaterias
         T={T}
         materias={materias}

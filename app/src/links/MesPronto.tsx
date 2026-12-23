@@ -1,11 +1,16 @@
 import { useId, useMemo, useState } from "react";
-import type { Materia } from "../fonte";
+import type { Audiencia, Materia } from "../fonte";
 import { doDicionario, num, preencher } from "../painel/numeros";
-import { indicadoresDoMes, mesesComMateria, type Coberto, type MateriaDoMes } from "./mes";
+import { indicadoresDoMes, MESES_DE_VIGENCIA, mesesComMateria, type Coberto, type MateriaDoMes } from "./mes";
 import { TEXTOS_PADRAO, type Textos } from "./materias";
 
 // O mês pronto (MOT-485): os indicadores do relatório mensal de um mês, calculados no app das matérias que a lista já
-// leu (clipping.listar_materias). Não pede nada novo ao banco. Indicador sem dado aparece como "sem dado", nunca zero.
+// leu (clipping.listar_materias) e das medições de audiência dos veículos (clipping.listar_audiencias, MOT-514), que a
+// página lê e passa pronta. Indicador sem dado aparece como "sem dado", nunca zero.
+
+// A leitura das medições: enquanto carrega ou se falhar, a audiência é "sem dado" com o motivo, e o resto da tela segue.
+export type CargaDaAudiencia = { tipo: "carregando" } | { tipo: "erro" } | { tipo: "pronto"; valor: Audiencia[] };
+const NENHUMA: CargaDaAudiencia = { tipo: "pronto", valor: [] };
 
 export type TextosMes = Textos["mes"];
 export const TEXTOS_MES_PADRAO: TextosMes = TEXTOS_PADRAO.mes;
@@ -27,8 +32,10 @@ export function MesPronto({
   materias,
   textos = TEXTOS_MES_PADRAO,
   tipos = TEXTOS_PADRAO.tipos,
+  audiencias = NENHUMA,
 }: {
   materias: Materia[];
+  audiencias?: CargaDaAudiencia;
   textos?: TextosMes;
   tipos?: Record<string, string>;
 }) {
@@ -37,7 +44,7 @@ export function MesPronto({
   const [escolhido, setEscolhido] = useState<string>("");
   const mes = meses.includes(escolhido) ? escolhido : (meses[0] ?? "");
   const id = useId();
-  const ind = useMemo(() => (mes ? indicadoresDoMes(materias as MateriaDoMes[], mes) : null), [materias, mes]);
+  const ind = useMemo(() => (mes ? indicadoresDoMes(materias as MateriaDoMes[], mes, audiencias.tipo === "pronto" ? audiencias.valor : []) : null), [materias, mes, audiencias]);
   if (!ind) return null;
 
   const cobertura = (c: Coberto<unknown>) =>
@@ -50,6 +57,17 @@ export function MesPronto({
   const numero = (c: Coberto<number>) => (c.valor === null ? null : num(c.valor));
   const I = T.indicadores;
   const N = T.notas;
+
+  const notaDaAudiencia = () => {
+    if (audiencias.tipo === "carregando") return N.audiencia_carregando;
+    if (audiencias.tipo === "erro") return N.audiencia_erro;
+    const a = ind.audiencia;
+    return juntar(
+      a.valor === null ? preencher(N.audiencia_sem, { meses: num(MESES_DE_VIGENCIA) }) : preencher(N.audiencia, { meses: a.meses.map((m) => rotuloDoMes(T, m)).join(", ") }),
+      a.semDado ? preencher(N.audiencia_sem_dado, { n: num(a.semDado), total: num(a.veiculos) }) : "",
+      a.soOutraMedida ? preencher(N.audiencia_outra_medida, { n: num(a.soOutraMedida) }) : "",
+    );
+  };
 
   const linhas: Linha[] = [
     {
@@ -73,13 +91,10 @@ export function MesPronto({
     { chave: "entrevistas", nome: I.entrevistas, valor: null, nota: N.entrevistas_sem },
     { chave: "backlinks", nome: I.backlinks, valor: numero(ind.backlinks), nota: ind.backlinks.valor === null ? N.backlinks_sem : cobertura(ind.backlinks) },
     {
-      chave: "impactos",
-      nome: I.impactos,
-      valor: numero(ind.impactos),
-      nota:
-        ind.impactos.valor === null
-          ? N.impactos_sem
-          : juntar(ind.fontesDoAlcance.length ? preencher(N.impactos_fonte, { fontes: ind.fontesDoAlcance.join(", ") }) : "", cobertura(ind.impactos)),
+      chave: "audiencia",
+      nome: I.audiencia,
+      valor: ind.audiencia.valor === null ? null : num(ind.audiencia.valor),
+      nota: notaDaAudiencia(),
     },
     { chave: "meta", nome: I.meta, valor: null, nota: N.meta_sem },
     {

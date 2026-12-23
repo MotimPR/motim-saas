@@ -1,6 +1,6 @@
 // Peças comuns dos testes do app (App.test.tsx e Secoes.test.tsx). Só os testes importam este arquivo.
 import type { Acesso, Estado } from "./acesso";
-import type { Cliente, DadosDaMateria, Fonte, Materia, Painel, Rodada } from "./fonte";
+import type { Audiencia, Cliente, DadosDaMateria, Fonte, Materia, Painel, Rodada } from "./fonte";
 
 export function acessoFixo(estado: Estado): Acesso & { saidas: number } {
   const a = {
@@ -37,8 +37,10 @@ export function fonteCom(
   fila: unknown = null,
   relacionamentos: unknown = null,
   clientes: Cliente[] = CLIENTES,
+  audiencias: Audiencia[] = [],
 ): Fonte & {
   pedidos: string[];
+  pedidosAudiencias: string[];
   pedidosFila: string[];
   pedidosRelacionamentos: string[];
   gravacoes: Array<[string, unknown]>;
@@ -47,6 +49,8 @@ export function fonteCom(
     // As gravações dos Links de PR (MOT-481), na ordem: ["incluir <marca>" | "corrigir <id>", dados].
     gravacoes: [] as Array<[string, unknown]>,
     pedidos: [] as string[],
+    // As audiências (MOT-514) têm a lista delas, para os testes da lista de matérias não mudarem com elas.
+    pedidosAudiencias: [] as string[],
     // A Fila de hoje (MOT-477) tem a lista dela, para os testes do Painel não mudarem com ela.
     pedidosFila: [] as string[],
     // Relacionamentos (MOT-496) também: os testes da Fila e do Painel não mudam com ela.
@@ -62,6 +66,10 @@ export function fonteCom(
     async listarMaterias(marca: string): Promise<Materia[]> {
       f.pedidos.push(`materias ${marca}`);
       return materias;
+    },
+    async listarAudiencias(marca: string): Promise<Audiencia[]> {
+      f.pedidosAudiencias.push(marca);
+      return audiencias;
     },
     async listarClientes(): Promise<Cliente[]> {
       return clientes;

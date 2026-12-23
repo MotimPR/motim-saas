@@ -1,4 +1,4 @@
-import type { Materia } from "../fonte";
+import type { Audiencia, Materia } from "../fonte";
 import { situacao, tom } from "./materias";
 
 // O mês pronto dos Links de PR (MOT-485; PRD do SaaS, seção 4, funcionalidade 7): os indicadores do relatório mensal
@@ -7,13 +7,17 @@ import { situacao, tom } from "./materias";
 //
 // Regra do módulo: dado que falta é "sem dado" (null), nunca zero. Um indicador só tem número quando ao menos uma
 // matéria do período tem o campo preenchido; com parte preenchida, o número vem com a cobertura (x de y matérias).
+//
+// A audiência é do veículo, não da matéria (MOT-514, D7 do Felipe em 18/12/2026): vem do histórico de medições
+// (clipping.listar_audiencias), cada veículo conta uma vez no mês e nunca vira valor em reais. O alcance gravado na
+// matéria (planilha, sem medição) não entra mais em conta nenhuma.
 
 // Os campos que clipping.listar_materias devolve além dos que a lista usa (Materia, em fonte.ts). Opcionais: a
 // tela não pode quebrar se a função deixar de mandar algum, e campo ausente conta como não preenchido.
 export interface CamposDoMes {
   tier?: number | null;
   tier_padrao?: number | null;
-  alcance?: number | string | null;
+  alcance?: number | string | null; // só o formulário usa (lancamento.ts); não é audiência medida
   alcance_fonte?: string | null;
   backlink?: boolean | null;
   porta_voz?: string | null;
@@ -29,6 +33,21 @@ export interface Coberto<T> {
   total: number;
 }
 
+// As duas regras do Felipe em 23/12/2026 (DECIDIDO no MOT-514): só o tráfego de busca estimado pelo Semrush entra na soma,
+// porque métricas e fontes diferentes não se somam; e, sem medição no próprio mês, vale a última de até 3 meses antes.
+// Medição posterior ao mês do relatório nunca entra: o relatório já entregue não muda quando chega medição nova.
+export const METRICA_DA_AUDIENCIA = "trafego_de_busca";
+export const FONTE_DA_AUDIENCIA = "semrush";
+export const MESES_DE_VIGENCIA = 3;
+
+export interface AudienciaDoMes {
+  valor: number | null; // a soma, um valor por veículo; null = nenhum veículo do mês tem medição vigente
+  veiculos: number;
+  semDado: number; // sem medição vigente da métrica e da fonte da regra
+  soOutraMedida: number; // dos sem dado, os que têm medição vigente só de outra métrica ou fonte
+  meses: string[]; // os meses (AAAA-MM) das medições somadas, do mais antigo ao mais novo, sem repetir
+}
+
 export interface IndicadoresDoMes {
   mes: string; // AAAA-MM
   insercoes: number;
@@ -39,8 +58,7 @@ export interface IndicadoresDoMes {
   tier1: Coberto<number>;
   tier2: Coberto<number>;
   backlinks: Coberto<number>;
-  impactos: Coberto<number>;
-  fontesDoAlcance: string[];
+  audiencia: AudienciaDoMes;
   porPortaVoz: Coberto<Array<[string, number]>>;
   porPauta: Coberto<Array<[string, number]>>;
 }
@@ -68,9 +86,39 @@ export function tierEfetivo(m: MateriaDoMes): number | null {
   return null;
 }
 
-function alcanceDe(m: MateriaDoMes): number | null {
-  const v = typeof m.alcance === "string" ? (texto(m.alcance) === null ? null : Number(m.alcance)) : m.alcance;
-  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+// O número da medição; o que não for maior que zero (o check do banco) não é medição.
+function valorMedido(a: Audiencia): number | null {
+  const v = typeof a.valor === "string" ? Number(a.valor) : a.valor;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+// AAAA-MM (ou AAAA-MM-DD) em número de meses, para a conta da vigência atravessar o ano.
+function emMeses(mes: string): number {
+  return Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7));
+}
+
+export function audienciaDoMes(veiculos: Iterable<string>, audiencias: Audiencia[], mes: string): AudienciaDoMes {
+  const distintos = new Set(veiculos);
+  const vigentes = new Map<string, Audiencia>();
+  const comOutra = new Set<string>();
+  for (const a of audiencias) {
+    const idade = emMeses(mes) - emMeses(a.mes_referencia);
+    if (!distintos.has(a.veiculo) || valorMedido(a) === null || !(idade >= 0 && idade <= MESES_DE_VIGENCIA)) continue;
+    if (a.metrica !== METRICA_DA_AUDIENCIA || a.fonte !== FONTE_DA_AUDIENCIA) {
+      comOutra.add(a.veiculo);
+      continue;
+    }
+    const atual = vigentes.get(a.veiculo);
+    if (!atual || a.mes_referencia > atual.mes_referencia) vigentes.set(a.veiculo, a);
+  }
+  const usadas = [...vigentes.values()];
+  return {
+    valor: usadas.length ? usadas.reduce((s, a) => s + valorMedido(a)!, 0) : null,
+    veiculos: distintos.size,
+    semDado: distintos.size - usadas.length,
+    soOutraMedida: [...comOutra].filter((v) => !vigentes.has(v)).length,
+    meses: [...new Set(usadas.map((a) => a.mes_referencia.slice(0, 7)))].sort(),
+  };
 }
 
 // A checagem disse algo sobre o link (vivo, aviso ou morto). Nunca checada, não pedida, bloqueada, robots, erro de
@@ -90,7 +138,7 @@ function contar(valores: string[]): Array<[string, number]> {
   return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pt-BR"));
 }
 
-export function indicadoresDoMes(materias: MateriaDoMes[], mes: string): IndicadoresDoMes {
+export function indicadoresDoMes(materias: MateriaDoMes[], mes: string, audiencias: Audiencia[] = []): IndicadoresDoMes {
   const doMes = materias.filter((m) => mesDe(m) === mes);
   const ano = mes.slice(0, 4);
   const insercoesNoAno = materias.filter((m) => {
@@ -108,8 +156,7 @@ export function indicadoresDoMes(materias: MateriaDoMes[], mes: string): Indicad
     tier1: coberto(doMes, comTier, (ms) => ms.filter((m) => tierEfetivo(m) === 1).length),
     tier2: coberto(doMes, comTier, (ms) => ms.filter((m) => tierEfetivo(m) === 2).length),
     backlinks: coberto(doMes, (m) => typeof m.backlink === "boolean", (ms) => ms.filter((m) => m.backlink === true).length),
-    impactos: coberto(doMes, (m) => alcanceDe(m) !== null, (ms) => ms.reduce((s, m) => s + alcanceDe(m)!, 0)),
-    fontesDoAlcance: [...new Set(doMes.map((m) => (alcanceDe(m) !== null ? texto(m.alcance_fonte) : null)).filter((f): f is string => f !== null))].sort(),
+    audiencia: audienciaDoMes(doMes.map((m) => m.veiculo), audiencias, mes),
     porPortaVoz: coberto(doMes, (m) => texto(m.porta_voz) !== null, (ms) => contar(ms.map((m) => texto(m.porta_voz)!))),
     porPauta: coberto(doMes, (m) => texto(m.pauta) !== null, (ms) => contar(ms.map((m) => texto(m.pauta)!))),
   };

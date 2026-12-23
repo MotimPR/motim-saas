@@ -4,7 +4,7 @@
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
 import { COCKPIT_DEMO, FILA_DEMO, RELACIONAMENTOS_DEMO } from "./cockpit";
-import { MATERIAS_DEMO } from "./materias";
+import { AUDIENCIAS_DEMO, MATERIAS_DEMO } from "./materias";
 import { PAINEL_DEMO } from "./secoes";
 
 function estadoPedido(): Estado {
@@ -48,6 +48,9 @@ export const fonteDemo: Fonte = {
   },
   async listarMaterias() {
     return MATERIAS_DEMO;
+  },
+  async listarAudiencias() {
+    return AUDIENCIAS_DEMO;
   },
   async listarClientes() {
     return [{ marca: "motim", nome: "Marca Exemplo", materias: MATERIAS_DEMO.length }];
