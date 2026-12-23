@@ -134,6 +134,16 @@ python -I banco_central/testes/saas_clipping/mutantes_4.py
 
 O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar.
 
+**Audiência dos veículos** (`saas_clipping_6_audiencia_dos_veiculos`, MOT-514; `migracoes/a_aplicar/saas_clipping_6_audiencia_dos_veiculos.sql`, a aplicar; não depende da 4 nem da 5). Decisões do Felipe de 18/12/2026 (D7) e 23/12/2026:
+
+- `clipping.veiculo_audiencia`: uma medição por veículo, métrica, fonte e mês, com listas fechadas de métrica e de fonte. Valor de planilha não entra. A `service_role` lê e insere, sem update nem delete;
+- `clipping.listar_audiencias(marca)`: as medições dos veículos com matéria não excluída do cliente, só para membro. Qual medição vale no mês e o que se soma é regra do app (`app/src/links/mes.ts`).
+
+```bash
+bash banco_central/testes/saas_clipping/run_local.sh 6        # ensaio 6 (saas_clipping_6), sem a 4
+python -I banco_central/testes/saas_clipping/mutantes_6.py    # um container só, um banco clonado por mutante
+```
+
 **Com a migração aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
 
 ```bash

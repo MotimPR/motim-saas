@@ -101,18 +101,20 @@ describe("audiência potencial dos veículos na tela (MOT-514)", () => {
     expect(linha()).toContain("Veículos sem dado: 2 de 2.");
   });
 
-  it("a leitura das audiências falha: só o indicador fica sem dado, com o motivo, e a página segue", async () => {
+  it("a leitura das audiências falha: só o indicador fica como não lido, com o motivo, e a página segue", async () => {
     const fonte: Fonte = { ...fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO), listarAudiencias: () => Promise.reject(new Error("caiu")) };
     render(<LinksDePr fonte={fonte} />);
     expect(await screen.findByText(T.notas.audiencia_erro)).toBeTruthy();
-    expect(valor("audiencia")).toBe(T.sem_dado);
+    expect(valor("audiencia")).toBe(T.nao_lido);
     expect(valor("insercoes")).toBe("2");
   });
 
   it("enquanto carrega, diz que está carregando", async () => {
     const fonte: Fonte = { ...fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO), listarAudiencias: () => new Promise(() => {}) };
     render(<LinksDePr fonte={fonte} />);
-    expect(await screen.findByText(T.notas.audiencia_carregando)).toBeTruthy();
+    const nota = await screen.findByText(T.notas.audiencia_carregando);
+    expect(nota.getAttribute("aria-live")).toBe("polite");
+    expect(valor("audiencia")).toBe(T.carregando);
   });
 
   it("trocar de cliente lê as audiências do outro, e a resposta atrasada do anterior não vale", async () => {

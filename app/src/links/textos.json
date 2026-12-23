@@ -93,7 +93,7 @@
   },
   "mes": {
     "titulo": "O mês pronto",
-    "explica": "Os indicadores do relatório mensal, contados das matérias cadastradas. O que o cadastro ainda não tem aparece como \"sem dado\", nunca como zero.",
+    "explica": "Os indicadores do relatório mensal, contados das matérias cadastradas; a audiência vem das medições dos veículos. O que o cadastro ainda não tem aparece como \"sem dado\", nunca como zero.",
     "mes": "Mês",
     "meses": [
       "jan",
@@ -112,6 +112,8 @@
     "rotulo_mes": "{mes}/{ano}",
     "tabela": "Indicadores do mês",
     "sem_dado": "sem dado",
+    "carregando": "carregando",
+    "nao_lido": "não lido",
     "cobertura": "{n} de {total} matérias com o dado",
     "indicadores": {
       "insercoes": "Inserções",
@@ -136,7 +138,7 @@
       "entrevistas_sem": "O cadastro ainda não tem como marcar uma entrevista.",
       "backlinks_sem": "Falta marcar o backlink nas matérias.",
       "audiencia": "Tráfego de busca estimado (Semrush), cada veículo contado uma vez. Medição de {meses}.",
-      "audiencia_sem": "Nenhum veículo tem tráfego de busca estimado (Semrush) no mês nem nos {meses} meses anteriores.",
+      "audiencia_sem": "Ainda não há medição de tráfego de busca (Semrush) destes veículos no mês nem nos {meses} meses anteriores.",
       "audiencia_sem_dado": "Veículos sem dado: {n} de {total}.",
       "audiencia_outra_medida": "Destes, com outra medida, fora da soma: {n}.",
       "audiencia_carregando": "Carregando as medições de audiência…",

@@ -35,7 +35,7 @@ export interface Coberto<T> {
 
 // As duas regras do Felipe em 23/12/2026 (DECIDIDO no MOT-514): só o tráfego de busca estimado pelo Semrush entra na soma,
 // porque métricas e fontes diferentes não se somam; e, sem medição no próprio mês, vale a última de até 3 meses antes.
-// Medição posterior ao mês do relatório nunca entra: o relatório já entregue não muda quando chega medição nova.
+// Medição posterior ao mês nunca entra; a do próprio mês ou dos 3 anteriores que chegue depois entra e muda o número.
 export const METRICA_DA_AUDIENCIA = "trafego_de_busca";
 export const FONTE_DA_AUDIENCIA = "semrush";
 export const MESES_DE_VIGENCIA = 3;

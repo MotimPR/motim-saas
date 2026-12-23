@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import type { Audiencia, Materia } from "../fonte";
 import { doDicionario, num, preencher } from "../painel/numeros";
 import { indicadoresDoMes, MESES_DE_VIGENCIA, mesesComMateria, type Coberto, type MateriaDoMes } from "./mes";
@@ -8,7 +8,7 @@ import { TEXTOS_PADRAO, type Textos } from "./materias";
 // leu (clipping.listar_materias) e das medições de audiência dos veículos (clipping.listar_audiencias, MOT-514), que a
 // página lê e passa pronta. Indicador sem dado aparece como "sem dado", nunca zero.
 
-// A leitura das medições: enquanto carrega ou se falhar, a audiência é "sem dado" com o motivo, e o resto da tela segue.
+// A leitura das medições: enquanto carrega ou se falhar, a audiência mostra esse estado, não "sem dado", e o resto da tela segue.
 export type CargaDaAudiencia = { tipo: "carregando" } | { tipo: "erro" } | { tipo: "pronto"; valor: Audiencia[] };
 const NENHUMA: CargaDaAudiencia = { tipo: "pronto", valor: [] };
 
@@ -21,7 +21,8 @@ const LINHA = { display: "grid", gridTemplateColumns: "minmax(180px, 1fr) minmax
 const VALOR = { margin: 0, fontWeight: 900 } as const;
 const NOTA = { margin: 0, color: "var(--grafite)" } as const;
 
-type Linha = { chave: string; nome: string; valor: string | null; nota: string };
+// semValor: o que o lugar do número diz quando não é "sem dado" (a leitura ainda não veio ou falhou)
+type Linha = { chave: string; nome: string; valor: string | null; semValor?: string; nota: ReactNode };
 
 export function rotuloDoMes(T: TextosMes, mes: string): string {
   const i = Number(mes.slice(5, 7)) - 1;
@@ -94,7 +95,8 @@ export function MesPronto({
       chave: "audiencia",
       nome: I.audiencia,
       valor: ind.audiencia.valor === null ? null : num(ind.audiencia.valor),
-      nota: notaDaAudiencia(),
+      semValor: audiencias.tipo === "carregando" ? T.carregando : audiencias.tipo === "erro" ? T.nao_lido : undefined,
+      nota: <span aria-live="polite">{notaDaAudiencia()}</span>,
     },
     { chave: "meta", nome: I.meta, valor: null, nota: N.meta_sem },
     {
@@ -133,7 +135,7 @@ export function MesPronto({
           <div key={l.chave} data-indicador={l.chave} style={LINHA} className={l.valor === null ? "linha-sem-dado" : undefined}>
             <dt>{l.nome}</dt>
             <dd style={VALOR} className={l.valor === null ? "sem-dado-celula" : "num"}>
-              {l.valor ?? T.sem_dado}
+              {l.valor ?? l.semValor ?? T.sem_dado}
             </dd>
             <dd style={NOTA}>{l.nota}</dd>
           </div>

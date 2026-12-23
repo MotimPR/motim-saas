@@ -50,10 +50,13 @@ MUTANTES = [
     ("qualquer_dia", "  constraint veiculo_audiencia_dia_1 check (extract(day from mes_referencia) = 1),\n", ""),
     ("mes_futuro", "check (mes_referencia <= (criado_em at time zone 'UTC')::date)", "check (true)"),
     ("sem_mes_corrente", "check (mes_referencia <= (criado_em", "check (mes_referencia + 31 < (criado_em"),
-    ("sem_chave_unica", "  constraint veiculo_audiencia_uma_por_mes unique (veiculo_id, metrica, mes_referencia),\n", ""),
-    ("chave_com_fonte", "unique (veiculo_id, metrica, mes_referencia)", "unique (veiculo_id, metrica, mes_referencia, fonte)"),
-    ("chave_sem_metrica", "unique (veiculo_id, metrica, mes_referencia)", "unique (veiculo_id, mes_referencia)"),
-    ("chave_sem_mes", "unique (veiculo_id, metrica, mes_referencia)", "unique (veiculo_id, metrica)"),
+    ("sem_chave_unica", "  constraint veiculo_audiencia_uma_por_mes unique (veiculo_id, metrica, fonte, mes_referencia),\n", ""),
+    ("chave_sem_fonte", "unique (veiculo_id, metrica, fonte, mes_referencia)", "unique (veiculo_id, metrica, mes_referencia)"),
+    ("chave_sem_metrica", "unique (veiculo_id, metrica, fonte, mes_referencia)", "unique (veiculo_id, fonte, mes_referencia)"),
+    ("chave_sem_mes", "unique (veiculo_id, metrica, fonte, mes_referencia)", "unique (veiculo_id, metrica, fonte)"),
+    ("sem_piso", "  constraint veiculo_audiencia_piso check (mes_referencia >= date '2000-01-01'),\n", ""),
+    ("fk_em_cascata", "references clipping.veiculos (id)", "references clipping.veiculos (id) on delete cascade"),
+    ("valor_curto", "  valor          bigint not null,", "  valor          integer not null,"),
     ("sem_fk", "bigint not null references clipping.veiculos (id)", "bigint not null"),
     ("metrica_nula", "  metrica        text not null,", "  metrica        text,"),
     ("fonte_nula", "  fonte          text not null,", "  fonte          text,"),
@@ -83,6 +86,7 @@ MUTANTES = [
      "    join clipping.veiculos v on v.id = a.veiculo_id\n",
      "    join clipping.veiculos v on v.id = a.veiculo_id\n    join clipping.materias mm on mm.veiculo_id = v.id\n"),
     ("ordem_trocada", "order by a.mes_referencia desc, a.id desc", "order by a.mes_referencia, a.id"),
+    ("ordem_sem_desempate", "order by a.mes_referencia desc, a.id desc", "order by a.mes_referencia desc"),
 ]
 # nome: (original, mutado, por que nenhum ensaio separa)
 EQUIVALENTES = {

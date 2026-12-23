@@ -48,8 +48,10 @@ describe("audiências dos veículos (MOT-514)", () => {
     try {
       resposta.erroDaPagina = { message: "ausente", code: "PGRST202" };
       expect(await fonteSupabase.listarAudiencias("motim")).toEqual([]);
-      resposta.erroDaPagina = { message: "sem permissão", code: "42501" };
-      expect(await fonteSupabase.listarAudiencias("motim").catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
+      for (const code of ["42501", "PGRST106"]) {
+        resposta.erroDaPagina = { message: "outro erro", code };
+        expect(await fonteSupabase.listarAudiencias("motim").catch((e: unknown) => e), code).toBeInstanceOf(ErroDeLeitura);
+      }
     } finally {
       resposta.erroDaPagina = null;
     }

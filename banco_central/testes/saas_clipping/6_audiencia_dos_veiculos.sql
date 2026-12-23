@@ -66,11 +66,16 @@ begin
                                  excluida_em, motivo_exclusao)
     values ('teste-clip6-a', v_exc, 'https://exemplo6.test/6', 'https://exemplo6.test/6', '6', '2026-10-06', 'materia',
             'ensaio', now(), 'repetida');
+  -- o mesmo veículo tem matéria viva em outro cliente: não pode aparecer neste
+  insert into clipping.materias (marca, veiculo_id, url_original, url_canonica, titulo, publicado_em, tipo_conteudo, origem)
+    values ('teste-clip6-b', v_exc, 'https://exemplo6.test/7', 'https://exemplo6.test/7', '7', '2026-10-07', 'materia', 'ensaio');
   insert into clipping.veiculo_audiencia (veiculo_id, metrica, mes_referencia, valor, fonte) values
     (v_a, 'visitantes_unicos', '2026-08-01', 900, 'similarweb'),
     (v_a, 'trafego_de_busca', '2026-10-01', 1000, 'semrush'),
     (v_b, 'visitas', '2026-09-01', 70, 'midia_kit'),
     (v_exc, 'visitantes_unicos', '2026-10-01', 1, 'similarweb'),
+    (v_a, 'visitas', '2026-10-01', 3000000000, 'semrush'),
+    (v_a, 'circulacao', '2020-01-01', 40, 'ivc'),
     (v_outro, 'visitantes_unicos', '2026-10-01', 2, 'similarweb'),
     (v_sem, 'visitantes_unicos', '2026-10-01', 3, 'similarweb');
   insert into auth.users (id, email, email_confirmed_at, aud, role) values
@@ -132,6 +137,9 @@ begin
       ('(%s, ''visitas'', ''2026-01-01'', 0, ''similarweb'')', '23514'),
       ('(%s, ''visitas'', ''2026-01-01'', -1, ''similarweb'')', '23514'),
       ('(%s, ''visitas'', ''2026-01-02'', 1, ''similarweb'')', '23514'),
+      ('(%s, ''visitas'', ''-infinity'', 1, ''similarweb'')', '23514'),
+      ('(%s, ''visitas'', ''infinity'', 1, ''similarweb'')', '23514'),
+      ('(%s, ''visitas'', ''1999-12-01'', 1, ''similarweb'')', '23514'),
       ('(%s, ''visitas'', (date_trunc(''month'', now() at time zone ''UTC'') + interval ''1 month'')::date, 1, ''similarweb'')', '23514'),
       ('(%s, null, ''2026-01-01'', 1, ''similarweb'')', '23502'),
       ('(%s, ''visitas'', null, 1, ''similarweb'')', '23502'),
@@ -151,21 +159,28 @@ begin
   falhas := '';
   for x, esperado in
     select format(c.v, v_sem), c.cod from (values
-      ('(%s, ''visitantes_unicos'', ''2026-10-01'', 9, ''comscore'')', 'ERRO 23505'),
-      ('(%s, ''visitas'', ''2026-10-01'', 9, ''comscore'')', '1'),
-      ('(%s, ''visitantes_unicos'', ''2026-09-01'', 9, ''comscore'')', '1')) c(v, cod)
+      ('(%s, ''visitantes_unicos'', ''2026-10-01'', 9, ''similarweb'')', 'ERRO 23505'),
+      ('(%s, ''visitantes_unicos'', ''2026-10-01'', 9, ''comscore'')', '1'),
+      ('(%s, ''visitas'', ''2026-10-01'', 9, ''similarweb'')', '1'),
+      ('(%s, ''visitantes_unicos'', ''2026-09-01'', 9, ''similarweb'')', '1')) c(v, cod)
   loop
     t := pg_temp.um('with q as (' || ins || x || ' returning 1) select count(*)::text from q', 'service_role', null);
     if t <> esperado then falhas := falhas || format(' %s deu %s;', x, t); end if;
   end loop;
+  -- apagar o veículo não leva o histórico junto
+  begin
+    delete from clipping.veiculos where id = v_sem;
+    falhas := falhas || ' apagou veículo com medição;';
+  exception when foreign_key_violation then null;
+  end;
   r := r || jsonb_build_object('c6', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- c7
   falhas := '';
   t := pg_temp.um('select string_agg(concat_ws(''|'', l.veiculo, l.metrica, l.mes_referencia, l.valor, l.fonte), '';'' order by l.n) '
                   'from (select *, row_number() over () n from clipping.listar_audiencias(''teste-clip6-a'')) l', 'authenticated', u_membro);
-  if t <> 'Veículo de teste 6 A|trafego_de_busca|2026-10-01|1000|semrush;Veículo de teste 6 B|visitas|2026-09-01|70|midia_kit;'
-          'Veículo de teste 6 A|visitantes_unicos|2026-08-01|900|similarweb' then
+  if t <> 'Veículo de teste 6 A|visitas|2026-10-01|3000000000|semrush;Veículo de teste 6 A|trafego_de_busca|2026-10-01|1000|semrush;Veículo de teste 6 B|visitas|2026-09-01|70|midia_kit;'
+          'Veículo de teste 6 A|visitantes_unicos|2026-08-01|900|similarweb;Veículo de teste 6 A|circulacao|2020-01-01|40|ivc' then
     falhas := falhas || ' leitura: ' || t || ';';
   end if;
   foreach x in array array['''nao-existe''', 'null'] loop
@@ -182,7 +197,7 @@ begin
   -- c9
   falhas := '';
   t := pg_temp.um(format('select count(*)::text from clipping.veiculo_audiencia where veiculo_id = %s', v_a), 'service_role', null);
-  if t <> '2' then falhas := falhas || ' select=' || t || ';'; end if;
+  if t <> '4' then falhas := falhas || ' select=' || t || ';'; end if;
   foreach x in array array[
       format('update clipping.veiculo_audiencia set valor = 5 where veiculo_id = %s returning valor', v_a),
       format('delete from clipping.veiculo_audiencia where veiculo_id = %s returning valor', v_a),
