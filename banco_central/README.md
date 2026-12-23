@@ -134,7 +134,7 @@ Porta-voz é dado pessoal. Quem sai do cliente fica com `ativo = false`; para ap
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 
 ```bash
-bash banco_central/testes/saas_clipping/run_local.sh          # os cinco ensaios (saas_clipping_1 a saas_clipping_5)
+bash banco_central/testes/saas_clipping/run_local.sh          # os seis ensaios (saas_clipping_1 a saas_clipping_6)
 python -I banco_central/testes/saas_clipping/mutantes_1.py
 python -I banco_central/testes/saas_clipping/mutantes_2.py
 bash banco_central/testes/saas_clipping/run_local.sh 4        # ensaio 4 (saas_clipping_4), aplica a 2 e a 3 antes
@@ -144,6 +144,16 @@ python -I banco_central/testes/saas_clipping/mutantes_5.py    # um container só
 ```
 
 O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar.
+
+**Audiência dos veículos** (`saas_clipping_6_audiencia_dos_veiculos`, MOT-514; `migracoes/a_aplicar/saas_clipping_6_audiencia_dos_veiculos.sql`, a aplicar; não depende da 4 nem da 5). Decisões do Felipe de 18/12/2026 (D7) e 23/12/2026:
+
+- `clipping.veiculo_audiencia`: uma medição por veículo, métrica, fonte e mês, com listas fechadas de métrica e de fonte. Valor de planilha não entra. A `service_role` lê e insere, sem update nem delete;
+- `clipping.listar_audiencias(marca)`: as medições dos veículos com matéria não excluída do cliente, só para membro. Qual medição vale no mês e o que se soma é regra do app (`app/src/links/mes.ts`).
+
+```bash
+bash banco_central/testes/saas_clipping/run_local.sh 6        # ensaio 6 (saas_clipping_6), sem a 4
+python -I banco_central/testes/saas_clipping/mutantes_6.py    # um container só, um banco clonado por mutante
+```
 
 **Com a migração aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
 
@@ -188,6 +198,22 @@ python -I banco_central/testes/saas_geo/mutantes_5.py
 ```
 
 O ensaio 5 sobe com o privilégio padrão hostil de `saas_clipping/` e com um segundo, do formato do Supabase, que dá tudo à `service_role` (`5_privilegio_padrao_hostil_service_role.sql`). Antes da migração, `5_foto_antes.sql` tira uma foto do catálogo, e o caso k9 confere que a migração criou exatamente as três tabelas, as sequências, os índices, os grants e as políticas, e nada mais, e que nenhum objeto que já existia mudou naquilo que a foto cobre (a lista está em `5_foto_antes.sql`): colunas (tipo, not null, identidade, default) e restrições de toda tabela; corpo, configuração, dono, volatilidade, strict, leakproof e resultado de função; RLS, dono e opções de tabela; estado de gatilho, regras, publicações, tipos, objetos grandes e extensões; papéis, quem é membro de quem, a configuração de papel e o acl de parâmetros. O que a foto não lê, ela não garante. Os mutantes que mexem no que é do cluster (papel, membro, configuração de papel, parâmetro) são desfeitos antes de cada banco novo.
+
+## Chat do Cockpit (`saas.chat_*` e esquema `saas_chat`, MOT-539)
+
+A `saas_chat_1_historico_e_registro` (em `a_aplicar/`) cria o histórico das conversas, o registro de uso e o limite do chat:
+
+- **Quem lê:** membro (`saas.e_membro()`) lê as conversas de todos, por select com RLS. O anon e a `service_role` não têm nada.
+- **Quem escreve:** o membro só chama `saas.chat_abrir_pergunta`, que confere o limite do dia (São Paulo), reserva o custo da pergunta e devolve a chave dela. O papel `chat_registro` só executa `saas_chat.chat_gravar_resposta` e `saas_chat.chat_gravar_falha`; as duas exigem a chave da pergunta, e ele não lê nem escreve tabela. A `chat_uso` guarda só o hash da chave. Ele nasce sem login e sem senha.
+- **O limite:** `saas.chat_config` tem o limite por pessoa por dia e a reserva por pergunta. O gasto soma o custo real das perguntas fechadas e a reserva das abertas; a que passaria do limite dá `PT429` (HTTP 429).
+- **A exclusão pela LGPD:** `banco_central.apagar_pessoa_lgpd` mascara as mensagens e os títulos que citam a pessoa, mesmo quando o nome é também de outra gente. Voltam em `citacoes_para_revisar.chat_mensagens_a_conferir`, para conferir à mão, a mensagem com só uma palavra do nome e, nas conversas atingidas, o que veio depois e ficou.
+
+**Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações:
+
+```bash
+bash banco_central/testes/saas_chat/run_local.sh
+python -I banco_central/testes/saas_chat/mutantes_1.py
+```
 
 ## Rotinas (`rotinas/`)
 

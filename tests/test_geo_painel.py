@@ -528,7 +528,7 @@ def test_comando_painel_grava_o_json(tmp_path: Path, demo, relogio):
     so_json = tmp_path / "paineis" / "motim.json"
     codigo, saida, _ = rodar(*base, "--json", str(so_json))
     assert codigo == SAIDA_OK and so_json.is_file() and not list(tmp_path.glob("**/*.html"))
-    assert str(so_json) in saida and "40 rodadas" in saida
+    assert "painel da marca 1 gravado em JSON: 40 rodadas" in saida and "motim" not in saida.lower()
     gravado = json.loads(so_json.read_text(encoding="utf-8"))
     pool = demo["pool"]
     tipos = painel.carregar_tipos(demo["pasta"] / "pools" / "tipos_de_fonte.toml")

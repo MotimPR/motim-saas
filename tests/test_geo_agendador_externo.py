@@ -91,7 +91,7 @@ def test_a_reserva_do_github_cai_no_mesmo_dia_e_nao_coleta_de_novo(rodar, agenda
     assert externo == reserva == "2026-12-21"
     # O passo "dia" da reserva roda a CLI sem --apply, com o dia que o disparo externo já gravou: sai 3, sem IA.
     codigo, saida, erro, transporte = rodar(marcada + atraso_da_reserva, "--agenda", agenda_do_workflow,
-                                            "--ja-coletadas", "acme:2026-12-21 beta:2026-12-21", apply=False)
+                                            "--ja-coletadas", "1:2026-12-21 2:2026-12-21", apply=False)
     assert (codigo, erro, transporte.chamadas) == (SAIDA_JA_COLETADA, "", [])
     assert "2026-12-21 já tem resposta no banco" in saida
     assert not (tmp_path / "dados").exists()
@@ -101,7 +101,7 @@ def test_o_disparo_externo_coleta_quando_o_dia_ainda_nao_tem_rodada(rodar, agend
     # O contrário do teste acima: sem o dia no banco (só o de ontem), a simulação do passo "dia" diz que coleta.
     agora = datetime(2026, 12, 21, 15, 18, tzinfo=UTC)
     codigo, _, erro, transporte = rodar(agora, "--agenda", agenda_do_workflow,
-                                        "--ja-coletadas", "acme:2026-12-20 beta:2026-12-20", apply=False)
+                                        "--ja-coletadas", "1:2026-12-20 2:2026-12-20", apply=False)
     assert (codigo, erro, transporte.chamadas) == (SAIDA_OK, "", [])
 
 

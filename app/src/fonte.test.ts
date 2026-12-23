@@ -10,6 +10,7 @@ const resposta = vi.hoisted(() => ({
   // Para os Links de PR (MOT-468): o servidor falso, com as linhas e o teto de linhas por resposta (o max_rows).
   linhas: [] as unknown[],
   maxRows: 1000,
+  erroDaPagina: null as unknown,
   pedidos: [] as Array<[number, number]>,
 }));
 
@@ -21,6 +22,7 @@ vi.mock("./supabase", () => ({
         return Object.assign(Promise.resolve(resposta.atual), {
           range: async (de: number, ate: number) => {
             resposta.pedidos.push([de, ate]);
+            if (resposta.erroDaPagina) return { data: null, error: resposta.erroDaPagina };
             const fim = Math.min(ate + 1, de + resposta.maxRows);
             return { data: resposta.linhas.slice(de, fim), error: null };
           },
@@ -33,6 +35,28 @@ vi.mock("./supabase", () => ({
 const { ErroDeLeitura, fonteSupabase, lerEmPaginas, TETO_DE_PAGINAS } = await import("./fonte");
 
 const materias = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1 }));
+
+describe("audiências dos veículos (MOT-514)", () => {
+  it("lê em páginas a função do cliente", async () => {
+    resposta.linhas = materias(1001);
+    resposta.chamadas = [];
+    expect(await fonteSupabase.listarAudiencias("motim")).toHaveLength(1001);
+    expect(resposta.chamadas[0]).toEqual(["clipping", "listar_audiencias", { p_marca: "motim" }]);
+  });
+
+  it("função que ainda não existe (PGRST202, app publicado antes da migração): lista vazia; outro erro sobe", async () => {
+    try {
+      resposta.erroDaPagina = { message: "ausente", code: "PGRST202" };
+      expect(await fonteSupabase.listarAudiencias("motim")).toEqual([]);
+      for (const code of ["42501", "PGRST106"]) {
+        resposta.erroDaPagina = { message: "outro erro", code };
+        expect(await fonteSupabase.listarAudiencias("motim").catch((e: unknown) => e), code).toBeInstanceOf(ErroDeLeitura);
+      }
+    } finally {
+      resposta.erroDaPagina = null;
+    }
+  });
+});
 
 describe("Links de PR: a leitura não para no teto de linhas da API (MOT-468)", () => {
   it("com 2500 matérias e teto de 1000, chegam as 2500, na ordem, sem repetir", async () => {
@@ -151,6 +175,30 @@ describe("fonteSupabase.lerRelacionamentos", () => {
   it("resposta que não é lista vira erro de leitura", async () => {
     resposta.atual = { data: { relacionamentos: {} }, error: null };
     expect(await fonteSupabase.lerRelacionamentos(null).catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
+  });
+});
+
+// As taxas (MOT-522) seguem o mesmo caminho: o código do PostgREST chega à tela, que mostra "não liberado".
+describe("fonteSupabase.lerTaxas", () => {
+  it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {
+    resposta.atual = { data: null, error: { message: "ausente", code: codigo } };
+    const erro = await fonteSupabase.lerTaxas(null).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroDeLeitura);
+    expect((erro as InstanceType<typeof ErroDeLeitura>).codigo).toBe(codigo);
+  });
+
+  it("chama cockpit.ler_taxas com o dia; a linha vem como o JSON; sem linha, null", async () => {
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: [{ taxas: { versao: "cockpit_5" } }], error: null };
+    expect(await fonteSupabase.lerTaxas("2026-12-15")).toEqual({ versao: "cockpit_5" });
+    expect(resposta.chamadas).toEqual([["cockpit", "ler_taxas", { p_dia: "2026-12-15" }]]);
+    resposta.atual = { data: [], error: null };
+    expect(await fonteSupabase.lerTaxas(null)).toBeNull();
+  });
+
+  it("resposta que não é lista vira erro de leitura", async () => {
+    resposta.atual = { data: { taxas: {} }, error: null };
+    expect(await fonteSupabase.lerTaxas(null).catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
   });
 });
 
