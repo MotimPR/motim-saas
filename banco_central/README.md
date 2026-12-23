@@ -122,14 +122,25 @@ Todo membro vê e lança as matérias de todos os clientes (decisão do Felipe, 
 
 `clipping.listar_materias` não muda: a tela passa ao tier efetivo no MOT-519, e a matriz de veículos entra no MOT-517 (com a chave secreta, direto nas tabelas; o histórico registra). A chave secreta insere e troca setores; nas exceções insere sem `definido_por` e troca só tier, subtipo, motivo e `definido_em`, nunca a chave da exceção nem o autor; não apaga exceção. Quem aplica a migração precisa de BYPASSRLS, porque o histórico tem RLS forçada: o topo do arquivo confere e aborta sem ele.
 
+**Entrevista, porta-voz e pauta** (`saas_clipping_5_entrevista_porta_voz_pauta`, MOT-512; `migracoes/a_aplicar/saas_clipping_5_entrevista_porta_voz_pauta.sql`, a aplicar depois da 4). Decisões D5, D10 e D11 do Felipe (18/12/2026):
+
+- `clipping.materias` ganha `participacao` (`entrevista`, `citacao_de_material`, `mencao`, `artigo_assinado`; nulo é "não classificada", nunca "não foi entrevista") e `pauta_id`. Os textos livres `porta_voz` e `pauta` ficam como legado, sem conversão;
+- `clipping.porta_vozes` (nome e cargo) e `clipping.pautas` (nome e origem: `proativa`, `reativa`, `oportunidade`, `espontanea`): os cadastros por cliente, que entram por dado. `clipping.materia_porta_vozes` liga a matéria a vários porta-vozes, cada um com um papel (`entrevistado`, `citado_de_material`, `autor`, `mencionado`);
+- `incluir_materia` e `corrigir_materia` ganham `p_indicadores` (jsonb): `{"participacao": "entrevista", "pauta_id": 1, "porta_vozes": [{"id": 1, "papel": "entrevistado"}]}`. Chave ausente não muda nada, chave com `null` limpa e `porta_vozes` troca a lista. Com porta-voz `entrevistado`, a participação tem de ser `entrevista` (23514);
+- `incluir_porta_voz`, `corrigir_porta_voz`, `incluir_pauta` e `corrigir_pauta` escrevem os cadastros; `listar_porta_vozes`, `listar_pautas` e `listar_participacoes` leem. Tudo só para membro; a `service_role` não tem acesso às três tabelas novas.
+
+Porta-voz é dado pessoal. Quem sai do cliente fica com `ativo = false`; para apagar a pessoa, a receita do cabeçalho da migração, como dono do banco: procurar em todos os clientes, apagar cada cadastro (as ligações saem junto e a matéria fica) e procurar o nome nos textos livres. A `banco_central.apagar_pessoa_lgpd` não cobre este esquema.
+
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 
 ```bash
-bash banco_central/testes/saas_clipping/run_local.sh          # ensaio 1 (saas_clipping_1) e ensaio 2 (saas_clipping_2)
+bash banco_central/testes/saas_clipping/run_local.sh          # os seis ensaios (saas_clipping_1 a saas_clipping_6)
 python -I banco_central/testes/saas_clipping/mutantes_1.py
 python -I banco_central/testes/saas_clipping/mutantes_2.py
 bash banco_central/testes/saas_clipping/run_local.sh 4        # ensaio 4 (saas_clipping_4), aplica a 2 e a 3 antes
 python -I banco_central/testes/saas_clipping/mutantes_4.py
+bash banco_central/testes/saas_clipping/run_local.sh 4 5      # ensaio 5 (saas_clipping_5), e o 2 de novo sobre as funções recriadas
+python -I banco_central/testes/saas_clipping/mutantes_5.py    # um container só, um banco clonado por mutante
 ```
 
 O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar.

@@ -2,7 +2,7 @@
 # Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479), saas_clipping_3 (MOT-490) e saas_clipping_4
 # (MOT-511) num Postgres 17
 # descartável (Docker), sem tocar o Supabase.
-# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [6]   (sem argumento, todos)
+# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [5] [6]   (sem argumento, todos)
 # Aplica o pedaço do auth do Supabase que o ensaio usa (saas_geo/0_auth_minimo_local.sql), a saas_geo_1 a saas_geo_4 (a
 # regra de saas.e_membro() que vale em produção desde 17/12/2026) e a saas_clipping_1, e roda o ensaio 1; depois aplica
 # a saas_clipping_2 e roda o ensaio 2, com a tabela casos_url_canonica.json (a mesma do teste do Python).
@@ -15,6 +15,8 @@
 # repeatable read. MIGRACAO3=<arquivo> troca a saas_clipping_3 ensaiada (mutantes_3.py).
 # O 4 aplica a saas_clipping_4 numa transação só e roda o ensaio 4 (o tier em camadas). MIGRACAO4=<arquivo> troca a
 # saas_clipping_4 ensaiada (mutantes_4.py).
+# O 5 aplica a saas_clipping_5 (MOT-512) numa transação só, roda o ensaio 5 e repete o ensaio 2: as funções de incluir e
+# corrigir recriadas têm de se comportar como antes. Pede o 4 na mesma chamada: run_local.sh 4 5.
 # O 6 aplica a saas_clipping_6 (MOT-514) e roda o ensaio 6 (a audiência dos veículos). Sozinho ("6"), roda sem a
 # saas_clipping_4: a 6 não depende dela. MIGRACAO6=<arquivo> troca a saas_clipping_6 ensaiada.
 # Sai 0 só se todos os casos dos ensaios pedidos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
@@ -65,7 +67,7 @@ sys.exit(1 if falhas or faltam else 0)
 ' "$1" "${2:-12}"
 }
 
-ensaios="${*:-1 2 3 4 6}"
+ensaios="${*:-1 2 3 4 5 6}"
 rc=0
 case " $ensaios " in *" 1 "*)
   { rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true; } | conferir 1 || rc=1 ;;
@@ -189,6 +191,24 @@ case " $ensaios " in *" 4 "*)
   esac
   rodar -1 < "${MIGRACAO4:-$mig/a_aplicar/saas_clipping_4_tier_em_camadas.sql}"
   { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1 ;;
+esac
+case " $ensaios " in *" 5 "*)
+  case " $ensaios " in *" 4 "*) ;; *) echo "o ensaio 5 pede o 4 na mesma chamada: run_local.sh 4 5"; exit 2 ;; esac
+  rodar -1 < "$mig/a_aplicar/saas_clipping_5_entrevista_porta_voz_pauta.sql"
+  { rodar < "$aqui/5_entrevista_porta_voz_pauta.sql" 2>&1 || true; } | conferir 5 12 || rc=1
+  # O ensaio 2 de novo, sobre as funções recriadas. O c2 e o c4 contam as funções e as tabelas de quando só havia a
+  # saas_clipping_2 (a 4 e a 5 criaram outras): são os dois únicos que têm de falhar. O veículo de teste dele nasce com
+  # tier 2 sem subtipo, que a saas_clipping_4 recusa: aqui nasce com tier 1.
+  casos5="$(python -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8")), ensure_ascii=True))' "$aqui/casos_url_canonica.json")"
+  repete="$({ printf "select set_config('ensaio.casos_url', :'casos', false);\n"; sed "s/('Veículo de teste 2 A', 2)/('Veículo de teste 2 A', 1)/" "$aqui/2_gravar_por_cliente.sql"; } \
+      | rodar -v casos="$casos5" 2>&1 || true)"
+  printf '%s\n' "$repete" | sed -n 's/.*ENSAIO saas_clipping_2: //p' | head -1 | python -I -c '
+import json, sys
+r = json.loads(sys.stdin.read() or "{}")
+falhas = sorted(k for k, v in r.items() if v != "ok")
+print(f"saas_clipping_2 depois da 5: casos {len(r)} de 12; falhas: {falhas} (esperado: c2 e c4, pela contagem)")
+sys.exit(0 if len(r) == 12 and falhas == ["c2", "c4"] else 1)
+' || { printf '%s\n' "$repete"; rc=1; } ;;
 esac
 case " $ensaios " in *" 6 "*)
   # Sem o 3 e sem o 4, aplica a saas_clipping_2, a semente e a saas_clipping_3, como o 4 faz.
