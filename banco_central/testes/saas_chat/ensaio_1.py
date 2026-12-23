@@ -1,0 +1,223 @@
+"""Ensaio da saas_chat_1 (MOT-539) num Postgres 17 descartável (Docker, --rm), sem tocar o Supabase.
+
+Uso, da raiz do repositório: python -I banco_central/testes/saas_chat/ensaio_1.py
+Monta a cadeia inteira de migrações com o próprio testes/s01/roda.sh (sem os casos do S01 e sem as saas_chat_*), põe o
+pior caso de privilégio padrão, confere que a apagar_pessoa_lgpd da cadeia é a de produção (o md5 que a migração exige),
+aplica a saas_chat_1 numa cópia do banco e roda:
+  - 1_historico_e_registro.sql, numa sessão só (casos a1 a l8);
+  - x1: 8 perguntas ao mesmo tempo, da mesma pessoa, com vaga para 2;
+  - x2: a resposta e uma pergunta com o perfil da pessoa chegam enquanto a exclusão roda, e esperam;
+  - x3: a exclusão começa enquanto uma resposta está sendo gravada, e espera;
+  - x4: a pergunta, a gravação e a exclusão recusam isolamento acima de read committed (25001).
+E confere que a migração recusa ser aplicada de novo e recusa uma apagar_pessoa_lgpd diferente da conferida.
+MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só se todos os casos derem "ok".
+"""
+
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tarfile
+import io
+import time
+
+AQUI = pathlib.Path(__file__).resolve().parent
+RAIZ = AQUI.parents[2]
+MIG = RAIZ / "banco_central/migracoes"
+NOME = f"saas-chat-ensaio-{os.getpid()}"
+CASOS = ("a1 a2 a3 a4 a5 a6 a7 b1 b2 b3 b4 b5 b6 b7 c1 c2 c3 c4 l1 l2 l3 l4 l5 l6 l7 l8 x1 x2 x3 x4").split()
+MD5_PRODUCAO = "1e7cdca664f788f5c59044c83855df24"
+
+
+def achar(nome):
+    """A migração com data em migracoes/ ou, se ainda não aplicada, em a_aplicar/."""
+    return next(iter(sorted(MIG.glob(f"*_{nome}.sql"))), MIG / f"a_aplicar/{nome}.sql")
+
+
+ARQ = pathlib.Path(os.environ.get("MIGRACAO") or achar("saas_chat_1_historico_e_registro"))
+
+
+def docker(*args, entrada=None, checar=True):
+    # Bytes na entrada: em modo texto o Windows trocaria a quebra de linha do SQL por CRLF.
+    if isinstance(entrada, str):
+        entrada = entrada.encode("utf-8")
+    r = subprocess.run(["docker", *args], input=entrada, capture_output=True, check=False)
+    r.stdout, r.stderr = r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+    if checar and r.returncode != 0:
+        raise RuntimeError(f"docker {args[0]} saiu {r.returncode}: {r.stderr[-2000:]} {r.stdout[-2000:]}")
+    return r
+
+
+def psql(sql, banco="ensaio", *extra, checar=False):
+    return docker("exec", "-i", NOME, "psql", "-U", "postgres", "-d", banco, "-v", "ON_ERROR_STOP=1", "-q", *extra,
+                  entrada=sql, checar=checar)
+
+
+def arvore():
+    """A pasta banco_central em tar, com LF, sem as saas_chat_* e sem os casos do S01 (só o preparo da cadeia)."""
+    saida = io.BytesIO()
+    with tarfile.open(fileobj=saida, mode="w") as t:
+        for f in sorted((RAIZ / "banco_central").rglob("*")):
+            rel = f.relative_to(RAIZ).as_posix()
+            if not f.is_file() or "saas_chat" in rel or re.search(r"testes/s01/[1-9]\d*_", rel):
+                continue
+            dado = f.read_bytes()
+            if f.suffix in (".sql", ".sh"):
+                dado = dado.replace(b"\r\n", b"\n")
+            info = tarfile.TarInfo(rel)
+            info.size, info.mode = len(dado), 0o755
+            t.addfile(info, io.BytesIO(dado))
+    return saida.getvalue()
+
+
+def subir():
+    docker("run", "-d", "--rm", "--name", NOME, "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:17", "-c", "jit=off", "-c", "fsync=off")
+    for _ in range(120):
+        if "init process complete" in "".join(vars(docker("logs", NOME, checar=False))[k] for k in ("stdout", "stderr")) \
+                and docker("exec", NOME, "pg_isready", "-U", "postgres", "-q", checar=False).returncode == 0:
+            break
+        time.sleep(1)
+    docker("exec", "-i", NOME, "bash", "-c", "mkdir /w && tar -x -C /w", entrada=arvore())
+    r = docker("exec", "-e", "PSQL=psql -U postgres", "-e", "MANTER=1", NOME, "bash", "/w/banco_central/testes/s01/roda.sh")
+    print(r.stdout.strip().splitlines()[0])
+    psql("alter role service_role bypassrls;\n"
+         + (RAIZ / "banco_central/testes/saas_clipping/0_privilegio_padrao_hostil.sql").read_text(encoding="utf-8")
+         + (RAIZ / "banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql").read_text(encoding="utf-8"),
+         "s01_teste_base", checar=True)
+    md5 = psql("select md5(pg_get_functiondef('banco_central.apagar_pessoa_lgpd(bigint,text,text,bigint[])'::regprocedure))",
+               "s01_teste_base", "-At", checar=True).stdout.strip()
+    print(f"apagar_pessoa_lgpd da cadeia: {md5} ({'igual à de produção' if md5 == MD5_PRODUCAO else 'DIFERENTE da de produção'})")
+
+
+def descer():
+    docker("rm", "-fv", NOME, checar=False)
+
+
+def aplicar(sql):
+    """Um banco novo, cópia da cadeia, com a migração dada numa transação só (como o conector aplica)."""
+    psql("drop database if exists ensaio (force)", "postgres", checar=True)
+    psql("drop role if exists chat_registro", "postgres", checar=True)
+    psql("create database ensaio template s01_teste_base", "postgres", checar=True)
+    return psql(sql, "ensaio", "-1")
+
+
+ultimo_erro = [""]
+
+
+def caso_unico():
+    s = psql((AQUI / "1_historico_e_registro.sql").read_text(encoding="utf-8"))
+    ultimo_erro[0] = " ".join(s.stderr.split())
+    m = re.search(r"ENSAIO saas_chat_1: (\{.*\})", s.stdout + s.stderr)
+    return json.loads(m.group(1)) if m else None
+
+
+def em_paralelo(sessoes):
+    """Roda cada SQL numa sessão própria, começando no atraso dado (s). Devolve o texto de cada uma."""
+    partes = []
+    for i, (atraso, sql) in enumerate(sessoes):
+        docker("exec", "-i", NOME, "bash", "-c", f"cat > /tmp/s{i}.sql", entrada=sql)
+        partes.append(f"(sleep {atraso}; psql -U postgres -d ensaio -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -At -q -f /tmp/s{i}.sql > /tmp/s{i}.txt 2>&1) &")
+    docker("exec", NOME, "bash", "-c", " ".join(partes) + " wait")
+    return [docker("exec", NOME, "cat", f"/tmp/s{i}.txt").stdout for i in range(len(sessoes))]
+
+
+UID = "00000000-0000-4000-8000-00000000c009"
+PREPARO = f"""
+insert into auth.users (id, email, email_confirmed_at) values ('{UID}', 'ao.mesmo.tempo@motim.cc', now());
+insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at)
+values (gen_random_uuid(), '{UID}', 'google', '{UID}', '{{"email":"ao.mesmo.tempo@motim.cc","email_verified":true,"custom_claims":{{"hd":"motim.cc"}}}}', now());
+insert into vault.decrypted_secrets values ('motim_lapide_segredo', 'segredo só de teste') on conflict do nothing;
+insert into banco_central.pessoas (chave, nome) values ('linkedin:ciclana-simultanea', 'Ciclana Simultanea');
+"""
+COMO_MEMBRO = f"set local role authenticated; select set_config('request.jwt.claims', '{{\"sub\":\"{UID}\"}}', true) \\g /dev/null\n"
+
+
+def gravar(pergunta, pessoas="'{}'"):
+    return (f"select saas_chat.chat_gravar_resposta({pergunta}, 'Falei com Ciclana Simultanea.', {pessoas}, '[]', 1, 1, 1, 1, 0.01, 'claude-sonnet-5-5', 'end_turn')")
+
+
+def simultaneos():
+    r = {}
+    if psql(PREPARO).returncode != 0:
+        return {k: "FALHOU: preparo" for k in ("x1", "x2", "x3", "x4")}
+
+    def uma(sql):
+        return psql(sql, "ensaio", "-At").stdout.strip()
+
+    # x1: limite 0,40 e reserva 0,20: das 8 ao mesmo tempo, 2 passam. Cada uma segura a transação por 0,4 s
+    psql("update saas.chat_config set limite_diario_usd = 0.40, reserva_por_pergunta_usd = 0.20")
+    abrir = "begin; " + COMO_MEMBRO + "select 'ABRIU ' || (saas.chat_abrir_pergunta(null, 'ao mesmo tempo') ->> 'pergunta'); select pg_sleep(0.4) \\g /dev/null\ncommit;"
+    saidas = em_paralelo([(0, abrir)] * 8)
+    abriu, recusou = sum("ABRIU" in s for s in saidas), sum("PT429" in s for s in saidas)
+    n = uma("select count(*) || ' ' || sum(reserva_usd) from saas.chat_uso")
+    r["x1"] = "ok" if (abriu, recusou, n) == (2, 6, "2 0.4000") else f"FALHOU: abriram {abriu}, recusadas {recusou}, gravadas {n}"
+
+    psql("update saas.chat_config set limite_diario_usd = 100, reserva_por_pergunta_usd = 0.01")
+    pessoa = uma("select id from banco_central.pessoas where chave = 'linkedin:ciclana-simultanea'")
+    apagar = f"select 'APAGOU ' || (banco_central.apagar_pessoa_lgpd({pessoa}, 'pedido', 'teste') ->> 'pessoas')"
+    perguntas = uma(f"select set_config('request.jwt.claims', '{{\"sub\":\"{UID}\"}}', false) is null; "
+                    "select saas.chat_abrir_pergunta(null, 'Com quem falei?') ->> 'pergunta' from generate_series(1, 2)").split()[-2:]
+    # x2: a exclusão roda e segura a transação; a resposta, com o nome e a pessoa, chega no meio
+    s = em_paralelo([(0, f"begin; {apagar}; select pg_sleep(1.5) \\g /dev/null\ncommit;"),
+                     (0.5, "set role chat_registro; " + gravar(perguntas[0], f"array[{pessoa}]") + ";"),
+                     (0.5, "begin; " + COMO_MEMBRO + "select 'P ' || (saas.chat_abrir_pergunta(null, 'E linkedin.com/in/ciclana-simultanea?') ->> 'pergunta'); commit;")])
+    nova = (re.search(r"P (\d+)", s[2]) or [0, "0"])[1]
+    texto = uma(f"select string_agg(texto, '|') from saas.chat_mensagens where pergunta_id = {perguntas[0]} or id = {nova}")
+    r["x2"] = "ok" if "APAGOU 1" in s[0] and texto == "|".join(["[removido por pedido de exclusão]"] * 2) else f"FALHOU: {texto} | {s}"
+
+    # x3: outra pessoa; a resposta está gravada mas ainda não confirmada quando a exclusão começa
+    psql("insert into banco_central.pessoas (chave, nome) values ('linkedin:ciclana-segunda', 'Ciclana Simultanea')")
+    pessoa = uma("select id from banco_central.pessoas where chave = 'linkedin:ciclana-segunda'")
+    s = em_paralelo([(0, "begin; set local role chat_registro; " + gravar(perguntas[1], f"array[{pessoa}]") + "; select pg_sleep(1.5) \\g /dev/null\ncommit;"),
+                     (0.5, f"select 'APAGOU ' || (banco_central.apagar_pessoa_lgpd({pessoa}, 'pedido', 'teste') ->> 'chat_mensagens');")])
+    texto = uma(f"select texto from saas.chat_mensagens where pergunta_id = {perguntas[1]}")
+    r["x3"] = "ok" if "APAGOU 1" in s[1] and texto == "[removido por pedido de exclusão]" else f"FALHOU: {texto} | {s}"
+
+    # x4: cada função numa transação repeatable read
+    s = em_paralelo([(0, "begin isolation level repeatable read; " + c) for c in (
+        COMO_MEMBRO + "select saas.chat_abrir_pergunta(null, 'oi');", gravar(perguntas[0]) + ";",
+        "select saas_chat.mascarar_pessoa('{}', '{}', null, '{}', '{}', '{}');")])
+    r["x4"] = "ok" if all("25001" in x for x in s) else f"FALHOU: {s}"
+    return r
+
+
+def ensaiar(sql, com_simultaneos=True):
+    """Aplica e roda tudo. Devolve (erro ao aplicar ou None, resultado dos casos ou None se o ensaio abortou)."""
+    s = aplicar(sql)
+    if s.returncode != 0:
+        return s.stderr.strip(), None
+    r = caso_unico()
+    return None, None if r is None else r | (simultaneos() if com_simultaneos else {})
+
+
+def main():
+    subir()
+    try:
+        erro, r = ensaiar(ARQ.read_text(encoding="utf-8"))
+        if erro:
+            print(f"NÃO APLICOU: {erro}")
+            return 1
+        if r is None:
+            print(f"ENSAIO saas_chat_1 NÃO RODOU: {ultimo_erro[0][:2000]}")
+            return 1
+        for k in CASOS:
+            if r.get(k) != "ok":
+                print(f"  {k}: {r.get(k, 'faltou')}")
+        certos = sum(r.get(k) == "ok" for k in CASOS)
+        print(f"saas_chat_1: {certos} de {len(CASOS)} casos ok")
+        de_novo = psql(ARQ.read_text(encoding="utf-8"), "ensaio", "-1")
+        travou = de_novo.returncode != 0 and "já aplicada" in de_novo.stderr
+        print(f"aplicar de novo: {'recusado, como esperado' if travou else 'FALHOU: ' + de_novo.stderr[:300]}")
+        outra = aplicar("do $$ begin execute replace(pg_get_functiondef('banco_central.apagar_pessoa_lgpd(bigint,text,text,bigint[])'::regprocedure), "
+                        "'-- 8. Apaga', '-- 8. apaga'); end $$;\n" + ARQ.read_text(encoding="utf-8"))
+        recusou = outra.returncode != 0 and "não é a versão conferida" in outra.stderr
+        print(f"apagar_pessoa_lgpd diferente: {'recusado, como esperado' if recusou else 'FALHOU: ' + outra.stderr[:300]}")
+        return 0 if certos == len(CASOS) and travou and recusou and set(r) == set(CASOS) else 1
+    finally:
+        descer()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

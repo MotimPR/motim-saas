@@ -178,6 +178,22 @@ python -I banco_central/testes/saas_geo/mutantes_5.py
 
 O ensaio 5 sobe com o privilégio padrão hostil de `saas_clipping/` e com um segundo, do formato do Supabase, que dá tudo à `service_role` (`5_privilegio_padrao_hostil_service_role.sql`). Antes da migração, `5_foto_antes.sql` tira uma foto do catálogo, e o caso k9 confere que a migração criou exatamente as três tabelas, as sequências, os índices, os grants e as políticas, e nada mais, e que nenhum objeto que já existia mudou naquilo que a foto cobre (a lista está em `5_foto_antes.sql`): colunas (tipo, not null, identidade, default) e restrições de toda tabela; corpo, configuração, dono, volatilidade, strict, leakproof e resultado de função; RLS, dono e opções de tabela; estado de gatilho, regras, publicações, tipos, objetos grandes e extensões; papéis, quem é membro de quem, a configuração de papel e o acl de parâmetros. O que a foto não lê, ela não garante. Os mutantes que mexem no que é do cluster (papel, membro, configuração de papel, parâmetro) são desfeitos antes de cada banco novo.
 
+## Chat do Cockpit (`saas.chat_*` e esquema `saas_chat`, MOT-539)
+
+A `saas_chat_1_historico_e_registro` (em `a_aplicar/`) cria o histórico das conversas, o registro de uso e o limite do chat:
+
+- **Quem lê:** membro (`saas.e_membro()`) lê as conversas de todos, por select com RLS. O anon e a `service_role` não têm nada.
+- **Quem escreve:** o membro só chama `saas.chat_abrir_pergunta`, que confere o limite do dia (São Paulo) e reserva o custo da pergunta. O papel `chat_registro` só executa `saas_chat.chat_gravar_resposta` e `saas_chat.chat_gravar_falha`; não lê nem escreve tabela. Ele nasce sem login e sem senha.
+- **O limite:** `saas.chat_config` tem o limite por pessoa por dia e a reserva por pergunta. O gasto soma o custo real das perguntas fechadas e a reserva das abertas; a que passaria do limite dá `PT429` (HTTP 429).
+- **A exclusão pela LGPD:** `banco_central.apagar_pessoa_lgpd` mascara as mensagens e os títulos que citam a pessoa, mesmo quando o nome é também de outra gente. Mensagem com só o primeiro nome, em conversa que nada liga à pessoa, volta em `citacoes_para_revisar.chat_mensagens_so_com_o_primeiro_nome`, para conferir à mão.
+
+**Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações:
+
+```bash
+bash banco_central/testes/saas_chat/run_local.sh
+python -I banco_central/testes/saas_chat/mutantes_1.py
+```
+
 ## Rotinas (`rotinas/`)
 
 Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.
