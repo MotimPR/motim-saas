@@ -3,6 +3,7 @@
 import type { FilaDoDia } from "../cockpit/fila";
 import type { ItemDeRelacionamento, Relacionamentos } from "../cockpit/relacionamentos";
 import type { PainelDoCockpit } from "../cockpit/painel";
+import type { TaxasDoCockpit } from "../cockpit/taxas";
 
 export const COCKPIT_DEMO: PainelDoCockpit = {
   versao: "cockpit_1",
@@ -256,4 +257,24 @@ export const RELACIONAMENTOS_DEMO: Relacionamentos = {
     responsavel: "falta: dono",
     reuniao_hubspot: "falta: reunião realizada no HubSpot",
   },
+};
+
+// As taxas INVENTADAS (MOT-522), no formato de cockpit.ler_taxas (migração cockpit_5). Qualificadores "Qualificador Alfa"
+// e "Qualificador Beta": nenhum dado do banco.
+export const TAXAS_DEMO: TaxasDoCockpit = {
+  versao: "cockpit_5",
+  dia: "2026-12-15",
+  de: "2026-11-16",
+  escopo: "time inteiro",
+  time: { tocadas: 80, responderam: 12, com_reuniao: 5, so_resposta_sem_data: 3 },
+  por_cadencia: [
+    { cadencia: 101, estrategia: "exemplo_alfa", situacao: "em_andamento", tocadas: 52, responderam: 9, com_reuniao: 4 },
+    { cadencia: 102, estrategia: "exemplo_beta", situacao: "encerrada", tocadas: 29, responderam: 3, com_reuniao: 1 },
+    { cadencia: 103, estrategia: null, situacao: "em_pausa", tocadas: 1, responderam: 0, com_reuniao: 0 },
+  ],
+  por_qualificador: [
+    { qualificador: "Qualificador Alfa", tocadas: 41, responderam: 8, com_reuniao: 4 },
+    { qualificador: "Qualificador Beta", tocadas: 12, responderam: 1, com_reuniao: 0 },
+    { qualificador: null, tocadas: 30, responderam: 3, com_reuniao: 1 },
+  ],
 };
