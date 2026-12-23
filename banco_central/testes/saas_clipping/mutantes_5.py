@@ -38,6 +38,16 @@ def guarda(texto):
             f"  if false then\n    raise exception '{texto}'")
 
 
+FIM = "-- O ensaio (banco_central/testes/saas_clipping/5_entrevista_porta_voz_pauta.sql) confere"
+AI = "clipping.incluir_materia(text, text, text, text, date, text, text, smallint, bigint, text, boolean, jsonb)"
+AC = "clipping.corrigir_materia(bigint, text, text, text, date, text, text, smallint, bigint, text, boolean, jsonb)"
+
+
+def extra(sql):
+    return FIM, sql + "\n" + FIM
+
+
+
 # (nome, trecho original, trecho mutado). O trecho original tem de aparecer exatamente uma vez.
 MUTANTES = [
     # quem escreve e quem lê
@@ -103,18 +113,18 @@ MUTANTES = [
     ("excluida_se_corrige", "where m.id = p_id and m.excluida_em is null for update;", "where m.id = p_id for update;"),
     ("excluida_aparece", "     and m.marca = p_marca\n     and m.excluida_em is null\n", "     and m.marca = p_marca\n"),
     # os cadastros
-    ("porta_voz_repetido_por_caixa", "p.marca = p_marca and lower(p.nome) = lower(btrim(p_nome));\n  if v_id is not null then\n    raise exception 'este porta-voz",
-     "p.marca = p_marca and p.nome = btrim(p_nome);\n  if v_id is not null then\n    raise exception 'este porta-voz"),
-    ("pauta_repetida_por_caixa", "p.marca = p_marca and lower(p.nome) = lower(btrim(p_nome));\n  if v_id is not null then\n    raise exception 'esta pauta",
-     "p.marca = p_marca and p.nome = btrim(p_nome);\n  if v_id is not null then\n    raise exception 'esta pauta"),
+    ("porta_voz_repetido_por_caixa", "p.marca = p_marca and lower(p.nome) = lower(clipping.nome_limpo(p_nome));\n  if v_id is not null then\n    raise exception 'este porta-voz",
+     "p.marca = p_marca and p.nome = clipping.nome_limpo(p_nome);\n  if v_id is not null then\n    raise exception 'este porta-voz"),
+    ("pauta_repetida_por_caixa", "p.marca = p_marca and lower(p.nome) = lower(clipping.nome_limpo(p_nome));\n  if v_id is not null then\n    raise exception 'esta pauta",
+     "p.marca = p_marca and p.nome = clipping.nome_limpo(p_nome);\n  if v_id is not null then\n    raise exception 'esta pauta"),
     ("indice_do_porta_voz_com_caixa", "on clipping.porta_vozes (marca, lower(nome));", "on clipping.porta_vozes (marca, nome);"),
     ("porta_voz_unico_entre_clientes", "on clipping.porta_vozes (marca, lower(nome));", "on clipping.porta_vozes (lower(nome));"),
     ("pauta_unica_entre_clientes", "on clipping.pautas (marca, lower(nome));", "on clipping.pautas (lower(nome));"),
     ("origem_livre", "  constraint pautas_origem check (origem in ('proativa', 'reativa', 'oportunidade', 'espontanea'))", "  constraint pautas_origem check (true)"),
     ("participacao_livre", "    participacao in ('entrevista', 'citacao_de_material', 'mencao', 'artigo_assinado')),", "    true),"),
     ("papel_livre", "check (papel in ('entrevistado', 'citado_de_material', 'autor', 'mencionado'))", "check (true)"),
-    ("nome_do_porta_voz_sem_teto", "constraint porta_vozes_nome check (nome = btrim(nome) and nome <> '' and length(nome) <= 200)",
-     "constraint porta_vozes_nome check (nome = btrim(nome) and nome <> '')"),
+    ("nome_do_porta_voz_sem_teto", "constraint porta_vozes_nome check (nome = clipping.nome_limpo(nome) and nome <> '' and length(nome) <= 200)",
+     "constraint porta_vozes_nome check (nome = clipping.nome_limpo(nome) and nome <> '')"),
     ("cargo_sem_teto", " and cargo <> '' and length(cargo) <= 200)", " and cargo <> '')"),
     ("nome_da_pauta_sem_teto", " and nome <> '' and length(nome) <= 300)", " and nome <> '')"),
     ("corrigir_porta_voz_inexistente", "  if not found then\n    raise exception 'porta-voz inexistente'", "  if false then\n    raise exception 'porta-voz inexistente'"),
@@ -128,6 +138,78 @@ MUTANTES = [
     ("porta_voz_sem_marca_na_fk", "foreign key (marca, porta_voz_id)\n    references clipping.porta_vozes (marca, id)", "foreign key (porta_voz_id)\n    references clipping.porta_vozes (id)"),
     ("materia_sem_marca_na_fk", "foreign key (marca, materia_id) references clipping.materias (marca, id)", "foreign key (materia_id) references clipping.materias (id)"),
     ("sem_cascata", "references clipping.porta_vozes (marca, id) on delete cascade", "references clipping.porta_vozes (marca, id)"),
+    # os da revisão da #163: a matéria irmã, a chave da pauta, a leitura, os limites e o que não podia mudar
+    ("lista_apaga_de_todas_as_materias","    delete from clipping.materia_porta_vozes where materia_id = p_materia_id;","    delete from clipping.materia_porta_vozes;"),
+    ("lista_apaga_do_cliente_todo","    delete from clipping.materia_porta_vozes where materia_id = p_materia_id;","    delete from clipping.materia_porta_vozes where marca = p_marca;"),
+    ("participacao_no_cliente_todo","p_indicadores ->> 'participacao' where id = p_materia_id;","p_indicadores ->> 'participacao' where marca = p_marca;"),
+    ("participacao_em_todas","p_indicadores ->> 'participacao' where id = p_materia_id;","p_indicadores ->> 'participacao';"),
+    ("pauta_no_cliente_todo","set pauta_id = v_pauta where id = p_materia_id;","set pauta_id = v_pauta where marca = p_marca;"),
+    ("regra_so_com_chave_participacao","  if exists (select 1 from clipping.materia_porta_vozes l where","  if p_indicadores ? 'participacao' and exists (select 1 from clipping.materia_porta_vozes l where"),
+    ("regra_so_com_chave_porta_vozes","  if exists (select 1 from clipping.materia_porta_vozes l where","  if p_indicadores ? 'porta_vozes' and exists (select 1 from clipping.materia_porta_vozes l where"),
+    ("regra_olha_outra_materia","l.materia_id = p_materia_id and l.papel = 'entrevistado')","l.marca = p_marca and l.papel = 'entrevistado')"),
+    ("regra_inversa_exige_porta_voz","  -- D5: quem tem","  if (select m.participacao from clipping.materias m where m.id = p_materia_id) = 'entrevista' and not exists (select 1 from clipping.materia_porta_vozes l where l.materia_id = p_materia_id) then raise exception 'x' using errcode='23514'; end if;\n  -- D5: quem tem"),
+    ("incluir_materia_revoke_sem_anon","revoke all on function "+AI+"\n  from public, anon, service_role;","revoke all on function "+AI+"\n  from public, service_role;"),
+    ("incluir_materia_revoke_sem_public","revoke all on function "+AI+"\n  from public, anon, service_role;","revoke all on function "+AI+"\n  from anon, service_role;"),
+    ("incluir_materia_revoke_sem_service","revoke all on function "+AI+"\n  from public, anon, service_role;","revoke all on function "+AI+"\n  from public, anon;"),
+    ("corrigir_materia_revoke_sem_anon","revoke all on function "+AC+"\n  from public, anon, service_role;","revoke all on function "+AC+"\n  from public, service_role;"),
+    ("corrigir_materia_revoke_sem_service","revoke all on function "+AC+"\n  from public, anon, service_role;","revoke all on function "+AC+"\n  from public, anon;"),
+    ("interna_revoke_sem_service","clipping.gravar_indicadores(bigint, text, jsonb) from public, anon, authenticated, service_role;","clipping.gravar_indicadores(bigint, text, jsonb) from public, anon, authenticated;"),
+    ("pauta_fk_set_null","references clipping.pautas (marca, id);","references clipping.pautas (marca, id) on delete set null (pauta_id);"),
+    ("pauta_fk_cascade","references clipping.pautas (marca, id);","references clipping.pautas (marca, id) on delete cascade;"),
+    ("grant_authenticated_select",*extra("grant select on clipping.porta_vozes to authenticated;")),
+    ("grant_authenticated_coluna",*extra("grant select (nome) on clipping.pautas to authenticated;")),
+    ("grant_service_coluna",*extra("grant select (nome) on clipping.porta_vozes to service_role;")),
+    ("grant_service_seq_select",*extra("grant select, update on sequence clipping.porta_vozes_id_seq to service_role;")),
+    ("porta_vozes_sem_ordem","   order by p.nome collate \"C\", p.id;\n$$;\n\ncreate function clipping.listar_pautas","   order by p.id;\n$$;\n\ncreate function clipping.listar_pautas"),
+    # tirar o collate "C" da ordem não entra: na imagem do ensaio a ordem padrão já é a do "C", e o mutante seria igual ao original
+    ("pautas_ordem_por_id_desc","   order by p.nome collate \"C\", p.id;\n$$;\n\ncreate function clipping.listar_participacoes","   order by p.id desc;\n$$;\n\ncreate function clipping.listar_participacoes"),
+    ("participacoes_ordem_desc","   order by m.id;","   order by m.id desc;"),
+    ("participacoes_sem_ordem_interna"," order by l.porta_voz_id)"," order by l.porta_voz_id desc)"),
+    ("participacoes_sem_filtro_de_cliente","     and m.marca = p_marca\n     and m.excluida_em is null\n   order","     and m.excluida_em is null\n   order"),
+    ("porta_vozes_so_ativos","    from clipping.porta_vozes p\n   where (select saas.e_membro())","    from clipping.porta_vozes p\n   where p.ativo and (select saas.e_membro())"),
+    ("pautas_so_ativas","    from clipping.pautas p\n   where (select saas.e_membro())","    from clipping.pautas p\n   where p.ativa and (select saas.e_membro())"),
+    ("porta_vozes_ativo_constante","select p.id, p.nome, p.cargo, p.ativo\n","select p.id, p.nome, p.cargo, true\n"),
+    ("indice_da_pauta_com_caixa","on clipping.pautas (marca, lower(nome));","on clipping.pautas (marca, nome);"),
+    ("sem_indice_da_pauta","create unique index pautas_nome_unico on","create index pautas_nome_unico on"),
+    ("nome_porta_voz_sem_btrim_no_check","constraint porta_vozes_nome check (nome = clipping.nome_limpo(nome) and","constraint porta_vozes_nome check ("),
+    ("cargo_incluir_sem_btrim","values (p_marca, clipping.nome_limpo(p_nome), nullif(clipping.nome_limpo(p_cargo), ''), auth.uid())","values (p_marca, clipping.nome_limpo(p_nome), p_cargo, auth.uid())"),
+    ("cargo_vazio_incluir","values (p_marca, clipping.nome_limpo(p_nome), nullif(clipping.nome_limpo(p_cargo), ''), auth.uid())","values (p_marca, clipping.nome_limpo(p_nome), clipping.nome_limpo(p_cargo), auth.uid())"),
+    ("cargo_vazio_corrigir","cargo = nullif(clipping.nome_limpo(p_cargo), ''), ativo","cargo = clipping.nome_limpo(p_cargo), ativo"),
+    ("teto_49","'porta_vozes') > 50 then","'porta_vozes') > 49 then"),
+    ("teto_3","'porta_vozes') > 50 then","'porta_vozes') > 3 then"),
+    ("teto_51","'porta_vozes') > 50 then","'porta_vozes') > 51 then"),
+    ("participacao_vazia_vira_nulo","set participacao = p_indicadores ->> 'participacao'","set participacao = nullif(p_indicadores ->> 'participacao', '')"),
+    ("sem_citacao_de_material","'entrevista', 'citacao_de_material', 'mencao', 'artigo_assinado')","'entrevista', 'mencao', 'artigo_assinado')"),
+    ("sem_reativa","check (origem in ('proativa', 'reativa', ","check (origem in ('proativa', "),
+    ("inativo_recusado","where p.id = (v_item ->> 'id')::bigint and p.marca = p_marca)","where p.id = (v_item ->> 'id')::bigint and p.marca = p_marca and p.ativo)"),
+    ("pauta_inativa_recusada","where p.id = v_pauta and p.marca = p_marca)","where p.id = v_pauta and p.marca = p_marca and p.ativa)"),
+    ("corrigir_tier_nulo_mantem","tier = p_tier, alcance = p_alcance","tier = coalesce(p_tier, tier), alcance = p_alcance"),
+    ("corrigir_midia_nula_mantem","midia = nullif(btrim(p_midia), ''), tier","midia = coalesce(nullif(btrim(p_midia), ''), midia), tier"),
+    ("corrigir_backlink_fora","backlink = p_backlink, atualizado_por","atualizado_por"),
+    ("corrigir_materia_sem_autor","backlink = p_backlink, atualizado_por = auth.uid()","backlink = p_backlink"),
+    ("incluir_tier_fora","nullif(btrim(p_midia), ''), p_tier, p_alcance","nullif(btrim(p_midia), ''), null, p_alcance"),
+    ("guarda_depois_do_repetido_pauta","  if not (select saas.e_membro()) then\n    raise exception 'só membro cadastra pauta' using errcode = '42501';\n  end if;\n  select p.id into v_id from clipping.pautas p where p.marca = p_marca and lower(p.nome) = lower(clipping.nome_limpo(p_nome));\n  if v_id is not null then\n    raise exception 'esta pauta já está cadastrada neste cliente' using errcode = '23505', detail = 'id ' || v_id;\n  end if;","  select p.id into v_id from clipping.pautas p where p.marca = p_marca and lower(p.nome) = lower(clipping.nome_limpo(p_nome));\n  if v_id is not null then\n    raise exception 'esta pauta já está cadastrada neste cliente' using errcode = '23505', detail = 'id ' || v_id;\n  end if;\n  if not (select saas.e_membro()) then\n    raise exception 'só membro cadastra pauta' using errcode = '42501';\n  end if;"),
+    ("corrigir_pauta_reativa","origem = p_origem, ativa = p_ativa","origem = p_origem, ativa = false"),
+    ("corrigir_porta_voz_ativo_fixo","ativo = p_ativo, atualizado_por","ativo = false, atualizado_por"),
+    # clipping.nome_limpo: a mesma pessoa não entra duas vezes por espaço invisível ou acento
+    ("nome_limpo_exposta", "clipping.nome_limpo(text) from public, anon, authenticated, service_role;", "clipping.nome_limpo(text) from public, anon, service_role;"),
+    ("nome_limpo_na_service_role", "clipping.nome_limpo(text) from public, anon, authenticated, service_role;", "clipping.nome_limpo(text) from public, anon, authenticated;"),
+    ("nome_limpo_sem_nfc", "regexp_replace(normalize(p, NFC), ", "regexp_replace(p, "),
+    ("nome_limpo_so_espaco_comum", "'[\\s\\u0085\\u00a0", "'[ \\u0085\\u00a0"),
+    ("nome_limpo_sem_nao_separavel", "\\u0085\\u00a0\\u1680", "\\u0085\\u1680"),
+    ("nome_limpo_sem_largura_zero", "\\u2000-\\u200b", "\\u2000-\\u200a"),
+    ("nome_limpo_sem_bom", "\\u3000\\ufeff]", "\\u3000]"),
+    ("nome_limpo_nao_junta", "\\ufeff]+', ' ', 'g')", "\\ufeff]', ' ', 'g')"),
+    ("nome_limpo_so_o_primeiro", "\\ufeff]+', ' ', 'g')", "\\ufeff]+', ' ')"),
+    ("check_do_nome_com_btrim", "porta_vozes_nome check (nome = clipping.nome_limpo(nome)", "porta_vozes_nome check (nome = btrim(nome)"),
+    ("check_do_cargo_com_btrim", "check (cargo = clipping.nome_limpo(cargo)", "check (cargo = btrim(cargo)"),
+    ("check_da_pauta_com_btrim", "pautas_nome check (nome = clipping.nome_limpo(nome)", "pautas_nome check (nome = btrim(nome)"),
+    ("incluir_porta_voz_com_btrim", "values (p_marca, clipping.nome_limpo(p_nome), nullif(", "values (p_marca, btrim(p_nome), nullif("),
+    ("incluir_porta_voz_cargo_com_btrim", "p_nome), nullif(clipping.nome_limpo(p_cargo), '')", "p_nome), nullif(btrim(p_cargo), '')"),
+    ("corrigir_porta_voz_com_btrim", "set nome = clipping.nome_limpo(p_nome), cargo", "set nome = btrim(p_nome), cargo"),
+    ("corrigir_porta_voz_cargo_com_btrim", "cargo = nullif(clipping.nome_limpo(p_cargo), '')", "cargo = nullif(btrim(p_cargo), '')"),
+    ("incluir_pauta_com_btrim", "values (p_marca, clipping.nome_limpo(p_nome), p_origem", "values (p_marca, btrim(p_nome), p_origem"),
+    ("corrigir_pauta_com_btrim", "set nome = clipping.nome_limpo(p_nome), origem", "set nome = btrim(p_nome), origem"),
 ]
 
 

@@ -70,7 +70,7 @@ declare
   u_senha  uuid := '00000000-0000-4000-8000-0000000f0003';
   a text := 'p_marca => ''teste-clip5-a''';
   pv1 bigint; pv2 bigint; pv_b bigint; pa1 bigint; pa_b bigint; m1 bigint; m2 bigint; m_exc bigint;
-  t text; x text; falhas text; caso text[]; u uuid; tab text; antes text; depois text;
+  m3 bigint; m4 bigint; m5 bigint; pa3 bigint; pa6 bigint; irma text; t text; x text; falhas text; caso text[]; u uuid; tab text; antes text; depois text;
 begin
   insert into clipping.clientes (marca, nome) values ('teste-clip5-a', 'Teste clip5 A'), ('teste-clip5-b', 'Teste clip5 B');
   insert into auth.users (id, email, email_confirmed_at, aud, role) values
@@ -112,7 +112,7 @@ begin
     select count(*) into n_servico from pg_proc p
       where p.pronamespace = 'clipping'::regnamespace and has_function_privilege('service_role', p.oid, 'execute')
         and p.proname in ('incluir_materia', 'corrigir_materia', 'gravar_indicadores', 'incluir_porta_voz', 'corrigir_porta_voz',
-                          'incluir_pauta', 'corrigir_pauta', 'listar_porta_vozes', 'listar_pautas', 'listar_participacoes');
+                          'incluir_pauta', 'corrigir_pauta', 'listar_porta_vozes', 'listar_pautas', 'listar_participacoes', 'nome_limpo');
     r := r || jsonb_build_object('c2', case
       when v_funcoes = array['corrigir_materia', 'corrigir_pauta', 'corrigir_porta_voz', 'definir_setor', 'definir_setor_do_cliente',
                              'definir_tier_cliente', 'definir_tier_setor', 'definir_tier_veiculo', 'incluir_materia', 'incluir_pauta',
@@ -149,8 +149,8 @@ begin
       end if;
     end loop;
   end loop;
-  if has_sequence_privilege('service_role', 'clipping.porta_vozes_id_seq', 'usage')
-     or has_sequence_privilege('service_role', 'clipping.pautas_id_seq', 'usage') then
+  if has_sequence_privilege('service_role', 'clipping.porta_vozes_id_seq', 'usage, select, update')
+     or has_sequence_privilege('service_role', 'clipping.pautas_id_seq', 'usage, select, update') then
     falhas := falhas || ' service_role sequência;';
   end if;
   r := r || jsonb_build_object('c4', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
@@ -196,6 +196,17 @@ begin
     t := pg_temp.ver('teste-clip5-a', m2, u_membro);
     if t <> '-|-|[]' then falhas := falhas || ' matéria sem indicadores=' || t || ';'; end if;
   end if;
+  -- irmãs: outra matéria do mesmo cliente, com tudo preenchido, não muda quando se corrige a m1
+  m3 := pg_temp.um(pg_temp.chamada('incluir_materia', a, 'https://exemplo5.test/3', format(
+         ', p_indicadores => ''{"participacao": "entrevista", "pauta_id": %s, "porta_vozes": [{"id": %s, "papel": "entrevistado"}]}''', pa1, pv1)), 'authenticated', u_membro);
+  pa3 := pg_temp.um('select clipping.incluir_pauta(''teste-clip5-a'', ''A Pauta Tres'', ''reativa'')::text', 'authenticated', u_membro);
+  m4 := pg_temp.um(pg_temp.chamada('incluir_materia', a, 'https://exemplo5.test/4', format(
+         ', p_indicadores => ''{"participacao": "citacao_de_material", "pauta_id": %s}''', pa3)), 'authenticated', u_membro);
+  m5 := pg_temp.um(pg_temp.chamada('incluir_materia', 'p_marca => ''teste-clip5-b''', 'https://exemplo5.test/5'), 'authenticated', u_membro);
+  pa6 := pg_temp.um('select clipping.incluir_pauta(''teste-clip5-a'', ''Z Pauta'', ''reativa'')::text', 'authenticated', u_membro);
+  irma := pg_temp.ver('teste-clip5-a', m3, u_membro);
+  t := pg_temp.um('select string_agg(materia_id::text, '','') from clipping.listar_participacoes(''teste-clip5-a'')', 'authenticated', u_membro);
+  if t <> concat_ws(',', m1, m2, m3, m4) then falhas := falhas || ' lista de participações=' || t || ';'; end if;
   antes := pg_temp.ver('teste-clip5-a', m1, u_membro);
   -- cada linha: o texto a acrescentar e o que a leitura tem de dar ("" = igual a antes)
   foreach caso slice 1 in array array[
@@ -219,6 +230,10 @@ begin
       falhas := falhas || format(' [%s] deu %s e %s;', caso[1], t, x);
     end if;
   end loop;
+  update clipping.materias set tier = 1 where id = m2;
+  t := pg_temp.um(pg_temp.chamada('corrigir_materia', 'p_id => ' || m2, 'https://exemplo5.test/2'), 'authenticated', u_membro);
+  if (select tier from clipping.materias where id = m2) is not null then falhas := falhas || ' p_tier nulo não apagou;'; end if;
+  if pg_temp.ver('teste-clip5-a', m3, u_membro) <> irma then falhas := falhas || ' a correção mexeu na irmã;'; end if;
   r := r || jsonb_build_object('c6', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- c7: quem não é membro
@@ -233,7 +248,8 @@ begin
         'select clipping.incluir_porta_voz(''teste-clip5-a'', ''Pessoa Fora'')::text',
         format('select clipping.corrigir_porta_voz(%s, ''Pessoa Fora'', null, false)::text', pv1),
         'select clipping.incluir_pauta(''teste-clip5-a'', ''Pauta Fora'', ''reativa'')::text',
-        format('select clipping.corrigir_pauta(%s, ''Pauta Fora'', ''reativa'', false)::text', pa1)] loop
+        format('select clipping.corrigir_pauta(%s, ''Pauta Fora'', ''reativa'', false)::text', pa1),
+        'select clipping.incluir_porta_voz(''teste-clip5-a'', ''Pessoa Um'')::text', 'select clipping.incluir_pauta(''teste-clip5-a'', ''Pauta Um'', ''reativa'')::text'] loop
       t := pg_temp.um(x, 'authenticated', u);
       if t <> 'ERRO 42501' then falhas := falhas || format(' %s [%s] deu %s;', u, left(x, 45), t); end if;
       t := pg_temp.um(x, 'anon', u);
@@ -286,6 +302,10 @@ begin
          (select jsonb_build_object('porta_vozes', jsonb_agg(jsonb_build_object('id', id, 'papel', 'mencionado')))
             from clipping.porta_vozes where nome like 'Lote %'))), 'authenticated', u_membro);
   if t <> 'ERRO 23514' then falhas := falhas || ' 51 porta-vozes=' || t || ';'; end if;
+  t := pg_temp.um(pg_temp.chamada('incluir_materia', 'p_marca => ''teste-clip5-b''', 'https://exemplo5.test/lote50', format(', p_indicadores => %L',
+         (select jsonb_build_object('porta_vozes', jsonb_agg(jsonb_build_object('id', id, 'papel', 'mencionado')))
+            from clipping.porta_vozes where nome like 'Lote %' and nome <> 'Lote 51'))), 'authenticated', u_membro);
+  if t !~ '^\d+$' then falhas := falhas || ' 50 porta-vozes=' || t || ';'; end if;
   -- a regra vale para o que já estava gravado: com entrevistado, não dá para tirar só a participação
   t := pg_temp.um(pg_temp.chamada('corrigir_materia', 'p_id => ' || m2, 'https://exemplo5.test/2', format(
          ', p_indicadores => ''{"participacao": "entrevista", "porta_vozes": [{"id": %s, "papel": "entrevistado"}]}''', pv1)), 'authenticated', u_membro);
@@ -312,6 +332,7 @@ begin
       ['ERRO P0002', 'select clipping.corrigir_porta_voz(-1, ''P'', null, true)::text'],
       ['ERRO P0002', 'select clipping.corrigir_pauta(-1, ''P'', ''reativa'', true)::text'],
       ['ERRO 23505', format('select clipping.corrigir_porta_voz(%s, ''pessoa UM'', null, true)::text', pv2)],
+      ['ERRO 23505', format('select clipping.corrigir_pauta(%s, ''pauta UM'', ''reativa'', true)::text', pa3)],
       [pv2::text, format('select clipping.corrigir_porta_voz(%s, '' Pessoa Dois B '', '' Presidência '', false)::text', pv2)],
       [pa1::text, format('select clipping.corrigir_pauta(%s, '' Pauta Um B '', ''oportunidade'', false)::text', pa1)]] loop
     t := pg_temp.um(caso[2], 'authenticated', u_membro);
@@ -323,6 +344,10 @@ begin
                     and origem = 'oportunidade' and not ativa and atualizado_por = u_membro) then
     falhas := falhas || ' correção gravada errada;';
   end if;
+  t := pg_temp.um('select string_agg(id || ''/'' || ativo, '','') from clipping.listar_porta_vozes(''teste-clip5-a'')', 'authenticated', u_membro);
+  if t <> pv2 || '/false,' || pv1 || '/true' then falhas := falhas || ' inativo na lista=' || t || ';'; end if;
+  t := pg_temp.um('select string_agg(id || ''/'' || ativa, '','') from clipping.listar_pautas(''teste-clip5-a'')', 'authenticated', u_membro);
+  if t <> pa3 || '/true,' || pa1 || '/false,' || pa6 || '/true' then falhas := falhas || ' inativa na lista=' || t || ';'; end if;
   -- inativo continua valendo na matéria que já o tem (corrigir uma matéria antiga não obriga a trocá-lo)
   t := pg_temp.um(pg_temp.chamada('corrigir_materia', 'p_id => ' || m1, 'https://exemplo5.test/1', format(
          ', p_indicadores => ''{"pauta_id": %s, "porta_vozes": [{"id": %s, "papel": "mencionado"}]}''', pa1, pv2)), 'authenticated', u_membro);
@@ -333,12 +358,57 @@ begin
      or exists (select 1 from clipping.porta_vozes where id = pv1 and atualizado_em < '2026-01-01') then
     falhas := falhas || ' atualizado_em;';
   end if;
+  t := pg_temp.um(format('select clipping.corrigir_porta_voz(%s, ''Pessoa Dois B'', ''  '', true)::text', pv2), 'authenticated', u_membro)
+       || pg_temp.um(format('select clipping.corrigir_pauta(%s, ''Pauta Um B'', ''oportunidade'', true)::text', pa1), 'authenticated', u_membro)
+       || pg_temp.um('select clipping.incluir_porta_voz(''teste-clip5-a'', ''Sem cargo'', ''  '')::text', 'authenticated', u_membro);
+  if not exists (select 1 from clipping.porta_vozes where id = pv2 and ativo and cargo is null)
+     or not exists (select 1 from clipping.pautas where id = pa1 and ativa)
+     or not exists (select 1 from clipping.porta_vozes where nome = 'Sem cargo' and cargo is null) then
+    falhas := falhas || ' reativar ou cargo vazio=' || t || ';';
+  end if;
+  -- a mesma pessoa com espaço invisível, espaço duplo ou acento decomposto é a mesma; nome só de espaço não é nome
+  t := pg_temp.um('select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Jos\00E9\00A0 Dois'', U&''Diretor\00A0 Geral\0009'')::text', 'authenticated', u_membro);
+  x := pg_temp.um('select clipping.incluir_pauta(''teste-clip5-a'', U&''Lan\00E7amento  Um\00A0'', ''reativa'')::text', 'authenticated', u_membro);
+  if not exists (select 1 from clipping.porta_vozes where id::text = t and nome = U&'Jos\00E9 Dois' and cargo = 'Diretor Geral')
+     or not exists (select 1 from clipping.pautas where id::text = x and nome = U&'Lan\00E7amento Um') then
+    falhas := falhas || format(' nome limpo na inclusão=%s/%s;', t, x);
+  end if;
+  foreach caso slice 1 in array array[
+      ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Pessoa Um\00A0'')::text'],
+      ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Pessoa\00A0Um'')::text'],
+      ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Pessoa Um\0009'')::text'],
+      ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', ''Pessoa  Um'')::text'],
+      ['ERRO 23505 id ' || pv1, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''\FEFFPessoa Um\200B'')::text'],
+      ['ERRO 23505 id ' || t, 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''Jose\0301 Dois'')::text'],
+      ['ERRO 23505 id ' || x, 'select clipping.incluir_pauta(''teste-clip5-a'', U&''Lanc\0327amento\00A0Um'', ''reativa'')::text'],
+      ['ERRO 23505', format('select clipping.corrigir_porta_voz(%s, U&''Pessoa\00A0Um'', null, true)::text', pv2)],
+      ['ERRO 23505', format('select clipping.corrigir_pauta(%s, U&''Z\00A0Pauta'', ''reativa'', true)::text', pa3)],
+      ['ERRO 23514', 'select clipping.incluir_porta_voz(''teste-clip5-a'', U&''\00A0'')::text'],
+      ['ERRO 23514', 'select clipping.incluir_pauta(''teste-clip5-a'', U&''\00A0\0009'', ''reativa'')::text'],
+      [t, format('select clipping.corrigir_porta_voz(%s, U&''Jose\0301  Dois'', U&''\00A0Diretor\0009Geral'', true)::text', t)]] loop
+    tab := pg_temp.um(caso[2], 'authenticated', u_membro);
+    if tab <> caso[1] then falhas := falhas || format(' [%s] deu %s;', left(caso[2], 80), tab); end if;
+  end loop;
+  if not exists (select 1 from clipping.porta_vozes where id::text = t and nome = U&'Jos\00E9 Dois' and cargo = 'Diretor Geral') then
+    falhas := falhas || ' nome limpo na correção;';
+  end if;
+  -- e por fora das rotas, os checks
+  foreach x in array array[
+      'insert into clipping.porta_vozes (marca, nome) values (''teste-clip5-a'', U&''Direto\00A0Um'')',
+      'insert into clipping.porta_vozes (marca, nome, cargo) values (''teste-clip5-a'', ''Direto Dois'', U&''Cargo\00A0Um'')',
+      'insert into clipping.pautas (marca, nome, origem) values (''teste-clip5-a'', U&''Direta\00A0Um'', ''reativa'')'] loop
+    begin
+      execute x;
+      falhas := falhas || format(' passou [%s];', left(x, 60));
+    exception when check_violation then null;
+    end;
+  end loop;
   r := r || jsonb_build_object('c9', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- c10: direto na tabela
   falhas := '';
   foreach caso slice 1 in array array[
-      ['foreign_key_violation', format('delete from clipping.pautas where id = %s', pa1)],
+      ['foreign_key_violation', format('delete from clipping.pautas where id = %s', pa3)],
       ['foreign_key_violation', format('update clipping.materias set pauta_id = %s where id = %s', pa_b, m1)],
       ['foreign_key_violation', format('insert into clipping.materia_porta_vozes values (%s, %s, ''teste-clip5-a'', ''autor'')', m1, pv_b)],
       ['foreign_key_violation', format('insert into clipping.materia_porta_vozes values (%s, %s, ''teste-clip5-b'', ''autor'')', m1, pv_b)]] loop
@@ -355,9 +425,9 @@ begin
     if t <> 'ERRO 42501' then falhas := falhas || format(' service_role [%s] deu %s;', left(x, 50), t); end if;
   end loop;
   -- apagar a pessoa, como o cabeçalho da migração ensina
-  update clipping.materias set porta_voz = ' PESSOA um ' where id = m2;
+  update clipping.materias set porta_voz = U&' PESSOA\00A0um ' where id = m2;
   update clipping.materias m set porta_voz = null from clipping.porta_vozes p
-    where p.id = pv1 and m.marca = p.marca and lower(btrim(m.porta_voz)) = lower(p.nome);
+    where p.id = pv1 and m.marca = p.marca and lower(clipping.nome_limpo(m.porta_voz)) = lower(p.nome);
   delete from clipping.porta_vozes where id = pv1;
   if exists (select 1 from clipping.materia_porta_vozes where porta_voz_id = pv1)
      or not exists (select 1 from clipping.materias where id = m2 and porta_voz is null and participacao = 'entrevista') then
@@ -379,6 +449,19 @@ begin
                   'authenticated', u_membro);
   if t <> m2::text or not exists (select 1 from clipping.materias where id = m2 and porta_voz = 'Legado' and pauta = 'Pauta legada' and pauta_id = pa1) then
     falhas := falhas || ' textos livres=' || t || ';';
+  end if;
+  -- os campos de antes, nas duas funções recriadas: a inclusão grava, a correção troca (nulo limpa) e diz quem corrigiu
+  t := pg_temp.um(replace(replace(replace(pg_temp.chamada('incluir_materia', 'p_marca => ''teste-clip5-b''', 'https://exemplo5.test/campos'),
+         'p_midia => null', 'p_midia => ''Online'''), 'p_tier => null', 'p_tier => 3::smallint'), 'p_backlink => null', 'p_backlink => true'),
+         'authenticated', u_membro);
+  if not exists (select 1 from clipping.materias where id::text = t and midia = 'Online' and tier = 3 and backlink
+                 and criado_por = u_membro and atualizado_por is null) then
+    falhas := falhas || ' campos na inclusão=' || t || ';';
+  end if;
+  x := pg_temp.um(replace(pg_temp.chamada('corrigir_materia', 'p_id => ' || t, 'https://exemplo5.test/campos'), 'p_backlink => null', 'p_backlink => false'),
+                  'authenticated', u_membro);
+  if x <> t or not exists (select 1 from clipping.materias where id::text = t and midia is null and not backlink and atualizado_por = u_membro) then
+    falhas := falhas || ' campos na correção=' || x || ';';
   end if;
   r := r || jsonb_build_object('c11', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 

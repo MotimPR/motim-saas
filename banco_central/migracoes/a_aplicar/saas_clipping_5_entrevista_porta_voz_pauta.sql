@@ -32,10 +32,21 @@
 -- corrigir_materia, que segue apagando o tier da matéria, como antes.
 --
 -- Dado pessoal: o porta-voz é nome e cargo. Quem sai do cliente fica com ativo = false. Para apagar a pessoa a pedido
--- dela, como dono do banco, numa transação (a ligação sai junto, por cascata; a matéria fica):
---   update clipping.materias m set porta_voz = null from clipping.porta_vozes p
---    where p.id = <id> and m.marca = p.marca and lower(btrim(m.porta_voz)) = lower(p.nome);
---   delete from clipping.porta_vozes where id = <id>;
+-- dela, como dono do banco:
+--   1. Procurar em todos os clientes, por um pedaço do nome (a mesma pessoa pode ter um cadastro em cada um, e grafias
+--      diferentes), e conferir um a um quem é ela:
+--        select id, marca, nome, cargo from clipping.porta_vozes where nome ilike '%<pedaço do nome>%';
+--   2. Para cada id achado, numa transação (a ligação sai junto, por cascata; a matéria fica):
+--        update clipping.materias m set porta_voz = null from clipping.porta_vozes p
+--         where p.id = <id> and m.marca = p.marca and lower(clipping.nome_limpo(m.porta_voz)) = lower(p.nome);
+--        delete from clipping.porta_vozes where id = <id>;
+--   3. Procurar o que sobrou em texto livre, também nas matérias excluídas, e decidir caso a caso:
+--        select id, marca, titulo, porta_voz, pauta from clipping.materias
+--         where concat_ws(' ', titulo, porta_voz, pauta) ilike '%<pedaço do nome>%';
+--        select id, marca, nome from clipping.pautas where nome ilike '%<pedaço do nome>%';
+-- O que isto não cobre: banco_central.apagar_pessoa_lgpd não olha o esquema clipping, e esta receita não olha o
+-- banco_central: a pessoa que está nos dois sai pelos dois. Nome e cargo recusados por uma regra (nome repetido, longo
+-- demais) podem ficar no log de erro do banco até o log expirar.
 --
 -- Quem lê e quem escreve:
 --   - anon: nada;
@@ -55,6 +66,21 @@ end;
 $conferir$;
 
 -- ---------------------------------------------------------------------------------------------------------------------
+-- clipping.nome_limpo(texto): interna; a forma única de um nome nos cadastros. btrim só tira o espaço comum, e o nome
+-- colado de outro lugar traz espaço não separável, tab, espaço duplo ou acento decomposto: a mesma pessoa entraria duas
+-- vezes. Aqui o acento é composto (NFC) e cada sequência de espaços, visíveis ou não, vira um espaço comum.
+
+create function clipping.nome_limpo(p text) returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select btrim(regexp_replace(normalize(p, NFC), '[\s\u0085\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+', ' ', 'g'));
+$$;
+
+revoke all on function clipping.nome_limpo(text) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------------------------------------------------
 -- Os cadastros
 
 create table clipping.porta_vozes (
@@ -68,13 +94,13 @@ create table clipping.porta_vozes (
   criado_em      timestamptz not null default now(),
   atualizado_em  timestamptz not null default now(),
   constraint porta_vozes_da_marca unique (marca, id),
-  constraint porta_vozes_nome check (nome = btrim(nome) and nome <> '' and length(nome) <= 200),
-  constraint porta_vozes_cargo check (cargo = btrim(cargo) and cargo <> '' and length(cargo) <= 200)
+  constraint porta_vozes_nome check (nome = clipping.nome_limpo(nome) and nome <> '' and length(nome) <= 200),
+  constraint porta_vozes_cargo check (cargo = clipping.nome_limpo(cargo) and cargo <> '' and length(cargo) <= 200)
 );
 create unique index porta_vozes_nome_unico on clipping.porta_vozes (marca, lower(nome));
 
 comment on table clipping.porta_vozes is
-  'Um porta-voz de um cliente: nome e cargo (dado pessoal: nada além disso). Entra por dado, nunca pelo repositório. ativo = false tira da escolha e mantém as matérias. Para apagar a pessoa: delete como dono; as ligações saem por cascata.';
+  'Um porta-voz de um cliente: nome e cargo (dado pessoal: nada além disso). Entra por dado, nunca pelo repositório. ativo = false tira da escolha e mantém as matérias. Para apagar a pessoa: a receita do cabeçalho da saas_clipping_5, em todos os clientes; as ligações saem por cascata.';
 
 create table clipping.pautas (
   id             bigint generated always as identity primary key,
@@ -87,7 +113,7 @@ create table clipping.pautas (
   criado_em      timestamptz not null default now(),
   atualizado_em  timestamptz not null default now(),
   constraint pautas_da_marca unique (marca, id),
-  constraint pautas_nome check (nome = btrim(nome) and nome <> '' and length(nome) <= 300),
+  constraint pautas_nome check (nome = clipping.nome_limpo(nome) and nome <> '' and length(nome) <= 300),
   constraint pautas_origem check (origem in ('proativa', 'reativa', 'oportunidade', 'espontanea'))
 );
 create unique index pautas_nome_unico on clipping.pautas (marca, lower(nome));
@@ -352,12 +378,12 @@ begin
   if not (select saas.e_membro()) then
     raise exception 'só membro cadastra porta-voz' using errcode = '42501';
   end if;
-  select p.id into v_id from clipping.porta_vozes p where p.marca = p_marca and lower(p.nome) = lower(btrim(p_nome));
+  select p.id into v_id from clipping.porta_vozes p where p.marca = p_marca and lower(p.nome) = lower(clipping.nome_limpo(p_nome));
   if v_id is not null then
     raise exception 'este porta-voz já está cadastrado neste cliente' using errcode = '23505', detail = 'id ' || v_id;
   end if;
   insert into clipping.porta_vozes (marca, nome, cargo, criado_por)
-    values (p_marca, btrim(p_nome), nullif(btrim(p_cargo), ''), auth.uid())
+    values (p_marca, clipping.nome_limpo(p_nome), nullif(clipping.nome_limpo(p_cargo), ''), auth.uid())
     returning id into v_id;
   return v_id;
 end;
@@ -374,7 +400,7 @@ begin
     raise exception 'só membro corrige porta-voz' using errcode = '42501';
   end if;
   update clipping.porta_vozes
-     set nome = btrim(p_nome), cargo = nullif(btrim(p_cargo), ''), ativo = p_ativo, atualizado_por = auth.uid()
+     set nome = clipping.nome_limpo(p_nome), cargo = nullif(clipping.nome_limpo(p_cargo), ''), ativo = p_ativo, atualizado_por = auth.uid()
    where id = p_id;
   if not found then
     raise exception 'porta-voz inexistente' using errcode = 'P0002';
@@ -395,12 +421,12 @@ begin
   if not (select saas.e_membro()) then
     raise exception 'só membro cadastra pauta' using errcode = '42501';
   end if;
-  select p.id into v_id from clipping.pautas p where p.marca = p_marca and lower(p.nome) = lower(btrim(p_nome));
+  select p.id into v_id from clipping.pautas p where p.marca = p_marca and lower(p.nome) = lower(clipping.nome_limpo(p_nome));
   if v_id is not null then
     raise exception 'esta pauta já está cadastrada neste cliente' using errcode = '23505', detail = 'id ' || v_id;
   end if;
   insert into clipping.pautas (marca, nome, origem, criado_por)
-    values (p_marca, btrim(p_nome), p_origem, auth.uid())
+    values (p_marca, clipping.nome_limpo(p_nome), p_origem, auth.uid())
     returning id into v_id;
   return v_id;
 end;
@@ -417,7 +443,7 @@ begin
     raise exception 'só membro corrige pauta' using errcode = '42501';
   end if;
   update clipping.pautas
-     set nome = btrim(p_nome), origem = p_origem, ativa = p_ativa, atualizado_por = auth.uid()
+     set nome = clipping.nome_limpo(p_nome), origem = p_origem, ativa = p_ativa, atualizado_por = auth.uid()
    where id = p_id;
   if not found then
     raise exception 'pauta inexistente' using errcode = 'P0002';
@@ -427,11 +453,11 @@ end;
 $$;
 
 comment on function clipping.incluir_porta_voz(text, text, text) is
-  'Cadastra um porta-voz num cliente, como membro (senão 42501). Nome repetido no cliente, sem diferenciar maiúscula: 23505, com o id no detalhe. Cliente inexistente: 23503. Devolve o id.';
+  'Cadastra um porta-voz num cliente, como membro (senão 42501). Nome repetido no cliente, sem diferenciar maiúscula nem espaço sobrando: 23505, com o id no detalhe. Cliente inexistente: 23503. Devolve o id.';
 comment on function clipping.corrigir_porta_voz(bigint, text, text, boolean) is
   'Troca nome, cargo e ativo de um porta-voz, como membro (senão 42501). Inexistente: P0002. Não muda o cliente. Devolve o id.';
 comment on function clipping.incluir_pauta(text, text, text) is
-  'Cadastra uma pauta num cliente com a origem (proativa, reativa, oportunidade ou espontanea), como membro (senão 42501). Nome repetido no cliente, sem diferenciar maiúscula: 23505, com o id no detalhe. Cliente inexistente: 23503. Devolve o id.';
+  'Cadastra uma pauta num cliente com a origem (proativa, reativa, oportunidade ou espontanea), como membro (senão 42501). Nome repetido no cliente, sem diferenciar maiúscula nem espaço sobrando: 23505, com o id no detalhe. Cliente inexistente: 23503. Devolve o id.';
 comment on function clipping.corrigir_pauta(bigint, text, text, boolean) is
   'Troca nome, origem e ativa de uma pauta, como membro (senão 42501). Inexistente: P0002. Não muda o cliente. Devolve o id.';
 

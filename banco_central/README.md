@@ -129,12 +129,12 @@ Todo membro vê e lança as matérias de todos os clientes (decisão do Felipe, 
 - `incluir_materia` e `corrigir_materia` ganham `p_indicadores` (jsonb): `{"participacao": "entrevista", "pauta_id": 1, "porta_vozes": [{"id": 1, "papel": "entrevistado"}]}`. Chave ausente não muda nada, chave com `null` limpa e `porta_vozes` troca a lista. Com porta-voz `entrevistado`, a participação tem de ser `entrevista` (23514);
 - `incluir_porta_voz`, `corrigir_porta_voz`, `incluir_pauta` e `corrigir_pauta` escrevem os cadastros; `listar_porta_vozes`, `listar_pautas` e `listar_participacoes` leem. Tudo só para membro; a `service_role` não tem acesso às três tabelas novas.
 
-Porta-voz é dado pessoal. Quem sai do cliente fica com `ativo = false`; para apagar a pessoa, os dois comandos do cabeçalho da migração, como dono do banco: as ligações saem junto e a matéria fica.
+Porta-voz é dado pessoal. Quem sai do cliente fica com `ativo = false`; para apagar a pessoa, a receita do cabeçalho da migração, como dono do banco: procurar em todos os clientes, apagar cada cadastro (as ligações saem junto e a matéria fica) e procurar o nome nos textos livres. A `banco_central.apagar_pessoa_lgpd` não cobre este esquema.
 
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 
 ```bash
-bash banco_central/testes/saas_clipping/run_local.sh          # ensaio 1 (saas_clipping_1) e ensaio 2 (saas_clipping_2)
+bash banco_central/testes/saas_clipping/run_local.sh          # os cinco ensaios (saas_clipping_1 a saas_clipping_5)
 python -I banco_central/testes/saas_clipping/mutantes_1.py
 python -I banco_central/testes/saas_clipping/mutantes_2.py
 bash banco_central/testes/saas_clipping/run_local.sh 4        # ensaio 4 (saas_clipping_4), aplica a 2 e a 3 antes
