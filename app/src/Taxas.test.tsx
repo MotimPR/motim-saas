@@ -50,6 +50,11 @@ function secao(): HTMLElement {
   return document.querySelector<HTMLElement>('section[aria-labelledby="t-taxas"]')!;
 }
 
+function cabecalhos(rotulo: string): string[] {
+  const grupo = within(secao()).getByRole("group", { name: rotulo });
+  return [...grupo.querySelectorAll("thead th")].map((th) => th.textContent ?? "");
+}
+
 function linhas(rotulo: string): string[][] {
   const grupo = within(secao()).getByRole("group", { name: rotulo });
   return [...grupo.querySelectorAll("tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent ?? ""));
@@ -88,6 +93,26 @@ describe("as taxas na casca", () => {
     await new Promise((ok) => setTimeout(ok, 20));
     expect(screen.queryByRole("heading", { name: TITULO })).toBeNull();
   });
+
+  it("o erro atrasado de um dia anterior não substitui o dia escolhido, e a carga nova não mostra os números do anterior", async () => {
+    const fonte = await abrir();
+    const pedidos: Array<{ ok: (v: unknown) => void; falha: (e: unknown) => void }> = [];
+    fonte.lerTaxas = () => new Promise((ok, falha) => pedidos.push({ ok, falha }));
+    fireEvent.change(await screen.findByLabelText(T.dia), { target: { value: "2026-12-09" } });
+    await waitFor(() => expect(pedidos).toHaveLength(1));
+    // Enquanto o dia novo carrega, nenhum número do dia anterior fica na tela.
+    expect(within(secao()).getByText(X.carregando)).toBeTruthy();
+    expect(secao().querySelector(".cifras, table")).toBeNull();
+    fireEvent.change(await screen.findByLabelText(T.dia), { target: { value: "2026-12-10" } });
+    await waitFor(() => expect(pedidos).toHaveLength(2));
+    pedidos[1]!.ok({ ...copia(), dia: "2026-12-10", de: "2026-11-11" });
+    const doDia = { name: "Taxas de resposta e de reunião · 11/11 a 10/12/2026" };
+    await screen.findByRole("heading", doDia);
+    pedidos[0]!.falha(new ErroDeLeitura("queda", "42501"));
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(screen.getByRole("heading", doDia)).toBeTruthy();
+    expect(within(secao()).queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("os números", () => {
@@ -96,8 +121,25 @@ describe("os números", () => {
     expect(secao().querySelector(".cifras")!.textContent).toBe(
       "80 pessoas abordadas12 de 80 · 15% responderam5 de 80 · 6,3% com reunião marcada",
     );
-    expect(within(secao()).getByText(X.aviso_reuniao)).toBeTruthy();
-    expect(within(secao()).getByText("3 pessoas só têm resposta sem data, que não entra na conta.")).toBeTruthy();
+    expect(
+      within(secao()).getByText(
+        "3 pessoas têm resposta anotada sem data e nenhuma outra que conte no período; essa resposta não entra na taxa.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("as quatro notas que explicam a conta estão na tela", async () => {
+    await abrir();
+    for (const nota of [X.explica, X.aviso_reuniao, X.sem_qualificador_explica, X.linhas_nao_somam]) {
+      expect(within(secao()).getByText(nota), nota).toBeTruthy();
+    }
+  });
+
+  it("cada número fica sob o próprio cabeçalho", async () => {
+    await abrir();
+    // Escrito aqui, e não lido de textos.json: trocar dois cabeçalhos lá tem de derrubar este teste.
+    expect(cabecalhos(X.por_cadencia)).toEqual(["Cadência", "Abordadas", "Responderam", "Reunião marcada"]);
+    expect(cabecalhos(X.por_qualificador)).toEqual(["Qualificador", "Abordadas", "Responderam", "Reunião marcada"]);
   });
 
   it("por cadência, na ordem da função, com a encerrada e a base pequena marcadas", async () => {
@@ -132,7 +174,7 @@ describe("os números", () => {
     const t = copia();
     t.time.so_resposta_sem_data = 0;
     await abrir(t);
-    expect(secao().textContent).not.toContain("resposta sem data");
+    expect(secao().textContent).not.toContain("sem data e nenhuma outra");
   });
 });
 
@@ -185,10 +227,14 @@ describe("antes de a migração ser aplicada, e nas falhas", () => {
     expect(await screen.findByText(X.nao_liberado)).toBeTruthy();
   });
 
-  it("outro erro alerta só no bloco das taxas; sem linha, diz que não vieram", async () => {
+  it.each([
+    ["sem permissão", new ErroDeLeitura("permissão", "42501")],
+    ["queda de rede, sem código", new ErroDeLeitura("Failed to fetch")],
+    ["erro que não veio do banco", new TypeError("Failed to fetch")],
+  ])("%s: alerta só no bloco das taxas; sem linha, diz que não vieram", async (_, erro) => {
     const fonte = fonteDas(null);
     fonte.lerTaxas = async () => {
-      throw new ErroDeLeitura("permissão", "42501");
+      throw erro;
     };
     render(<Cockpit fonte={fonte} />);
     expect((await screen.findByRole("alert")).textContent).toBe(X.erro);

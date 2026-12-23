@@ -67,7 +67,9 @@ begin
     (302, 10, base + 12, sentinela || '12', 'Sim', null),
     (303, 10, base + 13, sentinela || '13', 'Sim', now()),  -- inscrição excluída: fora
     (304, 10, base + 14, sentinela || '14', 'Sim', null),
-    (305, 10, base + 15, sentinela || '15', null, null);
+    (305, 10, base + 15, sentinela || '15', null, null),
+    (120, 30, base + 21, sentinela || '21', null, null),
+    (400, 50, base + 22, sentinela || '22', null, null);  -- cadência excluída (fora da visão): a pessoa foi abordada
   insert into banco_central.v_toques (id, inscricao_id, envio, enviado_em, enviado_por, excluido_em) values
     (1,  100, 'enviado', '2026-11-16 03:30+00', 'Qualificador Alfa', null),    -- 16/11 00:30 em SP: primeiro dia
     (2,  101, 'enviado', '2026-11-16 02:30+00', 'Qualificador Alfa', null),    -- 15/11 23:30 em SP: fora
@@ -77,7 +79,7 @@ begin
     (6,  104, 'enviado', '2026-12-05 03:00+00', null, null),
     (7,  104, 'planejado', '2026-12-10 03:00+00', null, null),
     (8,  105, 'enviado', '2026-12-05 03:00+00', '   ', null),
-    (9,  106, 'enviado', '2026-12-06 03:00+00', null, null),
+    (9,  106, 'enviado', '2026-12-06 03:00+00', 'exemplo/alguem', null),       -- sinal de endereço: sem qualificador
     (10, 107, 'enviado', '2026-12-07 03:00+00', null, null),
     (11, 108, 'enviado', null, null, null),                                    -- enviado sem data: fora
     (12, 109, 'enviado', '2026-12-03 03:00+00', null, null),
@@ -99,11 +101,14 @@ begin
     (35, 303, 'enviado', '2026-12-10 03:00+00', null, null),
     (36, 304, 'enviado', '2026-12-10 03:00+00', repeat('n', 41), null),        -- comprido demais: sem qualificador
     (37, 305, 'enviado', '2026-12-11 03:00+00', null, null),
-    (38, 305, 'enviado', '2026-12-12 03:00+00', 'Qualificador Beta', null);
+    (38, 305, 'enviado', '2026-12-12 03:00+00', 'Qualificador Beta', null),
+    (40, 400, 'enviado', '2026-12-10 03:00+00', 'Qualificador 7', null),       -- algarismo, sem arroba: sem qualificador
+    (50, 120, 'enviado', '2026-11-10 03:00+00', null, null),                   -- 1º toque antes da janela,
+    (51, 120, 'enviado', '2026-12-04 03:00+00', null, null);                   -- resposta em 20/11 e toque de novo
   insert into banco_central.v_respostas (id, inscricao_id, toque_id, tipo, interesse, recebida_em, excluido_em) values
     (1,  100, 1,    'humana', 'nao', '2026-12-10 03:00+00', null),             -- "não quero" conta como resposta
     (2,  101, 2,    'humana', 'interessado', '2026-12-10 03:00+00', null),     -- pessoa sem toque na janela
-    (3,  103, 5,    'humana', 'neutro', '2026-11-30 03:00+00', null),          -- antes do primeiro toque da janela
+    (3,  103, 5,    'humana', 'neutro', '2026-11-30 03:00+00', null),          -- antes do primeiro toque
     (4,  103, 5,    'humana', 'indicou', '2026-12-16 03:00+00', null),         -- depois do dia
     (5,  104, 7,    'humana', null, null, null),                               -- sem data, em toque planejado
     (6,  105, 8,    'humana', null, null, null),                               -- sem data, em toque enviado: vale a dele
@@ -116,7 +121,10 @@ begin
     (13, 202, 22,   'falha_entrega', null, '2026-12-09 03:00+00', null),
     (14, 300, 30,   'humana', null, '2026-12-11 03:00+00', now()),             -- resposta excluída
     (15, 304, null, 'humana', null, null, null),                               -- sem data e sem toque
-    (16, 305, 37,   'humana', null, '2026-12-11 03:00+00', null);              -- antes do toque do Beta
+    (16, 305, 37,   'humana', null, '2026-12-11 03:00+00', null),              -- antes do toque do Beta
+    (17, 201, null, 'humana', null, '2026-12-01 03:00+00', null),              -- antes do toque; a 12, depois, vale
+    (18, 112, 17,   'humana', null, '2026-12-16 02:30+00', null),              -- 15/12 23:30 em SP: dentro
+    (50, 120, null, 'humana', null, '2026-11-20 03:00+00', null);              -- na janela, antes do 2º toque
   insert into banco_central.v_reunioes (id, inscricao_id, situacao, excluido_em) values
     (1, 200, 'marcada', null), (2, 201, 'realizada', null),
     (3, 202, 'nao_compareceu', null), (4, 202, 'cancelada', null), (5, 202, 'em_agendamento', null),
@@ -202,19 +210,21 @@ begin
   execute 'reset role';
   esperado := jsonb_build_object(
     'versao', 'cockpit_5', 'dia', '2026-12-15', 'de', '2026-11-16', 'escopo', 'time inteiro',
-    -- responderam: 1, 3, 6, 8 e 15; com reunião: 6, 7, 8 e 14; só resposta sem data: 5, 14 e 19
-    'time', jsonb_build_object('tocadas', 16, 'responderam', 5, 'com_reuniao', 4, 'so_resposta_sem_data', 3),
+    -- responderam: 1, 3, 6, 8, 15, 21 e a inscrição 112; com reunião: 6, 7, 8 e 14; só resposta sem data: 5, 14 e 19
+    'time', jsonb_build_object('tocadas', 18, 'responderam', 7, 'com_reuniao', 4, 'so_resposta_sem_data', 3),
     'por_cadencia', jsonb_build_array(
       jsonb_build_object('cadencia', 30, 'estrategia', 'est_a', 'situacao', 'em_andamento',
-                         'tocadas', 10, 'responderam', 3, 'com_reuniao', 1),
+                         'tocadas', 11, 'responderam', 5, 'com_reuniao', 1),
       jsonb_build_object('cadencia', 20, 'estrategia', 'est_b', 'situacao', 'encerrada',
                          'tocadas', 5, 'responderam', 1, 'com_reuniao', 2),
       jsonb_build_object('cadencia', 10, 'estrategia', null, 'situacao', 'em_pausa',
-                         'tocadas', 3, 'responderam', 1, 'com_reuniao', 1)),
+                         'tocadas', 3, 'responderam', 1, 'com_reuniao', 1),
+      jsonb_build_object('cadencia', 50, 'estrategia', null, 'situacao', null,
+                         'tocadas', 1, 'responderam', 0, 'com_reuniao', 0)),
     'por_qualificador', jsonb_build_array(
       jsonb_build_object('qualificador', 'Qualificador Beta', 'tocadas', 5, 'responderam', 1, 'com_reuniao', 2),
       jsonb_build_object('qualificador', 'Qualificador Alfa', 'tocadas', 2, 'responderam', 1, 'com_reuniao', 0),
-      jsonb_build_object('qualificador', null, 'tocadas', 12, 'responderam', 3, 'com_reuniao', 2)));
+      jsonb_build_object('qualificador', null, 'tocadas', 14, 'responderam', 5, 'com_reuniao', 2)));
   r := r || jsonb_build_object('t5', case when n = 1 and saida = esperado then 'ok'
     else 'FALHOU: linhas ' || n || ', saída ' || coalesce(saida::text, '(nula)') end);
 

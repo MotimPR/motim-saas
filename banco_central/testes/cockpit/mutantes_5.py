@@ -34,13 +34,19 @@ ARQ = achar("cockpit_5_taxas")
 GRANT = "grant execute on function cockpit.ler_taxas(date) to authenticated;"
 FIM = "    'escopo', 'time inteiro',\n"
 TOQUE = "    where t.excluido_em is null and i.excluido_em is null and t.envio = 'enviado'\n"
-JANELA = "      and (t.enviado_em at time zone 'America/Sao_Paulo')::date between v_de and v_dia),"
-RESPOSTA = "    where r.excluido_em is null and r.tipo = 'humana'),"
+JANELA = "      and (t.enviado_em at time zone 'America/Sao_Paulo')::date <= v_dia),"
+RESPOSTA = "          where r.excluido_em is null and r.tipo = 'humana') x\n"
 LIGADO = "on t.id = r.toque_id and t.excluido_em is null and t.envio = 'enviado'\n"
-DATA = "           (coalesce(r.recebida_em, t.enviado_em) at time zone 'America/Sao_Paulo')::date d\n"
-RESPONDEU = "r.insc = ct.insc and r.d between ct.d1 and v_dia"
+DATA = "                 (coalesce(r.recebida_em, t.enviado_em) at time zone 'America/Sao_Paulo')::date d\n"
+RESPONDEU = "coalesce(rs.ultima >= ct.d1, false)"
+ULTIMA = "max(x.d) filter (where x.d between v_de and v_dia) ultima"
+PRIMEIRO = {"time": ("null::text nome, tc.insc, tc.pes, min(tc.d) d1", "group by tc.insc, tc.pes having max(tc.d) >= v_de"),
+            "cadencia": ("'cadencia', tc.cad, null, null, tc.insc, tc.pes, min(tc.d)",
+                         "group by tc.cad, tc.insc, tc.pes having max(tc.d) >= v_de"),
+            "qualificador": ("min(tc.quem collate \"C\"), tc.insc, tc.pes, min(tc.d)",
+                             "group by lower(tc.quem), tc.insc, tc.pes having max(tc.d) >= v_de")}
 REUNIAO = "                        and re.situacao in ('marcada', 'realizada')))),"
-GUARDA = "case when q.nome !~ '[@0-9]' and length(q.nome) <= 40 then q.nome end quem,"
+GUARDA = "case when q.nome !~ '[@0-9:/|<>]' and length(q.nome) <= 40 then q.nome end quem,"
 PESSOA = "coalesce('p' || i.pessoa_id, 'c' || i.chave_contato, 'i' || i.id) pes"
 
 
@@ -71,12 +77,16 @@ MUTANTES = [
     ("janela_31_dias", "v_de date := v_dia - 29;", "v_de date := v_dia - 30;"),
     ("janela_29_dias", "v_de date := v_dia - 29;", "v_de date := v_dia - 28;"),
     ("janela_em_utc", JANELA, JANELA.replace("America/Sao_Paulo", "UTC")),
-    ("janela_sem_fim", JANELA, JANELA.replace("between v_de and v_dia", ">= v_de")),
-    ("janela_sem_inicio", JANELA, JANELA.replace("between v_de and v_dia", "<= v_dia")),
+    ("janela_sem_fim", JANELA, JANELA.replace("::date <= v_dia", "::date is not null")),
+    ("janela_corta_o_primeiro_toque", JANELA, JANELA.replace("<= v_dia", "between v_de and v_dia")),
+    *[(f"primeiro_toque_da_janela_{c}", a, a.replace("min(tc.d)", "min(tc.d) filter (where tc.d >= v_de)"))
+      for c, (a, _) in PRIMEIRO.items()],
+    *[(f"janela_sem_inicio_{c}", g, g.replace(" having max(tc.d) >= v_de", "")) for c, (_, g) in PRIMEIRO.items()],
     # o toque
     ("toque_qualquer_envio", TOQUE, TOQUE.replace(" and t.envio = 'enviado'", "")),
     ("toque_excluido_conta", TOQUE, TOQUE.replace("t.excluido_em is null and ", "")),
     ("inscricao_excluida_conta", TOQUE, TOQUE.replace("i.excluido_em is null and ", "")),
+    ("cadencia_excluida_some", TOQUE, TOQUE.rstrip("\n") + " and c.id is not null\n"),
     ("so_cadencia_viva", TOQUE, TOQUE.rstrip("\n") + " and c.situacao = 'em_andamento'\n"),
     # a pessoa
     ("conta_inscricao", PESSOA, "'i' || i.id pes"),
@@ -92,13 +102,16 @@ MUTANTES = [
     ("sem_data_de_toque_planejado", LIGADO, "on t.id = r.toque_id and t.excluido_em is null\n"),
     ("sem_data_de_toque_excluido", LIGADO, "on t.id = r.toque_id and t.envio = 'enviado'\n"),
     ("sem_data_nunca_conta", DATA, DATA.replace("coalesce(r.recebida_em, t.enviado_em)", "r.recebida_em")),
-    ("sem_data_sempre_conta", RESPONDEU, "r.insc = ct.insc and coalesce(r.d, v_dia) between ct.d1 and v_dia"),
+    ("sem_data_sempre_conta", RESPONDEU, "coalesce(rs.ultima >= ct.d1, rs.sem_data, false)"),
     ("data_do_toque_primeiro", DATA, DATA.replace("coalesce(r.recebida_em, t.enviado_em)", "coalesce(t.enviado_em, r.recebida_em)")),
-    ("resposta_antes_do_toque", RESPONDEU, "r.insc = ct.insc and r.d between v_de and v_dia"),
-    ("resposta_antes_da_janela", RESPONDEU, "r.insc = ct.insc and r.d <= v_dia"),
-    ("resposta_depois_do_dia", RESPONDEU, "r.insc = ct.insc and r.d >= ct.d1"),
-    ("resposta_no_dia_do_toque_fora", RESPONDEU, "r.insc = ct.insc and r.d > ct.d1 and r.d <= v_dia"),
-    ("resposta_de_qualquer_um", RESPONDEU, "r.d between ct.d1 and v_dia"),
+    ("data_da_resposta_em_utc", DATA, DATA.replace("America/Sao_Paulo", "UTC")),
+    ("resposta_antes_do_toque", RESPONDEU, "(rs.ultima is not null)"),
+    ("resposta_antes_da_janela", ULTIMA, ULTIMA.replace("between v_de and v_dia", "<= v_dia")),
+    ("resposta_depois_do_dia", ULTIMA, ULTIMA.replace("between v_de and v_dia", ">= v_de")),
+    ("resposta_no_dia_do_toque_fora", RESPONDEU, "coalesce(rs.ultima > ct.d1, false)"),
+    ("primeira_resposta_no_lugar_da_ultima", ULTIMA, ULTIMA.replace("max(", "min(")),
+    ("resposta_de_qualquer_um", "left join respostas rs on rs.insc = ct.insc", "left join respostas rs on true"),
+    ("reuniao_de_qualquer_um", "left join marcadas m on m.insc = ct.insc", "left join marcadas m on true"),
     ("sem_data_inclui_quem_respondeu", "where ps.sem_data and not ps.respondeu", "where ps.sem_data or ps.respondeu"),
     # a reunião
     ("reuniao_sem_o_sim", "(i.gerou_reuniao = 'Sim'\n", "(false\n"),
@@ -120,7 +133,9 @@ MUTANTES = [
     ("qualificador_sem_trim", "nullif(btrim(t.enviado_por), '')", "nullif(t.enviado_por, '')"),
     ("qualificador_com_caixa", "select 'qualificador', null, lower(tc.quem),", "select 'qualificador', null, min(tc.quem),"),
     ("qualificador_com_email", GUARDA, "case when length(q.nome) <= 40 then q.nome end quem,"),
-    ("qualificador_comprido", GUARDA, "case when q.nome !~ '[@0-9]' then q.nome end quem,"),
+    ("qualificador_com_algarismo", GUARDA, GUARDA.replace("@0-9", "@")),
+    ("qualificador_com_endereco", GUARDA, GUARDA.replace(":/|<>", "")),
+    ("qualificador_comprido", GUARDA, "case when q.nome !~ '[@0-9:/|<>]' then q.nome end quem,"),
     ("qualificador_minusculo", "'qualificador', x.nome,", "'qualificador', x.quem,"),
     ("sem_qualificador_some", "from contas x where x.corte = 'qualificador')",
      "from contas x where x.corte = 'qualificador' and x.quem is not null)"),
