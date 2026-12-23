@@ -412,7 +412,8 @@ comment on function saas_chat.chat_gravar_falha(bigint, uuid, jsonb, bigint, big
 --      juntas ou a até 3 palavras; ou uma delas a até 8 palavras do nome da empresa), o e-mail, o perfil do LinkedIn ou o
 --      telefone;
 --   b. nas conversas atingidas, também a mensagem que só tem uma palavra do nome;
---   c. nas mesmas conversas, a resposta posterior que não veio de ferramenta: ela pode falar da pessoa sem o nome;
+--   c. nas mesmas conversas, a resposta posterior sem pessoa ligada (as ferramentas não devolveram ninguém, ou não houve
+--      ferramenta): ela pode falar da pessoa sem o nome;
 --   d. a resposta de cada pergunta mascarada.
 -- O título é o começo da primeira pergunta, às vezes cortado no meio do nome: sai quando ela sai.
 -- Devolve só contagens, e os ids para revisão manual: as mensagens que têm só uma palavra do nome e, nas conversas atingidas,
@@ -515,7 +516,7 @@ begin
   v_ids := v_ids || array(select m.id from saas.chat_mensagens m
                            where m.conversa_id = any (v_conv) and m.mascarada_em is null and not m.id = any (v_ids)
                              and coalesce(saas_chat.texto_norm(m.texto) ~ r_fraca, false));
-  -- c. a resposta que veio depois, sem ferramenta: o modelo respondeu com o que já estava na conversa ("Ela se formou em...")
+  -- c. a resposta que veio depois, sem pessoa ligada: o modelo respondeu com o que já estava na conversa ("Ela se formou em...")
   v_ids := v_ids || array(select m.id from saas.chat_mensagens m
                            where m.papel = 'resposta' and m.mascarada_em is null and not m.id = any (v_ids)
                              and not exists (select 1 from saas.chat_mensagem_pessoas mp where mp.mensagem_id = m.id)
@@ -613,7 +614,8 @@ end $$;
 create role chat_registro nologin noinherit connection limit 20;
 -- Os dois prazos são só o valor inicial: quem tem a credencial pode mudá-los, na sessão e no próprio
 -- papel (alter role), e também trocar a própria senha. Não contam como controle. Depois de um vazamento: nologin, encerrar as
--- sessões, alter role chat_registro reset all, repor os dois prazos e só então a senha nova.
+-- sessões, alter role chat_registro reset all, alter role chat_registro in database postgres reset all (o primeiro não tira o
+-- que foi gravado por banco, e esse vence), conferir na pg_db_role_setting, repor os dois prazos e só então a senha nova.
 alter role chat_registro set statement_timeout = '15s';
 alter role chat_registro set idle_in_transaction_session_timeout = '15s';
 
