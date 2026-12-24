@@ -14,6 +14,8 @@
 --        aprovacao_vista guarda o que a Central dizia nesse dia, e a linha espera até alguém decidir no Cockpit ou até a
 --        célula de aprovação mudar na Central. Sem isso, a cópia do dia seguinte aprovaria o texto novo com o "Aprovado"
 --        que já estava lá;
+--      - mensagem já enviada: a aprovação não volta, porque ela já saiu ("Não, se já foi enviada", Felipe, 24/12/2026). Se
+--        o envio for desfeito depois, volta: ninguém aprovou o texto novo. O texto_mudou_em é o que permite saber;
 --      - envio marcado: o envio e a data ficam, mesmo quando o texto muda;
 --      - envio que a fila gravou (fonte central_fila): o envio e a data ficam até a Central confirmar, com "enviado" e a
 --        data. Planejado, não enviado, suspenso e "enviado" sem data não confirmam. Sem isso, quem entrasse na Copies com
@@ -60,6 +62,7 @@ alter table banco_central.toques
   add column aprovacao_cockpit_por text,
   add column aprovacao_cockpit_em timestamptz,
   add column aprovacao_vista text,
+  add column texto_mudou_em timestamptz,
   add column envio_cockpit_por text,
   add column envio_cockpit_em timestamptz,
   add constraint toques_aprovacao_cockpit_check check ((aprovacao_cockpit_por is null) = (aprovacao_cockpit_em is null)),
@@ -75,6 +78,8 @@ comment on column banco_central.toques.aprovacao_cockpit_por is
 comment on column banco_central.toques.aprovacao_cockpit_em is 'Quando a aprovação foi decidida no Cockpit. Anda junto com aprovacao_cockpit_por.';
 comment on column banco_central.toques.aprovacao_vista is
   'Preenchida pela cópia diária quando o texto muda depois da decisão no Cockpit: a aprovação que a Central tinha nesse dia (vazio vira texto vazio). Enquanto a Central disser o mesmo, a linha segue aguardando (MOT-562).';
+comment on column banco_central.toques.texto_mudou_em is
+  'Quando a cópia diária viu o texto mudar na Central pela última vez. Depois da aprovacao_cockpit_em, o texto atual ainda não foi aprovado no Cockpit: a aprovação só fica enquanto a mensagem estiver enviada (MOT-562).';
 comment on column banco_central.toques.envio_cockpit_por is
   'Quem marcou o envio no Cockpit. Com a marca, a cópia diária não muda o envio nem a data, mesmo que o texto mude. Vazio: o envio segue a Central (MOT-562). O enviado_por é de outras cargas e não protege a linha.';
 comment on column banco_central.toques.envio_cockpit_em is 'Quando o envio foi marcado no Cockpit (a data do envio é enviado_em). Anda junto com envio_cockpit_por.';
@@ -150,19 +155,20 @@ $n$],
   [$v$        select * into vt from toques where inscricao_id = v_ins and toque_n = (t->>'toque_n')::smallint and excluido_em is null;
 $v$,
    $n$        select * into vt from toques where inscricao_id = v_ins and toque_n = (t->>'toque_n')::smallint and excluido_em is null for update;
-        -- MOT-562: a aprovação, como nas copies (aqui o valor é o texto da célula, que pode ser vazia); e o envio marcado no Cockpit, que fica
-        -- mesmo quando o texto muda
-        v_volta := vt.aprovacao_cockpit_em is not null and vt.texto is distinct from t->>'texto';
-        v_vista := case when v_volta then coalesce(t->>'aprovacao', '')
-                        when vt.aprovacao_cockpit_em is not null or vt.aprovacao_vista = coalesce(t->>'aprovacao', '') then vt.aprovacao_vista end;
-        v_apr := case when vt.aprovacao_cockpit_em is not null and not v_volta then vt.aprovacao
-                      when v_vista is not null then 'Aguardando aprovação' else t->>'aprovacao' end;
+        -- MOT-562: o envio marcado no Cockpit fica, mesmo quando o texto muda; e o que a fila gravou, até a Central confirmar
         v_confirma := t->>'envio' is not distinct from 'enviado' and t->>'enviado_em' is not null;
         v_da_fila := vt.fonte = 'central_fila' and vt.envio = 'enviado' and not v_confirma;
         v_env := case when vt.envio_cockpit_em is not null or v_da_fila then vt.envio else t->>'envio' end;
         v_env_em := case when vt.envio_cockpit_em is not null or v_da_fila then vt.enviado_em
                          else (t->>'enviado_em')::date::timestamp at time zone 'America/Sao_Paulo' end;
         v_fonte := case when vt.fonte = 'central_fila' and v_confirma and not v_cad_fechada then 'central' else vt.fonte end;
+        -- a aprovação, como nas copies (aqui o valor é o texto da célula, que pode ser vazia). Só volta o que não está enviado
+        v_volta := vt.aprovacao_cockpit_em is not null and v_env is distinct from 'enviado'
+          and (vt.texto is distinct from t->>'texto' or coalesce(vt.texto_mudou_em > vt.aprovacao_cockpit_em, false));
+        v_vista := case when v_volta then coalesce(t->>'aprovacao', '')
+                        when vt.aprovacao_cockpit_em is not null or vt.aprovacao_vista = coalesce(t->>'aprovacao', '') then vt.aprovacao_vista end;
+        v_apr := case when vt.aprovacao_cockpit_em is not null and not v_volta then vt.aprovacao
+                      when v_vista is not null then 'Aguardando aprovação' else t->>'aprovacao' end;
 $n$],
   [$v$           or vt.aprovacao is distinct from t->>'aprovacao' or vt.envio is distinct from t->>'envio'
            or (vt.enviado_em at time zone 'America/Sao_Paulo')::date is distinct from (t->>'enviado_em')::date then
@@ -176,6 +182,8 @@ $v$,
    $n$          update toques set nome = t->>'nome', canal = t->>'canal', texto = t->>'texto', aprovacao = v_apr, aprovacao_vista = v_vista,
             aprovacao_cockpit_por = case when not v_volta then aprovacao_cockpit_por end,
             aprovacao_cockpit_em = case when not v_volta then aprovacao_cockpit_em end,
+            -- a hora do relógio, e não a do começo da cópia: a decisão pode ter chegado no meio dela
+            texto_mudou_em = case when vt.texto is distinct from t->>'texto' then clock_timestamp() else texto_mudou_em end,
             envio = v_env, enviado_em = v_env_em, fonte = v_fonte, fonte_ref = t->>'ref', carga_id = v_carga
 $n$],
   [$v$          n := jsonb_set(n, '{toques_alterados}', to_jsonb(coalesce((n->>'toques_alterados')::int, 0) + 1));
