@@ -524,7 +524,7 @@ teste("rpc: tem prazo próprio, somado ao da pergunta", async () => {
   }
 });
 
-// Um Postgres falso: "mudo" aceita e não fala; "preso" autentica, descreve a consulta e se cala na hora de executar; "fecha" derruba; um código responde
+// Um Postgres falso: "mudo" aceita e não fala; "preso" autentica, descreve a consulta e se cala na hora de executar; um código responde
 // esse erro. Guarda o que recebeu, em latin1.
 async function bancoFalso<T>(modo: string, f: (url: string, visto: { conexoes: number; despedidas: number; texto: string }) => Promise<T>): Promise<T> {
   const ouvinte = Deno.listen({ port: 0, hostname: "127.0.0.1" }), visto = { conexoes: 0, despedidas: 0, texto: "" }, conexoes: Deno.Conn[] = [], tarefas: Promise<void>[] = [];
@@ -548,8 +548,8 @@ async function bancoFalso<T>(modo: string, f: (url: string, visto: { conexoes: n
   const aceitar = (async () => {
     for await (const c of ouvinte) {
       visto.conexoes++;
-      if (modo === "fecha") c.close();
-      else conexoes.push(c), tarefas.push(conversar(c));
+      conexoes.push(c);
+      tarefas.push(conversar(c));
     }
   })();
   try {
@@ -662,15 +662,16 @@ teste("index: a pergunta fica no waitUntil, e o desligamento da function a fecha
   const { log } = console;
   console.log = (x: string) => void linhas.push(x);
   try {
-    await bancoFalso("fecha", (url) =>
-      comIndex({ SUPABASE_URL: base, SUPABASE_ANON_KEY: "a", ANTHROPIC_API_KEY: "chave-inventada", ANTHROPIC_BASE_URL: base, CHAT_REGISTRO_DB_URL: url }, () => import("./index.ts"), async (h) => {
-        const r = await h(PEDIR());
-        await emTempo(chamouModelo.promise);
-        igual([r.status, fundo.length], [200, 1]);
-        dispatchEvent(new Event("beforeunload"));
-        igual(ultimo(await eventos(r))[1].motivo, "desligamento");
-        await fundo[0];
-      }));
+    // o banco é uma porta fechada: recusa na hora no Linux, e em 2 s por tentativa no Windows
+    const segredos = { SUPABASE_URL: base, SUPABASE_ANON_KEY: "a", ANTHROPIC_API_KEY: "chave-inventada", ANTHROPIC_BASE_URL: base, CHAT_REGISTRO_DB_URL: "postgres://u:s@127.0.0.1:1/x" };
+    await comIndex(segredos, () => import("./index.ts"), async (h) => {
+      const r = await h(PEDIR());
+      await emTempo(chamouModelo.promise);
+      igual([r.status, fundo.length], [200, 1]);
+      dispatchEvent(new Event("beforeunload"));
+      igual(ultimo(await eventos(r, 15_000))[1].motivo, "desligamento");
+      await fundo[0];
+    });
   } finally {
     console.log = log;
     // deno-lint-ignore no-explicit-any
@@ -679,5 +680,5 @@ teste("index: a pergunta fica no waitUntil, e o desligamento da function a fecha
     await s.finished;
   }
   const linha = JSON.parse(linhas.find((x) => x.includes('"pergunta":7'))!);
-  igual([linha.parada, linha.fim, /^perdida [A-Z_]+$/.test(linha.gravada)], ["desligamento", "falha", true], linha.gravada); // o código da queda muda com o sistema
+  igual([linha.parada, linha.fim, linha.gravada], ["desligamento", "falha", "perdida ECONNREFUSED"]);
 });
