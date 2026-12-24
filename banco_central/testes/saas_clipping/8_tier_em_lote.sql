@@ -58,7 +58,7 @@ begin
   insert into clipping.tier_por_setor (setor_id, veiculo_id, tier, motivo) values (s_a, v_reg, 1, 'ensaio 8');
   insert into clipping.tier_por_cliente (marca, veiculo_id, tier, subtipo_tier2, motivo) values ('teste-clip8-a', v_t1, 2, 'especializado', 'ensaio 8');
   insert into clipping.materias (marca, veiculo_id, url_original, url_canonica, titulo, publicado_em, tipo_conteudo, origem, tier)
-  select d.marca, d.veiculo, 'https://exemplo8.test/' || d.titulo, 'https://exemplo8.test/' || d.titulo, d.titulo, '2026-12-01', d.tipo, 'ensaio', d.tier
+  select d.marca, d.veiculo, 'https://exemplo8.test/' || d.titulo, 'https://exemplo8.test/' || d.titulo, d.titulo, date '2026-12-01' - (d.n * 200)::int, d.tipo, 'ensaio', d.tier
     from (values
       (1, 'teste-clip8-a', v_reg, 'setor', 'materia', null::smallint),
       (2, 'teste-clip8-a', v_t1, 'cliente', 'conteudo_de_marca', null),
@@ -67,11 +67,12 @@ begin
       (5, 'teste-clip8-a', v_esp, 'propria', 'materia', 2),
       (6, 'teste-clip8-a', v_sem, 'sem-subtipo', 'materia', 2),
       (7, 'teste-clip8-a', v_t1, 'tres', 'materia', 3),
+      (7.5, 'teste-clip8-a', v_t1, 'um', 'materia', 1),
       (8, 'teste-clip8-b', v_reg, 'b-veiculo', 'materia', null),
       (9, 'teste-clip8-b', v_t1, 'b-um', 'materia', null)) d(n, marca, veiculo, titulo, tipo, tier)
    order by d.n;
   insert into clipping.materias (marca, veiculo_id, url_original, url_canonica, titulo, publicado_em, tipo_conteudo, origem, excluida_em, motivo_exclusao)
-    values ('teste-clip8-a', v_t1, 'https://exemplo8.test/x', 'https://exemplo8.test/x', 'excluida', '2026-12-01', 'materia', 'ensaio', now(), 'repetida');
+    values ('teste-clip8-a', v_t1, 'https://exemplo8.test/x', 'https://exemplo8.test/x', 'excluida', '2026-12-01', 'materia', 'ensaio', now(), 'link_errado');
   -- a linha regravada vai para o fim da tabela: sem o order by, a lista sairia fora da ordem dos ids
   update clipping.materias set territorio = 'ensaio 8' where url_canonica = 'https://exemplo8.test/setor';
   insert into auth.users (id, email, email_confirmed_at, aud, role) values
@@ -86,6 +87,9 @@ begin
     (gen_random_uuid(), u_senha, 'email', 'teste-8-3',
      '{"email": "teste-clip8-senha@motim.cc", "email_verified": true}', now(), now());
 
+  -- lançada pelo app: tem autor
+  update clipping.materias set criado_por = u_membro where url_canonica = 'https://exemplo8.test/tres';
+
   -- c1
   r := r || jsonb_build_object('c1', case
     when has_function_privilege('authenticated', fn, 'execute') and not has_function_privilege('anon', fn, 'execute')
@@ -95,14 +99,15 @@ begin
   -- c2
   r := r || jsonb_build_object('c2', case when exists (
       select 1 from pg_proc p join pg_roles o on o.oid = p.proowner
-       where p.oid = fn and p.prosecdef and p.provolatile = 's' and p.proconfig = array['search_path=""'] and o.rolbypassrls)
+       where p.oid = fn and p.prosecdef and p.provolatile = 's' and p.proconfig = array['search_path=""'] and o.rolbypassrls
+         and pg_get_function_result(p.oid) = 'TABLE(materia_id bigint, tier smallint, subtipo_tier2 text, camada text)')
     then 'ok' else 'FALHOU' end);
 
   -- c3
   t := pg_temp.um(format(ler, 'teste-clip8-a', 'teste-clip8-a'), 'authenticated', u_membro);
   r := r || jsonb_build_object('c3', case when t =
       'setor|1|-|setor;cliente|2|especializado|cliente;veiculo|2|especializado|veiculo;nada|-|-|-;'
-      'propria|2|especializado|materia;sem-subtipo|2|-|materia;tres|3|-|materia'
+      'propria|2|especializado|materia;sem-subtipo|2|-|materia;tres|3|-|materia;um|1|-|materia'
     then 'ok' else 'FALHOU: ' || t end);
 
   -- c4
@@ -117,7 +122,7 @@ begin
       format('update clipping.tier_por_setor set tier = 3 where setor_id = %s and veiculo_id = %s', s_a, v_esp),
       format('delete from clipping.tier_por_setor where setor_id = %s and veiculo_id = %s', s_a, v_esp)] loop
     execute passo;
-    foreach x in array array['teste-clip8-a|0/7', 'teste-clip8-b|0/2'] loop
+    foreach x in array array['teste-clip8-a|0/8', 'teste-clip8-b|0/2'] loop
       t := pg_temp.um(format(comparar, split_part(x, '|', 1)), 'authenticated', u_membro);
       if t <> split_part(x, '|', 2) then falhas := falhas || format(' [%s] %s deu %s;', left(passo, 60), x, t); end if;
     end loop;
@@ -129,7 +134,7 @@ begin
 
   -- c5
   falhas := '';
-  foreach x in array array['''teste-clip8-a''|7', '''teste-clip8-b''|2', '''nao-existe''|0', 'null|0'] loop
+  foreach x in array array['''teste-clip8-a''|8', '''teste-clip8-b''|2', '''nao-existe''|0', 'null|0'] loop
     t := pg_temp.um(format('select count(*)::text from clipping.listar_tiers(%s)', split_part(x, '|', 1)), 'authenticated', u_membro);
     if t <> split_part(x, '|', 2) then falhas := falhas || format(' %s deu %s;', x, t); end if;
   end loop;

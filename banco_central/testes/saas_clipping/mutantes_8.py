@@ -47,6 +47,14 @@ motor.MUTANTES = [
     ("tier_da_tela_antiga", "select m.id, t.tier, t.subtipo_tier2, t.camada\n",
      "select m.id, coalesce(m.tier, (select v.tier_padrao from clipping.veiculos v where v.id = m.veiculo_id)), t.subtipo_tier2, t.camada\n"),
 ]
+motor.MUTANTES += [
+    ("so_ultimos_12_meses", "     and m.excluida_em is null\n", "     and m.excluida_em is null and m.publicado_em > date '2025-12-01'\n"),
+    ("sem_o_tier_1_da_materia", "m.veiculo_id, m.tier) t", "m.veiculo_id, nullif(m.tier, 1::smallint)) t"),
+    ("so_as_da_carga", "     and m.excluida_em is null\n", "     and m.excluida_em is null and m.criado_por is null\n"),
+    ("so_a_repetida_fora", "m.excluida_em is null", "m.motivo_exclusao is distinct from 'repetida'"),
+    ("ordem_por_data", "order by m.id", "order by m.publicado_em, m.id"),
+    ("id_curto", "(materia_id bigint,", "(materia_id integer,"),
+]
 motor.EQUIVALENTES = {}
 
 if __name__ == "__main__":

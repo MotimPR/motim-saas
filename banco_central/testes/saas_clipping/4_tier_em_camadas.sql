@@ -1,13 +1,13 @@
 -- Ensaio da migração saas_clipping_4_tier_em_camadas (MOT-511): o tier em camadas (matéria, cliente, setor, veículo),
 -- o subtipo do Tier 2, os curadores, o histórico da régua e quem lê e quem escreve.
--- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_4, com ou sem a 5, a 6 e a 7 (o c2 e
+-- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_4, com ou sem a 5, a 6, a 7 e a 8 (o c2 e
 -- o c4 somam só o que cada uma cria), numa chamada só (o run_local.sh faz isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
 -- teste-clip4*@motim.cc e de um domínio inventado, ids 00000000-0000-4000-8000-0000000e...., clientes "teste-clip4-*",
 -- setores "Setor de teste 4 ..." e veículos "Veículo de teste 4 ...".
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping (as novas incluídas)
---   c2 authenticated executa exatamente as 4 rotas de antes, tier_efetivo e as 5 definir_* (e as da 5, da 6 e da 7, se aplicadas); anon e public nenhuma
+--   c2 authenticated executa exatamente as 4 rotas de antes, tier_efetivo e as 5 definir_* (e as da 5, da 6, da 7 e da 8, se aplicadas); anon e public nenhuma
 --      função de clipping; service_role nenhuma das novas
 --   c3 tier_efetivo e e_curador security definer stable; definir_* security definer volatile; todas com search_path
 --      vazio e dono com bypassrls; tier_calculado security invoker stable com search_path vazio

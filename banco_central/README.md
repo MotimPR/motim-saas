@@ -168,7 +168,7 @@ bash banco_central/testes/saas_clipping/run_local.sh 6 7      # ensaio 7 (saas_c
 python -I banco_central/testes/saas_clipping/mutantes_7.py    # usa o motor do mutantes_6.py
 ```
 
-**O tier de todas as matérias do cliente** (`saas_clipping_8_tier_em_lote`, MOT-519; `migracoes/a_aplicar/saas_clipping_8_tier_em_lote.sql`, ainda não aplicada). `clipping.listar_tiers(marca)` devolve, só para membro, uma linha por matéria não excluída do cliente com o mesmo tier, subtipo e camada de `clipping.tier_efetivo`. A tela lê daqui em vez de calcular, para não divergir do banco quando houver exceção gravada.
+**O tier de todas as matérias do cliente** (`saas_clipping_8_tier_em_lote`, MOT-519; `migracoes/20261224231622_saas_clipping_8_tier_em_lote.sql`, aplicada em 24/12/2026). `clipping.listar_tiers(marca)` devolve, só para membro, uma linha por matéria não excluída do cliente com o mesmo tier, subtipo e camada de `clipping.tier_efetivo`. A tela lê daqui em vez de calcular, para não divergir do banco quando houver exceção gravada.
 
 ```bash
 bash banco_central/testes/saas_clipping/run_local.sh 4 8      # ensaio 8 (saas_clipping_8), pede o 4 na mesma chamada

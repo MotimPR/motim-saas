@@ -1,12 +1,12 @@
 -- Ensaio da migração saas_clipping_5_entrevista_porta_voz_pauta (MOT-512): a participação do cliente na matéria, os
 -- porta-vozes com papel, as pautas com origem, e quem lê e quem escreve.
--- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_5, com ou sem a 6 e a 7 (o c2 soma só
+-- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_5, com ou sem a 6, a 7 e a 8 (o c2 soma só
 -- o que cada uma cria), numa chamada só (o run_local.sh faz isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
 -- teste-clip5*@motim.cc e de um domínio inventado, ids 00000000-0000-4000-8000-0000000f...., clientes "teste-clip5-*".
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping
---   c2 authenticated executa exatamente as rotas de antes e as 7 novas (e as da 6 e da 7, se aplicadas); há uma só incluir_materia e uma só
+--   c2 authenticated executa exatamente as rotas de antes e as 7 novas (e as da 6, da 7 e da 8, se aplicadas); há uma só incluir_materia e uma só
 --      corrigir_materia; anon e public nenhuma; service_role nenhuma das novas nem das recriadas
 --   c3 as rotas são security definer (leitura stable, escrita volatile), a interna é security invoker, todas com
 --      search_path vazio e dono com bypassrls
