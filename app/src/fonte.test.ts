@@ -78,6 +78,23 @@ describe("Links de PR: o tier efetivo das matérias (MOT-519)", () => {
   });
 });
 
+describe("Links de PR: participações, porta-vozes e pautas (MOT-519)", () => {
+  it("lê as três funções do cliente, em páginas, e uma falha derruba a leitura", async () => {
+    resposta.linhas = materias(1001);
+    resposta.chamadas = [];
+    const c = await fonteSupabase.lerCadastro("motim");
+    expect([c.participacoes.length, c.portaVozes.length, c.pautas.length]).toEqual([1001, 1001, 1001]);
+    const funcoes = new Set((resposta.chamadas as unknown[][]).map((x) => JSON.stringify(x)));
+    expect([...funcoes].sort()).toEqual(["listar_participacoes", "listar_pautas", "listar_porta_vozes"].map((f) => JSON.stringify(["clipping", f, { p_marca: "motim" }])));
+    try {
+      resposta.erroDaPagina = { message: "ausente", code: "PGRST202" };
+      expect(await fonteSupabase.lerCadastro("motim").catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
+    } finally {
+      resposta.erroDaPagina = null;
+    }
+  });
+});
+
 describe("Links de PR: a leitura não para no teto de linhas da API (MOT-468)", () => {
   it("com 2500 matérias e teto de 1000, chegam as 2500, na ordem, sem repetir", async () => {
     resposta.linhas = materias(2500);

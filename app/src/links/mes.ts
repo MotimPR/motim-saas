@@ -1,4 +1,4 @@
-import type { Audiencia, Materia, TierDaMateria } from "../fonte";
+import type { Audiencia, CadastroDoCliente, Materia, TierDaMateria } from "../fonte";
 import { situacao, tom } from "./materias";
 
 // O mês pronto dos Links de PR (MOT-485; PRD do SaaS, seção 4, funcionalidade 7): os indicadores do relatório mensal
@@ -14,6 +14,9 @@ import { situacao, tom } from "./materias";
 //
 // O tier é o efetivo do banco (clipping.listar_tiers, MOT-519): a regra das camadas mora lá, e aqui nada a recalcula. Em
 // Tier 1 e Tier 2 só conta o tipo matéria (DECIDIDO pelo Felipe em 24/12/2026, MOT-519).
+//
+// Entrevista, porta-voz e pauta vêm do cadastro (MOT-512; D5, D10 e D11 do Felipe em 18/12/2026), nunca do texto livre que
+// a matéria ainda guarda.
 
 // Os campos que clipping.listar_materias devolve além dos que a lista usa (Materia, em fonte.ts). Opcionais: a
 // tela não pode quebrar se a função deixar de mandar algum, e campo ausente conta como não preenchido.
@@ -22,8 +25,6 @@ export interface CamposDoMes {
   alcance?: number | string | null; // só o formulário usa (lancamento.ts); não é audiência medida
   alcance_fonte?: string | null;
   backlink?: boolean | null;
-  porta_voz?: string | null;
-  pauta?: string | null;
   tipo_presenca?: string | null;
 }
 export type MateriaDoMes = Materia & CamposDoMes;
@@ -55,7 +56,7 @@ export interface AudienciaDoMes {
   meses: string[]; // os meses (AAAA-MM) das medições somadas, do mais antigo ao mais novo, sem repetir
 }
 
-export const TIPO_QUE_TEM_TIER = "materia";
+export const TIPO_MATERIA = "materia"; // o único tipo que conta em tier e em entrevista
 export const CAMADAS = ["materia", "cliente", "setor", "veiculo"] as const;
 
 // Uma linha de tier: quantas matérias, com a cobertura, e quantas cada camada decidiu (só as que decidiram alguma, na
@@ -73,6 +74,28 @@ export interface TiersDoMes {
   outrosTipos: Array<[string, number]>; // as inserções do mês que ficam fora do tier, por tipo de conteúdo
 }
 
+// Entrevista é a matéria publicada em que o porta-voz falou com o jornalista (D5). O banco aceita a marca em outros tipos de
+// conteúdo; esses ficam fora da conta, com a quantidade.
+export interface EntrevistasDoMes extends Coberto<number> {
+  outrosTipos: Array<[string, number]>;
+}
+
+// Quem teve fala na matéria ou a assinou (D10). Com vários na mesma matéria, ela conta uma vez para cada um. Mencionado sem
+// fala sai à parte. Nome null = porta-voz que o cadastro lido não tem.
+export interface PorPortaVoz extends Coberto<Array<[string | null, number]>> {
+  semPortaVoz: number; // matéria classificada e sem porta-voz nenhum, que não é o mesmo que não preenchida
+  mencionados: Array<[string | null, number]>;
+  comVarios: boolean; // alguma matéria contou para mais de um: a soma passa do total
+}
+
+export interface PautaDoMes {
+  nome: string | null; // null = pauta que o cadastro lido não tem
+  origem: string | null;
+  materias: number;
+  entrevistas: number | null; // null = nenhuma matéria da pauta foi classificada
+  backlinks: number | null; // null = nenhuma matéria da pauta tem o backlink marcado
+}
+
 export interface IndicadoresDoMes {
   mes: string; // AAAA-MM
   insercoes: number;
@@ -83,8 +106,9 @@ export interface IndicadoresDoMes {
   tiers: TiersDoMes;
   backlinks: Coberto<number>;
   audiencia: AudienciaDoMes;
-  porPortaVoz: Coberto<Array<[string, number]>>;
-  porPauta: Coberto<Array<[string, number]>>;
+  entrevistas: EntrevistasDoMes;
+  porPortaVoz: PorPortaVoz;
+  porPauta: Coberto<PautaDoMes[]>;
 }
 
 export function mesDe(m: Pick<Materia, "publicado_em">): string {
@@ -94,12 +118,6 @@ export function mesDe(m: Pick<Materia, "publicado_em">): string {
 // Os meses que têm matéria, do mais novo para o mais antigo.
 export function mesesComMateria(materias: Materia[]): string[] {
   return [...new Set(materias.map(mesDe))].sort().reverse();
-}
-
-function texto(v: unknown): string | null {
-  if (typeof v !== "string") return null;
-  const t = v.trim();
-  return t ? t : null;
 }
 
 // O número da medição, zero incluído; negativo ou ilegível não é medição.
@@ -163,16 +181,20 @@ function coberto<T>(materias: MateriaDoMes[], preenchido: (m: MateriaDoMes) => b
   return { valor: com.length ? calcular(com) : null, preenchidas: com.length, total: materias.length };
 }
 
-function contar(valores: string[]): Array<[string, number]> {
-  const n = new Map<string, number>();
+function contar<T extends string | null>(valores: T[]): Array<[T, number]> {
+  const n = new Map<T, number>();
   for (const v of valores) n.set(v, (n.get(v) ?? 0) + 1);
-  return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pt-BR"));
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || (a[0] ?? "").localeCompare(b[0] ?? "", "pt-BR"));
+}
+
+function tiposForaDaConta(ms: MateriaDoMes[]): Array<[string, number]> {
+  return contar(ms.filter((m) => m.tipo_conteudo !== TIPO_MATERIA).map((m) => m.tipo_conteudo));
 }
 
 // Os tiers das matérias do mês. Tier fora de 1 a 3 conta como sem tier; matéria que a leitura não trouxe vai para naoLidas.
 function tiersDoMes(doMes: MateriaDoMes[], tiers: TierDaMateria[]): TiersDoMes {
   const porId = new Map(tiers.map((t) => [t.materia_id, t]));
-  const contam = doMes.filter((m) => m.tipo_conteudo === TIPO_QUE_TEM_TIER);
+  const contam = doMes.filter((m) => m.tipo_conteudo === TIPO_MATERIA);
   const comTier = contam.flatMap((m) => {
     const t = porId.get(m.id);
     return t && (t.tier === 1 || t.tier === 2 || t.tier === 3) ? [t] : [];
@@ -193,11 +215,58 @@ function tiersDoMes(doMes: MateriaDoMes[], tiers: TierDaMateria[]): TiersDoMes {
     regional: linha((t) => t.tier === 2 && subtipo(t) === "regional_premium"),
     semSubtipo: linha((t) => t.tier === 2 && subtipo(t) === null),
     naoLidas: contam.filter((m) => !porId.has(m.id)).length,
-    outrosTipos: contar(doMes.filter((m) => m.tipo_conteudo !== TIPO_QUE_TEM_TIER).map((m) => m.tipo_conteudo)),
+    outrosTipos: tiposForaDaConta(doMes),
   };
 }
 
-export function indicadoresDoMes(materias: MateriaDoMes[], mes: string, audiencias: Audiencia[] = [], tiers: TierDaMateria[] = []): IndicadoresDoMes {
+const CADASTRO_VAZIO: CadastroDoCliente = { participacoes: [], portaVozes: [], pautas: [] };
+
+function cadastroDoMes(doMes: MateriaDoMes[], cadastro: CadastroDoCliente): Pick<IndicadoresDoMes, "entrevistas" | "porPortaVoz" | "porPauta"> {
+  const porId = new Map(cadastro.participacoes.map((p) => [p.materia_id, p]));
+  const classificada = (m: MateriaDoMes) => (porId.get(m.id)?.participacao ?? null) !== null;
+  const entrevista = (m: MateriaDoMes) => porId.get(m.id)?.participacao === "entrevista";
+  const eMateria = (m: MateriaDoMes) => m.tipo_conteudo === TIPO_MATERIA;
+  const contarEntrevistas = (ms: MateriaDoMes[]) => coberto(ms.filter(eMateria), classificada, (com) => com.filter(entrevista).length);
+
+  const nomeDe = new Map(cadastro.portaVozes.map((p) => [p.id, p.nome]));
+  const vozes = (m: MateriaDoMes) => porId.get(m.id)?.porta_vozes ?? [];
+  const comFala = (m: MateriaDoMes) => vozes(m).filter((v) => v.papel !== "mencionado");
+  const nomes = (vs: Array<{ id: number }>) => vs.map((v) => nomeDe.get(v.id) ?? null);
+
+  const pautaDe = new Map(cadastro.pautas.map((p) => [p.id, p]));
+  const idDaPauta = (m: MateriaDoMes) => porId.get(m.id)?.pauta_id ?? null;
+  const porPauta = (com: MateriaDoMes[]): PautaDoMes[] =>
+    [...new Set(com.map((m) => idDaPauta(m)!))]
+      .map((id) => {
+        const ms = com.filter((m) => idDaPauta(m) === id);
+        const p = pautaDe.get(id);
+        return { nome: p?.nome ?? null, origem: p?.origem ?? null, materias: ms.length, entrevistas: contarEntrevistas(ms).valor, backlinks: contarBacklinks(ms).valor };
+      })
+      .sort((a, b) => b.materias - a.materias || (a.nome ?? "").localeCompare(b.nome ?? "", "pt-BR"));
+
+  return {
+    entrevistas: { ...contarEntrevistas(doMes), outrosTipos: tiposForaDaConta(doMes.filter(entrevista)) },
+    porPortaVoz: {
+      ...coberto(doMes, (m) => classificada(m) || vozes(m).length > 0, (com) => contar(com.flatMap((m) => nomes(comFala(m))))),
+      semPortaVoz: doMes.filter((m) => classificada(m) && vozes(m).length === 0).length,
+      mencionados: contar(doMes.flatMap((m) => nomes(vozes(m).filter((v) => v.papel === "mencionado")))),
+      comVarios: doMes.some((m) => comFala(m).length > 1),
+    },
+    porPauta: coberto(doMes, (m) => idDaPauta(m) !== null, porPauta),
+  };
+}
+
+function contarBacklinks(ms: MateriaDoMes[]): Coberto<number> {
+  return coberto(ms, (m) => typeof m.backlink === "boolean", (com) => com.filter((m) => m.backlink === true).length);
+}
+
+export function indicadoresDoMes(
+  materias: MateriaDoMes[],
+  mes: string,
+  audiencias: Audiencia[] = [],
+  tiers: TierDaMateria[] = [],
+  cadastro: CadastroDoCliente = CADASTRO_VAZIO,
+): IndicadoresDoMes {
   const doMes = materias.filter((m) => mesDe(m) === mes);
   const ano = mes.slice(0, 4);
   const insercoesNoAno = materias.filter((m) => {
@@ -212,9 +281,8 @@ export function indicadoresDoMes(materias: MateriaDoMes[], mes: string, audienci
     linksVivos: coberto(doMes, checadaDeFato, (ms) => ms.filter((m) => situacao(m) === "viva").length),
     insercoesNoAno,
     tiers: tiersDoMes(doMes, tiers),
-    backlinks: coberto(doMes, (m) => typeof m.backlink === "boolean", (ms) => ms.filter((m) => m.backlink === true).length),
+    backlinks: contarBacklinks(doMes),
     audiencia: audienciaDoMes(doMes.map((m) => m.veiculo), audiencias, mes),
-    porPortaVoz: coberto(doMes, (m) => texto(m.porta_voz) !== null, (ms) => contar(ms.map((m) => texto(m.porta_voz)!))),
-    porPauta: coberto(doMes, (m) => texto(m.pauta) !== null, (ms) => contar(ms.map((m) => texto(m.pauta)!))),
+    ...cadastroDoMes(doMes, cadastro),
   };
 }

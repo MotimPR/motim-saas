@@ -138,7 +138,7 @@
       "tier_sem": "Falta o tier nas matérias e nos veículos.",
       "tier_relendo": "Carregando o tier de {n} de {total} matérias…",
       "tier_nao_lidas": "Tier não lido em {n} de {total} matérias, porque a lista mudou durante a leitura. Recarregue a página.",
-      "tier_sem_materia": "Nenhuma inserção do mês é do tipo matéria, o único que conta aqui.",
+      "sem_materia": "Nenhuma inserção do mês é do tipo matéria, o único que conta aqui.",
       "tier_camadas": "Quem decidiu o tier: {lista}.",
       "camadas": {
         "materia": "a própria matéria",
@@ -147,10 +147,10 @@
         "veiculo": "padrão do veículo"
       },
       "tier_sem_subtipo": "O tier foi marcado na matéria, e falta dizer se o veículo é especializado ou regional premium.",
-      "tier_fora": "Fora da conta: {lista}.",
+      "fora_da_conta": "Fora da conta: {lista}.",
       "tier_carregando": "Carregando o tier das matérias…",
       "tier_erro": "Não deu para ler o tier das matérias agora. Recarregue a página em instantes.",
-      "entrevistas_sem": "O cadastro ainda não tem como marcar uma entrevista.",
+      "entrevistas_sem": "Falta dizer, nas matérias do mês, como o cliente participou.",
       "backlinks_sem": "Falta marcar o backlink nas matérias.",
       "audiencia": "Tráfego de busca estimado no Brasil (Semrush), cada site contado uma vez; site que é parte de um portal já contado não soma. Medição de {meses}.",
       "audiencia_sem": "Sem tráfego de busca estimado no Brasil (Semrush): estes veículos não têm medição no mês nem nos {meses} meses anteriores, ou a mais recente deu zero.",
@@ -160,7 +160,23 @@
       "audiencia_erro": "Não deu para ler as medições de audiência agora. Recarregue a página em instantes.",
       "meta_sem": "A meta do cliente ainda não está cadastrada.",
       "porta_voz_sem": "Falta o porta-voz nas matérias.",
+      "ninguem_com_fala": "nenhum com fala",
+      "sem_porta_voz": "Sem porta-voz: {n}.",
+      "nao_preenchido": "Não preenchido: {n}.",
+      "so_mencionados": "Só mencionados, sem fala: {lista}.",
+      "porta_voz_varios": "Matéria com mais de um porta-voz conta para cada um, então a soma pode passar do total.",
+      "fora_do_cadastro": "fora do cadastro",
+      "cadastro_carregando": "Carregando o cadastro de porta-vozes e pautas…",
+      "cadastro_erro": "Não deu para ler o cadastro de porta-vozes e pautas agora. Recarregue a página em instantes.",
       "pauta_sem": "Falta a pauta nas matérias.",
+      "pautas": "Pautas: {n}",
+      "pauta_item": "{nome} ({origem}). Matérias: {materias}. Entrevistas: {entrevistas}. Backlinks: {backlinks}.",
+      "origens": {
+        "proativa": "proativa",
+        "reativa": "reativa",
+        "oportunidade": "oportunidade",
+        "espontanea": "espontânea"
+      },
       "lista_item": "{nome} ({n})"
     }
   },

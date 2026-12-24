@@ -18,7 +18,7 @@ import {
   type Textos,
 } from "./materias";
 import { tipoDeLink } from "./tiposDeLink";
-import { MesPronto, type CargaDaAudiencia, type CargaDosTiers } from "./MesPronto";
+import { MesPronto, type CargaDaAudiencia, type CargaDoCadastro, type CargaDosTiers } from "./MesPronto";
 import { Formulario } from "./Formulario";
 
 // O módulo Links de PR (MOT-465; PRD do SaaS, seção 4, funcionalidades 2 a 5, para a persona Malu): escolher o cliente
@@ -45,6 +45,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   const [carga, setCarga] = useState<Carga<Materia[]>>({ tipo: "carregando" });
   const [audiencias, setAudiencias] = useState<CargaDaAudiencia>({ tipo: "carregando" });
   const [tiers, setTiers] = useState<CargaDosTiers>({ tipo: "carregando" });
+  const [cadastro, setCadastro] = useState<CargaDoCadastro>({ tipo: "carregando" });
   const [versao, setVersao] = useState(0);
   const [filtros, setFiltros] = useState<Filtros>(SEM_FILTRO);
   const [edicao, setEdicao] = useState<Edicao>({ tipo: "fechada" });
@@ -119,6 +120,20 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     fonte.listarTiers(marca).then(
       (valor) => vivo && setTiers({ tipo: "pronto", valor }),
       () => vivo && setTiers({ tipo: "erro" }),
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [fonte, marca, versao]);
+
+  // As participações, os porta-vozes e as pautas do cliente (MOT-519), também à parte e relidas a cada gravação.
+  useEffect(() => {
+    if (marca === null) return;
+    let vivo = true;
+    setCadastro((atual) => (atual.tipo === "pronto" && versao > 0 ? atual : { tipo: "carregando" }));
+    fonte.lerCadastro(marca).then(
+      (valor) => vivo && setCadastro({ tipo: "pronto", valor }),
+      () => vivo && setCadastro({ tipo: "erro" }),
     );
     return () => {
       vivo = false;
@@ -231,7 +246,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     <>
       {cabecalho}
       <div className="edicao-links">{painelDeEdicao}</div>
-      <MesPronto materias={materias} audiencias={audiencias} tiers={tiers} textos={T.mes} tipos={T.tipos} />
+      <MesPronto materias={materias} audiencias={audiencias} tiers={tiers} cadastro={cadastro} textos={T.mes} tipos={T.tipos} />
       <ListaDeMaterias
         T={T}
         materias={materias}

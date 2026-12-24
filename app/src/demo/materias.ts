@@ -1,6 +1,6 @@
 // Matérias INVENTADAS para o modo de demonstração e os testes do módulo Links de PR (MOT-465). Veículos e endereços
 // fictícios (domínios .example), da "Marca Exemplo": nenhum nome de cliente nem dado coletado.
-import type { Audiencia, Materia, TierDaMateria } from "../fonte";
+import type { Audiencia, CadastroDoCliente, Materia, TierDaMateria } from "../fonte";
 
 function materia(id: number, campos: Partial<Materia>): Materia {
   return {
@@ -51,3 +51,22 @@ export const TIERS_DEMO: TierDaMateria[] = [
   { materia_id: 6, tier: 2, subtipo_tier2: null, camada: "materia" },
   ...[4, 7, 8, 9, 10, 11, 12].map((materia_id) => ({ materia_id, tier: null, subtipo_tier2: null, camada: null })),
 ];
+
+// Participações, porta-vozes e pautas INVENTADOS (MOT-519). A 4 em diante, salvo a 5, não foram classificadas.
+export const CADASTRO_DEMO: CadastroDoCliente = {
+  portaVozes: [
+    { id: 1, nome: "Pessoa Exemplo", cargo: "Diretora", ativo: true },
+    { id: 2, nome: "Pessoa Modelo", cargo: null, ativo: false },
+  ],
+  pautas: [
+    { id: 1, nome: "Lançamento fictício", origem: "proativa", ativa: true },
+    { id: 2, nome: "Assunto do momento", origem: "oportunidade", ativa: true },
+  ],
+  participacoes: [
+    { materia_id: 1, participacao: "entrevista", pauta_id: 1, porta_vozes: [{ id: 1, papel: "entrevistado" }, { id: 2, papel: "citado_de_material" }] },
+    { materia_id: 2, participacao: "mencao", pauta_id: 1, porta_vozes: [] },
+    { materia_id: 3, participacao: "citacao_de_material", pauta_id: 2, porta_vozes: [{ id: 1, papel: "citado_de_material" }] },
+    { materia_id: 5, participacao: "artigo_assinado", pauta_id: null, porta_vozes: [{ id: 2, papel: "autor" }] },
+    ...[4, 6, 7, 8, 9, 10, 11, 12].map((materia_id) => ({ materia_id, participacao: null, pauta_id: null, porta_vozes: [] })),
+  ],
+};

@@ -1,9 +1,9 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { AUDIENCIAS_DEMO, MATERIAS_DEMO, TIERS_DEMO } from "../demo/materias";
+import { AUDIENCIAS_DEMO, CADASTRO_DEMO, MATERIAS_DEMO, TIERS_DEMO } from "../demo/materias";
 import { LEITURA_DEMO } from "../demo/dados";
-import type { Fonte, TierDaMateria } from "../fonte";
+import type { CadastroDoCliente, Fonte, TierDaMateria } from "../fonte";
 import { fonteCom } from "../testes_apoio";
 import { LinksDePr } from "./LinksDePr";
 import { MesPronto, rotuloDoMes, TEXTOS_MES_PADRAO } from "./MesPronto";
@@ -48,12 +48,11 @@ describe("MesPronto", () => {
 
   it("com dado no cadastro, o indicador acende com a cobertura", () => {
     const ms: MateriaDoMes[] = [
-      { ...MATERIAS_DEMO[0]!, backlink: true, porta_voz: "Pessoa Exemplo" },
+      { ...MATERIAS_DEMO[0]!, backlink: true },
       { ...MATERIAS_DEMO[1]! },
     ];
     render(<MesPronto materias={ms} />);
     expect(valor("backlinks")).toBe("1");
-    expect(valor("porta_voz")).toBe("Pessoa Exemplo (1)");
     expect(document.querySelector('[data-indicador="backlinks"]')!.textContent).toContain("1 de 2 matérias com o dado");
     expect(valor("meta")).toBe(T.sem_dado);
   });
@@ -74,13 +73,14 @@ describe("MesPronto", () => {
     expect(rotuloDoMes(T, "2025-10")).toBe("out/2025");
   });
 
-  it("aparece na página dos Links de PR, acima da lista, com uma leitura de matérias, uma de audiências e uma de tiers", async () => {
+  it("aparece na página dos Links de PR, acima da lista, com uma leitura de matérias, uma de audiências, uma de tiers e uma do cadastro", async () => {
     const fonte = fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO);
     render(<LinksDePr fonte={fonte} />);
     expect(await screen.findByRole("heading", { name: T.titulo })).toBeTruthy();
     expect(fonte.pedidos).toHaveLength(1);
     expect(fonte.pedidosAudiencias).toEqual(["motim"]);
     expect(fonte.pedidosTiers).toEqual(["motim"]);
+    expect(fonte.pedidosCadastro).toEqual(["motim"]);
   });
 });
 
@@ -174,7 +174,7 @@ describe("Tier 1 e Tier 2 na tela (MOT-519)", () => {
     await userEvent.selectOptions(screen.getByLabelText(T.mes), "2026-07");
     for (const c of LINHAS) {
       expect(valor(c)).toBe(T.sem_dado);
-      expect(nota(c)).toContain(T.notas.tier_sem_materia);
+      expect(nota(c)).toContain(T.notas.sem_materia);
       expect(nota(c)).toContain("Fora da conta: Conteúdo de marca: 1.");
     }
     expect(valor("insercoes")).toBe("1");
@@ -233,5 +233,68 @@ describe("Tier 1 e Tier 2 na tela (MOT-519)", () => {
     soltar(TIERS_DEMO);
     await new Promise((r) => setTimeout(r, 0));
     expect(valor("tier1")).toBe(T.sem_dado);
+  });
+});
+
+describe("entrevistas, porta-voz e pauta na tela (MOT-519)", () => {
+  const nota = (chave: string) => document.querySelector(`[data-indicador="${chave}"]`)?.textContent ?? "";
+  const pronto = (campos: Partial<CadastroDoCliente> = {}) => ({ tipo: "pronto" as const, valor: { ...CADASTRO_DEMO, ...campos } });
+  const LINHAS = ["entrevistas", "porta_voz", "pauta"];
+
+  it("mostra a contagem, a nota da contagem cheia, o sem porta-voz e cada pauta com a origem", () => {
+    render(<MesPronto materias={MATERIAS_DEMO} cadastro={pronto()} />);
+    expect(LINHAS.map(valor)).toEqual(["1", "Pessoa Exemplo (1), Pessoa Modelo (1)", "Pautas: 1"]);
+    expect(nota("porta_voz")).toContain(T.notas.porta_voz_varios);
+    expect(nota("porta_voz")).toContain("Sem porta-voz: 1.");
+    expect(nota("porta_voz")).not.toContain("Não preenchido");
+    expect(nota("pauta")).toContain("Lançamento fictício (proativa). Matérias: 2. Entrevistas: 1. Backlinks: sem dado.");
+  });
+
+  it("nada classificado no mês: sem dado nos três, com o motivo", async () => {
+    render(<MesPronto materias={MATERIAS_DEMO} cadastro={pronto()} />);
+    await userEvent.selectOptions(screen.getByLabelText(T.mes), "2026-08");
+    for (const c of LINHAS) expect(valor(c)).toBe(T.sem_dado);
+    expect(nota("entrevistas")).toContain(T.notas.entrevistas_sem);
+    expect(nota("porta_voz")).toContain(T.notas.porta_voz_sem);
+    expect(nota("pauta")).toContain(T.notas.pauta_sem);
+  });
+
+  it("entrevista marcada em conteúdo de marca: sem dado, e a nota diz o que ficou fora", async () => {
+    const participacoes = [{ materia_id: 5, participacao: "entrevista", pauta_id: null, porta_vozes: [{ id: 1, papel: "mencionado" }] }];
+    render(<MesPronto materias={MATERIAS_DEMO} cadastro={pronto({ participacoes })} />);
+    await userEvent.selectOptions(screen.getByLabelText(T.mes), "2026-07");
+    expect(valor("entrevistas")).toBe(T.sem_dado);
+    expect(nota("entrevistas")).toContain("Fora da conta: Conteúdo de marca: 1.");
+    expect(valor("porta_voz")).toBe(T.notas.ninguem_com_fala);
+    expect(nota("porta_voz")).toContain("Só mencionados, sem fala: Pessoa Exemplo (1).");
+  });
+
+  it("parte sem preencher aparece separada do sem porta-voz", () => {
+    const participacoes = CADASTRO_DEMO.participacoes.filter((x) => x.materia_id === 2);
+    render(<MesPronto materias={MATERIAS_DEMO} cadastro={pronto({ participacoes })} />);
+    expect(nota("porta_voz")).toContain("Sem porta-voz: 1. Não preenchido: 1.");
+  });
+
+  it("a leitura do cadastro falha: os três ficam como não lidos, e a página segue", async () => {
+    const fonte: Fonte = { ...fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO), lerCadastro: () => Promise.reject(new Error("caiu")) };
+    render(<LinksDePr fonte={fonte} />);
+    expect(await screen.findAllByText(T.notas.cadastro_erro)).toHaveLength(3);
+    for (const c of LINHAS) expect(valor(c)).toBe(T.nao_lido);
+    expect(valor("insercoes")).toBe("2");
+  });
+
+  it("trocar de cliente lê o cadastro do outro, e a resposta atrasada do anterior não vale", async () => {
+    let soltar: (v: CadastroDoCliente) => void = () => {};
+    const fonte: Fonte = {
+      ...fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO),
+      lerCadastro: (marca) => (marca === "motim" ? new Promise((r) => (soltar = r)) : Promise.resolve({ participacoes: [], portaVozes: [], pautas: [] })),
+    };
+    render(<LinksDePr fonte={fonte} />);
+    await screen.findAllByText(T.notas.cadastro_carregando);
+    await userEvent.selectOptions(screen.getByLabelText("Cliente"), "marca-exemplo");
+    await waitFor(() => expect(valor("entrevistas")).toBe(T.sem_dado));
+    soltar(CADASTRO_DEMO);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(valor("entrevistas")).toBe(T.sem_dado);
   });
 });
