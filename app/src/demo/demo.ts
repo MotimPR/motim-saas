@@ -1,11 +1,12 @@
-// Modo de demonstração (npm run dev:demo): a casca e os módulos Presença em IA, Links de PR e Cockpit sem Supabase, com
-// dados inventados.
+// Modo de demonstração (npm run dev:demo): a casca e os módulos Presença em IA, Links de PR, Cockpit e Sinais sem Supabase,
+// com dados inventados.
 // Mostra também as telas de fora da casca: ?tela=entrar ou ?tela=sem-acesso (e &motivo=fora-do-dominio).
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
 import { CHAT_DEMO, COCKPIT_DEMO, FILA_DEMO, RELACIONAMENTOS_DEMO, TAXAS_DEMO } from "./cockpit";
 import { AUDIENCIAS_DEMO, MATERIAS_DEMO } from "./materias";
 import { PAINEL_DEMO } from "./secoes";
+import { SINAIS_DEMO } from "./sinais";
 
 function estadoPedido(): Estado {
   const p = new URLSearchParams(window.location.search);
@@ -75,6 +76,9 @@ export const fonteDemo: Fonte = {
     if (!dia) return TAXAS_DEMO;
     const de = new Date(Date.parse(dia + "T12:00:00Z") - 29 * 86_400_000).toISOString().slice(0, 10);
     return { ...TAXAS_DEMO, dia, de };
+  },
+  async lerSinais() {
+    return SINAIS_DEMO;
   },
   chat: CHAT_DEMO,
 };

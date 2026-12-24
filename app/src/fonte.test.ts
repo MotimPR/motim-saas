@@ -202,6 +202,30 @@ describe("fonteSupabase.lerTaxas", () => {
   });
 });
 
+// Os Sinais (MOT-558) também: o código do PostgREST chega à tela, que mostra "ainda não liberado".
+describe("fonteSupabase.lerSinais", () => {
+  it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {
+    resposta.atual = { data: null, error: { message: "ausente", code: codigo } };
+    const erro = await fonteSupabase.lerSinais().catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroDeLeitura);
+    expect((erro as InstanceType<typeof ErroDeLeitura>).codigo).toBe(codigo);
+  });
+
+  it("chama cockpit.ler_sinais sem argumento; a linha vem como o JSON; sem linha, null", async () => {
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: [{ sinais: { versao: "sinais_1" } }], error: null };
+    expect(await fonteSupabase.lerSinais()).toEqual({ versao: "sinais_1" });
+    expect(resposta.chamadas).toEqual([["cockpit", "ler_sinais", undefined]]);
+    resposta.atual = { data: [], error: null };
+    expect(await fonteSupabase.lerSinais()).toBeNull();
+  });
+
+  it("resposta que não é lista vira erro de leitura", async () => {
+    resposta.atual = { data: { sinais: {} }, error: null };
+    expect(await fonteSupabase.lerSinais().catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
+  });
+});
+
 describe("Links de PR: clientes e gravação pelas funções do banco (MOT-481)", () => {
   const dados = {
     veiculo: "Jornal Exemplo",
