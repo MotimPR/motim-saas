@@ -5,6 +5,9 @@
 //
 // A conexão é pelo pooler do Supabase em modo transação (porta 6543), que não aceita consulta preparada com nome
 // (prepare: false). Uma conexão por gravação, fechada em seguida: são poucas por minuto e o papel tem teto de 20.
+//
+// O prazo é daqui, não do banco: um banco que aceita a conexão e se cala não derruba nada sozinho (o connect_timeout já
+// passou e o statement_timeout depende de um servidor vivo). Uma gravação desiste em TETO_GRAVACAO_MS mais o fechamento.
 
 import postgres from "postgres";
 import type { Conta } from "./laco.ts";
@@ -25,22 +28,41 @@ export class FalhaRegistro extends Error {
 // (classe 22, 42 ou 55: formato, permissão, já fechada) não melhora com repetição.
 const ESPERAS_MS = [0, 500, 2000];
 const SEM_VOLTA = /^(22|23|42|55)/;
+const TENTATIVA_MS = 8_000;
+export const TETO_GRAVACAO_MS = 15_000;
+export const FECHAMENTO_S = 2;
 
-export function registroPostgres(url: string, op: { ssl?: "require" | false; esperas?: number[] } = {}): Registro {
+// O código do Postgres ou do sistema; sem ele, o nome do erro (é o caso do certificado recusado). Nunca a mensagem.
+export function codigoDe(e: unknown): string {
+  const { code, name } = (e ?? {}) as { code?: unknown; name?: unknown };
+  const c = typeof code === "string" && code ? code : name;
+  return typeof c === "string" && /^[\w.-]{1,40}$/.test(c) ? c : "erro";
+}
+
+type Opcoes = { ssl?: "require" | false; esperas?: number[]; tentativaMs?: number; tetoMs?: number };
+
+export function registroPostgres(url: string, op: Opcoes = {}): Registro {
   async function gravar<T>(consulta: (sql: postgres.Sql) => Promise<T>): Promise<T> {
     let codigo = "sem_conexao";
+    const ate = Date.now() + (op.tetoMs ?? TETO_GRAVACAO_MS);
     for (const espera of op.esperas ?? ESPERAS_MS) {
+      if (Date.now() + espera >= ate) break;
       if (espera) await new Promise((r) => setTimeout(r, espera));
       const sql = postgres(url, {
         max: 1, prepare: false, fetch_types: false, ssl: op.ssl ?? "require", connect_timeout: 8, idle_timeout: 5, onnotice: () => {},
       });
+      let relogio: ReturnType<typeof setTimeout> | undefined;
+      const prazo = new Promise<never>((_, nao) => {
+        relogio = setTimeout(() => nao({ code: "prazo" }), Math.min(op.tentativaMs ?? TENTATIVA_MS, ate - Date.now()));
+      });
       try {
-        return await consulta(sql);
+        return await Promise.race([consulta(sql), prazo]);
       } catch (e) {
-        codigo = String((e as { code?: unknown }).code ?? "erro").slice(0, 40);
+        codigo = codigoDe(e);
         if (SEM_VOLTA.test(codigo)) break;
       } finally {
-        await sql.end({ timeout: 2 }).catch(() => {});
+        clearTimeout(relogio);
+        await sql.end({ timeout: FECHAMENTO_S }).catch(() => {});
       }
     }
     throw new FalhaRegistro(codigo);

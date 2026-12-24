@@ -27,6 +27,11 @@ SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("saas_chat_3_ferramenta
 TESTE = (AQUI / "3_ferramentas_de_leitura.sql").read_text(encoding="utf-8")
 
 BLOQ_ATIV = "      and not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = i.pessoa_id)),\n  fatos"
+INSC = """    from banco_central.{} i
+    left join banco_central.v_cadencias c on c.id = i.cadencia_id
+    left join banco_central.v_estrategias e on e.id = c.estrategia_id
+    where {}
+"""
 FUNCOES = ["ler_atividades_por_estrategia(date, date, text)", "ler_fila_do_chat(date)", "ler_historico_do_chat(bigint)"]
 # (nome, caso que tem de falhar, de, para)
 M = [(f"privilégio padrão fica na {f.split('(')[0]}", "g1", f"revoke all on function cockpit.{f} from public, anon, authenticated, service_role;", "") for f in FUNCOES] + [
@@ -60,6 +65,26 @@ M = [(f"privilégio padrão fica na {f.split('(')[0]}", "g1", f"revoke all on fu
     ("histórico com resposta mascarada", "h4", "q.mascarada_em is not null or r.mascarada_em is not null", "q.mascarada_em is not null"),
     ("histórico sem teto de pares", "h5", "x.n <= 10 and ", ""),
     ("histórico sem teto de caracteres", "h5", " and x.tam <= 40000", ""),
+    ("dia em UTC na resposta", "a1", "(r.recebida_em at time zone 'America/Sao_Paulo')", "(r.recebida_em at time zone 'UTC')"),
+    ("dia em UTC na reunião", "a1", "(re.data_reuniao at time zone 'America/Sao_Paulo')", "(re.data_reuniao at time zone 'UTC')"),
+    ("reunião cancelada conta", "a1", "not in ('cancelada', 'nao_compareceu')", "not in ('nao_compareceu')"),
+    ("reunião sem comparecimento conta", "a1", "not in ('cancelada', 'nao_compareceu')", "not in ('cancelada')"),
+    ("canal em branco vira outro canal", "a1", "coalesce(nullif(btrim(f.canal), ''), 'sem canal')", "coalesce(f.canal, 'sem canal')"),
+    ("cadência excluída some da conta", "a1", "left join banco_central.v_cadencias c on", "join banco_central.v_cadencias c on"),
+    ("estratégia excluída some da conta", "a1", "left join banco_central.v_estrategias e on", "join banco_central.v_estrategias e on"),
+    ("inscrição excluída conta", "a1", INSC.format("v_inscricoes", "i.excluido_em is null"), INSC.format("inscricoes", "true")),
+    ("sem pessoa conta fora do período", "a5", "where b.pes is null and b.tipo = 'toque' and b.d between p_de and v_ate)", "where b.pes is null and b.tipo = 'toque')"),
+    ("toque sem data some calado", "a5", "      'toques', (select count(*) from base b where b.pes is not null and b.d is null and b.tipo = 'toque'),\n", ""),
+    *((f"{t} sem data e sem pessoa conta", "a5", f"b.pes is not null and b.d is null and b.tipo = '{t}'", f"b.d is null and b.tipo = '{t}'") for t in ("toque", "resposta", "reuniao")),
+    ("fila vazia com pessoas nulo", "f1", "coalesce(array_agg(distinct i.pessoa_id), '{}'), count(*)", "array_agg(distinct i.pessoa_id), count(*)"),
+    ("pessoa com dois itens derruba a fila", "f1", "'{}'), count(*) into v_pessoas", "'{}'), count(distinct i.pessoa_id) into v_pessoas"),
+    ("primeira pergunta com pessoas nulo", "h1", "(select c.resposta_id from recentes c)), '{}'::bigint[]);", "(select c.resposta_id from recentes c)), null::bigint[]);"),
+    ("primeira pergunta com mensagens nulo", "h1", "order by c.id) from recentes c), '[]'::jsonb),", "order by c.id) from recentes c), null::jsonb),"),
+    ("histórico para quem deixou de ser membro", "g2", "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n  select m.conversa_id", "  select m.conversa_id"),
+    ("histórico só com o filtro do não quero", "h3", "exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = mp.pessoa_id)",
+     "exists (select 1 from banco_central.inscricoes ix join banco_central.v_respostas rx on rx.inscricao_id = ix.id where ix.pessoa_id = mp.pessoa_id and rx.interesse = 'nao')"),
+    ("par que não volta ocupa lugar", "h5", "from pares p where not p.fora) x\n    where x.n", "from pares p) x\n    where not (select y.fora from pares y where y.id = x.id) and x.n"),
+    ("teto de caracteres sem a pergunta", "h5", "sum(length(p.pergunta) + length(p.resposta))", "sum(length(p.resposta))"),
     ("aplica duas vezes", "t1", "    raise exception 'saas_chat_3: já aplicada';", "    null;"),
     ("aplica sem a saas_chat_1", "t2", "    raise exception 'saas_chat_3: aplique antes a saas_chat_1_historico_e_registro';", "    null;"),
     ("aplica sem a cockpit_4", "t3", "    raise exception 'saas_chat_3: aplique antes a cockpit_4_fila_ajustes';", "    null;"),

@@ -21,7 +21,10 @@ import type { Aberta, Registro } from "./registro.ts";
 
 const ORIGENS = new Set(["https://saas.motim.cc", "http://localhost:5173"]);
 const TETO_CORPO = 32 * 1024; // 4.000 caracteres, com folga para acento e escape
-export const PRAZO_MS = 110_000; // com a gravação, abaixo dos 150 s do plano mais curto do Supabase
+// Contado da chegada do pedido. Somadas a gravação da resposta e a da falha, com o banco mudo (17 s cada), a pergunta acaba
+// em 144 s, abaixo dos 150 s do plano mais curto do Supabase. O limite de lá é do worker, que atende mais de uma pergunta:
+// a que chega num worker velho pode ser cortada antes, e aí quem a fecha é o aviso de desligamento (index.ts).
+export const PRAZO_MS = 110_000;
 const PULSO_MS = 15_000;
 
 export type Deps = {
@@ -32,6 +35,7 @@ export type Deps = {
   vivas: Set<AbortController>; // as perguntas em andamento, para o desligamento da function fechar cada uma
   agora: () => number;
   prazoMs?: number;
+  pulsoMs?: number;
 };
 
 const AVISOS: Record<string, string> = {
@@ -98,6 +102,7 @@ export async function atender(req: Request, d: Deps): Promise<Response> {
   if (req.method !== "POST") return json(req, 405, { erro: "só POST" });
   const autorizacao = req.headers.get("authorization") ?? "";
   if (!/^Bearer \S+$/.test(autorizacao)) return json(req, 401, { erro: "sem login" });
+  const chegada = d.agora();
   const rpc = d.rpc(autorizacao);
   try {
     if ((await rpc("saas", "e_membro", {})) !== true) return json(req, 403, { erro: "sem acesso" });
@@ -161,7 +166,7 @@ export async function atender(req: Request, d: Deps): Promise<Response> {
 
   const controle = new AbortController();
   d.vivas.add(controle);
-  const prazo = setTimeout(() => controle.abort("prazo"), d.prazoMs ?? PRAZO_MS);
+  const prazo = setTimeout(() => controle.abort("prazo"), Math.max(0, (d.prazoMs ?? PRAZO_MS) - (d.agora() - chegada)));
 
   let saida: ReadableStreamDefaultController<Uint8Array> | null = null;
   const bytes = new TextEncoder();
@@ -173,7 +178,7 @@ export async function atender(req: Request, d: Deps): Promise<Response> {
     }
   };
   const evento = (nome: string, dado: unknown) => mandar(`event: ${nome}\ndata: ${JSON.stringify(dado)}\n\n`);
-  const pulso = setInterval(() => mandar(": pulso\n\n"), PULSO_MS);
+  const pulso = setInterval(() => mandar(": pulso\n\n"), d.pulsoMs ?? PULSO_MS);
 
   async function trabalhar(): Promise<void> {
     evento("inicio", ids);

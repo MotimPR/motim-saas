@@ -25,7 +25,7 @@ export const FERRAMENTAS = [
   {
     name: "atividades_por_estrategia",
     description:
-      "Totais de toques, respostas e reuniões em um período de até 31 dias, por estratégia e canal e por dia e canal. Use para comparar estratégias, canais ou semanas. Não traz nomes. Para mais de 31 dias, faça mais de uma consulta.",
+      "Totais de toques, respostas e reuniões em um período de até 31 dias, por estratégia e canal e por dia e canal. As reuniões canceladas e as que não tiveram comparecimento não contam. Use para comparar estratégias, canais ou semanas. Não traz nomes. Para mais de 31 dias, faça mais de uma consulta.",
     input_schema: {
       type: "object",
       properties: {

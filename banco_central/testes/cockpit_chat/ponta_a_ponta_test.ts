@@ -118,6 +118,9 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     for (const q of ["select 1 from saas.chat_mensagens", "select 1 from banco_central.pessoas", "select cockpit.ler_fila_do_chat()", "delete from saas.chat_uso"]) {
       igual(await r.unsafe(q).then(() => "passou", (e) => e.code), "42501", q);
     }
+    // o teste do login no roteiro da PR: a gravação chega à função e só a regra a recusa
+    const roteiro = "select saas_chat.chat_gravar_falha(0, gen_random_uuid(), '[]', 0, 0, 0, 0, 0, null, 'teste')";
+    igual(await r.unsafe(roteiro).then(() => "passou", (e) => `${e.code} ${e.message}`), "22023 chat: pergunta 0 inexistente ou chave errada");
     await r.end();
   });
   for (const a of abertas) await dono`insert into public.ensaio_chaves values (${a.chave})`;

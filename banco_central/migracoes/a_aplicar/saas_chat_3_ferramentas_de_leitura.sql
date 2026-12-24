@@ -75,7 +75,7 @@ begin
     where i.excluido_em is null
       and (v_estrategia is null or lower(e.codigo) = v_estrategia)
       and not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = i.pessoa_id)),
-  fatos as (  -- uma linha por toque enviado, resposta humana ou reunião; d nulo = sem data
+  fatos as (  -- uma linha por toque enviado, resposta humana ou reunião de pé (nem cancelada, nem sem comparecimento); d nulo = sem data
     select 'toque' tipo, t.inscricao_id insc, t.canal, (t.enviado_em at time zone 'America/Sao_Paulo')::date d, false feita
     from banco_central.v_toques t where t.excluido_em is null and t.envio = 'enviado'
     union all
@@ -84,7 +84,8 @@ begin
     union all
     select 'reuniao', re.inscricao_id, re.canal_pedido, (re.data_reuniao at time zone 'America/Sao_Paulo')::date,
            coalesce(re.situacao = 'realizada', false)
-    from banco_central.v_reunioes re where re.excluido_em is null),
+    from banco_central.v_reunioes re
+    where re.excluido_em is null and re.situacao not in ('cancelada', 'nao_compareceu')),
   base as (
     select f.tipo, f.d, f.feita, n.est, n.pes,
            case when lower(btrim(f.canal)) = 'whatsapp' then 'WhatsApp'  -- a Central tem as duas grafias
@@ -117,6 +118,7 @@ begin
         'reunioes', x.reunioes, 'reunioes_realizadas', x.realizadas) order by x.d, x.canal)
       from por_dia x), '[]'::jsonb),
     'fora_do_periodo_por_falta_de_data', jsonb_build_object(
+      'toques', (select count(*) from base b where b.pes is not null and b.d is null and b.tipo = 'toque'),
       'respostas', (select count(*) from base b where b.pes is not null and b.d is null and b.tipo = 'resposta'),
       'reunioes', (select count(*) from base b where b.pes is not null and b.d is null and b.tipo = 'reuniao')),
     'toques_sem_pessoa_ligada', (select count(*) from base b
@@ -125,7 +127,7 @@ end;
 $f$;
 
 comment on function cockpit.ler_atividades_por_estrategia(date, date, text) is
-  'Ferramenta atividades_por_estrategia do chat do Cockpit (MOT-542): toques enviados, respostas humanas e reuniões de um período de até 31 dias (fim no máximo hoje em São Paulo), por estratégia e canal e por dia e canal, com filtro opcional pelo código da estratégia. Só totais, sem pessoa de cockpit.pessoas_bloqueadas() nem inscrição sem pessoa ligada, então pode dar menos que o Painel. Zero linhas para quem não é membro (saas.e_membro).';
+  'Ferramenta atividades_por_estrategia do chat do Cockpit (MOT-542): toques enviados, respostas humanas e reuniões (sem as canceladas e as sem comparecimento) de um período de até 31 dias (fim no máximo hoje em São Paulo), por estratégia e canal e por dia e canal, com filtro opcional pelo código da estratégia. Só totais, sem pessoa de cockpit.pessoas_bloqueadas() nem inscrição sem pessoa ligada, então pode dar menos que o Painel. Zero linhas para quem não é membro (saas.e_membro).';
 
 -- 2. A Fila, com as pessoas que ela traz -----------------------------------------------------------------------------
 
