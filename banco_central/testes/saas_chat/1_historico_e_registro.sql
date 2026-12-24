@@ -93,7 +93,7 @@ declare
   t text; e text; s text; n int; n2 int; q bigint; q2 bigint; a bigint; c bigint; j jsonb; antes jsonb;
   fulana bigint; dobro bigint; dobro2 bigint; conferir bigint[] := '{}'; homonima bigint; outra bigint; emp bigint;
   saem bigint[]; ficam bigint[]; aberta bigint; tardia bigint; x bigint; titulos_fora bigint[];
-  nomes text[]; empresa text; fones text[]; sai boolean; rever boolean; zul bigint; junta bigint; k uuid;
+  nomes text[]; junt text[]; empresa text; fones text[]; sai boolean; rever boolean; zul bigint; junta bigint; k uuid;
 begin
   insert into auth.users (id, email, email_confirmed_at) values
     (m1, 'Qualifica.Um@motim.cc', now()), (m2, 'qualifica.dois@motim.cc', now()), (fora, 'alguem@gmail.com', now());
@@ -246,7 +246,7 @@ begin
     assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, ''Fulana T'')', pg_temp.pk(q))) = '22023', 'stop_reason';
     assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, -1, 0, 0, 0, 0, null, null)', pg_temp.pk(q))) = '22023', 'tokens';
     assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_falha(%s, null, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(a))) = '22023', 'o id de uma resposta';
-    foreach t in array array['null', '''''', ''' ''', 'repeat(''a'', 200001)', 'E''\n''', 'E''\t''', 'E'' \r\n\t \n''', 'U&''\00a0\200b\feff''', 'U&''\2003\3000'''] loop
+    foreach t in array array['null', '''''', ''' ''', 'repeat(''a'', 200001)', 'E''\n''', 'E''\t''', 'E'' \r\n\t \n''', 'U&''\00a0\200b\feff''', 'U&''\2003\3000''', 'U&''\3164\115f\2800\034f\fe0f\+0e0020''', 'E''\x01\x1f\u0085'''] loop
       assert pg_temp.erro(null, 'chat_registro', format('select saas_chat.chat_gravar_resposta(%s, %s, null, null, 0, 0, 0, 0, 0, null, null)', pg_temp.pk(q), t)) = '22023', 'texto ' || t;
     end loop;
     assert (select situacao = 'aberta' from saas.chat_uso where pergunta_id = q), 'segue aberta';
@@ -552,12 +552,21 @@ begin
 
   begin
     truncate saas.chat_conversas cascade;
+    insert into banco_central.empresas (chave, chave_fraca, nome, icp, porte_faixa) values
+      ('linkedin:moinho-verdejante-9z', false, 'Moinho Verdejante Ltda.', 'sim', '51-200'), ('linkedin:jk-9z', false, 'J & K', 'sim', '51-200');
     -- (nomes, empresa, telefones, texto, sai?, vai para revisão?)
     for nomes, empresa, fones, t, sai, rever in values
       (array['Me. Zulmira Prado'], 'Acme', '{}'::text[], 'a Zulmira Prado respondeu?', true, false),
       (array['Me. Zulmira Prado'], 'Acme', '{}', 'Me passa os contatos da Acme?', false, false),
       (array['Zulmira Prado'], 'Acme', '{}', 'F. Prado pediu proposta', false, true),
       (array['Zulmira Prado'], 'Acme', '{}', '1. Zulmira Costa, diretora na Record, com dez anos de casa e muita rede. 3. Pedro, da Acme', false, true),
+      -- o título não sai da comparação: sem ele, "Eng. de Vendas" valeria como "de vendas"
+      (array['Zulmira Prado', 'Eng. de Vendas'], null, '{}', 'Qual a meta de vendas da semana?', false, true),
+      -- o nome de hoje mascara inteiro mesmo quando é igual a uma empresa do banco
+      (array['J & K'], null, '{}', 'a J&K respondeu?', true, false),
+      (array['Dr. da Silva'], null, '{}', 'O Carlos da Silva respondeu?', false, true),
+      -- as palavras vazias também não formam par
+      (array['Zulmira Prado', 'Zulmira Marketing na Acme em SP'], null, '{}', 'Quantos toques na semana em média?', false, false),
       (array['Li Wei'], 'Acme', '{}', 'Eu li o relatório da Acme', false, true),
       (array['Li Wei'], 'Acme', '{}', 'o Wei Li topou', true, false),
       (array['Carla Nunes', 'Head of Marketing at Acme'], null, '{}', 'Quem é o Head of Growth da Natura?', false, true),
@@ -594,29 +603,44 @@ begin
       assert (pg_temp.txt(q) = removido) = sai, format('%s: %L', case when sai then 'escapou' else 'saiu' end, t);
       assert (j -> 'revisar' @> to_jsonb(q)) = rever, format('revisão %s: %L', j -> 'revisar', t);
     end loop;
+    -- o nome de hoje sem palavra nenhuma: o antigo vale em partes por ele, mas não se há um juntado
+    for junt, sai in values ('{}'::text[], true), (array['Beatriz Nunes'], false) loop
+      q := pg_temp.perg(m1, null, 'Quem cuida do marketing hoje na Acme?');
+      j := saas_chat.mascarar_pessoa('{}', array['Z.'], junt, array['Marketing na Acme'], null, '{}', '{}', '{}');
+      assert (pg_temp.txt(q) = removido) = sai and (j -> 'revisar' @> to_jsonb(q)) <> sai, format('nome de hoje sem palavra, juntados %s: %s', junt, j);
+    end loop;
+    -- o juntado de uma palavra só, igual a um cargo: a mensagem vai para a revisão, o resto da conversa não
+    insert into banco_central.pessoas (chave, nome, cargo) values ('linkedin:cargo-de-uma-palavra-9z', 'Beltrano Quatro', 'Marketing');
+    q := pg_temp.perg(m1, null, 'E o marketing?'); q2 := pg_temp.perg(m1, pg_temp.conv(q), 'Quantos toques hoje?');
+    j := saas_chat.mascarar_pessoa('{}', array['Zulmira Prado'], array['Marketing'], '{}', null, '{}', '{}', '{}');
+    assert j -> 'revisar' @> to_jsonb(q) and not j -> 'revisar' @> to_jsonb(q2) and pg_temp.txt(q) <> removido, 'juntado de uma palavra: ' || j;
     r := r || '{"l9":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l9', 'FALHOU: ' || sqlerrm); end;
 
   begin
     truncate saas.chat_conversas cascade;
     saem := '{}'; conferir := '{}'; ficam := '{}';
-    insert into banco_central.pessoas (chave, nome, cargo) values ('linkedin:outro-cargo-9z', 'Beltrano Dois', 'Gerente Comercial');
+    insert into banco_central.pessoas (chave, nome, cargo) values ('linkedin:outro-cargo-9z', 'Beltrano Dois', 'Gerente Comercial | Vendas'), ('linkedin:mais-um-cargo-9z', 'Beltrano Três', 'Analista de Mídia');
     insert into banco_central.pessoas (chave, nome, empresa_id) values ('linkedin:zpradella-9z', 'Diretora de Vendas na Padoca', emp) returning id into zul;
-    update banco_central.pessoas set nome = 'Zulmira Pradella' where id = zul;   -- o cargo fica como nome antigo do próprio registro
-    -- os juntados: um cargo com a empresa, uma empresa do banco, um cargo do banco e três nomes de verdade
-    foreach t in array array['Marketing na Padoca', 'QUITANDA CHAT', 'Gerente  Comercial', 'Beatriz Cardoso Nunes, MBA', 'Zulmira Souza', 'Zoraide Quental Ma'] loop
+    -- os dois ficam como nome antigo do próprio registro; o segundo é igual a um cargo do banco
+    update banco_central.pessoas set nome = 'Analista de Mídia' where id = zul;
+    update banco_central.pessoas set nome = 'Zulmira Pradella' where id = zul;
+    -- os juntados: um cargo com a empresa, três empresas do banco, um cargo do banco e dois nomes de verdade
+    foreach t in array array['Marketing na Padoca', 'QUITANDA CHAT', 'Moinho Verdejante', 'J&K', 'Gerente  Comercial', 'Beatriz Cardoso Nunes, MBA', 'Zulmira Souza'] loop
       insert into banco_central.pessoas (chave, nome, linkedin_url) values ('salesnav:ACw' || md5(t), t, case when t ~ '^Beatriz' then 'https://www.linkedin.com/in/nunesbeatriz/' end) returning id into junta;
       perform banco_central.juntar_pessoas(zul, junta, 'mesma pessoa', 'teste');
     end loop;
     -- conversa de outra gente: não sai, vai para revisão, e a resposta vai junto
-    foreach t in array array['Quem cuida do marketing hoje na Padoca?', 'Padoca: quem é do marketing?', 'O marketing da Quitanda Chat respondeu?', 'A Quitanda Chat respondeu?',
+    foreach t in array array['Quem cuida do marketing hoje na Padoca?', 'Padoca: quem é do marketing?', 'O marketing da Quitanda Chat respondeu?', 'A Quitanda Chat respondeu?', 'O Moinho Verdejante respondeu?', 'A J & K respondeu?', 'Quem é o analista de mídia da Record?',
                              'Quem é o gerente comercial da Record?', 'Quem é a diretora comercial da Padoca?', 'Quem vai à feira de vendas da Padoca?',
     -- a pessoa, com o nome do juntado em partes: vai para revisão
-                             'a Beatriz Nunes topou?', 'Nunes, Beatriz: qual o cargo?', 'reunião com #BeatrizNunes amanhã', 'a Beatriz da Quitanda Chat topou?', 'a Beatriz topou?', 'e a Souza?', 'a Souza, Zulmira topou?', 'a Zoraide Quental topou?'] loop
+                             'a Beatriz Nunes topou?', 'Nunes, Beatriz: qual o cargo?', 'reunião com #BeatrizNunes amanhã', 'a Beatriz da Quitanda Chat topou?', 'a Beatriz topou?', 'e a Souza?', 'a Souza, Zulmira topou?', 'a Beatriz Cardoso Nunes topou?'] loop
       q := pg_temp.perg(m1, null, t); conferir := conferir || q || pg_temp.resp(q, 'Ainda não.');
     end loop;
+    -- e o que vem depois na mesma conversa, que fala dela sem o nome
+    q := pg_temp.perg(m1, pg_temp.conv(q), 'e onde ela estudou?'); conferir := conferir || q || pg_temp.resp(q, 'Na USP, em 1998.');
     -- sai: o nome inteiro de cada um, o nome de hoje em partes e o perfil do juntado
-    foreach t in array array['a Beatriz Cardoso Nunes topou?', 'A ZULMIRA SOUZA topou?', 'a Zoraide Quental Ma topou?', 'o Marketing na Padoca respondeu?', 'a Diretora de Vendas na Padoca respondeu?', 'a Pradella, Zulmira topou?', 'o perfil nunesbeatriz é dela?'] loop
+    foreach t in array array['a Beatriz Cardoso Nunes MBA topou?', 'A ZULMIRA SOUZA topou?', 'o Marketing na Padoca respondeu?', 'a Diretora de Vendas na Padoca respondeu?', 'a Pradella, Zulmira topou?', 'o perfil nunesbeatriz é dela?'] loop
       q := pg_temp.perg(m1, null, t); saem := saem || q || pg_temp.resp(q, 'Ainda não.');
     end loop;
     -- as palavras vazias do nome não trazem o resto do histórico para a revisão
