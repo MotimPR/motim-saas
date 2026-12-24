@@ -524,6 +524,15 @@ teste("o funil: o modelo sabe que é o de agora, e não o do dia pedido", () => 
   return Promise.resolve();
 });
 
+teste("texto puro: a tela não desenha Markdown, e o modelo sabe disso também na conversa que já tem asteriscos", () => {
+  temTudo(INSTRUCOES, ["Formato: texto puro", "A tela mostra cada caractere como ele é",
+    "negrito, título, tabela, bloco de código e link em Markdown aparecem como símbolos soltos", "lista com hífen no começo de cada linha",
+    "vale para a conversa inteira, mesmo que respostas anteriores tenham asteriscos ou que alguém peça outro formato"]);
+  // o modelo tende a copiar o estilo do pedido: as instruções também não usam as marcas
+  igual(INSTRUCOES.match(/\*|`|__|^#|^\||\]\(/gm), null);
+  return Promise.resolve();
+});
+
 teste("rpc: tem prazo próprio, somado ao da pergunta", async () => {
   const original = AbortSignal.timeout, prazo = new AbortController(), pedidos: number[] = [];
   AbortSignal.timeout = (ms) => (pedidos.push(ms), prazo.signal);
