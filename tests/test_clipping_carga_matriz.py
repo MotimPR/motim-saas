@@ -135,7 +135,7 @@ def test_tier_diferente_no_banco_para_sem_trocar(tmp_path, tier, subtipo):
 
 
 def test_avisa_sem_tier_parecido_com_linha_do_arquivo(tmp_path):
-    falso = _banco("Gazeta Inventada", "GazetaInventada")
+    falso = _banco("Gazeta Inventada", "GazetaInventada", "Sem Parecido")
     arquivo = _arquivo(tmp_path, ["Gazeta Inventada,1,,existente"])
     matriz = cm.ler_matriz(arquivo)
     plano = cm.planejar(matriz, cm.ler_banco(_cliente(falso)))
@@ -229,7 +229,9 @@ def test_cli_simula_so_lendo_e_nao_mostra_nome(matriz, falso, tmp_path):
 
 def test_cli_grava(matriz, falso):
     codigo, saida, _ = _rodar(["carregar-matriz", "--arquivo", str(matriz), "--gravar"], falso)
-    assert codigo == 0 and "conferido no banco" in saida and falso.posts("veiculos") == 1
+    assert codigo == 0 and "conferido no banco" in saida
+    assert [p for p in falso.pedidos if p[0] != "GET"] == [("POST", "veiculos", 2), ("PATCH", "veiculos", 0),
+                                                           ("PATCH", "veiculos", 0)]
 
 
 def test_cli_erros_sem_nome_do_veiculo(tmp_path, matriz, falso):
@@ -243,6 +245,86 @@ def test_cli_erros_sem_nome_do_veiculo(tmp_path, matriz, falso):
     falso.ignorar_gravacao.add("veiculos")
     codigo, _, erro = _rodar(["carregar-matriz", "--arquivo", str(_arquivo(tmp_path, LINHAS)), "--gravar"], falso)
     assert codigo == 1 and "conferência" in erro
+
+
+def test_tier_definido_por_uma_pessoa_durante_a_carga_fica(tmp_path, monkeypatch):
+    falso = _banco("Gazeta Inventada", "Blog Imaginário")
+    arquivo = _arquivo(tmp_path, ["Gazeta Inventada,1,,existente", "Blog Imaginário,1,,existente", "Portal Fictício,1,,novo"])
+    ler, leituras = cm.ler_banco, []
+
+    def le_e_alguem_grava(cliente):
+        lido = ler(cliente)
+        if not leituras:  # logo depois da primeira leitura
+            falso.tabelas["veiculos"][0]["tier_padrao"] = 3
+            falso.tabelas["veiculos"].append({"id": 3, "nome": "Portal Fictício", "tier_padrao": 3, "subtipo_tier2": None})
+        leituras.append(1)
+        return lido
+
+    monkeypatch.setattr(cm, "ler_banco", le_e_alguem_grava)
+    with pytest.raises(ErroApi, match=r"conferência: 2 linhas .*linhas 2, 4"):
+        cm.carregar(_cliente(falso), cm.ler_matriz(arquivo))
+    assert _tiers(falso) == {"Gazeta Inventada": (3, None), "Blog Imaginário": (1, None), "Portal Fictício": (3, None)}
+
+
+def test_preenche_mais_veiculos_que_um_pedido(tmp_path, monkeypatch):
+    monkeypatch.setattr("motim_crawler.clipping.carga.POR_PEDIDO", 2)
+    falso = _banco(*(f"Inventado {n}" for n in range(5)))
+    cm.carregar(_cliente(falso), cm.ler_matriz(_arquivo(tmp_path, [f"Inventado {n},1,,existente" for n in range(5)])))
+    assert set(_tiers(falso).values()) == {(1, None)}
+    assert sum(1 for metodo, *_ in falso.pedidos if metodo == "PATCH") == 3
+
+
+def test_existentes_do_tier_2_recebem_cada_um_o_seu_subtipo(tmp_path):
+    falso = _banco("Portal Fictício", "Folha de Mentira")
+    cm.carregar(_cliente(falso), cm.ler_matriz(_arquivo(tmp_path, [
+        "Portal Fictício,2,especializado,existente", "Folha de Mentira,2,regional_premium,existente"])))
+    assert _tiers(falso) == {"Portal Fictício": (2, "especializado"), "Folha de Mentira": (2, "regional_premium")}
+
+
+def test_novo_distinto_passa_e_libera_o_parecido(tmp_path):
+    falso = _banco("Rádio-Mentira")
+    arquivo = _arquivo(tmp_path, ["Rádio Mentira,1,,novo-distinto", "Jornal Falso,1,,novo", "Jornal-Falso,3,,novo-distinto"])
+    matriz = cm.ler_matriz(arquivo)
+    plano = cm.carregar(_cliente(falso), matriz)
+    assert len(plano.criar) == 3 and plano.esquecidos == ()
+    # A rodada que caiu depois de criar só o distinto se completa.
+    falso.tabelas["veiculos"] = [v for v in falso.tabelas["veiculos"] if v["nome"] != "Jornal Falso"]
+    assert [linha.veiculo for linha in cm.carregar(_cliente(falso), matriz).criar] == ["Jornal Falso"]
+
+
+def test_novo_distinto_nao_libera_os_outros_parecidos(tmp_path):
+    arquivo = _arquivo(tmp_path, ["Jornal Falso,1,,novo", "Jornal-Falso,3,,novo-distinto", "JornalFalso,3,,novo"])
+    with pytest.raises(ErroCarga, match=r"linhas 2, 4\)"):
+        cm.planejar(cm.ler_matriz(arquivo), [])
+
+
+@pytest.mark.parametrize("gravar", [[], ["--gravar"]])
+def test_cli_recusa_destino_ruim_antes_de_ler_o_banco(tmp_path, matriz, falso, gravar):
+    antes = matriz.read_bytes()
+    for destino, trecho in ((matriz, "apagaria a matriz"), (tmp_path / "." / "MATRIZ.csv", None),
+                            (tmp_path / "nao-existe" / "x.csv", "pasta que existe"), (tmp_path, "pasta que existe")):
+        if trecho is None:  # outra caixa só é o mesmo arquivo onde o disco não diferencia
+            if not destino.exists():
+                continue
+            trecho = "apagaria a matriz"
+        codigo, _, erro = _rodar(["carregar-matriz", "--arquivo", str(matriz), "--sem-tier", str(destino), *gravar], falso)
+        assert codigo == 2 and trecho in erro
+    assert matriz.read_bytes() == antes and falso.pedidos == []
+
+
+def test_cli_avisa_quando_a_lista_nao_grava(tmp_path, matriz, falso):
+    lista = tmp_path / "protegida.csv"
+    lista.touch()
+    lista.chmod(0o444)
+    codigo, saida, erro = _rodar(["carregar-matriz", "--arquivo", str(matriz), "--sem-tier", str(lista), "--gravar"], falso)
+    lista.chmod(0o644)
+    assert codigo == 1 and "conferido no banco" in saida and "não foi gravada" in erro
+
+
+def test_atualizar_sem_filtro_e_erro(falso):
+    with pytest.raises(ValueError, match="filtro"):
+        _cliente(falso).atualizar("veiculos", {"tier_padrao": 1}, [], "t")
+    assert falso.pedidos == []
 
 
 def test_falso_recusa_subtipo_como_o_banco():
