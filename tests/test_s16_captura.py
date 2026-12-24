@@ -69,7 +69,7 @@ class Servico:
         if self.falha and self.pedidos >= self.falha[0]:
             if isinstance(self.falha[1], Exception):
                 raise self.falha[1]
-            return RespostaPagina(self.falha[1], r.url, {}, self.falha[2] if len(self.falha) > 2 else b"")
+            return RespostaPagina(self.falha[1], r.url, {"Location": "https://SENTINELA.test/"}, self.falha[2] if len(self.falha) > 2 else b"SENTINELA")
         pedido = json.loads(corpo)
         if pedido["method"] == "initialize":
             return RespostaPagina(200, r.url, {"mcp-session-id": "sessao-1"}, b'data: {"result": {}}\n')
@@ -105,12 +105,13 @@ def test_pagina_fora_de_ordem_nao_para_antes_do_fim():
 
 
 @pytest.mark.parametrize(("falha", "situacao"), [((3, 403), "recusou"), ((3, 429), "recusou"), ((1, 403), "recusou"), ((3, 500), "falhou"),
-                                                 ((3, 302), "falhou"), ((3, 200, b"<html>"), "falhou"), ((3, FalhaRede("TimeoutError")), "falhou")])
-def test_para_no_primeiro_erro(falha, situacao, tmp_path):
+                                                 ((3, 302), "falhou"), ((3, 200, b"<html>SENTINELA"), "falhou"), ((3, FalhaRede("TimeoutError")), "falhou")])
+def test_para_no_primeiro_erro(falha, situacao, tmp_path, capsys):
     s = Servico({"marketing": [[vaga(1)], [vaga(2)]]}, falha=falha)
     assert roda(s, "--saida", str(tmp_path)) == 1 and s.pedidos == falha[0]
     lote = json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))
     assert lote["leituras"][0]["situacao"] == situacao and len(lote["vagas"]) == (falha[0] == 3)
+    assert "SENTINELA" not in "".join(capsys.readouterr())  # nada da resposta vai para o log público
 
 
 def test_robots_proibe_busca_vazia_e_teto_de_paginas(capsys):

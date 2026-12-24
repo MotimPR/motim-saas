@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from motim_crawler import __version__
 from motim_crawler.paginas.cliente import NOME_ROBO
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, _SemRedirecionar, transporte_urllib
-from motim_crawler.s10.cliente import BLOQUEADA, LIDA, ClienteFeeds
+from motim_crawler.s10.cliente import BLOQUEADA, LIDA, REDIRECIONADA, ClienteFeeds
 
 
 def post_urllib(requisicao: Requisicao, corpo: bytes) -> RespostaPagina:
@@ -63,7 +63,9 @@ class Solides:
         self._corpo = json.dumps({"jsonrpc": "2.0", "id": self.cliente.pedidos + 1, "method": metodo, "params": parametros}).encode()
         r = self.cliente.ler(self._url)
         if r.desfecho != LIDA:
-            raise _Parou("recusou" if r.desfecho == BLOQUEADA else "falhou", r.detalhe or r.desfecho)
+            # O detalhe do redirecionamento traz o endereço de destino, que é texto da resposta: fica só o código
+            detalhe = f"http {r.http_status}, redirecionada" if r.desfecho == REDIRECIONADA else r.detalhe or r.desfecho
+            raise _Parou("recusou" if r.desfecho == BLOQUEADA else "falhou", detalhe)
         try:
             texto = r.corpo.decode("utf-8")
             evento = re.search(r"(?m)^data: (\{.*)$", texto)
