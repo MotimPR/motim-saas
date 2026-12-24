@@ -365,11 +365,12 @@ end $t$;
 
 -- A mensagem já enviada ----------------------------------------------------------------------------------------------------
 -- Aprovadas no Cockpit no dia 1, com o Texto 1. Na Central:
---   1 enviada, e o texto muda no dia 2: fica aprovada. No dia 4 o envio é desfeito: volta, porque ninguém aprovou o Texto 2
+--   1 enviada, e o texto muda no dia 2: fica aprovada. No dia 4 só o canal muda, e no dia 5 o envio é desfeito: volta,
+--     porque ninguém aprovou o Texto 2
 --   2 planejada, e no dia 2 o texto muda e ela é enviada: fica. Aprovada de novo no dia 3; o envio desfeito não a derruba
---   3 enviada só pela marca do Cockpit: fica, como a 1, até a marca do envio ser desfeita no dia 4
+--   3 enviada só pela marca do Cockpit: fica, como a 1, até a marca do envio ser desfeita no dia 5
 --   4 planejada, e o texto muda: volta no dia 2                 5 enviada, e o texto e o envio mudam juntos no dia 2: volta
---   6 enviada, e só o canal muda, no dia 2: o texto aprovado é o mesmo, e o envio desfeito no dia 4 não a derruba
+--   6 enviada, e só o canal muda, no dia 2: o texto aprovado é o mesmo, e o envio desfeito no dia 5 não a derruba
 create temp table enviadas (n smallint primary key, texto text default 'Texto 1', canal text default 'LinkedIn', envio text);
 insert into enviadas (n, envio) values (1, 'enviado'), (2, 'planejado'), (3, 'planejado'), (4, 'planejado'), (5, 'enviado'), (6, 'enviado');
 create function pg_temp.carga_enviadas() returns text language sql as $$
@@ -408,16 +409,19 @@ begin
   perform pg_temp.confere('enviadas, dia 3, voltaram', pg_temp.carga_enviadas(), '0');
   perform pg_temp.confere('enviadas, dia 3, nada muda', pg_temp.retrato(), v_antes);
   perform pg_temp.aprova_enviadas('{2}');
-  -- dia 4: os envios são desfeitos
+  -- dia 4: a linha 1 é regravada sem mudar o texto
+  update enviadas set canal = 'E-mail' where n = 1;
+  perform pg_temp.confere('enviadas, dia 4, voltaram', pg_temp.carga_enviadas(), '0');
+  -- dia 5: os envios são desfeitos
   update enviadas set envio = 'planejado';
   update banco_central.toques set envio_cockpit_por = null, envio_cockpit_em = null where toque_n = 3 and id in (select id from pg_temp.toques_enviados());
-  perform pg_temp.confere('enviadas, dia 4, voltaram', pg_temp.carga_enviadas(), '2');
-  perform pg_temp.confere('enviadas, dia 4', pg_temp.le_enviadas(),
+  perform pg_temp.confere('enviadas, dia 5, voltaram', pg_temp.carga_enviadas(), '2');
+  perform pg_temp.confere('enviadas, dia 5', pg_temp.le_enviadas(),
     '1:aguarda:planejado 2:aprovada:planejado 3:aguarda:planejado 4:aguarda:planejado 5:aguarda:planejado 6:aprovada:planejado');
-  -- dia 5: quem voltou continua aguardando
+  -- dia 6: quem voltou continua aguardando
   v_antes := pg_temp.retrato();
-  perform pg_temp.confere('enviadas, dia 5, voltaram', pg_temp.carga_enviadas(), '0');
-  perform pg_temp.confere('enviadas, dia 5, nada muda', pg_temp.retrato(), v_antes);
+  perform pg_temp.confere('enviadas, dia 6, voltaram', pg_temp.carga_enviadas(), '0');
+  perform pg_temp.confere('enviadas, dia 6, nada muda', pg_temp.retrato(), v_antes);
   raise notice 'a mensagem já enviada não volta a aguardar, a não ser que o envio seja desfeito';
 end $t$;
 
@@ -436,7 +440,8 @@ begin
   perform pg_temp.confere('cadência fechada, nada muda', pg_temp.retrato(), v_antes);
   perform pg_temp.confere('cadência fechada, divergências',
     (select string_agg(d->>'tipo', ' ' order by d->>'tipo') from banco_central.cargas c, jsonb_array_elements(c.resumo->'divergencias') d
-      where c.id = (select max(id) from banco_central.cargas)), 'copy_mudou_em_cadencia_fechada toque_mudou_em_cadencia_fechada');
+      -- a Pessoa Enviada não está nesta aba
+      where c.id = (select max(id) from banco_central.cargas) and d->>'tipo' <> 'sumiu_da_aba'), 'copy_mudou_em_cadencia_fechada toque_mudou_em_cadencia_fechada');
   -- com marca: copies 1 e 2, toques 1, 2, 7 e 8. A linha 3 virou divergência e não é contada
   perform pg_temp.confere('cadência fechada, contagens', v_cont::text, jsonb_build_object('copies_do_cockpit', 2, 'copies_diferentes_da_central', 2,
     'toques_do_cockpit', 4, 'toques_diferentes_da_central', 4)::text);
