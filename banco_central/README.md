@@ -232,7 +232,7 @@ python -I banco_central/testes/saas_chat/mutantes_1.py
 
 ### As ferramentas do chat (function `cockpit-chat`, MOT-542)
 
-A `saas_chat_3_ferramentas_de_leitura` (`migracoes/a_aplicar/saas_chat_3_ferramentas_de_leitura.sql`, a aplicar) cria três leituras no esquema `cockpit`, só para membro e com o filtro único `cockpit.pessoas_bloqueadas()`:
+A `saas_chat_3_ferramentas_de_leitura` (aplicada em 24/12/2026) cria três leituras no esquema `cockpit`, só para membro e com o filtro único `cockpit.pessoas_bloqueadas()`:
 
 - **`ler_atividades_por_estrategia(de, ate, estrategia)`:** totais de toques, respostas e reuniões realizadas por estratégia e canal e por dia e canal, em até 31 dias. Reunião pedida ou marcada fica só no funil do Painel, acumulada: o banco não guarda a data da marcação (decisão do Felipe, 24/12/2026). O que não tem data aparece à parte, somado de todo o histórico (sem data e sem pessoa ligada não aparece). Podem dar menos que o Painel, que conta todo mundo, ou mais, porque aqui entram as estratégias encerradas.
 - **`ler_fila_do_chat(dia)`:** a mesma fila da `ler_fila_do_dia` e, à parte, os ids das pessoas dela, que a `chat_gravar_resposta` exige.
