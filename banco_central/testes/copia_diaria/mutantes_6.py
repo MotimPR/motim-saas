@@ -81,7 +81,7 @@ MUTANTES = [
     ("interesse_ja_registrado_avisa", JA_LIDO, "when false then false"),
     ("recusa_com_interesse_registrado_cala", JA_LIDO, "when r.interesse is not null then false"),
     ("bloqueio_da_pessoa_ignorado", PELA_PESSOA, "true"),
-    ("bloqueio_pela_chave_ignorado", PELA_CHAVE, PELA_CHAVE + " or true"),
+    ("bloqueio_pela_chave_ignorado", PELA_CHAVE, PELA_CHAVE.replace("where ", "where false and ")),
     ("bloqueio_so_na_mesma_inscricao", PELA_CHAVE, PELA_CHAVE.replace("iy.chave_contato = ix.chave_contato", "iy.id = ix.id")),
     ("bloqueio_por_recusa_excluida", PELA_CHAVE, PELA_CHAVE.replace("ry.excluido_em is null and ", "")),
     ("bloqueio_por_qualquer_resposta", PELA_CHAVE, PELA_CHAVE.replace(" and ry.interesse = 'nao'", "")),
