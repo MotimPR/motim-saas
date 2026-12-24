@@ -3,8 +3,9 @@
 --
 --   g1  as três funções: definer, stable, search_path vazio, execute só para authenticated
 --   g2  anon não executa (42501); conta logada que não é membro, ou que deixou de ser com a pergunta aberta, recebe zero linhas
---   a1  totais por estratégia e canal e por dia e canal; planejado, automática, inscrição excluída e reunião cancelada ou sem
---       comparecimento não contam; toque, resposta e reunião caem no dia de São Paulo; cadência ou estratégia excluída não some
+--   a1  totais por estratégia e canal e por dia e canal; planejado, automática, inscrição excluída e reunião que não foi
+--       realizada não contam; toque, resposta e reunião caem no dia de São Paulo; cadência ou estratégia excluída ou
+--       encerrada não some
 --   a2  pessoa bloqueada não conta em nada: opt-out, "não quero" em outra inscrição e exclusão marcada
 --   a3  período: nulo, invertido, 32 dias e começo no futuro dão 22023; 31 dias passam; fim no futuro vira hoje
 --   a4  filtro pela estratégia, sem diferenciar maiúscula; código que não existe diz isso
@@ -119,7 +120,8 @@ insert into banco_central.reunioes (inscricao_id, canal_pedido, situacao, data_r
 select pg_temp.ins(k), 'LinkedIn', s, em::timestamptz, 'SENTINELA' from (values
   ('p1', 'realizada', '2026-11-03 18:00+00'), ('p2', 'marcada', '2026-11-03 18:00+00'), ('p2', 'em_agendamento', null),
   ('p1', 'cancelada', '2026-11-03 18:00+00'), ('p1', 'nao_compareceu', '2026-11-03 18:00+00'), ('p2', 'cancelada', null),
-  ('p1', 'marcada', '2026-09-02 02:00+00'), ('nula', 'em_agendamento', null),
+  ('p1', 'realizada', '2026-09-02 02:00+00'), ('nula', 'realizada', null), ('p1', 'realizada', null),
+  ('p2', 'em_agendamento', '2026-11-03 18:00+00'),
   ('p3', 'realizada', '2026-11-03 18:00+00')) v(k, s, em);
 update banco_central.inscricoes set excluido_em = now() where id = pg_temp.ins('exc');
 
@@ -137,32 +139,38 @@ declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; fora uuid := '000000
   j jsonb := pg_temp.ativ(ana, '2026-11-01', '2026-11-30'); h date := (now() at time zone 'America/Sao_Paulo')::date; x jsonb; e text;
 begin
   perform pg_temp.ok('g2', pg_temp.ativ(fora, '2026-11-01', '2026-11-30') is null, 'não membro leu atividades');
-  perform pg_temp.ok('a1', (j -> 'por_dia') @> '[{"dia": "2026-11-01", "canal": "LinkedIn", "toques": 1, "respostas": 0, "reunioes": 0, "reunioes_realizadas": 0}]'
+  perform pg_temp.ok('a1', (j -> 'por_dia') @> '[{"dia": "2026-11-01", "canal": "LinkedIn", "toques": 1, "respostas": 0, "reunioes_realizadas": 0}]'
     and (j -> 'por_dia') @> '[{"dia": "2026-11-03", "canal": "WhatsApp", "toques": 2, "respostas": 0}, {"dia": "2026-11-03", "canal": "sem canal", "toques": 2}]'
-    and (j -> 'por_dia') @> '[{"dia": "2026-11-03", "canal": "LinkedIn", "toques": 1, "respostas": 1, "reunioes": 2, "reunioes_realizadas": 1}]'
+    and (j -> 'por_dia') @> '[{"dia": "2026-11-03", "canal": "LinkedIn", "toques": 1, "respostas": 1, "reunioes_realizadas": 1}]'
     and jsonb_array_length(j -> 'por_dia') = 4 and jsonb_array_length(j -> 'por_estrategia') = 4
-    and (j -> 'por_estrategia') @> '[{"estrategia": "E-UM", "canal": "WhatsApp", "toques": 2}, {"estrategia": "E-DOIS", "canal": "LinkedIn", "toques": 1, "reunioes": 1, "reunioes_realizadas": 0}]', j::text);
+    and (j -> 'por_estrategia') @> '[{"estrategia": "E-UM", "canal": "WhatsApp", "toques": 2}, {"estrategia": "E-DOIS", "canal": "LinkedIn", "toques": 1, "reunioes_realizadas": 0}]', j::text);
   x := pg_temp.ativ(ana, '2026-09-01', '2026-09-01');
-  perform pg_temp.ok('a1', x -> 'por_dia' = '[{"dia": "2026-09-01", "canal": "LinkedIn", "toques": 0, "respostas": 1, "reunioes": 1, "reunioes_realizadas": 0}]', x::text);
+  perform pg_temp.ok('a1', x -> 'por_dia' = '[{"dia": "2026-09-01", "canal": "LinkedIn", "toques": 0, "respostas": 1, "reunioes_realizadas": 1}]', x::text);
   update banco_central.cadencias set excluido_em = now() where codigo = 'C-E-DOIS';
   update banco_central.estrategias set excluido_em = now() where codigo = 'E-UM';
   x := pg_temp.ativ(ana, '2026-11-01', '2026-11-30');
   update banco_central.cadencias set excluido_em = null where codigo = 'C-E-DOIS';
   update banco_central.estrategias set excluido_em = null where codigo = 'E-UM';
-  perform pg_temp.ok('a1', x -> 'por_dia' = j -> 'por_dia' and (x -> 'por_estrategia') @> '[{"estrategia": "sem estratégia", "canal": "LinkedIn", "toques": 2, "reunioes": 2}]', x::text);
+  perform pg_temp.ok('a1', x -> 'por_dia' = j -> 'por_dia' and (x -> 'por_estrategia') @> '[{"estrategia": "sem estratégia", "canal": "LinkedIn", "toques": 2, "reunioes_realizadas": 1}]', x::text);
+  update banco_central.cadencias set situacao = 'encerrada' where codigo = 'C-E-UM';
+  update banco_central.estrategias set situacao = 'encerrada' where codigo = 'E-UM';
+  x := pg_temp.ativ(ana, '2026-11-01', '2026-11-30');
+  update banco_central.cadencias set situacao = 'em_andamento' where codigo = 'C-E-UM';
+  update banco_central.estrategias set situacao = 'em_andamento' where codigo = 'E-UM';
+  perform pg_temp.ok('a1', x = j, 'estratégia encerrada: ' || x::text);
   -- com p3, p4 ou p5 na conta, os toques e as reuniões do LinkedIn na E-UM passariam de 1
-  perform pg_temp.ok('a2', (j -> 'por_estrategia') @> '[{"estrategia": "E-UM", "canal": "LinkedIn", "toques": 1, "respostas": 1, "reunioes": 1, "reunioes_realizadas": 1}]', j::text);
+  perform pg_temp.ok('a2', (j -> 'por_estrategia') @> '[{"estrategia": "E-UM", "canal": "LinkedIn", "toques": 1, "respostas": 1, "reunioes_realizadas": 1}]', j::text);
   foreach e in array array[$q$null, '2026-11-02'$q$, $q$'2026-11-02', null$q$, $q$'2026-11-02', '2026-11-01'$q$, $q$'2026-10-01', '2026-11-01'$q$,
                            format('%L, %L', h + 1, h + 2)] loop
     perform pg_temp.ok('a3', pg_temp.erro(ana, 'authenticated', format('select * from cockpit.ler_atividades_por_estrategia(%s)', e)) = '22023', e);
   end loop;
   perform pg_temp.ok('a3', pg_temp.ativ(ana, '2026-10-02', '2026-11-01') is not null and pg_temp.ativ(ana, h - 2, h + 20) ->> 'ate' = h::text, '31 dias ou fim no futuro');
   x := pg_temp.ativ(ana, '2026-11-01', '2026-11-30', ' E-dois ');
-  perform pg_temp.ok('a4', x -> 'por_estrategia' = '[{"estrategia": "E-DOIS", "canal": "LinkedIn", "toques": 1, "respostas": 0, "reunioes": 1, "reunioes_realizadas": 0}]'
+  perform pg_temp.ok('a4', x -> 'por_estrategia' = '[{"estrategia": "E-DOIS", "canal": "LinkedIn", "toques": 1, "respostas": 0, "reunioes_realizadas": 0}]'
     and (x ->> 'estrategia_existe')::boolean and jsonb_array_length(x -> 'por_dia') = 1 and j -> 'estrategia_existe' = 'null', x::text);
   x := pg_temp.ativ(ana, '2026-11-01', '2026-11-30', 'E-TRES');
   perform pg_temp.ok('a4', x -> 'por_estrategia' = '[]' and x ->> 'estrategia_existe' = 'false', x::text);
-  perform pg_temp.ok('a5', j ->> 'toques_sem_pessoa_ligada' = '1' and j -> 'fora_do_periodo_por_falta_de_data' = '{"toques": 1, "respostas": 1, "reunioes": 1}', j::text);
+  perform pg_temp.ok('a5', j ->> 'toques_sem_pessoa_ligada' = '1' and j -> 'fora_do_periodo_por_falta_de_data' = '{"toques": 1, "respostas": 1, "reunioes_realizadas": 1}', j::text);
   perform pg_temp.ok('a6', j::text !~* 'sentinela', j::text);
 end $$;
 

@@ -4,7 +4,7 @@ Uso, da raiz do repositório:
   python -I banco_central/testes/cockpit_chat/ensaio_3.py             # os casos e as travas da aplicação
   python -I banco_central/testes/cockpit_chat/ensaio_3.py mutantes    # e cada mutante, que tem de morrer no caso dito
 Monta a cadeia inteira com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele), aplica a
-saas_chat_1 e ensaia a saas_chat_3 em cópias desse banco, 4 ao mesmo tempo no mesmo container.
+saas_chat_1 e a saas_chat_2, como em produção, e ensaia a saas_chat_3 em cópias desse banco, 4 ao mesmo tempo no mesmo container.
 As travas: já aplicada (t1), sem a saas_chat_1 (t2), sem a cockpit_4 (t3), outro dono (t4) e sem bypassrls (t5).
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
 """
@@ -37,10 +37,11 @@ FUNCOES = ["ler_atividades_por_estrategia(date, date, text)", "ler_fila_do_chat(
 M = [(f"privilégio padrão fica na {f.split('(')[0]}", "g1", f"revoke all on function cockpit.{f} from public, anon, authenticated, service_role;", "") for f in FUNCOES] + [
     ("atividades sem conferir o membro", "g2", "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n  if p_de", "  if p_de"),
     ("histórico sem conferir o membro nem o autor", "g2", None, None),
-    ("dia em UTC no toque", "a1", "(t.enviado_em at time zone 'America/Sao_Paulo')::date d, false feita", "(t.enviado_em at time zone 'UTC')::date d, false feita"),
+    ("dia em UTC no toque", "a1", "(t.enviado_em at time zone 'America/Sao_Paulo')::date d", "(t.enviado_em at time zone 'UTC')::date d"),
     ("toque planejado conta", "a1", "t.excluido_em is null and t.envio = 'enviado'", "t.excluido_em is null"),
     ("resposta automática conta", "a1", "r.excluido_em is null and r.tipo = 'humana'", "r.excluido_em is null"),
-    ("reunião marcada vira realizada", "a1", "coalesce(re.situacao = 'realizada', false)", "true"),
+    *((f"reunião {s} conta como realizada", "a1", "re.situacao = 'realizada'", f"re.situacao in ('realizada', '{s}')") for s in ("em_agendamento", "marcada", "cancelada", "nao_compareceu")),
+    *((f"{t} encerrada some da conta", "a1", "    where i.excluido_em is null\n      and (v_estrategia", f"    where i.excluido_em is null and {a}.situacao <> 'encerrada'\n      and (v_estrategia") for t, a in (("cadência", "c"), ("estratégia", "e"))),
     ("duas grafias de WhatsApp", "a1", "when lower(btrim(f.canal)) = 'whatsapp'", "when false"),
     ("atividades sem o filtro de LGPD", "a2", BLOQ_ATIV, "),\n  fatos"),
     ("32 dias", "a3", "v_ate - p_de > 30", "v_ate - p_de > 31"),
@@ -67,8 +68,6 @@ M = [(f"privilégio padrão fica na {f.split('(')[0]}", "g1", f"revoke all on fu
     ("histórico sem teto de caracteres", "h5", " and x.tam <= 40000", ""),
     ("dia em UTC na resposta", "a1", "(r.recebida_em at time zone 'America/Sao_Paulo')", "(r.recebida_em at time zone 'UTC')"),
     ("dia em UTC na reunião", "a1", "(re.data_reuniao at time zone 'America/Sao_Paulo')", "(re.data_reuniao at time zone 'UTC')"),
-    ("reunião cancelada conta", "a1", "not in ('cancelada', 'nao_compareceu')", "not in ('nao_compareceu')"),
-    ("reunião sem comparecimento conta", "a1", "not in ('cancelada', 'nao_compareceu')", "not in ('cancelada')"),
     ("canal em branco vira outro canal", "a1", "coalesce(nullif(btrim(f.canal), ''), 'sem canal')", "coalesce(f.canal, 'sem canal')"),
     ("cadência excluída some da conta", "a1", "left join banco_central.v_cadencias c on", "join banco_central.v_cadencias c on"),
     ("estratégia excluída some da conta", "a1", "left join banco_central.v_estrategias e on", "join banco_central.v_estrategias e on"),
@@ -145,10 +144,11 @@ def main():
     e.subir()
     try:
         banco("chat_base", "s01_teste_base")
-        s = e.psql(e.achar("saas_chat_1_historico_e_registro").read_text(encoding="utf-8"), "chat_base", "-1")
-        if s.returncode != 0:
-            print(f"a saas_chat_1 não aplicou: {s.stderr[:500]}")
-            return 1
+        for m in ("saas_chat_1_historico_e_registro", "saas_chat_2_exclusao_ressalvas"):
+            s = e.psql(e.achar(m).read_text(encoding="utf-8"), "chat_base", "-1")
+            if s.returncode != 0:
+                print(f"a {m} não aplicou: {s.stderr[:500]}")
+                return 1
         e.psql("create role outro_dono bypassrls; create role sem_bypass;", "postgres", checar=True)
         r = tudo(SQL, "original")
         for k in [*r, *(k for k in CASOS + TRAVAS if k not in r)]:

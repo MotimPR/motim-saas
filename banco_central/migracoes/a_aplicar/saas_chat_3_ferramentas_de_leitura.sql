@@ -1,7 +1,7 @@
 -- Chat do Cockpit, PR 3: as leituras do banco que a edge function cockpit-chat usa (MOT-542, filho do MOT-497, épico
 -- MOT-212).
--- Nome no Supabase: saas_chat_3_ferramentas_de_leitura. Vem depois da saas_chat_1 e da cockpit_4. O número 2 ficou para a
--- correção da exclusão (MOT-543); esta não depende dela, e a ordem entre as duas não importa.
+-- Nome no Supabase: saas_chat_3_ferramentas_de_leitura. Vem depois da saas_chat_1 e da cockpit_4. Não depende da
+-- saas_chat_2 (MOT-543), que já está aplicada.
 --
 -- O que cria: três funções no esquema cockpit. Nenhuma tabela, visão, política ou grant de tabela. Nenhuma escreve.
 --   1. cockpit.ler_atividades_por_estrategia(de, ate, estrategia): só totais, por estratégia e canal e por dia e canal.
@@ -17,6 +17,11 @@
 --   - as atividades são só totais, mas passam pelo filtro (decisão do DESENHO, MOT-497). Por isso podem dar menos que o
 --     Painel, que conta todo mundo. Inscrição sem pessoa ligada não dá para conferir no filtro: fica fora, e a saída diz
 --     quantos toques do período ficaram fora por isso.
+--
+-- Reuniões (decisão do Felipe, 24/12/2026): por período, só as realizadas. A marcação não tem data no banco (ver a
+-- cockpit_5), então pedidas e marcadas ficam só no funil do Painel. Aqui entram também as estratégias encerradas e as
+-- excluídas; o funil do Painel só conta as que têm cadência em andamento ou em
+-- pausa. Por isso as realizadas podem dar mais que lá.
 --
 -- O histórico só abre com a pergunta já aberta: a função recebe o id da pergunta, confere que ela é de quem chama e que o
 -- uso dela está em aberto. Assim a leitura é sempre depois da hora da pergunta, e a chat_gravar_resposta enxerga qualquer
@@ -75,32 +80,28 @@ begin
     where i.excluido_em is null
       and (v_estrategia is null or lower(e.codigo) = v_estrategia)
       and not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = i.pessoa_id)),
-  fatos as (  -- uma linha por toque enviado, resposta humana ou reunião de pé (nem cancelada, nem sem comparecimento); d nulo = sem data
-    select 'toque' tipo, t.inscricao_id insc, t.canal, (t.enviado_em at time zone 'America/Sao_Paulo')::date d, false feita
+  fatos as (  -- uma linha por toque enviado, resposta humana ou reunião realizada; d nulo = sem data
+    select 'toque' tipo, t.inscricao_id insc, t.canal, (t.enviado_em at time zone 'America/Sao_Paulo')::date d
     from banco_central.v_toques t where t.excluido_em is null and t.envio = 'enviado'
     union all
-    select 'resposta', r.inscricao_id, r.canal, (r.recebida_em at time zone 'America/Sao_Paulo')::date, false
+    select 'resposta', r.inscricao_id, r.canal, (r.recebida_em at time zone 'America/Sao_Paulo')::date
     from banco_central.v_respostas r where r.excluido_em is null and r.tipo = 'humana'
     union all
-    select 'reuniao', re.inscricao_id, re.canal_pedido, (re.data_reuniao at time zone 'America/Sao_Paulo')::date,
-           coalesce(re.situacao = 'realizada', false)
-    from banco_central.v_reunioes re
-    where re.excluido_em is null and re.situacao not in ('cancelada', 'nao_compareceu')),
+    select 'reuniao', re.inscricao_id, re.canal_pedido, (re.data_reuniao at time zone 'America/Sao_Paulo')::date
+    from banco_central.v_reunioes re where re.excluido_em is null and re.situacao = 'realizada'),
   base as (
-    select f.tipo, f.d, f.feita, n.est, n.pes,
+    select f.tipo, f.d, n.est, n.pes,
            case when lower(btrim(f.canal)) = 'whatsapp' then 'WhatsApp'  -- a Central tem as duas grafias
                 else coalesce(nullif(btrim(f.canal), ''), 'sem canal') end canal
     from fatos f join insc n on n.id = f.insc),
   janela as (select * from base b where b.pes is not null and b.d between p_de and v_ate),
   por_estrategia as (
     select j.est, j.canal, count(*) filter (where j.tipo = 'toque') toques,
-           count(*) filter (where j.tipo = 'resposta') respostas, count(*) filter (where j.tipo = 'reuniao') reunioes,
-           count(*) filter (where j.feita) realizadas
+           count(*) filter (where j.tipo = 'resposta') respostas, count(*) filter (where j.tipo = 'reuniao') realizadas
     from janela j group by 1, 2),
   por_dia as (
     select j.d, j.canal, count(*) filter (where j.tipo = 'toque') toques,
-           count(*) filter (where j.tipo = 'resposta') respostas, count(*) filter (where j.tipo = 'reuniao') reunioes,
-           count(*) filter (where j.feita) realizadas
+           count(*) filter (where j.tipo = 'resposta') respostas, count(*) filter (where j.tipo = 'reuniao') realizadas
     from janela j group by 1, 2)
   select jsonb_build_object(
     'versao', 'saas_chat_3',
@@ -111,23 +112,23 @@ begin
       exists (select 1 from banco_central.v_estrategias e where lower(e.codigo) = v_estrategia) end,
     'por_estrategia', coalesce((select jsonb_agg(jsonb_build_object(
         'estrategia', x.est, 'canal', x.canal, 'toques', x.toques, 'respostas', x.respostas,
-        'reunioes', x.reunioes, 'reunioes_realizadas', x.realizadas) order by x.est, x.canal)
+        'reunioes_realizadas', x.realizadas) order by x.est, x.canal)
       from por_estrategia x), '[]'::jsonb),
     'por_dia', coalesce((select jsonb_agg(jsonb_build_object(
         'dia', x.d, 'canal', x.canal, 'toques', x.toques, 'respostas', x.respostas,
-        'reunioes', x.reunioes, 'reunioes_realizadas', x.realizadas) order by x.d, x.canal)
+        'reunioes_realizadas', x.realizadas) order by x.d, x.canal)
       from por_dia x), '[]'::jsonb),
     'fora_do_periodo_por_falta_de_data', jsonb_build_object(
       'toques', (select count(*) from base b where b.pes is not null and b.d is null and b.tipo = 'toque'),
       'respostas', (select count(*) from base b where b.pes is not null and b.d is null and b.tipo = 'resposta'),
-      'reunioes', (select count(*) from base b where b.pes is not null and b.d is null and b.tipo = 'reuniao')),
+      'reunioes_realizadas', (select count(*) from base b where b.pes is not null and b.d is null and b.tipo = 'reuniao')),
     'toques_sem_pessoa_ligada', (select count(*) from base b
       where b.pes is null and b.tipo = 'toque' and b.d between p_de and v_ate));
 end;
 $f$;
 
 comment on function cockpit.ler_atividades_por_estrategia(date, date, text) is
-  'Ferramenta atividades_por_estrategia do chat do Cockpit (MOT-542): toques enviados, respostas humanas e reuniões (sem as canceladas e as sem comparecimento) de um período de até 31 dias (fim no máximo hoje em São Paulo), por estratégia e canal e por dia e canal, com filtro opcional pelo código da estratégia. Só totais, sem pessoa de cockpit.pessoas_bloqueadas() nem inscrição sem pessoa ligada, então pode dar menos que o Painel. Zero linhas para quem não é membro (saas.e_membro).';
+  'Ferramenta atividades_por_estrategia do chat do Cockpit (MOT-542): toques enviados, respostas humanas e reuniões realizadas de um período de até 31 dias (fim no máximo hoje em São Paulo), por estratégia e canal e por dia e canal, com filtro opcional pelo código da estratégia. Só totais, sem pessoa de cockpit.pessoas_bloqueadas() nem inscrição sem pessoa ligada, e com as estratégias encerradas, então pode dar diferente do Painel. Zero linhas para quem não é membro (saas.e_membro).';
 
 -- 2. A Fila, com as pessoas que ela traz -----------------------------------------------------------------------------
 

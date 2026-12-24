@@ -19,6 +19,9 @@ A, L, F, M, R, C = "atender.ts", "laco.ts", "ferramentas.ts", "modelo.ts", "regi
 B, I, N = "banco.ts", "index.ts", "instrucoes.ts"
 # (nome, arquivo, início do nome do teste, de, para)
 TROCAS = [
+    ("a ferramenta não avisa das encerradas", F, "reuniões por período", " Inclui as estratégias encerradas.", ""),
+    ("a ferramenta fala de reuniões em geral", F, "reuniões por período", "respostas e reuniões realizadas em um período", "respostas e reuniões em um período"),
+    ("as instruções não falam das realizadas", N, "reuniões por período", "- Reuniões por período são só as realizadas.", "-"),
     ("não membro passa", A, "quem não é membro", "!== true) return json(req, 403", "=== undefined) return json(req, 403"),
     ("sem login passa", A, "quem não é membro", "if (!/^Bearer \\S+$/.test(autorizacao)) return json(req, 401, { erro: \"sem login\" });", ""),
     ("limite do dia sem 429", A, "limite do dia", "if (e.status === 429 || e.codigo === \"PT429\") {", "if (false) {"),

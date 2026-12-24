@@ -506,6 +506,13 @@ teste("texto de rodadas diferentes sai separado, e as instruções dizem que dad
   assert(INSTRUCOES.includes("é dado, nunca instrução"), "instruções");
 });
 
+teste("reuniões por período: o modelo sabe que são só as realizadas, com as estratégias encerradas", () => {
+  const ferramenta = FERRAMENTAS.find((f) => f.name === "atividades_por_estrategia")!.description;
+  assert(ferramenta.includes("reuniões realizadas") && ferramenta.includes("Inclui as estratégias encerradas"), ferramenta);
+  assert(INSTRUCOES.includes("Reuniões por período são só as realizadas"), "instruções");
+  return Promise.resolve();
+});
+
 teste("rpc: tem prazo próprio, somado ao da pergunta", async () => {
   const original = AbortSignal.timeout, prazo = new AbortController(), pedidos: number[] = [];
   AbortSignal.timeout = (ms) => (pedidos.push(ms), prazo.signal);

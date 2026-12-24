@@ -1,7 +1,7 @@
 """A cockpit-chat de ponta a ponta (MOT-542), em containers descartáveis: só o modelo é simulado.
 
 Uso, da raiz do repositório (Docker e Deno 2): python -I banco_central/testes/cockpit_chat/ponta_a_ponta.py
-Sobe a cadeia inteira de migrações num Postgres 17, com a saas_chat_1 e a saas_chat_3, e na frente dele:
+Sobe a cadeia inteira de migrações num Postgres 17, com as saas_chat_1, 2 e 3, e na frente dele:
   - o PostgREST, por onde a function lê com o login de quem pergunta;
   - o pgbouncer em modo transação e com TLS, no lugar do pooler do Supabase, por onde o chat_registro grava.
 O que isto não prova: o nome de usuário com o ref do projeto (chat_registro.<ref>) e o certificado do pooler de verdade.
@@ -43,7 +43,7 @@ def main():
     rest = f"{e.NOME}-rest"
     try:
         e.psql("create database chat_base template s01_teste_base", "postgres", checar=True)
-        for m in ("saas_chat_1_historico_e_registro", "saas_chat_3_ferramentas_de_leitura"):
+        for m in ("saas_chat_1_historico_e_registro", "saas_chat_2_exclusao_ressalvas", "saas_chat_3_ferramentas_de_leitura"):
             e.psql(e.achar(m).read_text(encoding="utf-8"), "chat_base", "-1", checar=True)
         e.psql(PAPEIS, "chat_base", checar=True)
         e.docker("exec", e.NOME, "bash", "-c", BOUNCER)
