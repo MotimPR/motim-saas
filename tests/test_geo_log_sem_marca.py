@@ -10,8 +10,20 @@ saída do ``run``, o resumo e, como no modo debug, as saídas de passo e os arqu
 texto de uma pergunta, em qualquer um deles reprova. As marcas e as perguntas são inventadas, com palavras que não
 aparecem em mais nada.
 
-O limite: só protege a linha que algum cenário executa. Mensagem nova num ramo raro precisa de um cenário que passe por
-ela, com o trecho dela em ``_conferir_log``.
+O limite: só protege a linha que algum cenário executa, e com um dado que traga o nome. Mensagem nova num ramo raro
+precisa de um cenário que passe por ela, com o trecho dela em ``_conferir_log`` e com a marca no valor que ela poderia
+imprimir: um erro falso sem o nome deixa a linha verde mesmo quando ela vaza.
+
+Nenhum cenário passa por estes ramos (medido em 24/12/2026; ``validar`` e ``resumo``, que o workflow não chama, à parte):
+
+- no começo das CLIs: argumento inválido, chave ou variável de ambiente ausente, ``config/geo.toml`` com erro;
+- na coleta e na classificação: a API do classificador que falha e, da saída inválida dele, tudo o que não é o nome fora
+  da lista; as outras mensagens de ``classificacao.ErroSaida`` também citam o nome, e hoje só vão ao banco;
+- no ``artefato``: chave trocada, pacote inválido e gpg que falha;
+- ao gravar: resposta malformada do banco, parte das conferências depois de gravar, linha de classificação inválida,
+  rodada sem linha gravável e linha que fica fora do banco;
+- parte das validações de pool, links, texto da marca e tipos de fonte;
+- no workflow: o topo da ``main`` em outro commit.
 """
 
 from __future__ import annotations
@@ -262,7 +274,7 @@ def _conferir_log(execucao: Execucao, *trechos: str) -> None:
 
 
 def test_a_execucao_agendada_inteira_nao_diz_o_nome_de_nenhuma_marca(executar):
-    # A primeira marca já foi coletada hoje; a segunda é coletada, com um motor sem chave e outro fora do ar.
+    # A primeira marca já foi coletada hoje; a segunda é coletada, com um motor que recusa o pedido e outro fora do ar.
     e = executar()
     e.job("conferir")
     e.job("rodar")
@@ -276,7 +288,7 @@ def test_a_execucao_agendada_inteira_nao_diz_o_nome_de_nenhuma_marca(executar):
     _conferir_log(
         e, "JA_COLETADAS: 1:2026-12-22 1:2026-12-23 2:2026-12-22\n", "1 dias já coletados são de marca fora dos pools",
         "não é coletada de novo: 1 de 2 marcas (marca 1)", "gravada marca 2, pergunta 1, claude: recebida",
-        "falhou marca 2, pergunta 1, chatgpt: HTTP 401", "classificação em saida_geo",
+        "falhou marca 2, pergunta 1, chatgpt: HTTP 400", "classificação em saida_geo",
         f"marca 2 {DIA}: 8 coletas no banco", f"marca 2 {DIA}: classificações: ", "histórico da marca 1: 2 rodadas",
         "chave pública conferida: ", "artefato cifrado em cifrado/geo-rodada.gpg",
         "artefato desta execução decifrado: 3 arquivos de rodada",
@@ -285,6 +297,10 @@ def test_a_execucao_agendada_inteira_nao_diz_o_nome_de_nenhuma_marca(executar):
     # O nome fica onde tem que ficar: no banco e no painel que o app lê.
     assert {p["leitura"]["marca"]["slug"] for p in e.servidor.tabelas["paineis"]} == {PRIMEIRA, SEGUNDA}
     assert sum(1 for r in e.servidor.tabelas["rodadas"] if (r["marca"], r["rodada"]) == (SEGUNDA, DIA)) == 1
+    # E estava no detalhe que o log corta: sem ele no dado falso, as linhas de falha não provariam nada.
+    detalhes = [r["registro"].get("detalhe") or "" for r in e.servidor.tabelas["respostas"] if r["motor"] == "chatgpt"]
+    assert any(nomes_em(d) for d in detalhes), detalhes
+    assert any(nomes_em(c["erro"] or "") for c in e.servidor.tabelas["chamadas_classificacao"])
 
     # O rótulo que o banco já tem com erro (saída 5) sai num aviso, também sem o nome.
     banco_ = e.servidor
