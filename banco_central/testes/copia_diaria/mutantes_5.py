@@ -64,6 +64,8 @@ MUTANTES = [
     ("protege_fila_sem_envio", "vt.fonte = 'central_fila' and vt.envio = 'enviado' and", "vt.fonte = 'central_fila' and"),
     ("fila_ganha_da_central", "vt.envio = 'enviado' and t->>'envio' is distinct from 'enviado');", "vt.envio = 'enviado');"),
     ("protege_so_do_planejado", "t->>'envio' is distinct from 'enviado');", "t->>'envio' = 'planejado');"),
+    ("nao_protege_do_suspenso", "t->>'envio' is distinct from 'enviado');", "t->>'envio' in ('planejado', 'nao_enviado'));"),
+    ("nao_protege_do_nao_enviado", "t->>'envio' is distinct from 'enviado');", "t->>'envio' in ('planejado', 'suspenso'));"),
     ("enviado_sem_data_apaga", "or (t->>'envio' = 'enviado' and t->>'enviado_em' is null) then", "then"),
     ("enviado_sem_data_so_da_fila", "or (t->>'envio' = 'enviado' and t->>'enviado_em' is null)", "or (vt.fonte = 'central_fila' and t->>'envio' = 'enviado' and t->>'enviado_em' is null)"),
     ("sem_data_fica_sempre", "or (t->>'envio' = 'enviado' and t->>'enviado_em' is null)", "or t->>'enviado_em' is null"),
