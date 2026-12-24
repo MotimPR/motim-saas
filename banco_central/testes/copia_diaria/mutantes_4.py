@@ -17,7 +17,11 @@ motor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motor)
 
 EXCLUIDA = "n := jsonb_set(n, '{inscricao_excluida}', to_jsonb((n->>'inscricao_excluida')::int + 1)); continue;"
-TROCA_RESPOSTA = "delete from respostas x where x.inscricao_id = vi.id and x.excluido_em is null and x.fonte = c_origem;"
+TROCA_RESPOSTA = "delete from respostas where id = q.id;"
+A_MESMA = "where y.toque_id = x.toque_id and y.excluido_em is null and y.fonte = 'central' and y.tipo = 'humana'\n"
+NAO_SEM_A_MESMA = "if q.interesse = 'nao' and q.la is null then\n"
+PASSA_O_NAO = "if q.interesse = 'nao' and q.interesse_la is distinct from 'interessado' then\n"
+SEM_DATA_DA_FILA = "where x.inscricao_id = v_ins and x.toque_id = v_ult_toque and x.fonte = c_origem and x.excluido_em is null and x.recebida_em is null;"
 SO_A_DA_FILA = """           or exists (select 1 from toques t where t.inscricao_id = vi.id and t.excluido_em is null
                        and (t.fonte = 'central' or (t.fonte = c_origem and t.fonte_ref is distinct from p_aba)))) then"""
 
@@ -46,10 +50,31 @@ MUTANTES = [
     ("a_classificar_da_copies", "where x.fonte = c_origem and x.fonte_ref = p_aba and x.interesse", "where x.fonte_ref = p_aba and x.interesse"),
     ("a_classificar_conferencia", "if v_conferir then v_n := v_n + (n->>'respostas_novas')::int; end if;", "null;"),
     ("a_classificar_sem_aviso", "avisos := avisos || jsonb_build_object('tipo', 'resposta_a_classificar'", "ids_antes := avisos || jsonb_build_object('tipo', 'resposta_a_classificar'"),
-    ("nao_quero_nao_passa", "              update respostas set interesse = 'nao'\n", "              update respostas set interesse = interesse\n"),
-    ("nao_quero_vence_interessado", "and y.tipo = 'humana' and y.interesse in ('interessado', 'nao')) then", "and y.tipo = 'humana' and y.interesse in ('nao')) then"),
-    ("nao_quero_perde_do_indicou", "and y.tipo = 'humana' and y.interesse in ('interessado', 'nao')) then", "and y.tipo = 'humana' and y.interesse is not null) then"),
-    ("nao_quero_sem_ninguem_marcar", "and x.fonte = c_origem and x.interesse = 'nao')\n", "and x.fonte = c_origem)\n"),
+    ("sem_perfil_publico_passa", "if not starts_with(vp.chave, 'linkedin:') then\n", "if false then\n"),
+    ("sem_perfil_publico_so_salesnav_sem_link", "if not starts_with(vp.chave, 'linkedin:') then\n", "if vp.linkedin_url is null then\n"),
+    ("link_de_ninguem_passa", "           and (v_por_link is not null\n", "           and (v_por_link is not null) and (true\n"),
+    # a recusa marcada na resposta da fila, quando a Copies assume
+    ("nao_quero_nao_passa", "update respostas set interesse = 'nao' where id = q.la;", "null;"),
+    ("nao_quero_vence_interessado", PASSA_O_NAO, "if q.interesse = 'nao' then\n"),
+    ("nao_quero_perde_do_indicou", PASSA_O_NAO, "if q.interesse = 'nao' and q.interesse_la is null then\n"),
+    ("nao_quero_sem_ninguem_marcar", PASSA_O_NAO, "if q.interesse_la is distinct from 'interessado' then\n"),
+    ("nao_quero_de_outro_toque", A_MESMA, A_MESMA.replace("y.toque_id = x.toque_id", "y.inscricao_id = x.inscricao_id")),
+    ("nao_quero_da_excluida", A_MESMA, A_MESMA.replace("y.excluido_em is null and ", "")),
+    ("nao_quero_da_automatica", A_MESMA, A_MESMA.replace(" and y.tipo = 'humana'", "")),
+    ("nao_quero_da_propria_fila", A_MESMA, A_MESMA.replace("y.fonte = 'central' and ", "")),
+    ("nao_quero_sem_olhar_a_data", "and y.recebida_em >= x.recebida_em\n", "\n"),
+    ("nao_quero_so_data_maior", "and y.recebida_em >= x.recebida_em\n", "and y.recebida_em > x.recebida_em\n"),
+    ("nao_quero_sem_data_passa", "and y.recebida_em >= x.recebida_em\n", "and coalesce(y.recebida_em >= x.recebida_em, true)\n"),
+    ("nao_quero_vai_para_a_antiga", "order by y.recebida_em desc, y.id desc limit 1) m on true", "order by y.recebida_em, y.id limit 1) m on true"),
+    ("nao_quero_nao_fica", NAO_SEM_A_MESMA, "if false then\n"),
+    ("resposta_sem_recusa_fica", NAO_SEM_A_MESMA, "if q.la is null then\n"),
+    ("nao_quero_mantido_sem_contar", "to_jsonb((n->>'nao_quero_mantido')::int + 1)", "to_jsonb((n->>'nao_quero_mantido')::int)"),
+    ("troca_conta_a_que_fica", "'{nao_quero_mantido}', to_jsonb((n->>'nao_quero_mantido')::int + 1)); continue;",
+     "'{nao_quero_mantido}', to_jsonb((n->>'nao_quero_mantido')::int + 1)); n := jsonb_set(n, '{respostas_trocadas}', to_jsonb((n->>'respostas_trocadas')::int + 1)); continue;"),
+    ("troca_sem_resposta_de_gente", "y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central' and y.tipo = 'humana') loop",
+     "y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central') loop"),
+    ("troca_na_aba_desligada", "          continue when v_conferir;\n", "          continue when p_conferir;\n"),
+    ("troca_na_conferencia", "          continue when v_conferir;\n", "          continue when not cfg.ligada;\n"),
     ("repetida_passa", "if v_id = any (v_vistos) then", "if false then"),
     ("nao_devolve_id", "ids := ids || jsonb_build_object('link', r#>>'{campos,linkedin}', 'id', v_id);", "null;"),
     # quem vence
@@ -73,6 +98,8 @@ MUTANTES = [
     ("sem_prazo", "c_prazo_dias constant int := 90;", "c_prazo_dias constant int := 9000;"),
     ("inscreve_sem_toque", "        if v_n = 0 then\n", "        if false then\n"),
     ("sinal_mais_velho", "order by s.criado_em desc, s.id desc limit 1;", "order by s.criado_em, s.id limit 1;"),
+    ("sinal_excluido_vale", "and s.codigo_sinal = cfg.codigo_sinal and s.excluido_em is null\n", "and s.codigo_sinal = cfg.codigo_sinal\n"),
+    ("sinal_de_outro_codigo", "and s.codigo_sinal = cfg.codigo_sinal and s.excluido_em is null\n", "and s.excluido_em is null\n"),
     ("sinal_nao_gravado", "'enviado', q.dia::timestamp at time zone 'America/Sao_Paulo', v_sinal,", "'enviado', q.dia::timestamp at time zone 'America/Sao_Paulo', null,"),
     ("sinal_nao_preenche", "           or (vt.sinal_id is null and v_sinal is not null) then", "           then"),
     ("sinal_troca", "sinal_id = coalesce(sinal_id, v_sinal), carga_id", "sinal_id = v_sinal, carga_id"),
@@ -87,7 +114,14 @@ MUTANTES = [
     ("resposta_repete", "((x.excluido_em is null and x.tipo = 'humana') or x.fonte = c_origem)", "false"),
     ("resposta_excluida_volta", "((x.excluido_em is null and x.tipo = 'humana') or x.fonte = c_origem)", "(x.excluido_em is null and x.tipo = 'humana')"),
     ("resposta_com_data_do_toque", "select o.dia into v_resp_dia from", "select v_ult_dia into v_resp_dia from"),
-    ("resposta_do_reuniao_falta", "if v_and in ('respondeu', 'reuniao')\n", "if v_and in ('respondeu')\n"),
+    ("resposta_do_reuniao_falta", "if v_and in ('respondeu', 'reuniao') and not v_tem_resp then", "if v_and in ('respondeu') and not v_tem_resp then"),
+    ("data_da_resposta_nao_entra", "update respostas set recebida_em = v_resp_dia::timestamp at time zone 'America/Sao_Paulo', carga_id = p_carga_id\n",
+     "update respostas set recebida_em = recebida_em\n"),
+    ("data_da_resposta_de_outro_toque", SEM_DATA_DA_FILA, SEM_DATA_DA_FILA.replace(" and x.toque_id = v_ult_toque", "")),
+    ("data_da_resposta_troca", SEM_DATA_DA_FILA, SEM_DATA_DA_FILA.replace(" and x.recebida_em is null", "")),
+    ("cortado_sempre_a_conferir", "elsif v_and = 'cortado' and v_resp_dia is not null and not v_tem_resp then", "elsif v_and = 'cortado' and not v_tem_resp then"),
+    ("cortado_de_quem_respondeu", "elsif v_and = 'cortado' and v_resp_dia is not null and not v_tem_resp then", "elsif v_and = 'cortado' and v_resp_dia is not null then"),
+    ("cortado_sem_aviso", "avisos := avisos || jsonb_build_object('tipo', 'cortado_a_conferir'", "ids_antes := avisos || jsonb_build_object('tipo', 'cortado_a_conferir'"),
     # a conferência, o erro e as contagens
     ("desligada_grava", "v_conferir := p_conferir or not cfg.ligada;", "v_conferir := p_conferir;"),
     ("conferencia_grava", "v_conferir := p_conferir or not cfg.ligada;", "v_conferir := not cfg.ligada;"),
@@ -99,14 +133,22 @@ MUTANTES = [
     ("apaga_o_resumo_da_carga", "resumo = jsonb_set(coalesce(resumo, '{}'::jsonb), '{filas}',", "resumo = jsonb_set('{}'::jsonb, '{filas}',"),
     ("fora_da_aba_nao_conta", "n := jsonb_set(n, '{fora_da_aba}', to_jsonb(v_n));", "null;"),
     ("cadencia_fechada_passa", "if cadencia_fechada(cfg.cadencia_id)\n", "if false\n"),
+    ("cadencia_excluida_passa", "(c.excluido_em is not null or e.excluido_em is not null)", "(e.excluido_em is not null)"),
+    ("estrategia_excluida_passa", "(c.excluido_em is not null or e.excluido_em is not null)", "(c.excluido_em is not null)"),
+    ("hoje_e_amanha", "v_hoje date := (now() at time zone 'America/Sao_Paulo')::date;", "v_hoje date := (now() at time zone 'America/Sao_Paulo')::date + 1;"),
     ("aba_de_selecao_passa", "if not found or cfg.tipo <> 'cadencia' then", "if not found then"),
     ("sem_autor", "    perform set_config('app.usuario', 'cópia diária da Central (' || p_aba || ')', true);\n", ""),
     # o cadastro, o acesso e a visão do S01
     ("nasce_ligada", "         false, 'Fila do S01.", "         true, 'Fila do S01."),
     ("cadastro_sem_trava", "(tipo = 'cadencia' and cadencia_id is not null and passos is not null", "(tipo = 'cadencia'"),
+    ("cadastro_passos_vazios", "and passos @? '$[0]' and not", "and not"),
+    ("cadastro_passo_sem_numero", "|| !exists(@.toque_n ? (@.type() == \"number\"))", ""),
+    ("cadastro_passo_sem_rotulo", "!exists(@.rotulo ? (@.type() == \"string\" && @ != \"\"))\n                                                   || ", ""),
+    ("cadastro_rotulo_vazio", " && @ != \"\"", ""),
     ("acesso_chave", "revoke all on function banco_central.fila_chave(text) from public, anon, authenticated, service_role;\n", ""),
     ("acesso_leitura", "revoke all on function banco_central.fila_le_observacao(text, jsonb, date) from public, anon, authenticated, service_role;\n", ""),
     ("acesso_gravacao", "revoke all on function banco_central.fila_grava_cadencia(text, jsonb, bigint, boolean) from public, anon, authenticated, service_role;\n", ""),
+    ("visao_sem_security_invoker", "v_s01_avaliacao with (security_invoker = true) as '", "v_s01_avaliacao with (security_invoker = false) as '"),
     ("visao_como_antes", "d := replace(d, c_trocas[i], c_trocas[i + 1]);", "null;"),
     ("visao_planilha_como_formal", "ARRAY[''central''::text, ''central_fila''::text]", "ARRAY[''nenhuma''::text]"),
     ("visao_esquece_a_central", "ARRAY[''central''::text, ''central_fila''::text]", "ARRAY[''central_fila''::text]"),
