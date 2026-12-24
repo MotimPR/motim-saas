@@ -37,7 +37,8 @@
 --      data e, depois da cópia do dia, "Não enviado" (ensaio 7b do 4_fila_de_cadencia.sql). Em cadência fechada, ou para
 --      quem não está na Copies, só a marca do Cockpit (MOT-567) corrige; até ela existir, no banco, com o OK do Felipe.
 --   3. fila_grava_cadencia (a aba "Fila | Sinais CMO"): com o envio marcado, o envio e a data do toque não mudam; o sinal
---      que falta continua sendo preenchido. Sem a marca, o toque anotado na fila volta a enviado.
+--      que falta continua sendo preenchido. Sem a marca, o toque anotado na fila volta a enviado, e a fila só corrige a
+--      data do envio que ela mesma gravou: envio de outra origem, com data, fica com a data dele.
 --
 -- Travas (para com erro e não muda nada): falta a repositorio_20, já foi aplicada, ou um trecho trocado não está na função
 -- exatamente uma vez. Numa transação só (o apply_migration do conector e o psql -1 já fazem assim).
@@ -217,12 +218,14 @@ select pg_temp.trocar_trecho('banco_central.fila_grava_cadencia(text,jsonb,bigin
 $v$,
    $n$        -- MOT-562: com o envio marcado no Cockpit, o envio e a data são os de lá
         elsif (vt.envio_cockpit_em is null and (vt.envio is distinct from 'enviado'
-               or to_char(vt.enviado_em at time zone 'America/Sao_Paulo', 'DD/MM') is distinct from to_char(q.dia, 'DD/MM')))
+               or ((vt.fonte = c_origem or vt.enviado_em is null)
+                   and to_char(vt.enviado_em at time zone 'America/Sao_Paulo', 'DD/MM') is distinct from to_char(q.dia, 'DD/MM'))))
 $n$],
   [$v$            update toques set enviado_em = case when to_char(enviado_em at time zone 'America/Sao_Paulo', 'DD/MM') = to_char(q.dia, 'DD/MM')
 $v$,
    $n$            update toques set envio = case when envio_cockpit_em is null then 'enviado' else envio end,
               enviado_em = case when envio_cockpit_em is not null
+                                                  or (envio = 'enviado' and fonte is distinct from c_origem and enviado_em is not null)
                                                   or to_char(enviado_em at time zone 'America/Sao_Paulo', 'DD/MM') = to_char(q.dia, 'DD/MM')
 $n$]]);
 

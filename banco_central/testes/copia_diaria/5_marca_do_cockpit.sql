@@ -229,7 +229,8 @@ create function pg_temp.fila() returns jsonb language sql as $$
 create function pg_temp.le_fila() returns text language sql as $$
   select concat_ws('|', envio, (now() at time zone 'America/Sao_Paulo')::date - (enviado_em at time zone 'America/Sao_Paulo')::date,
                    to_char(enviado_em at time zone 'America/Sao_Paulo', 'HH24:MI'), case when sinal_id is null then 'sem' else 'com' end)
-    from banco_central.toques where fonte = 'central_fila' $$;
+    from banco_central.toques where inscricao_id = (select i.id from banco_central.inscricoes i join banco_central.cadencias c on c.id = i.cadencia_id
+                                                     where c.nome = 'Cadência da fila') $$;
 with e as (insert into banco_central.empresas (chave, nome, icp, porte_faixa) values ('teste:562', 'Empresa Fila', 'sim', '51-200') returning id)
 insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url)
 select 'linkedin:pessoa-fila-562', 'Pessoa Fila', 'CMO', id, 'https://www.linkedin.com/in/pessoa-fila-562' from e;
@@ -255,7 +256,21 @@ do $t$ begin
   update banco_central.toques set envio = 'nao_enviado' where fonte = 'central_fila';
   perform pg_temp.fila();
   perform pg_temp.confere('fila, dia 5: só o envio diferente', pg_temp.le_fila(), 'enviado|10|00:00|com');
-  raise notice 'a aba de fila respeita a marca de envio';
+  -- envio de outra origem, sem a marca: a data é a dele, e o sinal que falta entra
+  update banco_central.toques set fonte = 'cockpit', sinal_id = null,
+    enviado_em = ((now() at time zone 'America/Sao_Paulo')::date - 9 + time '14:35') at time zone 'America/Sao_Paulo' where fonte = 'central_fila';
+  perform pg_temp.confere('fila, outra origem, contagem', pg_temp.fila()::text, '1');
+  perform pg_temp.confere('fila, outra origem: a data fica', pg_temp.le_fila(), 'enviado|9|14:35|com');
+  perform pg_temp.confere('fila, outra origem, nada a mudar', pg_temp.fila()::text, '0');
+  -- sem data, ou sem o envio, vale o que está anotado na fila
+  update banco_central.toques set enviado_em = null where fonte = 'cockpit';
+  perform pg_temp.fila();
+  perform pg_temp.confere('fila, outra origem sem data', pg_temp.le_fila(), 'enviado|10|00:00|com');
+  update banco_central.toques set envio = 'planejado', enviado_em = enviado_em + interval '1 day' where fonte = 'cockpit';
+  perform pg_temp.fila();
+  perform pg_temp.confere('fila, outra origem sem o envio', pg_temp.le_fila(), 'enviado|10|00:00|com');
+  update banco_central.toques set fonte = 'central_fila' where fonte = 'cockpit';
+  raise notice 'a aba de fila respeita a marca de envio e a data do envio de outra origem';
 end $t$;
 
 -- A Copies assume quem a fila gravou ----------------------------------------------------------------------------------------
