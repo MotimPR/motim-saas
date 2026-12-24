@@ -1,0 +1,309 @@
+-- MOT-562 (repositorio_21): o que foi decidido no Cockpit fica, e o resto segue a Central. Roda sobre a cadeia inteira de
+-- migrações, num banco descartável, e chama as funções de verdade. Só dado inventado.
+--
+-- A tabela aba faz o papel da planilha: cada linha é uma copy ou um toque, e mudar a linha é editar a Central. Cada caso
+-- (o número da copy ou do toque) atravessa vários dias de cópia:
+--   1 sem marca: segue a Central                    2 aprovado no Cockpit, só o canal muda: a aprovação fica
+--   3 aprovado, e o texto muda: volta a aguardar, e o "Aprovado" que já estava na Central não aprova o texto novo
+--   4 ajustar (no toque, com a célula vazia na Central) e 5 cortar, e o texto muda: também voltam
+--   6 enviado no Cockpit, com hora                  7 não enviado no Cockpit, e a Central diz enviado
+--   8 aprovado e enviado no Cockpit, e o texto muda: a aprovação volta, o envio fica
+-- Depois: a marca feita durante a cópia (duas sessões), a cadência fechada, a aba de fila e as travas da migração, que o
+-- roda.sh passa em MIGRACAO_21. Mutantes: mutantes_5.py.
+\set ON_ERROR_STOP on
+\set mig `cat "$MIGRACAO_21"`
+select set_config('teste.mig', :'mig', false) is not null as migracao_lida \gset
+\if :migracao_lida
+\else
+  \quit 3
+\endif
+
+create temp table aba (tipo text, n smallint, texto text default 'Texto 1', canal text default 'LinkedIn', aprovacao text,
+                       envio text default 'planejado', dia date default '2026-12-10', primary key (tipo, n));
+
+create function pg_temp.payload() returns jsonb language sql as $$
+  select jsonb_build_object(
+    'estrategias', jsonb_build_array(jsonb_build_object('codigo', 'sinais_novas_liderancas_marketing', 'nome', 'Estratégia de teste',
+                     'situacao', 'em_andamento', 'aba_central', 'Aba de teste')),
+    'abas_lidas', '["Aba de teste"]'::jsonb, 'fotos', '[]'::jsonb,
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', 'sinais_novas_liderancas_marketing', 'cadencia_padrao', 'Cadência de teste',
+      'copies', (select jsonb_agg(jsonb_build_object('cadencia', 'Cadência de teste', 'toque_n', n, 'texto', texto, 'canal', canal,
+                   'aprovacao', aprovacao, 'ref', 'Aba de teste!C' || n) order by n) from aba where tipo = 'copy'),
+      'inscricoes', jsonb_build_array(jsonb_build_object('cadencia', 'Cadência de teste', 'nome', 'Pessoa Teste', 'empresa', 'Empresa Teste',
+        'andamento', 'Em trabalho', 'slug', 'pessoa-teste', 'ref', 'Aba de teste!P1',
+        'toques', (select jsonb_agg(jsonb_build_object('nome', 'Toque ' || n, 'toque_n', n, 'texto', texto, 'canal', canal,
+                     'aprovacao', aprovacao, 'envio', envio, 'enviado_em', dia, 'ref', 'Aba de teste!T' || n) order by n)
+                   from aba where tipo = 'toque')))))) $$;
+-- as contagens da cópia do dia, só de copies e de toques
+create function pg_temp.carga() returns jsonb language sql as $$
+  select coalesce(jsonb_object_agg(k, v), '{}'::jsonb)
+    from jsonb_each(banco_central.carga_central_diaria(pg_temp.payload(), 'teste MOT-562')->'contagens') x(k, v) where k ~ '^(copies|toques)_' $$;
+-- texto|canal|aprovação|vista|quem aprovou, e no toque |envio|quando|quem enviou ('-' é nulo)
+create function pg_temp.le(p_tipo text, p_n int) returns text language sql as $$
+  select concat_ws('|', texto, canal, coalesce(aprovacao, '-'), coalesce(aprovacao_vista, '-'), coalesce(aprovacao_cockpit_por, '-'))
+    from banco_central.copies where p_tipo = 'copy' and toque_n = p_n and excluido_em is null
+  union all
+  select concat_ws('|', texto, canal, coalesce(aprovacao, '-'), coalesce(aprovacao_vista, '-'), coalesce(aprovacao_cockpit_por, '-'), envio,
+                   coalesce(to_char(enviado_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI'), '-'), coalesce(envio_cockpit_por, '-'))
+    from banco_central.toques where p_tipo = 'toque' and fonte = 'central' and toque_n = p_n and excluido_em is null $$;
+create function pg_temp.confere(p_nome text, p_veio text, p_esperado text) returns void language plpgsql as $$
+begin
+  if p_veio is distinct from p_esperado then raise exception 'FALHOU %: veio %, esperado %', p_nome, p_veio, p_esperado; end if;
+end $$;
+-- p_linhas: [tipo, n, estado esperado]
+create function pg_temp.confere_dia(p_dia text, p_linhas text[][]) returns void language plpgsql as $$
+begin
+  for k in 1 .. array_length(p_linhas, 1) loop
+    perform pg_temp.confere(format('%s, %s %s', p_dia, p_linhas[k][1], p_linhas[k][2]), pg_temp.le(p_linhas[k][1], p_linhas[k][2]::int), p_linhas[k][3]);
+  end loop;
+end $$;
+-- a decisão como as telas vão gravar; p_por nulo desfaz
+create function pg_temp.aprova(p_tipo text, p_n int, p_aprovacao text, p_por text default 'time@teste') returns void language plpgsql as $$
+begin
+  if p_tipo = 'copy' then
+    update banco_central.copies set aprovacao = coalesce(p_aprovacao, aprovacao), aprovacao_cockpit_por = p_por,
+      aprovacao_cockpit_em = case when p_por is not null then now() end where toque_n = p_n;
+  else
+    update banco_central.toques set aprovacao = coalesce(p_aprovacao, aprovacao), aprovacao_cockpit_por = p_por,
+      aprovacao_cockpit_em = case when p_por is not null then now() end where toque_n = p_n and fonte = 'central';
+  end if;
+end $$;
+create function pg_temp.retrato() returns text language sql as $$
+  select md5(coalesce((select string_agg(x::text, '|' order by x.id) from banco_central.copies x), '')
+          || coalesce((select string_agg(x::text, '|' order by x.id) from banco_central.toques x), '')) $$;
+
+-- Dia 1: tudo nasce da Central, sem marca -------------------------------------------------------------------------------
+insert into aba (tipo, n, aprovacao) values
+  ('copy', 1, 'aguardando'), ('copy', 2, 'aguardando'), ('copy', 3, 'aprovado'), ('copy', 4, 'pendente'), ('copy', 5, 'aguardando'),
+  ('toque', 1, 'Aguardando aprovação'), ('toque', 2, 'Aguardando aprovação'), ('toque', 3, 'Aprovado'), ('toque', 4, null),
+  ('toque', 5, 'Aguardando aprovação'), ('toque', 6, 'Aguardando aprovação'), ('toque', 7, 'Aprovado'), ('toque', 8, 'Aprovado');
+do $t$ begin
+  perform pg_temp.confere('dia 1, contagens', pg_temp.carga()::text, '{"copies_novas": 5, "toques_novos": 8}');
+  perform pg_temp.confere_dia('dia 1', array[
+    ['copy', '3', 'Texto 1|LinkedIn|aprovado|-|-'], ['copy', '4', 'Texto 1|LinkedIn|pendente|-|-'],
+    ['toque', '3', 'Texto 1|LinkedIn|Aprovado|-|-|planejado|10/12 00:00|-']]);
+end $t$;
+
+-- as decisões no Cockpit
+do $t$ begin
+  perform pg_temp.aprova('copy', 2, 'aprovado'), pg_temp.aprova('copy', 3, 'aprovado'), pg_temp.aprova('copy', 4, 'ajustar'), pg_temp.aprova('copy', 5, 'cortar'),
+          pg_temp.aprova('toque', 2, 'Aprovado'), pg_temp.aprova('toque', 3, 'Aprovado'), pg_temp.aprova('toque', 4, 'Ajustar'), pg_temp.aprova('toque', 5, 'Cortar'),
+          pg_temp.aprova('toque', 8, 'Aprovado');
+  update banco_central.toques t set envio = v.envio, enviado_em = v.quando, envio_cockpit_por = 'time@teste', envio_cockpit_em = now()
+    from (values (6, 'enviado', timestamptz '2026-12-12 14:35-03'), (7, 'nao_enviado', null), (8, 'enviado', '2026-12-12 09:10-03')) v(n, envio, quando)
+   where t.toque_n = v.n;
+end $t$;
+
+-- Dia 2: a Central muda ---------------------------------------------------------------------------------------------------
+update aba set aprovacao = case tipo when 'copy' then 'ajustar' else 'Suspenso' end, envio = 'enviado', dia = '2026-12-11' where n = 1;
+update aba set canal = 'E-mail' where n in (2, 6);
+update aba set texto = 'Texto 2' where n in (3, 4, 5, 6, 8);
+update aba set envio = 'enviado', dia = '2026-12-11' where n = 7;
+do $t$
+declare
+  c_dia2 constant text[][] := array[
+    ['copy', '1', 'Texto 1|LinkedIn|ajustar|-|-'],
+    ['copy', '2', 'Texto 1|E-mail|aprovado|-|time@teste'],
+    ['copy', '3', 'Texto 2|LinkedIn|aguardando|aprovado|-'],
+    ['copy', '4', 'Texto 2|LinkedIn|aguardando|pendente|-'],
+    ['copy', '5', 'Texto 2|LinkedIn|aguardando|aguardando|-'],
+    ['toque', '1', 'Texto 1|LinkedIn|Suspenso|-|-|enviado|11/12 00:00|-'],
+    ['toque', '2', 'Texto 1|E-mail|Aprovado|-|time@teste|planejado|10/12 00:00|-'],
+    ['toque', '3', 'Texto 2|LinkedIn|Aguardando aprovação|Aprovado|-|planejado|10/12 00:00|-'],
+    ['toque', '4', 'Texto 2|LinkedIn|Aguardando aprovação||-|planejado|10/12 00:00|-'],
+    ['toque', '5', 'Texto 2|LinkedIn|Aguardando aprovação|Aguardando aprovação|-|planejado|10/12 00:00|-'],
+    ['toque', '6', 'Texto 2|E-mail|Aguardando aprovação|-|-|enviado|12/12 14:35|time@teste'],
+    ['toque', '7', 'Texto 1|LinkedIn|Aprovado|-|-|nao_enviado|-|time@teste'],
+    ['toque', '8', 'Texto 2|LinkedIn|Aguardando aprovação|Aprovado|-|enviado|12/12 09:10|time@teste']];
+  v_cont jsonb; v_antes text;
+begin
+  v_cont := pg_temp.carga();
+  perform pg_temp.confere_dia('dia 2', c_dia2);
+  perform pg_temp.confere('dia 2, contagens', v_cont::text, jsonb_build_object(
+    'copies_alteradas', 5, 'copies_do_cockpit', 1, 'copies_diferentes_da_central', 3, 'copies_voltaram_a_aguardar', 3,
+    'toques_alterados', 7, 'toques_do_cockpit', 4, 'toques_diferentes_da_central', 6, 'toques_voltaram_a_aguardar', 4)::text);
+
+  -- Dia 3: a mesma Central. Nada muda, e o "Aprovado" que já estava lá não aprova o texto novo
+  v_antes := pg_temp.retrato();
+  v_cont := pg_temp.carga();
+  perform pg_temp.confere_dia('dia 3', c_dia2);
+  perform pg_temp.confere('dia 3, contagens', v_cont::text, jsonb_build_object(
+    'copies_do_cockpit', 1, 'copies_diferentes_da_central', 3, 'toques_do_cockpit', 4, 'toques_diferentes_da_central', 6)::text);
+  perform pg_temp.confere('dia 3, nenhuma linha regravada', pg_temp.retrato(), v_antes);
+  perform pg_temp.confere('dia 3, situação da carga', (select situacao from banco_central.cargas order by id desc limit 1), 'ok');
+end $t$;
+
+-- Dia 4: 2 e 6 são desfeitos; 3 é aprovado de novo no Cockpit; a aprovação de 4 e a de 7 mudam na Central ------------------
+do $t$ begin
+  perform pg_temp.aprova('copy', 2, null, null), pg_temp.aprova('toque', 2, null, null),
+          pg_temp.aprova('copy', 3, 'aprovado'), pg_temp.aprova('toque', 3, 'Aprovado');
+  update banco_central.toques set envio_cockpit_por = null, envio_cockpit_em = null where toque_n = 6;
+end $t$;
+update aba set aprovacao = case tipo when 'copy' then 'aprovado' else 'Aprovado' end where n = 4;
+update aba set aprovacao = 'Ajustar' where n = 7;
+do $t$
+declare v_cont jsonb := pg_temp.carga();
+begin
+  perform pg_temp.confere_dia('dia 4', array[
+    ['copy', '2', 'Texto 1|E-mail|aguardando|-|-'],
+    ['copy', '3', 'Texto 2|LinkedIn|aprovado|aprovado|time@teste'],
+    ['copy', '4', 'Texto 2|LinkedIn|aprovado|-|-'],
+    ['toque', '2', 'Texto 1|E-mail|Aguardando aprovação|-|-|planejado|10/12 00:00|-'],
+    ['toque', '3', 'Texto 2|LinkedIn|Aprovado|Aprovado|time@teste|planejado|10/12 00:00|-'],
+    ['toque', '4', 'Texto 2|LinkedIn|Aprovado|-|-|planejado|10/12 00:00|-'],
+    ['toque', '6', 'Texto 2|E-mail|Aguardando aprovação|-|-|planejado|10/12 00:00|-'],
+    -- só o envio tem marca: a aprovação segue a Central
+    ['toque', '7', 'Texto 1|LinkedIn|Ajustar|-|-|nao_enviado|-|time@teste']]);
+  perform pg_temp.confere('dia 4, contagens', v_cont::text, jsonb_build_object('copies_alteradas', 2, 'copies_do_cockpit', 1,
+    'toques_alterados', 4, 'toques_do_cockpit', 3, 'toques_diferentes_da_central', 2)::text);
+end $t$;
+
+-- Dia 5: a decisão nova de 3 é desfeita, e a linha volta a aguardar; a célula de 5 muda na Central --------------------------
+do $t$ begin perform pg_temp.aprova('copy', 3, null, null), pg_temp.aprova('toque', 3, null, null); end $t$;
+update aba set aprovacao = case tipo when 'copy' then 'aprovado' else 'Aprovado' end where n = 5;
+do $t$
+declare v_cont jsonb := pg_temp.carga(); v_ok boolean;
+begin
+  perform pg_temp.confere_dia('dia 5', array[
+    ['copy', '3', 'Texto 2|LinkedIn|aguardando|aprovado|-'], ['copy', '5', 'Texto 2|LinkedIn|aprovado|-|-'],
+    ['toque', '3', 'Texto 2|LinkedIn|Aguardando aprovação|Aprovado|-|planejado|10/12 00:00|-'],
+    ['toque', '5', 'Texto 2|LinkedIn|Aprovado|-|-|planejado|10/12 00:00|-']]);
+  perform pg_temp.confere('dia 5, contagens', v_cont::text, jsonb_build_object('copies_alteradas', 2, 'copies_diferentes_da_central', 1,
+    'toques_alterados', 2, 'toques_do_cockpit', 2, 'toques_diferentes_da_central', 3)::text);
+
+  -- marca pela metade não entra
+  begin update banco_central.copies set aprovacao_cockpit_por = 'time@teste' where toque_n = 1; v_ok := false; exception when check_violation then v_ok := true; end;
+  if not v_ok then raise exception 'FALHOU: aceitou marca de copy sem a data'; end if;
+  begin update banco_central.toques set aprovacao_cockpit_em = now() where toque_n = 1; v_ok := false; exception when check_violation then v_ok := true; end;
+  if not v_ok then raise exception 'FALHOU: aceitou marca de aprovação do toque sem quem decidiu'; end if;
+  begin update banco_central.toques set envio_cockpit_em = now() where toque_n = 1; v_ok := false; exception when check_violation then v_ok := true; end;
+  if not v_ok then raise exception 'FALHOU: aceitou marca de envio sem quem marcou'; end if;
+  raise notice 'cinco dias de cópia: marca, texto que muda, célula que muda e marca desfeita';
+end $t$;
+
+-- A marca feita durante a cópia -----------------------------------------------------------------------------------------
+-- A tela marca e ainda não terminou; a cópia chega à mesma linha, que a Central também mudou (o canal), e espera.
+create schema teste_562;
+create extension dblink schema teste_562;
+update aba set canal = 'WhatsApp' where n = 2;
+do $t$
+declare
+  c_base constant text := format('dbname=%s user=%s host=%s port=%s', current_database(), session_user,
+    split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'));
+  c_marca constant text := 'aprovacao_cockpit_por = ''time@teste'', aprovacao_cockpit_em = now() where toque_n = 2';
+  v record; v_pid int; v_esperou boolean;
+begin
+  for v in select * from (values
+      ('copy', 'update banco_central.copies set aprovacao = ''aprovado'', ' || c_marca, 'Texto 1|WhatsApp|aprovado|-|time@teste'),
+      ('toque', 'update banco_central.toques set aprovacao = ''Aprovado'', envio = ''enviado'', enviado_em = ''2026-12-13 10:20-03'', '
+                || 'envio_cockpit_por = ''time@teste'', envio_cockpit_em = now(), ' || c_marca,
+       'Texto 1|WhatsApp|Aprovado|-|time@teste|enviado|13/12 10:20|time@teste')) x(tipo, marca, esperado) loop
+    perform teste_562.dblink_connect('tela', c_base), teste_562.dblink_connect('copia', c_base);
+    -- a volta da copy já atualizou o canal do toque: ele volta atrás, para a cópia ter o que mudar também na segunda
+    perform teste_562.dblink_exec('tela', 'update banco_central.toques set canal = ''LinkedIn'' where toque_n = 2');
+    select pid into v_pid from teste_562.dblink('copia', 'select pg_backend_pid()') x(pid int);
+    perform teste_562.dblink_exec('tela', 'begin');
+    perform teste_562.dblink_exec('tela', v.marca);
+    perform teste_562.dblink_send_query('copia', format('select banco_central.carga_central_diaria(%L::jsonb, ''teste MOT-562'')', pg_temp.payload()));
+    v_esperou := false;
+    for k in 1 .. 200 loop
+      v_esperou := cardinality(pg_blocking_pids(v_pid)) > 0;
+      exit when v_esperou or teste_562.dblink_is_busy('copia') = 0;
+      perform pg_sleep(0.05);
+    end loop;
+    perform teste_562.dblink_exec('tela', 'commit');
+    perform * from teste_562.dblink_get_result('copia') x(r jsonb);
+    perform teste_562.dblink_disconnect('copia'), teste_562.dblink_disconnect('tela');
+    if not v_esperou then raise exception 'FALHOU a marca durante a cópia (%): a cópia não esperou a tela', v.tipo; end if;
+    perform pg_temp.confere(format('a marca durante a cópia (%s)', v.tipo), pg_temp.le(v.tipo, 2), v.esperado);
+  end loop;
+  raise notice 'a marca feita durante a cópia fica, na copy e no toque';
+end $t$;
+
+-- A aba de fila -----------------------------------------------------------------------------------------------------------
+create function pg_temp.fila() returns jsonb language sql as $$
+  select banco_central.fila_grava_cadencia('Fila | Teste 562', jsonb_build_array(jsonb_build_object('id', '', 'campos', jsonb_build_object(
+    'andamento', 'enviado', 'observacao', to_char((now() at time zone 'America/Sao_Paulo')::date - 10, 'DD/MM') || ' · LinkedIn 1 enviado',
+    'primeiro_toque', '', 'linkedin', 'https://www.linkedin.com/in/pessoa-fila-562'))), null, false)->'contagens'->'toques_alterados' $$;
+-- envio|há quantos dias|hora|com ou sem sinal
+create function pg_temp.le_fila() returns text language sql as $$
+  select concat_ws('|', envio, (now() at time zone 'America/Sao_Paulo')::date - (enviado_em at time zone 'America/Sao_Paulo')::date,
+                   to_char(enviado_em at time zone 'America/Sao_Paulo', 'HH24:MI'), case when sinal_id is null then 'sem' else 'com' end)
+    from banco_central.toques where fonte = 'central_fila' $$;
+with e as (insert into banco_central.empresas (chave, nome, icp, porte_faixa) values ('teste:562', 'Empresa Fila', 'sim', '51-200') returning id)
+insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url)
+select 'linkedin:pessoa-fila-562', 'Pessoa Fila', 'CMO', id, 'https://www.linkedin.com/in/pessoa-fila-562' from e;
+with c as (insert into banco_central.cadencias (estrategia_id, codigo, nome, situacao, fonte)
+           select estrategia_id, 'fila_562', 'Cadência da fila', 'em_andamento', 'manual' from banco_central.cadencias where nome = 'Cadência de teste' returning id)
+insert into banco_central.abas_fila (aba, tipo, cadencia_id, codigo_sinal, passos, ligada)
+select 'Fila | Teste 562', 'cadencia', id, 'S01', '[{"rotulo": "LinkedIn 1", "toque_n": 1, "canal": "LinkedIn"}]', true from c;
+do $t$ begin
+  perform pg_temp.fila();
+  perform pg_temp.confere('fila, dia 1', pg_temp.le_fila(), 'enviado|10|00:00|sem');
+  -- o Cockpit diz que não foi enviado, com outra data; o sinal que faltava chega
+  update banco_central.toques set envio = 'nao_enviado', envio_cockpit_por = 'time@teste', envio_cockpit_em = now(),
+    enviado_em = ((now() at time zone 'America/Sao_Paulo')::date - 9 + time '14:35') at time zone 'America/Sao_Paulo' where fonte = 'central_fila';
+  perform banco_central.s01_registra(p.id, p.empresa_id, p.cargo, current_date - 20, 'periodo_do_cargo', 'cowork_sales_navigator',
+    'Assumiu como CMO (texto de teste)', null, null, null, 'externa', null, null) from banco_central.pessoas p where p.nome = 'Pessoa Fila';
+  perform pg_temp.confere('fila, dia 2, contagem', pg_temp.fila()::text, '1');
+  perform pg_temp.confere('fila, dia 2: a marca fica e o sinal entra', pg_temp.le_fila(), 'nao_enviado|9|14:35|com');
+  perform pg_temp.confere('fila, dia 3, nada a mudar', pg_temp.fila()::text, '0');
+  -- desfeita a marca, vale o que está anotado na fila
+  update banco_central.toques set envio_cockpit_por = null, envio_cockpit_em = null where fonte = 'central_fila';
+  perform pg_temp.fila();
+  perform pg_temp.confere('fila, dia 4: sem a marca', pg_temp.le_fila(), 'enviado|10|00:00|com');
+  update banco_central.toques set envio = 'nao_enviado' where fonte = 'central_fila';
+  perform pg_temp.fila();
+  perform pg_temp.confere('fila, dia 5: só o envio diferente', pg_temp.le_fila(), 'enviado|10|00:00|com');
+  raise notice 'a aba de fila respeita a marca de envio';
+end $t$;
+
+-- A cadência fechada ------------------------------------------------------------------------------------------------------
+-- 1 tem marca diferente da Central; 3 tem marca, e o texto muda depois do fechamento
+do $t$ begin
+  perform pg_temp.aprova('copy', 1, 'cortar'), pg_temp.aprova('toque', 1, 'Cortar'), pg_temp.aprova('copy', 3, 'aprovado'), pg_temp.aprova('toque', 3, 'Aprovado');
+  update banco_central.cadencias set fechada_em = now() where nome = 'Cadência de teste';
+end $t$;
+update aba set texto = 'Texto 3' where n = 3;
+do $t$
+declare v_antes text := pg_temp.retrato(); v_cont jsonb := pg_temp.carga();
+begin
+  perform pg_temp.confere('cadência fechada, nada muda', pg_temp.retrato(), v_antes);
+  perform pg_temp.confere('cadência fechada, divergências',
+    (select string_agg(d->>'tipo', ' ' order by d->>'tipo') from banco_central.cargas c, jsonb_array_elements(c.resumo->'divergencias') d
+      where c.id = (select max(id) from banco_central.cargas)), 'copy_mudou_em_cadencia_fechada toque_mudou_em_cadencia_fechada');
+  -- com marca: copies 1 e 2, toques 1, 2, 7 e 8. A linha 3 virou divergência e não é contada
+  perform pg_temp.confere('cadência fechada, contagens', v_cont::text, jsonb_build_object('copies_do_cockpit', 2, 'copies_diferentes_da_central', 2,
+    'toques_do_cockpit', 4, 'toques_diferentes_da_central', 4)::text);
+  raise notice 'a cadência fechada só acusa o que a cópia mudaria';
+end $t$;
+
+-- O acesso e as travas da migração ------------------------------------------------------------------------------------------
+do $t$
+declare v record; v_msg text;
+begin
+  if exists (select 1 from unnest(array['anon', 'authenticated', 'service_role', 'public']) p(papel),
+               unnest(array['banco_central.carga_central_diaria(jsonb,text,integer)', 'banco_central.fila_grava_cadencia(text,jsonb,bigint,boolean)']) f(funcao)
+              where has_function_privilege(p.papel, f.funcao, 'execute')) then
+    raise exception 'FALHOU: papel de fora executa a cópia ou a fila';
+  end if;
+  for v in select * from (values
+      ('já aplicada', 'select 1', 'repositorio_21: já aplicada'),
+      ('sem a repositorio_20', 'drop function banco_central.fila_grava_cadencia(text,jsonb,bigint,boolean)', 'repositorio_21: aplique antes a repositorio_20%'),
+      ('função diferente da esperada', 'alter table banco_central.copies drop column aprovacao_cockpit_por, drop column aprovacao_cockpit_em, drop column aprovacao_vista;
+         alter table banco_central.toques drop column aprovacao_cockpit_por, drop column aprovacao_cockpit_em, drop column aprovacao_vista,
+           drop column envio_cockpit_por, drop column envio_cockpit_em', 'repositorio_21: trecho 2 de %carga_central_diaria%aparece 0 vez%')) x(nome, mexe, esperado) loop
+    v_msg := 'sem erro';
+    begin
+      execute v.mexe;
+      begin
+        execute current_setting('teste.mig');
+      exception when others then v_msg := sqlerrm;
+      end;
+      raise exception using errcode = 'P0562', message = 'desfaz';
+    exception when sqlstate 'P0562' then null;
+    end;
+    if v_msg not like v.esperado then raise exception 'FALHOU trava (%): %', v.nome, v_msg; end if;
+  end loop;
+  raise notice 'acesso fechado e três travas';
+end $t$;
