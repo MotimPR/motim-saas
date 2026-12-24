@@ -3,7 +3,7 @@
 // Mostra também as telas de fora da casca: ?tela=entrar ou ?tela=sem-acesso (e &motivo=fora-do-dominio).
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
-import { COCKPIT_DEMO, FILA_DEMO, RELACIONAMENTOS_DEMO, TAXAS_DEMO } from "./cockpit";
+import { CHAT_DEMO, COCKPIT_DEMO, FILA_DEMO, RELACIONAMENTOS_DEMO, TAXAS_DEMO } from "./cockpit";
 import { AUDIENCIAS_DEMO, MATERIAS_DEMO } from "./materias";
 import { PAINEL_DEMO } from "./secoes";
 
@@ -76,4 +76,5 @@ export const fonteDemo: Fonte = {
     const de = new Date(Date.parse(dia + "T12:00:00Z") - 29 * 86_400_000).toISOString().slice(0, 10);
     return { ...TAXAS_DEMO, dia, de };
   },
+  chat: CHAT_DEMO,
 };

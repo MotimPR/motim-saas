@@ -458,3 +458,46 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
   .cockpit-taxas { padding: 0 16px 64px; }
   .tabela-taxas td.d { white-space: normal; }
 }
+
+/* Chat do Cockpit (MOT-552): em tela larga, um painel ao lado, que acompanha a rolagem; em tela estreita, um bloco no
+   topo da página, no fluxo dela (nada fica coberto, e o Tab não cai atrás do painel). */
+.chat-abrir, .chat-botao { font: 700 14px/20px var(--fonte-lato); padding: 6px 12px; border: 2px solid var(--tinta); border-radius: var(--raio-medio); background: var(--branco); color: var(--tinta); cursor: pointer; }
+.chat-abrir { margin-left: auto; min-height: 44px; border-color: var(--roxo-motim); background: var(--roxo-motim); color: var(--branco); }
+.chat-cockpit { display: flex; flex-direction: column; gap: 12px; padding: 16px 24px; background: var(--branco); font: var(--t-corpo); height: 80vh; height: 80dvh; min-height: 420px; border-bottom: 2px solid var(--tinta); }
+.chat-cockpit[hidden] { display: none; }
+.chat-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chat-topo h2 { font: 900 20px/26px var(--fonte-lato); margin: 0; }
+.chat-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat-so-leitor { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.chat-fio { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; position: relative; }
+.chat-fio h3 { font: 700 16px/24px var(--fonte-lato); margin: 0; }
+.chat-fio h3:focus { outline: none; }
+.chat-fio .pequeno, .chat-campo .pequeno { font: var(--t-pequeno); color: var(--grafite); margin: 0; }
+.chat-troca + .chat-troca { margin-top: 24px; }
+.chat-pergunta { background: var(--fundo-cinza); border-radius: var(--raio-medio); padding: 8px 12px; }
+.chat-resposta { padding: 12px 12px 0; }
+.chat-texto { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-troca .linha-sem-dado { margin: 8px 12px 0; }
+.chat-andamento { margin: 12px; color: var(--grafite); }
+.chat-aviso { margin-top: 12px; }
+.chat-aviso p { margin: 0 0 8px; }
+.chat-aviso p:last-child { margin: 0; }
+.chat-lista { list-style: none; margin: 12px 0; padding: 0; }
+.chat-lista button { display: block; width: 100%; text-align: left; font: inherit; color: var(--tinta); background: none; border: 0; border-top: 1px solid var(--cinza-claro); padding: 10px 4px; cursor: pointer; }
+.chat-lista button:hover { background: var(--fundo-cinza); }
+.chat-lista span { display: block; overflow-wrap: anywhere; }
+.chat-titulo { font-weight: 700; }
+.chat-campo { border-top: 1px solid var(--cinza-claro); padding-top: 12px; }
+.chat-campo p { margin: 0 0 8px; }
+.chat-campo label { display: block; font-weight: 700; margin-bottom: 6px; }
+.chat-campo textarea { width: 100%; font: 400 16px/22px var(--fonte-lato); color: var(--tinta); padding: 8px; border: 2px solid var(--tinta); border-radius: var(--raio-medio); resize: vertical; max-height: 30vh; }
+.chat-campo textarea:disabled { background: var(--fundo-cinza); border-color: var(--cinza-claro); }
+.chat-envio { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.chat-campo .chat-passou { color: var(--painel-queda); font-weight: 700; }
+.chat-campo .botao { min-height: 44px; flex: none; }
+.chat-campo .botao:disabled { cursor: not-allowed; }
+@media (max-width: 767px) { .chat-cockpit { padding: 16px; height: 70vh; height: 70dvh; } }
+@media (min-width: 1200px) {
+  .modulo:has(> .chat-cockpit:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: repeat(4, auto) 1fr; }
+  .modulo > .chat-cockpit { grid-column: 2; grid-row: 1 / -1; align-self: start; position: sticky; top: 0; height: calc(100vh - 64px); border-bottom: 0; border-left: 2px solid var(--tinta); }
+}

@@ -1,5 +1,7 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ErroDeLeitura, type Fonte } from "../fonte";
+import { LimiteDeErro } from "../LimiteDeErro";
+import { Chat } from "./ChatDoCockpit";
 import { Fila } from "./FilaDeHoje";
 import { Relacionamentos } from "./RelacionamentosEmAbas";
 import { Taxas } from "./TaxasDoPeriodo";
@@ -23,6 +25,7 @@ import {
 // do Painel, com leitura e estado próprios (cockpit/FilaDeHoje.tsx). A etapa 3 (MOT-496) põe Relacionamentos logo abaixo
 // da Fila, também com leitura e estado próprios (cockpit/RelacionamentosEmAbas.tsx). As taxas (MOT-522) ficam abaixo do Painel, no dia
 // escolhido nele, com leitura e estado próprios (cockpit/TaxasDoPeriodo.tsx). Copies fica para a próxima etapa.
+// O chat (MOT-552) abre pelo botão do cabeçalho, com leitura e estado próprios (cockpit/ChatDoCockpit.tsx).
 
 type Carga =
   | { tipo: "carregando" }
@@ -38,6 +41,9 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
   const [dia, setDia] = useState("");
   const [carga, setCarga] = useState<Carga>({ tipo: "carregando" });
   const idDia = useId();
+  const idChat = useId();
+  const [chatAberto, setChatAberto] = useState(false);
+  const botaoDoChat = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let vivo = true;
@@ -79,6 +85,18 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
           onChange={(e) => setDia(e.target.value)}
         />
       </label>
+      {fonte.chat ? (
+        <button
+          type="button"
+          ref={botaoDoChat}
+          className="chat-abrir"
+          aria-expanded={chatAberto}
+          aria-controls={idChat}
+          onClick={() => setChatAberto((v) => !v)}
+        >
+          {T.chat.titulo}
+        </button>
+      ) : null}
     </div>
   );
 
@@ -96,6 +114,20 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
   return (
     <>
       {cabecalho}
+      {fonte.chat ? (
+        <LimiteDeErro aviso={T.chat.quebrou}>
+          <Chat
+            chat={fonte.chat}
+            T={T}
+            id={idChat}
+            aberto={chatAberto}
+            aoFechar={() => {
+              setChatAberto(false);
+              botaoDoChat.current?.focus();
+            }}
+          />
+        </LimiteDeErro>
+      ) : null}
       <div className="cockpit-topo">
         <Fila fonte={fonte} T={T} />
         <Relacionamentos fonte={fonte} T={T} />

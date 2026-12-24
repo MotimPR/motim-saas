@@ -1,3 +1,4 @@
+import { CONVERSAS_POR_VEZ, type FonteDoChat } from "./cockpit/chat";
 import { supabase } from "./supabase";
 
 // De onde os módulos leem. Em produção, só as funções do banco: o Presença em IA por geo.listar_rodadas e geo.ler_painel
@@ -7,7 +8,8 @@ import { supabase } from "./supabase";
 // o Cockpit
 // de pré-vendas por cockpit.ler_painel_do_dia (migração cockpit_1, MOT-455) e cockpit.ler_fila_do_dia (migração cockpit_2,
 // MOT-477). A conta logada não tem select direto em
-// tabela nenhuma de geo, de clipping nem do banco_central. No modo de demonstração (npm run dev:demo), um
+// tabela nenhuma de geo, de clipping nem do banco_central. A exceção é o histórico do chat do Cockpit (MOT-552), lido das
+// tabelas saas.chat_*, que o membro só pode ler (migração saas_chat_1). No modo de demonstração (npm run dev:demo), um
 // arquivo local inventado.
 
 export interface Rodada {
@@ -111,6 +113,8 @@ export interface Fonte {
   // O JSON das taxas do Cockpit (MOT-522) nos 30 dias até o dia (AAAA-MM-DD), ou até ontem em São Paulo com null; null se
   // a função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/taxas.ts).
   lerTaxas(dia: string | null): Promise<unknown | null>;
+  // O chat do Cockpit (MOT-552, contrato em cockpit/chat.ts). Opcional: sem ele, a tela não oferece o chat.
+  chat?: FonteDoChat;
 }
 
 export class ErroDeLeitura extends Error {
@@ -294,6 +298,47 @@ export const fonteSupabase: Fonte = {
     if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_taxas não devolveu uma lista");
     const linhas = (data ?? []) as Array<{ taxas: unknown }>;
     return linhas[0]?.taxas ?? null;
+  },
+  chat: {
+    async perguntar(texto, conversa, sinal) {
+      // Com text/event-stream, o supabase-js devolve a resposta sem ler o corpo.
+      const { data, error, response } = await supabase().functions.invoke("cockpit-chat", {
+        body: conversa === null ? { texto } : { texto, conversa },
+        signal: sinal,
+      });
+      if (!error && data instanceof Response && data.body) return { tipo: "fluxo", corpo: data.body };
+      if (!response) return { tipo: "sem_conexao" };
+      return { tipo: "recusa", status: response.status, corpo: await response.json().catch(() => null) };
+    },
+    async listarConversas(antesDe) {
+      let pedido = supabase()
+        .schema("saas")
+        .from("chat_conversas")
+        .select("id, criada_por, criada_em, titulo, chat_mensagens(autor_email)");
+      if (antesDe !== null) pedido = pedido.lt("id", antesDe);
+      const { data, error } = await pedido
+        .order("id", { ascending: false })
+        .limit(CONVERSAS_POR_VEZ)
+        .order("id", { referencedTable: "chat_mensagens" }) // a primeira mensagem é sempre a pergunta de quem começou
+        .limit(1, { referencedTable: "chat_mensagens" });
+      if (error) throw new ErroDeLeitura(error.message, error.code);
+      return data;
+    },
+    async listarMensagens(conversa) {
+      return lerEmPaginas("saas.chat_mensagens", (de, ate) =>
+        supabase()
+          .schema("saas")
+          .from("chat_mensagens")
+          .select("id, papel, pergunta_id, autor_email, texto, criada_em, mascarada_em, chat_uso(situacao)")
+          .eq("conversa_id", conversa)
+          .order("id")
+          .range(de, ate),
+      );
+    },
+    async minhaConta() {
+      const { data } = await supabase().auth.getSession();
+      return data.session?.user.id ?? null;
+    },
   },
 };
 

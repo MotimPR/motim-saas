@@ -1,5 +1,6 @@
 // Números INVENTADOS para o modo de demonstração e os testes do Cockpit de pré-vendas (MOT-455), no formato de
 // cockpit.ler_painel_do_dia (migração cockpit_1). Códigos de estratégia fictícios ("exemplo_*"): nenhum dado do banco.
+import type { FonteDoChat } from "../cockpit/chat";
 import type { FilaDoDia } from "../cockpit/fila";
 import type { ItemDeRelacionamento, Relacionamentos } from "../cockpit/relacionamentos";
 import type { PainelDoCockpit } from "../cockpit/painel";
@@ -277,4 +278,87 @@ export const TAXAS_DEMO: TaxasDoCockpit = {
     { qualificador: "Qualificador Beta", tocadas: 12, responderam: 1, com_reuniao: 0 },
     { qualificador: null, tocadas: 30, responderam: 3, com_reuniao: 1 },
   ],
+};
+
+// O chat (MOT-552), INVENTADO, no formato das tabelas saas.chat_* e do SSE da cockpit-chat. A pergunta com uma destas
+// palavras mostra o caso: "limite" (429), "excluída" (422), "queda", "erro" ou "fora" (função fora do ar).
+const EU = "00000000-0000-4000-8000-000000000001";
+const OUTRA = "00000000-0000-4000-8000-000000000002";
+const RESPOSTA_DO_CHAT =
+  "Ontem, 15/12/2026, foram 21 toques em 2 cadências e 3 respostas humanas.\n\n- exemplo_alfa: 14 toques, 12 por WhatsApp\n- exemplo_beta: 7 toques, todos por e-mail\n\nA reunião oficial é a do HubSpot, que este chat ainda não lê.";
+
+export const CONVERSAS_DEMO = [
+  { id: 3, criada_por: OUTRA, criada_em: "2026-12-15T18:40:00+00:00", titulo: "Quem está atrasado na Fila?", chat_mensagens: [{ autor_email: "pessoa.dois@exemplo.test" }] },
+  { id: 2, criada_por: EU, criada_em: "2026-12-15T13:05:00+00:00", titulo: "Como foi a semana por canal?", chat_mensagens: [{ autor_email: "pessoa.um@exemplo.test" }] },
+  { id: 1, criada_por: OUTRA, criada_em: "2026-12-14T12:00:00+00:00", titulo: "[removido por pedido de exclusão]", chat_mensagens: [{ autor_email: "pessoa.dois@exemplo.test" }] },
+];
+
+const pergunta = (id: number, autor_email: string, texto: string, criada_em: string, situacao = "respondida", mascarada_em: string | null = null) => ({
+  id, papel: "pergunta", pergunta_id: null, autor_email, texto, criada_em, mascarada_em, chat_uso: { situacao },
+});
+const resposta = (id: number, pergunta_id: number, texto: string, criada_em: string, mascarada_em: string | null = null) => ({
+  id, papel: "resposta", pergunta_id, autor_email: null, texto, criada_em, mascarada_em, chat_uso: null,
+});
+
+export const MENSAGENS_DEMO: Record<number, unknown[]> = {
+  3: [
+    pergunta(31, "pessoa.dois@exemplo.test", "Quem está atrasado na Fila?", "2026-12-15T18:40:00+00:00"),
+    resposta(32, 31, "Uma pessoa está atrasada: Pessoa Exemplo Três, da Empresa Exemplo, com 2 dias de atraso.", "2026-12-15T18:40:21+00:00"),
+    pergunta(33, "pessoa.dois@exemplo.test", "E amanhã?", "2026-12-15T18:42:00+00:00", "falhou"),
+  ],
+  2: [
+    pergunta(21, "pessoa.um@exemplo.test", "Como foi a semana por canal?", "2026-12-15T13:05:00+00:00"),
+    resposta(22, 21, "De 09/12 a 15/12: E-mail 28, LinkedIn 24, WhatsApp 19 e sem canal 32.", "2026-12-15T13:05:18+00:00"),
+  ],
+  1: [
+    pergunta(11, "pessoa.dois@exemplo.test", "[removido por pedido de exclusão]", "2026-12-14T12:00:00+00:00", "respondida", "2026-12-14T15:00:00+00:00"),
+    resposta(12, 11, "[removido por pedido de exclusão]", "2026-12-14T12:00:20+00:00", "2026-12-14T15:00:00+00:00"),
+  ],
+};
+
+function fluxoDemo(texto: string, sinal: AbortSignal): ReadableStream<Uint8Array> {
+  const sse = (nome: string, dado: unknown) => new TextEncoder().encode(`event: ${nome}\ndata: ${JSON.stringify(dado)}\n\n`);
+  const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  return new ReadableStream({
+    async start(c) {
+      c.enqueue(sse("inicio", { conversa: 2, pergunta: 23 }));
+      await espera(900);
+      c.enqueue(sse("ferramenta", { nome: "painel_do_dia" }));
+      await espera(1500);
+      const palavras = RESPOSTA_DO_CHAT.split(/(?<= )/);
+      const corta = /queda|erro/i.test(texto) ? 12 : palavras.length;
+      for (const p of palavras.slice(0, corta)) {
+        if (sinal.aborted) return;
+        c.enqueue(sse("texto", { texto: p }));
+        await espera(50);
+      }
+      if (/erro/i.test(texto)) c.enqueue(sse("erro", { erro: "O modelo está ocupado agora. Tente de novo em um minuto.", motivo: "modelo_ocupado" }));
+      else if (!/queda/i.test(texto)) c.enqueue(sse("fim", { resposta: 24 }));
+      if (!sinal.aborted) c.close();
+    },
+  });
+}
+
+export const CHAT_DEMO: FonteDoChat = {
+  async perguntar(texto, _conversa, sinal) {
+    if (/fora/i.test(texto)) return { tipo: "sem_conexao" };
+    if (/limite/i.test(texto)) {
+      const erro = "Você chegou ao limite de hoje do chat (US$ 2,00). Ele volta à meia-noite. O painel e a Fila continuam funcionando.";
+      return { tipo: "recusa", status: 429, corpo: { erro, limite_usd: 2, gasto_hoje_usd: 1.95 } };
+    }
+    if (/exclu[ií]da/i.test(texto)) {
+      const erro = "Essa pergunta cita alguém que pediu para sair do nosso banco. Ela não foi enviada ao modelo.";
+      return { tipo: "recusa", status: 422, corpo: { erro, motivo: "mascarada" } };
+    }
+    return { tipo: "fluxo", corpo: fluxoDemo(texto, sinal) };
+  },
+  async listarConversas(antesDe) {
+    return antesDe === null ? CONVERSAS_DEMO : [];
+  },
+  async listarMensagens(conversa) {
+    return MENSAGENS_DEMO[conversa] ?? [];
+  },
+  async minhaConta() {
+    return EU;
+  },
 };
