@@ -212,6 +212,7 @@ describe("a tela, do começo ao fim", () => {
     expect(document.querySelector(".chat-andamento")!.textContent).toBe(C.ferramenta_outra);
     await fs[0]!.mandar(sse("texto", { texto: "Foram 21" }));
     expect(within(painel()).getByText("Foram 21")).toBeTruthy();
+    expect(screen.queryByText(C.interrompida)).toBeNull(); // ainda chegando: a marca é só do que foi cortado
     // uma pergunta de cada vez, mas dá para ir escrevendo a próxima
     fireEvent.change(campo(), { target: { value: "E hoje?" } });
     expect(screen.getByRole<HTMLButtonElement>("button", { name: C.enviar }).disabled).toBe(true);
@@ -274,6 +275,48 @@ describe("a tela, do começo ao fim", () => {
     fireEvent.keyDown(campo(), { key: "Enter" });
     expect(pedidos).toHaveLength(0);
     expect(tamanho(" 👍 ")).toBe(1);
+  });
+});
+
+// Uma fonte com um fluxo por pergunta, na mão do teste.
+function comFluxos() {
+  const fs: Array<ReturnType<typeof fluxo>> = [];
+  const { chat, pedidos } = chatCom(() => {
+    const f = fluxo();
+    fs.push(f);
+    return { tipo: "fluxo", corpo: f.corpo };
+  });
+  return { chat, pedidos, fs };
+}
+const clicar = (nome: string | RegExp) => act(async () => void fireEvent.click(screen.getAllByRole("button", { name: nome })[0]!));
+const textosDoFio = () => [...document.querySelectorAll(".chat-texto")].map((p) => p.textContent);
+
+describe("o foco do teclado fica no chat", () => {
+  it("ao enviar pelo botão, vai para a conversa, e o Esc ainda fecha; pelo Enter, continua no campo", async () => {
+    await abrir(comFluxos().chat);
+    fireEvent.change(campo(), { target: { value: "oi" } });
+    screen.getByRole("button", { name: C.enviar }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(document.activeElement).toBe(document.querySelector(".chat-fio"));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("region", { name: C.titulo })).toBeNull();
+    cleanup();
+    await abrir(comFluxos().chat);
+    await userEvent.type(campo(), "oi{Enter}");
+    expect(document.activeElement).toBe(campo());
+  });
+
+  it("ao atualizar, o botão some e o foco fica na conversa", async () => {
+    const { chat, fs } = comFluxos();
+    chat.listarMensagens = async () => MENSAGENS_DEMO[2]!;
+    await abrir(chat);
+    await enviar("um");
+    await fs[0]!.mandar(INICIO);
+    await fs[0]!.quebrar();
+    screen.getByRole("button", { name: C.atualizar }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("button", { name: C.atualizar })).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector(".chat-fio"));
   });
 });
 
@@ -348,6 +391,43 @@ describe("recusas e falhas: aviso claro, e o texto volta para o campo", () => {
     await act(async () => void vi.advanceTimersByTime(90_000));
     expect(campo().disabled).toBe(false);
     expect(diaDeHoje(Date.parse("2026-12-16T02:59:00Z"))).toBe("2026-12-15");
+  });
+
+  it("a recusa que chega depois da meia-noite vale para o dia em que a pergunta saiu", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-15T23:59:59.500-03:00") });
+    const { chat } = chatCom(() => new Promise<Volta>((r) => setTimeout(() => r(recusa(429, {})()), 1000)));
+    render(<Cockpit fonte={Object.assign(fonteCom(LEITURA_DEMO), { chat })} />);
+    fireEvent.click(screen.getByRole("button", { name: C.titulo }));
+    await enviar("oi");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1100)));
+    expect(campo().disabled).toBe(true);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(31_000)));
+    expect(campo().disabled).toBe(false);
+  });
+
+  it("o pedaço cortado pela queda segue marcado depois da pergunta seguinte", async () => {
+    const { chat, fs } = comFluxos();
+    await abrir(chat);
+    await enviar("quantos ontem?");
+    await fs[0]!.mandar(INICIO + sse("texto", { texto: "Foram 2" }));
+    await fs[0]!.quebrar();
+    await enviar("e hoje?");
+    await fs[1]!.mandar(INICIO + sse("texto", { texto: "Foram 5." }) + FIM);
+    const [ontem, hoje] = [...document.querySelectorAll(".chat-troca")].map((t) => t.textContent);
+    expect(ontem).toContain(C.interrompida);
+    expect(hoje).not.toContain(C.interrompida);
+  });
+
+  it("atualizar que falha avisa e deixa tentar de novo", async () => {
+    const { chat, fs } = comFluxos();
+    chat.listarMensagens = () => Promise.reject(new Error("rede"));
+    await abrir(chat);
+    await enviar("um");
+    await fs[0]!.mandar(INICIO);
+    await fs[0]!.quebrar();
+    await clicar(C.atualizar);
+    expect(screen.getByRole("alert").textContent).toContain(C.erro_conversa);
+    expect(screen.getByRole("button", { name: C.atualizar })).toBeTruthy();
   });
 
   it("erro depois de texto parcial: o pedaço fica, marcado, o aviso é o da função e a pergunta volta para o campo", async () => {
@@ -526,6 +606,42 @@ describe("histórico do time", () => {
     expect(screen.getByText(/De 09\/12 a 15\/12/)).toBeTruthy();
   });
 
+  it("a leitura pendente não apaga a pergunta nova nem invade a conversa nova", async () => {
+    const { chat, fs } = comFluxos();
+    let soltar!: (v: unknown) => void;
+    chat.listarMensagens = () => new Promise((r) => (soltar = r));
+    await abrir(chat);
+    await enviar("um");
+    await fs[0]!.mandar(INICIO);
+    await fs[0]!.quebrar();
+    await clicar(C.atualizar);
+    await enviar("dois");
+    await act(async () => soltar(MENSAGENS_DEMO[2]));
+    expect(textosDoFio()).toEqual(["um", "dois"]);
+
+    await clicar(C.conversas);
+    await clicar(/Como foi a semana/);
+    await clicar(C.nova);
+    await act(async () => soltar(MENSAGENS_DEMO[2]));
+    expect(textosDoFio()).toEqual([]);
+  });
+
+  it("abrir outra conversa ou sair do módulo larga a resposta em curso", async () => {
+    const { chat, pedidos, fs } = comFluxos();
+    await abrir(chat);
+    await enviar("um");
+    await fs[0]!.mandar(INICIO);
+    await clicar(C.conversas);
+    await clicar(/Quem está atrasado/);
+    expect(pedidos[0]!.sinal.aborted).toBe(true);
+    expect(document.querySelector(".chat-andamento")).toBeNull();
+    await clicar(C.nova);
+    await enviar("dois");
+    expect(pedidos[1]!.sinal.aborted).toBe(false);
+    cleanup();
+    expect(pedidos[1]!.sinal.aborted).toBe(true);
+  });
+
   it("pergunta aberta: andando dentro do prazo da função, sem resposta depois dele", () => {
     const criada = "2026-12-15T12:00:00Z";
     const m = lerMensagens([{ id: 1, papel: "pergunta", pergunta_id: null, autor_email: "a@exemplo.test", texto: "x", criada_em: criada, mascarada_em: null, chat_uso: { situacao: "aberta" } }]);
@@ -536,6 +652,17 @@ describe("histórico do time", () => {
 });
 
 describe("textos", () => {
+  it("o chat que quebra ao desenhar não leva o resto do Cockpit junto", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const textos = structuredClone(T);
+    delete (textos.chat as { passou?: string }).passou;
+    render(<Cockpit fonte={Object.assign(fonteCom(LEITURA_DEMO, undefined, [], structuredClone(COCKPIT_DEMO)), { chat: chatCom(recusa(500)).chat })} textos={textos} />);
+    fireEvent.click(screen.getByRole("button", { name: C.titulo }));
+    fireEvent.change(campo(), { target: { value: "a".repeat(4001) } });
+    expect(screen.getByText(C.quebrou)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Atividades de 15/12/2026" })).toBeTruthy();
+  });
+
   it("nenhuma frase do chat está escrita no código", async () => {
     const textos = structuredClone(T);
     const originais = marcarTodos(textos.chat);

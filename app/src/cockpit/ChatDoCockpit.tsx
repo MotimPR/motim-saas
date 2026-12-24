@@ -148,11 +148,15 @@ export function Chat({ chat, T, id, aberto, aoFechar }: { chat: FonteDoChat; T: 
     emCurso.current = controle;
     leitura.current++;
     let idDaConversa = conversa.id;
+    const dia = diaDeHoje(Date.now()); // o dia em que a pergunta saiu: a recusa pode chegar depois da meia-noite
     const chave = `nova-${++novas.current}`;
     const mudar = (f: (t: Troca) => Troca) => setTrocas((ts) => ts.map((t) => (t.chave === chave ? f(t) : t)));
     const devolver = () => setRascunho((r) => (r.trim() ? `${texto}\n\n${r}` : texto));
 
     noFim.current = true;
+    // Enviado pelo botão, que desliga em seguida: sem isto o foco cairia fora do chat, e o Esc não fecharia. Vai para a
+    // conversa, e não para o campo, para não reabrir o teclado do celular em cima da resposta.
+    if (document.activeElement !== campo.current) fio.current?.focus();
     setRascunho("");
     setAviso(null);
     setAndamento(C.pensando);
@@ -196,7 +200,7 @@ export function Chat({ chat, T, id, aberto, aoFechar }: { chat: FonteDoChat; T: 
     } else if (d.tipo === "recusa" || d.tipo === "sem_conexao") {
       setTrocas((ts) => ts.filter((t) => t.chave !== chave));
       devolver();
-      if (d.tipo === "recusa" && d.status === 429) setLimite({ dia: diaDeHoje(Date.now()), texto: d.erro ?? C.limite });
+      if (d.tipo === "recusa" && d.status === 429) setLimite({ dia, texto: d.erro ?? C.limite });
       else setAviso({ texto: d.tipo === "sem_conexao" ? C.sem_conexao : recusa(d.status, d.erro, conversa.id !== null) });
     }
   }
@@ -280,7 +284,9 @@ export function Chat({ chat, T, id, aberto, aoFechar }: { chat: FonteDoChat; T: 
                     <p className={t.resposta.mascarada ? "chat-texto sem-dado-celula" : "chat-texto"}>{t.resposta.texto}</p>
                   </div>
                 ) : null}
-                {t.situacao === "parada" ? <p className="linha-sem-dado">{t.resposta ? C.interrompida : C.sem_resposta}</p> : null}
+                {/* "andando" com texto é o pedaço que a queda cortou: sem a marca, "foram 2" passaria por resposta inteira */}
+                {t.resposta && (t.situacao === "parada" || t.situacao === "andando") ? <p className="linha-sem-dado">{C.interrompida}</p> : null}
+                {!t.resposta && t.situacao === "parada" ? <p className="linha-sem-dado">{C.sem_resposta}</p> : null}
               </article>
             ))}
             {andamento !== null ? <p className="chat-andamento">{andamento}</p> : null}
@@ -288,7 +294,14 @@ export function Chat({ chat, T, id, aberto, aoFechar }: { chat: FonteDoChat; T: 
               <div className="aviso-cockpit chat-aviso" role="alert">
                 <p>{aviso.texto}</p>
                 {aviso.atualizar && conversa.id !== null ? (
-                  <button type="button" className="chat-botao" onClick={() => void ler(conversa.id!, true)}>
+                  <button
+                    type="button"
+                    className="chat-botao"
+                    onClick={() => {
+                      fio.current?.focus(); // o botão some quando a resposta chega
+                      void ler(conversa.id!, true);
+                    }}
+                  >
                     {C.atualizar}
                   </button>
                 ) : null}
