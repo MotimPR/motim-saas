@@ -16,7 +16,7 @@ motor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motor)
 
 motor.BASE = [*motor.BASE, motor.ARQ]
-motor.ARQ = motor.MIG / "a_aplicar/saas_clipping_7_site_do_veiculo.sql"
+motor.ARQ = motor.MIG / "20261224040721_saas_clipping_7_site_do_veiculo.sql"
 motor.ENSAIO = AQUI / "7_site_do_veiculo.sql"
 motor.NOME = f"saas-clipping-mutantes7-{os.getpid()}"
 motor.NUMERO = 7
