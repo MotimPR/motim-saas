@@ -5,6 +5,7 @@
 // Uso, da raiz: node --experimental-transform-types banco_central/copia_diaria/roteamento_teste.mjs [index.ts de antes]
 // Com o segundo argumento (o index.ts de antes da mudança, numa pasta com o parser.ts e o filas.ts dele), os pedidos da
 // Direito USP rodam nas duas versões, e as consultas e a resposta têm de ser as mesmas.
+import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -23,10 +24,19 @@ const USP = "Fila | Direito USP";
 const SINAIS = "Fila | Sinais CMO";
 const cabUsp = ["Nome (rotina)", "Seleção do CEO", "ID no banco central", "Observação do time"];
 const IDS = [{ link: "https://www.linkedin.com/in/teste-a", id: 1001 }];
-let consultas, cadastro, ids;
+const CHAVE = "a".repeat(64);
+const sha = (t) => createHash("sha256").update(t).digest("hex");
+let consultas, cadastro, ids, quebra;
+let chaves = [{ nome: "copia_central", ativa: true, sha: sha(CHAVE) }];
 
 function responde(texto, v) {
-  if (texto.includes("chaves_rotina")) return [{ nome: "copia_central" }];
+  // a chave: cada condição só vale se estiver na consulta
+  if (texto.includes("chaves_rotina")) {
+    return chaves.filter((c) => (!texto.includes("token_sha256 = ?") || v.includes(c.sha)) && (!/\band ativa\b/.test(texto) || c.ativa)
+      && (!texto.includes("nome = 'copia_central' or starts_with(nome, 'teste_copia')") || c.nome === "copia_central" || c.nome.startsWith("teste_copia")));
+  }
+  if (quebra && texto.includes(quebra)) throw Object.assign(new Error("erro de mentira"), { code: "P0001" });
+  if (texto.startsWith("update banco_central.cargas")) return [];
   if (texto.includes("banco_central.abas_fila")) return cadastro;
   if (texto.includes("carga_central_diaria")) return [{ r: { carga_id: 77, contagens: {} } }];
   if (texto.includes("fila_grava_time")) return [{ r: { aba: v[0], contagens: { iguais: 1 }, avisos: [] } }];
@@ -34,15 +44,16 @@ function responde(texto, v) {
   if (texto.includes("fila_linhas")) return [{ r: [["A", "entra", "10", ""]] }];
   throw new Error("consulta não prevista: " + texto);
 }
+// O sql e o tx são objetos diferentes, como no driver: consulta feita com o sql dentro do begin fica fora da transação.
 globalThis.bancoDeMentira = () => {
-  let dentro = false;
-  const sql = async (partes, ...v) => {
+  const cliente = (dentro) => async (partes, ...v) => {
     const texto = partes.join("?").replace(/\s+/g, " ").trim();
     // a leitura do cadastro e a da chave não gravam nada da aba: ficam fora da comparação
     if (!texto.includes("chaves_rotina") && !texto.includes("banco_central.abas_fila")) consultas.push({ texto, v, dentro });
     return responde(texto, v);
   };
-  sql.begin = async (f) => { dentro = true; try { return await f(sql); } finally { dentro = false; } };
+  const sql = cliente(false);
+  sql.begin = (f) => f(cliente(true));
   sql.end = async () => {};
   return sql;
 };
@@ -53,15 +64,15 @@ async function carregar(caminho) {
   await import(pathToFileURL(resolve(caminho)).href);
   return atende;
 }
-const calado = console.log;
-async function pedir(atende, corpo) {
+const calado = console.log, caladoErro = console.error;
+async function pedir(atende, corpo, chave = CHAVE) {
   consultas = [];
   const registro = [];
-  console.log = (t) => registro.push(String(t));
+  console.log = console.error = (t) => registro.push(String(t));
   try {
-    const r = await atende(new Request("https://exemplo.invalid", { method: "POST", headers: { "x-rotina-token": "a".repeat(64) }, body: JSON.stringify(corpo) }));
+    const r = await atende(new Request("https://exemplo.invalid", { method: "POST", headers: { "x-rotina-token": chave }, body: JSON.stringify(corpo) }));
     return { status: r.status, json: await r.json(), consultas, registro };
-  } finally { console.log = calado; }
+  } finally { console.log = calado; console.error = caladoErro; }
 }
 
 const grids = { "Estratégias": [["Estratégia"], ["x"]] };
@@ -135,7 +146,50 @@ const semObs = [{ id: "", campos: { ...filaSinais[0].campos } }];
 delete semObs[0].campos["Fulana: observação"];
 r = await pedir(nova, { grids, filas: { [SINAIS]: semObs, [USP]: filaUsp } });
 igual([r.status, r.consultas.map(nomeDa), r.json.avisos.map((a) => a.tipo)],
-  [200, ["carga_central_diaria", "fila_grava_time", "fila_linhas"], ["aba_fila_sem_coluna"]], "coluna faltando: a aba fica fora e a cópia segue");
+  [200, ["carga_central_diaria", "fila_grava_time", "cargas", "fila_linhas"], ["aba_fila_sem_coluna"]], "coluna faltando: a aba fica fora e a cópia segue");
+
+
+// 5. O motivo de a aba ficar fora vai para a carga do dia, na mesma transação, seja a função ou o script quem descobriu
+const naCarga = (r) => r.consultas.filter((c) => c.texto.startsWith("update banco_central.cargas")).map((c) => [c.dentro, ...c.v]);
+igual(naCarga(r), [[true, SINAIS, "aba_fila_sem_coluna", "observacao: 0 colunas; nada desta aba foi gravado", 77]], "coluna faltando: o motivo fica na carga");
+const motivo = "esperava uma coluna de cada: linkedin 1, andamento 1, primeiro_toque 1, observacao 0";
+r = await pedir(nova, { grids, filas: { [USP]: filaUsp }, filas_fora: { [SINAIS]: motivo } });
+igual([r.status, r.consultas.map(nomeDa), naCarga(r), r.json.avisos],
+  [200, ["carga_central_diaria", "fila_grava_time", "cargas", "fila_linhas"], [[true, SINAIS, "aba_fila_fora", motivo, 77]], [{ tipo: "aba_fila_fora", aba: SINAIS, detalhe: motivo }]],
+  "aba fora pelo script: a cópia segue, e o motivo fica na carga e na resposta");
+r = await pedir(nova, { grids, filas: { [SINAIS]: [] } });
+igual(naCarga(r).map((c) => c[2]), ["aba_fila_sem_linhas"], "aba sem nenhuma linha: outro motivo");
+r = await pedir(nova, { grids, filas_fora: { "Fila | Outra": "x".repeat(900) } });
+igual([r.status, naCarga(r), r.json.avisos], [200, [], [{ tipo: "aba_fila_nao_cadastrada", aba: "Fila | Outra" }]], "aba sem cadastro: só o aviso de sempre");
+r = await pedir(nova, { grids, filas_fora: { [SINAIS]: "x".repeat(900) } });
+igual(naCarga(r)[0]?.[3].length, 200, "o motivo tem teto de tamanho");
+r = await pedir(nova, { filas: { [USP]: filaUsp }, filas_fora: { [SINAIS]: motivo } });
+igual([r.status, naCarga(r), r.json.avisos?.length], [200, [], 1], "sem carga do dia: só o aviso na resposta");
+r = await pedir(nova, { modo: "conferir_filas", filas: { [SINAIS]: semObs, [USP]: filaUsp } });
+igual([r.status, r.consultas.map(nomeDa)], [200, ["fila_grava_time"]], "conferir com a aba fora: nada é gravado, nem o motivo");
+for (const errado of [{ "Outra aba": motivo }, { [SINAIS]: 1 }, ["x"], "x"]) {
+  r = await pedir(nova, { grids, filas_fora: errado });
+  igual([r.status, r.consultas, String(r.json.erro).includes("filas_fora")], [400, [], true], "filas_fora fora do formato: 400 com o motivo, sem gravar");
+}
+
+// 6. A chave: a que não confere, a inativa e a de outra rotina recebem 401, sem nenhuma consulta
+const boa = chaves;
+for (const [quais, chave, msg] of [[boa, "b".repeat(64), "chave que não confere"], [[{ ...boa[0], ativa: false }], CHAVE, "chave inativa"],
+  [[{ ...boa[0], nome: "outra_rotina" }], CHAVE, "chave de outra rotina"], [boa, "", "sem chave"]]) {
+  chaves = quais;
+  r = await pedir(nova, { grids, filas: { [SINAIS]: filaSinais } }, chave);
+  igual([r.status, r.consultas, r.json.ok], [401, [], undefined], msg);
+}
+chaves = boa;
+
+// 7. Erro no banco: a resposta é um erro, e o que vinha depois não roda
+for (const [onde, antes] of [["carga_central_diaria", 1], ["fila_grava_cadencia", 2], ["update banco_central.cargas", 2]]) {
+  quebra = onde;
+  r = await pedir(nova, { grids, filas: { [SINAIS]: onde.startsWith("update") ? semObs : filaSinais } });
+  igual([r.status, r.json, r.consultas.length], [400, { erro: "erro de mentira" }, antes], "erro em " + onde);
+  ok(r.consultas.every((c) => c.dentro), "erro em " + onde + ": tudo na transação, que é desfeita");
+}
+quebra = undefined;
 
 console.log(falhas ? `${falhas} falhas` : "roteamento: todos passaram");
 process.exit(falhas ? 1 : 0);

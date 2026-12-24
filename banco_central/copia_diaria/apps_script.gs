@@ -21,7 +21,9 @@
  * Aba de cadência (MOT-560, a "Fila | Sinais CMO"): a que tem as colunas LinkedIn, "<nome>: andamento", "<nome>: data do
  * 1º toque" e "<nome>: observação". Só essas quatro saem da planilha. O banco lê os toques anotados e devolve o ID das
  * linhas que estão sem ele; a cópia preenche só as células vazias da coluna "ID no banco central" e não muda mais nada.
- * Sem a coluna do ID, a aba fica fora da cópia, como as outras.
+ * Sem a coluna do ID, a aba fica fora da cópia, como as outras. Também fica fora, sem mandar nenhuma linha, a aba que tem a
+ * coluna do andamento ou a da data do 1º toque, mas não as quatro (cabeçalho renomeado ou repetido). Nos dois casos, o
+ * motivo vai para o resumo da carga do dia no banco, sem nenhum conteúdo da aba.
  *
  * O código da rotina fica só nas propriedades do script (Configurações do projeto, Propriedades
  * do script, chave ROTINA_TOKEN). Ele não aparece neste arquivo nem no registro de execução.
@@ -126,21 +128,35 @@ function colunasDaAba_(cab) {
   return col;
 }
 
-// As quatro colunas da aba de cadência, pelo cabeçalho, ou null quando a aba não é desse tipo. Duas colunas que servem
-// para o mesmo campo também dão null: a aba segue como as outras, e a função do banco avisa e não grava.
-function colunasDaCadencia_(cab) {
+// Em que posições está cada uma das quatro colunas da aba de cadência, pelo cabeçalho.
+function achadasDaCadencia_(cab) {
   const serve = {
     linkedin: /^linkedin$/, andamento: /^[^:]+: *andamento(?![a-zà-ú])/, primeiro_toque: /^[^:]+: *data do 1[ºo°] toque$/,
     observacao: /^[^:]+: *observa[çc][ãa]o$/,
   };
-  const col = {};
-  const completas = Object.keys(serve).every(function (campo) {
-    const achadas = [];
-    cab.forEach(function (h, j) { if (serve[campo].test(h.normalize('NFC').toLowerCase())) achadas.push(j); });
-    col[campo] = achadas[0];
-    return achadas.length === 1;
+  const achadas = {};
+  Object.keys(serve).forEach(function (campo) {
+    achadas[campo] = [];
+    cab.forEach(function (h, j) { if (serve[campo].test(h.normalize('NFC').toLowerCase())) achadas[campo].push(j); });
   });
+  return achadas;
+}
+
+// As quatro colunas da aba de cadência, ou null quando falta alguma ou duas servem para o mesmo campo.
+function colunasDaCadencia_(cab) {
+  const achadas = achadasDaCadencia_(cab);
+  const col = {};
+  const completas = Object.keys(achadas).every(function (campo) { col[campo] = achadas[campo][0]; return achadas[campo].length === 1; });
   return completas ? col : null;
+}
+
+// O motivo de uma aba com jeito de cadência ("<nome>: andamento" ou "<nome>: data do 1º toque") ficar fora, ou null quando
+// ela tem as quatro colunas ou é de outro tipo. Sem isso, um cabeçalho renomeado faria a aba seguir como as de seleção, com
+// todas as colunas. A Direito USP tem "Andamento da abordagem (rotina)", que não é desse jeito.
+function foraDaCadencia_(cab) {
+  const achadas = achadasDaCadencia_(cab);
+  if (!(achadas.andamento.length || achadas.primeiro_toque.length) || colunasDaCadencia_(cab)) return null;
+  return 'esperava uma coluna de cada: ' + Object.keys(achadas).map(function (campo) { return campo + ' ' + achadas[campo].length; }).join(', ');
 }
 
 // As linhas da aba de cadência que vão para o banco: as que têm ID ou link, só com as quatro colunas.
@@ -155,14 +171,15 @@ function linhasDaCadencia_(cab, linhas, colId, col) {
 }
 
 // Onde escrever os IDs que o banco devolveu ([{ link, id }]): só em linha com a célula do ID vazia e o mesmo link.
-// Devolve [{ i, id }], com i a posição em linhas. A aba é relida antes, então linha que mudou de lugar não atrapalha.
+// Devolve [{ i, id, link }], com i a posição em linhas. A aba é relida antes, então linha que mudou de lugar não atrapalha.
 function idsAPreencher_(linhas, colId, colLink, ids) {
   const porLink = {};
   ids.forEach(function (x) { porLink['l:' + String(x.link).trim()] = normalizarId_(x.id); });
   const res = [];
   linhas.forEach(function (l, i) {
-    const id = porLink['l:' + String(l[colLink] === undefined ? '' : l[colLink]).trim()];
-    if (id && String(l[colId] === undefined ? '' : l[colId]).trim() === '') res.push({ i: i, id: id });
+    const link = String(l[colLink] === undefined ? '' : l[colLink]).trim();
+    const id = porLink['l:' + link];
+    if (id && String(l[colId] === undefined ? '' : l[colId]).trim() === '') res.push({ i: i, id: id, link: link });
   });
   return res;
 }
@@ -178,10 +195,14 @@ function preencherIds_(idsFilas) {
     const col = colunasDaCadencia_(cab);
     if (colId < 0 || !col) return;
     const celulas = idsAPreencher_(valores.slice(LINHA_CABECALHO), colId, col.linkedin, idsFilas[nomeAba]);
+    let n = 0;
     celulas.forEach(function (c) {
+      // alguém pode ordenar a aba enquanto os IDs são escritos: se o link da linha mudou, o ID fica para a próxima cópia
+      if (aba.getRange(PRIMEIRA_LINHA + c.i, col.linkedin + 1).getDisplayValue().trim() !== c.link) return;
       aba.getRange(PRIMEIRA_LINHA + c.i, colId + 1).setNumberFormat('@').setValue(c.id);
+      n++;
     });
-    Logger.log(nomeAba + ': ' + celulas.length + ' IDs preenchidos, de ' + idsFilas[nomeAba].length + ' que o banco devolveu.');
+    Logger.log(nomeAba + ': ' + n + ' IDs preenchidos, de ' + idsFilas[nomeAba].length + ' que o banco devolveu.');
   });
 }
 
@@ -203,7 +224,8 @@ function abasFila_() {
 }
 
 // As colunas do time de cada aba [Fila]: { aba: [{ id, campos: { cabeçalho: valor } }] }.
-function lerFilas_() {
+// Em fora, quando vem, entra o motivo de cada aba de cadência que não vai: { aba: motivo }.
+function lerFilas_(fora) {
   const filas = {};
   abasFila_().forEach(function (aba) {
     const nome = aba.getName();
@@ -213,6 +235,13 @@ function lerFilas_() {
     const col = colunasDaAba_(cab);
     if (col.id < 0) {
       Logger.log('A aba ' + nome + ' não tem a coluna "' + COLUNA_ID + '" na linha ' + LINHA_CABECALHO + ': fica fora da cópia.');
+      if (fora && (colunasDaCadencia_(cab) || foraDaCadencia_(cab))) fora[nome] = 'sem a coluna "' + COLUNA_ID + '"';
+      return;
+    }
+    const motivo = foraDaCadencia_(cab);
+    if (motivo) {
+      Logger.log('A aba ' + nome + ' parece de cadência, mas não tem as quatro colunas: fica fora da cópia até corrigir (' + motivo + ').');
+      if (fora) fora[nome] = motivo;
       return;
     }
     const cadencia = colunasDaCadencia_(cab);
@@ -384,9 +413,11 @@ function copiarCentral(evento) {
   });
 
   const filasLigadas = PropertiesService.getScriptProperties().getProperty(PROPRIEDADE_FILAS) === 'sim';
-  const filas = filasLigadas ? lerFilas_() : {};
+  const filasFora = {};
+  const filas = filasLigadas ? lerFilas_(filasFora) : {};
   const pedido = { grids: grids, lida_em: Utilities.formatDate(agora, FUSO, "yyyy-MM-dd'T'HH:mm:ssXXX") };
   if (Object.keys(filas).length) pedido.filas = filas;
+  if (Object.keys(filasFora).length) pedido.filas_fora = filasFora;
 
   Logger.log('Enviando ' + Object.keys(grids).length + ' abas: ' + Object.keys(grids).join(', ') +
     (filasLigadas ? '; abas [Fila]: ' + (Object.keys(filas).join(', ') || 'nenhuma') : '; abas [Fila] desligadas'));

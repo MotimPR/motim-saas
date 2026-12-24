@@ -29,14 +29,33 @@
 --   - quem está em cockpit.pessoas_bloqueadas() (opt-out, exclusão, bloqueio no histórico, "não quero") não ganha inscrição,
 --     toque nem resposta, e a inscrição que a fila já criou fica como está. Inscrição excluída não é recriada;
 --   - a origem é 'central_fila': o aviso sumiu_da_aba da carga_central_diaria só olha a origem 'central';
---   - resposta: uma por inscrição, do tipo humana, com a data da primeira linha datada depois do último toque;
+--   - quem não tem a chave do perfil público (só o link do Sales Navigator) não ganha inscrição: a coleta do S01 troca essa
+--     chave depois, e a Copies criaria outra inscrição da mesma pessoa. É contado em sem_perfil_publico;
+--   - resposta: uma por inscrição, do tipo humana, com a data da primeira linha datada depois do último toque. A data que
+--     alguém anotar depois entra na resposta que ficou sem ela;
 --   - nada é apagado: toque que some do texto e andamento que volta são contados. A única troca é a da resposta: quando a
 --     cópia da Central traz a dela para a mesma inscrição, a da fila é marcada como excluída, para não contar em dobro;
+--   - o "não quero" marcado na resposta da fila só sai com o "interessado" da mesma resposta na Copies: mesmo toque, com data
+--     igual ou posterior. Se a Copies tem a mesma resposta sem dizer "interessado", o "não quero" passa para ela. Se não
+--     tem, ou se falta a data em uma das duas, a da fila fica (nao_quero_mantido), e a pessoa segue bloqueada;
+--   - cortado com uma linha datada depois do último toque pode ser recusa, e a função não lê o texto: conta e avisa;
 --   - o texto da observação tem conversa e dado de pessoa: não é gravado, nem devolvido, nem entra em aviso ou erro;
 --   - erro numa linha desfaz só aquela linha e vira aviso com o código do erro. A cópia do dia não cai por causa dela.
 --
 -- O que não faz: não muda a carga_central_diaria, a fila_grava_time nem a fila_linhas; não cria reunião nem preenche o
 -- sinal_id dos toques que já existem (MOT-386); não envia nada.
+--
+-- A ordem da ativação, cada passo com o OK do Felipe (o passo a passo está na PR 186):
+--   1. a função copia-central nova. Sem esta migração, ela trata toda aba como de seleção, como antes;
+--   2. esta migração. A aba nasce desligada;
+--   3. o Apps Script novo, e só depois a coluna "ID no banco central" na aba. Com a coluna criada e a função antiga no ar, a
+--      aba iria para a fila_grava_time e a fila_linhas, que não a conhecem, e a cópia inteira do dia cairia;
+--   4. ligar (abas_fila.ligada = true), só com a repositorio_21 (MOT-562) aplicada. Sem ela, a carga_central_diaria troca por
+--      "planejado" o toque que a fila gravou como enviado, e a pessoa já abordada volta a ser elegível no S01.
+-- A volta: ligada = false para a gravação na hora. Para voltar a função antiga, antes tirar a linha da aba de abas_fila.
+--
+-- Limite: depois que a Copies tem toque na inscrição, corrigir a linha da fila não desfaz um envio anotado errado. Até
+-- existir a marca de envio no Cockpit (MOT-567), a correção é no banco, com o OK do Felipe.
 -- Ensaio: banco_central/testes/copia_diaria/4_fila_de_cadencia.sql e mutantes_4.py.
 
 set local lock_timeout = '15s';
@@ -74,6 +93,9 @@ alter table banco_central.abas_fila add constraint abas_fila_tipo_check check (
    and cadencia_id is null and codigo_sinal is null and passos is null)
   or
   (tipo = 'cadencia' and cadencia_id is not null and passos is not null and jsonb_typeof(passos) = 'array'
+   -- todo passo tem rótulo e número: sem o número, o mesmo toque entraria de novo a cada dia
+   and passos @? '$[0]' and not passos @? '$[*] ? (!exists(@.rotulo ? (@.type() == "string" && @ != ""))
+                                                   || !exists(@.toque_n ? (@.type() == "number")))'
    and lista_id is null and visao is null and cabecalhos is null));
 
 create index on banco_central.abas_fila (cadencia_id);
@@ -167,20 +189,21 @@ declare
   r jsonb; q record;
   v_id bigint; v_por_link bigint; v_slug text; v_and text; v_situacao text;
   vp banco_central.pessoas%rowtype; vi banco_central.inscricoes%rowtype; vt banco_central.toques%rowtype;
-  v_tem_insc boolean; v_sinal bigint; v_sinal_empresa bigint; v_ins bigint;
+  v_tem_insc boolean; v_tem_resp boolean; v_sinal bigint; v_sinal_empresa bigint; v_ins bigint;
   v_ult_ordem int; v_ult_dia date; v_ult_n smallint; v_ult_toque bigint; v_resp_dia date; v_n int; v_primeiro date;
   v_vistos bigint[] := '{}';
   v_bloqueadas bigint[] := coalesce((select array_agg(b.pessoa_id) from cockpit.pessoas_bloqueadas() b where b.pessoa_id is not null), '{}');
   n jsonb := jsonb_build_object(
     'linhas', 0, 'a_fazer', 0, 'sem_andamento', 0, 'ja_na_cadencia', 0,
     'inscricoes_novas', 0, 'inscricoes_alteradas', 0, 'toques_novos', 0, 'toques_alterados', 0, 'respostas_novas', 0,
-    'respostas_trocadas', 0, 'ids_a_preencher', 0,
+    'respostas_com_data', 0, 'respostas_trocadas', 0, 'ids_a_preencher', 0,
     -- daqui para baixo, o que alguém precisa olhar
     'sem_id_nem_link', 0, 'sem_pessoa', 0, 'fora_por_lapide', 0, 'bloqueada', 0, 'id_desconhecido', 0, 'id_e_link_diferentes', 0,
     'linha_repetida', 0, 'andamento_desconhecido', 0, 'andamento_por_preencher', 0, 'andamento_voltou', 0,
     'sem_toque_reconhecido', 0, 'cortado_sem_toque', 0, 'toques_parecidos', 0, 'toque_repetido', 0,
     'data_invalida', 0, 'data_antiga', 0, 'data_1o_toque_diverge', 0, 'toque_sumiu_do_texto', 0, 'toque_excluido', 0,
-    'toques_so_na_fila', 0, 'resposta_sem_data', 0, 'resposta_a_classificar', 0, 'sem_sinal', 0, 'inscricao_excluida', 0,
+    'toques_so_na_fila', 0, 'resposta_sem_data', 0, 'resposta_a_classificar', 0, 'nao_quero_mantido', 0, 'cortado_a_conferir', 0,
+    'sem_sinal', 0, 'sem_perfil_publico', 0, 'inscricao_excluida', 0,
     'mesmo_nome_sem_perfil', 0, 'fora_da_aba', 0, 'erro_na_linha', 0);
   n_antes jsonb; ids_antes jsonb;
   avisos jsonb := '[]'::jsonb; ids jsonb := '[]'::jsonb;
@@ -257,25 +280,29 @@ begin
          where o.tipo = 'toque' and not exists (select 1 from toques t where t.inscricao_id = vi.id and t.toque_n = o.toque_n
                                                   and t.excluido_em is null and t.envio = 'enviado');
         n := jsonb_set(n, '{toques_so_na_fila}', to_jsonb((n->>'toques_so_na_fila')::int + v_n));
-        -- a carga_central_diaria não vê a resposta que a fila gravou e cria a dela: fica uma só, a de lá
-        select count(*) into v_n from respostas x where x.inscricao_id = vi.id and x.excluido_em is null and x.fonte = c_origem
-           and exists (select 1 from respostas y where y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central' and y.tipo = 'humana');
-        if v_n > 0 then
-          n := jsonb_set(n, '{respostas_trocadas}', to_jsonb((n->>'respostas_trocadas')::int + v_n));
-          if not v_conferir then
-            -- o "não quero" que alguém marcou na resposta da fila passa para a de lá antes de a da fila sair, ou a pessoa
-            -- deixaria de estar bloqueada. Só "interessado" desbloqueia (Felipe, 24/12/2026, MOT-545)
-            if exists (select 1 from respostas x where x.inscricao_id = vi.id and x.excluido_em is null and x.fonte = c_origem and x.interesse = 'nao')
-               and not exists (select 1 from respostas y where y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central'
-                                and y.tipo = 'humana' and y.interesse in ('interessado', 'nao')) then
-              update respostas set interesse = 'nao'
-               where id = (select y.id from respostas y where y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central' and y.tipo = 'humana'
-                            order by y.recebida_em desc nulls last, y.id desc limit 1);
-            end if;
-            -- o apagar vira marcação (fn_excluir_como_marcacao)
-            delete from respostas x where x.inscricao_id = vi.id and x.excluido_em is null and x.fonte = c_origem;
+        -- a carga_central_diaria não vê a resposta que a fila gravou e cria a dela: fica uma só, a de lá. Menos no "não
+        -- quero": só "interessado", na própria resposta, desbloqueia (Felipe, 24/12/2026, MOT-545). A própria resposta é a do
+        -- mesmo toque, com data igual ou posterior. Ela recebe o "não quero" antes de a da fila sair; se a Copies não a tem,
+        -- ou se falta a data em uma das duas, a da fila fica, e a pessoa segue bloqueada
+        for q in select x.id, x.interesse, m.id as la, m.interesse as interesse_la
+                   from respostas x
+                   left join lateral (select y.id, y.interesse from respostas y
+                                       where y.toque_id = x.toque_id and y.excluido_em is null and y.fonte = 'central' and y.tipo = 'humana'
+                                         and y.recebida_em >= x.recebida_em
+                                       order by y.recebida_em desc, y.id desc limit 1) m on true
+                  where x.inscricao_id = vi.id and x.excluido_em is null and x.fonte = c_origem
+                    and exists (select 1 from respostas y where y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central' and y.tipo = 'humana') loop
+          if q.interesse = 'nao' and q.la is null then
+            n := jsonb_set(n, '{nao_quero_mantido}', to_jsonb((n->>'nao_quero_mantido')::int + 1)); continue;
           end if;
-        end if;
+          n := jsonb_set(n, '{respostas_trocadas}', to_jsonb((n->>'respostas_trocadas')::int + 1));
+          continue when v_conferir;
+          if q.interesse = 'nao' and q.interesse_la is distinct from 'interessado' then
+            update respostas set interesse = 'nao' where id = q.la;
+          end if;
+          -- o apagar vira marcação (fn_excluir_como_marcacao)
+          delete from respostas where id = q.id;
+        end loop;
         continue;
       end if;
       -- alguém de mesmo nome sem perfil na cadência pode ser a mesma pessoa: não cria outra, e avisa se já criou
@@ -331,6 +358,11 @@ begin
           n := jsonb_set(n, array[case when v_and = 'cortado' then 'cortado_sem_toque' else 'sem_toque_reconhecido' end],
                  to_jsonb((n->>case when v_and = 'cortado' then 'cortado_sem_toque' else 'sem_toque_reconhecido' end)::int + 1));
           continue;
+        end if;
+        -- sem o perfil público, a chave ainda vai mudar (a coleta do S01 troca "salesnav:" por "linkedin:"), e a Copies
+        -- criaria outra inscrição da mesma pessoa, com os toques de novo
+        if not starts_with(vp.chave, 'linkedin:') then
+          n := jsonb_set(n, '{sem_perfil_publico}', to_jsonb((n->>'sem_perfil_publico')::int + 1)); continue;
         end if;
       end if;
 
@@ -401,13 +433,14 @@ begin
         n := jsonb_set(n, '{toque_sumiu_do_texto}', to_jsonb((n->>'toque_sumiu_do_texto')::int + v_n));
       end if;
 
+      -- a primeira linha datada depois do último toque
+      select o.dia into v_resp_dia from fila_le_observacao(r#>>'{campos,observacao}', cfg.passos, v_hoje) o
+       where o.tipo in ('outra', 'parecido') and o.dia is not null and o.ordem > v_ult_ordem and o.dia >= v_ult_dia
+       order by o.ordem limit 1;
       -- a resposta: uma por inscrição, e a que alguém excluiu não volta
-      if v_and in ('respondeu', 'reuniao')
-         and not exists (select 1 from respostas x where x.inscricao_id = v_ins
-                          and ((x.excluido_em is null and x.tipo = 'humana') or x.fonte = c_origem)) then
-        select o.dia into v_resp_dia from fila_le_observacao(r#>>'{campos,observacao}', cfg.passos, v_hoje) o
-         where o.tipo in ('outra', 'parecido') and o.dia is not null and o.ordem > v_ult_ordem and o.dia >= v_ult_dia
-         order by o.ordem limit 1;
+      v_tem_resp := exists (select 1 from respostas x where x.inscricao_id = v_ins
+                             and ((x.excluido_em is null and x.tipo = 'humana') or x.fonte = c_origem));
+      if v_and in ('respondeu', 'reuniao') and not v_tem_resp then
         n := jsonb_set(n, '{respostas_novas}', to_jsonb((n->>'respostas_novas')::int + 1));
         if v_resp_dia is null then n := jsonb_set(n, '{resposta_sem_data}', to_jsonb((n->>'resposta_sem_data')::int + 1)); end if;
         if not v_conferir then
@@ -415,6 +448,17 @@ begin
           values (v_ins, v_ult_toque, v_resp_dia::timestamp at time zone 'America/Sao_Paulo', 'humana',
                   'Respondeu (anotado na fila; o texto fica na planilha)', c_origem, p_aba, p_carga_id);
         end if;
+      elsif v_and in ('respondeu', 'reuniao') and v_resp_dia is not null then
+        -- a data que faltava e alguém anotou depois. Com um toque mais novo no meio, a linha datada pode ser de outra conversa
+        select count(*) into v_n from respostas x
+         where x.inscricao_id = v_ins and x.toque_id = v_ult_toque and x.fonte = c_origem and x.excluido_em is null and x.recebida_em is null;
+        n := jsonb_set(n, '{respostas_com_data}', to_jsonb((n->>'respostas_com_data')::int + v_n));
+        if v_n > 0 and not v_conferir then
+          update respostas set recebida_em = v_resp_dia::timestamp at time zone 'America/Sao_Paulo', carga_id = p_carga_id
+           where inscricao_id = v_ins and toque_id = v_ult_toque and fonte = c_origem and excluido_em is null and recebida_em is null;
+        end if;
+      elsif v_and = 'cortado' and v_resp_dia is not null and not v_tem_resp then
+        n := jsonb_set(n, '{cortado_a_conferir}', to_jsonb((n->>'cortado_a_conferir')::int + 1));
       end if;
     exception when others then
       -- o bloco desfez o que esta linha gravou; as contagens dela também voltam. A mensagem não sai: pode ter dado da linha
@@ -436,6 +480,10 @@ begin
   if v_n > 0 then
     n := jsonb_set(n, '{resposta_a_classificar}', to_jsonb(v_n));
     avisos := avisos || jsonb_build_object('tipo', 'resposta_a_classificar', 'aba', p_aba, 'quantas', v_n);
+  end if;
+  -- cortado com anotação depois do último toque: se foi recusa, ninguém registrou, e a pessoa não está bloqueada
+  if (n->>'cortado_a_conferir')::int > 0 then
+    avisos := avisos || jsonb_build_object('tipo', 'cortado_a_conferir', 'aba', p_aba, 'quantas', (n->>'cortado_a_conferir')::int);
   end if;
 
   -- as contagens ficam na carga do dia: o registro do Apps Script ninguém lê todo dia. A situação da carga não muda
