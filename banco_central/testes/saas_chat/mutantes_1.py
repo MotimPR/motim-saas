@@ -1,9 +1,9 @@
-"""Mutantes da saas_chat_1 (MOT-539): cada troca estraga uma proteção, e o ensaio tem de acusar no caso dito.
+"""Mutantes da saas_chat_1 (MOT-539) e da saas_chat_2 (MOT-543): cada troca estraga uma proteção, e o ensaio tem de acusar no caso dito.
 
 Uso, da raiz do repositório: python -I banco_central/testes/saas_chat/mutantes_1.py [palavra para filtrar]
 Reparte os mutantes por 4 containers descartáveis (os papéis do Postgres são do servidor inteiro, então dois mutantes não
-dividem um). PARTES=2 numa máquina ocupada. Cada troca tem de achar o trecho exatamente uma vez; um mutante que não aplica, que aborta o ensaio ou que
-morre só em outro caso conta como erro do teste. No fim, o arquivo original roda de novo e tem de passar em tudo.
+dividem um). PARTES=2 numa máquina ocupada. Cada troca vale na saas_chat_2, se o trecho está nela, e senão na saas_chat_1, e tem de achar
+o trecho exatamente uma vez; um mutante que não aplica, que aborta o ensaio ou que morre só em outro caso conta como erro do teste. No fim, o arquivo original roda de novo e tem de passar em tudo.
 """
 
 import os
@@ -108,8 +108,8 @@ M = [
     ("empresa e nome ficam", "l1", [(" || (v_emp || '( [^ ]+){0,8} ' || v_s)", "")]),
     ("empresa a qualquer distância", "l9", [("(v_s || '( [^ ]+){0,8} ' || v_emp)", "(v_s || ' (.* )?' || v_emp)")]),
     ("nome de 2 letras com a empresa", "l9", [("v_s := '(' || array_to_string(array(select distinct x from unnest(v_fracas) x)", "v_s := '(' || array_to_string(array(select distinct x from unnest(v_todas) x)"), ("if length(v_emp) >= 3 and cardinality(v_fracas) > 0", "if length(v_emp) >= 3")]),
-    ("nome antigo nunca vale em partes", "l9", [("or (cardinality(v_atual) > 0 and not v_pal && v_atual)", "or v_pal <> v_atual")]),
-    ("letra de 2 fora da revisão", "l9", [("from unnest(v_todas) x), '|'), '') || ')( |$)';", "from unnest(v_fracas) x), '|'), '') || ')( |$)';")]),
+    ("nome antigo nunca vale em partes", "l9", [("(cardinality(v_atual) = 0 or v_pal && v_atual)", "(v_pal = v_atual)")]),
+    ("letra de 2 fora da revisão", "l9", [("from unnest(v_todas || v_rever) x)", "from unnest(v_todas || v_rever) x where length(x) >= 3)")]),
     ("sem ø nem ł", "l9", [("'øłđðı', 'olddi'", "'', ''")]),
     ("telefone no meio de outro número", "l9", [("r_tel := '(^|[^0-9])('", "r_tel := '('")]),
     ("telefone seguido de dígito", "l9", [("|| ')($|[^0-9])';", "|| ')';")]),
@@ -120,7 +120,7 @@ M = [
     ("sem configuração passa", "b7", [("  if not found then\n    raise exception 'chat: falta a configuração", "  if false then\n    raise exception 'chat: falta a configuração"), ("sha256(uuid_send(v_chave)), v_uid, v_dia, v_reserva)", "sha256(uuid_send(v_chave)), v_uid, v_dia, coalesce(v_reserva, 0))")]),
     ("custo NaN", "c4", [("check (custo_usd >= 0 and custo_usd <= 100)", "check (custo_usd >= 0)")]),
     ("custo negativo", "c4", [("check (custo_usd >= 0 and custo_usd <= 100)", "check (custo_usd <= 100)")]),
-    ("texto vazio ou nulo", "c4", [("if p_texto is null or btrim(p_texto) = '' or", "if")]),
+    ("texto nulo", "c4", [("if p_texto is null or btrim(p_texto)", "if btrim(p_texto)")]),
     ("texto sem teto próprio", "c4", [(" or length(p_texto) > 200000 then", " then")]),
     ("grava sem conferir a chave", "c5", [(" and u.chave_hash = sha256(uuid_send(p_chave)) for update", " for update")]),
     ("chave nula passa", "c5", [("u.chave_hash = sha256(uuid_send(p_chave))", "u.chave_hash = coalesce(sha256(uuid_send(p_chave)), u.chave_hash)")]),
@@ -128,14 +128,13 @@ M = [
     ("sem travar a linha do uso", "x6", [("sha256(uuid_send(p_chave)) for update;", "sha256(uuid_send(p_chave));")]),
     ("devolve a reserva errada", "b5", [("'reserva_usd', v_reserva,", "'reserva_usd', 0,")]),
     ("devolve o gasto errado", "b5", [("'gasto_hoje_usd', v_gasto, 'limite_usd', v_limite, 'mascarada'", "'gasto_hoje_usd', 0, 'limite_usd', v_limite, 'mascarada'")]),
-    ("nome antigo alheio vale em partes", "l9", [(" or (cardinality(v_atual) > 0 and not v_pal && v_atual)", "")]),
-    ("nome antigo alheio fora da revisão", "l9", [("    v_todas := v_todas || v_pal || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '));\n", ""), ("    v_fracas := v_fracas || array(", "    v_todas := v_todas || v_pal || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '));\n    v_fracas := v_fracas || array(")]),
-    ("depois do parêntese fora da revisão", "l9", [(" || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '))", "")]),
-    ("telefone sem 0, operadora nem 55", "l9", [("replace('(5_5_)?(0_([0-9]_[0-9]_)?)?' || v_ini", "replace('' || v_ini")]),
+    ("nome antigo alheio vale em partes", "l9", [("(cardinality(v_atual) = 0 or v_pal && v_atual)", "true")]),
+    ("nome antigo alheio fora da revisão", "l9", [("    v_todas := v_todas || case", "    if not (cardinality(v_atual) > 0 and not v_pal && v_atual) then v_todas := v_todas || case"), ("then v_cheias else v_achadas end;", "then v_cheias else v_achadas end; end if;")]),
+    ("depois do parêntese fora da revisão", "l9", [("v_pal || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '))", "v_pal")]),
+    ("telefone sem 0, operadora nem 55", "l9", [("replace('((0_0_)?5_5_)?(0_([0-9]_[0-9]_)?)?' || v_ini", "replace('' || v_ini")]),
     ("telefone sem a operadora", "l9", [("(0_([0-9]_[0-9]_)?)?", "(0_)?")]),
     ("sem os nomes antigos", "l1", [("           where a.tabela = 'pessoas' and a.chave ->> 'id' = vp.id::text and v.x is not null),", "           where false),")]),
     ("sem os nomes dos registros juntados", "l1", [("a.chave ->> 'id' = any(v_ids::text[]) and a.chave ->> 'id' <> vp.id::text and v.x is not null),", "false),")]),
-    ("nome do registro juntado só inteiro", "l1", [("    vp.nome || array(select distinct v.x", "    array[vp.nome], array(select distinct v.x"), ("and a.chave ->> 'id' <> vp.id::text and v.x is not null),\n    array(select", "and a.chave ->> 'id' <> vp.id::text and v.x is not null) || array(select")]),
     ("sem os ids dos registros juntados", "l1", [("saas_chat.mascarar_pessoa(v_ids,", "saas_chat.mascarar_pessoa(array[vp.id],")]),
     ("telefone antigo fica", "l1", [("where a.tabela = 'contatos' and v.l ->> 'pessoa_id'", "where false and v.l ->> 'pessoa_id'")]),
     ("telefone do registro juntado fica", "l1", [("v.l ->> 'pessoa_id' = any(v_ids::text[]) and v.l ->> 'tipo'", "v.l ->> 'pessoa_id' = vp.id::text and v.l ->> 'tipo'")]),
@@ -146,6 +145,49 @@ M = [
     ("o seguimento que ficou não vai para revisão", "l5", [("                             or exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.id < m.id and o.id = any (v_ids)))\n                      order by", "                             or false)\n                      order by")]),
     ("sem a lista de revisão", "l5", [("  if jsonb_array_length(v_chat -> 'revisar') > 0 then", "  if false then")]),
     ("lista de revisão cortada em 100", "l5", [("'ids', v_chat -> 'revisar'));", "'ids', (select jsonb_agg(x order by o) from jsonb_array_elements(v_chat -> 'revisar') with ordinality j(x, o) where o <= 100)));")]),
+    # saas_chat_2 (MOT-543) -------------------------------------------------------------------------------------------------
+    # 74: o nome do registro juntado
+    ("juntado vale em partes", "l10", [("v_parte := not v_juntado and (", "v_parte := v_juntado or (")]),
+    ("juntado que divide palavra vale em partes", "l10", [("v_parte := not v_juntado and (", "v_parte := (not v_juntado or v_pal && v_atual) and (")]),
+    ("juntado como nome de hoje", "l10", [("$n$    array[vp.nome],\n    array(select distinct v.x from auditoria a,$n$", "$n$    vp.nome || array(select distinct v.x from auditoria a, lateral (values (a.antes ->> 'nome'), (a.depois ->> 'nome')) v(x) where a.tabela = 'pessoas' and a.chave ->> 'id' = any(v_ids::text[]) and a.chave ->> 'id' <> vp.id::text and v.x is not null),\n    array(select distinct v.x from auditoria a,$n$")]),
+    ("juntado igual a uma empresa sai inteiro", "l10", [("exists (select 1 from banco_central.empresas e where saas_chat.texto_norm(e.nome) = v_n)", "false")]),
+    ("juntado igual a um cargo sai inteiro", "l10", [("or exists (select 1 from banco_central.pessoas p where saas_chat.texto_norm(p.cargo) = v_n)", "")]),
+    ("juntado nunca vale inteiro", "l10", [("and not (v_juntado and (exists", "and not (v_juntado and (true or exists")]),
+    ("juntado com título só vale com o título", "l10", [("    if position(' ' in v_s) > 0 then v_n := v_s; end if;\n", "")]),
+    ("sobrenome Ma tratado como título", "l10", [("( (mba|phd|msc))+$", "( (mba|phd|msc|ma))+$")]),
+    ("juntado em partes fora da revisão", "l10", [("    v_todas := v_todas || case", "    if not v_juntado then v_todas := v_todas || case"), ("then v_cheias else v_achadas end;", "then v_cheias else v_achadas end; end if;")]),
+    ("juntado colado fora da revisão", "l10", [("else v_rever := v_rever || v_pares; end if;", "end if;")]),
+    ("perfil do juntado sem as palavras dele", "l10", [("    if v_parte or v_juntado then", "    if v_parte then")]),
+    ("juntado fora da conta do nome em comum", "l4", [("unnest(p_nomes || p_juntados || p_antigos) x where btrim(", "unnest(p_antigos) x where false and btrim(")]),
+    ("privilégio padrão fica na função nova", "a2", [("text[], text[], text[]) from public, anon, authenticated, service_role;", "text[], text[], text[]) from public;")]),
+    # 45
+    ("a resposta da pergunta em revisão fica fora", "l5", [("                             or exists (select 1 from saas.chat_mensagens p where p.id = m.pergunta_id and coalesce(saas_chat.texto_norm(p.texto) ~ r_parte, false))\n", "")]),
+    # 38
+    ("teto do custo volta a US$ 5", "c4", [("custo_usd >= 0 and custo_usd <= 100)", "custo_usd >= 0 and custo_usd <= 5)")]),
+    ("mensagem separa id inexistente de chave errada", "c5", [("    raise exception 'chat: pergunta % inexistente ou chave errada', p_pergunta using errcode = '22023';", "    if exists (select 1 from saas.chat_uso u where u.pergunta_id = p_pergunta) then raise exception 'chat: chave errada' using errcode = '22023'; end if;\n    raise exception 'chat: pergunta % inexistente ou chave errada', p_pergunta using errcode = '22023';")]),
+    ("pergunta fechada aceita qualquer chave", "c5", [("u.chave_hash = sha256(uuid_send(p_chave)) for update", "(u.chave_hash = sha256(uuid_send(p_chave)) or u.situacao <> 'aberta') for update")]),
+    ("chave montada com o id", "c5", [("  insert into saas.chat_uso (pergunta_id, chave_hash", "  v_chave := md5(v_pergunta::text)::uuid;\n  insert into saas.chat_uso (pergunta_id, chave_hash")]),
+    ("pergunta mascarada sem chave", "l7", [("'chave', v_chave,", "'chave', case when not v_mascara then v_chave end,")]),
+    ("cargo antigo do próprio registro vale em partes", "l10", [("$n$    array[vp.nome],", "$n$    vp.nome || array(select distinct v.x from auditoria a, lateral (values (a.antes ->> 'nome'), (a.depois ->> 'nome')) v(x) where a.tabela = 'pessoas' and a.chave ->> 'id' = vp.id::text and v.x is not null),")]),
+    ("depois da vírgula fora da revisão", "l9", [("translate(v_nome, ',(|/-–—', '       ')", "translate(v_nome, '(|/-–—', '      ')")]),
+    ("depois da barra fora da revisão", "l9", [("translate(v_nome, ',(|/-–—', '       ')", "translate(v_nome, ',(|-–—', '      ')")]),
+    ("depois da barra em pé fora da revisão", "l9", [("translate(v_nome, ',(|/-–—', '       ')", "translate(v_nome, ',(/-–—', '      ')")]),
+    ("depois do hífen fora da revisão", "l9", [("translate(v_nome, ',(|/-–—', '       ')", "translate(v_nome, ',(|/–—', '      ')")]),
+    ("depois do travessão fora da revisão", "l9", [("translate(v_nome, ',(|/-–—', '       ')", "translate(v_nome, ',(|/-–', '      ')")]),
+    # 35
+    ("palavra vazia na revisão", "l9", [("case when cardinality(v_cheias) >= 2 then v_cheias else v_achadas end", "v_achadas")]),
+    ("palavra vazia que é o nome fora da revisão", "l9", [("case when cardinality(v_cheias) >= 2 then v_cheias else v_achadas end", "v_cheias")]),
+    ("palavra vazia em inglês na revisão", "l9", [("'at', 'of', 'in',", "'in',")]),
+    # 30
+    ("telefone com 0055 gravado sem 55", "l9", [("((0_0_)?5_5_)?", "(5_5_)?")]),
+    ("00 solto antes do telefone vale", "l9", [("((0_0_)?5_5_)?", "(0_0_)?(5_5_)?")]),
+    # 28
+    ("resposta só com quebra de linha", "c4", [("$n$p_texto !~ '[^[:space:]\\u00a0\\u00ad\\u180e\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff]'$n$", "$n$btrim(p_texto) = ''$n$")]),
+    ("resposta só com caractere invisível", "c4", [("[^[:space:]\\u00a0\\u00ad\\u180e\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff]", "[^[:space:]]")]),
+    # as travas
+    ("a 2 aplica de novo", "t6", [("    raise exception 'saas_chat_2: já aplicada, ou falta a saas_chat_1';", "    null;")]),
+    ("a 2 aplica sobre outra versão", "t8", [("      raise exception 'saas_chat_2: a % não é a versão conferida; releia antes de mudar', r.funcao;", "      null;")]),
+    ("a 2 aplica sem ser o dono", "t9", [("      raise exception 'saas_chat_2: aplique como o dono da %, não como %', r.funcao, current_user;", "      null;")]),
     ("aplica de novo", "t1", [("    raise exception 'saas_chat_1: já aplicada';", "    null;")]),
     ("aplica sobre outra versão da exclusão", "t2", [("    raise exception 'saas_chat_1: a apagar_pessoa_lgpd não é a versão conferida; releia antes de mudar';", "    null;")]),
     ("aplica sem bypassrls", "t3", [("  if not (select r.rolbypassrls or r.rolsuper", "  if false and not (select r.rolbypassrls or r.rolsuper")]),
@@ -154,21 +196,29 @@ M = [
 ]
 
 
-def mutar(sql, trocas, nome):
+def mutar(sql, sql_2, trocas, nome):
     for de, para in trocas:
-        assert sql.count(de) == 1, f"{nome}: o trecho aparece {sql.count(de)} vez(es): {de[:80]!r}"
-        sql = sql.replace(de, para)
-    return sql
+        na_2 = de in sql_2
+        alvo = sql_2 if na_2 else sql
+        assert alvo.count(de) == 1, f"{nome}: o trecho aparece {alvo.count(de)} vez(es): {de[:80]!r}"
+        alvo = alvo.replace(de, para)
+        sql, sql_2 = (sql, alvo) if na_2 else (alvo, sql_2)
+    return sql, sql_2
+
+
+def migracoes():
+    return tuple(a.read_text(encoding="utf-8") for a in (e.ARQ_1, e.ARQ_2))
 
 
 def parte(i, lista):
     """Roda uma fatia num container próprio. Uma linha por mutante; sai 1 se algum sobreviveu ou não valeu."""
     ruins = 0
-    sql = e.ARQ.read_text(encoding="utf-8")
+    sql, sql_2 = migracoes()
     e.subir()
     try:
         for nome, caso, trocas in lista[i::PARTES]:
-            erro, r = e.ensaiar(mutar(sql, trocas, nome), grupos=caso[0])
+            m1, m2 = mutar(sql, sql_2, trocas, nome)
+            erro, r = e.ensaiar(m1, m2, grupos=caso[0], refazer_md5=m1 != sql and caso[0] != "t")
             falhos = [k for k, v in (r or {}).items() if v != "ok"]
             if erro:
                 fim = f"INVÁLIDO, não aplicou: {erro[:200]}"
@@ -181,7 +231,7 @@ def parte(i, lista):
             ruins += not fim.startswith("morreu")
             print(f"MUT {nome}: {fim}", flush=True)
         if i == 0:
-            erro, r = e.ensaiar(sql)
+            erro, r = e.ensaiar(sql, sql_2)
             certos = sum(v == "ok" for v in (r or {}).values())
             print(f"ORIGINAL: {certos} de {len(e.CASOS)} ok {erro or ''}", flush=True)
             ruins += certos != len(e.CASOS)
@@ -195,9 +245,9 @@ def main():
     if args[:1] == ["--parte"]:
         return parte(int(args[1]), [m for m in M if len(args) < 3 or args[2] in m[0]])
     lista = [m for m in M if not args or args[0] in m[0]]
-    sql = e.ARQ.read_text(encoding="utf-8")
+    sql, sql_2 = migracoes()
     for nome, _, trocas in lista:   # trecho velho falha antes de subir container
-        mutar(sql, trocas, nome)
+        mutar(sql, sql_2, trocas, nome)
     filhos = [subprocess.Popen([sys.executable, "-I", "-X", "utf8", __file__, "--parte", str(i), *args[:1]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
               for i in range(PARTES)]
     saidas = [f.communicate()[0].decode("utf-8", "replace") for f in filhos]
@@ -206,7 +256,7 @@ def main():
         if "morreu" not in x:
             print(x)
     mortos = sum(": morreu" in x for x in linhas)
-    print(f"mutantes da saas_chat_1: {mortos} de {len(lista)} mortos, cada um no caso esperado")
+    print(f"mutantes da saas_chat_1 e da saas_chat_2: {mortos} de {len(lista)} mortos, cada um no caso esperado")
     if any(f.returncode for f in filhos):
         for i, f in enumerate(filhos):
             if f.returncode and "MUT " not in saidas[i]:
