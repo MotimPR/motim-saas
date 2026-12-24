@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 24/12/2026, a lista completa do que a conta logada executa no banco (MOT-512); seção "Segurança".
+> Última atualização: 24/12/2026, módulo Sinais (MOT-558): a tela lê `cockpit.ler_sinais`; seção "Segurança".
+> 24/12/2026, a lista completa do que a conta logada executa no banco (MOT-512); seção "Segurança".
 > 24/12/2026, chat do Cockpit (MOT-552): o histórico é lido das tabelas `saas.chat_*`; seção "Segurança".
 > 17/12/2026, módulo Links de PR (MOT-465): a tela lê `clipping.listar_materias`; seções "Segurança" e "Links de PR".
 > 17/12/2026, seção "Quem entra e como tirar alguém" (MOT-424, saas_geo_4 aplicada; revisão da PR 80).
@@ -18,7 +19,7 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
   - **Links de PR, leitura:** `clipping.listar_materias()` (`saas_clipping_1`, MOT-430), `listar_clientes()` (`saas_clipping_2`, MOT-479), `listar_audiencias()` (`saas_clipping_6`, MOT-514) e, ainda sem tela, `tier_efetivo()` (`saas_clipping_4`, MOT-511), `listar_porta_vozes()`, `listar_pautas()` e `listar_participacoes()` (`saas_clipping_5`, MOT-512).
   - **Links de PR, escrita do membro:** `clipping.incluir_materia()` e `corrigir_materia()` (`saas_clipping_2`, recriadas na `saas_clipping_5`) e, ainda sem tela, `corrigir_site_do_veiculo()` (`saas_clipping_7`, MOT-541), `incluir_porta_voz()`, `corrigir_porta_voz()`, `incluir_pauta()` e `corrigir_pauta()` (`saas_clipping_5`).
   - **Links de PR, escrita só do curador**, ainda sem tela: `clipping.definir_setor()`, `definir_setor_do_cliente()`, `definir_tier_veiculo()`, `definir_tier_setor()` e `definir_tier_cliente()` (`saas_clipping_4`).
-  - Para quem não é membro, as leituras de `geo` e `clipping` devolvem zero linhas e as escritas recusam com 42501.
+  - Para quem não é membro, as leituras de `geo` e `clipping` e a `cockpit.ler_sinais()` (`saas_sinais_1`, MOT-556) devolvem zero linhas e as escritas recusam com 42501.
 - A exceção é o chat do Cockpit (MOT-552): a pergunta vai para a Edge Function `cockpit-chat` com o login do membro, e o histórico é lido direto de `saas.chat_conversas`, `saas.chat_mensagens` e `saas.chat_uso`, que o membro só pode ler (migração `saas_chat_1`, MOT-539). A resposta do modelo aparece como texto puro, sem link nem imagem, e nada do chat vai para o console, o endereço ou o armazenamento do navegador.
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
 - Texto e número do banco entram só como texto do React (`textContent`). O teste `src/App.test.tsx` falha se aparecer `innerHTML`, `dangerouslySetInnerHTML`, `eval` ou `fetch` direto no código.

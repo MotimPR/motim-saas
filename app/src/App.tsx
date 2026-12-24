@@ -8,6 +8,7 @@ import { LimiteDeErro } from "./LimiteDeErro";
 import { LinksDePr } from "./links/LinksDePr";
 import { PresencaEmIa } from "./painel/PresencaEmIa";
 import { Aviso, Entrar, SemAcesso } from "./Portas";
+import { Sinais } from "./sinais/ModuloSinais";
 
 export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
   const [estado, setEstado] = useState<Estado>({ tipo: "carregando" });
@@ -65,6 +66,8 @@ export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
               <LinksDePr fonte={fonte} />
             ) : modulo.caminho === "/cockpit" ? (
               <Cockpit fonte={fonte} />
+            ) : modulo.caminho === "/sinais" ? (
+              <Sinais fonte={fonte} />
             ) : (
               <PresencaEmIa fonte={fonte} />
             )}

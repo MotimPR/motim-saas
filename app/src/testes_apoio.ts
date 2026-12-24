@@ -102,6 +102,10 @@ export function fonteCom(
       f.pedidosTaxas.push(`taxas ${dia ?? "padrão"}`);
       return taxas;
     },
+    // Os Sinais (MOT-558): os testes deles trocam este método pelo que precisam.
+    async lerSinais(): Promise<unknown> {
+      return null;
+    },
   };
   return f;
 }

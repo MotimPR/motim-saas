@@ -7,7 +7,7 @@ import { supabase } from "./supabase";
 // saas_clipping_2, MOT-479), a audiência dos veículos por clipping.listar_audiencias (migração saas_clipping_6, MOT-514),
 // o Cockpit
 // de pré-vendas por cockpit.ler_painel_do_dia (migração cockpit_1, MOT-455) e cockpit.ler_fila_do_dia (migração cockpit_2,
-// MOT-477). A conta logada não tem select direto em
+// MOT-477), e os Sinais por cockpit.ler_sinais (migração saas_sinais_1, MOT-556). A conta logada não tem select direto em
 // tabela nenhuma de geo, de clipping nem do banco_central. A exceção é o histórico do chat do Cockpit (MOT-552), lido das
 // tabelas saas.chat_*, que o membro só pode ler (migração saas_chat_1). No modo de demonstração (npm run dev:demo), um
 // arquivo local inventado.
@@ -113,6 +113,10 @@ export interface Fonte {
   // O JSON das taxas do Cockpit (MOT-522) nos 30 dias até o dia (AAAA-MM-DD), ou até ontem em São Paulo com null; null se
   // a função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/taxas.ts).
   lerTaxas(dia: string | null): Promise<unknown | null>;
+  // O JSON do módulo Sinais (MOT-558): as empresas monitoradas e os sinais válidos hoje em São Paulo; null se a função não
+  // devolver linha (quem não é membro). Traz nome, cargo e perfil de pessoa, só para membro. O formato se confere na tela
+  // (sinais/sinais.ts).
+  lerSinais(): Promise<unknown | null>;
   // O chat do Cockpit (MOT-552, contrato em cockpit/chat.ts). Opcional: sem ele, a tela não oferece o chat.
   chat?: FonteDoChat;
 }
@@ -298,6 +302,13 @@ export const fonteSupabase: Fonte = {
     if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_taxas não devolveu uma lista");
     const linhas = (data ?? []) as Array<{ taxas: unknown }>;
     return linhas[0]?.taxas ?? null;
+  },
+  async lerSinais() {
+    const { data, error } = await supabase().schema("cockpit").rpc("ler_sinais");
+    if (error) throw new ErroDeLeitura(error.message, error.code);
+    if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_sinais não devolveu uma lista");
+    const linhas = (data ?? []) as Array<{ sinais: unknown }>;
+    return linhas[0]?.sinais ?? null;
   },
   chat: {
     async perguntar(texto, conversa, sinal) {
