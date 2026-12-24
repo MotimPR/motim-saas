@@ -421,7 +421,9 @@ begin
         update banco_central.pessoas set chave = 'linkedin:pessoa-teste-f', linkedin_url = 'https://www.linkedin.com/in/pessoa-teste-f' where id = v_f;
         perform banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(l), null, false);
         perform pg_temp.carga(jsonb_build_array(pg_temp.contato('F', 'Em trabalho', jsonb_build_array(pg_temp.toque(0, pg_temp.dia(5))))), 'F na Copies');
-        if (select count(*) from banco_central.inscricoes i where i.pessoa_id = v_f) is distinct from 1 or pg_temp.toques('F') is distinct from '0:5:central_fila:com' then
+        -- a origem do toque não importa aqui: com a repositorio_21 (MOT-562), a Central que confirma o envio passa a ser ela
+        if (select count(*) from banco_central.inscricoes i where i.pessoa_id = v_f) is distinct from 1
+           or replace(pg_temp.toques('F'), 'central_fila', 'central') is distinct from '0:5:central:com' then
           raise exception 'FALHOU: F ficou com mais de uma inscrição, ou com o toque repetido';
         end if;
       end if;
