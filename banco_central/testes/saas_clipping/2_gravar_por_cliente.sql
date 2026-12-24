@@ -1,7 +1,7 @@
 -- Ensaio da migração saas_clipping_2_gravar_por_cliente (MOT-479): clientes, a escrita do app por funções security
 -- definer só para membro, quem lançou e a URL canônica igual à da carga.
 -- Roda num banco com a saas_geo_1 a saas_geo_4, a saas_clipping_1 e a saas_clipping_2, com ou sem as seguintes (a 3 a
--- 7): o c2 e o c4 somam à lista esperada só o que cada migração presente cria. Numa chamada só, depois de
+-- 8): o c2 e o c4 somam à lista esperada só o que cada migração presente cria. Numa chamada só, depois de
 -- "select set_config('ensaio.casos_url', <json de casos_url_canonica.json>, false)" na mesma sessão (o run_local.sh faz
 -- isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
 -- teste-clip2*@motim.cc e de um domínio inventado, ids 00000000-0000-4000-8000-0000000d...., clientes "teste-clip2-a" e
@@ -10,7 +10,7 @@
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping (clientes incluída)
 --   c2 authenticated executa exatamente listar_materias, listar_clientes, incluir_materia e corrigir_materia (e as
---      rotas da 4, da 5, da 6 e da 7, se aplicadas); anon e public nenhuma função de clipping; service_role nenhuma de escrita nem interna
+--      rotas da 4, da 5, da 6, da 7 e da 8, se aplicadas); anon e public nenhuma função de clipping; service_role nenhuma de escrita nem interna
 --   c3 as quatro rotas são security definer com search_path vazio e dono com bypassrls; as de leitura stable, as de
 --      escrita volatile; as internas (url_canonica, url_limpa, recodificar_consulta, veiculo_por_nome) com search_path
 --      vazio e security invoker
@@ -108,7 +108,8 @@ begin
         || case when to_regclass('clipping.curadores') is not null then array['definir_setor', 'definir_setor_do_cliente', 'definir_tier_cliente', 'definir_tier_setor', 'definir_tier_veiculo', 'tier_efetivo'] else '{}' end
         || case when to_regclass('clipping.porta_vozes') is not null then array['corrigir_pauta', 'corrigir_porta_voz', 'incluir_pauta', 'incluir_porta_voz', 'listar_participacoes', 'listar_pautas', 'listar_porta_vozes'] else '{}' end
         || case when to_regclass('clipping.veiculo_audiencia') is not null then array['listar_audiencias'] else '{}' end
-        || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end) f;
+        || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end
+        || case when to_regprocedure('clipping.listar_tiers(text)') is not null then array['listar_tiers'] else '{}' end) f;
     r := r || jsonb_build_object('c2', case
       when v_funcoes = v_esperadas
            and n_anon = 0 and n_public = 0 and n_servico = 0 then 'ok'
