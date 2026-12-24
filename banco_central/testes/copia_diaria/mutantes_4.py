@@ -46,6 +46,10 @@ MUTANTES = [
     ("a_classificar_da_copies", "where x.fonte = c_origem and x.fonte_ref = p_aba and x.interesse", "where x.fonte_ref = p_aba and x.interesse"),
     ("a_classificar_conferencia", "if v_conferir then v_n := v_n + (n->>'respostas_novas')::int; end if;", "null;"),
     ("a_classificar_sem_aviso", "avisos := avisos || jsonb_build_object('tipo', 'resposta_a_classificar'", "ids_antes := avisos || jsonb_build_object('tipo', 'resposta_a_classificar'"),
+    ("nao_quero_nao_passa", "              update respostas set interesse = 'nao'\n", "              update respostas set interesse = interesse\n"),
+    ("nao_quero_vence_interessado", "and y.tipo = 'humana' and y.interesse in ('interessado', 'nao')) then", "and y.tipo = 'humana' and y.interesse in ('nao')) then"),
+    ("nao_quero_perde_do_indicou", "and y.tipo = 'humana' and y.interesse in ('interessado', 'nao')) then", "and y.tipo = 'humana' and y.interesse is not null) then"),
+    ("nao_quero_sem_ninguem_marcar", "and x.fonte = c_origem and x.interesse = 'nao')\n", "and x.fonte = c_origem)\n"),
     ("repetida_passa", "if v_id = any (v_vistos) then", "if false then"),
     ("nao_devolve_id", "ids := ids || jsonb_build_object('link', r#>>'{campos,linkedin}', 'id', v_id);", "null;"),
     # quem vence

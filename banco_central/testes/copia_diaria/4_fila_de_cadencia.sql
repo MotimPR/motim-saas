@@ -507,6 +507,38 @@ begin
 end $t$;
 drop trigger teste_quebra on banco_central.toques;
 
+-- 7a. O "não quero" marcado na resposta da fila não some quando a da Copies toma o lugar dela: só "interessado" desbloqueia ----
+do $t$
+declare
+  r jsonb; x record; v_copies jsonb; v_c bigint := (pg_temp.insc('C')).id; v_p bigint := (pg_temp.insc('C')).pessoa_id; v_veio text;
+begin
+  for x in select * from (values
+      ('nao', 'Vai ver com o time', 'nao'), ('nao', 'Indicou outra pessoa', 'nao'), ('nao', 'Sem interesse agora', 'nao'),
+      ('nao', 'Interesse em conversar', 'interessado'),
+      (null, 'Vai ver com o time', null), (null, 'Indicou outra pessoa', 'indicou'), (null, 'Interesse em conversar', 'interessado')) v(na_fila, analise, fica) loop
+    begin
+      update banco_central.respostas set interesse = x.na_fila where inscricao_id = v_c and fonte = 'central_fila';
+      if (x.na_fila is not null) is distinct from exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = v_p) then raise exception 'FALHOU o preparo do 7a'; end if;
+      v_copies := jsonb_build_array(pg_temp.contato('C', 'Em trabalho', jsonb_build_array(pg_temp.toque(0, pg_temp.dia(14)),
+        jsonb_set(pg_temp.toque(1, pg_temp.dia(10), 'Resposta na Copies'), '{resposta,analise}', to_jsonb(x.analise)))));
+      -- dois dias seguidos: no segundo, a cópia vê a mesma análise e não pode devolver o interesse antigo
+      for d in 1..2 loop
+        perform pg_temp.carga(v_copies, '7a, dia ' || d);
+        r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('C', 'respondeu', pg_temp.dm(14) || ' · Convite de conexão enviado')), null, false);
+        if r#>>'{contagens,respostas_trocadas}' is distinct from (2 - d)::text then raise exception 'FALHOU 7a, trocas no dia %: %', d, pg_temp.cont(r); end if;
+        select string_agg(y.fonte || '/' || coalesce(y.interesse, 'vazio'), ' ') into v_veio from banco_central.respostas y where y.inscricao_id = v_c and y.excluido_em is null;
+        if v_veio is distinct from 'central/' || coalesce(x.fica, 'vazio')
+           or (x.fica is not distinct from 'nao') is distinct from exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = v_p) then
+          raise exception 'FALHOU 7a, na fila %, na Copies "%", dia %: ficou %', coalesce(x.na_fila, 'vazio'), x.analise, d, v_veio;
+        end if;
+      end loop;
+      raise exception 'desfaz' using errcode = 'P0560';
+    exception when sqlstate 'P0560' then null;
+    end;
+  end loop;
+  raise notice 'o "não quero" passa da resposta da fila para a da Copies; só "interessado" desbloqueia';
+end $t$;
+
 -- 8. A pessoa entra depois na Copies: a cópia acha a mesma inscrição, passa a mandar nela, e a fila para -------------------
 do $t$
 declare r jsonb; v_ins bigint := (pg_temp.insc('C')).id; v_resp int; v_antes text;
