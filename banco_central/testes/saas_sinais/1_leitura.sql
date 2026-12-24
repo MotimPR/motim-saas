@@ -1,15 +1,17 @@
 -- Ensaio da migração saas_sinais_1 (MOT-556) sobre a cadeia de migrações do banco central. Só dados INVENTADOS. Quem
 -- chama é o ensaio.py. Tudo numa transação que é desfeita no fim; a última linha devolve o resultado de cada caso.
 --
---   g1  a função: definer, stable, search_path vazio, fuso de São Paulo, execute só para authenticated; nenhum papel de
---       fora ganha acesso às tabelas e visões do banco_central
+--   g1  a função: definer, stable, search_path vazio, fuso de São Paulo, execute só para authenticated; anon e
+--       authenticated seguem sem select em empresas, pessoas, sinais e nas duas visões lidas, e sem a pessoas_bloqueadas()
 --   g2  anon e service_role não executam (42501); sem login, conta de fora e membro desativado recebem zero linhas
 --   e1  as empresas: prospecção sem cliente nem ex-cliente, negociação aberta de qualquer porte, e mais nenhuma
 --   e2  as chaves do JSON são as do topo da migração, nem uma a mais
---   e3  mudar toda outra coluna das tabelas lidas não muda a saída, e a frase-sentinela não aparece
+--   e3  mudar toda outra coluna das tabelas lidas, ou pôr e-mail e trecho nas vizinhas, não muda a saída, e a frase-sentinela
+--       não aparece
 --   e4  campo vazio sai nulo; setor e porte saem como estão no banco
 --   s1  só sinal válido: sem código, excluído, descartado, expirado e vencido ficam fora; o que vence hoje entra
---   s2  "hoje" é o dia de São Paulo, seja qual for o fuso da sessão
+--   s2  "hoje" é o dia de São Paulo, seja qual for o fuso da sessão. Limite: um dia preso em UTC só seria pego com o
+--       ensaio rodando entre 21h e 24h de São Paulo, quando os dois dias são diferentes
 --   s3  a ordem: sinal mais recente, depois as sem sinal, pelo nome; e os sinais do mais novo para o mais antigo
 --   s4  sinal só da empresa tem pessoa nula; o cargo é o do sinal e, sem ele, o da pessoa
 --   s5  sinal de empresa que não é monitorada não aparece nem conta
@@ -97,6 +99,10 @@ from unnest(array['Ok', 'Dois', 'Tres', 'Quatro', 'Vence', 'Opt', 'Marcada', 'De
                   'Apagada', 'Vazia', 'Invalida', 'Valida']) k;
 create function pg_temp.pes(n text) returns bigint language sql as $$ select id from banco_central.pessoas where chave = 'linkedin:sentinela-' || lower(n) $$;
 create function pg_temp.hoje() returns date language sql as $$ select (now() at time zone 'America/Sao_Paulo')::date $$;
+-- c1: grupo sem nenhum sinal continua na contagem
+do $$ declare j jsonb := pg_temp.ler(); begin
+  perform pg_temp.ok('c1', j #> '{contagens,por_grupo}' = '[{"grupo": "negociacao", "empresas": 3, "com_sinal": 0, "sem_sinal": 3}, {"grupo": "prospeccao", "empresas": 6, "com_sinal": 0, "sem_sinal": 6}]', 'sem sinal: ' || (j ->> 'contagens'));
+end $$;
 -- o sinal: data e validade em dias a partir de hoje
 create function pg_temp.sinal(e text, p text, d int, v int, sit text default 'novo', cod text default 'S01', det jsonb default '{}') returns bigint language sql as $$
   insert into banco_central.sinais (tipo, fonte, empresa_id, pessoa_id, data, valido_ate, situacao, codigo_sinal, subtipo, detalhes,
@@ -105,7 +111,7 @@ create function pg_temp.sinal(e text, p text, d int, v int, sit text default 'no
     det || '{"empresa_anterior": "SENTINELA"}', 'SENTINELA trecho', 'https://prova.exemplo.test/' || coalesce(p, 'empresa'), 'dito', 'alta', 20,
     'SENTINELA ' || gen_random_uuid(), 'SENTINELA motivo') returning id $$;
 select pg_temp.sinal('Zeta', 'Ok', -10, 80, det => '{"cargo_novo": "CMO do sinal"}'),
-       pg_temp.sinal('Alfa', 'Dois', -20, 70), pg_temp.sinal('Alfa', 'Tres', -5, 85), pg_temp.sinal('Alfa', null, -30, 60, 'registrado', 'S10'),
+       pg_temp.sinal('Alfa', 'Dois', -20, 70), pg_temp.sinal('Alfa', 'Tres', -5, 15), pg_temp.sinal('Alfa', null, -30, 60, 'registrado', 'S10'),
        pg_temp.sinal('beta', 'Vence', -90, 0), pg_temp.sinal('Aberta', 'Quatro', -10, 80),
        pg_temp.sinal('Cliente', 'Ok', -1, 80), pg_temp.sinal('Ex Cliente', 'Ok', -1, 80), pg_temp.sinal('Pequena', 'Ok', -1, 80) \g /dev/null
 
@@ -194,7 +200,8 @@ begin
   set local session_replication_role = 'origin';
 end $$;
 
--- l: LGPD e "não quero". Todas na Delta, que segue na lista sem sinal; a Depois divide a Gama com a Dois
+-- l: LGPD e "não quero", variando o grupo, o código e a situação do sinal. Na Delta (prospecção) e na Aberta (negociação), que
+-- seguem na lista; a Depois divide a Gama com a Dois
 insert into banco_central.estrategias (codigo, nome) values ('E-SINAIS', 'SENTINELA');
 insert into banco_central.cadencias (estrategia_id, codigo, nome) select id, 'C-SINAIS', 'SENTINELA' from banco_central.estrategias where codigo = 'E-SINAIS';
 create function pg_temp.nao_quero(pessoa bigint, chave text) returns void language sql as $$
@@ -215,7 +222,8 @@ begin
   perform pg_temp.ok('l1', (select count(*) from cockpit.pessoas_bloqueadas()) = 8
     and exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id is null), 'o ensaio não montou os 7 bloqueados e o id nulo');
   foreach k in array array['Opt', 'Marcada', 'Descadastro', 'Recusou', 'Eliminada', 'Nao', 'NaoSolta'] loop
-    perform pg_temp.sinal('Delta', k, -1, 80);
+    perform pg_temp.sinal(case when k in ('Opt', 'Nao') then 'Aberta' else 'Delta' end, k, -1, 80,
+      case when k in ('Opt', 'Marcada') then 'registrado' else 'novo' end, case when k in ('Opt', 'Recusou') then 'S10' else 'S01' end);
     x := pg_temp.ler();
     perform pg_temp.ok('l1', x = j and x::text !~* ('"' || k || '"|/' || k || '"|inventado-' || k || '/'), k || ' apareceu ou contou: ' || pg_temp.de(x, 'Delta') || ' ' || (x ->> 'contagens'));
   end loop;
@@ -256,11 +264,15 @@ begin
 end $$;
 
 -- e3: toda outra coluna das tabelas lidas muda, e a saída tem de ficar igual. Ficam como estão as colunas que saem, as que
--- decidem o recorte, a chave e o perfil da pessoa (casam o histórico) e os ids.
+-- decidem o recorte, a chave e o perfil da pessoa (casam o histórico) e os ids. A Vazia entra com cargo, perfil, prova e subtipo
+-- vazios, para um campo vazio não poder cair para outra coluna.
 do $$
-declare j jsonb := pg_temp.ler(); x jsonb; c record; mudou int := 0; presas text[] := '{}';
+declare j jsonb; x jsonb; c record; mudou int := 0; presas text[] := '{}';
 begin
   set local session_replication_role = 'replica';   -- sem gatilho: nada normaliza a sentinela
+  perform pg_temp.sinal('Delta', 'Vazia', -1, 80);
+  update banco_central.sinais set evidencia_url = null, subtipo = null where pessoa_id = pg_temp.pes('Vazia');
+  j := pg_temp.ler();
   for c in select table_name t, column_name n, data_type d from information_schema.columns
            where table_schema = 'banco_central' and is_generated = 'NEVER' and is_identity = 'NO' and table_name in ('empresas', 'pessoas', 'sinais')
              and (table_name, column_name) not in (('empresas', 'nome'), ('empresas', 'setor'), ('empresas', 'porte_faixa'), ('empresas', 'icp'), ('empresas', 'situacao_hubspot'),
@@ -276,9 +288,14 @@ begin
     exception when check_violation or not_null_violation then presas := presas || (c.t || '.' || c.n);
     end;
   end loop;
+  -- as presas têm lista fechada de valores no banco: mudam para outro valor da lista
+  update banco_central.pessoas set relacao_ceo = 'conhecido', papel = 'ponte', contexto = 'imprensa', area = 'outra', grau_ceo = '3', direito_usp_epoca = 'antes';
+  update banco_central.sinais set tipo = 'outro', fonte = 'apollo', confianca = 'baixa', classificacao_origem = 'inferido';
+  -- e o e-mail e o trecho que moram nas tabelas vizinhas
+  insert into banco_central.contatos (pessoa_id, tipo, valor, origem) select id, 'email', 'sentinela-' || id || '@exemplo.test', 'ensaio' from banco_central.pessoas;
+  insert into banco_central.sinal_evidencias (sinal_id, fonte, url, trecho) select id, 'manual', 'https://sentinela.exemplo.test/' || id, 'SENTINELA' from banco_central.sinais;
   set local session_replication_role = 'origin';
   x := pg_temp.ler();
-  -- as presas têm lista fechada de valores no banco; o e2 já confere que não saem
   perform pg_temp.ok('e3', x = j and x::text !~* 'sentinela' and mudou >= 50, format('mudou %s, presas %s, igual %s', mudou, presas, x = j));
 end $$;
 

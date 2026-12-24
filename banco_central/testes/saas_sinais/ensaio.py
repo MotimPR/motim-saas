@@ -5,7 +5,8 @@ Uso, da raiz do repositório:
   python -I banco_central/testes/saas_sinais/ensaio.py mutantes    # e cada mutante, que tem de morrer no caso dito
 Monta a cadeia de migrações com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele) e ensaia a
 saas_sinais_1 em cópias desse banco, 4 ao mesmo tempo no mesmo container. Ficam fora da cadeia as saas_chat_*, as
-saas_clipping_* (a 7 tem data e depende da 6, ainda em a_aplicar/) e a própria saas_sinais_1: nada aqui lê esses esquemas.
+saas_clipping_* (a 7 tem data e depende da 6, ainda em a_aplicar/) e a própria saas_sinais_1. A função não lê esses
+esquemas; mas o l3 roda a banco_central.apagar_pessoa_lgpd da lgpd_1, e não a versão que a saas_chat_1 redefine.
 As travas: já aplicada (t1), sem a cockpit_4 (t2), outro dono (t3) e sem bypassrls (t4).
 Um mutante só conta como morto se o caso dito rodou e falhou: banco que não subiu ou ensaio abortado aparece como vivo.
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
@@ -67,6 +68,12 @@ M = [
     ("id da empresa sai", "e2", "'grupo', m.grupo, 'sinais', coalesce(pe.j", "'grupo', m.grupo, 'id', m.id, 'sinais', coalesce(pe.j"),
     ("trecho no lugar do link", "e3", "nullif(btrim(s.evidencia_url), '')", "case when s.evidencia_trecho like 'SENTINELA t%' then s.evidencia_url else nullif(btrim(s.evidencia_trecho), '') end"),
     ("detalhes no lugar do cargo", "e3", "nullif(btrim(p.cargo), ''))", "coalesce(nullif(btrim(p.cargo), ''), s.detalhes ->> 'cargo_anterior')) || coalesce(s.detalhes ->> 'cargo_anterior', '')"),
+    # campo que já existe não pode trazer outro dado
+    ("e-mail no lugar do perfil", "e3", "nullif(btrim(p.linkedin_url), '')", "coalesce((select c.valor from banco_central.contatos c where c.pessoa_id = p.id and c.tipo = 'email' limit 1), nullif(btrim(p.linkedin_url), ''))"),
+    ("perfil vazio cai para o e-mail", "e3", "nullif(btrim(p.linkedin_url), '')", "coalesce(nullif(btrim(p.linkedin_url), ''), (select c.valor from banco_central.contatos c where c.pessoa_id = p.id limit 1))"),
+    ("trecho da sinal_evidencias no lugar da prova", "e3", "nullif(btrim(s.evidencia_url), '')", "coalesce((select v.trecho from banco_central.sinal_evidencias v where v.sinal_id = s.id limit 1), nullif(btrim(s.evidencia_url), ''))"),
+    ("cargo vazio cai para a relação com o CEO", "e3", "nullif(btrim(p.cargo), ''))", "nullif(btrim(p.cargo), ''), p.relacao_ceo)"),
+    ("cargo vazio cai para o cargo anterior", "e3", "nullif(btrim(p.cargo), ''))", "nullif(btrim(p.cargo), ''), s.detalhes ->> 'cargo_anterior')"),
     *((f"{c} vazio não vira nulo", "e4", de, para) for c, de, para in (
         ("setor", "nullif(btrim(m.setor), '')", "m.setor"),
         ("link da prova", "nullif(btrim(s.evidencia_url), '')", "s.evidencia_url"),
@@ -83,6 +90,8 @@ M = [
     ("ordem do nome vê a caixa", "s3", 'lower(btrim(m.nome)), m.id', 'm.nome collate "C", m.id'),
     ("sem ordem pelo nome", "s3", "lower(btrim(m.nome)), m.id", "m.id desc"),
     ("sinais do mais antigo para o mais novo", "s3", "order by v.data desc, v.id desc", "order by v.data, v.id desc"),
+    ("empresas pela validade", "s3", "max(v.data) ultima", "max((v.j ->> 'valido_ate')::date) ultima"),
+    ("sinais pela validade", "s3", "order by v.data desc, v.id desc", "order by (v.j ->> 'valido_ate')::date desc, v.id desc"),
     ("sinal sem pessoa some", "s4", "left join banco_central.pessoas p on", "join banco_central.pessoas p on"),
     ("sinal sem pessoa com pessoa de campos nulos", "s4", "case when s.pessoa_id is not null then jsonb_build_object(", "case when true then jsonb_build_object("),
     ("cargo da pessoa no lugar do cargo do sinal", "s4", "coalesce(nullif(btrim(s.detalhes ->> 'cargo_novo'), ''), nullif(btrim(p.cargo), ''))", "nullif(btrim(p.cargo), '')"),
@@ -90,12 +99,16 @@ M = [
     ("validade no lugar da data", "s4", "'data', s.data, 'valido_ate'", "'data', s.valido_ate, 'valido_ate'"),
     ("sinal de empresa não monitorada conta", "s5", "    join monitoradas m on m.id = s.empresa_id\n", ""),
     ("sem o filtro de LGPD", "l1", FILTRO, "where true"),
+    ("filtro só no S01", "l1", FILTRO, FILTRO.replace("where not", "where s.codigo_sinal <> 'S01' or not")),
+    ("filtro só na prospecção", "l1", FILTRO, FILTRO.replace("where not", "where m.grupo <> 'prospeccao' or not")),
+    ("filtro só no sinal novo", "l1", FILTRO, FILTRO.replace("where not", "where s.situacao <> 'novo' or not")),
     ("o filtro com not in", "l1", FILTRO, "where s.pessoa_id is null or s.pessoa_id not in (select b.pessoa_id from cockpit.pessoas_bloqueadas() b)"),
     ("só opt-out e exclusão marcada", "l1", FILTRO, "where p.opt_out is not true and p.excluido_motivo is null"),
     ("sem o não quero", "l1", FILTRO, FILTRO.replace("b.pessoa_id = s.pessoa_id", "b.pessoa_id = s.pessoa_id and (p.opt_out or p.excluido_motivo is not null or exists (select 1 from banco_central.v_historico_pessoa h where h.pessoa_id = p.id))")),
     ("bloqueada aparece sem o nome", "l1", FILTRO + "),", "where true),"),
     ("empresa com sinal bloqueado sai da lista", "l1", "from monitoradas m left join por_empresa pe on pe.empresa_id = m.id), '[]'::jsonb));", "from monitoradas m left join por_empresa pe on pe.empresa_id = m.id where pe.empresa_id is not null or not exists (select 1 from banco_central.v_sinais_ativos z where z.empresa_id = m.id)), '[]'::jsonb));"),
     ("um bloqueado leva os outros sinais da empresa", "l2", FILTRO, "where not exists (select 1 from cockpit.pessoas_bloqueadas() b join banco_central.v_sinais_ativos z on z.pessoa_id = b.pessoa_id where z.empresa_id = s.empresa_id)"),
+    ("grupo sem sinal some da contagem", "c1", "on pe.empresa_id = m.id group by 1) x), '[]'::jsonb),", "on pe.empresa_id = m.id group by 1 having count(pe.empresa_id) > 0) x), '[]'::jsonb),"),
     ("com_sinal conta os sinais", "c1", "count(pe.empresa_id) com", "coalesce(sum(jsonb_array_length(pe.j)), 0) com"),
     ("sem_sinal igual ao total", "c1", "'sem_sinal', x.n - x.com", "'sem_sinal', x.n"),
     ("empresas do sinal sem distinct", "c1", "count(distinct v.empresa_id) empresas", "count(v.empresa_id) empresas"),
@@ -150,6 +163,8 @@ def trava(k, sql, b):
         "t4": ("alter function cockpit.pessoas_bloqueadas() owner to sem_bypass;\n" + papel.format("sem_bypass"), "que tenha bypassrls"),
     }[k]
     s = num_banco(b, antes + sql)
+    if s.returncode != 0 and "ERROR:" not in s.stderr:  # não foi o Postgres que recusou: a trava nem rodou
+        return None
     return "ok" if s.returncode != 0 and msg in s.stderr else f"FALHOU: {s.stderr[:300]}"
 
 
@@ -157,7 +172,8 @@ def tudo(sql, b, k=None):
     """k nulo: os casos e as travas. k = uma trava: só ela. k = um caso: só os casos."""
     r = {} if k in TRAVAS else casos(sql, b)
     for t in TRAVAS if k is None else [k] if k in TRAVAS else []:
-        r[t] = trava(t, sql, b)
+        v = trava(t, sql, b)
+        r[t if v else f"{t} não rodou"] = v or "o banco não respondeu"
     return r
 
 
