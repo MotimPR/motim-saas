@@ -175,7 +175,8 @@ begin
                              'listar_materias', 'tier_efetivo']
         || case when to_regclass('clipping.porta_vozes') is not null then array['corrigir_pauta', 'corrigir_porta_voz', 'incluir_pauta', 'incluir_porta_voz', 'listar_participacoes', 'listar_pautas', 'listar_porta_vozes'] else '{}' end
         || case when to_regclass('clipping.veiculo_audiencia') is not null then array['listar_audiencias'] else '{}' end
-        || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end) f;
+        || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end
+        || case when to_regprocedure('clipping.listar_tiers(text)') is not null then array['listar_tiers'] else '{}' end) f;
     r := r || jsonb_build_object('c2', case
       when v_funcoes = v_esperadas
            and n_anon = 0 and n_public = 0 and n_servico = 0 then 'ok'

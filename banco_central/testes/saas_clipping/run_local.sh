@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479), saas_clipping_3 (MOT-490) e saas_clipping_4
-# (MOT-511), saas_clipping_5 (MOT-512), saas_clipping_6 (MOT-514) e saas_clipping_7 (MOT-541) num Postgres 17 descartável
-# (Docker), sem tocar o Supabase.
-# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [5] [6] [7]   (sem argumento, todos)
-# As migrações entram na ordem em que produção as recebeu: 1, 2, 3, 6, 7, 4, 5, qualquer que seja a ordem dos argumentos.
+# (MOT-511), saas_clipping_5 (MOT-512), saas_clipping_6 (MOT-514), saas_clipping_7 (MOT-541) e saas_clipping_8 (MOT-519) num
+# Postgres 17 descartável (Docker), sem tocar o Supabase.
+# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [5] [6] [7] [8]   (sem argumento, todos)
+# As migrações entram na ordem em que produção as recebeu: 1, 2, 3, 6, 7, 4, 5, 8, qualquer que seja a ordem dos argumentos.
 # Cada ensaio roda logo depois da sua migração; o 2, o 4, o 6 e o 7 rodam de novo no fim quando outra migração veio depois. As listas fechadas de cada ensaio somam só o que cada migração presente cria.
 # Aplica o pedaço do auth do Supabase que o ensaio usa (saas_geo/0_auth_minimo_local.sql), a saas_geo_1 a saas_geo_4 (a
 # regra de saas.e_membro() que vale em produção desde 17/12/2026) e a saas_clipping_1, e roda o ensaio 1; depois aplica
@@ -23,6 +23,8 @@
 # saas_clipping_4: a 6 não depende dela. MIGRACAO6=<arquivo> troca a saas_clipping_6 ensaiada.
 # O 7 aplica a saas_clipping_7 (MOT-541) e roda o ensaio 7 (o site do veículo e da medição). Pede o 6: run_local.sh 6 7.
 # MIGRACAO7=<arquivo> troca a saas_clipping_7 ensaiada.
+# O 8 aplica a saas_clipping_8 (MOT-519) e roda o ensaio 8 (o tier de todas as matérias do cliente). Pede o 4: run_local.sh 4 8.
+# MIGRACAO8=<arquivo> troca a saas_clipping_8 ensaiada.
 # Sai 0 só se todos os casos dos ensaios pedidos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -78,7 +80,7 @@ ensaio_2() {
       | rodar -v casos="$casos" 2>&1 || true; } | conferir 2
 }
 
-ensaios="${*:-1 2 3 4 5 6 7}"
+ensaios="${*:-1 2 3 4 5 6 7 8}"
 rc=0
 case " $ensaios " in *" 1 "*)
   { rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true; } | conferir 1 || rc=1 ;;
@@ -242,11 +244,17 @@ case " $ensaios " in *" 5 "*)
   rodar -1 < "$mig/20261224175929_saas_clipping_5_entrevista_porta_voz_pauta.sql"
   { rodar < "$aqui/5_entrevista_porta_voz_pauta.sql" 2>&1 || true; } | conferir 5 12 || rc=1 ;;
 esac
+case " $ensaios " in *" 8 "*)
+  case " $ensaios " in *" 4 "*) ;; *) echo "o ensaio 8 pede o 4 na mesma chamada: run_local.sh 4 8"; exit 2 ;; esac
+  mig8="$(ls "$mig"/*_saas_clipping_8_tier_em_lote.sql 2>/dev/null || echo "$mig/a_aplicar/saas_clipping_8_tier_em_lote.sql")"
+  rodar -1 < "${MIGRACAO8:-$mig8}"
+  { rodar < "$aqui/8_tier_em_lote.sql" 2>&1 || true; } | conferir 8 6 || rc=1 ;;
+esac
 # De novo, com tudo o que foi pedido já aplicado: uma migração posterior não pode mudar o que o ensaio de outra garante.
 # Só repete o ensaio que teve migração depois dele. O 1 e o 3 não repetem: contam o banco de quando só havia as deles.
 veio() { local n; for n in "$@"; do case " $ensaios " in *" $n "*) return 0 ;; esac; done; return 1; }
-if veio 5 || { veio 2 && veio 4 6 7; }; then echo "de novo, no fim: 2"; ensaio_2 || rc=1; fi
+if veio 5 || { veio 2 && veio 4 6 7 8; }; then echo "de novo, no fim: 2"; ensaio_2 || rc=1; fi
 if veio 6 && veio 7 4; then echo "de novo, no fim: 6"; { rodar < "$aqui/6_audiencia_dos_veiculos.sql" 2>&1 || true; } | conferir 6 10 || rc=1; fi
 if veio 7 && veio 4; then echo "de novo, no fim: 7"; { rodar < "$aqui/7_site_do_veiculo.sql" 2>&1 || true; } | conferir 7 14 || rc=1; fi
-if veio 4 && veio 5; then echo "de novo, no fim: 4"; { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1; fi
+if veio 4 && veio 5 8; then echo "de novo, no fim: 4"; { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1; fi
 exit $rc

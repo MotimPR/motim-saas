@@ -120,7 +120,7 @@ Todo membro vê e lança as matérias de todos os clientes (decisão do Felipe, 
 - `clipping.tier_efetivo(materia)`: o tier, o subtipo e a camada (`materia`, `cliente`, `setor`, `veiculo`; nulos sem tier), para membro. A regra mora na interna `clipping.tier_calculado(marca, veiculo, tier da matéria)`. Quando a matéria decide com tier 2, o subtipo vem só da camada logo abaixo dela, se essa também der 2 (decisão do Felipe na revisão da #152, 18/12/2026);
 - `clipping.definir_setor`, `definir_setor_do_cliente`, `definir_tier_veiculo`, `definir_tier_setor` e `definir_tier_cliente`: as rotas de escrita da régua, só para curador (senão 42501); tier nulo tira a exceção ou o padrão.
 
-`clipping.listar_materias` não muda: a tela passa ao tier efetivo no MOT-519, e a matriz de veículos entra no MOT-517 (com a chave secreta, direto nas tabelas; o histórico registra). A chave secreta insere e troca setores; nas exceções insere sem `definido_por` e troca só tier, subtipo, motivo e `definido_em`, nunca a chave da exceção nem o autor; não apaga exceção. Quem aplica a migração precisa de BYPASSRLS, porque o histórico tem RLS forçada: o topo do arquivo confere e aborta sem ele.
+`clipping.listar_materias` não muda: a tela passa ao tier efetivo pela `clipping.listar_tiers` (`saas_clipping_8`, MOT-519), e a matriz de veículos entra no MOT-517 (com a chave secreta, direto nas tabelas; o histórico registra). A chave secreta insere e troca setores; nas exceções insere sem `definido_por` e troca só tier, subtipo, motivo e `definido_em`, nunca a chave da exceção nem o autor; não apaga exceção. Quem aplica a migração precisa de BYPASSRLS, porque o histórico tem RLS forçada: o topo do arquivo confere e aborta sem ele.
 
 **Entrevista, porta-voz e pauta** (`saas_clipping_5_entrevista_porta_voz_pauta`, MOT-512; `migracoes/20261224175929_saas_clipping_5_entrevista_porta_voz_pauta.sql`, aplicada em 24/12/2026). Decisões D5, D10 e D11 do Felipe (18/12/2026):
 
@@ -134,7 +134,7 @@ Porta-voz é dado pessoal. Quem sai do cliente fica com `ativo = false`; para ap
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 
 ```bash
-bash banco_central/testes/saas_clipping/run_local.sh          # os sete ensaios, na ordem de produção (1, 2, 3, 6, 7, 4, 5)
+bash banco_central/testes/saas_clipping/run_local.sh          # os oito ensaios, na ordem de produção (1, 2, 3, 6, 7, 4, 5, 8)
 python -I banco_central/testes/saas_clipping/mutantes_1.py
 python -I banco_central/testes/saas_clipping/mutantes_2.py
 bash banco_central/testes/saas_clipping/run_local.sh 4        # ensaio 4 (saas_clipping_4), aplica a 2 e a 3 antes
@@ -166,6 +166,13 @@ python -I banco_central/testes/saas_clipping/mutantes_6.py    # um container só
 ```bash
 bash banco_central/testes/saas_clipping/run_local.sh 6 7      # ensaio 7 (saas_clipping_7), pede o 6 na mesma chamada
 python -I banco_central/testes/saas_clipping/mutantes_7.py    # usa o motor do mutantes_6.py
+```
+
+**O tier de todas as matérias do cliente** (`saas_clipping_8_tier_em_lote`, MOT-519; `migracoes/a_aplicar/saas_clipping_8_tier_em_lote.sql`, ainda não aplicada). `clipping.listar_tiers(marca)` devolve, só para membro, uma linha por matéria não excluída do cliente com o mesmo tier, subtipo e camada de `clipping.tier_efetivo`. A tela lê daqui em vez de calcular, para não divergir do banco quando houver exceção gravada.
+
+```bash
+bash banco_central/testes/saas_clipping/run_local.sh 4 8      # ensaio 8 (saas_clipping_8), pede o 4 na mesma chamada
+python -I banco_central/testes/saas_clipping/mutantes_8.py    # usa o motor do mutantes_6.py
 ```
 
 **Com a migração aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
