@@ -154,6 +154,8 @@ describe("o que a Fila mostra", () => {
     await screen.findByRole("heading", { name: "Fila de hoje · 15/12/2026" });
     expect(secaoFila().textContent).toContain("falta: data do próximo toque: 1 inscrição ativa sem nenhum toque enviado");
     expect(secaoFila().textContent).toContain("Fora da lista: 1 inscrição ativa já passou do último toque da cadência");
+    expect(secaoFila().textContent).toContain("5 dias úteis depois do último toque enviado");
+    expect(secaoFila().textContent).not.toContain("aba de cadência");
   });
 
   it.each([
@@ -169,6 +171,8 @@ describe("o que a Fila mostra", () => {
       texto,
       "Tarefas do HubSpot: falta: HubSpot",
     ]);
+    expect(secaoFila().textContent).toContain("pela data anotada na aba de cadência da Central.");
+    expect(secaoFila().textContent).not.toContain("5 dias úteis");
   });
 
   it("vencida há mais de 30 dias sai das atrasadas e fica numa lista fechada, com a contagem (MOT-478)", async () => {

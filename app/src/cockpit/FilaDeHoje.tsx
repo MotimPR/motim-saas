@@ -84,7 +84,7 @@ export function Fila({ fonte, T }: { fonte: Fonte; T: Textos }) {
         {cifra(paradas.length, F.parada, F.paradas)}
         {cifra(c.ativas, F.ativa, F.ativas)}
       </p>
-      <p className="sem-dado">{F.explica}</p>
+      <p className="sem-dado">{motivo ? F.explica : F.explica_sem_calculo}</p>
       {motivo ? (
         <>
           <p className="linha-sem-dado">

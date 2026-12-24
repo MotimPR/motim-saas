@@ -108,6 +108,7 @@
     "formato_invalido": "O banco devolveu a fila num formato que esta tela não conhece. Avise o growth.",
     "sem_resposta": "O banco não devolveu a fila de hoje.",
     "explica": "Quem tem o próximo toque da cadência vencendo hoje ou atrasado, pela data anotada na Central ou, sem ela, 5 dias úteis depois do último toque enviado. Nome e contato só para o time.",
+    "explica_sem_calculo": "Quem tem o próximo toque da cadência vencendo hoje ou atrasado, pela data anotada na aba de cadência da Central. Nome e contato só para o time.",
     "vencem_hoje": "vencem hoje",
     "vence_hoje_um": "vence hoje",
     "atrasadas": "atrasadas",
