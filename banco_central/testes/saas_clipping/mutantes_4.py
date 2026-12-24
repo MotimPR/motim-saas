@@ -17,7 +17,7 @@ import tempfile
 
 AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
-ARQ = RAIZ / "banco_central/migracoes/a_aplicar/saas_clipping_4_tier_em_camadas.sql"
+ARQ = RAIZ / "banco_central/migracoes/20261224145842_saas_clipping_4_tier_em_camadas.sql"
 RUN = AQUI / "run_local.sh"
 # No Windows, "bash" no PATH pode ser o do WSL, que não acha o docker nem o caminho do Windows: prefere o do Git.
 GIT_BASH = pathlib.Path(r"C:\Program Files\Git\bin\bash.exe")
