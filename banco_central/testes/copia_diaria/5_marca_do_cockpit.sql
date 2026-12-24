@@ -267,8 +267,9 @@ end $t$;
 --   4 o Cockpit diz não enviado, e a Central, enviado com data: a origem vira a da Central, e o envio fica o do Cockpit
 --   5 o toque da fila que não está como enviado: segue a Central. No dia 3 ela confirma o envio
 --   9 o Cockpit confirma o envio da fila, e a Central diz não enviado: fica, e não entra na contagem
---   6, 7 e 10 são só da Copies. 6 deixa de estar enviado e volta a planejado; 7 era planejado, com a data prevista, e vira
---     enviado sem data: fica sem data; 10 perde a data. O 10 tem outra origem, que a cópia não troca
+--   6, 7, 10 e 11 são só da Copies. 6 deixa de estar enviado e volta a planejado; 7 era planejado, com a data prevista, e vira
+--     enviado sem data: fica sem data; 10 perde a data. O 10 tem outra origem, que a cópia não
+--     troca. O 11 é não enviado, e não entra na contagem, que é só dos envios da fila
 create temp table copies_fila (pessoa text, n smallint, envio text, dia int, texto text default 'Texto 1', primary key (pessoa, n));   -- dia: há quantos dias
 create function pg_temp.dia(n int) returns date language sql as $$ select (now() at time zone 'America/Sao_Paulo')::date - n $$;
 create function pg_temp.grava_fila() returns jsonb language sql as $$
@@ -298,7 +299,7 @@ update banco_central.abas_fila set passos = (select jsonb_agg(jsonb_build_object
 insert into copies_fila (pessoa, n, envio, dia) values ('Pessoa Fila', 1, 'planejado', null),
   ('Pessoa Fila Dois', 1, 'nao_enviado', null), ('Pessoa Fila Dois', 2, 'enviado', 3), ('Pessoa Fila Dois', 3, 'enviado', null), ('Pessoa Fila Dois', 4, 'enviado', 2),
   ('Pessoa Fila Dois', 5, 'planejado', 1), ('Pessoa Fila Dois', 6, 'enviado', 4), ('Pessoa Fila Dois', 7, 'planejado', 4), ('Pessoa Fila Dois', 8, 'suspenso', null),
-  ('Pessoa Fila Dois', 9, 'nao_enviado', null), ('Pessoa Fila Dois', 10, 'enviado', 4);
+  ('Pessoa Fila Dois', 9, 'nao_enviado', null), ('Pessoa Fila Dois', 10, 'enviado', 4), ('Pessoa Fila Dois', 11, 'nao_enviado', null);
 -- a contagem dos que a Central nega, no resumo da carga, e as divergências (as outras pessoas do ensaio não estão nesta aba)
 create function pg_temp.confere_negados(p_dia text) returns void language sql as $$
   select pg_temp.confere(p_dia || ', a Central nega', concat_ws(' ', resumo#>>'{contagens,toques_da_fila_que_a_central_nega}',
@@ -331,7 +332,7 @@ begin
   perform pg_temp.confere('Copies, dia 1', pg_temp.le_pessoa('Pessoa Fila'), c_um);
   perform pg_temp.confere('Copies, dia 1', pg_temp.le_pessoa('Pessoa Fila Dois'), '1:enviado:9:central_fila:Aba 2:enviado:3:central:Aba '
     || '3:enviado:7:central_fila:Aba 4:nao_enviado:6:central:Aba 5:planejado:1:central_fila:Aba 6:enviado:4:central:Aba 7:planejado:4:central:Aba '
-    || '8:enviado:2:central_fila:Aba 9:enviado:1:central_fila:Aba 10:enviado:4:central:Aba');
+    || '8:enviado:2:central_fila:Aba 9:enviado:1:central_fila:Aba 10:enviado:4:central:Aba 11:nao_enviado:-:central:Aba');
   perform pg_temp.confere_negados('Copies, dia 1');
   perform pg_temp.confere('S01, Copies dia 1', pg_temp.motivo_s01(), 'abordado_nos_ultimos_180_dias');
   update banco_central.toques set fonte = 'manual' where toque_n = 10 and fonte = 'central';
@@ -348,7 +349,7 @@ update copies_fila c set texto = 'Texto 2', envio = coalesce(v.envio, c.envio), 
     on v.n = x.n where x.pessoa = c.pessoa and x.n = c.n;
 do $t$
 declare v_dia3 text := '1:enviado:9:central_fila:Aba 2:planejado:-:central:Aba 3:enviado:7:central_fila:Aba 4:nao_enviado:6:central:Aba '
-  || '5:enviado:1:central:Aba 6:planejado:-:central:Aba 7:enviado:-:central:Aba 8:enviado:2:central_fila:Aba 9:enviado:1:central_fila:Aba 10:enviado:-:manual:Aba';
+  || '5:enviado:1:central:Aba 6:planejado:-:central:Aba 7:enviado:-:central:Aba 8:enviado:2:central_fila:Aba 9:enviado:1:central_fila:Aba 10:enviado:-:manual:Aba 11:nao_enviado:-:central:Aba';
 begin
   perform pg_temp.carga_copies();
   perform pg_temp.confere('Copies, dia 3', pg_temp.le_pessoa('Pessoa Fila'), '1:enviado:10:central_fila:Aba');
