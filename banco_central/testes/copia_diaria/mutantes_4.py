@@ -103,6 +103,7 @@ MUTANTES = [
 ]
 
 motor.ARQ = next(iter(sorted(MIG.glob("*_repositorio_20_*.sql"))), None) or next(MIG.glob("a_aplicar/repositorio_20_*.sql"))
+motor.FORA = {motor.ARQ}
 motor.NOME = motor.NOME.replace("copia3", "copia4")
 motor.MUTANTES = MUTANTES
 motor.UM = motor.UM.replace("MIGRACAO_19=", "MIGRACAO_20=").replace("3_sem_conexao.sql", "4_fila_de_cadencia.sql")

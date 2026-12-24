@@ -23,6 +23,8 @@ MIG = RAIZ / "banco_central/migracoes"
 ARQ = next(iter(sorted(MIG.glob("*_repositorio_19_*.sql"))), None) or next(MIG.glob("a_aplicar/repositorio_19_*.sql"))
 NOME = f"copia3-mutantes-{os.getpid()}"
 PARALELO = 4
+# o que fica fora da cadeia: a migração mutada e as que se recusam a entrar sem ela
+FORA = {ARQ, *(f for f in MIG.rglob("*.sql") if "aplique antes a repositorio_19" in f.read_text(encoding="utf-8"))}
 
 ENTRADA = """          if v_tipo = 'humana' and v_int is null and nullif(btrim(t#>>'{resposta,analise}'), '') is null
              and texto_sem_conexao(t#>>'{resposta,texto}') then
@@ -108,12 +110,12 @@ def dentro(comando, entrada=None):
 
 
 def pacote():
-    """O banco_central em tar, com LF, sem a repositorio_19 e sem os casos do S01 (aqui só a cadeia interessa)."""
+    """O banco_central em tar, com LF, sem as migrações de FORA e sem os casos do S01 (aqui só a cadeia interessa)."""
     b = io.BytesIO()
     with tarfile.open(fileobj=b, mode="w") as tar:
         for f in sorted((RAIZ / "banco_central").rglob("*")):
             r = f.relative_to(RAIZ).as_posix()
-            if not f.is_file() or f == ARQ or (f.parent.name == "s01" and f.suffix == ".sql" and f.name[0] in "123456789"):
+            if not f.is_file() or f in FORA or (f.parent.name == "s01" and f.suffix == ".sql" and f.name[0] in "123456789"):
                 continue
             dado = f.read_bytes()
             if f.suffix in (".sql", ".sh"):
