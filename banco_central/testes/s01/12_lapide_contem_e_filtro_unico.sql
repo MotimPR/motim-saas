@@ -100,3 +100,29 @@ begin
   assert t = 'fu-nao-quero,fu-nao-quero-excluida,fu-opt-out,fu-sem-pessoa', 'bloqueadas: ' || coalesce(t, '(nenhuma)');
   raise notice 'pessoas_bloqueadas: "não quero" (também em inscrição excluída e em inscrição sem pessoa, pela chave) e opt-out; o "não quero" excluído e o interessado ficam fora';
 end $$;
+
+-- 5. O "não quero" da inscrição do próprio relacionamento (cockpit_7, MOT-523), nas tabelas reais ---------------------
+-- os 4 relacionamentos são da fu-interessada, que não está bloqueada; a inscrição é que muda
+insert into banco_central.inscricoes (cadencia_id, pessoa_id, empresa_id, chave_contato)
+select c.id, null, null, 'linkedin:fu-solta-' || v.k from banco_central.cadencias c, (values ('nao'), ('controle')) v(k)
+where c.codigo = 'C-FU2';
+insert into banco_central.respostas (inscricao_id, tipo, interesse)
+select i.id, 'humana', case i.chave_contato when 'linkedin:fu-solta-nao' then 'nao' else 'interessado' end
+from banco_central.inscricoes i where i.chave_contato in ('linkedin:fu-solta-nao', 'linkedin:fu-solta-controle');
+insert into banco_central.estrategias (codigo, nome) values ('E-FU-A', 'a'), ('E-FU-B', 'b'), ('E-FU-C', 'c'), ('E-FU-D', 'd');
+insert into banco_central.relacionamentos (pessoa_id, estrategia_id, inscricao_id, contexto)
+select p.id, e.id, i.id, v.rotulo
+from (values ('E-FU-A', 'linkedin:fu-solta-nao', 'sem pessoa, com não quero'), ('E-FU-B', 'linkedin:fu-nao-quero', 'de outra pessoa, com não quero'),
+             ('E-FU-C', 'linkedin:fu-solta-controle', 'controle: sem pessoa'), ('E-FU-D', 'linkedin:fu-interessada', 'controle: a própria')) v(codigo, chave, rotulo)
+join banco_central.pessoas p on p.chave = 'linkedin:fu-interessada'
+join banco_central.estrategias e on e.codigo = v.codigo
+join banco_central.inscricoes i on i.chave_contato = v.chave;
+
+do $$
+declare t text;
+begin
+  select string_agg(r.contexto, '; ' order by r.contexto) into t
+  from banco_central.relacionamentos r join cockpit.relacionamentos_bloqueados() b on b.relacionamento_id = r.id;
+  assert t = 'de outra pessoa, com não quero; sem pessoa, com não quero', 'relacionamentos bloqueados: ' || coalesce(t, '(nenhum)');
+  raise notice 'relacionamentos_bloqueados: "não quero" na própria inscrição, sem pessoa ou de outra pessoa; os controles ficam fora';
+end $$;
