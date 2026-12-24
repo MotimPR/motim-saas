@@ -191,7 +191,7 @@ case " $ensaios " in *" 4 "*)
     rodar < "$aqui/3_semente_veiculos.sql"
     rodar -1 < "$mig/20261218130224_saas_clipping_3_veiculos_sem_caixa.sql" ;;
   esac
-  rodar -1 < "${MIGRACAO4:-$mig/a_aplicar/saas_clipping_4_tier_em_camadas.sql}"
+  rodar -1 < "${MIGRACAO4:-$mig/20261224145842_saas_clipping_4_tier_em_camadas.sql}"
   { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1 ;;
 esac
 case " $ensaios " in *" 5 "*)

@@ -110,7 +110,7 @@ O acesso segue o de `geo` desde a `saas_geo_3`: RLS ligada e forçada, nenhum gr
 
 Todo membro vê e lança as matérias de todos os clientes (decisão do Felipe, 17/12/2026).
 
-**O tier em camadas e o subtipo do Tier 2** (`saas_clipping_4_tier_em_camadas`, MOT-511; `migracoes/a_aplicar/saas_clipping_4_tier_em_camadas.sql`, a aplicar). Decisões do Felipe de 18/12/2026 (D1 a D4 do MOT-417 e o chat da autora do MOT-511): o tier efetivo de uma matéria é o tier gravado nela, senão a exceção do cliente, senão a do setor do cliente, senão o padrão do veículo, e o relatório mostra a camada que decidiu; o Tier 2 tem subtipo (especializado ou regional premium); só curador muda a régua.
+**O tier em camadas e o subtipo do Tier 2** (`saas_clipping_4_tier_em_camadas`, MOT-511; `migracoes/20261224145842_saas_clipping_4_tier_em_camadas.sql`, aplicada em 24/12/2026). Decisões do Felipe de 18/12/2026 (D1 a D4 do MOT-417 e o chat da autora do MOT-511): o tier efetivo de uma matéria é o tier gravado nela, senão a exceção do cliente, senão a do setor do cliente, senão o padrão do veículo, e o relatório mostra a camada que decidiu; o Tier 2 tem subtipo (especializado ou regional premium); só curador muda a régua.
 
 - `clipping.veiculos` ganha `subtipo_tier2`, obrigatório no tier 2 e nulo nos outros;
 - `clipping.setores` e `clipping.clientes.setor_id`: um setor por cliente, com o nome entrando por dado;
