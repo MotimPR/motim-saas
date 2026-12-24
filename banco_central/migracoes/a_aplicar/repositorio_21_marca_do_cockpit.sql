@@ -25,8 +25,13 @@
 --      - sem marca: segue a Central, como antes. Apagar a marca devolve a linha a ela na cópia seguinte.
 --      A linha é travada na leitura (for update): a marca feita durante a cópia não fica com o valor da Central por baixo.
 --      O resultado conta, em copies_ e em toques_: do_cockpit (com marca), diferentes_da_central (a aprovação, o envio ou a
---      data não são os da Central) e voltaram_a_aguardar (o texto mudou nesta cópia). E toques_da_fila_que_a_central_nega:
+--      data não são os da Central) e voltaram_a_aguardar (o texto mudou, ou o envio de um texto que já tinha mudado foi
+--      desfeito). E toques_da_fila_que_a_central_nega:
 --      o banco guarda o envio da fila, e a Central diz não enviado ou suspenso. É contagem, e não divergência.
+--      Limite: o texto e o envio podem mudar na mesma cópia, e aí a aprovação fica num texto que quem aprovou não viu. Os
+--      toques enviados com aprovação do Cockpit e texto_mudou_em maior que a aprovacao_cockpit_em são os que podem estar
+--      nesse caso. A lista também traz a mensagem que já estava enviada quando o texto mudou: a cópia é diária e não sabe
+--      o que veio antes no mesmo dia.
 --      Limite: o envio da fila que a Central nunca confirmou com data não se corrige na Central nem na linha da fila (a
 --      fila_grava_cadencia não toca em toque que a Copies já assumiu). Só a marca do Cockpit (MOT-567) corrige; até ela
 --      existir, no banco, com o OK do Felipe.

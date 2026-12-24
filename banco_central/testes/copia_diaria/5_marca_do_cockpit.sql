@@ -386,6 +386,9 @@ create function pg_temp.le_enviadas() returns text language sql as $$
   select string_agg(concat_ws(':', toque_n, case when aprovacao = 'Aprovado' and aprovacao_cockpit_por = 'time@teste' then 'aprovada'
                                                  when aprovacao = 'Aguardando aprovação' and aprovacao_cockpit_por is null then 'aguarda' else aprovacao end, envio), ' ' order by toque_n)
     from pg_temp.toques_enviados() $$;
+-- as enviadas com aprovação de antes do texto atual: a consulta que está no cabeçalho da migração
+create function pg_temp.enviadas_sem_ver_o_texto() returns text language sql as $$
+  select coalesce(string_agg(toque_n::text, ' ' order by toque_n), '-') from pg_temp.toques_enviados() where envio = 'enviado' and texto_mudou_em > aprovacao_cockpit_em $$;
 create function pg_temp.aprova_enviadas(p_n int[]) returns void language sql as $$
   update banco_central.toques set aprovacao = 'Aprovado', aprovacao_cockpit_por = 'time@teste', aprovacao_cockpit_em = clock_timestamp()
    where toque_n = any (p_n) and id in (select id from pg_temp.toques_enviados()) $$;
@@ -401,6 +404,8 @@ do $t$ begin
   perform pg_temp.confere('enviadas, dia 2, voltaram', pg_temp.carga_enviadas(), '2');
   perform pg_temp.confere('enviadas, dia 2', pg_temp.le_enviadas(),
     '1:aprovada:enviado 2:aprovada:enviado 3:aprovada:enviado 4:aguarda:planejado 5:aguarda:planejado 6:aprovada:enviado');
+  -- a 2 saiu com um texto que ninguém aprovou; a 1 e a 3 já estavam enviadas quando ele mudou. A 6 tem o texto aprovado
+  perform pg_temp.confere('enviadas, dia 2, aprovação de antes do texto', pg_temp.enviadas_sem_ver_o_texto(), '1 2 3');
 end $t$;
 do $t$
 declare v_antes text := pg_temp.retrato();
@@ -409,6 +414,7 @@ begin
   perform pg_temp.confere('enviadas, dia 3, voltaram', pg_temp.carga_enviadas(), '0');
   perform pg_temp.confere('enviadas, dia 3, nada muda', pg_temp.retrato(), v_antes);
   perform pg_temp.aprova_enviadas('{2}');
+  perform pg_temp.confere('enviadas, dia 3, a 2 aprovada de novo sai da lista', pg_temp.enviadas_sem_ver_o_texto(), '1 3');
   -- dia 4: a linha 1 é regravada sem mudar o texto
   update enviadas set canal = 'E-mail' where n = 1;
   perform pg_temp.confere('enviadas, dia 4, voltaram', pg_temp.carga_enviadas(), '0');
