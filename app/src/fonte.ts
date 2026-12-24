@@ -112,7 +112,7 @@ export interface Fonte {
   // a função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/relacionamentos.ts).
   lerRelacionamentos(dia: string | null): Promise<unknown | null>;
   // Grava os campos editáveis de um relacionamento (cockpit.gravar_relacionamento, migração cockpit_8, MOT-510) e devolve a
-  // versão nova. A versão é a que a tela leu: se outra pessoa gravou antes, o banco recusa (PT409). Erro é ErroDeGravacao.
+  // versão nova. A versão é a que a tela leu: se o registro mudou depois, o banco recusa (PT409). Erro é ErroDeGravacao.
   gravarRelacionamento(id: number, versao: number, dados: DadosDoRelacionamento): Promise<number>;
   // Registra uma conversa no relacionamento (cockpit.registrar_interacao, migração cockpit_8) e devolve o id dela.
   registrarInteracao(id: number, conversa: DadosDaConversa): Promise<number>;

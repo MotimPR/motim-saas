@@ -106,7 +106,12 @@ function Moldura({
   const [erro, setErro] = useState<ErroDaEdicao | null>(null);
   const [gravando, setGravando] = useState(false);
   const cabeca = useRef<HTMLHeadingElement>(null);
+  const refErro = useRef<HTMLParagraphElement>(null);
   useEffect(() => cabeca.current?.focus(), []);
+  // O botão de gravar fica desabilitado durante a gravação e perde o foco: na recusa, ele vai para o aviso.
+  useEffect(() => {
+    if (erro) refErro.current?.focus();
+  }, [erro]);
 
   async function submeter(e: FormEvent) {
     e.preventDefault();
@@ -134,7 +139,7 @@ function Moldura({
       </h3>
       <div className="campos-materia">{children(problemas)}</div>
       {erro ? (
-        <p className="erro-formulario" role="alert">
+        <p className="erro-formulario" role="alert" tabIndex={-1} ref={refErro}>
           {E.erros[erro]}
         </p>
       ) : null}

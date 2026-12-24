@@ -277,21 +277,22 @@
       "recarregar": "Recarregar a lista",
       "gravado": "Gravado: {nome}, em {aba}.",
       "registrada": "Conversa registrada: {nome}.",
-      "releitura_falhou": "A lista não recarregou. Atualize a página para ver a mudança.",
+      "releitura_falhou": "A lista não recarregou. Atualize a página para ver a mudança e voltar a editar.",
       "problemas": {
         "dia": "Escolha um dia entre 2020 e 2099.",
-        "mes": "Escolha um mês entre 2020 e 2099.",
+        "mes": "Escolha um mês entre 2020 e 2099, como 2027-01.",
         "conversa_dia": "Escolha o dia da conversa: hoje ou antes.",
         "canal": "Escolha o canal.",
         "resumo": "Escreva o resumo da conversa.",
         "longo": "Texto longo demais."
       },
       "erros": {
-        "conflito": "Outra pessoa gravou antes de você, e nada seu foi gravado. Copie o que escreveu, recarregue a lista e edite de novo.",
+        "conflito": "Este registro mudou depois que você o abriu, e esta gravação não entrou. Copie o que escreveu, recarregue a lista e confira.",
         "indisponivel": "Este relacionamento não está mais disponível, e nada foi gravado. Recarregue a lista.",
         "sem_permissao": "Sua conta não pode gravar aqui. Nada foi gravado.",
         "recusado": "O banco recusou um dos campos. Nada foi gravado. Confira e tente de novo.",
         "nao_liberado": "Gravar ainda não está liberado no banco. Avise o growth.",
+        "sem_login": "O seu login venceu, e nada foi gravado. Copie o que escreveu, recarregue a página e entre de novo.",
         "outro": "Não deu para confirmar a gravação. Tente de novo em instantes."
       }
     },

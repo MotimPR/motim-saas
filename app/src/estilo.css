@@ -434,7 +434,7 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
 .acoes-relacionamento .botao:disabled { cursor: not-allowed; }
 .formulario-relacionamento { margin-top: 16px; max-width: 760px; }
 .formulario-relacionamento h3 { font: 900 18px/24px var(--fonte-lato); margin: 0 0 12px; overflow-wrap: anywhere; }
-.formulario-relacionamento h3:focus, .relacionamentos-cockpit .aviso-gravado:focus { outline: none; }
+.formulario-relacionamento h3:focus, .formulario-relacionamento .erro-formulario:focus, .relacionamentos-cockpit h2:focus, .relacionamentos-cockpit .aviso-gravado:focus { outline: none; }
 .relacionamentos-cockpit .aviso-gravado { margin-top: 12px; }
 .tabela-relacionamentos details ul { margin: 4px 0 0; padding-left: 16px; }
 .bloco-cockpit { padding-top: 32px; font: var(--t-corpo); }

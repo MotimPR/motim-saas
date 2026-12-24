@@ -34,26 +34,31 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
   const [edicao, setEdicao] = useState<Edicao | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [leitura, setLeitura] = useState(0);
-  const [releituraFalhou, setReleituraFalhou] = useState(false);
+  const [releitura, setReleitura] = useState<"em_dia" | "relendo" | "falhou">("em_dia");
   const [voltarPara, setVoltarPara] = useState<string | null>(null);
   const refAviso = useRef<HTMLParagraphElement>(null);
+  const refTitulo = useRef<HTMLHeadingElement>(null);
   const base = useId();
 
-  // Fechado o formulário, o foco volta para o botão que o abriu; depois de gravar, vai para o aviso.
+  // Fechado o formulário, o foco volta para o botão que o abriu; depois de gravar, vai para o aviso. Enquanto a lista
+  // recarrega o botão está desabilitado: o foco espera no título, e fica nele se o botão não voltar.
   useEffect(() => {
     if (aviso) refAviso.current?.focus();
   }, [aviso]);
   useEffect(() => {
-    if (voltarPara) document.getElementById(voltarPara)?.focus();
-    setVoltarPara(null);
-  }, [voltarPara]);
+    if (!voltarPara) return;
+    const botao = document.getElementById(voltarPara) as HTMLButtonElement | null;
+    const naoSaiu = document.activeElement === document.body || document.activeElement === refTitulo.current;
+    if (naoSaiu) (botao && !botao.disabled ? botao : refTitulo.current)?.focus();
+    if (releitura !== "relendo") setVoltarPara(null);
+  }, [voltarPara, releitura]);
 
   useEffect(() => {
     let vivo = true;
-    setReleituraFalhou(false);
     fonte.lerRelacionamentos(null).then(
       (bruto) => {
         if (!vivo) return;
+        setReleitura("em_dia");
         if (bruto === null) return setCarga({ tipo: "vazio" });
         try {
           setCarga({ tipo: "pronto", dados: lerRelacionamentos(bruto) });
@@ -64,7 +69,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
       (e: unknown) => {
         if (!vivo) return;
         // Reler depois de gravar: se falhar, a lista de antes fica na tela, com o aviso.
-        if (leitura > 0) return setReleituraFalhou(true);
+        if (leitura > 0) return setReleitura("falhou");
         // Função ainda não criada ou esquema fora da API: o app foi ao ar antes da migração cockpit_3.
         const codigo = e instanceof ErroDeLeitura ? e.codigo : undefined;
         setCarga({ tipo: codigo === "PGRST106" || codigo === "PGRST202" ? "nao_liberado" : "erro" });
@@ -99,7 +104,10 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
   const nomeDaAba: Record<Aba, string> = { retomar: R.aba_retomar, com_vendas: R.aba_com_vendas, historico: R.aba_historico };
   const contagem: Record<Aba, number> = { retomar: d.contagens.retomar, com_vendas: d.contagens.com_vendas, historico: d.contagens.historico };
   const E = R.edicao;
-  const reler = () => setLeitura((n) => n + 1);
+  const reler = () => {
+    setReleitura("relendo");
+    setLeitura((n) => n + 1);
+  };
   const abrir = (tipo: Edicao["tipo"], item: ItemDeRelacionamento) => {
     setAviso(null);
     setEdicao({ tipo, item });
@@ -118,7 +126,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
     reler();
   };
   const semEscrita = [...d.retomar, ...d.com_vendas, ...d.historico].some((x) => x.versao_do_registro === undefined);
-  const lista = { T, d, base, abrir, ocupado: edicao !== null };
+  const lista = { T, d, base, abrir, ocupado: edicao !== null || releitura !== "em_dia" };
   const idAba = (a: Aba) => `${base}-aba-${a}`;
   const idPainel = (a: Aba) => `${base}-painel-${a}`;
   // Setas trocam de aba, como pede o padrão de abas (WAI-ARIA).
@@ -133,7 +141,9 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
 
   return (
     <section className="bloco-cockpit relacionamentos-cockpit" aria-labelledby="t-relacionamentos">
-      <h2 id="t-relacionamentos">{R.titulo}</h2>
+      <h2 id="t-relacionamentos" tabIndex={-1} ref={refTitulo}>
+        {R.titulo}
+      </h2>
       <p className="sem-dado">{R.explica}</p>
       {semEscrita ? <p className="sem-dado">{E.nao_liberado}</p> : null}
       {aviso ? (
@@ -141,7 +151,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
           {aviso}
         </p>
       ) : null}
-      {releituraFalhou ? (
+      {releitura === "falhou" ? (
         <p className="erro-formulario" role="alert">
           {E.releitura_falhou}
         </p>
@@ -227,7 +237,9 @@ function Lista({
   d: Dados;
   base: string;
   abrir: (tipo: Edicao["tipo"], item: ItemDeRelacionamento) => void;
-  ocupado: boolean; // com um formulário aberto, os botões da lista esperam: abrir outro perderia o que foi escrito
+  // Os botões da lista esperam com um formulário aberto (abrir outro perderia o que foi escrito) e com a lista velha na
+  // tela, relendo ou depois de a releitura falhar (editar dali daria conflito com a própria gravação).
+  ocupado: boolean;
   itens: ItemDeRelacionamento[];
   rotulo: string;
   vazio: string;

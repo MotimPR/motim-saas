@@ -10,7 +10,8 @@
 --      app.usuario, de onde a auditoria tira quem gravou. Security invoker, sem execute para papel de fora.
 --        - A trava na pessoa é for share: a exclusão por LGPD (apagar_pessoa_lgpd) começa com for update na mesma linha,
 --          então uma espera a outra, e nenhum texto entra depois de a exclusão ter listado o que apagar. O opt-out também
---          é um update nessa linha.
+--          é um update nessa linha. Se o relacionamento mudar de pessoa durante a espera, a trava ficaria na pessoa
+--          antiga: a escrita é recusada, e tentar de novo trava a certa.
 --        - Relacionamento inexistente, excluído e bloqueado dão a mesma recusa: a tela não diz que a pessoa está
 --          bloqueada nem por quê.
 --        - Um "não quero" gravado no mesmo instante não espera a escrita. A escrita que passou antes fica, e o
@@ -75,7 +76,7 @@ begin
   select r.pessoa_id into v_pessoa from banco_central.relacionamentos r where r.id = p_id;
   perform 1 from banco_central.pessoas p where p.id = v_pessoa for share;
   if found then
-    perform 1 from banco_central.relacionamentos r where r.id = p_id and r.excluido_em is null for update;
+    perform 1 from banco_central.relacionamentos r where r.id = p_id and r.pessoa_id = v_pessoa and r.excluido_em is null for update;
   end if;
   -- o bloqueio, numa consulta nova, depois das travas: vê o que foi confirmado enquanto esta escrita esperava
   if not found or exists (select 1 from cockpit.relacionamentos_bloqueados() b where b.relacionamento_id = p_id) then

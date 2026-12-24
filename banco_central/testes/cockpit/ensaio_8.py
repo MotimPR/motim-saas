@@ -12,7 +12,8 @@ usa), põe o pior caso de privilégio padrão e, em cópias desse banco, 4 ao me
   - x2: a exclusão por LGPD começa com uma conversa gravada e não confirmada: espera, e apaga a conversa e a trilha dela;
   - x3: a conversa e a edição chegam com a exclusão por LGPD em andamento: esperam, são recusadas e nada fica;
   - x4: a edição chega com o opt-out gravado e não confirmado: espera e é recusada;
-  - x5: a mesma conversa mandada duas vezes ao mesmo tempo vira uma linha só.
+  - x5: a mesma conversa mandada duas vezes ao mesmo tempo vira uma linha só;
+  - x6: o relacionamento muda de pessoa enquanto a conversa espera: ela é recusada, e a tentativa seguinte entra.
 Nas corridas, uma sessão espera pelo estado da outra (pg_stat_activity e uma trava consultiva), nunca pelo relógio.
 As travas da migração: já aplicada (t1), sem a cockpit_7 (t2), outro dono (t3) e sem o gatilho de versão (t4).
 E c1: tirando o campo novo, o corpo da ler_relacionamentos é, letra por letra, o da cockpit_7 (que o ensaio_7.py cobre).
@@ -35,7 +36,7 @@ RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
 FIXO = os.environ.get("CONTAINER")
 NOME = FIXO or f"cockpit8-ensaio-{os.getpid()}"
-CASOS = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 b9 g1 g2 g3 g4 g5 g6 g7 g8 i1 i2 i3 i4 l1 u1 x1 x2 x3 x4 x5".split()
+CASOS = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 b9 g1 g2 g3 g4 g5 g6 g7 g8 i1 i2 i3 i4 l1 u1 x1 x2 x3 x4 x5 x6".split()
 
 
 def achar(nome):
@@ -98,10 +99,18 @@ CORRIDAS = [
                                                     "public.como(public.um(), 'select cockpit.gravar_relacionamento(' || (select id2 from public.alvo) || ', 0, ''retomar'', ''passo depois da exclusão'', null, null, null, null)')"]),
     corrida(4, ["(select public.marcar_opt_out('linkedin:esc-saiu'))"], ["public.gravar(public.um(), 'saiu', 'passo depois do opt-out')"]),
     corrida(5, ["public.conversar(public.um(), 'clique', 'clique duplo')"], ["public.conversar(public.um(), 'clique', 'clique duplo')"]),
+    corrida(6, ["(select public.trocar_pessoa())"], ["public.conversar(public.um(), 'trocada', 'conversa durante a troca')", "public.conversar(public.um(), 'trocada', 'conversa refeita')"]),
 ]
 PREPARO_X = APOIO + """
 create table public.alvo as select public.rel('apagada') id1, public.rel('apagada2') id2;
 create function public.marcar_opt_out(k text) returns text language sql as $$ update banco_central.pessoas set opt_out = true where chave = k returning 'opt-out' $$;
+insert into banco_central.pessoas (chave, nome, empresa_id)
+select 'linkedin:esc-' || k, 'Pessoa Teste ' || k, (select id from banco_central.empresas where chave = 'linkedin:empresa-esc') from unnest(array['trocada', 'nova']) k;
+insert into banco_central.relacionamentos (pessoa_id, empresa_id, estrategia_id, situacao, motivo_abertura, fonte, fonte_ref)
+select p.id, p.empresa_id, (select id from banco_central.estrategias where codigo = 'E-ESC'), 'retomar', 'pediu_material', 'carga de teste', 'trocada'
+from banco_central.pessoas p where p.chave = 'linkedin:esc-trocada';
+create function public.trocar_pessoa() returns text language sql as $$ update banco_central.relacionamentos
+  set pessoa_id = (select id from banco_central.pessoas where chave = 'linkedin:esc-nova') where fonte_ref = 'trocada' returning 'trocou' $$;
 """
 FIM_X = """
 do $$
@@ -125,6 +134,10 @@ begin
   select count(*) into n from banco_central.relacionamento_interacoes where resumo = 'clique duplo';
   r := r || jsonb_build_object('x5', case when s ->> 'x5a' ~ '^[0-9]+$' and s ->> 'x5a' = s ->> 'x5b' and n = 1
          then 'ok' else 'FALHOU ' || n || ' linhas ' || coalesce(s ->> 'x5a', '-') || ' ' || coalesce(s ->> 'x5b', '-') end);
+  select count(*) into n from banco_central.relacionamento_interacoes where relacionamento_id = public.rel('trocada');
+  r := r || jsonb_build_object('x6', case when s ->> 'x6a' = 'trocou' and s ->> 'x6b' ~ '^P0002.* // [0-9]+$' and n = 1
+         and not exists (select 1 from banco_central.auditoria where depois::text like '%conversa durante a troca%')
+         then 'ok' else 'FALHOU ' || n || ' conversas ' || coalesce(s ->> 'x6a', '-') || ' ' || coalesce(s ->> 'x6b', '-') end);
   raise notice 'ENSAIO corridas: %', r;
 end $$;
 """
@@ -149,7 +162,8 @@ MUTANTES = [
     ("t_pessoa_key_share", T, "p.id = v_pessoa for share", "p.id = v_pessoa for key share"),
     ("t_rel_sem_trava", T, "r.excluido_em is null for update", "r.excluido_em is null"),
     ("t_rel_for_share", T, "r.excluido_em is null for update", "r.excluido_em is null for share"),
-    ("t_excluido_passa", T, "r.id = p_id and r.excluido_em is null for update", "r.id = p_id for update"),
+    ("t_excluido_passa", T, "r.pessoa_id = v_pessoa and r.excluido_em is null for update", "r.pessoa_id = v_pessoa for update"),
+    ("t_pessoa_trocada_passa", T, "r.id = p_id and r.pessoa_id = v_pessoa and", "r.id = p_id and"),
     ("t_inexistente_passa", T, f"if not found or {SEM_BLOQ}", f"if {SEM_BLOQ}"),
     ("t_bloqueio_antes_da_trava", T, "  select r.pessoa_id into v_pessoa", f"  if {SEM_BLOQ} then raise exception 'cockpit: este relacionamento não está mais disponível' using errcode = 'P0002'; end if;\n  select r.pessoa_id into v_pessoa",
      f"if not found or {SEM_BLOQ}", "if not found"),
@@ -320,7 +334,7 @@ if $p -d $n -1 -f $d/aplicar.sql > $d/aplicou.txt 2>&1; then
   if [ ! -f $d/so_aplicar ]; then
     $p -d $n -f /e/casos.sql >> $d/saida.txt 2>&1
     $p -d $n -f /e/preparo_x.sql >> $d/saida.txt 2>&1
-    for c in 1 2 3 4 5; do
+    for c in 1 2 3 4 5 6; do
       $p -d $n -f /e/x$c.a.sql >> $d/saida.txt 2>&1 & a=$!
       $p -d $n -f /e/x$c.b.sql >> $d/saida.txt 2>&1
       wait $a

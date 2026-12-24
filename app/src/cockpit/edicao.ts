@@ -85,13 +85,13 @@ export function conferirConversa(c: DadosDaConversa, hoje: string): Conferido<Da
   return Object.keys(problemas).length ? { ok: false, problemas } : { ok: true, dados: { ...c, resumo } };
 }
 
-export type ErroDaEdicao = "conflito" | "indisponivel" | "sem_permissao" | "recusado" | "nao_liberado" | "outro";
+export type ErroDaEdicao = "conflito" | "indisponivel" | "sem_permissao" | "recusado" | "nao_liberado" | "sem_login" | "outro";
 
 // A frase é sempre da tela: a mensagem do banco não aparece.
 export function erroDaEdicao(e: unknown): ErroDaEdicao {
   switch (e instanceof ErroDeGravacao ? e.codigo : undefined) {
     case "PT409":
-      return "conflito"; // outra pessoa gravou depois que esta tela leu
+      return "conflito"; // o registro mudou depois que esta tela leu: outra pessoa, ou a própria gravação cuja resposta se perdeu
     case "P0002":
       return "indisponivel"; // excluído, ou a pessoa pediu para sair: a mesma recusa, de propósito
     case "42501":
@@ -101,6 +101,9 @@ export function erroDaEdicao(e: unknown): ErroDaEdicao {
     case "PGRST106":
     case "PGRST202":
       return "nao_liberado";
+    case "PGRST301":
+    case "PGRST303":
+      return "sem_login"; // o login venceu ou não vale mais: a API recusa antes de chegar ao banco
     default:
       return "outro";
   }

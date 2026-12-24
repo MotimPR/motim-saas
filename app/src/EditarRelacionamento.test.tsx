@@ -63,7 +63,9 @@ describe("editar um relacionamento", () => {
     expect(secao().queryByLabelText(E.dia)).toBeNull();
     escrever(E.mes, "2027-02");
     fireEvent.click(botao(E.gravar));
-    expect((await secao().findByText(`Gravado: ${CINCO}, em ${R.aba_retomar}.`)).getAttribute("role")).toBe("status");
+    const aviso = await secao().findByText(`Gravado: ${CINCO}, em ${R.aba_retomar}.`);
+    expect(aviso.getAttribute("role")).toBe("status");
+    expect(document.activeElement).toBe(aviso);
     expect(gravado).toEqual([8001, 0, { situacao: "retomar", proximo_passo: null, prometido: "Proposta nova até terça.", responsavel: "Outra pessoa do time", retomar_em: null, retomar_mes: "2027-02-01" }]);
     await secao().findByText("em 02/2027");
     expect(linha(CINCO)).toContain("Prometemos: Proposta nova até terça.");
@@ -86,19 +88,40 @@ describe("editar um relacionamento", () => {
     expect(linha(CINCO)).toContain(R.situacao_concluido);
   });
 
-  it("outra pessoa gravou antes: avisa, não sobrescreve, guarda o que foi escrito e recarrega a lista", async () => {
+  it("o registro mudou depois de aberto: avisa, não sobrescreve, guarda o que foi escrito e recarrega a lista", async () => {
     const fonte = await abrir();
     fireEvent.click(botao(`Editar ${CINCO}`));
     await fonte.gravarRelacionamento(8001, 0, { situacao: "retomar", proximo_passo: "Passo da outra pessoa", prometido: null, responsavel: null, retomar_em: null, retomar_mes: null });
     escrever(E.proximo_passo, "Meu passo");
     fireEvent.click(botao(E.gravar));
     expect((await secao().findByRole("alert")).textContent).toBe(E.erros.conflito);
+    expect(document.activeElement).toBe(secao().getByRole("alert"));
     expect(valor(E.proximo_passo)).toBe("Meu passo");
     expect(secao().queryByRole("button", { name: E.gravar })).toBeNull();
     fireEvent.click(botao(E.recarregar));
     await secao().findByText("Passo da outra pessoa");
     expect(secao().queryByRole("form")).toBeNull();
     expect(secao().queryByText("Meu passo")).toBeNull();
+    expect(document.activeElement).toBe(botao(`Editar ${CINCO}`));
+  });
+
+  it("enquanto a lista recarrega, os botões esperam e o foco fica no título; depois, volta para o botão", async () => {
+    let soltar = () => {};
+    const fonte = await abrir();
+    fireEvent.click(botao(`Editar ${CINCO}`));
+    await fonte.gravarRelacionamento(8001, 0, { situacao: "retomar", proximo_passo: "Passo novo", prometido: null, responsavel: null, retomar_em: null, retomar_mes: null });
+    fireEvent.click(botao(E.gravar));
+    await secao().findByRole("alert");
+    const ler = fonte.lerRelacionamentos;
+    fonte.lerRelacionamentos = async (dia) => (await new Promise<void>((ok) => (soltar = ok)), ler(dia));
+    fireEvent.click(botao(E.recarregar));
+    expect(botao(`Editar ${CINCO}`).disabled).toBe(true);
+    expect(botao(`Registrar conversa com ${CINCO}`).disabled).toBe(true);
+    expect(document.activeElement?.id).toBe("t-relacionamentos");
+    await act(async () => soltar());
+    await secao().findByText("Passo novo");
+    expect(botao(`Editar ${CINCO}`).disabled).toBe(false);
+    expect(document.activeElement).toBe(botao(`Editar ${CINCO}`));
   });
 
   it("retomada sem dia ou mês não vai ao banco", async () => {
@@ -144,11 +167,11 @@ describe("registrar uma conversa", () => {
     expect(linha(CINCO)).toContain("14/12/2026 · telefone: Ligou e pediu a proposta.");
   });
 
-  it("sem canal, sem resumo ou com dia futuro, mostra o que falta e não grava", async () => {
+  it.each(["2099-01-01", ""])("sem canal, sem resumo e com o dia %j, mostra o que falta e não grava", async (dia) => {
     let foi = 0;
     await abrir((f) => (f.registrarInteracao = async () => ++foi));
     fireEvent.click(botao(`Registrar conversa com ${CINCO}`));
-    escrever(E.conversa_dia, "2099-01-01");
+    escrever(E.conversa_dia, dia);
     fireEvent.click(botao(E.gravar));
     for (const t of [E.problemas.conversa_dia, E.problemas.canal, E.problemas.resumo]) expect(secao().getByText(t)).toBeTruthy();
     expect(foi).toBe(0);
@@ -161,6 +184,8 @@ describe("recusas e leitura", () => {
     ["42501", E.erros.sem_permissao, false],
     ["22023", E.erros.recusado, false],
     ["PGRST202", E.erros.nao_liberado, false],
+    ["PGRST301", E.erros.sem_login, false],
+    ["PGRST303", E.erros.sem_login, false],
     [undefined, E.erros.outro, false],
   ])("erro %s nas duas escritas: a frase é da tela, nunca a do banco", async (codigo, frase, recarrega) => {
     const falhar = async () => {
@@ -194,7 +219,19 @@ describe("recusas e leitura", () => {
     expect(secao().getAllByRole("button")).toHaveLength(6);
   });
 
-  it("gravou, mas a releitura falhou: a lista de antes fica, com o aviso", async () => {
+  it("o aviso de escrita não liberada sai com um item só sem a versão, e não sai com a lista vazia", async () => {
+    const misto = structuredClone(RELACIONAMENTOS_DEMO);
+    delete misto.retomar[0]!.versao_do_registro;
+    await abrir((f) => (f.lerRelacionamentos = async () => misto));
+    expect(secao().getByText(E.nao_liberado)).toBeTruthy();
+    cleanup();
+    const vazia = { ...structuredClone(RELACIONAMENTOS_DEMO), retomar: [], com_vendas: [], historico: [] };
+    for (const k of Object.keys(vazia.contagens) as Array<keyof typeof vazia.contagens>) vazia.contagens[k] = 0;
+    await abrir((f) => (f.lerRelacionamentos = async () => vazia));
+    expect(secao().queryByText(E.nao_liberado)).toBeNull();
+  });
+
+  it("gravou, mas a releitura falhou: a lista de antes fica, com o aviso e sem deixar editar", async () => {
     let leituras = 0;
     await abrir((f) => {
       const ler = f.lerRelacionamentos;
@@ -208,6 +245,7 @@ describe("recusas e leitura", () => {
     expect((await secao().findByRole("alert")).textContent).toBe(E.releitura_falhou);
     expect(secao().getByText(`Gravado: ${CINCO}, em ${R.aba_retomar}.`)).toBeTruthy();
     expect(linha(CINCO)).toContain(CINCO);
+    for (const b of [`Editar ${CINCO}`, `Registrar conversa com ${CINCO}`]) expect(botao(b).disabled).toBe(true);
   });
 });
 
