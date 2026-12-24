@@ -349,8 +349,14 @@ def rodar(bancos, so_aplicar=()):
     return dict(zip(partes[1::2], partes[2::2]))
 
 
+# O banco caiu, recusou a conexão ou estourou o tempo: não diz nada sobre o mutante, e não pode contar como morte
+INFRA = re.compile(r"[^\n]*(?:statement timeout|server closed the connection|connection to server|terminating connection|No space left)[^\n]*")
+
+
 def ler(texto):
     """(erro ao aplicar ou '', {caso: resultado})."""
+    if INFRA.search(texto):
+        return "o banco falhou: " + INFRA.search(texto).group(0)[:300], {}
     if "APLICOU\n" not in texto:
         return " ".join(texto.split())[-300:] or "sem saída", {}
     r = {}

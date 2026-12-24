@@ -47,6 +47,7 @@ PESSOA = "  join cockpit.pessoas_bloqueadas() b on b.pessoa_id = r.pessoa_id\n"
 RESPOSTA = "  join banco_central.v_respostas x on x.inscricao_id = r.inscricao_id\n"
 NAO = "  where x.excluido_em is null and x.interesse = 'nao'\n"
 FILTRO = "      and not exists (select 1 from cockpit.relacionamentos_bloqueados() b where b.relacionamento_id = r.id)),"
+CONTAGEM = "'retomar_{}', (select count(*) from objetos where aba = 'retomar' and faixa = '{}')"
 INSC = "  join banco_central.inscricoes i on i.id = r.inscricao_id{}\n"
 
 # (nome, trecho original, trecho mutado, região). O trecho original tem de aparecer exatamente uma vez na região.
@@ -70,6 +71,17 @@ MUTANTES = [(n, de, para, None if n in DE_GRANT else "rel") for n, de, para in m
     ("bloq_sem_inscricao_casa", RESPOSTA, RESPOSTA.replace("x.inscricao_id = r.inscricao_id",
                                                            "x.inscricao_id is not distinct from r.inscricao_id"), "bloq"),
     ("bloq_de_qualquer_inscricao", RESPOSTA, "  join banco_central.v_respostas x on true\n", "bloq"),
+    # as lacunas que a revisão da #184 achou: a pessoa bloqueada sem inscrição, com a inscrição de outra pessoa ou com o
+    # relacionamento concluído, e as contagens que não vêm da lista
+    ("bloq_pessoa_so_com_inscricao", PESSOA, PESSOA + "  where r.inscricao_id is not null\n", "bloq"),
+    ("bloq_pessoa_so_da_propria_inscricao", PESSOA, PESSOA + "  where not exists (select 1 from banco_central.inscricoes i "
+     "where i.id = r.inscricao_id and i.pessoa_id <> r.pessoa_id)\n", "bloq"),
+    ("bloq_pessoa_menos_concluido", PESSOA, PESSOA + "  where r.situacao <> 'concluido'\n", "bloq"),
+    ("bloq_resposta_menos_concluido", NAO, NAO.rstrip("\n") + " and r.situacao <> 'concluido'\n", "bloq"),
+    ("rel_agendados_com_bloqueados", CONTAGEM.format("agendados", "agendado"), "'retomar_agendados', (select count(*) from "
+     "banco_central.v_relacionamentos r where r.situacao = 'retomar' and coalesce(r.retomar_em, r.retomar_mes) > v_dia)", "rel"),
+    ("rel_sem_data_com_bloqueados", CONTAGEM.format("sem_data", "sem_data"), "'retomar_sem_data', (select count(*) from "
+     "banco_central.v_relacionamentos r where r.situacao = 'retomar' and coalesce(r.retomar_em, r.retomar_mes) is null)", "rel"),
     ("bloq_definer", "security invoker", "security definer", "bloq"),
     ("bloq_volatil", "language sql\nstable", "language sql\nvolatile", "bloq"),
     ("bloq_sem_search_path", "security invoker\nset search_path = ''\n", "security invoker\n", "bloq"),
@@ -132,6 +144,10 @@ def rodar(bancos):
     return dict(zip(partes[1::2], partes[2::2]))
 
 
+# O banco caiu, recusou a conexão ou estourou o tempo: não diz nada sobre o mutante, e não pode contar como morte
+INFRA = re.compile(r"statement timeout|server closed the connection|connection to server|terminating connection|No space left")
+
+
 def ler(texto):
     """(erro ao aplicar, resultado dos ensaios ou None, erro do ensaio que abortou)."""
     if "APLICOU\n" not in texto:
@@ -180,8 +196,8 @@ def main():
               + ("" if original else f"; FALHOU {falha} {abortou[:400]} { {k: v for k, v in (r or {}).items() if v != 'ok'} }"))
         vivos, mortos = [], 0
         for (nome, *_), (falha, r, abortou) in zip(trocas, (ler(saida[f"m_{i}"]) for i in range(len(trocas)))):
-            if falha:
-                erros.append(f"{nome}: não aplicou: {falha}")
+            if falha or INFRA.search(abortou):
+                erros.append(f"{nome}: não aplicou: {falha}" if falha else f"{nome}: o banco falhou: {abortou[:300]}")
                 continue
             em = sorted(k for k, v in r.items() if v != "ok") if r is not None else [f"ensaio abortou: {abortou[:160]}"]
             if (nome in EQUIVALENTES) == bool(em):
