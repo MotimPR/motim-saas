@@ -20,9 +20,11 @@ function valor(chave: string): string {
   return el.textContent ?? "";
 }
 
+const semTier = (ms: MateriaDoMes[]): TierDaMateria[] => ms.map((x) => ({ materia_id: x.id, tier: null, subtipo_tier2: null, camada: null }));
+
 describe("MesPronto", () => {
   it("abre no mês mais novo, com as contagens e 'sem dado' (nunca 0) no que o cadastro não tem", () => {
-    render(<MesPronto materias={MATERIAS_DEMO} />);
+    render(<MesPronto materias={MATERIAS_DEMO} tiers={{ tipo: "pronto", valor: semTier(MATERIAS_DEMO) }} />);
     expect(screen.getByRole("heading", { name: T.titulo })).toBeTruthy();
     const mes = screen.getByLabelText(T.mes) as HTMLSelectElement;
     expect(mes.value).toBe("2026-11");
@@ -179,9 +181,27 @@ describe("Tier 1 e Tier 2 na tela (MOT-519)", () => {
   });
 
   it("matérias sem tier em camada nenhuma: sem dado, com o motivo", () => {
-    render(<MesPronto materias={MATERIAS_DEMO} tiers={pronto([])} />);
+    render(<MesPronto materias={MATERIAS_DEMO} tiers={pronto(semTier(MATERIAS_DEMO))} />);
     expect(valor("tier1")).toBe(T.sem_dado);
     expect(nota("tier1")).toContain(T.notas.tier_sem);
+    expect(nota("tier1")).not.toContain("não lido");
+  });
+
+  it("matéria que a leitura dos tiers não trouxe é 'não lido', nunca 'sem tier'", () => {
+    const { rerender } = render(<MesPronto materias={MATERIAS_DEMO} tiers={pronto([])} />);
+    for (const c of LINHAS) {
+      expect(valor(c)).toBe(T.nao_lido);
+      expect(nota(c)).toContain("Tier não lido em 2 de 2 matérias");
+      expect(nota(c)).not.toContain(T.notas.tier_sem);
+    }
+    const doMes = MATERIAS_DEMO.filter((x) => x.publicado_em.startsWith("2026-11"));
+    rerender(<MesPronto materias={MATERIAS_DEMO} tiers={pronto([{ materia_id: doMes[0]!.id, tier: 1, subtipo_tier2: null, camada: "veiculo" }])} />);
+    expect(valor("tier1")).toBe("1");
+    expect(nota("tier1")).toContain("Tier não lido em 1 de 2 matérias");
+    rerender(<MesPronto materias={MATERIAS_DEMO} tiers={pronto(semTier(doMes.slice(1)))} />);
+    expect(valor("tier1")).toBe(T.sem_dado);
+    expect(nota("tier1")).toContain(T.notas.tier_sem);
+    expect(nota("tier1")).toContain("Tier não lido em 1 de 2 matérias");
   });
 
   it("a leitura dos tiers falha (a rota ainda não existe no banco): não lido, sem calcular por conta própria, e a página segue", async () => {
@@ -204,7 +224,7 @@ describe("Tier 1 e Tier 2 na tela (MOT-519)", () => {
     let soltar: (v: TierDaMateria[]) => void = () => {};
     const fonte: Fonte = {
       ...fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO),
-      listarTiers: (marca) => (marca === "motim" ? new Promise((r) => (soltar = r)) : Promise.resolve([])),
+      listarTiers: (marca) => (marca === "motim" ? new Promise((r) => (soltar = r)) : Promise.resolve(semTier(MATERIAS_DEMO))),
     };
     render(<LinksDePr fonte={fonte} />);
     await screen.findAllByText(T.notas.tier_carregando);

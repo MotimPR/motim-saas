@@ -143,10 +143,13 @@ describe("Tier 1 e Tier 2 pelo tier efetivo do banco (MOT-519)", () => {
     expect(tiersDe([m(1, { tipo_conteudo: "release" })], [t(1, 1)]).tier1).toEqual({ valor: null, preenchidas: 0, total: 0, camadas: [] });
   });
 
-  it("matéria que a leitura não trouxe, ou com tier fora de 1 a 3, conta como sem tier; a de outro mês não entra", () => {
-    const ms = [m(1, {}), m(2, {}), m(3, {}), m(4, { publicado_em: "2026-09-30" })];
+  it("tier fora de 1 a 3 conta como sem tier; matéria que a leitura não trouxe é não lida; a de outro mês e a de outro tipo não entram", () => {
+    const ms = [m(1, {}), m(2, {}), m(3, {}), m(4, { publicado_em: "2026-09-30" }), m(5, { tipo_conteudo: "release" })];
     expect(tiersDe(ms, [t(1, 1), t(2, 7), t(4, 1)]).tier1).toEqual({ valor: 1, preenchidas: 1, total: 3, camadas: [["veiculo", 1]] });
     expect(tiersDe(ms, [t(2, 7)]).tier1.valor).toBeNull();
+    expect(tiersDe(ms, [t(1, 1), t(2, 7), t(4, 1)]).naoLidas).toBe(1);
+    expect(tiersDe(ms, []).naoLidas).toBe(3);
+    expect(tiersDe(ms, [t(1, null, null), t(2, null, null), t(3, 1)]).naoLidas).toBe(0);
   });
 
   it("subtipo que a tela não conhece vai para a linha sem subtipo, e não some do Tier 2", () => {

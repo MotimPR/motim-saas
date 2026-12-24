@@ -69,6 +69,7 @@ export interface TiersDoMes {
   especializado: ContagemDeTier;
   regional: ContagemDeTier;
   semSubtipo: ContagemDeTier; // tier 2 sem subtipo: o tier veio da matéria, e a camada logo abaixo dela não dá 2
+  naoLidas: number; // matérias que a leitura dos tiers não trouxe (as duas listas são lidas em momentos diferentes): não é "sem tier"
   outrosTipos: Array<[string, number]>; // as inserções do mês que ficam fora do tier, por tipo de conteúdo
 }
 
@@ -191,6 +192,7 @@ function tiersDoMes(doMes: MateriaDoMes[], tiers: TierDaMateria[]): TiersDoMes {
     especializado: linha((t) => t.tier === 2 && subtipo(t) === "especializado"),
     regional: linha((t) => t.tier === 2 && subtipo(t) === "regional_premium"),
     semSubtipo: linha((t) => t.tier === 2 && subtipo(t) === null),
+    naoLidas: contam.filter((m) => !porId.has(m.id)).length,
     outrosTipos: contar(doMes.filter((m) => m.tipo_conteudo !== TIPO_QUE_TEM_TIER).map((m) => m.tipo_conteudo)),
   };
 }

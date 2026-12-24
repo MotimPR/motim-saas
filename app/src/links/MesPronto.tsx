@@ -75,14 +75,15 @@ export function MesPronto({
   };
 
   const linhaDeTier = (chave: string, nome: string, c: ContagemDeTier, explica = ""): Linha => {
-    const fora = ind.tiers.outrosTipos;
+    const { outrosTipos: fora, naoLidas } = ind.tiers;
     const nota =
       tiers.tipo === "carregando"
         ? N.tier_carregando
         : tiers.tipo === "erro"
           ? N.tier_erro
           : juntar(
-              c.total === 0 ? N.tier_sem_materia : c.valor === null ? N.tier_sem : "",
+              c.total === 0 ? N.tier_sem_materia : c.valor === null && naoLidas < c.total ? N.tier_sem : "",
+              naoLidas ? preencher(N.tier_nao_lidas, { n: num(naoLidas), total: num(c.total) }) : "",
               c.camadas.length ? preencher(N.tier_camadas, { lista: c.camadas.map(([k, n]) => preencher(N.tipo_item, { tipo: doDicionario(N.camadas, k) ?? k, n: num(n) })).join(", ") }) : "",
               c.valor === null ? "" : explica,
               fora.length ? preencher(N.tier_fora, { lista: fora.map(([t, n]) => preencher(N.tipo_item, { tipo: doDicionario(tipos, t) ?? t, n: num(n) })).join(", ") }) : "",
@@ -92,7 +93,7 @@ export function MesPronto({
       chave,
       nome,
       valor: tiers.tipo === "pronto" ? numero(c) : null,
-      semValor: tiers.tipo === "carregando" ? T.carregando : tiers.tipo === "erro" ? T.nao_lido : undefined,
+      semValor: tiers.tipo === "carregando" ? T.carregando : tiers.tipo === "erro" || (naoLidas > 0 && naoLidas === c.total) ? T.nao_lido : undefined,
       nota: <span aria-live="polite">{nota}</span>,
     };
   };

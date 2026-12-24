@@ -136,6 +136,7 @@
       "tipo_item": "{tipo}: {n}",
       "links_vivos_sem": "A checagem de link vivo ainda não deu resposta para as matérias deste mês.",
       "tier_sem": "Falta o tier nas matérias e nos veículos.",
+      "tier_nao_lidas": "Tier não lido em {n} de {total} matérias, porque a lista mudou durante a leitura. Recarregue a página.",
       "tier_sem_materia": "Nenhuma inserção do mês é do tipo matéria, o único que conta aqui.",
       "tier_camadas": "Quem decidiu o tier: {lista}.",
       "camadas": {
