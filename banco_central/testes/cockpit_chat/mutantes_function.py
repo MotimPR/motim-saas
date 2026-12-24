@@ -108,6 +108,8 @@ TROCAS = [
     ("tokens da falha trocados", R, "registro: erro de regra", "${lista(c)}::text::jsonb,\n          ${c.uso.entrada}::bigint, ${c.uso.cacheLeitura}::bigint", "${lista(c)}::text::jsonb,\n          ${c.uso.cacheLeitura}::bigint, ${c.uso.entrada}::bigint"),
     ("erro sem código vira só erro", R, "o código do erro", "&& code ? code : name;", "&& code ? code : null;"),
     ("nome do erro sem conferência", R, "o código do erro", "/^[\\w.-]{1,40}$/.test(c)", "c"),
+    ("o driver reconecta em laço", R, "registro: banco que derruba", "if (abriu) throw", "if (false) throw"),
+    ("conexão pelo driver, sem o nosso limite", R, "registro: banco que derruba", "        ...({ socket } as object), // o driver aceita, mas não está nos tipos dele\n", ""),
     ("segue sem um segredo", I, "index: sem", " || !banco) return null;", ") return null;"),
     ("sem waitUntil", I, "index: a pergunta", ": EdgeRuntime.waitUntil(p)", ": void p"),
     ("sem segundo plano", A, "index: a pergunta", "d.segundoPlano(\n        trabalhar()", "void (\n        trabalhar()"),

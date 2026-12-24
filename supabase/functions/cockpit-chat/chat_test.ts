@@ -524,7 +524,7 @@ teste("rpc: tem prazo próprio, somado ao da pergunta", async () => {
   }
 });
 
-// Um Postgres falso: "mudo" aceita e não fala; "preso" autentica, descreve a consulta e se cala na hora de executar; um código responde
+// Um Postgres falso: "mudo" aceita e não fala; "preso" autentica, descreve a consulta e se cala na hora de executar; "fecha" lê o começo e derruba, sem mensagem; um código responde
 // esse erro. Guarda o que recebeu, em latin1.
 async function bancoFalso<T>(modo: string, f: (url: string, visto: { conexoes: number; despedidas: number; texto: string }) => Promise<T>): Promise<T> {
   const ouvinte = Deno.listen({ port: 0, hostname: "127.0.0.1" }), visto = { conexoes: 0, despedidas: 0, texto: "" }, conexoes: Deno.Conn[] = [], tarefas: Promise<void>[] = [];
@@ -538,6 +538,7 @@ async function bancoFalso<T>(modo: string, f: (url: string, visto: { conexoes: n
       if (b[0] === 88) return visto.despedidas++, c.close(); // "X": o driver se despede, e o servidor fecha
       visto.texto += Array.from(b.subarray(0, n), (x) => String.fromCharCode(x)).join("");
       if (modo === "mudo") continue;
+      if (modo === "fecha") return c.close();
       if (vez === 0) await c.write(new Uint8Array([...msg("R", "\0\0\0\0"), ...pronto])).catch(() => {});
       else if (vez === 1) { // a descrição que o driver pede antes de mandar os parâmetros: todos texto (25), nenhuma linha
         const n = new Set(visto.texto.slice(visto.texto.lastIndexOf("select saas_chat")).match(/\$\d+/g)).size;
@@ -598,6 +599,15 @@ teste("banco mudo: a tela recebe o erro, e a linha da perda sai no log", async (
   );
   const linha = JSON.parse(log);
   igual([linha.pergunta, linha.fim, linha.gravada, log.includes("SIGILO")], [7, "resposta", "perdida prazo", false]);
+});
+
+teste("registro: banco que derruba a conexão: uma conexão por tentativa, sem o driver reconectar em laço", async () => {
+  for (const ssl of [false, "require"] as const) {
+    await bancoFalso("fecha", async (url, visto) => {
+      const e = await emTempo(registroPostgres(url, { ssl, esperas: [0, 0, 0], tentativaMs: 500 }).falha(ABERTA, CONTA)).catch((x) => x);
+      igual([e instanceof FalhaRegistro && e.codigo, visto.conexoes], ["CONNECTION_CLOSED", 3]);
+    });
+  }
 });
 
 teste("registro: erro de regra não é repetido; erro de passagem é, três vezes ao todo", async () => {

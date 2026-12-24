@@ -9,6 +9,7 @@
 // O prazo é daqui, não do banco: um banco que aceita a conexão e se cala não derruba nada sozinho (o connect_timeout já
 // passou e o statement_timeout depende de um servidor vivo). Uma gravação desiste em TETO_GRAVACAO_MS mais o fechamento.
 
+import { connect } from "node:net";
 import postgres from "postgres";
 import type { Conta } from "./laco.ts";
 
@@ -48,7 +49,16 @@ export function registroPostgres(url: string, op: Opcoes = {}): Registro {
     for (const espera of op.esperas ?? ESPERAS_MS) {
       if (Date.now() + espera >= ate) break;
       if (espera) await new Promise((r) => setTimeout(r, espera));
+      // Uma conexão por tentativa. Se ela cai antes da primeira consulta, o driver reconecta na hora, sem pausa e sem fim
+      // (milhares de conexões até o prazo), e a function morre pelo teto de CPU sem avisar ninguém.
+      let abriu = false;
+      const socket = ({ host, port }: { host: string[]; port: number[] }) => {
+        if (abriu) throw Object.assign(new Error("caiu"), { code: "CONNECTION_CLOSED" });
+        abriu = true;
+        return Object.assign(connect(port[0], host[0]), { host: host[0], port: port[0] }); // o driver tira daqui o nome do TLS
+      };
       const sql = postgres(url, {
+        ...({ socket } as object), // o driver aceita, mas não está nos tipos dele
         max: 1, prepare: false, fetch_types: false, ssl: op.ssl ?? "require", connect_timeout: 8, idle_timeout: 5, onnotice: () => {},
       });
       let relogio: ReturnType<typeof setTimeout> | undefined;
