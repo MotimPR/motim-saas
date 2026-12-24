@@ -114,7 +114,7 @@ insert into banco_central.toques (inscricao_id, toque_n, canal, envio, enviado_e
 insert into banco_central.respostas (inscricao_id, recebida_em, canal, tipo, resumo, interesse)
 select pg_temp.ins(k), em::timestamptz, 'LinkedIn', tipo, 'SENTINELA', interesse from (values
   ('p1', '2026-11-03 18:00+00', 'humana', 'interessado'), ('p1', '2026-11-03 18:00+00', 'automatica', null), ('p1', null, 'humana', 'neutro'),
-  ('p1', '2026-09-02 01:00+00', 'humana', 'neutro'), ('nula', null, 'humana', 'neutro'),   -- 1/9 às 22h em São Paulo
+  ('p1', '2026-09-02 01:00+00', 'humana', 'neutro'), ('p1', '2026-09-02 01:30+00', 'humana', 'neutro'), ('nula', null, 'humana', 'neutro'),   -- 1/9 às 22h em São Paulo
   ('p4b', '2026-11-04 18:00+00', 'humana', 'nao')) v(k, em, tipo, interesse);
 insert into banco_central.reunioes (inscricao_id, canal_pedido, situacao, data_reuniao, responsavel)
 select pg_temp.ins(k), 'LinkedIn', s, em::timestamptz, 'SENTINELA' from (values
@@ -145,7 +145,8 @@ begin
     and jsonb_array_length(j -> 'por_dia') = 4 and jsonb_array_length(j -> 'por_estrategia') = 4
     and (j -> 'por_estrategia') @> '[{"estrategia": "E-UM", "canal": "WhatsApp", "toques": 2}, {"estrategia": "E-DOIS", "canal": "LinkedIn", "toques": 1, "reunioes_realizadas": 0}]', j::text);
   x := pg_temp.ativ(ana, '2026-09-01', '2026-09-01');
-  perform pg_temp.ok('a1', x -> 'por_dia' = '[{"dia": "2026-09-01", "canal": "LinkedIn", "toques": 0, "respostas": 1, "reunioes_realizadas": 1}]', x::text);
+  perform pg_temp.ok('a1', x -> 'por_dia' = '[{"dia": "2026-09-01", "canal": "LinkedIn", "toques": 0, "respostas": 2, "reunioes_realizadas": 1}]'
+    and x -> 'por_estrategia' = '[{"estrategia": "E-UM", "canal": "LinkedIn", "toques": 0, "respostas": 2, "reunioes_realizadas": 1}]', x::text);
   update banco_central.cadencias set excluido_em = now() where codigo = 'C-E-DOIS';
   update banco_central.estrategias set excluido_em = now() where codigo = 'E-UM';
   x := pg_temp.ativ(ana, '2026-11-01', '2026-11-30');
