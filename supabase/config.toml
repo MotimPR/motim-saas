@@ -13,3 +13,8 @@ verify_jwt = false
 # função confere saas.e_membro() com o login de quem chamou. Busca a página com a conduta da checagem de link vivo.
 [functions.ler-pagina-materia]
 verify_jwt = true
+
+# Chat do Cockpit (MOT-542): só membro logado. O verify_jwt fica ligado, e a função confere saas.e_membro() e abre a
+# pergunta com o login de quem chamou. Lê pelas funções do esquema cockpit e grava o uso pelo papel chat_registro.
+[functions.cockpit-chat]
+verify_jwt = true

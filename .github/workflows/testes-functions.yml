@@ -1,0 +1,38 @@
+# Testes das Edge Functions que têm teste em Deno (MOT-542). Só roda quando a pasta delas ou este arquivo mudam, por
+# causa da franquia de minutos do Actions. Sem segredo e sem rede de fora: o modelo é simulado, e o --allow-net só deixa
+# o servidor falso em 127.0.0.1. Os ensaios que precisam de Docker (banco e ponta a ponta) não rodam aqui: ver
+# banco_central/testes/cockpit_chat/.
+
+name: Testes das functions
+
+on:
+  pull_request:
+    paths: ["supabase/functions/**", ".github/workflows/testes-functions.yml"]
+  push:
+    branches: [main]
+    paths: ["supabase/functions/**", ".github/workflows/testes-functions.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-functions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deno:
+    name: deno (cockpit-chat)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: supabase/functions/cockpit-chat
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: "2.9.9"
+      - name: Tipos
+        run: deno check index.ts chat_test.ts
+      - name: Testes
+        run: deno test --allow-net=127.0.0.1 --allow-env chat_test.ts

@@ -1,0 +1,8 @@
+{
+  "nodeModulesDir": "none",
+  "lock": false,
+  "imports": {
+    "@anthropic-ai/sdk": "npm:@anthropic-ai/sdk@1.25.0",
+    "postgres": "npm:postgres@3.4.11"
+  }
+}
