@@ -39,6 +39,13 @@ MUTANTES = [
     ("sem_bloqueio", "if v_id = any (v_bloqueadas) then", "if false then"),
     ("acha_so_pela_chave", "(i.pessoa_id = v_id or i.chave_contato = vp.chave)", "(i.chave_contato = vp.chave)"),
     ("acha_so_pela_pessoa", "(i.pessoa_id = v_id or i.chave_contato = vp.chave)", "(i.pessoa_id = v_id)"),
+    ("a_classificar_so_as_de_hoje", "select count(*) into v_n from respostas x join inscricoes i on i.id = x.inscricao_id\n", "select count(*) into v_n from respostas x join inscricoes i on i.id = x.inscricao_id and x.carga_id = p_carga_id\n"),
+    ("a_classificar_com_interesse", "and x.fonte_ref = p_aba and x.interesse is null and x.excluido_em is null", "and x.fonte_ref = p_aba and x.excluido_em is null"),
+    ("a_classificar_excluida", "and x.interesse is null and x.excluido_em is null and i.excluido_em is null", "and x.interesse is null and i.excluido_em is null"),
+    ("a_classificar_inscricao_excluida", "and x.interesse is null and x.excluido_em is null and i.excluido_em is null", "and x.interesse is null and x.excluido_em is null"),
+    ("a_classificar_da_copies", "where x.fonte = c_origem and x.fonte_ref = p_aba and x.interesse", "where x.fonte_ref = p_aba and x.interesse"),
+    ("a_classificar_conferencia", "if v_conferir then v_n := v_n + (n->>'respostas_novas')::int; end if;", "null;"),
+    ("a_classificar_sem_aviso", "avisos := avisos || jsonb_build_object('tipo', 'resposta_a_classificar'", "ids_antes := avisos || jsonb_build_object('tipo', 'resposta_a_classificar'"),
     ("repetida_passa", "if v_id = any (v_vistos) then", "if false then"),
     ("nao_devolve_id", "ids := ids || jsonb_build_object('link', r#>>'{campos,linkedin}', 'id', v_id);", "null;"),
     # quem vence

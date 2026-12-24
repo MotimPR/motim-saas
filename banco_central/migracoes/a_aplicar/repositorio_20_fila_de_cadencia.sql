@@ -180,7 +180,7 @@ declare
     'linha_repetida', 0, 'andamento_desconhecido', 0, 'andamento_por_preencher', 0, 'andamento_voltou', 0,
     'sem_toque_reconhecido', 0, 'cortado_sem_toque', 0, 'toques_parecidos', 0, 'toque_repetido', 0,
     'data_invalida', 0, 'data_antiga', 0, 'data_1o_toque_diverge', 0, 'toque_sumiu_do_texto', 0, 'toque_excluido', 0,
-    'toques_so_na_fila', 0, 'resposta_sem_data', 0, 'sem_sinal', 0, 'inscricao_excluida', 0,
+    'toques_so_na_fila', 0, 'resposta_sem_data', 0, 'resposta_a_classificar', 0, 'sem_sinal', 0, 'inscricao_excluida', 0,
     'mesmo_nome_sem_perfil', 0, 'fora_da_aba', 0, 'erro_na_linha', 0);
   n_antes jsonb; ids_antes jsonb;
   avisos jsonb := '[]'::jsonb; ids jsonb := '[]'::jsonb;
@@ -417,6 +417,16 @@ begin
    where i.cadencia_id = cfg.cadencia_id and i.excluido_em is null and i.fonte = c_origem and i.fonte_ref = p_aba
      and not (i.pessoa_id = any (v_vistos));
   n := jsonb_set(n, '{fora_da_aba}', to_jsonb(v_n));
+
+  -- a fila não lê o texto: a resposta entra sem interesse, e até alguém classificar a pessoa que recusou não fica bloqueada
+  -- (cockpit.pessoas_bloqueadas() só olha interesse = 'nao'). Conta todas as que esperam, não só as de hoje, e avisa
+  select count(*) into v_n from respostas x join inscricoes i on i.id = x.inscricao_id
+   where x.fonte = c_origem and x.fonte_ref = p_aba and x.interesse is null and x.excluido_em is null and i.excluido_em is null;
+  if v_conferir then v_n := v_n + (n->>'respostas_novas')::int; end if;
+  if v_n > 0 then
+    n := jsonb_set(n, '{resposta_a_classificar}', to_jsonb(v_n));
+    avisos := avisos || jsonb_build_object('tipo', 'resposta_a_classificar', 'aba', p_aba, 'quantas', v_n);
+  end if;
 
   -- as contagens ficam na carga do dia: o registro do Apps Script ninguém lê todo dia. A situação da carga não muda
   if p_carga_id is not null and not p_conferir then

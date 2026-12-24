@@ -205,7 +205,7 @@ declare
   c_dia1 constant jsonb := '{"linhas": 25, "a_fazer": 2, "sem_andamento": 2, "ja_na_cadencia": 2, "toques_so_na_fila": 1, "inscricoes_novas": 7, "toques_novos": 9,
     "respostas_novas": 2, "ids_a_preencher": 20, "bloqueada": 2, "sem_id_nem_link": 1, "sem_pessoa": 1, "id_desconhecido": 1, "id_e_link_diferentes": 1,
     "linha_repetida": 1, "andamento_desconhecido": 1, "andamento_por_preencher": 1, "sem_toque_reconhecido": 2, "cortado_sem_toque": 1,
-    "toques_parecidos": 2, "toque_repetido": 1, "data_antiga": 1, "data_1o_toque_diverge": 1, "resposta_sem_data": 1, "sem_sinal": 1,
+    "toques_parecidos": 2, "toque_repetido": 1, "data_antiga": 1, "data_1o_toque_diverge": 1, "resposta_sem_data": 1, "resposta_a_classificar": 2, "sem_sinal": 1,
     "mesmo_nome_sem_perfil": 1}';
 begin
   -- desligada, a cópia confere e guarda as contagens na carga, sem gravar nem devolver ID
@@ -229,7 +229,7 @@ begin
   r2 := banco_central.fila_grava_cadencia('Fila | Sinais CMO', (select l from dia1), v_carga, false);
   perform pg_temp.confere('conferência igual à gravação', r->'contagens', r2->'contagens');
   perform pg_temp.confere('dia 1', pg_temp.cont(r2), c_dia1);
-  perform pg_temp.confere('dia 1, avisos', r2->'avisos', '[]'::jsonb);
+  perform pg_temp.confere('dia 1, avisos', r2->'avisos', '[{"tipo": "resposta_a_classificar", "aba": "Fila | Sinais CMO", "quantas": 2}]'::jsonb);
 
   -- A continua da Copies, sem toque a mais
   perform pg_temp.confere('A', to_jsonb(pg_temp.toques('A')), to_jsonb('0:12:central:sem 1:8:central:sem'::text));
@@ -288,6 +288,34 @@ begin
   raise notice 'dia 1: 25 linhas, 7 inscrições, 9 toques, 2 respostas; desligada e em conferência não gravam';
 end $t$;
 
+-- 3a. A resposta sem interesse é contada até alguém classificar; o "não quero" que a pessoa marcou fica e bloqueia -----
+do $t$
+declare r jsonb; v_caso text; v_quer int; v_c bigint := (pg_temp.insc('C')).id;
+begin
+  foreach v_caso in array array['ninguém classificou', 'marcou não quero', 'resposta excluída', 'inscrição excluída', 'resposta da Copies'] loop
+    begin
+      v_quer := case when v_caso in ('ninguém classificou', 'resposta da Copies') then 2 else 1 end;
+      if v_caso = 'marcou não quero' then update banco_central.respostas set interesse = 'nao' where inscricao_id = v_c;
+      elsif v_caso = 'resposta excluída' then update banco_central.respostas set excluido_em = now() where inscricao_id = v_c;
+      elsif v_caso = 'inscrição excluída' then update banco_central.inscricoes set excluido_em = now() where id = v_c;
+      elsif v_caso = 'resposta da Copies' then
+        insert into banco_central.respostas (inscricao_id, tipo, fonte, fonte_ref) values ((pg_temp.insc('A')).id, 'humana', 'central', 'Fila | Sinais CMO');
+      end if;
+      r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', (select l from dia1), null, false);
+      if (r#>>'{contagens,resposta_a_classificar}')::int is distinct from v_quer or r#>>'{avisos,0,quantas}' is distinct from v_quer::text then
+        raise exception 'FALHOU a classificar, %: % %', v_caso, pg_temp.cont(r), r->'avisos';
+      end if;
+      if v_caso = 'marcou não quero' and ((select interesse from banco_central.respostas where inscricao_id = v_c) is distinct from 'nao'
+           or not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = (pg_temp.insc('C')).pessoa_id)) then
+        raise exception 'FALHOU: a fila desfez o "não quero", ou ele não bloqueou';
+      end if;
+      raise exception 'desfaz' using errcode = 'P0560';
+    exception when sqlstate 'P0560' then null;
+    end;
+  end loop;
+  raise notice 'resposta sem interesse: contada e avisada até alguém classificar; o "não quero" marcado à mão fica';
+end $t$;
+
 -- 3b. A pessoa já está na cadência com outra chave, ou a chave dela está lá sem a pessoa ligada: a fila não cria outra --
 do $t$
 declare r jsonb; v_f banco_central.pessoas%rowtype; v_caso text;
@@ -300,7 +328,7 @@ begin
              case v_caso when 'outra chave' then 'nome:outra chave|teste' else v_f.chave end, 'Em trabalho', 'manual'
         from banco_central.abas_fila where aba = 'Fila | Sinais CMO';
       r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('F', 'enviado', pg_temp.dm(5) || ' · Convite de conexão enviado')), null, false);
-      perform pg_temp.confere('F já na cadência, ' || v_caso, pg_temp.cont(r), '{"linhas":1,"ja_na_cadencia":1,"toques_so_na_fila":1,"ids_a_preencher":1,"fora_da_aba":7}');
+      perform pg_temp.confere('F já na cadência, ' || v_caso, pg_temp.cont(r), '{"linhas":1,"ja_na_cadencia":1,"toques_so_na_fila":1,"ids_a_preencher":1,"fora_da_aba":7,"resposta_a_classificar":2}');
       raise exception 'desfaz' using errcode = 'P0560';
     exception when sqlstate 'P0560' then null;
     end;
@@ -436,7 +464,7 @@ begin
     -- S: pessoa nova na aba
     pg_temp.linha('S', 'enviado', pg_temp.dm(5) || ' · Convite de conexão enviado')), null, false);
   perform pg_temp.confere('dia 2', pg_temp.cont(r), '{"linhas": 7, "a_fazer": 1, "andamento_voltou": 1, "inscricoes_novas": 1, "inscricoes_alteradas": 1,
-    "toques_novos": 2, "toques_alterados": 2, "respostas_novas": 1, "ids_a_preencher": 7, "toque_sumiu_do_texto": 1, "fora_da_aba": 1}'::jsonb);
+    "toques_novos": 2, "toques_alterados": 2, "respostas_novas": 1, "ids_a_preencher": 7, "toque_sumiu_do_texto": 1, "fora_da_aba": 1, "resposta_a_classificar": 3}'::jsonb);
   if pg_temp.toques('B') is distinct from '0:13:central_fila:com 1:10:central_fila:com 2:2:central_fila:com'
      or (select (recebida_em at time zone 'America/Sao_Paulo')::date from banco_central.respostas where inscricao_id = (pg_temp.insc('B')).id) is distinct from pg_temp.dia(1)
      or (select canal from banco_central.toques where inscricao_id = (pg_temp.insc('B')).id and toque_n = 2) is distinct from 'E-mail' then
