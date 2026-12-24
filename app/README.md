@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 17/12/2026, módulo Links de PR (MOT-465): a tela lê `clipping.listar_materias`; seções "Segurança" e "Links de PR".
+> Última atualização: 24/12/2026, chat do Cockpit (MOT-552): o histórico é lido das tabelas `saas.chat_*`; seção "Segurança".
+> 17/12/2026, módulo Links de PR (MOT-465): a tela lê `clipping.listar_materias`; seções "Segurança" e "Links de PR".
 > 17/12/2026, seção "Quem entra e como tirar alguém" (MOT-424, saas_geo_4 aplicada; revisão da PR 80).
 > 16/12/2026, "Publicação" com as checagens da revisão e "Voltar uma versão" (MOT-421, revisão da PR 67).
 > 16/12/2026, seção "Publicação" (MOT-421).
@@ -12,6 +13,7 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
 
 - A única configuração no navegador é o endereço do Supabase e a **chave pública** (`src/config.ts`). Nenhuma chave secreta entra aqui.
 - Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, `geo.listar_rodadas()`, `geo.ler_painel()`, `clipping.listar_materias()`, `clipping.listar_audiencias()` e `clipping.corrigir_site_do_veiculo()` (ainda sem tela; recusa com 42501 quem não é membro), e as quatro de leitura devolvem zero linhas para quem não é membro (migrações `saas_geo_1` e `saas_geo_3`, MOT-422; `saas_clipping_1`, MOT-430; `saas_clipping_6`, MOT-514, e `saas_clipping_7`, MOT-541; quem é membro, `saas_geo_4`, MOT-424, na seção abaixo).
+- A exceção é o chat do Cockpit (MOT-552): a pergunta vai para a Edge Function `cockpit-chat` com o login do membro, e o histórico é lido direto de `saas.chat_conversas`, `saas.chat_mensagens` e `saas.chat_uso`, que o membro só pode ler (migração `saas_chat_1`, MOT-539). A resposta do modelo aparece como texto puro, sem link nem imagem, e nada do chat vai para o console, o endereço ou o armazenamento do navegador.
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
 - Texto e número do banco entram só como texto do React (`textContent`). O teste `src/App.test.tsx` falha se aparecer `innerHTML`, `dangerouslySetInnerHTML`, `eval` ou `fetch` direto no código.
 - `public/_headers` fecha as requisições do navegador no próprio site e no Supabase (`connect-src`). O `npm run build` termina com `scripts/conferir_build.mjs`, que falha se o build tiver outro host, dados de demonstração ou chave secreta.
