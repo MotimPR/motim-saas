@@ -32,6 +32,7 @@
 --   l9  o que não pode sair em massa nem escapar: pares de palavras, empresa, nome curto, nome antigo, telefone, nome longo
 --   l10 o registro juntado com cargo ou empresa no lugar do nome não apaga conversa de outra pessoa, e o nome de verdade de um
 --       registro juntado, em partes, vai para revisão, com a resposta de cada pergunta
+--   l11 corrigir o nome antes de excluir protege a conversa de outra pessoa, e a continuação de uma citação nunca some sem aviso
 --   l8  a normalização: acento, letra estilizada, caractere invisível, %, e as palavras do nome
 create function pg_temp.sou(p uuid) returns void language plpgsql as $$
 begin
@@ -93,7 +94,7 @@ declare
   t text; e text; s text; n int; n2 int; q bigint; q2 bigint; a bigint; c bigint; j jsonb; antes jsonb;
   fulana bigint; dobro bigint; dobro2 bigint; conferir bigint[] := '{}'; homonima bigint; outra bigint; emp bigint;
   saem bigint[]; ficam bigint[]; aberta bigint; tardia bigint; x bigint; titulos_fora bigint[];
-  nomes text[]; junt text[]; empresa text; fones text[]; sai boolean; rever boolean; zul bigint; junta bigint; k uuid;
+  nomes text[]; junt text[]; antigos text[]; falas text[]; empresa text; fones text[]; sai boolean; rever boolean; zul bigint; junta bigint; k uuid;
 begin
   insert into auth.users (id, email, email_confirmed_at) values
     (m1, 'Qualifica.Um@motim.cc', now()), (m2, 'qualifica.dois@motim.cc', now()), (fora, 'alguem@gmail.com', now());
@@ -550,10 +551,12 @@ begin
     r := r || '{"l8":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l8', 'FALHOU: ' || sqlerrm); end;
 
+  -- fora dos blocos: se o l9 falhar, o desfeito dele não pode levar as empresas do l10
+  insert into banco_central.empresas (chave, chave_fraca, nome, icp, porte_faixa) values
+      ('linkedin:moinho-verdejante-9z', false, 'Moinho Verdejante Ltda.', 'sim', '51-200'), ('linkedin:jk-9z', false, 'J & K', 'sim', '51-200'),
+      ('linkedin:oficina-serena-9z', false, 'Oficina Serena S.A.', 'sim', '51-200'), ('linkedin:souza-comunicacao-9z', false, 'Souza Comunicação', 'sim', '51-200');
   begin
     truncate saas.chat_conversas cascade;
-    insert into banco_central.empresas (chave, chave_fraca, nome, icp, porte_faixa) values
-      ('linkedin:moinho-verdejante-9z', false, 'Moinho Verdejante Ltda.', 'sim', '51-200'), ('linkedin:jk-9z', false, 'J & K', 'sim', '51-200');
     -- (nomes, empresa, telefones, texto, sai?, vai para revisão?)
     for nomes, empresa, fones, t, sai, rever in values
       (array['Me. Zulmira Prado'], 'Acme', '{}'::text[], 'a Zulmira Prado respondeu?', true, false),
@@ -614,6 +617,24 @@ begin
     q := pg_temp.perg(m1, null, 'E o marketing?'); q2 := pg_temp.perg(m1, pg_temp.conv(q), 'Quantos toques hoje?');
     j := saas_chat.mascarar_pessoa('{}', array['Zulmira Prado'], array['Marketing'], '{}', null, '{}', '{}', '{}');
     assert j -> 'revisar' @> to_jsonb(q) and not j -> 'revisar' @> to_jsonb(q2) and pg_temp.txt(q) <> removido, 'juntado de uma palavra: ' || j;
+    -- (hoje, juntados, antigos, texto, sai?): a fronteira da igualdade com empresa e com cargo, e o par com palavra vazia que é o nome
+    insert into banco_central.pessoas (chave, nome, cargo) values ('linkedin:cargo-com-fronteira-9z', 'Beltrano Cinco', 'Produtora de Eventos Culturais');
+    for nomes, junt, antigos, t, sai in values
+      (array['Zulmira Prado'], array['Oficina Serena'], '{}'::text[], 'A Oficina Serena respondeu?', false),
+      (array['Zulmira Prado'], array['Produtora de Eventos'], '{}', 'Quem é a produtora de eventos da Record?', false),
+      (array['Zulmira Prado'], array['Produtora de Evento'], '{}', 'a Produtora de Evento respondeu?', true),
+      (array['Zulmira Prado'], array['Eventos Culturais'], '{}', 'a Eventos Culturais respondeu?', true),
+      (array['Xu Na'], '{}'::text[], '{}', 'a Na Xu respondeu?', true),
+      (array['Ana Souza'], '{}'::text[], array['Souza Comunicação'], 'A Souza Comunicação respondeu?', false) loop
+      q := pg_temp.perg(m1, null, t);
+      j := saas_chat.mascarar_pessoa('{}', nomes, junt, antigos, null, '{}', '{}', '{}');
+      assert (pg_temp.txt(q) = removido) = sai, format('%s: %L', case when sai then 'escapou' else 'saiu' end, t);
+      assert sai or j -> 'revisar' @> to_jsonb(q), format('fora da revisão: %L', t);
+    end loop;
+    -- entre duas citações do juntado, o seguimento sem nome também vai para a revisão
+    q := pg_temp.perg(m1, null, 'a Beatriz Nunes topou?'); q2 := pg_temp.perg(m1, pg_temp.conv(q), 'e onde ela estudou?'); perform pg_temp.perg(m1, pg_temp.conv(q), 'e a Beatriz Nunes, de novo?');
+    j := saas_chat.mascarar_pessoa('{}', array['Zulmira Prado'], array['Beatriz Cardoso Nunes'], '{}', null, '{}', '{}', '{}');
+    assert j -> 'revisar' @> to_jsonb(q2), 'o seguimento entre duas citações ficou fora: ' || j::text;
     r := r || '{"l9":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l9', 'FALHOU: ' || sqlerrm); end;
 
@@ -658,6 +679,51 @@ begin
     assert j -> 'citacoes_para_revisar' -> 'chat_mensagens_a_conferir' = jsonb_build_object('quantidade', cardinality(conferir), 'ids', (select jsonb_agg(z order by z) from unnest(conferir) z)), 'a mais na revisão: ' || (j -> 'citacoes_para_revisar');
     r := r || '{"l10":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l10', 'FALHOU: ' || sqlerrm); end;
+
+  -- (caso, nome, cargo, nome corrigido, juntado, cargo do juntado, conversa). Na conversa, o destino da pergunta e o da resposta:
+  -- s = sai mascarada, r = vai para a revisão, - = nem um nem outro. Tudo pela apagar_pessoa_lgpd, de alguém da Quitanda Chat
+  begin
+    insert into banco_central.empresas (chave, chave_fraca, nome, icp, porte_faixa) values
+      ('linkedin:nunes-advogados-9z', false, 'Nunes Advogados', 'sim', '51-200'), ('linkedin:forno-alegre-9z', false, 'Forno Alegre', 'sim', '51-200');
+    for s, nomes, falas in values
+      ('corrigido, com cargo', array['Zulmira | Gerente Regional', null, 'Zulmira Pradella', null, null], array['-- Quantos toques na sexta?', 'rr Quem é o gerente regional da Record?', 'rr e quando?']),
+      ('corrigido, com cargo, o nome novo', array['Zulmira | Gerente Regional', null, 'Zulmira Pradella', null, null], array['ss a Zulmira Pradella respondeu?', 'rs onde ela mora?']),
+      ('corrigido, com cargo, o par com a palavra comum', array['Zulmira | Gerente Regional', null, 'Zulmira Pradella', null, null], array['ss a Zulmira, gerente, respondeu?']),
+      ('corrigido, com empresa', array['Nunes Advogados', null, 'Carla Nunes', null, null], array['rr A Nunes Advogados respondeu?', 'rr e quando?']),
+      ('corrigido, com cargo que só o registro teve', array['Curadora de Sementes', 'Curadora de Sementes Raras', 'Zulmira Pradella', null, null], array['rr a curadora de sementes da Record topou?', 'rr e quando?']),
+      ('nome antigo de verdade, em partes', array['Zulmira Souza Dias', null, 'Zulmira Pradella', null, null], array['rr a Souza Dias topou?', 'rr onde ela mora?']),
+      ('nome antigo de verdade, com a palavra comum', array['Zulmira Souza Dias', null, 'Zulmira Pradella', null, null], array['ss a Zulmira Dias topou?', 'rs onde ela mora?']),
+      ('juntado com a empresa', array['Zulmira Pradella', null, null, 'Beatriz Cardoso Nunes', null], array['-- oi', 'rr a Beatriz da Quitanda Chat topou?', 'rr onde ela mora?']),
+      ('empresa e depois o juntado', array['Zulmira Pradella', null, null, 'Beatriz Cardoso Nunes', null], array['rr na Quitanda Chat, a Beatriz topou?', 'rr onde ela mora?']),
+      ('juntado, palavra solta antes da pessoa', array['Zulmira Pradella', null, null, 'Beatriz Cardoso Nunes', null], array['rr a Beatriz topou?', 'rr onde ela mora?', 'ss e a Zulmira Pradella?']),
+      ('juntado, palavra solta antes da citação em partes', array['Zulmira Pradella', null, null, 'Beatriz Cardoso Nunes', null], array['-- Quantos toques na sexta?', 'rr a Beatriz topou?', 'rr onde ela mora?', 'rr e a Beatriz Nunes?']),
+      ('a pessoa, palavra solta antes do juntado em partes', array['Zulmira Pradella', null, null, 'Beatriz Cardoso Nunes', null], array['rr a Zulmira topou?', 'rr onde ela mora?', 'rr e a Beatriz Nunes?']),
+      ('juntado, palavra solta em conversa de outra gente', array['Zulmira Pradella', null, null, 'Beatriz Cardoso Nunes', null], array['rr a Beatriz topou?', '-- Quantos toques na sexta?']),
+      ('juntado com o tipo da empresa', array['Zulmira Pradella', null, null, 'Forno Alegre Ltda.', null], array['rr A Forno Alegre Ltda. respondeu?']),
+      ('juntado com cargo que só ele tinha', array['Zulmira Pradella', 'Analista de Testes', null, 'Regente de Corais', 'Regente de Corais'], array['rr o regente de corais da Record topou?']),
+      ('palavra vazia que abre o nome', array['Na Young Kim', null, null, null, null], array['ss a Na Young topou?', 'rs onde ela mora?']),
+      ('palavra vazia longe do nome', array['Na Young Kim', null, null, null, null], array['-- Quem está na fila?']),
+      ('palavra vazia que abre o nome juntado', array['Zulmira Pradella', null, null, 'Na Young Kim', null], array['rr a Na Young topou?', 'rr onde ela mora?'])
+    loop
+      truncate saas.chat_conversas cascade;
+      insert into banco_central.pessoas (chave, nome, cargo, empresa_id) values ('linkedin:l11-9z' || md5(s), nomes[1], nomes[2], emp) returning id into zul;
+      if nomes[3] is not null then update banco_central.pessoas set nome = nomes[3], cargo = null where id = zul; end if;
+      if nomes[4] is not null then
+        insert into banco_central.pessoas (chave, nome, cargo) values ('salesnav:ACwl11' || md5(s), nomes[4], nomes[5]) returning id into junta;
+        perform banco_central.juntar_pessoas(zul, junta, 'mesma pessoa', 'teste');
+        update banco_central.pessoas set cargo = null where id = zul;
+      end if;
+      c := null; e := ''; saem := '{}';
+      foreach t in array falas loop
+        q := pg_temp.perg(m1, c, substr(t, 4)); c := pg_temp.conv(q); saem := saem || q || pg_temp.resp(q, 'Mora em Moema.'); e := e || left(t, 2);
+      end loop;
+      j := banco_central.apagar_pessoa_lgpd(zul, 'pedido por e-mail', 'teste') -> 'citacoes_para_revisar' -> 'chat_mensagens_a_conferir' -> 'ids';
+      select string_agg(case when m.mascarada_em is not null then 's' when coalesce(j @> to_jsonb(m.id), false) then 'r' else '-' end, '' order by m.id)
+        into t from saas.chat_mensagens m where m.id = any (saem);
+      assert t = e, format('%s: esperado %s, veio %s', s, e, t);
+    end loop;
+    r := r || '{"l11":"ok"}';
+  exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('l11', 'FALHOU: ' || sqlerrm); end;
 
   raise exception 'ENSAIO saas_chat: %', r;
 end $t$;

@@ -14,7 +14,8 @@
 --   5. saas_chat.chat_gravar_resposta recusa a resposta feita só de espaço, tab, quebra de linha ou caractere invisível.
 --
 -- O que continua valendo, de propósito: o nome de hoje mascara inteiro e em partes, mesmo que seja um cargo ou uma empresa.
--- Antes de excluir um registro assim, corrija o nome dele: o cargo vira nome antigo, que só vai para a revisão.
+-- Antes de excluir um registro assim, corrija o nome dele: o errado vira nome antigo, e em partes só mascara com uma palavra que
+-- o nome corrigido também tem.
 
 -- 0. Travas de ordem -----------------------------------------------------------------------------------------------
 
@@ -58,24 +59,30 @@ drop function saas_chat.mascarar_pessoa(bigint[],text[],text[],text,text[],text[
 -- p_juntados: os nomes dos registros juntados a este. Pode ser um cargo ou uma empresa gravado no lugar do nome, e mascarar não
 -- tem volta: só vale inteiro, e em partes vai para revisão. O que é igual ao nome de uma empresa ou a um cargo do banco vai
 -- para revisão também inteiro (o nome antigo segue a mesma regra).
--- p_antigos: os que este registro já teve. O que não divide palavra com o de hoje só vale inteiro, e em partes vai para revisão.
+-- p_antigos: os que este registro já teve. Em partes, só mascara com uma palavra que o nome de hoje também tem; o resto vai para
+-- revisão. Assim, "Zulmira | Gerente Comercial" corrigido para "Zulmira Prado" não mascara "o gerente comercial da Record".
 create function saas_chat.mascarar_pessoa(p_ids bigint[], p_nomes text[], p_juntados text[], p_antigos text[], p_empresa text,
                                           p_emails text[], p_slugs text[], p_telefones text[]) returns jsonb
 language plpgsql volatile set search_path = '' set lock_timeout = '10s' as $$
 declare
-  v_nome text; v_tipo text; v_parte boolean; v_pal text[]; v_pares text[]; v_achadas text[]; v_cheias text[]; v_atual text[];
+  v_nome text; v_tipo text; v_igual boolean; v_parte boolean; v_pal text[]; v_pares text[]; v_achadas text[]; v_cheias text[]; v_atual text[];
   v_emp text; v_n text; v_s text; v_ini text; i int;
   v_fortes text[] := '{}';     -- só pelo nome
   v_chaves text[] := '{}';     -- e-mail e perfil
   v_fracas text[] := '{}';     -- palavras soltas do nome, de 3 letras ou mais
   v_todas text[] := '{}';      -- para a revisão: as palavras de todos os nomes, também as de 2
   v_rever text[] := '{}';      -- para a revisão: os pares do nome que só vale inteiro ("#BeatrizNunes"), e o nome igual a empresa ou cargo
+  v_ancoras text[];            -- as palavras deste nome que mascaram: as do nome de hoje, e do antigo só as que o de hoje também tem
+  v_soltas text[] := '{}';     -- as outras, de 3 letras ou mais: não mascaram
+  v_prim text;                 -- a palavra vazia que abre o nome ("Na Young Kim")
+  v_forte boolean;
   v_do_perfil text[] := '{}';  -- as palavras que, dentro de um perfil, dizem que ele é desta pessoa
   v_tels text[] := '{}';
+  v_sufixo constant text := '( (ltda|s a|sa|eireli|inc|llc|me|epp))+$';
   v_vazias constant text[] := array['na', 'no', 'nas', 'nos', 'em', 'as', 'os', 'ao', 'aos', 'um', 'uma', 'por', 'para', 'com', 'que', 'ex',
                                     'at', 'of', 'in', 'on', 'to', 'and', 'the', 'for'];
-  r_nome text; r_chave text; r_tel text; r_fraca text; r_parte text; r_rever text;
-  v_ids bigint[]; v_ligadas bigint[]; v_so_nome int; v_conv bigint[]; v_titulos int; v_segue bigint[]; v_revisar bigint[]; v_homonimos int;
+  r_nome text; r_chave text; r_tel text; r_fraca text; r_parte text; r_rever text; r_segue text;
+  v_ids bigint[]; v_ligadas bigint[]; v_so_nome int; v_conv bigint[]; v_titulos int; v_citam bigint[]; v_segue bigint[]; v_revisar bigint[]; v_homonimos int;
 begin
   -- num isolamento mais alto, a consulta de depois da trava ainda veria o banco de antes da exclusão
   if current_setting('transaction_isolation') <> 'read committed' then
@@ -99,10 +106,16 @@ begin
     if v_n = '' then continue; end if;
     -- uma palavra só ("Marketing") nunca vale inteira: vai para a revisão com as outras, lá embaixo
     -- o cargo do banco às vezes traz mais coisa ("Gerente Comercial | Vendas"), e a empresa, o tipo dela ("Acme Ltda.")
+    -- o cargo que só este registro teve, ou só o juntado, não está mais em pessoas: vem da auditoria
+    v_igual := v_tipo <> 'hoje' and position(' ' in v_n) > 0
+      and (exists (select 1 from banco_central.empresas e
+                    where regexp_replace(saas_chat.texto_norm(e.nome), v_sufixo, '') = regexp_replace(v_n, v_sufixo, ''))
+           or exists (select 1 from banco_central.pessoas p where starts_with(saas_chat.texto_norm(p.cargo) || ' ', v_n || ' '))
+           or exists (select 1 from banco_central.auditoria a, lateral (values (a.antes ->> 'cargo'), (a.depois ->> 'cargo')) c(x)
+                       where a.tabela = 'pessoas' and a.chave ->> 'id' = any (p_ids::text[])
+                         and starts_with(saas_chat.texto_norm(c.x) || ' ', v_n || ' ')));
     if position(' ' in v_n) = 0 then null;
-    elsif v_tipo <> 'hoje' and (exists (select 1 from banco_central.empresas e where regexp_replace(saas_chat.texto_norm(e.nome), ' (ltda|s a|sa|eireli|inc|llc)$', '') = v_n
-                                        or saas_chat.texto_norm(e.nome) = v_n)
-                             or exists (select 1 from banco_central.pessoas p where starts_with(saas_chat.texto_norm(p.cargo) || ' ', v_n || ' '))) then
+    elsif v_igual then
       v_rever := v_rever || v_n;
     else
       v_fortes := v_fortes || v_n;
@@ -110,26 +123,42 @@ begin
     -- sem as palavras vazias ("Marketing na Acme"), que trariam quase toda mensagem; ficam se são o próprio nome ("Xu Na")
     v_pal := saas_chat.palavras_do_nome(v_nome);
     v_cheias := array(select x from unnest(v_pal) with ordinality u(x, o) where x <> all (v_vazias) order by o);
+    v_prim := case when cardinality(v_cheias) >= 2 and v_pal[1] = any (v_vazias) then v_pal[1] end;
     if cardinality(v_cheias) >= 2 then v_pal := v_cheias; end if;
     -- para a revisão, também o que vem depois de vírgula, parêntese ou barra: "José (Zeca) Dias", "Prado, Zulmira"
     v_achadas := v_pal || saas_chat.palavras_do_nome(translate(v_nome, ',(|/-–—', '       '));
     v_cheias := array(select distinct x from unnest(v_achadas) x where x <> all (v_vazias));
     v_todas := v_todas || case when cardinality(v_cheias) >= 2 then v_cheias else v_achadas end;
-    -- vale em partes. Se o nome de hoje não tem palavra nenhuma ("Z."), o antigo vale por ele, a não ser que haja um juntado
-    v_parte := v_tipo <> 'juntado' and (cardinality(v_atual) = 0 and cardinality(p_juntados) = 0 or v_pal && v_atual);
-    if v_parte then v_fracas := v_fracas || array(select x from unnest(v_pal) x where length(x) >= 3); end if;
+    -- vale em partes, a não ser que seja igual a uma empresa ou a um cargo. Se o nome de hoje não tem palavra nenhuma
+    -- ("Z."), o antigo vale por ele, a não ser que haja um juntado
+    v_parte := v_tipo <> 'juntado' and not v_igual and (cardinality(v_atual) = 0 and cardinality(p_juntados) = 0 or v_pal && v_atual);
+    v_ancoras := array(select x from unnest(v_pal) x where v_parte and (cardinality(v_atual) = 0 or x = any (v_atual)));
+    v_fracas := v_fracas || array(select x from unnest(v_ancoras) x where length(x) >= 3);
+    -- a palavra que não mascara, perto do nome da empresa, conta como o par: o que vem depois na conversa vai para a revisão
+    v_soltas := v_soltas || array(select x from unnest(v_pal) x where length(x) >= 3 and x <> all (v_ancoras));
     if v_parte or v_tipo = 'juntado' then v_do_perfil := v_do_perfil || array(select x from unnest(v_pal) x where length(x) >= 3); end if;
-    v_pares := '{}';
     -- cada palavra com as que vêm depois dela no nome: na ordem (também coladas, "#FulanaApagar") e na ordem trocada
     for i in 1 .. cardinality(v_pal) - 1 loop
-      v_s := '(' || array_to_string(v_pal[i + 1:], '|') || ')';
-      v_pares := v_pares || (v_pal[i] || '( ([^ ]+ ){0,3})?' || v_s) || (v_s || '( [^ ]+)? ' || v_pal[i]);
+      -- o par mascara se uma das duas é âncora; sem nenhuma, vai para a revisão
+      for v_s, v_forte in select '(' || string_agg(w, '|') || ')', f
+                            from (select w, v_pal[i] = any (v_ancoras) or w = any (v_ancoras) f from unnest(v_pal[i + 1:]) w) z group by f loop
+        v_pares := array[v_pal[i] || '( ([^ ]+ ){0,3})?' || v_s, v_s || '( [^ ]+)? ' || v_pal[i]];
+        if v_forte then v_fortes := v_fortes || v_pares; else v_rever := v_rever || v_pares; end if;
+      end loop;
     end loop;
-    if v_parte then v_fortes := v_fortes || v_pares; else v_rever := v_rever || v_pares; end if;
+    -- "Na Young Kim": a palavra vazia que abre o nome vale colada na outra
+    if v_prim is not null then
+      v_s := v_prim || ' ?(' || array_to_string(v_pal, '|') || ')';
+      if v_tipo = 'hoje' then v_fortes := v_fortes || v_s; else v_rever := v_rever || v_s; end if;
+    end if;
   end loop;
   if length(v_emp) >= 3 and cardinality(v_fracas) > 0 then
     v_s := '(' || array_to_string(array(select distinct x from unnest(v_fracas) x), '|') || ')';
     v_fortes := v_fortes || (v_s || '( [^ ]+){0,8} ' || v_emp) || (v_emp || '( [^ ]+){0,8} ' || v_s);
+  end if;
+  if length(v_emp) >= 3 and cardinality(v_soltas) > 0 then
+    v_s := '(' || array_to_string(array(select distinct x from unnest(v_soltas) x), '|') || ')';
+    v_rever := v_rever || (v_s || '( [^ ]+){0,8} ' || v_emp) || (v_emp || '( [^ ]+){0,8} ' || v_s);
   end if;
   foreach v_s in array coalesce(p_emails, '{}') loop
     v_n := saas_chat.texto_norm(v_s);
@@ -152,6 +181,7 @@ begin
   r_fraca := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_fracas) x), '|'), '') || ')( |$)';
   r_parte := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_todas || v_rever) x), '|'), '') || ')( |$)';
   r_rever := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_rever) x), '|'), '') || ')( |$)';
+  r_segue := '(^| )(' || nullif(array_to_string(array(select distinct x from unnest(v_rever || v_fracas || v_soltas) x), '|'), '') || ')( |$)';
   -- telefone: os 8 últimos dígitos, com até 3 sinais entre eles. Antes deles só pode vir o começo do próprio número, com ou
   -- sem 0, operadora e 55 (ou 0055), para "pedido 4412345678" não valer pelo telefone 1234-5678 de outro DDD.
   foreach v_s in array coalesce(p_telefones, '{}') loop
@@ -196,14 +226,19 @@ begin
   get diagnostics v_titulos = row_count;
   delete from saas.chat_mensagem_pessoas mp where mp.mensagem_id = any (v_ids);
 
+  -- as que ficaram e têm uma palavra de algum dos nomes. O r_parte contém o r_rever: o par só se procura aqui dentro
+  v_citam := array(select m.id from saas.chat_mensagens m where m.mascarada_em is null and coalesce(saas_chat.texto_norm(m.texto) ~ r_parte, false));
   -- quem cita o juntado em partes não é mascarado, mas o que vem depois na conversa pode falar da pessoa sem o nome ("Ela se
-  -- formou em..."): vai junto para a revisão, como o que vem depois de uma mensagem mascarada
+  -- formou em..."): vai junto para a revisão, como o que vem depois de uma mensagem mascarada. Nessas conversas e nas atingidas,
+  -- basta a palavra solta, mesmo antes da citação: "a Beatriz topou?", "onde ela mora?", "e a Beatriz Nunes?"
+  v_conv := v_conv || array(select distinct m.conversa_id from saas.chat_mensagens m
+                             where m.id = any (v_citam) and coalesce(saas_chat.texto_norm(m.texto) ~ r_rever, false));
   v_segue := v_ids || array(select min(m.id) from saas.chat_mensagens m
-                             where m.mascarada_em is null and coalesce(saas_chat.texto_norm(m.texto) ~ r_rever, false) group by m.conversa_id);
+                             where m.conversa_id = any (v_conv) and m.mascarada_em is null and coalesce(saas_chat.texto_norm(m.texto) ~ r_segue, false)
+                             group by m.conversa_id);
   v_revisar := array(select m.id from saas.chat_mensagens m
                       where m.mascarada_em is null
-                        and (coalesce(saas_chat.texto_norm(m.texto) ~ r_parte, false)
-                             or exists (select 1 from saas.chat_mensagens p where p.id = m.pergunta_id and coalesce(saas_chat.texto_norm(p.texto) ~ r_parte, false))
+                        and (m.id = any (v_citam) or m.pergunta_id = any (v_citam)
                              or exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.id < m.id and o.id = any (v_segue)))
                       order by m.id);
   select count(*) into v_homonimos from banco_central.pessoas o
