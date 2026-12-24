@@ -75,7 +75,7 @@ function cenario(passos: Passo[], op: { rpc?: Record<string, unknown>; registro?
 type Evento = [string, Record<string, unknown>];
 async function eventos(r: Response): Promise<Evento[]> {
   // com teto: sem ele, a guarda de prazo retirada deixaria o teste parado em vez de falhar
-  let teto = 0;
+  let teto: ReturnType<typeof setTimeout> | undefined;
   const demais = new Promise<never>((_, nao) => teto = setTimeout(() => nao(new Error("a resposta não terminou em 5 s")), 5000));
   return (await Promise.race([r.text(), demais]).finally(() => clearTimeout(teto))).split("\n\n").filter((b) => b.startsWith("event: ")).map((b) => {
     const [e, d] = b.split("\n");
