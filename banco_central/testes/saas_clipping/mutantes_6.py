@@ -24,6 +24,7 @@ GEO = RAIZ / "banco_central/testes/saas_geo"
 ARQ = MIG / "a_aplicar/saas_clipping_6_audiencia_dos_veiculos.sql"
 ENSAIO = AQUI / "6_audiencia_dos_veiculos.sql"
 NOME = f"saas-clipping-mutantes6-{os.getpid()}"
+NUMERO = 6
 CASOS = {f"c{i}" for i in range(1, 11)}
 BASE = [
     GEO / "0_auth_minimo_local.sql",
@@ -38,6 +39,7 @@ BASE = [
     AQUI / "3_semente_veiculos.sql",
     MIG / "20261218130224_saas_clipping_3_veiculos_sem_caixa.sql",
 ]
+SOLTAS = 10
 
 # (nome, trecho original, trecho mutado). O trecho original tem de aparecer exatamente uma vez.
 MUTANTES = [
@@ -117,7 +119,7 @@ def ensaiar(item):
         return nome, False, [" ".join(saida.split())[-200:]]
     _, saida = psql(banco, ENSAIO.read_text(encoding="utf-8"))
     exigir("postgres", f"drop database {banco};")
-    m = re.search(r"ENSAIO saas_clipping_6: (\{.*\})", saida)
+    m = re.search(rf"ENSAIO saas_clipping_{NUMERO}: (\{{.*\}})", saida)
     if not m:
         return nome, True, ["ensaio abortou: " + " ".join(saida.split())[-160:]]
     r = json.loads(m.group(1))
@@ -141,15 +143,16 @@ def main():
                 break
             time.sleep(1)
         exigir("postgres", "create database base;")
-        # a saas_clipping_3 (a última) tem lock table e pede uma transação só
-        exigir("base", "\n".join(p.read_text(encoding="utf-8") for p in BASE[:-1]))
-        exigir("base", BASE[-1].read_text(encoding="utf-8"), "-1")
+        # a saas_clipping_3 tem lock table e pede uma transação só; as que vêm depois dela (mutantes_7.py) também
+        exigir("base", "\n".join(p.read_text(encoding="utf-8") for p in BASE[:SOLTAS]))
+        for p in BASE[SOLTAS:]:
+            exigir("base", p.read_text(encoding="utf-8"), "-1")
         original_ok = False
         with ThreadPoolExecutor(2) as fila:
             for nome, aplicou, mortes in fila.map(ensaiar, enumerate(ensaio)):
                 if nome == "original":
                     original_ok = aplicou and not mortes
-                    print(f"original: {'ok, 10 de 10' if original_ok else 'FALHOU ' + str(mortes)}", flush=True)
+                    print(f"original: {f'ok, {len(CASOS)} de {len(CASOS)}' if original_ok else 'FALHOU ' + str(mortes)}", flush=True)
                 elif not aplicou:
                     erros.append(f"{nome}: não aplicou: {mortes[0]}")
                 elif nome in EQUIVALENTES:

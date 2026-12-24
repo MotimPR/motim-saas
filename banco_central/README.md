@@ -134,7 +134,7 @@ Porta-voz é dado pessoal. Quem sai do cliente fica com `ativo = false`; para ap
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 
 ```bash
-bash banco_central/testes/saas_clipping/run_local.sh          # os seis ensaios (saas_clipping_1 a saas_clipping_6)
+bash banco_central/testes/saas_clipping/run_local.sh          # os sete ensaios (saas_clipping_1 a saas_clipping_7)
 python -I banco_central/testes/saas_clipping/mutantes_1.py
 python -I banco_central/testes/saas_clipping/mutantes_2.py
 bash banco_central/testes/saas_clipping/run_local.sh 4        # ensaio 4 (saas_clipping_4), aplica a 2 e a 3 antes
@@ -153,6 +153,19 @@ O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql
 ```bash
 bash banco_central/testes/saas_clipping/run_local.sh 6        # ensaio 6 (saas_clipping_6), sem a 4
 python -I banco_central/testes/saas_clipping/mutantes_6.py    # um container só, um banco clonado por mutante
+```
+
+**Site dos veículos** (`saas_clipping_7_site_do_veiculo`, MOT-541; `migracoes/a_aplicar/saas_clipping_7_site_do_veiculo.sql`, a aplicar depois da 6 e antes da primeira medição: com medição gravada, ela recusa). Decisões do Felipe de 23/12/2026:
+
+- `clipping.veiculos` ganha o site, como foi preenchido (`automatico` ou `confirmado` por pessoa), quando e por quem. Confirmado e sem site quer dizer que o veículo não tem site próprio. Rede social, encurtador, Drive e plataforma de blog sem o nome do blog não valem como site;
+- `clipping.corrigir_site_do_veiculo(veiculo, site)`: a correção, só para membro. As medições do site antigo ficam guardadas e saem da conta, também nos meses passados;
+- `clipping.sites_sugeridos()` e `clipping.preencher_sites()`, só para a `service_role`: a sugestão pelos links das matérias, com o motivo da dúvida, e o preenchimento dos casos sem dúvida. A migração não preenche nada; o preenchimento é uma escrita à parte, com autorização própria;
+- `clipping.veiculo_audiencia` guarda o site medido e a base de país, obrigatórios no Semrush. Zero medido entra; mês ainda não fechado (horário de São Paulo) não entra. A medição vale para todo veículo que tem o site hoje: basta medir cada site uma vez;
+- na conta do mês (`app/src/links/mes.ts`), cada site conta uma vez, a parte de um portal não soma com o portal, e só vale a base do Brasil.
+
+```bash
+bash banco_central/testes/saas_clipping/run_local.sh 6 7      # ensaio 7 (saas_clipping_7), pede o 6 na mesma chamada
+python -I banco_central/testes/saas_clipping/mutantes_7.py    # usa o motor do mutantes_6.py
 ```
 
 **Com a migração aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:

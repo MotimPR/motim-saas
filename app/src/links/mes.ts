@@ -9,7 +9,7 @@ import { situacao, tom } from "./materias";
 // matéria do período tem o campo preenchido; com parte preenchida, o número vem com a cobertura (x de y matérias).
 //
 // A audiência é do veículo, não da matéria (MOT-514, D7 do Felipe em 18/12/2026): vem do histórico de medições
-// (clipping.listar_audiencias), cada veículo conta uma vez no mês e nunca vira valor em reais. O alcance gravado na
+// (clipping.listar_audiencias), cada site conta uma vez no mês e nunca vira valor em reais. O alcance gravado na
 // matéria (planilha, sem medição) não entra mais em conta nenhuma.
 
 // Os campos que clipping.listar_materias devolve além dos que a lista usa (Materia, em fonte.ts). Opcionais: a
@@ -37,15 +37,19 @@ export interface Coberto<T> {
 // porque métricas e fontes diferentes não se somam; e, sem medição no próprio mês, vale a última de até 3 meses antes.
 // Medição posterior ao mês nunca entra; uma do próprio mês ou dos 3 anteriores que chegue depois
 // muda o número só se for a mais nova do veículo até o mês.
+// E as do MOT-541, do mesmo dia: cada site conta uma vez, mesmo com matéria em dois veículos dele; site que é parte de outro
+// (folha.uol.com.br e uol.com.br) não soma quando o portal já está na conta; zero medido é "sem dado", e não volta para a
+// medição mais velha. Só vale a base do Brasil: números de bases diferentes não se somam.
 export const METRICA_DA_AUDIENCIA = "trafego_de_busca";
 export const FONTE_DA_AUDIENCIA = "semrush";
+export const BASE_DA_AUDIENCIA = "br";
 export const MESES_DE_VIGENCIA = 3;
 
 export interface AudienciaDoMes {
-  valor: number | null; // a soma, um valor por veículo; null = nenhum veículo do mês tem medição vigente
+  valor: number | null; // a soma, um valor por site; null = nenhum veículo do mês tem medição vigente
   veiculos: number;
-  semDado: number; // sem medição vigente da métrica e da fonte da regra
-  soOutraMedida: number; // dos sem dado, os que têm medição vigente só de outra métrica ou fonte
+  semDado: number; // sem medição vigente da métrica, da fonte e da base da regra, ou com zero medido
+  soOutraMedida: number; // dos sem dado, os que têm medição vigente só de outra métrica, fonte ou base
   meses: string[]; // os meses (AAAA-MM) das medições somadas, do mais antigo ao mais novo, sem repetir
 }
 
@@ -87,10 +91,10 @@ export function tierEfetivo(m: MateriaDoMes): number | null {
   return null;
 }
 
-// O número da medição; o que não for maior que zero (o check do banco) não é medição.
+// O número da medição, zero incluído; negativo ou ilegível não é medição.
 function valorMedido(a: Audiencia): number | null {
-  const v = typeof a.valor === "string" ? Number(a.valor) : a.valor;
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  const v = typeof a.valor === "string" && a.valor.trim() ? Number(a.valor) : a.valor;
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
 }
 
 // AAAA-MM (ou AAAA-MM-DD) em número de meses, para a conta da vigência atravessar o ano.
@@ -98,26 +102,41 @@ function emMeses(mes: string): number {
   return Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7));
 }
 
+// O site é parte do portal: um subdomínio dele, ou uma seção dele ou de um subdomínio.
+function parteDe(site: string, portal: string): boolean {
+  if (site === portal || portal.includes("/")) return false;
+  const host = site.split("/")[0]!;
+  return host === portal || host.endsWith("." + portal);
+}
+
 export function audienciaDoMes(veiculos: Iterable<string>, audiencias: Audiencia[], mes: string): AudienciaDoMes {
   const distintos = new Set(veiculos);
-  const vigentes = new Map<string, Audiencia>();
+  // a medição mais nova de cada site, e o site de cada veículo; medição sem site conta como um site só daquele veículo
+  const porSite = new Map<string, Audiencia>();
+  const siteDe = new Map<string, string>();
   const comOutra = new Set<string>();
   for (const a of audiencias) {
     const idade = emMeses(mes) - emMeses(a.mes_referencia);
-    if (!distintos.has(a.veiculo) || valorMedido(a) === null || !(idade >= 0 && idade <= MESES_DE_VIGENCIA)) continue;
-    if (a.metrica !== METRICA_DA_AUDIENCIA || a.fonte !== FONTE_DA_AUDIENCIA) {
-      comOutra.add(a.veiculo);
+    const valor = valorMedido(a);
+    if (!distintos.has(a.veiculo) || valor === null || !(idade >= 0 && idade <= MESES_DE_VIGENCIA)) continue;
+    if (a.metrica !== METRICA_DA_AUDIENCIA || a.fonte !== FONTE_DA_AUDIENCIA || (a.base ?? BASE_DA_AUDIENCIA) !== BASE_DA_AUDIENCIA) {
+      if (valor > 0) comOutra.add(a.veiculo);
       continue;
     }
-    const atual = vigentes.get(a.veiculo);
-    if (!atual || a.mes_referencia > atual.mes_referencia) vigentes.set(a.veiculo, a);
+    const site = a.site ?? "veículo: " + a.veiculo;
+    siteDe.set(a.veiculo, site);
+    const atual = porSite.get(site);
+    if (!atual || a.mes_referencia > atual.mes_referencia) porSite.set(site, a);
   }
-  const usadas = [...vigentes.values()];
+  const comValor = [...porSite].filter(([, a]) => valorMedido(a)! > 0);
+  const sites = comValor.map(([site]) => site);
+  const usadas = comValor.filter(([site]) => !sites.some((outro) => parteDe(site, outro))).map(([, a]) => a);
+  const comDado = [...siteDe.values()].filter((site) => sites.includes(site)).length;
   return {
     valor: usadas.length ? usadas.reduce((s, a) => s + valorMedido(a)!, 0) : null,
     veiculos: distintos.size,
-    semDado: distintos.size - usadas.length,
-    soOutraMedida: [...comOutra].filter((v) => !vigentes.has(v)).length,
+    semDado: distintos.size - comDado,
+    soOutraMedida: [...comOutra].filter((v) => !siteDe.has(v)).length,
     meses: [...new Set(usadas.map((a) => a.mes_referencia.slice(0, 7)))].sort(),
   };
 }
