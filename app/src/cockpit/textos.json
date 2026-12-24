@@ -194,6 +194,107 @@
     "sem_estrategia": "sem estratégia",
     "sem_motivo": "motivo não anotado",
     "situacao_concluido": "concluído",
+    "canais": [
+      [
+        "linkedin",
+        "LinkedIn"
+      ],
+      [
+        "email",
+        "e-mail"
+      ],
+      [
+        "whatsapp",
+        "WhatsApp"
+      ],
+      [
+        "reuniao",
+        "reunião"
+      ],
+      [
+        "telefone",
+        "telefone"
+      ]
+    ],
+    "edicao": {
+      "nao_liberado": "Editar e registrar conversa ainda não está liberado no banco. Avise o growth.",
+      "editar": "Editar",
+      "editar_de": "Editar {nome}",
+      "registrar": "Registrar conversa",
+      "registrar_de": "Registrar conversa com {nome}",
+      "sem_nome": "pessoa sem nome",
+      "titulo_editar": "Editar: {nome}",
+      "titulo_registrar": "Registrar conversa: {nome}",
+      "situacao": "Situação",
+      "situacoes": [
+        [
+          "retomar",
+          "Retomar contato"
+        ],
+        [
+          "com_vendas",
+          "Com Vendas"
+        ],
+        [
+          "historico",
+          "Histórico"
+        ],
+        [
+          "concluido",
+          "Concluído (fica no Histórico)"
+        ]
+      ],
+      "proximo_passo": "Próximo passo",
+      "prometido": "O que prometemos",
+      "dono": "Dono",
+      "dono_ajuda": "O nome de quem cuida desta pessoa.",
+      "retomada": "Quando retomar",
+      "retomadas": [
+        [
+          "sem",
+          "Sem data"
+        ],
+        [
+          "dia",
+          "Num dia"
+        ],
+        [
+          "mes",
+          "Num mês"
+        ]
+      ],
+      "dia": "Dia da retomada",
+      "mes": "Mês da retomada",
+      "mes_ajuda": "Ano e mês, como 2027-01.",
+      "conversa_dia": "Dia da conversa",
+      "canal": "Canal",
+      "canal_vazio": "Escolha o canal",
+      "resumo": "Resumo da conversa",
+      "resumo_ajuda": "Todo o time vê este resumo.",
+      "gravar": "Gravar",
+      "gravando": "Gravando…",
+      "cancelar": "Cancelar",
+      "recarregar": "Recarregar a lista",
+      "gravado": "Gravado: {nome}, em {aba}.",
+      "registrada": "Conversa registrada: {nome}.",
+      "releitura_falhou": "A lista não recarregou. Atualize a página para ver a mudança.",
+      "problemas": {
+        "dia": "Escolha um dia entre 2020 e 2099.",
+        "mes": "Escolha um mês entre 2020 e 2099.",
+        "conversa_dia": "Escolha o dia da conversa: hoje ou antes.",
+        "canal": "Escolha o canal.",
+        "resumo": "Escreva o resumo da conversa.",
+        "longo": "Texto longo demais."
+      },
+      "erros": {
+        "conflito": "Outra pessoa gravou antes de você, e nada seu foi gravado. Copie o que escreveu, recarregue a lista e edite de novo.",
+        "indisponivel": "Este relacionamento não está mais disponível, e nada foi gravado. Recarregue a lista.",
+        "sem_permissao": "Sua conta não pode gravar aqui. Nada foi gravado.",
+        "recusado": "O banco recusou um dos campos. Nada foi gravado. Confira e tente de novo.",
+        "nao_liberado": "Gravar ainda não está liberado no banco. Avise o growth.",
+        "outro": "Não deu para confirmar a gravação. Tente de novo em instantes."
+      }
+    },
     "motivos": [
       ["pediu_material", "pediu material"],
       ["indicou", "indicou"],

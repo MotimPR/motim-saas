@@ -178,6 +178,35 @@ describe("fonteSupabase.lerRelacionamentos", () => {
   });
 });
 
+// A escrita (MOT-510): cada argumento com o nome da função do banco, e nada além deles.
+describe("fonteSupabase, escrita nos Relacionamentos", () => {
+  const dados = { situacao: "retomar", proximo_passo: "Passo", prometido: null, responsavel: "Dono", retomar_em: null, retomar_mes: "2027-01-01" };
+  const conversa = { dia: "2026-12-15", canal: "email", resumo: "Resumo" };
+
+  it("chama as duas funções do esquema cockpit e devolve o número", async () => {
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: 4, error: null };
+    expect(await fonteSupabase.gravarRelacionamento(12, 3, dados)).toBe(4);
+    expect(await fonteSupabase.registrarInteracao(12, conversa)).toBe(4);
+    expect(resposta.chamadas).toEqual([
+      ["cockpit", "gravar_relacionamento", { p_id: 12, p_versao: 3, p_situacao: "retomar", p_proximo_passo: "Passo", p_prometido: null, p_responsavel: "Dono", p_retomar_em: null, p_retomar_mes: "2027-01-01" }],
+      ["cockpit", "registrar_interacao", { p_id: 12, p_dia: "2026-12-15", p_canal: "email", p_resumo: "Resumo" }],
+    ]);
+  });
+
+  it("a recusa do banco vira ErroDeGravacao com o código; resposta sem número também é erro", async () => {
+    const { ErroDeGravacao } = await import("./fonte");
+    for (const gravar of [() => fonteSupabase.gravarRelacionamento(12, 3, dados), () => fonteSupabase.registrarInteracao(12, conversa)]) {
+      resposta.atual = { data: null, error: { message: "recusado", code: "PT409" } };
+      const e = await gravar().catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(ErroDeGravacao);
+      expect((e as InstanceType<typeof ErroDeGravacao>).codigo).toBe("PT409");
+      resposta.atual = { data: null, error: null };
+      await expect(gravar()).rejects.toBeInstanceOf(ErroDeGravacao);
+    }
+  });
+});
+
 // As taxas (MOT-522) seguem o mesmo caminho: o código do PostgREST chega à tela, que mostra "não liberado".
 describe("fonteSupabase.lerTaxas", () => {
   it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {

@@ -1,5 +1,6 @@
 // Peças comuns dos testes do app (App.test.tsx e Secoes.test.tsx). Só os testes importam este arquivo.
 import type { Acesso, Estado } from "./acesso";
+import type { DadosDaConversa, DadosDoRelacionamento } from "./cockpit/edicao";
 import type { Audiencia, Cliente, DadosDaMateria, Fonte, Materia, Painel, Rodada } from "./fonte";
 
 export function acessoFixo(estado: Estado): Acesso & { saidas: number } {
@@ -97,6 +98,14 @@ export function fonteCom(
     async lerRelacionamentos(dia: string | null): Promise<unknown> {
       f.pedidosRelacionamentos.push(`relacionamentos ${dia ?? "padrão"}`);
       return relacionamentos;
+    },
+    async gravarRelacionamento(id: number, versao: number, dados: DadosDoRelacionamento): Promise<number> {
+      f.gravacoes.push([`relacionamento ${id} versão ${versao}`, dados]);
+      return versao + 1;
+    },
+    async registrarInteracao(id: number, conversa: DadosDaConversa): Promise<number> {
+      f.gravacoes.push([`conversa ${id}`, conversa]);
+      return 7000 + f.gravacoes.length;
     },
     async lerTaxas(dia: string | null): Promise<unknown> {
       f.pedidosTaxas.push(`taxas ${dia ?? "padrão"}`);

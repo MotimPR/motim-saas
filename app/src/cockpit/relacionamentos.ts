@@ -13,6 +13,9 @@ export interface InteracaoDoRelacionamento {
 
 export interface ItemDeRelacionamento {
   relacionamento: number;
+  // A versão da linha no banco, que a gravação devolve para provar que ninguém gravou no meio. Vem da migração cockpit_8
+  // (MOT-510); sem ela, a tela só lê.
+  versao_do_registro?: number;
   situacao: string;
   motivo_abertura: string | null;
   canal: string | null;
@@ -73,6 +76,7 @@ function item(v: unknown, onde: string, aba: "retomar" | "com_vendas" | "histori
   exigir(eObjeto(v), onde);
   const x = v as Record<string, unknown>;
   exigir(eInteiro(x.relacionamento) && eTexto(x.situacao), `${onde}: relacionamento e situacao`);
+  exigir(x.versao_do_registro === undefined || eInteiro(x.versao_do_registro), `${onde}: versao_do_registro`);
   exigir(x.inscricao === null || eInteiro(x.inscricao), `${onde}: inscricao`);
   exigir(x.dias_de_atraso === null || eInteiro(x.dias_de_atraso), `${onde}: dias_de_atraso`);
   for (const k of ["retomar_em", "retomar_mes", "atualizado_em", "reuniao_em"]) exigir(diaOuNulo(x[k]), `${onde}: ${k}`);
