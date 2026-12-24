@@ -28,6 +28,9 @@
 --      O JSON ganha a chave sem_data_por_motivo, com as duas contagens de (c). A soma delas é contagens.sem_data.
 --   A cockpit.ler_fila_do_chat (saas_chat_3) chama esta função e tira os ids das pessoas de vence_hoje e de atrasadas:
 --   por isso não há lista nova no JSON. A tela separa as paradas há mais de 30 dias pelos dias_de_atraso.
+--   A ordem de atrasadas ganha um critério: entre as que não responderam (e entre as que responderam), as paradas há
+--   mais de 30 dias vêm por último. O chat corta o fim da lista que passa de 40 mil caracteres, e sem isso o corte
+--   tiraria as recentes e deixaria as paradas. A ordem dentro de cada lista da tela é a de antes.
 -- O filtro único de LGPD e do "não quero" (cockpit.pessoas_bloqueadas) não muda.
 
 do $$
@@ -195,7 +198,7 @@ begin
                          where t.inscricao_id = e.inscricao_id and t.toque_n = m.n and t.excluido_em is null
                            and t.envio in ('nao_enviado', 'suspenso'))) s
     where not exists (select 1 from planejado pl where pl.inscricao_id = e.inscricao_id)),
-  proximo as (  -- nenhum toque vence em dia que não é útil: o planejado passa para o dia útil seguinte
+  proximo as materialized (  -- calculado uma vez só. Nenhum toque vence em dia que não é útil: o planejado passa para o dia útil seguinte
     select pl.inscricao_id, pl.toque_n::int toque_n, pl.canal, cockpit.somar_dias_uteis(pl.dia, 0) vence_em
     from planejado pl
     union all
@@ -235,7 +238,7 @@ begin
              'canal', i.canal, 'vence_em', i.vence_em, 'dias_de_atraso', i.dias_de_atraso, 'respondeu', i.respondeu,
              'ultimo_toque_em', i.ultimo_toque_em, 'nome', i.nome, 'cargo', i.cargo, 'empresa', i.empresa,
              'email', i.email, 'telefone', i.telefone, 'linkedin', i.linkedin)
-           order by i.respondeu desc, i.vence_em, i.cadencia, i.passo nulls last, i.inscricao) j,
+           order by i.respondeu desc, i.dias_de_atraso > 30, i.vence_em, i.cadencia, i.passo nulls last, i.inscricao) j,
            count(*) n
     from itens i group by 1)
   select jsonb_build_object(

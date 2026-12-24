@@ -77,7 +77,7 @@ export function lerFilaDoDia(bruto: unknown): FilaDoDia {
 }
 
 // Decisão do Felipe em 24/12/2026 (MOT-478): o toque vencido há mais de 30 dias sai das atrasadas e vai para uma lista
-// fechada. O banco manda uma lista só, na ordem dele; a divisão é daqui.
+// fechada. O banco manda uma lista só, com as paradas depois das recentes de mesma resposta; a divisão é daqui.
 export const DIAS_ATE_PARADA = 30;
 
 export function separarParadas(atrasadas: ItemDaFila[]): { recentes: ItemDaFila[]; paradas: ItemDaFila[] } {

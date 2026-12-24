@@ -65,7 +65,7 @@ rodar < "$cockpit_6"
 
 rc=0
 for caso in "2_fila_do_dia:cockpit_2:f:14" "3_relacionamentos:cockpit_3:r:12" "4_lapide_contem:cockpit_4:l:7" \
-            "6_data_do_proximo_toque:cockpit_6:d:8"; do
+            "6_data_do_proximo_toque:cockpit_6:d:9"; do
   IFS=: read -r arq rotulo letra total <<< "$caso"
   saida="$(rodar < "$aqui/$arq.sql" 2>&1 || true)"
   echo "$saida"

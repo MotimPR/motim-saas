@@ -13,12 +13,13 @@
 --   d6  as contagens, com o motivo de quem está sem data
 --   d7  num sábado nada vence, e o que venceu antes segue atrasado
 --   d8  bloqueado, "não quero" e cadência em pausa seguem fora, mesmo com toque enviado; nenhuma coluna a mais sai
+--   d9  a ordem das atrasadas: quem respondeu, depois as até 30 dias, depois as paradas; o corte em 30 e 31 dias
 do $t$
 declare
   r jsonb := '{}'::jsonb;
   u uuid := '00000000-0000-4000-8000-0000000d0001';
   sentinela constant text := 'SENTINELA-NAO-PODE-SAIR';
-  falhas text; x record; saida jsonb; sabado jsonb; achado jsonb; esperado jsonb; n int; t text;
+  falhas text; x record; saida jsonb; sabado jsonb; achado jsonb; esperado jsonb; n int; t text; t_lida text; t_certa text;
 begin
   -- d1
   falhas := '';
@@ -188,7 +189,23 @@ begin
   execute 'set local role authenticated';
   select f.fila into saida from cockpit.ler_fila_do_dia('2026-06-15') f;
   select f.fila into sabado from cockpit.ler_fila_do_dia('2026-06-13') f;
+  -- d9: 18/05/2026 está a 30 dias do dia 17/06 e a 31 do dia 18/06
+  falhas := '';
+  for t in select unnest(array['2026-06-15', '2026-06-17', '2026-06-18']) loop
+    select string_agg(i ->> 'inscricao', ',' order by o),
+           string_agg(i ->> 'inscricao', ',' order by case when (i ->> 'respondeu')::boolean then 0 else 1 end,
+             case when (i ->> 'dias_de_atraso')::int <= 30 then 0 else 1 end, i ->> 'vence_em', (i ->> 'cadencia')::int,
+             (i ->> 'passo')::int nulls last, (i ->> 'inscricao')::int),
+           count(distinct ((i ->> 'respondeu')::boolean, (i ->> 'dias_de_atraso')::int > 30))
+      into t_lida, t_certa, n
+      from cockpit.ler_fila_do_dia(t::date) f, jsonb_array_elements(f.fila -> 'atrasadas') with ordinality e(i, o);
+    if t_lida is distinct from t_certa or t_lida is null or n < 3 then
+      falhas := falhas || ' ' || t || ': ' || coalesce(t_lida, '(vazia)') || ' em vez de ' || coalesce(t_certa, '(vazia)')
+        || ', grupos ' || n || ';';
+    end if;
+  end loop;
   execute 'reset role';
+  r := r || jsonb_build_object('d9', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- d5: {inscrição: [passo, canal, data]}
   select jsonb_object_agg(i ->> 'inscricao', jsonb_build_array(i -> 'passo', i -> 'canal', i -> 'vence_em')) into achado

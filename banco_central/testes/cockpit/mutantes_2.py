@@ -28,7 +28,7 @@ RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
 NOME = f"cockpit4-mutantes-{os.getpid()}"
 ENSAIOS = [("2_fila_do_dia.sql", "cockpit_2", 14), ("3_relacionamentos.sql", "cockpit_3", 12),
-           ("4_lapide_contem.sql", "cockpit_4", 7), ("6_data_do_proximo_toque.sql", "cockpit_6", 8)]
+           ("4_lapide_contem.sql", "cockpit_4", 7), ("6_data_do_proximo_toque.sql", "cockpit_6", 9)]
 
 
 def achar(nome):
@@ -192,7 +192,14 @@ MUTANTES = [
     ("sem_canal_vira_nulo", "coalesce(nullif(btrim(pr.canal), ''), 'sem canal') canal", "pr.canal canal", "fila"),
     ("canal_em_branco_passa", "coalesce(nullif(btrim(pr.canal), ''), 'sem canal') canal",
      "coalesce(pr.canal, 'sem canal') canal", "fila"),
-    ("ordem_sem_respondeu", "order by i.respondeu desc, i.vence_em,", "order by i.vence_em,", "fila"),
+    ("ordem_sem_respondeu", "order by i.respondeu desc, i.dias_de_atraso > 30,", "order by i.dias_de_atraso > 30,", "fila"),
+    ("ordem_sem_paradas", "i.respondeu desc, i.dias_de_atraso > 30, i.vence_em,", "i.respondeu desc, i.vence_em,", "fila"),
+    ("ordem_paradas_primeiro", "i.respondeu desc, i.dias_de_atraso > 30,", "i.respondeu desc, i.dias_de_atraso <= 30,",
+     "fila"),
+    ("ordem_paradas_antes_de_respondeu", "i.respondeu desc, i.dias_de_atraso > 30,",
+     "i.dias_de_atraso > 30, i.respondeu desc,", "fila"),
+    ("ordem_parada_em_30", "i.respondeu desc, i.dias_de_atraso > 30,", "i.respondeu desc, i.dias_de_atraso >= 30,", "fila"),
+    ("ordem_parada_em_32", "i.respondeu desc, i.dias_de_atraso > 30,", "i.respondeu desc, i.dias_de_atraso > 31,", "fila"),
     ("dias_de_atraso_ao_contrario", "v_dia - pr.vence_em dias_de_atraso", "pr.vence_em - v_dia dias_de_atraso", "fila"),
     # a data do próximo toque (cockpit_6)
     ("envio_em_utc", "max((t.enviado_em at time zone 'America/Sao_Paulo')::date) dia",
