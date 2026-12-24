@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Cockpit } from "./cockpit/Cockpit";
 import { conferirConversa, conferirEdicao, erroDaEdicao, rascunhoDoItem, type DadosDaConversa, type DadosDoRelacionamento } from "./cockpit/edicao";
@@ -65,7 +65,7 @@ describe("editar um relacionamento", () => {
     fireEvent.click(botao(E.gravar));
     const aviso = await secao().findByText(`Gravado: ${CINCO}, em ${R.aba_retomar}.`);
     expect(aviso.getAttribute("role")).toBe("status");
-    expect(document.activeElement).toBe(aviso);
+    await waitFor(() => expect(document.activeElement).toBe(aviso));
     expect(gravado).toEqual([8001, 0, { situacao: "retomar", proximo_passo: null, prometido: "Proposta nova até terça.", responsavel: "Outra pessoa do time", retomar_em: null, retomar_mes: "2027-02-01" }]);
     await secao().findByText("em 02/2027");
     expect(linha(CINCO)).toContain("Prometemos: Proposta nova até terça.");
@@ -95,14 +95,14 @@ describe("editar um relacionamento", () => {
     escrever(E.proximo_passo, "Meu passo");
     fireEvent.click(botao(E.gravar));
     expect((await secao().findByRole("alert")).textContent).toBe(E.erros.conflito);
-    expect(document.activeElement).toBe(secao().getByRole("alert"));
+    await waitFor(() => expect(document.activeElement).toBe(secao().getByRole("alert")));
     expect(valor(E.proximo_passo)).toBe("Meu passo");
     expect(secao().queryByRole("button", { name: E.gravar })).toBeNull();
     fireEvent.click(botao(E.recarregar));
     await secao().findByText("Passo da outra pessoa");
     expect(secao().queryByRole("form")).toBeNull();
     expect(secao().queryByText("Meu passo")).toBeNull();
-    expect(document.activeElement).toBe(botao(`Editar ${CINCO}`));
+    await waitFor(() => expect(document.activeElement).toBe(botao(`Editar ${CINCO}`)));
   });
 
   it("enquanto a lista recarrega, os botões esperam e o foco fica no título; depois, volta para o botão", async () => {
@@ -121,7 +121,7 @@ describe("editar um relacionamento", () => {
     await act(async () => soltar());
     await secao().findByText("Passo novo");
     expect(botao(`Editar ${CINCO}`).disabled).toBe(false);
-    expect(document.activeElement).toBe(botao(`Editar ${CINCO}`));
+    await waitFor(() => expect(document.activeElement).toBe(botao(`Editar ${CINCO}`)));
   });
 
   it("retomada sem dia ou mês não vai ao banco", async () => {
