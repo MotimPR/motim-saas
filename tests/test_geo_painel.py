@@ -364,11 +364,12 @@ def test_um_dia_so_mostra_o_dia_e_declara_dados_insuficientes(tmp_path: Path, de
 def test_comando_painel_codigos_de_saida(tmp_path: Path, demo, relogio):
     def rodar(*args: str) -> tuple[int, str, str]:
         saida, erro = io.StringIO(), io.StringIO()
-        return main(["painel", *args], relogio=relogio, saida=saida, erro=erro), saida.getvalue(), erro.getvalue()
+        # Sempre a pasta de pools do teste: com duas marcas na config/geo real, o comando pararia pedindo --marca.
+        argumentos = ["painel", "--pools", str(demo["pasta"] / "pools"), *args]
+        return main(argumentos, relogio=relogio, saida=saida, erro=erro), saida.getvalue(), erro.getvalue()
 
     destino = tmp_path / "painel.html"
-    codigo, saida, _ = rodar("--dados", str(demo["pasta"] / "dados"), "--pools", str(demo["pasta"] / "pools"),
-                             "--saida", str(destino), "--aviso", AVISO)
+    codigo, saida, _ = rodar("--dados", str(demo["pasta"] / "dados"), "--saida", str(destino), "--aviso", AVISO)
     assert codigo == SAIDA_OK and destino.is_file() and "40 rodadas" in saida
     assert AVISO in _dados_da_pagina(destino.read_text(encoding="utf-8"))["aviso"]
     vazio = tmp_path / "vazio.html"
@@ -416,7 +417,7 @@ def test_configuracao_de_tipos_e_de_links(tmp_path: Path):
     # e o dicionário não é lido como pool.
     cadastro = painel.carregar_links(PASTA_POOLS_PADRAO / "links" / "motim.toml")
     assert cadastro and all(link.tipo in painel.TIPOS_DE_LINK for link in cadastro)
-    assert [p.slug for p in carregar_pools(PASTA_POOLS_PADRAO)] == ["motim"]
+    assert "tipos_de_fonte" not in {p.slug for p in carregar_pools(PASTA_POOLS_PADRAO)}
     assert painel.carregar_links(tmp_path / "nao_existe.toml") == ()
     ruins = {
         'versao = "1"\n[dominios]\n"Exemplo.com" = "jornalismo"\n': "domínio inválido",
