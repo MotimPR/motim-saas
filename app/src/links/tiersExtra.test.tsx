@@ -38,6 +38,25 @@ describe("a leitura dos tiers na página", () => {
     await waitFor(() => expect(valor()).toBe("2"));
   });
 
+  it("a lista nova chega antes dos tiers: a matéria nova está carregando, e só vira não lida se a releitura acabar sem ela", async () => {
+    let soltar: (v: TierDaMateria[]) => void = () => {};
+    const doMes = MATERIAS_DEMO.find((x) => x.publicado_em.startsWith("2026-11") && x.tipo_conteudo === "materia")!;
+    const listas = [MATERIAS_DEMO, [...MATERIAS_DEMO, { ...doMes, id: 999 }]];
+    const respostas = [Promise.resolve(TIERS_DEMO), new Promise<TierDaMateria[]>((r) => (soltar = r))];
+    let gravou = false;
+    let n = 0;
+    const fonte: Fonte = { ...base(), listarTiers: () => respostas[n++]!, listarMaterias: () => Promise.resolve(listas[gravou ? 1 : 0]!), incluirMateria: async () => ((gravou = true), 999) as never };
+    render(<LinksDePr fonte={fonte} />);
+    await waitFor(() => expect(valor()).toBe("1"));
+    await lancar();
+    const nota = () => document.querySelector('[data-indicador="tier1"]')!.textContent;
+    await waitFor(() => expect(nota()).toContain("Carregando o tier de 1 de 3 matérias"));
+    expect(nota()).not.toContain("Recarregue");
+    soltar(TIERS_DEMO);
+    await waitFor(() => expect(nota()).toContain("Tier não lido em 1 de 3 matérias"));
+    expect(nota()).not.toContain("Carregando");
+  });
+
   it("a falha atrasada do cliente anterior não apaga a leitura do cliente aberto", async () => {
     let falhar: (e: Error) => void = () => {};
     const listarTiers: Fonte["listarTiers"] = (marca) => (marca === "motim" ? new Promise((_, r) => (falhar = r)) : Promise.resolve(TIERS_DEMO));

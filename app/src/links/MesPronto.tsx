@@ -11,7 +11,8 @@ import { TEXTOS_PADRAO, type Textos } from "./materias";
 // Uma leitura à parte da lista: enquanto carrega ou se falhar, o indicador mostra esse estado, não "sem dado", e o resto da tela segue.
 type CargaDe<T> = { tipo: "carregando" } | { tipo: "erro" } | { tipo: "pronto"; valor: T[] };
 export type CargaDaAudiencia = CargaDe<Audiencia>;
-export type CargaDosTiers = CargaDe<TierDaMateria>;
+// relendo: os valores são os da leitura anterior, e outra está em curso
+export type CargaDosTiers = CargaDe<TierDaMateria> | { tipo: "pronto"; valor: TierDaMateria[]; relendo: boolean };
 const NENHUMA: CargaDe<never> = { tipo: "pronto", valor: [] };
 
 export type TextosMes = Textos["mes"];
@@ -76,6 +77,8 @@ export function MesPronto({
 
   const linhaDeTier = (chave: string, nome: string, c: ContagemDeTier, explica = ""): Linha => {
     const { outrosTipos: fora, naoLidas } = ind.tiers;
+    const relendo = "relendo" in tiers && tiers.relendo;
+    const nenhumaLida = naoLidas > 0 && naoLidas === c.total;
     const nota =
       tiers.tipo === "carregando"
         ? N.tier_carregando
@@ -83,7 +86,7 @@ export function MesPronto({
           ? N.tier_erro
           : juntar(
               c.total === 0 ? N.tier_sem_materia : c.valor === null && naoLidas < c.total ? N.tier_sem : "",
-              naoLidas ? preencher(N.tier_nao_lidas, { n: num(naoLidas), total: num(c.total) }) : "",
+              naoLidas ? preencher(relendo ? N.tier_relendo : N.tier_nao_lidas, { n: num(naoLidas), total: num(c.total) }) : "",
               c.camadas.length ? preencher(N.tier_camadas, { lista: c.camadas.map(([k, n]) => preencher(N.tipo_item, { tipo: doDicionario(N.camadas, k) ?? k, n: num(n) })).join(", ") }) : "",
               c.valor === null ? "" : explica,
               fora.length ? preencher(N.tier_fora, { lista: fora.map(([t, n]) => preencher(N.tipo_item, { tipo: doDicionario(tipos, t) ?? t, n: num(n) })).join(", ") }) : "",
@@ -93,7 +96,7 @@ export function MesPronto({
       chave,
       nome,
       valor: tiers.tipo === "pronto" ? numero(c) : null,
-      semValor: tiers.tipo === "carregando" ? T.carregando : tiers.tipo === "erro" || (naoLidas > 0 && naoLidas === c.total) ? T.nao_lido : undefined,
+      semValor: tiers.tipo === "carregando" || (relendo && nenhumaLida) ? T.carregando : tiers.tipo === "erro" || nenhumaLida ? T.nao_lido : undefined,
       nota: <span aria-live="polite">{nota}</span>,
     };
   };

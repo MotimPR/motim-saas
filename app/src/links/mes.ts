@@ -169,7 +169,7 @@ function contar(valores: string[]): Array<[string, number]> {
   return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pt-BR"));
 }
 
-// Os tiers das matérias do mês. Matéria que a leitura não trouxe, ou com tier fora de 1 a 3, conta como sem tier.
+// Os tiers das matérias do mês. Tier fora de 1 a 3 conta como sem tier; matéria que a leitura não trouxe vai para naoLidas.
 function tiersDoMes(doMes: MateriaDoMes[], tiers: TierDaMateria[]): TiersDoMes {
   const porId = new Map(tiers.map((t) => [t.materia_id, t]));
   const contam = doMes.filter((m) => m.tipo_conteudo === TIPO_QUE_TEM_TIER);

@@ -110,11 +110,12 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     };
   }, [fonte, marca, versao]);
 
-  // O tier efetivo de cada matéria (MOT-519), pelas mesmas regras: falha não derruba a lista, e cada gravação relê.
+  // O tier efetivo de cada matéria (MOT-519), pelas mesmas regras: falha não derruba a lista, e cada gravação relê. Até a
+  // releitura chegar, "relendo" diz que a matéria nova sem tier ainda está carregando.
   useEffect(() => {
     if (marca === null) return;
     let vivo = true;
-    setTiers((atual) => (atual.tipo === "pronto" && versao > 0 ? atual : { tipo: "carregando" }));
+    setTiers((atual) => (atual.tipo === "pronto" && versao > 0 ? { ...atual, relendo: true } : { tipo: "carregando" }));
     fonte.listarTiers(marca).then(
       (valor) => vivo && setTiers({ tipo: "pronto", valor }),
       () => vivo && setTiers({ tipo: "erro" }),
