@@ -8,7 +8,7 @@
 --   Depois da migração, para a e c, a contagem é 0 na auditoria e nas tabelas:
 --   vivo_*      a filha foi desfeita e o pai (inscrição, sinal ou relacionamento) continua no banco
 --   desfeito_*  a filha e o pai foram desfeitos
---   chave_*     a inscrição sem pessoa, só com a chave dela, foi desfeita com as filhas
+--   chave_*     a inscrição sem pessoa, só com a chave dela (em outra grafia), foi desfeita com as filhas
 --   normal      nada foi desfeito
 --   b1  outra pessoa: tudo o que era dela continua, na auditoria e nas tabelas
 --   b2 a b4  o pai já foi da pessoa e passou para outra: as filhas ficam. Pai no banco (b2); desfeito quando já era da outra
@@ -17,9 +17,13 @@
 --   b6  a filha que passou da pessoa para a outra: a linha viva fica igual, saem as linhas da auditoria que citam a
 --       pessoa (a inclusão e a troca, inteiras) e fica a edição feita depois, já só da outra
 --   b7  o pai desfeito duas vezes: a primeira quando era da pessoa, a última quando já era da outra. As filhas da outra ficam
+--   b8 a b11  a inscrição achada só pela chave, com filhas da outra que ficam: já é da outra e tem a chave dela (b8); saiu só
+--       com a chave, voltou e passou para a outra, desfeita de novo (b9) ou no banco (b10); e-mail compartilhado, que só o
+--       histórico liga a ela (b11)
 --   s1  a parte de operação do S10 desfeita volta em citacoes_para_revisar
 --   f1  dono, grants, security definer, search_path e campos da resposta iguais aos de antes
 --   f2  aplicar de novo dá erro e não muda a função; f3  outro dono é recusado
+--   f4  outra versão da função é recusada; f5  o arquivo com CRLF, em que o trecho não casa, é recusado
 
 \set mig `cat "$MIGRACAO_LGPD_2"`
 select set_config('teste.mig', :'mig', false) is not null as lida \gset
@@ -94,16 +98,16 @@ create function pg_temp.passar(p_tipo text, p_id bigint, p_para bigint) returns 
 begin execute format('update banco_central.%I set pessoa_id = $1 where id = $2', p_tipo) using p_para, p_id; end $$;
 
 -- { marca: linhas }, na auditoria e nas tabelas
-create function pg_temp.marcas() returns table (marca text, tabela text, caso text, quem text, linhas bigint) language sql as $$
-  select m, split_part(m, ':', 1), split_part(m, ':', 2), split_part(m, ':', 3), count(*)
-  from (select substring(coalesce(antes::text, '') || coalesce(depois::text, '') from 'marca:([^;]+);') m from banco_central.auditoria
-        union all select substring(texto from 'marca:([^;]+);') from banco_central.toques
-        union all select substring(resumo from 'marca:([^;]+);') from banco_central.respostas
-        union all select substring(responsavel from 'marca:([^;]+);') from banco_central.reunioes
-        union all select substring(trecho from 'marca:([^;]+);') from banco_central.sinal_evidencias
-        union all select substring(texto from 'marca:([^;]+);') from banco_central.sinal_rascunhos
-        union all select substring(resumo from 'marca:([^;]+);') from banco_central.relacionamento_interacoes
-        union all select substring(contexto from 'marca:([^;]+);') from banco_central.relacionamentos) z
+create function pg_temp.marcas() returns table (marca text, tabela text, caso text, quem text, linhas bigint, vivas bigint) language sql as $$
+  select m, split_part(m, ':', 1), split_part(m, ':', 2), split_part(m, ':', 3), count(*), count(*) filter (where viva)
+  from (select substring(coalesce(antes::text, '') || coalesce(depois::text, '') from 'marca:([^;]+);') m, false viva from banco_central.auditoria
+        union all select substring(texto from 'marca:([^;]+);'), true from banco_central.toques
+        union all select substring(resumo from 'marca:([^;]+);'), true from banco_central.respostas
+        union all select substring(responsavel from 'marca:([^;]+);'), true from banco_central.reunioes
+        union all select substring(trecho from 'marca:([^;]+);'), true from banco_central.sinal_evidencias
+        union all select substring(texto from 'marca:([^;]+);'), true from banco_central.sinal_rascunhos
+        union all select substring(resumo from 'marca:([^;]+);'), true from banco_central.relacionamento_interacoes
+        union all select substring(contexto from 'marca:([^;]+);'), true from banco_central.relacionamentos) z
   where m is not null group by m $$;
 
 create temp table trocadas (tabela text, id bigint, viva jsonb);
@@ -124,7 +128,7 @@ begin
       if t <> 'sinais' then perform pg_temp.desfazer_filhas(f); end if;   -- as do sinal saem em cascata com ele
       perform pg_temp.desfazer(t, p);
     end loop;
-    p := pg_temp.pai('inscricoes', null, 'linkedin:lgpd2-' || g.k);
+    p := pg_temp.pai('inscricoes', null, ' LinkedIn:LGPD2-' || upper(g.k));
     perform pg_temp.desfazer_filhas(pg_temp.filhas('inscricoes', p, 'chave:' || g.k));
     perform pg_temp.desfazer('inscricoes', p);
   end loop;
@@ -152,6 +156,29 @@ begin
     perform pg_temp.desfazer(t, p);
   end loop;
 
+  -- b8 a b11: a inscrição achada só pela chave
+  p := pg_temp.pai('inscricoes', b, 'linkedin:lgpd2-a');
+  perform pg_temp.desfazer_filhas(pg_temp.filhas('inscricoes', p, 'b8:outra'));
+  perform pg_temp.desfazer('inscricoes', p);
+  p := pg_temp.pai('inscricoes', null, 'linkedin:lgpd2-a');
+  perform pg_temp.desfazer('inscricoes', p);
+  perform pg_temp.desfazer('inscricoes', p, 'DELETE');
+  perform pg_temp.passar('inscricoes', p, b);
+  f := pg_temp.filhas('inscricoes', p, 'b9:outra');
+  perform pg_temp.desfazer_filhas(f);
+  perform pg_temp.desfazer('inscricoes', p);
+  p := pg_temp.pai('inscricoes', null, 'linkedin:lgpd2-a');
+  perform pg_temp.desfazer('inscricoes', p);
+  perform pg_temp.desfazer('inscricoes', p, 'DELETE');
+  perform pg_temp.passar('inscricoes', p, b);
+  perform pg_temp.desfazer_filhas(pg_temp.filhas('inscricoes', p, 'b10:outra'));
+
+  insert into banco_central.historico_contatos (fonte, id_na_fonte, chave_linkedin, emails)
+  values ('apollo', 'lgpd2-1', 'linkedin:lgpd2-a', '{marketing@lgpd2.example}'), ('apollo', 'lgpd2-2', 'linkedin:lgpd2-outra', '{marketing@lgpd2.example}');
+  p := pg_temp.pai('inscricoes', null, 'email:marketing@lgpd2.example');
+  perform pg_temp.desfazer_filhas(pg_temp.filhas('inscricoes', p, 'b11:outra'));
+  perform pg_temp.desfazer('inscricoes', p);
+
   -- b6: a filha muda de pai; os textos ficam sem a marca, para não entrar nas contagens de cima
   for g in select * from (values ('toques', 'inscricoes', 'inscricao_id', 'texto'), ('respostas', 'inscricoes', 'inscricao_id', 'resumo'),
       ('reunioes', 'inscricoes', 'inscricao_id', 'responsavel'), ('sinal_evidencias', 'sinais', 'sinal_id', 'trecho'),
@@ -175,7 +202,7 @@ begin
   perform banco_central.juntar_pessoas(a, pg_temp.id('c'), 'teste', 'teste');
 end $$;
 
-create temp table estado (quando text, marca text, tabela text, caso text, quem text, linhas bigint);
+create temp table estado (quando text, marca text, tabela text, caso text, quem text, linhas bigint, vivas bigint);
 create temp table funcao (quando text, v jsonb, d text);
 create function pg_temp.fotografar(p_quando text) returns void language sql as $$
   insert into estado select p_quando, m.* from pg_temp.marcas() m;
@@ -195,7 +222,7 @@ begin
   exception when sqlstate 'ZZ999' then null;
   end;
   insert into volta values ('antes', r);
-  insert into estado select 'antes', x.* from jsonb_to_recordset(e) x(marca text, tabela text, caso text, quem text, linhas bigint);
+  insert into estado select 'antes', x.* from jsonb_to_recordset(e) x(marca text, tabela text, caso text, quem text, linhas bigint, vivas bigint);
 end $$;
 select pg_temp.caso('a0', count(*) = 30 and count(distinct tabela) = 6, count(*) || ' marcas: ' || string_agg(marca, ' '))
 from estado where quando = 'antes' and quem in ('a', 'c');
@@ -214,6 +241,25 @@ begin
   perform pg_temp.caso('f3', r like '%aplique como o dono%', r);
 end $$;
 
+-- f4 e f5: outra versão da função, e o trecho que não casa
+do $$
+declare r text;
+begin
+  begin
+    execute replace(pg_get_functiondef('banco_central.apagar_pessoa_lgpd(bigint,text,text,bigint[])'::regprocedure), '-- 8. Apaga', '-- 8. apaga');
+    r := pg_temp.aplicar();
+    raise exception using errcode = 'ZZ999';
+  exception when sqlstate 'ZZ999' then null;
+  end;
+  perform pg_temp.caso('f4', r like '%não é a versão conferida%', r);
+  begin
+    execute replace(current_setting('teste.mig'), E'\n', E'\r\n');
+    r := 'aplicou';
+    raise exception using errcode = 'ZZ999';
+  exception when sqlstate 'ZZ999' then null; when others then r := sqlerrm;
+  end;
+  perform pg_temp.caso('f5', r like '%não aparece uma vez só%', r);
+end $$;
 do $$ declare r text := pg_temp.aplicar(); begin perform pg_temp.caso('aplica', r = 'aplicou', r); end $$;
 insert into volta select 'depois', banco_central.apagar_pessoa_lgpd(pg_temp.id('a'), 'teste', 'teste');
 select pg_temp.fotografar('depois');
@@ -225,9 +271,9 @@ select pg_temp.caso('normal', count(*) = 12 and sum(coalesce(d.linhas, 0)) = 0, 
 from estado i left join estado d on d.quando = 'depois' and d.marca = i.marca
 where i.quando = 'inicio' and i.quem in ('a', 'c') and i.caso = 'normal';
 -- o que é da outra fica com as mesmas linhas; no b5 entra 1 linha de auditoria a mais, a do ponteiro que a função tira
-select pg_temp.caso(x.k, count(*) = x.n and bool_and(coalesce(d.linhas, 0) = i.linhas + case when i.caso = 'b5' then 1 else 0 end),
+select pg_temp.caso(x.k, count(*) = x.n and bool_and(coalesce(d.linhas, 0) = i.linhas + case when i.caso = 'b5' then 1 else 0 end and coalesce(d.vivas, 0) = i.vivas),
                     count(*) || ' marcas; ' || string_agg(i.marca || ' ' || i.linhas || '>' || coalesce(d.linhas, 0), ', '))
-from (values ('b1', 'b', null, 21), ('b2', 'outra', 'b2', 6), ('b3', 'outra', 'b3', 6), ('b4', 'outra', 'b4', 6), ('b5', 'outra', 'b5', 2), ('b7', 'outra', 'b7', 6)) x(k, quem, caso, n)
+from (values ('b1', 'b', null, 21), ('b2', 'outra', 'b2', 6), ('b3', 'outra', 'b3', 6), ('b4', 'outra', 'b4', 6), ('b5', 'outra', 'b5', 2), ('b7', 'outra', 'b7', 6), ('b8', 'outra', 'b8', 3), ('b9', 'outra', 'b9', 3), ('b10', 'outra', 'b10', 3), ('b11', 'outra', 'b11', 3)) x(k, quem, caso, n)
 join estado i on i.quando = 'inicio' and i.quem = x.quem and (x.caso is null or i.caso = x.caso)
 left join estado d on d.quando = 'depois' and d.marca = i.marca group by x.k, x.n;
 

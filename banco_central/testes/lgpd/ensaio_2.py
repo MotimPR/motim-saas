@@ -7,7 +7,8 @@ Uso, da raiz do repositório:
 Monta a cadeia inteira de migrações com o testes/s01/roda.sh, sem a lgpd_2 e sem as saas_clipping_* (que a exclusão não
 usa), e roda o ensaio em cópias desse banco, 4 ao mesmo tempo. Queda do banco e tempo estourado contam como erro, e não
 como mutante morto. MIGRACAO=<arquivo> troca a migração ensaiada. CONTAINER=<nome> deixa o banco de pé com a cadeia
-montada (a parte lenta) para a rodada seguinte; no fim, docker rm -fv <nome>. Sai 0 só com tudo certo.
+montada (a parte lenta) para a rodada seguinte, e o ensaio para se a cadeia mudou; no fim, docker rm -fv <nome>. Sai 0 só
+com tudo certo.
 Fora da lista, por serem equivalentes:
   - tirar o filtro de tabela do relacionamento_id. Só a relacionamento_interacoes tem essa coluna; o filtro fica para o dia
     em que outra tabela a tiver;
@@ -15,6 +16,7 @@ Fora da lista, por serem equivalentes:
     a condição do último DELETE já descarta as anteriores.
 """
 
+import hashlib
 import io
 import json
 import os
@@ -32,7 +34,7 @@ SQL = pathlib.Path(ARQ).read_text(encoding="utf-8")
 FIXO = os.environ.get("CONTAINER")
 NOME = FIXO or f"lgpd2-ensaio-{os.getpid()}"
 FILHAS = "toques respostas reunioes sinal_evidencias sinal_rascunhos relacionamento_interacoes".split()
-CASOS = ("a0 aplica normal b1 b2 b3 b4 b5 b6 b7 s1 f1 f2 f3".split() + [f"{c}_{t}" for c in ("vivo", "desfeito") for t in FILHAS]
+CASOS = ("a0 aplica normal b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 s1 f1 f2 f3 f4 f5".split() + [f"{c}_{t}" for c in ("vivo", "desfeito") for t in FILHAS]
          + [f"chave_{t}" for t in FILHAS[:3]])
 INFRA = re.compile(r"[^\n]*(?:statement timeout|server closed the connection|connection to server|terminating connection|No space left)[^\n]*")
 
@@ -41,6 +43,8 @@ FORA = "\n      and not exists (select 1 from {} x where x.id = (a.chave ->> 'id
 ULTIMO = "\n      and not exists (select 1 from auditoria u where u.tabela = a.tabela and u.chave = a.chave and u.operacao = 'DELETE' and u.id > a.id)"
 DONO = "a.tabela = '{}' and a.operacao = 'DELETE' and a.antes ->> 'pessoa_id' = any(v_ids::text[])"
 CHAVE = "\n           or (a.antes ->> 'pessoa_id' is null and chave_lapide(a.antes ->> 'chave_contato') = any(v_lap))"
+PELA_CHAVE = "(a.antes ->> 'pessoa_id' = any(v_ids::text[])" + CHAVE + ")"
+SO_A_PESSOA = "((a.antes ->> 'pessoa_id' = any(v_ids::text[]){})" + CHAVE + ")"   # a condição vale só no ramo da pessoa
 LADOS = "(a.antes ->> '{0}' = any({1}::text[]) or a.depois ->> '{0}' = any({1}::text[]))"
 GRUPOS = [("inscricoes", "inscricao_id", "v_ins", "a.tabela in ('toques', 'respostas', 'reunioes')"),
           ("sinais", "sinal_id", "v_sin", "a.tabela in ('sinal_evidencias', 'sinal_rascunhos')"),
@@ -58,7 +62,16 @@ MUTANTES = [
     ("inscricao_sem_pessoa_de_qualquer_um", CHAVE, "\n           or a.antes ->> 'pessoa_id' is null"),
     ("inscricao_so_pela_chave", "(a.antes ->> 'pessoa_id' = any(v_ids::text[])\n           or ", "(false or "),
     ("sem_a_versao_conferida", "if md5(d) <> 'd2c04ef496cd081b71da2a62d7290a72' then", "if false then"),
+    ("so_a_ja_aplicada", "if md5(d) <> 'd2c04ef496cd081b71da2a62d7290a72' then", "if position('MOT-573' in d) > 0 then"),
     ("sem_o_dono", "where oid = c_funcao) <> current_user then", "where oid = c_funcao) is null then"),
+    ("sem_o_trecho_uma_vez_so", "if (length(d) - length(replace(d, c_de, ''))) <> length(c_de) then", "if false then"),
+    ("chave_dela_na_inscricao_de_outra", "(a.antes ->> 'pessoa_id' is null and chave_lapide(", "(chave_lapide("),
+    ("chave_com_a_grafia_original", "chave_lapide(a.antes ->> 'chave_contato')", "a.antes ->> 'chave_contato'"),
+    ("chave_que_o_banco_nao_atesta", "a.antes ->> 'chave_contato') = any(v_lap)", "a.antes ->> 'chave_contato') = any(v_chaves)"),
+    ("chave_sem_o_ultimo_delete", PELA_CHAVE + FORA.format("inscricoes") + ULTIMO, SO_A_PESSOA.format(ULTIMO) + FORA.format("inscricoes")),
+    ("chave_mesmo_se_voltou", PELA_CHAVE + FORA.format("inscricoes") + ULTIMO, SO_A_PESSOA.format(FORA.format("inscricoes")) + ULTIMO),
+    ("apaga_rascunho_vivo_da_outra", "  delete from auditoria a\n   where (a.tabela = 'pessoas' and a.chave ->> 'id' = any(v_ids::text[]))\n      or (a.tabela in",
+     "  delete from sinal_rascunhos where sinal_id <> all(v_sin) and texto like 'marca:%';\n  delete from auditoria a\n   where (a.tabela = 'pessoas' and a.chave ->> 'id' = any(v_ids::text[]))\n      or (a.tabela in"),
 ]
 for tab, col, var, onde in GRUPOS:
     lados = LADOS.format(col, var)
@@ -113,7 +126,10 @@ def arvore():
 
 
 def subir():
+    marca = hashlib.sha256(tar({k: v for k, v in arvore().items() if "testes/lgpd/" not in k})).hexdigest()
     if FIXO and docker("exec", NOME, "test", "-f", "/pronto", checar=False)[0] == 0:
+        if docker("exec", NOME, "cat", "/pronto")[1].strip() != marca:
+            raise RuntimeError(f"o {NOME} foi montado com outra cadeia; rode docker rm -fv {NOME} e de novo")
         docker("exec", NOME, "rm", "-rf", "/b", "/e")
         return
     docker("run", "-d", "--rm", "--name", NOME, "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:17", "-c", "jit=off", "-c", "fsync=off")
@@ -125,7 +141,7 @@ def subir():
     rc, saida = docker("exec", "-e", "PSQL=psql -U postgres", "-e", "MANTER=1", NOME, "bash", "/w/banco_central/testes/s01/roda.sh", checar=False)
     if rc:
         raise RuntimeError("a cadeia não subiu: " + saida[-600:])
-    docker("exec", NOME, "touch", "/pronto")
+    docker("exec", NOME, "sh", "-c", f"echo {marca} > /pronto")
 
 
 def rodar(bancos):
@@ -145,10 +161,13 @@ def ler(texto):
     if not m:
         return "o ensaio parou: " + " ".join(texto.split())[-400:], {}
     r = json.loads(m.group(1))
-    return "", {c: r.get(c, "NÃO RODOU") for c in CASOS if r.get(c) != "ok"}
+    return "", {c: r.get(c, "NÃO RODOU") if c in CASOS else "FORA DA LISTA CASOS" for c in [*CASOS, *(set(r) - set(CASOS))] if r.get(c) != "ok" or c not in CASOS}
 
 
 def main():
+    if sys.argv[1:] not in ([], ["mutantes"]):
+        print(f"argumento desconhecido: {sys.argv[1:]}")
+        return 2
     trocas = MUTANTES if sys.argv[1:] == ["mutantes"] else []
     erros = [f"{n}: o trecho aparece {SQL.count(a)} vezes" for n, a, d in MUTANTES if SQL.count(a) != 1 or a == d]
     if erros or len({n for n, _, _ in MUTANTES}) != len(MUTANTES):
