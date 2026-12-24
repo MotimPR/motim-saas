@@ -8,6 +8,7 @@
 --   2 a análise muda: o "não quero" que fica e o que sai, e o tipo ajustado à mão com o texto mudando
 --   3 a mesma Central, com a célula em outro lugar   4 o prazo, com as datas gravadas mudadas à mão
 --   5 a análise antiga muda, a resposta some da Central, e a resposta excluída volta
+--   6 a 8 o "não quero" marcado na resposta da fila passa para a da Copies, e a análise dela muda
 -- Depois: o acesso e as travas da migração, que o roda.sh passa em MIGRACAO_23. Mutantes: mutantes_6.py.
 \set ON_ERROR_STOP on
 \set mig `cat "$MIGRACAO_23"`
@@ -18,7 +19,7 @@ select set_config('teste.mig', :'mig', false) is not null as migracao_lida \gset
 \endif
 
 create temp table aba (n int primary key, analise text, avisa text, texto text default 'Resposta de teste', cad text default 'Cadência B',
-                       perfil text, nome text, celula text default 'T', canal text default 'LinkedIn');
+                       perfil text, nome text, celula text default 'T', canal text default 'LinkedIn', respondeu_em date);
 
 create function pg_temp.payload() returns jsonb language sql as $$
   select jsonb_build_object(
@@ -29,7 +30,7 @@ create function pg_temp.payload() returns jsonb language sql as $$
         'andamento', 'Em trabalho', 'slug', perfil, 'ref', 'Aba de teste!P' || n,
         'toques', jsonb_build_array(jsonb_build_object('nome', 'Toque 1', 'toque_n', 1, 'texto', 'Roteiro ' || n, 'canal', canal,
           'aprovacao', 'Aprovado', 'envio', 'enviado', 'enviado_em', '2026-12-10', 'ref', 'Aba de teste!' || celula || n,
-          'resposta', case when texto is not null then jsonb_build_object('texto', texto, 'data', null, 'analise', analise, 'interesse', null) end))) order by n)
+          'resposta', case when texto is not null then jsonb_build_object('texto', texto, 'data', respondeu_em, 'analise', analise, 'interesse', null) end))) order by n)
         from aba)))) $$;
 create function pg_temp.confere(p_nome text, p_veio text, p_esperado text) returns void language plpgsql as $$
 begin
@@ -202,6 +203,40 @@ end $t$;
 do $t$ begin
   perform pg_temp.confere('dia 5, contagens', pg_temp.dia('dia 5')::text, '{"toques_alterados": 1, "respostas_novas": 1, "respostas_alteradas": 1}'::jsonb::text);
   raise notice 'dia 5: a análise que muda avisa de novo, e cada resposta avisa uma vez';
+end $t$;
+
+-- Dias 6 a 8: o "não quero" que veio da fila ------------------------------------------------------------------------------------
+-- Alguém marca o "não quero" na resposta que a fila do S01 gravou (repositorio_20). A Copies traz a mesma resposta, com uma
+-- análise que não começa por recusa, e a fila passa a marca para ela. Dali em diante a regra é a desta migração: "Indicou…"
+-- não desbloqueia, e "Interessado" sim. A cada dia roda a cópia e depois a fila, na ordem da produção.
+insert into banco_central.pessoas (chave, nome, cargo, linkedin_url, fontes)
+values ('linkedin:teste-545-fila', 'Pessoa da fila', 'CMO', 'https://www.linkedin.com/in/teste-545-fila', array['teste']);
+insert into banco_central.abas_fila (aba, tipo, cadencia_id, codigo_sinal, passos, ligada)
+select 'Fila | Teste 545', 'cadencia', id, 'S01', '[{"rotulo": "LinkedIn 1", "toque_n": 1, "canal": "LinkedIn"}]', true from banco_central.cadencias where nome = 'Cadência B';
+create function pg_temp.fila() returns jsonb language sql as $$
+  select banco_central.fila_grava_cadencia('Fila | Teste 545', jsonb_build_array(jsonb_build_object('id', '', 'campos', jsonb_build_object(
+    'andamento', 'respondeu', 'primeiro_toque', '', 'linkedin', 'https://www.linkedin.com/in/teste-545-fila',
+    'observacao', to_char(h - 10, 'DD/MM') || E' · LinkedIn 1 enviado\n' || to_char(h - 7, 'DD/MM') || ' · Respondeu (texto de teste)'))), null, false)->'contagens'
+    from (select (now() at time zone 'America/Sao_Paulo')::date h) x $$;
+create function pg_temp.dia_da_fila(p_dia text, p_analise text, p_avisa text, p_trocadas text, p_esperado text, p_bloqueada boolean) returns void language plpgsql as $$
+begin
+  update aba set analise = p_analise, avisa = p_avisa where n = 80;
+  perform pg_temp.dia(p_dia);
+  perform pg_temp.confere(p_dia || ', respostas trocadas', pg_temp.fila()->>'respostas_trocadas', p_trocadas);
+  perform pg_temp.confere(p_dia || ', a resposta da Copies', pg_temp.le(80), p_esperado);
+  perform pg_temp.confere(p_dia || ', bloqueada', pg_temp.bloqueada('linkedin:teste-545-fila')::text, p_bloqueada::text);
+end $$;
+do $t$ begin
+  perform pg_temp.confere('a fila grava a resposta', pg_temp.fila()->>'respostas_novas', '1');
+  update banco_central.respostas set interesse = 'nao' where fonte = 'central_fila';
+  perform pg_temp.confere('bloqueada pela resposta da fila', pg_temp.bloqueada('linkedin:teste-545-fila')::text, 'true');
+  update aba set avisa = 'possivel_recusa' where n = 7;
+  insert into aba (n, perfil, nome, respondeu_em) values (80, 'teste-545-fila', 'Pessoa da fila', (now() at time zone 'America/Sao_Paulo')::date - 7);
+  -- o toque que a fila gravou tem mais de 7 dias, e a Copies muda o texto dele: o aviso que já existia
+  perform pg_temp.dia_da_fila('dia 6', 'Vai ver com o time', 'toque_antigo_alterado', '1', 'humana|nao', true);
+  perform pg_temp.dia_da_fila('dia 7', 'Indicou outra pessoa', null, '0', 'humana|nao', true);
+  perform pg_temp.dia_da_fila('dia 8', 'Interessado em conversar', null, '0', 'humana|interessado', false);
+  raise notice 'dias 6 a 8: o "não quero" que veio da fila também só sai com "Interessado"';
 end $t$;
 
 -- O acesso e as travas da migração ------------------------------------------------------------------------------------------

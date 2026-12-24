@@ -42,6 +42,7 @@ def sem(nome, inteiro, *pedacos):
 MUTANTES = [
     # o "não quero"
     ("sai_com_indicou", SAI, SAI.replace("is distinct from 'interessado'", "is null")),
+    ("so_guarda_a_recusa_que_a_analise_dizia", SAI, SAI.replace("vr.interesse = 'nao'", r"vr.interesse = 'nao' and vr.analise ~* '^\s*(recus|declin|sem\s+interesse|n[aã]o)'")),
     ("sai_com_analise_apagada", SAI, SAI.replace("is distinct from", "<>")),
     ("nunca_sai", SAI, SAI.replace(" and v_int is distinct from 'interessado'", "")),
     ("sai_so_com_indicou", SAI, SAI.replace("'interessado'", "'indicou'")),
