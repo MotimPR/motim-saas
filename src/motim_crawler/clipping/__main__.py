@@ -4,9 +4,11 @@
 ``python -m motim_crawler.clipping checar --marca SLUG [--limite N] [--abrir --contato URL_OU_EMAIL]``
 ``python -m motim_crawler.clipping carregar-planilha --marca SLUG --planilha ANO=ARQ.csv [...] [--nome NOME] [--fora ARQ]
 [--rotulos ARQ] [--gravar]``
+``python -m motim_crawler.clipping carregar-matriz --arquivo ARQ.csv [--sem-tier ARQ.csv] [--gravar]``
 
-Os três são simulação por padrão: ``carregar`` sem ``--gravar`` não abre conexão, e ``checar`` sem ``--abrir`` lê os
-links do banco e não abre nenhum, e ``carregar-planilha`` sem ``--gravar`` não abre conexão. Variáveis de ambiente para gravar ou ler: ``SUPABASE_URL`` e ``SUPABASE_SECRET_KEY``
+Os quatro são simulação por padrão: ``carregar`` sem ``--gravar`` não abre conexão, e ``checar`` sem ``--abrir`` lê os
+links do banco e não abre nenhum, e ``carregar-planilha`` sem ``--gravar`` não abre conexão; ``carregar-matriz`` sem
+``--gravar`` só lê os veículos do banco. Variáveis de ambiente para gravar ou ler: ``SUPABASE_URL`` e ``SUPABASE_SECRET_KEY``
 (a chave secreta, ``sb_secret_…``). Detalhes em ``carga`` e em ``checagem``.
 """
 
@@ -20,7 +22,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from motim_crawler.clipping import carga, carga_planilha, checagem
+from motim_crawler.clipping import carga, carga_matriz, carga_planilha, checagem
 from motim_crawler.clipping.api import ClienteApi, ErroApi, conferir_ambiente
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.paginas.transporte import Transporte as TransportePaginas
@@ -45,6 +47,10 @@ def _argumentos() -> argparse.ArgumentParser:
     p.add_argument("--fora", help="grava neste CSV a lista do que ficou de fora (ano, linha, motivo, link)")
     p.add_argument("--rotulos", help="grava neste CSV o conteúdo original de cada matéria (entrevista, artigo...)")
     p.add_argument("--gravar", action="store_true", help="grava no banco (sem ele, só simula)")
+    p = sub.add_parser("carregar-matriz", help="carrega a matriz de veículos da operação no tier dos veículos")
+    p.add_argument("--arquivo", required=True, help="CSV com veiculo,tier,subtipo,situacao (fora do repositório)")
+    p.add_argument("--sem-tier", help="grava neste CSV os veículos do banco que ficam sem tier")
+    p.add_argument("--gravar", action="store_true", help="grava no banco (sem ele, só lê o banco e simula)")
     p = sub.add_parser("checar", help="abre os links das matérias da marca e grava se a página existe")
     p.add_argument("--marca", required=True)
     p.add_argument("--limite", type=int, help="abre no máximo N links (os de menor id)")
@@ -128,6 +134,33 @@ def _carregar_planilha(args: argparse.Namespace, ambiente: Mapping[str, str], tr
     return SAIDA_OK
 
 
+def _carregar_matriz(args: argparse.Namespace, ambiente: Mapping[str, str], transporte: Transporte,
+                     dormir: Callable[[float], None], saida: TextIO, erro: TextIO) -> int:
+    try:
+        matriz = carga_matriz.ler_matriz(Path(args.arquivo))
+    except carga.ErroCarga as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_ARGUMENTO
+    api = _cliente_api(ambiente, transporte, dormir, erro)
+    if api is None:
+        return SAIDA_SEM_CONFIGURAR
+    try:
+        if args.gravar:
+            plano = carga_matriz.carregar(api, matriz)
+        else:
+            plano = carga_matriz.planejar(matriz, carga_matriz.ler_banco(api))
+    except carga.ErroCarga as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_ARGUMENTO
+    except ErroApi as exc:
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_FALHA
+    carga_matriz.relatar(matriz, plano, args.gravar, saida)
+    if args.sem_tier:
+        carga_matriz.gravar_sem_tier(plano, Path(args.sem_tier))
+    return SAIDA_OK
+
+
 def _checar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte: Transporte,
             transporte_links: TransportePaginas, dormir: Callable[[float], None], relogio: Relogio,
             saida: TextIO, erro: TextIO) -> int:
@@ -186,6 +219,8 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
         return _carregar(args, ambiente, transporte, dormir, saida, erro)
     if args.comando == "carregar-planilha":
         return _carregar_planilha(args, ambiente, transporte, dormir, saida, erro)
+    if args.comando == "carregar-matriz":
+        return _carregar_matriz(args, ambiente, transporte, dormir, saida, erro)
     return _checar(args, ambiente, transporte, transporte_links, dormir, relogio, saida, erro)
 
 

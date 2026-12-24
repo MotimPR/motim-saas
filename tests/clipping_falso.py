@@ -28,6 +28,8 @@ SEM_CAIXA = {"veiculos": "nome"}
 # Checks do banco que o falso confere, para o teste morder onde a produção recusa: o materias_url_original
 # (saas_clipping_1), que diferencia a caixa do esquema, dá 23514 (400); o clientes_nome_unico (saas_clipping_2) dá
 # 23505 (409). Em qualquer um, nada do pedido é gravado.
+# O veiculos_subtipo_tier2 (saas_clipping_4) dá 23514: tier 2 pede subtipo, os outros não o aceitam.
+SUBTIPOS = ("especializado", "regional_premium")
 URL_ORIGINAL = re.compile(r"^https?://[^\s/?#]+")
 
 
@@ -89,6 +91,12 @@ class PostgrestFalso:
                                                         "\"veiculos_nome_unico_sem_caixa\""}
                     return RespostaHttp(409, {}, json.dumps(erro).encode("utf-8"))
                 vistos[linha[coluna]] = linha[coluna].lower()
+        if tabela == "veiculos" and any((l.get("tier_padrao") == 2) != (l.get("subtipo_tier2") in SUBTIPOS)
+                                        or (l.get("tier_padrao") != 2 and l.get("subtipo_tier2") is not None)
+                                        for l in corpo):
+            erro = {"code": "23514", "message": "new row for relation \"veiculos\" violates check constraint "
+                                                "\"veiculos_subtipo_tier2\""}
+            return RespostaHttp(400, {}, json.dumps(erro).encode("utf-8"))
         for linha in corpo:
             chave = tuple(linha[c] for c in unica)
             existente = next((e for e in self.tabelas[tabela] if tuple(e.get(c) for c in unica) == chave), None)
