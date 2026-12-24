@@ -215,6 +215,22 @@ bash banco_central/testes/saas_chat/run_local.sh
 python -I banco_central/testes/saas_chat/mutantes_1.py
 ```
 
+### As ferramentas do chat (function `cockpit-chat`, MOT-542)
+
+A `saas_chat_3_ferramentas_de_leitura` (`migracoes/a_aplicar/saas_chat_3_ferramentas_de_leitura.sql`, a aplicar; não depende da `saas_chat_2`) cria três leituras no esquema `cockpit`, só para membro e com o filtro único `cockpit.pessoas_bloqueadas()`:
+
+- **`ler_atividades_por_estrategia(de, ate, estrategia)`:** totais de toques, respostas e reuniões por estratégia e canal e por dia e canal, em até 31 dias. Podem dar menos que o Painel, que conta todo mundo.
+- **`ler_fila_do_chat(dia)`:** a mesma fila da `ler_fila_do_dia` e, à parte, os ids das pessoas dela, que a `chat_gravar_resposta` exige.
+- **`ler_historico_do_chat(pergunta)`:** as perguntas e respostas anteriores da conversa, só com a pergunta aberta e de quem chama. O par ligado a quem foi bloqueado ou excluído depois não volta.
+
+A function `supabase/functions/cockpit-chat` lê com o login de quem pergunta e grava pelo papel `chat_registro`. Ensaios, com Docker e Deno 2 (o CI só roda o `chat_test.ts` da function):
+
+```bash
+python -I banco_central/testes/cockpit_chat/ensaio_3.py mutantes
+python -I banco_central/testes/cockpit_chat/mutantes_function.py
+python -I banco_central/testes/cockpit_chat/ponta_a_ponta.py
+```
+
 ## Rotinas (`rotinas/`)
 
 Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.
