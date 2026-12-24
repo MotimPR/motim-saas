@@ -108,6 +108,10 @@ const COLUNAS_CADENCIA: Array<[string, (h: string) => boolean]> = [
 ];
 
 export function camposDaCadencia(aba: string, linhas: Linha[], avisos: Aviso[]): Linha[] | null {
+  if (!linhas.length) {
+    avisos.push({ tipo: "aba_fila_sem_linhas", aba, detalhe: "nenhuma linha com ID ou link; nada desta aba foi gravado" });
+    return null;
+  }
   const cabecalhos = Array.from(new Set(linhas.flatMap((l) => Object.keys(l.campos))));
   const de: Array<[string, string]> = [];
   for (const [campo, serve] of COLUNAS_CADENCIA) {

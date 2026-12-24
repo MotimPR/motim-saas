@@ -108,7 +108,7 @@ end $t$;
 :cadastro
 
 do $t$
-declare c banco_central.abas_fila%rowtype; v_ok boolean;
+declare c banco_central.abas_fila%rowtype; v_ok boolean; v_passos jsonb;
 begin
   select * into c from banco_central.abas_fila where aba = 'Fila | Sinais CMO';
   if not found or c.tipo is distinct from 'cadencia' or c.ligada or c.codigo_sinal is distinct from 'S01' or c.lista_id is not null or c.visao is not null
@@ -122,6 +122,19 @@ begin
   if not v_ok then raise exception 'FALHOU: aceitou aba de cadência sem cadência'; end if;
   begin insert into banco_central.abas_fila (aba) values ('Fila | Teste sem lista'); v_ok := false; exception when check_violation then v_ok := true; end;
   if not v_ok then raise exception 'FALHOU: aceitou aba de seleção sem lista e visão'; end if;
+  -- nem passo sem número, sem rótulo ou lista vazia: sem o número, o mesmo toque entraria de novo a cada dia
+  for v_passos in select * from (values ('[]'::jsonb), ('[{"rotulo": "LinkedIn 1"}]'), ('[{"rotulo": "LinkedIn 1", "toque_n": "1"}]'), ('[{"toque_n": 1}]'),
+      ('[{"rotulo": "", "toque_n": 1}]'), ('[{"rotulo": "LinkedIn 1", "toque_n": 1}, {"rotulo": "E-mail 1", "toque_n": null}]')) v(p) loop
+    begin
+      insert into banco_central.abas_fila (aba, tipo, cadencia_id, passos, ligada) values ('Fila | Teste de passos', 'cadencia', c.cadencia_id, v_passos, false);
+      v_ok := false; exception when check_violation then v_ok := true;
+    end;
+    if not v_ok then raise exception 'FALHOU: aceitou os passos %', v_passos; end if;
+  end loop;
+  -- a visão refeita continua lendo com a permissão de quem consulta
+  if not exists (select 1 from pg_class where oid = 'banco_central.v_s01_avaliacao'::regclass and 'security_invoker=true' = any (reloptions)) then
+    raise exception 'FALHOU: a v_s01_avaliacao perdeu o security_invoker';
+  end if;
   -- ninguém de fora executa as funções novas
   if exists (select 1 from unnest(array['anon', 'authenticated', 'service_role', 'public']) p(papel),
                unnest(array['banco_central.fila_chave(text)', 'banco_central.fila_le_observacao(text,jsonb,date)',
@@ -336,6 +349,91 @@ begin
   raise notice 'a mesma pessoa com outra chave, ou a chave sem a pessoa ligada: uma inscrição só';
 end $t$;
 
+-- 3c. Casos de uma linha só: quem não entra, o sinal que vale, a data da resposta anotada depois e o corte a conferir ------
+do $t$
+declare
+  r jsonb; v_caso text; l jsonb; v_quer jsonb; v_f bigint := (select id from banco_central.pessoas where nome = 'Pessoa Teste F');
+  v_s01 bigint := (select id from banco_central.sinais where pessoa_id = (select id from banco_central.pessoas where nome = 'Pessoa Teste F'));
+  v_antes text; v_resp banco_central.respostas%rowtype; v_convite text := pg_temp.dm(5) || ' · Convite de conexão enviado';
+begin
+  foreach v_caso in array array['só o Sales Navigator', 'Sales Navigator, com o perfil no cadastro', 'ID de uma pessoa, link de ninguém', 'data de amanhã',
+                                'sinal excluído', 'sinal novo de outro código', 'data da resposta anotada depois', 'data depois de outro toque',
+                                'cortado com linha datada', 'cortado de quem já respondeu'] loop
+    begin
+      l := pg_temp.linha('F', 'enviado', v_convite);
+      v_quer := '{"linhas": 1, "ids_a_preencher": 1, "inscricoes_novas": 1, "toques_novos": 1}';
+      if v_caso like '%Sales Navigator%' then
+        -- a chave da coleta do Sales Navigator: só com o ID a linha chega a ela
+        update banco_central.pessoas set chave = 'salesnav:teste-f', linkedin_url = case when v_caso like '%cadastro' then linkedin_url end where id = v_f;
+        l := jsonb_set(l, '{id}', to_jsonb(v_f::text));
+        if v_caso not like '%cadastro' then l := jsonb_set(l, '{campos,linkedin}', '""'); end if;
+        v_quer := '{"linhas": 1, "sem_perfil_publico": 1}';
+      elsif v_caso like 'ID de uma pessoa%' then
+        l := jsonb_set(jsonb_set(l, '{id}', to_jsonb(v_f::text)), '{campos,linkedin}', '"https://www.linkedin.com/in/ninguem-de-teste"');
+        v_quer := '{"linhas": 1, "id_e_link_diferentes": 1}';
+      elsif v_caso = 'data de amanhã' then
+        l := pg_temp.linha('F', 'enviado', to_char(pg_temp.dia(-1), 'DD/MM/YYYY') || ' · Convite de conexão enviado');
+        v_quer := '{"linhas": 1, "ids_a_preencher": 1, "data_invalida": 1, "sem_toque_reconhecido": 1}';
+      elsif v_caso = 'sinal excluído' then
+        update banco_central.sinais set excluido_em = now() where id = v_s01;
+        v_quer := v_quer || '{"sem_sinal": 1}';
+      elsif v_caso = 'sinal novo de outro código' then
+        insert into banco_central.sinais (empresa_id, pessoa_id, tipo, valor, data, fonte, codigo_sinal, subtipo, classificacao_origem, confianca, evidencia_trecho,
+                                          pontos, valido_ate, situacao, chave_dedup, criado_em)
+        select empresa_id, pessoa_id, tipo, valor, data, fonte, 'S02', subtipo, classificacao_origem, confianca, evidencia_trecho,
+               pontos, valido_ate, situacao, chave_dedup || '|S02', criado_em + interval '1 hour' from banco_central.sinais where id = v_s01;
+      elsif v_caso like 'data %' then
+        -- J está em "reunião", com a resposta ainda sem data
+        l := pg_temp.linha('J', 'reunião', pg_temp.dm(9) || E' · Convite de conexão enviado\n' || case when v_caso like '%outro toque' then pg_temp.dm(6) || E' · LinkedIn 1 enviado\n' else '' end
+               || pg_temp.dm(4) || ' · reunião marcada para janeiro');
+        v_quer := case when v_caso like '%outro toque' then '{"linhas": 1, "ids_a_preencher": 1, "toques_novos": 1}'::jsonb
+                       else '{"linhas": 1, "ids_a_preencher": 1, "respostas_com_data": 1}'::jsonb end;
+      elsif v_caso = 'cortado com linha datada' then
+        l := pg_temp.linha('F', 'cortado', v_convite || E'\n' || pg_temp.dm(2) || ' · SEGREDO-560 pediu para sair');
+        v_quer := v_quer || '{"cortado_a_conferir": 1}';
+      elsif v_caso = 'cortado de quem já respondeu' then
+        l := pg_temp.linha('C', 'cortado', pg_temp.dm(14) || E' · Convite de conexão enviado\n' || pg_temp.dm(10) || E' · LinkedIn 1 enviado\n' || pg_temp.dm(7) || ' · agradeceu');
+        v_quer := '{"linhas": 1, "ids_a_preencher": 1, "inscricoes_alteradas": 1}';
+      end if;
+      -- a conferência conta o mesmo que a gravação, sem gravar
+      v_antes := pg_temp.retrato();
+      r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(l), null, true);
+      perform pg_temp.confere(v_caso || ', em conferência', pg_temp.cont(r) - 'fora_da_aba' - 'resposta_a_classificar', v_quer);
+      if pg_temp.retrato() is distinct from v_antes then raise exception 'FALHOU %: a conferência gravou', v_caso; end if;
+      r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(l), null, false);
+      perform pg_temp.confere(v_caso, pg_temp.cont(r) - 'fora_da_aba' - 'resposta_a_classificar', v_quer);
+      if (v_quer ? 'inscricoes_novas') is distinct from ((pg_temp.insc('F')).id is not null) then raise exception 'FALHOU %: a inscrição de F', v_caso; end if;
+      if (v_quer ? 'cortado_a_conferir') is distinct from (r->'avisos' @> '[{"tipo": "cortado_a_conferir", "aba": "Fila | Sinais CMO", "quantas": 1}]') then
+        raise exception 'FALHOU %: avisos %', v_caso, r->'avisos';
+      end if;
+      if v_caso like 'sinal%' and (select t.sinal_id from banco_central.toques t where t.inscricao_id = (pg_temp.insc('F')).id)
+           is distinct from (case v_caso when 'sinal excluído' then null else v_s01 end) then
+        raise exception 'FALHOU %: o toque ficou com outro sinal', v_caso;
+      end if;
+      if v_caso like 'data%toque' or v_caso like 'data da resposta%' then
+        select x.* into v_resp from banco_central.respostas x where x.inscricao_id = (pg_temp.insc('J')).id;
+        if (v_resp.recebida_em at time zone 'America/Sao_Paulo')::date is distinct from (case when v_quer ? 'respostas_com_data' then pg_temp.dia(4) end) then
+          raise exception 'FALHOU %: a resposta de J ficou com a data %', v_caso, v_resp.recebida_em;
+        end if;
+      end if;
+      if v_caso = 'só o Sales Navigator' then
+        -- a coleta do S01 descobre o perfil e troca a chave: aí ela entra, e a Copies acha a mesma inscrição
+        update banco_central.pessoas set chave = 'linkedin:pessoa-teste-f', linkedin_url = 'https://www.linkedin.com/in/pessoa-teste-f' where id = v_f;
+        perform banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(l), null, false);
+        perform pg_temp.carga(jsonb_build_array(pg_temp.contato('F', 'Em trabalho', jsonb_build_array(pg_temp.toque(0, pg_temp.dia(5))))), 'F na Copies');
+        -- a origem do toque não importa aqui: com a repositorio_21 (MOT-562), a Central que confirma o envio passa a ser ela
+        if (select count(*) from banco_central.inscricoes i where i.pessoa_id = v_f) is distinct from 1
+           or replace(pg_temp.toques('F'), 'central_fila', 'central') is distinct from '0:5:central:com' then
+          raise exception 'FALHOU: F ficou com mais de uma inscrição, ou com o toque repetido';
+        end if;
+      end if;
+      raise exception 'desfaz' using errcode = 'P0560';
+    exception when sqlstate 'P0560' then null;
+    end;
+  end loop;
+  raise notice 'uma linha por caso: sem perfil público, link de ninguém, amanhã, sinal que vale, data anotada depois, corte a conferir';
+end $t$;
+
 -- 4. Quem já recebeu toque pelo próprio sinal sai da lista de elegíveis; o sinal aprovado, não --------------------------
 do $t$
 declare v_motivo text; v_eleg boolean; v_sinal bigint; v_rasc bigint; v_rasc2 bigint; v_toque bigint; v_toque2 bigint; v_fonte text; v_ok boolean;
@@ -411,7 +509,8 @@ begin
   select count(*) into v_aud from banco_central.auditoria where tabela in ('inscricoes', 'toques', 'respostas');
   r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', (select l from dia1), null, false);
   if (r#>>'{contagens,inscricoes_novas}')::int + (r#>>'{contagens,inscricoes_alteradas}')::int + (r#>>'{contagens,toques_novos}')::int
-     + (r#>>'{contagens,toques_alterados}')::int + (r#>>'{contagens,respostas_novas}')::int + (r#>>'{contagens,respostas_trocadas}')::int is distinct from 0
+     + (r#>>'{contagens,toques_alterados}')::int + (r#>>'{contagens,respostas_novas}')::int + (r#>>'{contagens,respostas_trocadas}')::int
+     + (r#>>'{contagens,respostas_com_data}')::int is distinct from 0
      or pg_temp.retrato() is distinct from v_antes then
     raise exception 'FALHOU a segunda rodada: %', pg_temp.cont(r);
   end if;
@@ -507,36 +606,99 @@ begin
 end $t$;
 drop trigger teste_quebra on banco_central.toques;
 
--- 7a. O "não quero" marcado na resposta da fila não some quando a da Copies toma o lugar dela: só "interessado" desbloqueia ----
+-- 7a. O "não quero" marcado na resposta da fila só sai com o "interessado" da mesma resposta na Copies: mesmo toque, com data
+--     igual ou posterior. Cada caso roda em dois dias seguidos, sempre com a aba desligada e a conferência antes da gravação ----
+create function pg_temp.resp(p_n int, p_envio int, p_data int, p_analise text) returns jsonb language sql as $$
+  select pg_temp.toque(p_n, pg_temp.dia(p_envio)) || jsonb_build_object('resposta', jsonb_build_object('texto', 'Resposta na Copies', 'data', pg_temp.dia(p_data), 'analise', p_analise)) $$;
 do $t$
 declare
-  r jsonb; x record; v_copies jsonb; v_c bigint := (pg_temp.insc('C')).id; v_p bigint := (pg_temp.insc('C')).pessoa_id; v_veio text;
+  r jsonb; x record; v_c bigint := (pg_temp.insc('C')).id; v_p bigint := (pg_temp.insc('C')).pessoa_id; v_veio text; v_antes text; v_t1 bigint;
+  t0 constant jsonb := pg_temp.toque(0, pg_temp.dia(14)); t1 constant jsonb := pg_temp.toque(1, pg_temp.dia(10));
+  c_linha constant jsonb := jsonb_build_array(pg_temp.linha('C', 'respondeu', pg_temp.dm(14) || ' · Convite de conexão enviado'));
 begin
+  select id into v_t1 from banco_central.toques where inscricao_id = v_c and toque_n = 1;
+  -- a resposta da fila é do toque 1, de 7 dias atrás. conta: trocas/recusas mantidas em cada dia. fica: toque:origem/interesse
   for x in select * from (values
-      ('nao', 'Vai ver com o time', 'nao'), ('nao', 'Indicou outra pessoa', 'nao'), ('nao', 'Sem interesse agora', 'nao'),
-      ('nao', 'Interesse em conversar', 'interessado'),
-      (null, 'Vai ver com o time', null), (null, 'Indicou outra pessoa', 'indicou'), (null, 'Interesse em conversar', 'interessado')) v(na_fila, analise, fica) loop
+    ('a mesma resposta, sem interesse reconhecido', 'nao', '', array[t0, pg_temp.resp(1, 10, 7, 'Vai ver com o time')], null, '1/0 0/0', '1:central/nao', null),
+    ('a mesma resposta, sem análise', 'nao', '', array[t0, pg_temp.resp(1, 10, 7, null)], null, '1/0 0/0', '1:central/nao', null),
+    ('a mesma resposta, indicou', 'nao', '', array[t0, pg_temp.resp(1, 10, 7, 'Indicou outra pessoa')], null, '1/0 0/0', '1:central/nao', null),
+    ('a mesma resposta, sem interesse', 'nao', '', array[t0, pg_temp.resp(1, 10, 7, 'Sem interesse agora')], null, '1/0 0/0', '1:central/nao', null),
+    ('a mesma resposta, interessado', 'nao', '', array[t0, pg_temp.resp(1, 10, 7, 'Interesse em conversar')], null, '1/0 0/0', '1:central/interessado', null),
+    ('o mesmo toque, interessado depois da recusa', 'nao', '', array[t0, pg_temp.resp(1, 10, 6, 'Interesse em conversar')], null, '1/0 0/0', '1:central/interessado', null),
+    -- os três primeiros da tabela do veredito da PR 186
+    ('interessado de 12 dias atrás, em outro toque', 'nao', '', array[pg_temp.resp(0, 14, 12, 'Interesse em conversar'), t1], null, '0/1 0/1', '0:central/interessado 1:central_fila/nao', null),
+    ('interessado depois da recusa, mas em outro toque', 'nao', '', array[pg_temp.resp(0, 14, 5, 'Interesse em conversar'), t1], null, '0/1 0/1', '0:central/interessado 1:central_fila/nao', null),
+    ('interessado em outro toque; no da recusa, resposta sem interesse', 'nao', '', array[pg_temp.resp(0, 14, 12, 'Interesse em conversar'), pg_temp.resp(1, 10, 6, 'Vai ver com o time')], null,
+      '1/0 0/0', '0:central/interessado 1:central/nao', null),
+    ('recusa no toque 2, que a cópia não reconhece; interessado no toque 1', 'nao', 'toque 2', array[t0, pg_temp.resp(1, 10, 9, 'Interesse em conversar'), pg_temp.resp(2, 8, 6, 'Não quer mais ser contatado')], null,
+      '1/0 0/0', '1:central/interessado 2:central/nao', null),
+    ('o mesmo toque, interessado antes da recusa', 'nao', '', array[t0, pg_temp.resp(1, 10, 8, 'Interesse em conversar')], null, '0/1 0/1', '1:central/interessado 1:central_fila/nao', null),
+    ('interessado sem data', 'nao', '', array[t0, pg_temp.resp(1, 10, null, 'Interesse em conversar')], null, '0/1 0/1', '1:central/interessado 1:central_fila/nao', null),
+    ('recusa sem data', 'nao', 'sem data', array[t0, pg_temp.resp(1, 10, 7, 'Interesse em conversar')], null, '0/1 0/1', '1:central/interessado 1:central_fila/nao', null),
+    ('no toque da recusa, só a resposta automática', 'nao', '', array[pg_temp.resp(0, 14, 12, 'Interesse em conversar'), pg_temp.resp(1, 10, 6, 'Resposta automática')], null,
+      '0/1 0/1', '0:central/interessado 1:central/vazio 1:central_fila/nao', null),
+    ('no toque da recusa, só uma resposta excluída', 'nao', 'excluída', array[pg_temp.resp(0, 14, 12, 'Interesse em conversar'), t1], null, '0/1 0/1', '0:central/interessado 1:central_fila/nao', null),
+    ('duas no mesmo toque: vale a mais nova', 'nao', 'duas', array[t0, pg_temp.resp(1, 10, 6, 'Vai ver com o time')], null, '1/0 0/0', '1:central/nao 1:central/vazio', null),
+    -- o que muda de um dia para o outro: a recusa não pode ter ido para uma resposta que a análise ainda vai mudar
+    ('a análise de outro toque chega no dia 2', 'nao', '', array[pg_temp.resp(0, 14, 12, null), t1], array[pg_temp.resp(0, 14, 12, 'Interesse em conversar'), t1],
+      '0/1 0/1', '0:central/vazio 1:central_fila/nao', '0:central/interessado 1:central_fila/nao'),
+    ('a análise da resposta antiga chega no dia 2', 'nao', '', array[t0, pg_temp.resp(1, 10, 9, null)], array[t0, pg_temp.resp(1, 10, 9, 'Interesse em conversar')],
+      '0/1 0/1', '1:central/vazio 1:central_fila/nao', '1:central/interessado 1:central_fila/nao'),
+    ('a recusa de outro toque é corrigida no dia 2', 'nao', '', array[pg_temp.resp(0, 14, 12, 'Recusou'), t1], array[pg_temp.resp(0, 14, 12, 'Interesse em conversar'), t1],
+      '0/1 0/1', '0:central/nao 1:central_fila/nao', '0:central/interessado 1:central_fila/nao'),
+    ('a mesma resposta só chega no dia 2', 'nao', '', array[t0, pg_temp.resp(1, 10, 9, null)], array[t0, pg_temp.resp(1, 10, 6, 'Interesse em conversar')],
+      '0/1 1/0', '1:central/vazio 1:central_fila/nao', '1:central/interessado'),
+    -- sem recusa marcada, a da fila sai quando a Copies tem qualquer resposta de gente, e o interesse de lá fica como está
+    ('ninguém marcou, sem interesse reconhecido', null, '', array[t0, pg_temp.resp(1, 10, 7, 'Vai ver com o time')], null, '1/0 0/0', '1:central/vazio', null),
+    ('ninguém marcou, indicou', null, '', array[t0, pg_temp.resp(1, 10, 7, 'Indicou outra pessoa')], null, '1/0 0/0', '1:central/indicou', null),
+    ('ninguém marcou, interessado', null, '', array[t0, pg_temp.resp(1, 10, 7, 'Interesse em conversar')], null, '1/0 0/0', '1:central/interessado', null),
+    ('ninguém marcou, resposta de outro toque', null, '', array[pg_temp.resp(0, 14, 12, 'Interesse em conversar'), t1], null, '1/0 0/0', '0:central/interessado', null),
+    ('ninguém marcou, só a automática', null, '', array[t0, pg_temp.resp(1, 10, 7, 'Resposta automática')], null, '0/0 0/0', '1:central/vazio 1:central_fila/vazio', null)
+    ) v(nome, na_fila, preparo, dia1, dia2, conta, fica1, fica2) loop
     begin
+      if x.preparo = 'toque 2' then
+        perform banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('C', 'respondeu', pg_temp.dm(14) || E' · Convite de conexão enviado\n'
+          || pg_temp.dm(10) || E' · LinkedIn 1 enviado\n' || pg_temp.dm(8) || ' · E-mail 1 enviado')), null, false);
+        update banco_central.respostas set toque_id = (select id from banco_central.toques where inscricao_id = v_c and toque_n = 2) where inscricao_id = v_c;
+      elsif x.preparo = 'sem data' then
+        update banco_central.respostas set recebida_em = null where inscricao_id = v_c;
+      elsif x.preparo in ('excluída', 'duas') then
+        insert into banco_central.respostas (inscricao_id, toque_id, recebida_em, tipo, interesse, fonte, excluido_em)
+        select v_c, v_t1, pg_temp.dia(d)::timestamp at time zone 'America/Sao_Paulo', 'humana', case x.preparo when 'excluída' then 'interessado' end, 'central',
+               case x.preparo when 'excluída' then now() end
+          from unnest(case x.preparo when 'duas' then array[6, 5] else array[5] end) d;
+      end if;
       update banco_central.respostas set interesse = x.na_fila where inscricao_id = v_c and fonte = 'central_fila';
       if (x.na_fila is not null) is distinct from exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = v_p) then raise exception 'FALHOU o preparo do 7a'; end if;
-      v_copies := jsonb_build_array(pg_temp.contato('C', 'Em trabalho', jsonb_build_array(pg_temp.toque(0, pg_temp.dia(14)),
-        jsonb_set(pg_temp.toque(1, pg_temp.dia(10), 'Resposta na Copies'), '{resposta,analise}', to_jsonb(x.analise)))));
-      -- dois dias seguidos: no segundo, a cópia vê a mesma análise e não pode devolver o interesse antigo
       for d in 1..2 loop
-        perform pg_temp.carga(v_copies, '7a, dia ' || d);
-        r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('C', 'respondeu', pg_temp.dm(14) || ' · Convite de conexão enviado')), null, false);
-        if r#>>'{contagens,respostas_trocadas}' is distinct from (2 - d)::text then raise exception 'FALHOU 7a, trocas no dia %: %', d, pg_temp.cont(r); end if;
-        select string_agg(y.fonte || '/' || coalesce(y.interesse, 'vazio'), ' ') into v_veio from banco_central.respostas y where y.inscricao_id = v_c and y.excluido_em is null;
-        if v_veio is distinct from 'central/' || coalesce(x.fica, 'vazio')
-           or (x.fica is not distinct from 'nao') is distinct from exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = v_p) then
-          raise exception 'FALHOU 7a, na fila %, na Copies "%", dia %: ficou %', coalesce(x.na_fila, 'vazio'), x.analise, d, v_veio;
+        perform pg_temp.carga(jsonb_build_array(pg_temp.contato('C', 'Em trabalho', to_jsonb(case when d = 2 then coalesce(x.dia2, x.dia1) else x.dia1 end))), '7a, dia ' || d);
+        v_antes := pg_temp.retrato();
+        update banco_central.abas_fila set ligada = false where aba = 'Fila | Sinais CMO';
+        r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', c_linha, null, false);
+        update banco_central.abas_fila set ligada = true where aba = 'Fila | Sinais CMO';
+        if pg_temp.retrato() is distinct from v_antes then raise exception 'FALHOU 7a, %, dia %: a aba desligada mexeu na resposta', x.nome, d; end if;
+        perform pg_temp.confere('7a, ' || x.nome || ', em conferência', banco_central.fila_grava_cadencia('Fila | Sinais CMO', c_linha, null, true)->'contagens', r->'contagens');
+        if pg_temp.retrato() is distinct from v_antes then raise exception 'FALHOU 7a, %, dia %: a conferência mexeu na resposta', x.nome, d; end if;
+        perform pg_temp.confere('7a, ' || x.nome || ', gravando', (banco_central.fila_grava_cadencia('Fila | Sinais CMO', c_linha, null, false)->'contagens') - 'resposta_a_classificar'::text,
+                                (r->'contagens') - 'resposta_a_classificar'::text);
+        if (r#>>'{contagens,respostas_trocadas}') || '/' || (r#>>'{contagens,nao_quero_mantido}') is distinct from split_part(x.conta, ' ', d) then
+          raise exception 'FALHOU 7a, %, dia %: contagens %', x.nome, d, pg_temp.cont(r);
+        end if;
+        select string_agg(t.toque_n || ':' || y.fonte || '/' || coalesce(y.interesse, 'vazio'), ' ' order by t.toque_n, y.fonte, y.interesse) into v_veio
+          from banco_central.respostas y join banco_central.toques t on t.id = y.toque_id where y.inscricao_id = v_c and y.excluido_em is null;
+        if v_veio is distinct from (case when d = 2 then coalesce(x.fica2, x.fica1) else x.fica1 end)
+           or (v_veio like '%/nao%') is distinct from exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = v_p) then
+          raise exception 'FALHOU 7a, %, dia %: ficou %', x.nome, d, v_veio;
+        end if;
+        if x.preparo = 'duas' and (select interesse from banco_central.respostas where inscricao_id = v_c and fonte = 'central' and excluido_em is null order by recebida_em desc limit 1) is distinct from 'nao' then
+          raise exception 'FALHOU 7a, %: a recusa foi para a mais antiga', x.nome;
         end if;
       end loop;
       raise exception 'desfaz' using errcode = 'P0560';
     exception when sqlstate 'P0560' then null;
     end;
   end loop;
-  raise notice 'o "não quero" passa da resposta da fila para a da Copies; só "interessado" desbloqueia';
+  raise notice 'o "não quero" da fila só sai com o "interessado" da mesma resposta: 25 casos, dois dias seguidos';
 end $t$;
 
 -- 8. A pessoa entra depois na Copies: a cópia acha a mesma inscrição, passa a mandar nela, e a fila para -------------------
@@ -615,7 +777,7 @@ end $t$;
 
 -- 9. Cadência fechada, aba do outro tipo e pessoa com pedido de exclusão ----------------------------------------------------
 do $t$
-declare r jsonb; v_antes text; v_ok boolean; v_cad bigint := (select cadencia_id from banco_central.abas_fila where aba = 'Fila | Sinais CMO');
+declare r jsonb; v_antes text; v_ok boolean; v_caso text; v_cad bigint := (select cadencia_id from banco_central.abas_fila where aba = 'Fila | Sinais CMO');
 begin
   begin perform banco_central.fila_grava_cadencia('Fila | Direito USP', '[]'::jsonb); v_ok := false; exception when raise_exception then v_ok := true; end;
   if not v_ok then raise exception 'FALHOU: a aba de seleção passou pela função de cadência'; end if;
@@ -628,9 +790,18 @@ begin
     pg_temp.linha('x', 'enviado', pg_temp.dm(5) || ' · Convite de conexão enviado', '', '', 'https://www.linkedin.com/in/pedido-de-exclusao-teste')), null, false);
   if r#>>'{contagens,fora_por_lapide}' is distinct from '1' or r#>>'{contagens,sem_pessoa}' is distinct from '0' then raise exception 'FALHOU a pessoa com pedido de exclusão: %', pg_temp.cont(r); end if;
 
-  update banco_central.cadencias set fechada_em = now() where id = v_cad;
-  v_antes := pg_temp.retrato();
-  r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', (select l from dia1), null, false);
-  if pg_temp.retrato() is distinct from v_antes or r#>>'{avisos,0,tipo}' is distinct from 'cadencia_fechada_ou_excluida' then raise exception 'FALHOU a cadência fechada: %', r->'avisos'; end if;
-  raise notice 'cadência fechada, aba do outro tipo e pedido de exclusão: nada é gravado';
+  foreach v_caso in array array['cadência fechada', 'cadência excluída', 'estratégia excluída'] loop
+    begin
+      if v_caso = 'cadência fechada' then update banco_central.cadencias set fechada_em = now() where id = v_cad;
+      elsif v_caso = 'cadência excluída' then update banco_central.cadencias set excluido_em = now() where id = v_cad;
+      else update banco_central.estrategias set excluido_em = now() where id = (select estrategia_id from banco_central.cadencias where id = v_cad);
+      end if;
+      v_antes := pg_temp.retrato();
+      r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', (select l from dia1), null, false);
+      if pg_temp.retrato() is distinct from v_antes or r#>>'{avisos,0,tipo}' is distinct from 'cadencia_fechada_ou_excluida' then raise exception 'FALHOU %: %', v_caso, r->'avisos'; end if;
+      raise exception 'desfaz' using errcode = 'P0560';
+    exception when sqlstate 'P0560' then null;
+    end;
+  end loop;
+  raise notice 'cadência fechada ou excluída, aba do outro tipo e pedido de exclusão: nada é gravado';
 end $t$;
