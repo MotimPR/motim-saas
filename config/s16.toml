@@ -1,0 +1,24 @@
+# S16 do motor de sinais: vagas de marketing, comunicação e conteúdo. Lido por motim_crawler/s16/__main__.py.
+# O desenho e as decisões estão no vault, na nota "Motor de sinais - captação do S16".
+
+[user_agent]
+# O mesmo contato do S10. Com "a definir", nenhum pedido sai e o comando para com o código 7.
+contato = "ola@motim.cc"
+
+[coleta]
+# Volume baixo (decisão de 24/12/2026): um pedido por vez, com pausa. Batido um teto, a leitura conta como falha.
+intervalo_host_segundos = 2.0
+timeout_segundos = 30.0
+teto_pedidos = 200
+teto_bytes = 60_000_000
+
+[solides]
+url = "https://mcp.solides.com.br/ats/candidate"
+dias = 90
+por_pagina = 50
+teto_paginas_por_termo = 50
+# Os termos da seção 4.1 da nota. A busca ignora acento e maiúscula e lê o título e a descrição; quem decide é a regra
+# de palavras, no título. "PR" e "RP" vão com um cargo: soltos, trazem 57 mil e 7 mil vagas (Paraná e Ribeirão Preto).
+termos = ["marketing", "mkt", "branding", "brand", "marca", "publicidade", "comunicação", "communications",
+          "relações públicas", "public relations", "imprensa", "analista de PR", "analista de RP", "conteúdo", "content",
+          "social media", "mídias sociais", "redes sociais", "redator", "copywriter", "jornalista", "editorial"]
