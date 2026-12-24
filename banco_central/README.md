@@ -122,7 +122,7 @@ Todo membro vê e lança as matérias de todos os clientes (decisão do Felipe, 
 
 `clipping.listar_materias` não muda: a tela passa ao tier efetivo no MOT-519, e a matriz de veículos entra no MOT-517 (com a chave secreta, direto nas tabelas; o histórico registra). A chave secreta insere e troca setores; nas exceções insere sem `definido_por` e troca só tier, subtipo, motivo e `definido_em`, nunca a chave da exceção nem o autor; não apaga exceção. Quem aplica a migração precisa de BYPASSRLS, porque o histórico tem RLS forçada: o topo do arquivo confere e aborta sem ele.
 
-**Entrevista, porta-voz e pauta** (`saas_clipping_5_entrevista_porta_voz_pauta`, MOT-512; `migracoes/a_aplicar/saas_clipping_5_entrevista_porta_voz_pauta.sql`, a aplicar depois da 4). Decisões D5, D10 e D11 do Felipe (18/12/2026):
+**Entrevista, porta-voz e pauta** (`saas_clipping_5_entrevista_porta_voz_pauta`, MOT-512; `migracoes/20261224175929_saas_clipping_5_entrevista_porta_voz_pauta.sql`, aplicada em 24/12/2026). Decisões D5, D10 e D11 do Felipe (18/12/2026):
 
 - `clipping.materias` ganha `participacao` (`entrevista`, `citacao_de_material`, `mencao`, `artigo_assinado`; nulo é "não classificada", nunca "não foi entrevista") e `pauta_id`. Os textos livres `porta_voz` e `pauta` ficam como legado, sem conversão;
 - `clipping.porta_vozes` (nome e cargo) e `clipping.pautas` (nome e origem: `proativa`, `reativa`, `oportunidade`, `espontanea`): os cadastros por cliente, que entram por dado. `clipping.materia_porta_vozes` liga a matéria a vários porta-vozes, cada um com um papel (`entrevistado`, `citado_de_material`, `autor`, `mencionado`);
@@ -145,7 +145,7 @@ python -I banco_central/testes/saas_clipping/mutantes_5.py    # um container só
 
 O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar.
 
-**Audiência dos veículos** (`saas_clipping_6_audiencia_dos_veiculos`, MOT-514; `migracoes/a_aplicar/saas_clipping_6_audiencia_dos_veiculos.sql`, a aplicar; não depende da 4 nem da 5). Decisões do Felipe de 18/12/2026 (D7) e 23/12/2026:
+**Audiência dos veículos** (`saas_clipping_6_audiencia_dos_veiculos`, MOT-514; `migracoes/20261224004810_saas_clipping_6_audiencia_dos_veiculos.sql`, aplicada em 24/12/2026, antes da 7 e da 4). Decisões do Felipe de 18/12/2026 (D7) e 23/12/2026:
 
 - `clipping.veiculo_audiencia`: uma medição por veículo, métrica, fonte e mês, com listas fechadas de métrica e de fonte. Valor de planilha não entra. A `service_role` lê e insere, sem update nem delete;
 - `clipping.listar_audiencias(marca)`: as medições dos veículos com matéria não excluída do cliente, só para membro. Qual medição vale no mês e o que se soma é regra do app (`app/src/links/mes.ts`).

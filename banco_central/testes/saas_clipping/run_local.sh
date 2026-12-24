@@ -196,7 +196,7 @@ case " $ensaios " in *" 4 "*)
 esac
 case " $ensaios " in *" 5 "*)
   case " $ensaios " in *" 4 "*) ;; *) echo "o ensaio 5 pede o 4 na mesma chamada: run_local.sh 4 5"; exit 2 ;; esac
-  rodar -1 < "$mig/a_aplicar/saas_clipping_5_entrevista_porta_voz_pauta.sql"
+  rodar -1 < "$mig/20261224175929_saas_clipping_5_entrevista_porta_voz_pauta.sql"
   { rodar < "$aqui/5_entrevista_porta_voz_pauta.sql" 2>&1 || true; } | conferir 5 12 || rc=1
   # O ensaio 2 de novo, sobre as funções recriadas. O c2 e o c4 contam as funções e as tabelas de quando só havia a
   # saas_clipping_2 (a 4 e a 5 criaram outras): são os dois únicos que têm de falhar. O veículo de teste dele nasce com
@@ -222,7 +222,7 @@ case " $ensaios " in *" 6 "*)
     rodar < "$aqui/3_semente_veiculos.sql"
     rodar -1 < "$mig/20261218130224_saas_clipping_3_veiculos_sem_caixa.sql" ;;
   esac
-  rodar -1 < "${MIGRACAO6:-$mig/a_aplicar/saas_clipping_6_audiencia_dos_veiculos.sql}"
+  rodar -1 < "${MIGRACAO6:-$mig/20261224004810_saas_clipping_6_audiencia_dos_veiculos.sql}"
   { rodar < "$aqui/6_audiencia_dos_veiculos.sql" 2>&1 || true; } | conferir 6 10 || rc=1 ;;
 esac
 case " $ensaios " in *" 7 "*)
