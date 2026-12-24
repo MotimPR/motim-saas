@@ -8,8 +8,8 @@
 --   4 ajustar (no toque, com a célula vazia na Central) e 5 cortar, e o texto muda: também voltam
 --   6 enviado no Cockpit, com hora                  7 não enviado no Cockpit, e a Central diz enviado
 --   8 aprovado e enviado no Cockpit, e o texto muda: a aprovação volta, o envio fica
--- Depois: a marca feita durante a cópia (duas sessões), a cadência fechada, a aba de fila e as travas da migração, que o
--- roda.sh passa em MIGRACAO_21. Mutantes: mutantes_5.py.
+-- Depois: a marca feita durante a cópia (duas sessões), a aba de fila, a Copies que assume quem a fila gravou, a cadência
+-- fechada e as travas da migração, que o roda.sh passa em MIGRACAO_21. Mutantes: mutantes_5.py.
 \set ON_ERROR_STOP on
 \set mig `cat "$MIGRACAO_21"`
 select set_config('teste.mig', :'mig', false) is not null as migracao_lida \gset
@@ -256,6 +256,89 @@ do $t$ begin
   perform pg_temp.fila();
   perform pg_temp.confere('fila, dia 5: só o envio diferente', pg_temp.le_fila(), 'enviado|10|00:00|com');
   raise notice 'a aba de fila respeita a marca de envio';
+end $t$;
+
+-- A Copies assume quem a fila gravou ----------------------------------------------------------------------------------------
+-- As duas pessoas da fila entram na Copies com a copy escrita. "Pessoa Fila" tem só o toque 1, com o envio por marcar.
+-- "Pessoa Fila Dois" tem um caso por toque:
+--   1 a Central diz não enviado, sem data: ficam o envio e a data da fila     2 enviado, com outra data: vale a Central
+--   3 enviado sem a data: fica a data da fila      4 o Cockpit diz não enviado e a Central, enviado: fica o do Cockpit
+--   5 o toque da fila que não está como enviado: segue a Central
+--   6 e 7 são só da Copies: um deixa de estar enviado e volta a planejado; o outro perde só a data, e ela fica
+create temp table copies_fila (pessoa text, n smallint, envio text, dia int, texto text default 'Texto 1', primary key (pessoa, n));   -- dia: há quantos dias
+create function pg_temp.dia(n int) returns date language sql as $$ select (now() at time zone 'America/Sao_Paulo')::date - n $$;
+create function pg_temp.grava_fila() returns jsonb language sql as $$
+  select banco_central.fila_grava_cadencia('Fila | Teste 562', jsonb_agg(jsonb_build_object('id', '', 'campos', jsonb_build_object('andamento', 'enviado',
+    'primeiro_toque', '', 'linkedin', 'https://www.linkedin.com/in/' || x.slug, 'observacao', x.obs))), null, false)->'contagens'
+    from (values ('pessoa-fila-562', to_char(pg_temp.dia(10), 'DD/MM') || ' · LinkedIn 1 enviado'),
+                 ('pessoa-fila-dois', (select string_agg(to_char(pg_temp.dia(10 - k), 'DD/MM') || ' · LinkedIn ' || k || ' enviado', E'\n') from generate_series(1, 5) k))) x(slug, obs) $$;
+create function pg_temp.carga_copies() returns jsonb language sql as $$
+  select banco_central.carga_central_diaria(jsonb_set(pg_temp.payload(), '{abas,0,inscricoes}', (select jsonb_agg(jsonb_build_object(
+    'cadencia', 'Cadência da fila', 'nome', x.pessoa, 'andamento', 'Em trabalho', 'slug', x.slug, 'ref', 'Aba de teste!' || x.slug,
+    'toques', (select jsonb_agg(jsonb_build_object('nome', 'Toque ' || c.n, 'toque_n', c.n, 'texto', c.texto, 'canal', 'LinkedIn', 'aprovacao', 'Aprovado',
+                 'envio', c.envio, 'enviado_em', pg_temp.dia(c.dia), 'ref', 'Aba de teste!' || x.slug || c.n) order by c.n) from copies_fila c where c.pessoa = x.pessoa)))
+    from (values ('Pessoa Fila', 'pessoa-fila-562'), ('Pessoa Fila Dois', 'pessoa-fila-dois')) x(pessoa, slug))), 'teste MOT-562') $$;
+-- toque:envio:há quantos dias:origem:de quem é a linha ('-' é sem data)
+create function pg_temp.le_pessoa(p_nome text) returns text language sql as $$
+  select string_agg(concat_ws(':', t.toque_n, t.envio, coalesce((pg_temp.dia(0) - (t.enviado_em at time zone 'America/Sao_Paulo')::date)::text, '-'), t.fonte,
+                              split_part(t.fonte_ref, ' ', 1)), ' ' order by t.toque_n)
+    from banco_central.toques t join banco_central.inscricoes i on i.id = t.inscricao_id join banco_central.pessoas p on p.id = i.pessoa_id
+   where p.nome = p_nome and t.excluido_em is null $$;
+create function pg_temp.motivo_s01() returns text language sql as $$
+  select coalesce(a.motivo_fora, 'elegivel') from banco_central.v_s01_avaliacao a join banco_central.pessoas p on p.id = a.pessoa_id where p.nome = 'Pessoa Fila' $$;
+
+insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url)
+select 'linkedin:pessoa-fila-dois', 'Pessoa Fila Dois', 'CMO', empresa_id, 'https://www.linkedin.com/in/pessoa-fila-dois' from banco_central.pessoas where nome = 'Pessoa Fila';
+update banco_central.abas_fila set passos = (select jsonb_agg(jsonb_build_object('rotulo', 'LinkedIn ' || k, 'toque_n', k, 'canal', 'LinkedIn')) from generate_series(1, 5) k)
+ where aba = 'Fila | Teste 562';
+insert into copies_fila (pessoa, n, envio, dia) values ('Pessoa Fila', 1, 'planejado', null),
+  ('Pessoa Fila Dois', 1, 'nao_enviado', null), ('Pessoa Fila Dois', 2, 'enviado', 3), ('Pessoa Fila Dois', 3, 'enviado', null), ('Pessoa Fila Dois', 4, 'enviado', 2),
+  ('Pessoa Fila Dois', 5, 'planejado', 1), ('Pessoa Fila Dois', 6, 'enviado', 4), ('Pessoa Fila Dois', 7, 'enviado', 4);
+do $t$
+declare
+  c_um constant text := '1:enviado:10:central_fila:Aba';
+  c_dois constant text := '1:enviado:9:central_fila:Aba 2:enviado:3:central_fila:Aba 3:enviado:7:central_fila:Aba 4:nao_enviado:6:central_fila:Aba '
+                          || '5:planejado:1:central_fila:Aba 6:enviado:4:central:Aba 7:enviado:4:central:Aba';
+  v_antes text; v_motivo text;
+begin
+  perform pg_temp.grava_fila();
+  perform pg_temp.confere('fila grava as duas', pg_temp.le_pessoa('Pessoa Fila Dois'), '1:enviado:9:central_fila:Fila 2:enviado:8:central_fila:Fila '
+    || '3:enviado:7:central_fila:Fila 4:enviado:6:central_fila:Fila 5:enviado:5:central_fila:Fila');
+  perform pg_temp.confere('S01, antes da Copies', pg_temp.motivo_s01(), 'abordado_nos_ultimos_180_dias');
+  -- sem o toque enviado, a mesma pessoa é elegível: é o que a cópia fazia com ela
+  begin
+    update banco_central.toques set envio = 'planejado', enviado_em = null where fonte = 'central_fila';
+    v_motivo := pg_temp.motivo_s01();
+    raise exception using errcode = 'P0562', message = 'desfaz';
+  exception when sqlstate 'P0562' then null;
+  end;
+  perform pg_temp.confere('S01, controle sem o envio', v_motivo, 'elegivel');
+  update banco_central.toques t set envio = 'nao_enviado', envio_cockpit_por = case when t.toque_n = 4 then 'time@teste' end,
+    envio_cockpit_em = case when t.toque_n = 4 then now() end
+   from banco_central.inscricoes i join banco_central.pessoas p on p.id = i.pessoa_id
+   where i.id = t.inscricao_id and p.nome = 'Pessoa Fila Dois' and t.toque_n in (4, 5);
+
+  -- dia 1 da Copies: ela assume as linhas (a referência muda), e a origem continua a da fila
+  perform pg_temp.carga_copies();
+  perform pg_temp.confere('Copies, dia 1', pg_temp.le_pessoa('Pessoa Fila'), c_um);
+  perform pg_temp.confere('Copies, dia 1', pg_temp.le_pessoa('Pessoa Fila Dois'), c_dois);
+  perform pg_temp.confere('S01, Copies dia 1', pg_temp.motivo_s01(), 'abordado_nos_ultimos_180_dias');
+  -- dia 2: a mesma Copies e a mesma fila. Nada é regravado
+  v_antes := pg_temp.retrato();
+  perform pg_temp.confere('a fila parou', pg_temp.grava_fila()->>'ja_na_cadencia', '2');
+  perform pg_temp.carga_copies();
+  perform pg_temp.confere('Copies, dia 2', pg_temp.retrato(), v_antes);
+end $t$;
+-- dia 3: o texto de todos muda, então todas as linhas são regravadas; 2 e 6 deixam de estar enviados, e 7 perde a data
+update copies_fila set texto = 'Texto 2', envio = case when n in (2, 6) then 'planejado' else envio end, dia = case when n in (2, 6, 7) then null else dia end;
+do $t$ begin
+  perform pg_temp.carga_copies();
+  perform pg_temp.confere('Copies, dia 3', pg_temp.le_pessoa('Pessoa Fila'), '1:enviado:10:central_fila:Aba');
+  -- 2 é o limite escrito no cabeçalho: a Central desmarcou, e o envio que a fila gravou continua
+  perform pg_temp.confere('Copies, dia 3', pg_temp.le_pessoa('Pessoa Fila Dois'), '1:enviado:9:central_fila:Aba 2:enviado:3:central_fila:Aba '
+    || '3:enviado:7:central_fila:Aba 4:nao_enviado:6:central_fila:Aba 5:planejado:1:central_fila:Aba 6:planejado:-:central:Aba 7:enviado:4:central:Aba');
+  perform pg_temp.confere('S01, Copies dia 3', pg_temp.motivo_s01(), 'abordado_nos_ultimos_180_dias');
+  raise notice 'a Copies assume, e o envio que a fila gravou fica';
 end $t$;
 
 -- A cadência fechada ------------------------------------------------------------------------------------------------------
