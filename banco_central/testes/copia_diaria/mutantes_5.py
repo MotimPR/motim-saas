@@ -28,8 +28,20 @@ def dos_dois(nome, molde, mutado):
 MUTANTES = [
     # a decisão do Cockpit
     *dos_dois("marca_nao_protege", "case when @v.aprovacao_cockpit_em is not null and not v_volta then @v.aprovacao\n", "case when false then @v.aprovacao\n"),
-    *dos_dois("texto_novo_continua_aprovado", "v_volta := @v.aprovacao_cockpit_em is not null and @v.texto is distinct from @l->>'texto';", "v_volta := false;"),
-    *dos_dois("volta_sem_marca", "v_volta := @v.aprovacao_cockpit_em is not null and @v.texto", "v_volta := @v.texto"),
+    ("texto_novo_continua_aprovado_copy", "v_volta := vc.aprovacao_cockpit_em is not null and vc.texto is distinct from c->>'texto';", "v_volta := false;"),
+    ("texto_novo_continua_aprovado_toque", "and (vt.texto is distinct from t->>'texto' or coalesce(", "and (false or coalesce("),
+    ("volta_sem_marca_copy", "v_volta := vc.aprovacao_cockpit_em is not null and vc.texto", "v_volta := vc.texto"),
+    ("volta_sem_marca_toque", "v_volta := vt.aprovacao_cockpit_em is not null and v_env", "v_volta := v_env"),
+    # a mensagem já enviada
+    ("enviada_volta", "v_volta := vt.aprovacao_cockpit_em is not null and v_env is distinct from 'enviado'\n", "v_volta := vt.aprovacao_cockpit_em is not null\n"),
+    ("enviada_pelo_que_estava_no_banco", "is not null and v_env is distinct from 'enviado'\n", "is not null and vt.envio is distinct from 'enviado'\n"),
+    ("enviada_pela_central", "is not null and v_env is distinct from 'enviado'\n", "is not null and t->>'envio' is distinct from 'enviado'\n"),
+    ("envio_desfeito_aprova_o_texto_novo", "coalesce(vt.texto_mudou_em > vt.aprovacao_cockpit_em, false)", "false"),
+    ("envio_desfeito_ignora_a_decisao_nova", "coalesce(vt.texto_mudou_em > vt.aprovacao_cockpit_em, false)", "vt.texto_mudou_em is not null"),
+    ("texto_que_nunca_mudou_perde_a_marca", "coalesce(vt.texto_mudou_em > vt.aprovacao_cockpit_em, false)", "vt.texto_mudou_em > vt.aprovacao_cockpit_em"),
+    ("texto_mudou_na_hora_do_comeco", "then clock_timestamp() else texto_mudou_em end", "then now() else texto_mudou_em end"),
+    ("texto_mudou_sempre", "texto_mudou_em = case when vt.texto is distinct from t->>'texto' then", "texto_mudou_em = case when true then"),
+    ("texto_mudou_some", "then clock_timestamp() else texto_mudou_em end", "then clock_timestamp() end"),
     ("volta_dura_um_dia_copy", "v_vista := case when v_volta then c->>'aprovacao'\n", "v_vista := case when v_volta then null\n"),
     ("volta_dura_um_dia_toque", "v_vista := case when v_volta then coalesce(t->>'aprovacao', '')\n", "v_vista := case when v_volta then null\n"),
     ("vista_sem_celula_vazia", "v_vista := case when v_volta then coalesce(t->>'aprovacao', '')\n", "v_vista := case when v_volta then t->>'aprovacao'\n"),
@@ -40,11 +52,11 @@ MUTANTES = [
     ("aguardando_errado_copy", "then 'aguardando' else", "then 'pendente' else"),
     ("aguardando_errado_toque", "then 'Aguardando aprovação' else", "then 'aguardando' else"),
     ("marca_fica_no_texto_novo_copy", "          aprovacao_cockpit_por = case when not v_volta then aprovacao_cockpit_por end,\n          aprovacao_cockpit_em = case when not v_volta then aprovacao_cockpit_em end,\n$n$", "$n$"),
-    ("marca_fica_no_texto_novo_toque", "            aprovacao_cockpit_por = case when not v_volta then aprovacao_cockpit_por end,\n            aprovacao_cockpit_em = case when not v_volta then aprovacao_cockpit_em end,\n            envio", "            envio"),
+    ("marca_fica_no_texto_novo_toque", "            aprovacao_cockpit_por = case when not v_volta then aprovacao_cockpit_por end,\n            aprovacao_cockpit_em = case when not v_volta then aprovacao_cockpit_em end,\n            -- a hora", "            -- a hora"),
     ("marca_sempre_sai_copy", "          aprovacao_cockpit_por = case when not v_volta then aprovacao_cockpit_por end,\n          aprovacao_cockpit_em = case when not v_volta then aprovacao_cockpit_em end,\n$n$",
      "          aprovacao_cockpit_por = null, aprovacao_cockpit_em = null,\n$n$"),
-    ("marca_sempre_sai_toque", "            aprovacao_cockpit_por = case when not v_volta then aprovacao_cockpit_por end,\n            aprovacao_cockpit_em = case when not v_volta then aprovacao_cockpit_em end,\n            envio",
-     "            aprovacao_cockpit_por = null, aprovacao_cockpit_em = null,\n            envio"),
+    ("marca_sempre_sai_toque", "            aprovacao_cockpit_por = case when not v_volta then aprovacao_cockpit_por end,\n            aprovacao_cockpit_em = case when not v_volta then aprovacao_cockpit_em end,\n            -- a hora",
+     "            aprovacao_cockpit_por = null, aprovacao_cockpit_em = null,\n            -- a hora"),
     # o que dispara a gravação
     ("dispara_pela_central_copy", "or vc.aprovacao is distinct from v_apr\n", "or vc.aprovacao is distinct from c->>'aprovacao'\n"),
     ("dispara_pela_central_toque", "or vt.aprovacao is distinct from v_apr or", "or vt.aprovacao is distinct from t->>'aprovacao' or"),
@@ -53,7 +65,7 @@ MUTANTES = [
     # o envio
     ("envio_nao_protege", "v_env := case when vt.envio_cockpit_em is not null or v_da_fila then", "v_env := case when v_da_fila then"),
     ("data_nao_protege", "v_env_em := case when vt.envio_cockpit_em is not null or v_da_fila then", "v_env_em := case when v_da_fila then"),
-    ("envio_volta_com_o_texto", "v_env := case when vt.envio_cockpit_em is not null or", "v_env := case when (vt.envio_cockpit_em is not null and not v_volta) or"),
+    ("envio_volta_com_o_texto", "v_env := case when vt.envio_cockpit_em is not null or", "v_env := case when (vt.envio_cockpit_em is not null and vt.texto is not distinct from t->>'texto') or"),
     ("envio_pela_marca_da_aprovacao", "v_env := case when vt.envio_cockpit_em is not null or", "v_env := case when vt.aprovacao_cockpit_em is not null or"),
     ("aprovacao_pela_marca_do_envio", "v_apr := case when vt.aprovacao_cockpit_em is not null and not v_volta then", "v_apr := case when coalesce(vt.aprovacao_cockpit_em, vt.envio_cockpit_em) is not null and not v_volta then"),
     # o envio que a fila gravou: fica até a Central confirmar com a data

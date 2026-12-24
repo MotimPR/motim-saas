@@ -7,9 +7,9 @@
 --   3 aprovado, e o texto muda: volta a aguardar, e o "Aprovado" que já estava na Central não aprova o texto novo
 --   4 ajustar (no toque, com a célula vazia na Central) e 5 cortar, e o texto muda: também voltam
 --   6 enviado no Cockpit, com hora                  7 não enviado no Cockpit, e a Central diz enviado
---   8 aprovado e enviado no Cockpit, e o texto muda: a aprovação volta, o envio fica
--- Depois: a marca feita durante a cópia (duas sessões), a aba de fila, a Copies que assume quem a fila gravou, a cadência
--- fechada e as travas da migração, que o roda.sh passa em MIGRACAO_21. Mutantes: mutantes_5.py.
+--   8 aprovado e enviado no Cockpit, e o texto muda: a aprovação e o envio ficam, porque a mensagem já saiu
+-- Depois: a marca feita durante a cópia (duas sessões), a aba de fila, a Copies que assume quem a fila gravou, a
+-- mensagem já enviada, a cadência fechada e as travas da migração, que o roda.sh passa em MIGRACAO_21. Mutantes: mutantes_5.py.
 \set ON_ERROR_STOP on
 \set mig `cat "$MIGRACAO_21"`
 select set_config('teste.mig', :'mig', false) is not null as migracao_lida \gset
@@ -114,14 +114,14 @@ declare
     ['toque', '5', 'Texto 2|LinkedIn|Aguardando aprovação|Aguardando aprovação|-|planejado|10/12 00:00|-'],
     ['toque', '6', 'Texto 2|E-mail|Aguardando aprovação|-|-|enviado|12/12 14:35|time@teste'],
     ['toque', '7', 'Texto 1|LinkedIn|Aprovado|-|-|nao_enviado|-|time@teste'],
-    ['toque', '8', 'Texto 2|LinkedIn|Aguardando aprovação|Aprovado|-|enviado|12/12 09:10|time@teste']];
+    ['toque', '8', 'Texto 2|LinkedIn|Aprovado|-|time@teste|enviado|12/12 09:10|time@teste']];
   v_cont jsonb; v_antes text;
 begin
   v_cont := pg_temp.carga();
   perform pg_temp.confere_dia('dia 2', c_dia2);
   perform pg_temp.confere('dia 2, contagens', v_cont::text, jsonb_build_object(
     'copies_alteradas', 5, 'copies_do_cockpit', 1, 'copies_diferentes_da_central', 3, 'copies_voltaram_a_aguardar', 3,
-    'toques_alterados', 7, 'toques_do_cockpit', 4, 'toques_diferentes_da_central', 6, 'toques_voltaram_a_aguardar', 4)::text);
+    'toques_alterados', 7, 'toques_do_cockpit', 4, 'toques_diferentes_da_central', 6, 'toques_voltaram_a_aguardar', 3)::text);
 
   -- Dia 3: a mesma Central. Nada muda, e o "Aprovado" que já estava lá não aprova o texto novo
   v_antes := pg_temp.retrato();
@@ -363,6 +363,64 @@ begin
   raise notice 'a Copies assume, e o envio que a fila gravou fica até a Central confirmar';
 end $t$;
 
+-- A mensagem já enviada ----------------------------------------------------------------------------------------------------
+-- Aprovadas no Cockpit no dia 1, com o Texto 1. Na Central:
+--   1 enviada, e o texto muda no dia 2: fica aprovada. No dia 4 o envio é desfeito: volta, porque ninguém aprovou o Texto 2
+--   2 planejada, e no dia 2 o texto muda e ela é enviada: fica. Aprovada de novo no dia 3; o envio desfeito não a derruba
+--   3 enviada só pela marca do Cockpit: fica, como a 1, até a marca do envio ser desfeita no dia 4
+--   4 planejada, e o texto muda: volta no dia 2                 5 enviada, e o texto e o envio mudam juntos no dia 2: volta
+--   6 enviada, e só o canal muda, no dia 2: o texto aprovado é o mesmo, e o envio desfeito no dia 4 não a derruba
+create temp table enviadas (n smallint primary key, texto text default 'Texto 1', canal text default 'LinkedIn', envio text);
+insert into enviadas (n, envio) values (1, 'enviado'), (2, 'planejado'), (3, 'planejado'), (4, 'planejado'), (5, 'enviado'), (6, 'enviado');
+create function pg_temp.carga_enviadas() returns text language sql as $$
+  select coalesce(banco_central.carga_central_diaria(jsonb_set(pg_temp.payload(), '{abas,0,inscricoes}', jsonb_build_array(jsonb_build_object(
+    'cadencia', 'Cadência da fila', 'nome', 'Pessoa Enviada', 'andamento', 'Em trabalho', 'slug', 'pessoa-enviada', 'ref', 'Aba de teste!E',
+    'toques', (select jsonb_agg(jsonb_build_object('nome', 'Toque ' || n, 'toque_n', n, 'texto', texto, 'canal', canal, 'aprovacao', 'Em elaboração',
+                 'envio', envio, 'enviado_em', case when envio = 'enviado' then '2026-12-11' end, 'ref', 'Aba de teste!E' || n) order by n) from enviadas)))),
+    'teste MOT-562')#>>'{contagens,toques_voltaram_a_aguardar}', '0') $$;
+create function pg_temp.toques_enviados() returns setof banco_central.toques language sql as $$
+  select t.* from banco_central.toques t join banco_central.inscricoes i on i.id = t.inscricao_id join banco_central.pessoas p on p.id = i.pessoa_id where p.nome = 'Pessoa Enviada' $$;
+-- toque:aprovação:envio
+create function pg_temp.le_enviadas() returns text language sql as $$
+  select string_agg(concat_ws(':', toque_n, case when aprovacao = 'Aprovado' and aprovacao_cockpit_por = 'time@teste' then 'aprovada'
+                                                 when aprovacao = 'Aguardando aprovação' and aprovacao_cockpit_por is null then 'aguarda' else aprovacao end, envio), ' ' order by toque_n)
+    from pg_temp.toques_enviados() $$;
+create function pg_temp.aprova_enviadas(p_n int[]) returns void language sql as $$
+  update banco_central.toques set aprovacao = 'Aprovado', aprovacao_cockpit_por = 'time@teste', aprovacao_cockpit_em = clock_timestamp()
+   where toque_n = any (p_n) and id in (select id from pg_temp.toques_enviados()) $$;
+do $t$ begin
+  perform pg_temp.carga_enviadas();
+  -- a decisão e a cópia do dia 2 na mesma transação: é a tela que decide com a cópia já em andamento
+  perform pg_temp.aprova_enviadas('{1,2,3,4,5,6}');
+  update banco_central.toques set envio = 'enviado', enviado_em = '2026-12-12 09:10-03', envio_cockpit_por = 'time@teste', envio_cockpit_em = now()
+   where toque_n = 3 and id in (select id from pg_temp.toques_enviados());
+  update enviadas set texto = 'Texto 2' where n <> 6;
+  update enviadas set canal = 'E-mail' where n = 6;
+  update enviadas set envio = case n when 2 then 'enviado' else 'planejado' end where n in (2, 5);
+  perform pg_temp.confere('enviadas, dia 2, voltaram', pg_temp.carga_enviadas(), '2');
+  perform pg_temp.confere('enviadas, dia 2', pg_temp.le_enviadas(),
+    '1:aprovada:enviado 2:aprovada:enviado 3:aprovada:enviado 4:aguarda:planejado 5:aguarda:planejado 6:aprovada:enviado');
+end $t$;
+do $t$
+declare v_antes text := pg_temp.retrato();
+begin
+  -- dia 3: a mesma Central
+  perform pg_temp.confere('enviadas, dia 3, voltaram', pg_temp.carga_enviadas(), '0');
+  perform pg_temp.confere('enviadas, dia 3, nada muda', pg_temp.retrato(), v_antes);
+  perform pg_temp.aprova_enviadas('{2}');
+  -- dia 4: os envios são desfeitos
+  update enviadas set envio = 'planejado';
+  update banco_central.toques set envio_cockpit_por = null, envio_cockpit_em = null where toque_n = 3 and id in (select id from pg_temp.toques_enviados());
+  perform pg_temp.confere('enviadas, dia 4, voltaram', pg_temp.carga_enviadas(), '2');
+  perform pg_temp.confere('enviadas, dia 4', pg_temp.le_enviadas(),
+    '1:aguarda:planejado 2:aprovada:planejado 3:aguarda:planejado 4:aguarda:planejado 5:aguarda:planejado 6:aprovada:planejado');
+  -- dia 5: quem voltou continua aguardando
+  v_antes := pg_temp.retrato();
+  perform pg_temp.confere('enviadas, dia 5, voltaram', pg_temp.carga_enviadas(), '0');
+  perform pg_temp.confere('enviadas, dia 5, nada muda', pg_temp.retrato(), v_antes);
+  raise notice 'a mensagem já enviada não volta a aguardar, a não ser que o envio seja desfeito';
+end $t$;
+
 -- A cadência fechada ------------------------------------------------------------------------------------------------------
 -- 1 tem marca diferente da Central; 3 tem marca, e o texto muda depois do fechamento. O toque 1 passa por envio da fila que
 -- a Central confirma: com a cadência fechada, a origem não muda e não vira divergência
@@ -399,7 +457,7 @@ begin
       ('sem a repositorio_20', 'drop function banco_central.fila_grava_cadencia(text,jsonb,bigint,boolean)', 'repositorio_21: aplique antes a repositorio_20%'),
       ('função diferente da esperada', 'alter table banco_central.copies drop column aprovacao_cockpit_por, drop column aprovacao_cockpit_em, drop column aprovacao_vista;
          alter table banco_central.toques drop column aprovacao_cockpit_por, drop column aprovacao_cockpit_em, drop column aprovacao_vista,
-           drop column envio_cockpit_por, drop column envio_cockpit_em', 'repositorio_21: trecho 2 de %carga_central_diaria%aparece 0 vez%')) x(nome, mexe, esperado) loop
+           drop column texto_mudou_em, drop column envio_cockpit_por, drop column envio_cockpit_em', 'repositorio_21: trecho 2 de %carga_central_diaria%aparece 0 vez%')) x(nome, mexe, esperado) loop
     v_msg := 'sem erro';
     begin
       execute v.mexe;
