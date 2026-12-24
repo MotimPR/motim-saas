@@ -104,6 +104,9 @@ motor.MUTANTES = [
     ("grant_update", "grant insert (site, base) on", "grant insert (site, base), update (site) on"),
     ("grant_update_valor", "grant insert (site, base) on", "grant insert (site, base), update (valor) on"),
     ("grant_update_base", "grant insert (site, base) on", "grant insert (site, base), update (base) on"),
+    *((f"grant_update_{c}", "grant insert (site, base) on", f"grant insert (site, base), update ({c}) on")
+      for c in ("id", "veiculo_id", "metrica", "mes_referencia", "fonte", "criado_em")),
+    ("grant_insert_id", "grant insert (site, base) on", "grant insert (site, base, id) on"),
     ("grant_criado_em", "grant insert (site, base) on", "grant insert (site, base, criado_em) on"),
     ("rls_desligada", "grant insert (site, base) on clipping.veiculo_audiencia to service_role;\n", "grant insert (site, base) on clipping.veiculo_audiencia to service_role;\nalter table clipping.veiculo_audiencia disable row level security;\n"),
     ("rls_nao_forcada", "grant insert (site, base) on clipping.veiculo_audiencia to service_role;\n", "grant insert (site, base) on clipping.veiculo_audiencia to service_role;\nalter table clipping.veiculo_audiencia no force row level security;\n"),

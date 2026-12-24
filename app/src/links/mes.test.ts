@@ -237,6 +237,12 @@ describe("cada site conta uma vez (MOT-541)", () => {
     expect(r).toMatchObject({ valor: 30, semDado: 1 });
   });
 
+  it("portal com matéria e sem medição nenhuma não tira a parte da conta, e aparece como sem dado", () => {
+    const ms = [m(1, { veiculo: "Portal" }), m(2, { veiculo: "Folha" })];
+    const parte = a("Folha", "folha.portal.example", 30);
+    expect(indicadoresDoMes(ms, "2026-10", [parte]).audiencia).toEqual({ valor: 30, veiculos: 2, semDado: 1, soOutraMedida: 0, meses: ["2026-10"] });
+  });
+
   it("zero medido é sem dado, não volta para a medição mais velha nem conta como outra medida", () => {
     const l = [a("A", "a.example", 0), a("A", "a.example", 500, { mes_referencia: "2026-09-01" }), a("A", null, 9, { metrica: "visitas", base: null })];
     expect(audienciaDoMes(["A"], l, "2026-10")).toEqual({ valor: null, veiculos: 1, semDado: 1, soOutraMedida: 0, meses: [] });

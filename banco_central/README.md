@@ -122,7 +122,7 @@ Todo membro vê e lança as matérias de todos os clientes (decisão do Felipe, 
 
 `clipping.listar_materias` não muda: a tela passa ao tier efetivo no MOT-519, e a matriz de veículos entra no MOT-517 (com a chave secreta, direto nas tabelas; o histórico registra). A chave secreta insere e troca setores; nas exceções insere sem `definido_por` e troca só tier, subtipo, motivo e `definido_em`, nunca a chave da exceção nem o autor; não apaga exceção. Quem aplica a migração precisa de BYPASSRLS, porque o histórico tem RLS forçada: o topo do arquivo confere e aborta sem ele.
 
-**Entrevista, porta-voz e pauta** (`saas_clipping_5_entrevista_porta_voz_pauta`, MOT-512; `migracoes/a_aplicar/saas_clipping_5_entrevista_porta_voz_pauta.sql`, a aplicar depois da 4). Decisões D5, D10 e D11 do Felipe (18/12/2026):
+**Entrevista, porta-voz e pauta** (`saas_clipping_5_entrevista_porta_voz_pauta`, MOT-512; `migracoes/20261224175929_saas_clipping_5_entrevista_porta_voz_pauta.sql`, aplicada em 24/12/2026). Decisões D5, D10 e D11 do Felipe (18/12/2026):
 
 - `clipping.materias` ganha `participacao` (`entrevista`, `citacao_de_material`, `mencao`, `artigo_assinado`; nulo é "não classificada", nunca "não foi entrevista") e `pauta_id`. Os textos livres `porta_voz` e `pauta` ficam como legado, sem conversão;
 - `clipping.porta_vozes` (nome e cargo) e `clipping.pautas` (nome e origem: `proativa`, `reativa`, `oportunidade`, `espontanea`): os cadastros por cliente, que entram por dado. `clipping.materia_porta_vozes` liga a matéria a vários porta-vozes, cada um com um papel (`entrevistado`, `citado_de_material`, `autor`, `mencionado`);
@@ -134,18 +134,18 @@ Porta-voz é dado pessoal. Quem sai do cliente fica com `ativo = false`; para ap
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), da raiz do repositório:
 
 ```bash
-bash banco_central/testes/saas_clipping/run_local.sh          # os sete ensaios (saas_clipping_1 a saas_clipping_7)
+bash banco_central/testes/saas_clipping/run_local.sh          # os sete ensaios, na ordem de produção (1, 2, 3, 6, 7, 4, 5)
 python -I banco_central/testes/saas_clipping/mutantes_1.py
 python -I banco_central/testes/saas_clipping/mutantes_2.py
 bash banco_central/testes/saas_clipping/run_local.sh 4        # ensaio 4 (saas_clipping_4), aplica a 2 e a 3 antes
 python -I banco_central/testes/saas_clipping/mutantes_4.py
-bash banco_central/testes/saas_clipping/run_local.sh 4 5      # ensaio 5 (saas_clipping_5), e o 2 de novo sobre as funções recriadas
+bash banco_central/testes/saas_clipping/run_local.sh 4 5      # ensaio 5 (saas_clipping_5), e o 2 e o 4 de novo no fim
 python -I banco_central/testes/saas_clipping/mutantes_5.py    # um container só, um banco clonado por mutante
 ```
 
-O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar.
+O ensaio sobe com um privilégio padrão hostil (`0_privilegio_padrao_hostil.sql`: todo esquema, tabela, sequência e função nova com tudo para `public`, `anon` e `authenticated`), para os `revoke` da migração fazerem efeito e o ensaio pegar o que faltar. As migrações entram na ordem em que produção as recebeu, e os ensaios 2, 4, 6 e 7 rodam de novo no fim quando outra veio depois. As listas de funções, tabelas e políticas são exatas: cada ensaio soma só o que cada migração presente cria.
 
-**Audiência dos veículos** (`saas_clipping_6_audiencia_dos_veiculos`, MOT-514; `migracoes/a_aplicar/saas_clipping_6_audiencia_dos_veiculos.sql`, a aplicar; não depende da 4 nem da 5). Decisões do Felipe de 18/12/2026 (D7) e 23/12/2026:
+**Audiência dos veículos** (`saas_clipping_6_audiencia_dos_veiculos`, MOT-514; `migracoes/20261224004810_saas_clipping_6_audiencia_dos_veiculos.sql`, aplicada em 24/12/2026, antes da 7 e da 4). Decisões do Felipe de 18/12/2026 (D7) e 23/12/2026:
 
 - `clipping.veiculo_audiencia`: uma medição por veículo, métrica, fonte e mês, com listas fechadas de métrica e de fonte. Valor de planilha não entra. A `service_role` lê e insere, sem update nem delete;
 - `clipping.listar_audiencias(marca)`: as medições dos veículos com matéria não excluída do cliente, só para membro. Qual medição vale no mês e o que se soma é regra do app (`app/src/links/mes.ts`).

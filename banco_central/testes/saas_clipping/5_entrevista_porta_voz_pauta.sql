@@ -1,12 +1,12 @@
 -- Ensaio da migração saas_clipping_5_entrevista_porta_voz_pauta (MOT-512): a participação do cliente na matéria, os
 -- porta-vozes com papel, as pautas com origem, e quem lê e quem escreve.
--- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_5, numa chamada só (o run_local.sh
--- faz isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
+-- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_5, com ou sem a 6 e a 7 (o c2 soma só
+-- o que cada uma cria), numa chamada só (o run_local.sh faz isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
 -- teste-clip5*@motim.cc e de um domínio inventado, ids 00000000-0000-4000-8000-0000000f...., clientes "teste-clip5-*".
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping
---   c2 authenticated executa exatamente as rotas de antes e as 7 novas; há uma só incluir_materia e uma só
+--   c2 authenticated executa exatamente as rotas de antes e as 7 novas (e as da 6 e da 7, se aplicadas); há uma só incluir_materia e uma só
 --      corrigir_materia; anon e public nenhuma; service_role nenhuma das novas nem das recriadas
 --   c3 as rotas são security definer (leitura stable, escrita volatile), a interna é security invoker, todas com
 --      search_path vazio e dono com bypassrls
@@ -102,7 +102,7 @@ begin
 
   -- c2: um nome por função (duas incluir_materia dariam o nome duas vezes)
   declare
-    v_funcoes text[]; n_fora int; n_servico int;
+    v_funcoes text[]; v_esperadas text[]; n_fora int; n_servico int;
   begin
     select coalesce(array_agg(p.proname::text order by p.proname collate "C"), '{}') into v_funcoes
       from pg_proc p where p.pronamespace = 'clipping'::regnamespace and has_function_privilege('authenticated', p.oid, 'execute');
@@ -113,11 +113,14 @@ begin
       where p.pronamespace = 'clipping'::regnamespace and has_function_privilege('service_role', p.oid, 'execute')
         and p.proname in ('incluir_materia', 'corrigir_materia', 'gravar_indicadores', 'incluir_porta_voz', 'corrigir_porta_voz',
                           'incluir_pauta', 'corrigir_pauta', 'listar_porta_vozes', 'listar_pautas', 'listar_participacoes', 'nome_limpo');
-    r := r || jsonb_build_object('c2', case
-      when v_funcoes = array['corrigir_materia', 'corrigir_pauta', 'corrigir_porta_voz', 'definir_setor', 'definir_setor_do_cliente',
+    select array_agg(f order by f collate "C") into v_esperadas from unnest(array['corrigir_materia', 'corrigir_pauta', 'corrigir_porta_voz', 'definir_setor', 'definir_setor_do_cliente',
                              'definir_tier_cliente', 'definir_tier_setor', 'definir_tier_veiculo', 'incluir_materia', 'incluir_pauta',
                              'incluir_porta_voz', 'listar_clientes', 'listar_materias', 'listar_participacoes', 'listar_pautas',
                              'listar_porta_vozes', 'tier_efetivo']
+        || case when to_regclass('clipping.veiculo_audiencia') is not null then array['listar_audiencias'] else '{}' end
+        || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end) f;
+    r := r || jsonb_build_object('c2', case
+      when v_funcoes = v_esperadas
            and n_fora = 0 and n_servico = 0 then 'ok'
       else format('FALHOU: authenticated=%s anon/public=%s service_role=%s', array_to_string(v_funcoes, ', '), n_fora, n_servico) end);
   end;
