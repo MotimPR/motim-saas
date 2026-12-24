@@ -22,6 +22,11 @@ MIGRACAO_19=$(ls "$AQUI"/../../migracoes/*_repositorio_19_*.sql "$AQUI"/../../mi
 [ -n "$MIGRACAO_19" ] || { echo "FALHOU: não achei a migração repositorio_19"; exit 1; }
 export MIGRACAO_19
 
+# o 4_fila_de_cadencia.sql executa o cadastro da aba, tirado do arquivo da repositorio_20
+MIGRACAO_20=$(ls "$AQUI"/../../migracoes/*_repositorio_20_*.sql "$AQUI"/../../migracoes/a_aplicar/repositorio_20_*.sql 2> /dev/null | head -1 || true)
+[ -n "$MIGRACAO_20" ] || { echo "FALHOU: não achei a migração repositorio_20"; exit 1; }
+export MIGRACAO_20
+
 falhas=0
 for t in "$AQUI"/[1-9]_*.sql; do
   [ -f "$t" ] || continue

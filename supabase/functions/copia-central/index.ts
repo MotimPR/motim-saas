@@ -14,6 +14,12 @@
 //   - "conferir_filas": compara as colunas do time das abas [Fila] com o banco, sem gravar nada;
 //   - "linhas": só devolve as linhas das abas [Fila] pedidas (abas_fila), sem gravar nada.
 //
+// Abas de cadência (MOT-560, migração repositorio_20): a aba [Fila] cadastrada com tipo "cadencia" (a "Fila | Sinais CMO")
+// é gravada pela fila_grava_cadencia, na mesma transação, e devolve em ids_filas só os IDs que faltavam na aba, para o
+// Apps Script preencher. Ela não entra em filas_saida: a versão antiga do script acrescentaria linhas no fim da aba.
+// Quando ela fica fora (coluna renomeada, repetida ou que falta), o script manda só o motivo, em filas_fora, e o motivo vai
+// para cargas.resumo, em filas: o registro do Apps Script ninguém lê todo dia.
+//
 // Abas [Fila] (desde 04/12/2026, migração repositorio_12): o nome começa com "[Fila] " ou com "Fila | ".
 // Só abas cadastradas em banco_central.abas_fila voltam para o banco; as outras viram aviso e não
 // derrubam a cópia. As linhas saem com os cabeçalhos da visão ({ cabecalhos, linhas }), e o Apps Script
@@ -24,7 +30,9 @@
 
 import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
 import { montarPayload, type Grids } from "./parser.ts";
-import { type Aviso, ehAbaFila, filtrarCampos, saidaDaAba, separarCadastradas } from "./filas.ts";
+import {
+  type AbaCadastrada, type Aviso, camposDaCadencia, ehAbaFila, filtrarCampos, lerAba, type Linha, saidaDaAba, separarCadastradas, separarPorTipo,
+} from "./filas.ts";
 
 const LIMITE_BYTES = 20 * 1024 * 1024;
 
@@ -73,20 +81,22 @@ async function lerCorpo(req: Request): Promise<string> {
   return new TextDecoder().decode(tudo);
 }
 
-type Filas = Record<string, Array<{ id: string; campos: Record<string, string> }>>;
+type Filas = Record<string, Linha[]>;
 type Corpo = {
   modo: "copiar" | "conferir_filas" | "linhas";
   grids: Grids | null;
   lidaEm?: string;
   filas: Filas;
+  filasFora: Record<string, string>;
   abasFila: string[];
 };
 
 // Confere o formato do corpo e normaliza células para texto.
-// { modo?, grids?: { aba: string[][] }, lida_em?: string, filas?: { aba: [{ id, campos }] }, abas_fila?: string[] }
+// { modo?, grids?: { aba: string[][] }, lida_em?: string, filas?: { aba: [{ id, campos }] },
+//   filas_fora?: { aba: motivo }, abas_fila?: string[] }
 function validarCorpo(bruto: unknown): Corpo {
   if (!bruto || typeof bruto !== "object" || Array.isArray(bruto)) throw new ErroHttp(400, "corpo precisa ser um objeto JSON");
-  const b = bruto as { modo?: unknown; grids?: unknown; lida_em?: unknown; filas?: unknown; abas_fila?: unknown };
+  const b = bruto as { modo?: unknown; grids?: unknown; lida_em?: unknown; filas?: unknown; filas_fora?: unknown; abas_fila?: unknown };
   const modo = b.modo === undefined || b.modo === null ? "copiar" : b.modo;
   if (modo !== "copiar" && modo !== "conferir_filas" && modo !== "linhas") throw new ErroHttp(400, "modo inválido");
 
@@ -124,6 +134,15 @@ function validarCorpo(bruto: unknown): Corpo {
     }
   }
 
+  const filasFora: Record<string, string> = {};
+  if (b.filas_fora !== undefined && b.filas_fora !== null) {
+    if (typeof b.filas_fora !== "object" || Array.isArray(b.filas_fora)) throw new ErroHttp(400, "campo filas_fora inválido");
+    for (const [aba, motivo] of Object.entries(b.filas_fora as Record<string, unknown>)) {
+      if (!ehAbaFila(aba) || typeof motivo !== "string") throw new ErroHttp(400, `aba "${aba}": filas_fora espera uma aba [Fila] e o motivo`);
+      filasFora[aba] = motivo.slice(0, 200);
+    }
+  }
+
   let abasFila: string[] = Object.keys(filas);
   if (b.abas_fila !== undefined && b.abas_fila !== null) {
     if (!Array.isArray(b.abas_fila) || b.abas_fila.some((a) => typeof a !== "string")) {
@@ -136,7 +155,7 @@ function validarCorpo(bruto: unknown): Corpo {
   if (modo === "conferir_filas" && Object.keys(filas).length === 0) throw new ErroHttp(400, "conferir_filas precisa de filas");
   if (modo === "linhas" && abasFila.length === 0) throw new ErroHttp(400, "linhas precisa de abas_fila");
   if (b.lida_em !== undefined && b.lida_em !== null && typeof b.lida_em !== "string") throw new ErroHttp(400, "lida_em precisa ser texto");
-  return { modo, grids, lidaEm: (b.lida_em as string | undefined) || undefined, filas, abasFila };
+  return { modo, grids, lidaEm: (b.lida_em as string | undefined) || undefined, filas, filasFora, abasFila };
 }
 
 // Linha de log por etapa, com o tempo desde o começo do pedido (sem conteúdo das abas).
@@ -144,10 +163,10 @@ function etapa(t0: number, texto: string): void {
   console.log(`copia-central: ${texto} (${Date.now() - t0} ms)`);
 }
 
-async function lerCadastro(sql: ReturnType<typeof postgres>): Promise<Map<string, string[] | null>> {
-  // to_jsonb(a)->'cabecalhos': sem a coluna (função publicada antes da migração), vem nulo e vira aviso
-  const linhas = await sql`select a.aba, to_jsonb(a) -> 'cabecalhos' as cabecalhos from banco_central.abas_fila a`;
-  return new Map(linhas.map((l) => [String(l.aba), Array.isArray(l.cabecalhos) ? (l.cabecalhos as string[]) : null]));
+async function lerCadastro(sql: ReturnType<typeof postgres>): Promise<Map<string, AbaCadastrada>> {
+  // to_jsonb(a)->'cabecalhos': sem a coluna (função publicada antes da migração), vem nulo e vira aviso. O mesmo com o tipo
+  const linhas = await sql`select a.aba, to_jsonb(a) ->> 'tipo' as tipo, to_jsonb(a) -> 'cabecalhos' as cabecalhos from banco_central.abas_fila a`;
+  return new Map(linhas.map((l) => [String(l.aba), lerAba(l)]));
 }
 
 Deno.serve(async (req: Request) => {
@@ -213,17 +232,29 @@ Deno.serve(async (req: Request) => {
     // 3a. Só leitura: as linhas das abas [Fila] ou a conferência das colunas do time.
     const avisos: Aviso[] = [];
     // só lê o cadastro quando há aba [Fila] no pedido: a cópia das abas de cadência não depende dele
-    const cadastro = corpo.abasFila.length ? await lerCadastro(sql) : new Map<string, string[] | null>();
-    const abasTime = separarCadastradas(Object.keys(corpo.filas), cadastro, avisos);
+    const cadastro = corpo.abasFila.length || Object.keys(corpo.filasFora).length ? await lerCadastro(sql) : new Map<string, AbaCadastrada>();
+    const porTipo = separarPorTipo(separarCadastradas(Object.keys(corpo.filas), cadastro, avisos), cadastro, avisos);
+    const abasTime = porTipo.selecao;
     // corpo.abasFila já junta as abas com colunas do time e as pedidas só para leitura
     const pedidasSoLeitura = corpo.abasFila.filter((a) => !(a in corpo.filas));
-    const abasSaida = [...abasTime, ...separarCadastradas(pedidasSoLeitura, cadastro, avisos)];
+    // a aba de cadência não tem linhas do banco para devolver: quem manda no conteúdo dela é a planilha
+    const abasSaida = [...abasTime, ...separarPorTipo(separarCadastradas(pedidasSoLeitura, cadastro, avisos), cadastro, avisos).selecao];
+    const cadencias: Array<[string, Linha[]]> = [];
+    const fora: Aviso[] = [];
+    for (const aba of porTipo.cadencia) {
+      const linhas = camposDaCadencia(aba, corpo.filas[aba], fora);
+      if (linhas) cadencias.push([aba, linhas]);
+    }
+    for (const aba of separarCadastradas(Object.keys(corpo.filasFora), cadastro, avisos)) {
+      fora.push({ tipo: "aba_fila_fora", aba, detalhe: corpo.filasFora[aba] });
+    }
+    avisos.push(...fora);
 
     if (corpo.modo === "linhas") {
       const saida: Record<string, unknown> = {};
       for (const aba of abasSaida) {
         const [linha] = await sql`select banco_central.fila_linhas(${aba}::text) as r`;
-        const s = saidaDaAba(aba, cadastro.get(aba), linha.r, avisos);
+        const s = saidaDaAba(aba, cadastro.get(aba)?.cabecalhos, linha.r, avisos);
         if (s) saida[aba] = s;
       }
       etapa(t0, "linhas prontas");
@@ -233,7 +264,12 @@ Deno.serve(async (req: Request) => {
       const saida: Record<string, unknown> = {};
       for (const aba of abasTime) {
         const [linha] = await sql`
-          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(filtrarCampos(corpo.filas[aba], cadastro.get(aba)))}::text)::jsonb, null, true) as r`;
+          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(filtrarCampos(corpo.filas[aba], cadastro.get(aba)?.cabecalhos))}::text)::jsonb, null, true) as r`;
+        saida[aba] = linha.r;
+      }
+      for (const [aba, linhas] of cadencias) {
+        const [linha] = await sql`
+          select banco_central.fila_grava_cadencia(${aba}::text, (${JSON.stringify(linhas)}::text)::jsonb, null, true) as r`;
         saida[aba] = linha.r;
       }
       etapa(t0, "conferência pronta");
@@ -257,20 +293,42 @@ Deno.serve(async (req: Request) => {
       const filas: Record<string, unknown> = {};
       for (const aba of abasTime) {
         const [linha] = await tx`
-          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(filtrarCampos(corpo.filas[aba], cadastro.get(aba)))}::text)::jsonb,
+          select banco_central.fila_grava_time(${aba}::text, (${JSON.stringify(filtrarCampos(corpo.filas[aba], cadastro.get(aba)?.cabecalhos))}::text)::jsonb,
                                                ${resumo?.carga_id ?? null}::bigint, false) as r`;
         filas[aba] = linha.r;
+      }
+      // depois da carga: quem a cópia das abas de cadência já trouxe fica com ela
+      const idsFilas: Record<string, unknown> = {};
+      for (const [aba, linhas] of cadencias) {
+        const [linha] = await tx`
+          select banco_central.fila_grava_cadencia(${aba}::text, (${JSON.stringify(linhas)}::text)::jsonb,
+                                                   ${resumo?.carga_id ?? null}::bigint, false) as r`;
+        const { ids, ...resto } = linha.r as { ids: unknown[] };
+        filas[aba] = resto;
+        if (ids.length) idsFilas[aba] = ids;
+      }
+      // a aba que ficou fora também aparece na carga do dia, com o motivo
+      if (resumo?.carga_id) {
+        for (const a of fora) {
+          await tx`
+            update banco_central.cargas
+               set resumo = jsonb_set(coalesce(resumo, '{}'::jsonb), '{filas}', coalesce(resumo -> 'filas', '{}'::jsonb)
+                     || jsonb_build_object(${a.aba}::text, jsonb_build_object('gravou', false, 'aviso', ${a.tipo}::text, 'detalhe', ${a.detalhe ?? null}::text)))
+             where id = ${resumo.carga_id}::bigint`;
+        }
       }
       const filasSaida: Record<string, unknown> = {};
       for (const aba of abasSaida) {
         const [linha] = await tx`select banco_central.fila_linhas(${aba}::text) as r`;
-        const s = saidaDaAba(aba, cadastro.get(aba), linha.r, avisos);
+        const s = saidaDaAba(aba, cadastro.get(aba)?.cabecalhos, linha.r, avisos);
         if (s) filasSaida[aba] = s;
       }
-      return { resumo, filas, filasSaida };
+      return { resumo, filas, filasSaida, idsFilas };
     });
     etapa(t0, "gravado");
-    return responder(200, { ok: true, chave: rotina, resumo: resultado.resumo, filas: resultado.filas, filas_saida: resultado.filasSaida, avisos });
+    return responder(200, {
+      ok: true, chave: rotina, resumo: resultado.resumo, filas: resultado.filas, filas_saida: resultado.filasSaida, ids_filas: resultado.idsFilas, avisos,
+    });
   } catch (err) {
     const e = err as { status?: number; code?: string; name?: string; message?: string };
     const status = err instanceof ErroHttp ? err.status : 400;
