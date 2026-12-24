@@ -15,10 +15,16 @@
 --        célula de aprovação mudar na Central. Sem isso, a cópia do dia seguinte aprovaria o texto novo com o "Aprovado"
 --        que já estava lá;
 --      - envio marcado: o envio e a data ficam, mesmo quando o texto muda;
+--      - envio que a fila gravou (fonte central_fila) e que a Central não traz como enviado: o envio e a data ficam. Sem
+--        isso, quem entrasse na Copies com o envio por marcar voltaria a ser elegível no S01;
+--      - "enviado" na Central sem a data: vale o envio, e a data continua a do banco. Sem ela, a Fila de hoje pediria a
+--        mesma mensagem de novo. Vale para qualquer toque;
 --      - sem marca: segue a Central, como antes. Apagar a marca devolve a linha a ela na cópia seguinte.
 --      A linha é travada na leitura (for update): a marca feita durante a cópia não fica com o valor da Central por baixo.
 --      O resultado conta, em copies_ e em toques_: do_cockpit (com marca), diferentes_da_central (a aprovação, o envio ou a
 --      data não são os da Central) e voltaram_a_aguardar (o texto mudou nesta cópia).
+--      Limite: depois que a Copies assume a inscrição, desmarcar o envio na Central não desfaz o que a fila gravou. Quem
+--      corrige é a marca do Cockpit.
 --   3. fila_grava_cadencia (a aba "Fila | Sinais CMO"): com o envio marcado, o envio e a data do toque não mudam; o sinal
 --      que falta continua sendo preenchido. Sem a marca, o toque anotado na fila volta a enviado.
 --
@@ -92,6 +98,7 @@ $v$,
    $n$  v_exc bigint;   -- MOT-471: inscrição excluída do mesmo contato
   -- MOT-562: o texto mudou depois da decisão no Cockpit; e o que a linha deve ter (a marca do Cockpit ou a Central)
   v_volta boolean; v_vista text; v_apr text; v_env text; v_env_em timestamptz;
+  v_env_fica boolean;   -- o envio é o do banco: marcado no Cockpit, ou gravado pela fila e a Central não diz enviado
 $n$],
 
   -- copies
@@ -146,8 +153,11 @@ $v$,
                         when vt.aprovacao_cockpit_em is not null or vt.aprovacao_vista = coalesce(t->>'aprovacao', '') then vt.aprovacao_vista end;
         v_apr := case when vt.aprovacao_cockpit_em is not null and not v_volta then vt.aprovacao
                       when v_vista is not null then 'Aguardando aprovação' else t->>'aprovacao' end;
-        v_env := case when vt.envio_cockpit_em is not null then vt.envio else t->>'envio' end;
-        v_env_em := case when vt.envio_cockpit_em is not null then vt.enviado_em
+        v_env_fica := vt.envio_cockpit_em is not null
+          or (vt.fonte = 'central_fila' and vt.envio = 'enviado' and t->>'envio' is distinct from 'enviado');
+        v_env := case when v_env_fica then vt.envio else t->>'envio' end;
+        -- "enviado" na Central sem a data: a do banco continua
+        v_env_em := case when v_env_fica or (t->>'envio' = 'enviado' and t->>'enviado_em' is null) then vt.enviado_em
                          else (t->>'enviado_em')::date::timestamp at time zone 'America/Sao_Paulo' end;
 $n$],
   [$v$           or vt.aprovacao is distinct from t->>'aprovacao' or vt.envio is distinct from t->>'envio'
