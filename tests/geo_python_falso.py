@@ -36,14 +36,17 @@ def _pedido_do_classificador(corpo: dict) -> bool:
 
 
 def _transporte(servidor):
-    """O banco e as IAs falsos. O Claude e o Perplexity respondem; o ChatGPT recusa a chave e o Gemini fica fora do ar,
-    os dois com o nome da marca na mensagem de erro. No classificador, o GPT devolve saída inválida."""
+    """O banco e as IAs falsos. O Claude e o Perplexity respondem; o ChatGPT recusa o pedido e o Gemini fica fora do ar,
+    os dois com o nome da marca na mensagem de erro. No classificador, o GPT devolve um nome fora da lista.
+
+    O 400 é de propósito: o motivo da falha guarda a mensagem da API em 400, 403, 404 e 429, e não em 401 nem em 503.
+    """
     import geo_falso as falso
     from test_geo_classificar_rodada import TRECHO, IasFalsas
 
     nome = os.environ["NOME_NA_EXCECAO"]
     texto = f"{TRECHO}. A {nome.replace('-', ' ').title()} também atende o setor."
-    juizes = IasFalsas(openai="invalida")
+    juizes = IasFalsas(openai="fora")
 
     def transporte(req):
         host = req.url.split("/")[2]
@@ -56,7 +59,7 @@ def _transporte(servidor):
             return falso.claude(texto)
         if motor == "perplexity":
             return falso.perplexity(texto)
-        return falso.erro(401 if motor == "chatgpt" else 503, "sintetico", f"recusado para {nome}")
+        return falso.erro(400 if motor == "chatgpt" else 503, "sintetico", f"recusado para {nome}")
     return transporte
 
 
