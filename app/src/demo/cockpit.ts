@@ -70,14 +70,15 @@ export const COCKPIT_DEMO: PainelDoCockpit = {
   },
 };
 
-// A Fila de hoje INVENTADA (MOT-477), no formato de cockpit.ler_fila_do_dia (migração cockpit_2). Nomes "Pessoa
+// A Fila de hoje INVENTADA (MOT-477), no formato de cockpit.ler_fila_do_dia (migrações cockpit_2 e cockpit_6). Nomes "Pessoa
 // Exemplo", empresas "Empresa Exemplo", e-mails no domínio reservado exemplo.test, telefones 0000 e perfis de exemplo:
 // nenhum dado do banco.
 export const FILA_DEMO: FilaDoDia = {
   versao: "cockpit_2",
   dia: "2026-12-15",
   escopo: "time inteiro",
-  contagens: { ativas: 12, vence_hoje: 2, atrasadas: 2, sem_data: 7, depois_do_dia: 1 },
+  contagens: { ativas: 12, vence_hoje: 2, atrasadas: 3, sem_data: 6, depois_do_dia: 1 },
+  sem_data_por_motivo: { nenhum_toque: 2, cadencia_terminada: 4 },
   vence_hoje: [
     {
       inscricao: 9001,
@@ -148,6 +149,23 @@ export const FILA_DEMO: FilaDoDia = {
       email: null,
       telefone: "+55 11 0000-0004",
       linkedin: "https://www.linkedin.com/in/perfil-de-exemplo-0004",
+    },
+    {
+      inscricao: 9005,
+      cadencia: 10,
+      estrategia: "exemplo_alfa",
+      passo: 4,
+      canal: "E-mail",
+      vence_em: "2026-11-09",
+      dias_de_atraso: 36,
+      respondeu: false,
+      ultimo_toque_em: "2026-10-30",
+      nome: "Pessoa Exemplo Cinco",
+      cargo: "Cargo de exemplo",
+      empresa: "Empresa Exemplo Delta",
+      email: "pessoa.cinco@exemplo.test",
+      telefone: null,
+      linkedin: null,
     },
   ],
   sem_dado: { data_do_proximo_toque: "falta: data do próximo toque", tarefas_hubspot: "falta: HubSpot" },

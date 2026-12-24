@@ -25,6 +25,8 @@ export interface FilaDoDia {
   dia: string;
   escopo: string;
   contagens: { ativas: number; vence_hoje: number; atrasadas: number; sem_data: number; depois_do_dia: number };
+  // Por que uma ativa está sem data (cockpit_6, MOT-478). Ausente enquanto a cockpit_6 não estiver no banco.
+  sem_data_por_motivo?: { nenhum_toque: number; cadencia_terminada: number };
   vence_hoje: ItemDaFila[];
   atrasadas: ItemDaFila[];
   sem_dado: { data_do_proximo_toque: string; tarefas_hubspot: string };
@@ -63,6 +65,8 @@ export function lerFilaDoDia(bruto: unknown): FilaDoDia {
   const c = f.contagens;
   exigir(eObjeto(c), "contagens");
   for (const k of ["ativas", "vence_hoje", "atrasadas", "sem_data", "depois_do_dia"]) exigir(eInteiro((c as Record<string, unknown>)[k]), k);
+  const m = f.sem_data_por_motivo;
+  exigir(m === undefined || (eObjeto(m) && eInteiro(m.nenhum_toque) && eInteiro(m.cadencia_terminada)), "sem_data_por_motivo");
   for (const lista of ["vence_hoje", "atrasadas"]) {
     exigir(Array.isArray(f[lista]), lista);
     (f[lista] as unknown[]).forEach((x, i) => item(x, `${lista}[${i}]`));
@@ -70,6 +74,17 @@ export function lerFilaDoDia(bruto: unknown): FilaDoDia {
   const sd = f.sem_dado;
   exigir(eObjeto(sd) && eTexto(sd.data_do_proximo_toque) && eTexto(sd.tarefas_hubspot), "sem_dado");
   return bruto as FilaDoDia;
+}
+
+// Decisão do Felipe em 24/12/2026 (MOT-478): o toque vencido há mais de 30 dias sai das atrasadas e vai para uma lista
+// fechada. O banco manda uma lista só, com as paradas depois das recentes de mesma resposta; a divisão é daqui.
+export const DIAS_ATE_PARADA = 30;
+
+export function separarParadas(atrasadas: ItemDaFila[]): { recentes: ItemDaFila[]; paradas: ItemDaFila[] } {
+  return {
+    recentes: atrasadas.filter((x) => x.dias_de_atraso <= DIAS_ATE_PARADA),
+    paradas: atrasadas.filter((x) => x.dias_de_atraso > DIAS_ATE_PARADA),
+  };
 }
 
 // Só vira link o endereço que a tela sabe abrir com segurança: o perfil do LinkedIn por https, o e-mail com um @ e sem
