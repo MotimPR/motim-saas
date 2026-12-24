@@ -41,13 +41,16 @@ export interface Materia {
 }
 
 // Uma medição de audiência de um veículo (clipping.listar_audiencias, MOT-514): o veículo é o mesmo nome de Materia.veiculo,
-// e o mês de referência vem no dia 1 (AAAA-MM-01). Qual medição vale no mês do relatório é regra de links/mes.ts.
+// e o mês de referência vem no dia 1 (AAAA-MM-01). Qual medição vale no mês do relatório é regra de links/mes.ts. site e base
+// (o site medido e a base de país do Semrush) vêm da saas_clipping_7 (MOT-541); sem ela no banco, faltam.
 export interface Audiencia {
   veiculo: string;
   metrica: string; // trafego_de_busca, visitantes_unicos, visitas ou circulacao
   mes_referencia: string;
   valor: number | string;
   fonte: string;
+  site?: string | null;
+  base?: string | null;
 }
 
 // Um cliente atendido (clipping.listar_clientes): o slug de clipping.materias.marca, o nome da tela e quantas matérias não

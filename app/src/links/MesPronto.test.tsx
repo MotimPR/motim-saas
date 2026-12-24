@@ -89,7 +89,7 @@ describe("audiência potencial dos veículos na tela (MOT-514)", () => {
     render(<MesPronto materias={MATERIAS_DEMO} audiencias={{ tipo: "pronto", valor: AUDIENCIAS_DEMO }} />);
     expect(valor("audiencia")).toBe((1200000).toLocaleString("pt-BR"));
     expect(linha()).toContain("Audiência potencial dos veículos");
-    expect(linha()).toContain("Tráfego de busca estimado (Semrush), cada veículo contado uma vez. Medição de out/2026.");
+    expect(linha()).toContain("Tráfego de busca estimado no Brasil (Semrush), cada site contado uma vez; site que é parte de um portal já contado não soma. Medição de out/2026.");
     expect(linha()).toContain("Veículos sem dado: 1 de 2.");
     expect(linha()).toContain("fora da soma: 1.");
     expect(document.body.textContent).not.toMatch(/R\$|Impactos/);
@@ -100,6 +100,18 @@ describe("audiência potencial dos veículos na tela (MOT-514)", () => {
     expect(valor("audiencia")).toBe(T.sem_dado);
     expect(linha()).toContain("Veículos sem dado: 2 de 2.");
     expect(document.querySelector('[data-indicador="audiencia"] [aria-live="polite"]')?.textContent).toContain("Veículos sem dado");
+  });
+
+  it.each([
+    ["zero medido", { valor: 0 }],
+    ["só a base dos Estados Unidos", { valor: 500, base: "us" }],
+  ])("%s: sem dado, e a frase não diz que falta toda medição", (_, campos) => {
+    const medicao = { veiculo: MATERIAS_DEMO[0]!.veiculo, metrica: "trafego_de_busca", mes_referencia: "2026-10-01", fonte: "semrush", site: "exemplo.com.br", base: "br", ...campos };
+    render(<MesPronto materias={MATERIAS_DEMO} audiencias={{ tipo: "pronto", valor: [medicao] }} />);
+    expect(valor("audiencia")).toBe(T.sem_dado);
+    expect(linha()).toContain("Sem tráfego de busca estimado no Brasil (Semrush)");
+    expect(linha()).toContain("nos 3 meses anteriores, ou a mais recente deu zero.");
+    expect(linha()).not.toContain("Ainda não há medição");
   });
 
   it("a leitura das audiências falha: só o indicador fica como não lido, com o motivo, e a página segue", async () => {
