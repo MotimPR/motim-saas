@@ -124,6 +124,7 @@ MUTANTES = [
     ("fila_troca_a_data_de_outra_origem", "or (envio = 'enviado' and fonte is distinct from c_origem and enviado_em is not null)", "or false"),
     ("fila_guarda_a_data_do_que_nao_saiu", "or (envio = 'enviado' and fonte", "or (fonte"),
     ("fila_guarda_a_data_da_propria", "and fonte is distinct from c_origem and enviado_em is not null)", "and enviado_em is not null)"),
+    ("fila_assume_outra_origem", "update toques set envio = case when envio_cockpit_em is null", "update toques set fonte = c_origem, envio = case when envio_cockpit_em is null"),
     ("fila_guarda_a_data_vazia", "and fonte is distinct from c_origem and enviado_em is not null)", "and fonte is distinct from c_origem)"),
     # as travas da migração
     ("sem_exigir_a_20", "if to_regprocedure('banco_central.fila_grava_cadencia(text,jsonb,bigint,boolean)') is null then", "if false then"),

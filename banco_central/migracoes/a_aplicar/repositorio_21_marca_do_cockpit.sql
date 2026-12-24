@@ -39,6 +39,9 @@
 --   3. fila_grava_cadencia (a aba "Fila | Sinais CMO"): com o envio marcado, o envio e a data do toque não mudam; o sinal
 --      que falta continua sendo preenchido. Sem a marca, o toque anotado na fila volta a enviado, e a fila só corrige a
 --      data do envio que ela mesma gravou: envio de outra origem, com data, fica com a data dele.
+--      Limite: no toque de outra origem ainda não enviado, a fila grava o envio e a data, e a fonte continua a antiga. A
+--      linha da fila não corrige mais essa data, e um "planejado" da Central desfaz o envio. Em 24/12/2026 nenhuma função
+--      do banco cria um toque assim.
 --
 -- Travas (para com erro e não muda nada): falta a repositorio_20, já foi aplicada, ou um trecho trocado não está na função
 -- exatamente uma vez. Numa transação só (o apply_migration do conector e o psql -1 já fazem assim).
