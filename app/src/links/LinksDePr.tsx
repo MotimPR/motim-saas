@@ -18,7 +18,7 @@ import {
   type Textos,
 } from "./materias";
 import { tipoDeLink } from "./tiposDeLink";
-import { MesPronto, type CargaDaAudiencia } from "./MesPronto";
+import { MesPronto, type CargaDaAudiencia, type CargaDosTiers } from "./MesPronto";
 import { Formulario } from "./Formulario";
 
 // O módulo Links de PR (MOT-465; PRD do SaaS, seção 4, funcionalidades 2 a 5, para a persona Malu): escolher o cliente
@@ -44,6 +44,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   const [marca, setMarca] = useState<string | null>(null);
   const [carga, setCarga] = useState<Carga<Materia[]>>({ tipo: "carregando" });
   const [audiencias, setAudiencias] = useState<CargaDaAudiencia>({ tipo: "carregando" });
+  const [tiers, setTiers] = useState<CargaDosTiers>({ tipo: "carregando" });
   const [versao, setVersao] = useState(0);
   const [filtros, setFiltros] = useState<Filtros>(SEM_FILTRO);
   const [edicao, setEdicao] = useState<Edicao>({ tipo: "fechada" });
@@ -103,6 +104,20 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     fonte.listarAudiencias(marca).then(
       (valor) => vivo && setAudiencias({ tipo: "pronto", valor }),
       () => vivo && setAudiencias({ tipo: "erro" }),
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [fonte, marca, versao]);
+
+  // O tier efetivo de cada matéria (MOT-519), pelas mesmas regras: falha não derruba a lista, e cada gravação relê.
+  useEffect(() => {
+    if (marca === null) return;
+    let vivo = true;
+    setTiers((atual) => (atual.tipo === "pronto" && versao > 0 ? atual : { tipo: "carregando" }));
+    fonte.listarTiers(marca).then(
+      (valor) => vivo && setTiers({ tipo: "pronto", valor }),
+      () => vivo && setTiers({ tipo: "erro" }),
     );
     return () => {
       vivo = false;
@@ -215,7 +230,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     <>
       {cabecalho}
       <div className="edicao-links">{painelDeEdicao}</div>
-      <MesPronto materias={materias} audiencias={audiencias} textos={T.mes} tipos={T.tipos} />
+      <MesPronto materias={materias} audiencias={audiencias} tiers={tiers} textos={T.mes} tipos={T.tipos} />
       <ListaDeMaterias
         T={T}
         materias={materias}

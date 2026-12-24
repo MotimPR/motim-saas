@@ -58,6 +58,26 @@ describe("audiências dos veículos (MOT-514)", () => {
   });
 });
 
+describe("Links de PR: o tier efetivo das matérias (MOT-519)", () => {
+  it("lê clipping.listar_tiers do cliente, em páginas", async () => {
+    resposta.linhas = materias(1001);
+    resposta.chamadas = [];
+    expect(await fonteSupabase.listarTiers("motim")).toHaveLength(1001);
+    expect(resposta.chamadas[0]).toEqual(["clipping", "listar_tiers", { p_marca: "motim" }]);
+  });
+
+  it("função que ainda não existe também é erro: a tela diz que não leu, em vez de mostrar sem dado", async () => {
+    try {
+      for (const code of ["PGRST202", "42501"]) {
+        resposta.erroDaPagina = { message: "ausente", code };
+        expect(await fonteSupabase.listarTiers("motim").catch((e: unknown) => e), code).toBeInstanceOf(ErroDeLeitura);
+      }
+    } finally {
+      resposta.erroDaPagina = null;
+    }
+  });
+});
+
 describe("Links de PR: a leitura não para no teto de linhas da API (MOT-468)", () => {
   it("com 2500 matérias e teto de 1000, chegam as 2500, na ordem, sem repetir", async () => {
     resposta.linhas = materias(2500);

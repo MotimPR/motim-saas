@@ -1,9 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { AUDIENCIAS_DEMO, MATERIAS_DEMO } from "../demo/materias";
+import { AUDIENCIAS_DEMO, MATERIAS_DEMO, TIERS_DEMO } from "../demo/materias";
 import { LEITURA_DEMO } from "../demo/dados";
-import type { Fonte } from "../fonte";
+import type { Fonte, TierDaMateria } from "../fonte";
 import { fonteCom } from "../testes_apoio";
 import { LinksDePr } from "./LinksDePr";
 import { MesPronto, rotuloDoMes, TEXTOS_MES_PADRAO } from "./MesPronto";
@@ -29,7 +29,7 @@ describe("MesPronto", () => {
     expect(valor("insercoes")).toBe("2");
     expect(valor("veiculos")).toBe("2");
     expect(valor("links_vivos")).toBe("1");
-    for (const c of ["tier1", "tier2", "entrevistas", "backlinks", "audiencia", "meta", "porta_voz", "pauta"]) {
+    for (const c of ["tier1", "tier2_especializado", "tier2_regional", "entrevistas", "backlinks", "audiencia", "meta", "porta_voz", "pauta"]) {
       expect(valor(c)).toBe(T.sem_dado);
       expect(document.querySelector(`[data-indicador="${c}"]`)!.className).toBe("linha-sem-dado");
     }
@@ -46,11 +46,10 @@ describe("MesPronto", () => {
 
   it("com dado no cadastro, o indicador acende com a cobertura", () => {
     const ms: MateriaDoMes[] = [
-      { ...MATERIAS_DEMO[0]!, tier: 1, backlink: true, porta_voz: "Pessoa Exemplo" },
+      { ...MATERIAS_DEMO[0]!, backlink: true, porta_voz: "Pessoa Exemplo" },
       { ...MATERIAS_DEMO[1]! },
     ];
     render(<MesPronto materias={ms} />);
-    expect(valor("tier1")).toBe("1");
     expect(valor("backlinks")).toBe("1");
     expect(valor("porta_voz")).toBe("Pessoa Exemplo (1)");
     expect(document.querySelector('[data-indicador="backlinks"]')!.textContent).toContain("1 de 2 matérias com o dado");
@@ -73,12 +72,13 @@ describe("MesPronto", () => {
     expect(rotuloDoMes(T, "2025-10")).toBe("out/2025");
   });
 
-  it("aparece na página dos Links de PR, acima da lista, com uma leitura de matérias e uma de audiências", async () => {
+  it("aparece na página dos Links de PR, acima da lista, com uma leitura de matérias, uma de audiências e uma de tiers", async () => {
     const fonte = fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO);
     render(<LinksDePr fonte={fonte} />);
     expect(await screen.findByRole("heading", { name: T.titulo })).toBeTruthy();
     expect(fonte.pedidos).toHaveLength(1);
     expect(fonte.pedidosAudiencias).toEqual(["motim"]);
+    expect(fonte.pedidosTiers).toEqual(["motim"]);
   });
 });
 
@@ -143,5 +143,75 @@ describe("audiência potencial dos veículos na tela (MOT-514)", () => {
     soltar(AUDIENCIAS_DEMO);
     await new Promise((r) => setTimeout(r, 0));
     expect(valor("audiencia")).toBe(T.sem_dado);
+  });
+});
+
+describe("Tier 1 e Tier 2 na tela (MOT-519)", () => {
+  const nota = (chave: string) => document.querySelector(`[data-indicador="${chave}"]`)?.textContent ?? "";
+  const pronto = (valor: TierDaMateria[]) => ({ tipo: "pronto" as const, valor });
+  const LINHAS = ["tier1", "tier2_especializado", "tier2_regional"];
+
+  it("abre o Tier 2 em especializados e regional premium, com quem decidiu e a cobertura", () => {
+    render(<MesPronto materias={MATERIAS_DEMO} tiers={pronto(TIERS_DEMO)} />);
+    expect(LINHAS.map(valor)).toEqual(["1", "1", "0"]);
+    expect(nota("tier1")).toContain("Quem decidiu o tier: padrão do veículo: 1.");
+    expect(nota("tier2_especializado")).toContain("Quem decidiu o tier: exceção do cliente: 1.");
+    expect(nota("tier2_regional")).not.toContain("Quem decidiu");
+    expect(document.querySelector('[data-indicador="tier2_sem_subtipo"]')).toBeNull();
+  });
+
+  it("tier 2 sem subtipo ganha linha própria, com o que falta", async () => {
+    render(<MesPronto materias={MATERIAS_DEMO} tiers={pronto(TIERS_DEMO)} />);
+    await userEvent.selectOptions(screen.getByLabelText(T.mes), "2026-06");
+    expect(valor("tier2_sem_subtipo")).toBe("1");
+    expect(nota("tier2_sem_subtipo")).toContain(T.notas.tier_sem_subtipo);
+  });
+
+  it("mês só com conteúdo de marca: sem dado, com o motivo e a quantidade que ficou fora", async () => {
+    render(<MesPronto materias={MATERIAS_DEMO} tiers={pronto(TIERS_DEMO)} />);
+    await userEvent.selectOptions(screen.getByLabelText(T.mes), "2026-07");
+    for (const c of LINHAS) {
+      expect(valor(c)).toBe(T.sem_dado);
+      expect(nota(c)).toContain(T.notas.tier_sem_materia);
+      expect(nota(c)).toContain("Fora da conta: Conteúdo de marca: 1.");
+    }
+    expect(valor("insercoes")).toBe("1");
+  });
+
+  it("matérias sem tier em camada nenhuma: sem dado, com o motivo", () => {
+    render(<MesPronto materias={MATERIAS_DEMO} tiers={pronto([])} />);
+    expect(valor("tier1")).toBe(T.sem_dado);
+    expect(nota("tier1")).toContain(T.notas.tier_sem);
+  });
+
+  it("a leitura dos tiers falha (a rota ainda não existe no banco): não lido, sem calcular por conta própria, e a página segue", async () => {
+    const comTier: MateriaDoMes[] = MATERIAS_DEMO.map((x) => ({ ...x, tier: 1 }));
+    const fonte: Fonte = { ...fonteCom(LEITURA_DEMO, undefined, comTier), listarTiers: () => Promise.reject(new Error("ausente")) };
+    render(<LinksDePr fonte={fonte} />);
+    expect((await screen.findAllByText(T.notas.tier_erro)).map((e) => e.getAttribute("aria-live"))).toEqual(["polite", "polite", "polite"]);
+    for (const c of LINHAS) expect(valor(c)).toBe(T.nao_lido);
+    expect(valor("insercoes")).toBe("2");
+  });
+
+  it("enquanto carrega, diz que está carregando", async () => {
+    const fonte: Fonte = { ...fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO), listarTiers: () => new Promise(() => {}) };
+    render(<LinksDePr fonte={fonte} />);
+    await screen.findAllByText(T.notas.tier_carregando);
+    for (const c of LINHAS) expect(valor(c)).toBe(T.carregando);
+  });
+
+  it("trocar de cliente lê os tiers do outro, e a resposta atrasada do anterior não vale", async () => {
+    let soltar: (v: TierDaMateria[]) => void = () => {};
+    const fonte: Fonte = {
+      ...fonteCom(LEITURA_DEMO, undefined, MATERIAS_DEMO),
+      listarTiers: (marca) => (marca === "motim" ? new Promise((r) => (soltar = r)) : Promise.resolve([])),
+    };
+    render(<LinksDePr fonte={fonte} />);
+    await screen.findAllByText(T.notas.tier_carregando);
+    await userEvent.selectOptions(screen.getByLabelText("Cliente"), "marca-exemplo");
+    await waitFor(() => expect(valor("tier1")).toBe(T.sem_dado));
+    soltar(TIERS_DEMO);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(valor("tier1")).toBe(T.sem_dado);
   });
 });

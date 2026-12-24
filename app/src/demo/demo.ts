@@ -4,7 +4,7 @@
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
 import { CHAT_DEMO, COCKPIT_DEMO, FILA_DEMO, TAXAS_DEMO } from "./cockpit";
-import { AUDIENCIAS_DEMO, MATERIAS_DEMO } from "./materias";
+import { AUDIENCIAS_DEMO, MATERIAS_DEMO, TIERS_DEMO } from "./materias";
 import { relacionamentosEmMemoria } from "./relacionamentos";
 import { PAINEL_DEMO } from "./secoes";
 import { SINAIS_DEMO } from "./sinais";
@@ -53,6 +53,9 @@ export const fonteDemo: Fonte = {
   },
   async listarAudiencias() {
     return AUDIENCIAS_DEMO;
+  },
+  async listarTiers() {
+    return TIERS_DEMO;
   },
   async listarClientes() {
     return [{ marca: "motim", nome: "Marca Exemplo", materias: MATERIAS_DEMO.length }];

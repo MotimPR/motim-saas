@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Audiencia, Materia } from "../fonte";
-import { audienciaDoMes, indicadoresDoMes, mesesComMateria, tierEfetivo, type MateriaDoMes } from "./mes";
+import type { Audiencia, Materia, TierDaMateria } from "../fonte";
+import { audienciaDoMes, indicadoresDoMes, mesesComMateria, type MateriaDoMes } from "./mes";
 
 // O mês pronto (MOT-485). Dados inventados da "Marca Exemplo": veículos e endereços fictícios.
 
@@ -60,16 +60,16 @@ describe("o que dá hoje: contagens", () => {
   it("mês sem matéria dá zero inserções (contagem real), e os indicadores de cadastro ficam sem dado", () => {
     const vazio = indicadoresDoMes(ms, "2026-05");
     expect(vazio.insercoes).toBe(0);
-    expect(vazio.tier1.valor).toBeNull();
+    expect(vazio.tiers.tier1).toEqual({ valor: null, preenchidas: 0, total: 0, camadas: [] });
   });
 });
 
 describe("sem dado nunca vira zero", () => {
-  const ms = [m(1, {}), m(2, {}), m(3, { tier: null, tier_padrao: null, backlink: null, porta_voz: "  ", pauta: "" })];
+  const ms = [m(1, {}), m(2, {}), m(3, { tier: null, backlink: null, porta_voz: "  ", pauta: "" })];
   const i = indicadoresDoMes(ms, "2026-10");
 
   it("campo ausente, null ou texto em branco = sem dado (null), não 0", () => {
-    for (const c of [i.tier1, i.tier2, i.backlinks, i.porPortaVoz, i.porPauta]) {
+    for (const c of [i.tiers.tier1, i.tiers.especializado, i.tiers.regional, i.tiers.semSubtipo, i.backlinks, i.porPortaVoz, i.porPauta]) {
       expect(c.valor).toBeNull();
       expect(c.preenchidas).toBe(0);
       expect(c.total).toBe(3);
@@ -99,15 +99,6 @@ describe("sem dado nunca vira zero", () => {
 });
 
 describe("o que acende quando o cadastro tiver o dado", () => {
-  it("tier: o da matéria vence o do veículo; fora de 1 a 3 não conta", () => {
-    expect(tierEfetivo(m(1, { tier: 2, tier_padrao: 1 }))).toBe(2);
-    expect(tierEfetivo(m(1, { tier: null, tier_padrao: 1 }))).toBe(1);
-    expect(tierEfetivo(m(1, { tier: 7, tier_padrao: null }))).toBeNull();
-    const i = indicadoresDoMes([m(1, { tier: 1 }), m(2, { tier_padrao: 1 }), m(3, { tier: 2 }), m(4, {})], "2026-10");
-    expect(i.tier1).toEqual({ valor: 2, preenchidas: 3, total: 4 });
-    expect(i.tier2).toEqual({ valor: 1, preenchidas: 3, total: 4 });
-  });
-
   it("porta-voz e pauta contam por nome, do maior para o menor", () => {
     const i = indicadoresDoMes(
       [m(1, { porta_voz: "Pessoa B", pauta: "Pauta 1" }), m(2, { porta_voz: "Pessoa A " }), m(3, { porta_voz: "Pessoa A" }), m(4, {})],
@@ -115,6 +106,52 @@ describe("o que acende quando o cadastro tiver o dado", () => {
     );
     expect(i.porPortaVoz).toEqual({ valor: [["Pessoa A", 2], ["Pessoa B", 1]], preenchidas: 3, total: 4 });
     expect(i.porPauta).toEqual({ valor: [["Pauta 1", 1]], preenchidas: 1, total: 4 });
+  });
+});
+
+describe("Tier 1 e Tier 2 pelo tier efetivo do banco (MOT-519)", () => {
+  const t = (materia_id: number, tier: number | null, camada: string | null = "veiculo", subtipo_tier2: string | null = null): TierDaMateria => ({ materia_id, tier, camada, subtipo_tier2 });
+  const tiersDe = (ms: MateriaDoMes[], tiers: TierDaMateria[]) => indicadoresDoMes(ms, "2026-10", [], tiers).tiers;
+
+  it("vale o tier que o banco devolveu, mesmo com outro gravado na matéria", () => {
+    const r = tiersDe([m(1, { tier: 1 }), m(2, { tier: 1 })], [t(1, 2, "cliente", "especializado"), t(2, null, null)]);
+    expect(r.tier1).toEqual({ valor: 0, preenchidas: 1, total: 2, camadas: [] });
+    expect(r.especializado).toEqual({ valor: 1, preenchidas: 1, total: 2, camadas: [["cliente", 1]] });
+  });
+
+  it("cada linha conta as suas, com quantas cada camada decidiu, da que vale mais para a que vale menos", () => {
+    const ms = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => m(id, {}));
+    const r = tiersDe(ms, [
+      t(1, 1), t(2, 1, "materia"), t(3, 1), t(4, 2, "setor", "especializado"),
+      t(5, 2, "cliente", "regional_premium"), t(6, 2, "materia"), t(7, 3), t(8, null, null),
+    ]);
+    expect(r.tier1).toEqual({ valor: 3, preenchidas: 7, total: 8, camadas: [["materia", 1], ["veiculo", 2]] });
+    expect(r.especializado).toEqual({ valor: 1, preenchidas: 7, total: 8, camadas: [["setor", 1]] });
+    expect(r.regional).toEqual({ valor: 1, preenchidas: 7, total: 8, camadas: [["cliente", 1]] });
+    expect(r.semSubtipo).toEqual({ valor: 1, preenchidas: 7, total: 8, camadas: [["materia", 1]] });
+  });
+
+  it("só o tipo matéria conta; os outros tipos do mês saem à parte, com a quantidade, e seguem nas inserções", () => {
+    const ms = [m(1, {}), m(2, { tipo_conteudo: "conteudo_de_marca" }), m(3, { tipo_conteudo: "post_do_veiculo" }), m(4, { tipo_conteudo: "conteudo_de_marca" })];
+    const i = indicadoresDoMes(ms, "2026-10", [], ms.map((x) => t(x.id, 1)));
+    expect(i.tiers.tier1).toEqual({ valor: 1, preenchidas: 1, total: 1, camadas: [["veiculo", 1]] });
+    expect(i.tiers.outrosTipos).toEqual([["conteudo_de_marca", 2], ["post_do_veiculo", 1]]);
+    expect(i.insercoes).toBe(4);
+  });
+
+  it("mês só com outros tipos: sem dado, não 0", () => {
+    expect(tiersDe([m(1, { tipo_conteudo: "release" })], [t(1, 1)]).tier1).toEqual({ valor: null, preenchidas: 0, total: 0, camadas: [] });
+  });
+
+  it("matéria que a leitura não trouxe, ou com tier fora de 1 a 3, conta como sem tier; a de outro mês não entra", () => {
+    const ms = [m(1, {}), m(2, {}), m(3, {}), m(4, { publicado_em: "2026-09-30" })];
+    expect(tiersDe(ms, [t(1, 1), t(2, 7), t(4, 1)]).tier1).toEqual({ valor: 1, preenchidas: 1, total: 3, camadas: [["veiculo", 1]] });
+    expect(tiersDe(ms, [t(2, 7)]).tier1.valor).toBeNull();
+  });
+
+  it("subtipo que a tela não conhece vai para a linha sem subtipo, e não some do Tier 2", () => {
+    const r = tiersDe([m(1, {})], [t(1, 2, "veiculo", "novo")]);
+    expect([r.especializado.valor, r.regional.valor, r.semSubtipo.valor]).toEqual([0, 0, 1]);
   });
 });
 

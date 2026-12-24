@@ -1,16 +1,18 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
-import type { Audiencia, Materia } from "../fonte";
+import type { Audiencia, Materia, TierDaMateria } from "../fonte";
 import { doDicionario, num, preencher } from "../painel/numeros";
-import { indicadoresDoMes, MESES_DE_VIGENCIA, mesesComMateria, type Coberto, type MateriaDoMes } from "./mes";
+import { indicadoresDoMes, MESES_DE_VIGENCIA, mesesComMateria, type Coberto, type ContagemDeTier, type MateriaDoMes } from "./mes";
 import { TEXTOS_PADRAO, type Textos } from "./materias";
 
 // O mês pronto (MOT-485): os indicadores do relatório mensal de um mês, calculados no app das matérias que a lista já
-// leu (clipping.listar_materias) e das medições de audiência dos veículos (clipping.listar_audiencias, MOT-514), que a
-// página lê e passa pronta. Indicador sem dado aparece como "sem dado", nunca zero.
+// leu (clipping.listar_materias), das medições de audiência dos veículos (clipping.listar_audiencias, MOT-514) e do tier
+// efetivo de cada matéria (clipping.listar_tiers, MOT-519), que a página lê e passa prontos. Indicador sem dado aparece como "sem dado", nunca zero.
 
-// A leitura das medições: enquanto carrega ou se falhar, a audiência mostra esse estado, não "sem dado", e o resto da tela segue.
-export type CargaDaAudiencia = { tipo: "carregando" } | { tipo: "erro" } | { tipo: "pronto"; valor: Audiencia[] };
-const NENHUMA: CargaDaAudiencia = { tipo: "pronto", valor: [] };
+// Uma leitura à parte da lista: enquanto carrega ou se falhar, o indicador mostra esse estado, não "sem dado", e o resto da tela segue.
+type CargaDe<T> = { tipo: "carregando" } | { tipo: "erro" } | { tipo: "pronto"; valor: T[] };
+export type CargaDaAudiencia = CargaDe<Audiencia>;
+export type CargaDosTiers = CargaDe<TierDaMateria>;
+const NENHUMA: CargaDe<never> = { tipo: "pronto", valor: [] };
 
 export type TextosMes = Textos["mes"];
 export const TEXTOS_MES_PADRAO: TextosMes = TEXTOS_PADRAO.mes;
@@ -34,9 +36,11 @@ export function MesPronto({
   textos = TEXTOS_MES_PADRAO,
   tipos = TEXTOS_PADRAO.tipos,
   audiencias = NENHUMA,
+  tiers = NENHUMA,
 }: {
   materias: Materia[];
   audiencias?: CargaDaAudiencia;
+  tiers?: CargaDosTiers;
   textos?: TextosMes;
   tipos?: Record<string, string>;
 }) {
@@ -45,7 +49,7 @@ export function MesPronto({
   const [escolhido, setEscolhido] = useState<string>("");
   const mes = meses.includes(escolhido) ? escolhido : (meses[0] ?? "");
   const id = useId();
-  const ind = useMemo(() => (mes ? indicadoresDoMes(materias as MateriaDoMes[], mes, audiencias.tipo === "pronto" ? audiencias.valor : []) : null), [materias, mes, audiencias]);
+  const ind = useMemo(() => (mes ? indicadoresDoMes(materias as MateriaDoMes[], mes, audiencias.tipo === "pronto" ? audiencias.valor : [], tiers.tipo === "pronto" ? tiers.valor : []) : null), [materias, mes, audiencias, tiers]);
   if (!ind) return null;
 
   const cobertura = (c: Coberto<unknown>) =>
@@ -70,6 +74,29 @@ export function MesPronto({
     );
   };
 
+  const linhaDeTier = (chave: string, nome: string, c: ContagemDeTier, explica = ""): Linha => {
+    const fora = ind.tiers.outrosTipos;
+    const nota =
+      tiers.tipo === "carregando"
+        ? N.tier_carregando
+        : tiers.tipo === "erro"
+          ? N.tier_erro
+          : juntar(
+              c.total === 0 ? N.tier_sem_materia : c.valor === null ? N.tier_sem : "",
+              c.camadas.length ? preencher(N.tier_camadas, { lista: c.camadas.map(([k, n]) => preencher(N.tipo_item, { tipo: doDicionario(N.camadas, k) ?? k, n: num(n) })).join(", ") }) : "",
+              c.valor === null ? "" : explica,
+              fora.length ? preencher(N.tier_fora, { lista: fora.map(([t, n]) => preencher(N.tipo_item, { tipo: doDicionario(tipos, t) ?? t, n: num(n) })).join(", ") }) : "",
+              cobertura(c),
+            );
+    return {
+      chave,
+      nome,
+      valor: tiers.tipo === "pronto" ? numero(c) : null,
+      semValor: tiers.tipo === "carregando" ? T.carregando : tiers.tipo === "erro" ? T.nao_lido : undefined,
+      nota: <span aria-live="polite">{nota}</span>,
+    };
+  };
+
   const linhas: Linha[] = [
     {
       chave: "insercoes",
@@ -87,8 +114,11 @@ export function MesPronto({
       valor: numero(ind.linksVivos),
       nota: ind.linksVivos.valor === null ? N.links_vivos_sem : cobertura(ind.linksVivos),
     },
-    { chave: "tier1", nome: I.tier1, valor: numero(ind.tier1), nota: ind.tier1.valor === null ? N.tier_sem : juntar(N.tier, cobertura(ind.tier1)) },
-    { chave: "tier2", nome: I.tier2, valor: numero(ind.tier2), nota: ind.tier2.valor === null ? N.tier_sem : juntar(N.tier, cobertura(ind.tier2)) },
+    linhaDeTier("tier1", I.tier1, ind.tiers.tier1),
+    linhaDeTier("tier2_especializado", I.tier2_especializado, ind.tiers.especializado),
+    linhaDeTier("tier2_regional", I.tier2_regional, ind.tiers.regional),
+    // Só aparece quando existe: sem ela, essas matérias sumiriam do Tier 2 sem aviso.
+    ...(ind.tiers.semSubtipo.valor ? [linhaDeTier("tier2_sem_subtipo", I.tier2_sem_subtipo, ind.tiers.semSubtipo, N.tier_sem_subtipo)] : []),
     { chave: "entrevistas", nome: I.entrevistas, valor: null, nota: N.entrevistas_sem },
     { chave: "backlinks", nome: I.backlinks, valor: numero(ind.backlinks), nota: ind.backlinks.valor === null ? N.backlinks_sem : cobertura(ind.backlinks) },
     {
