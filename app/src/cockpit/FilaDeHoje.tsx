@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { ErroDeLeitura, type Fonte } from "../fonte";
-import { Rolagem, Tabela } from "../painel/comum";
+import { Detalhe, Rolagem, Tabela } from "../painel/comum";
 import { ddmmaaaa, preencher } from "../painel/numeros";
-import { lerFilaDoDia, linkDoEmail, linkDoLinkedin, linkDoTelefone, type FilaDoDia, type ItemDaFila } from "./fila";
+import { lerFilaDoDia, linkDoEmail, linkDoLinkedin, linkDoTelefone, separarParadas, type FilaDoDia, type ItemDaFila } from "./fila";
 import { numero, type Textos } from "./painel";
 
 // A Fila de hoje do Cockpit de pré-vendas, etapa 2 (MOT-477): quem o qualificador toca hoje, com nome, empresa e
@@ -68,6 +68,8 @@ export function Fila({ fonte, T }: { fonte: Fonte; T: Textos }) {
 
   const f = carga.fila;
   const c = f.contagens;
+  const motivo = f.sem_data_por_motivo;
+  const { recentes, paradas } = separarParadas(f.atrasadas);
   const cifra = (n: number, um: string, muitos: string) => (
     <span className="cifra">
       <strong className="num">{numero(n)}</strong> {n === 1 ? um : muitos}
@@ -78,21 +80,42 @@ export function Fila({ fonte, T }: { fonte: Fonte; T: Textos }) {
       <h2 id="t-fila">{preencher(F.titulo, { dia: ddmmaaaa(f.dia) })}</h2>
       <p className="cifras">
         {cifra(c.vence_hoje, F.vence_hoje_um, F.vencem_hoje)}
-        {cifra(c.atrasadas, F.atrasada, F.atrasadas)}
+        {cifra(recentes.length, F.atrasada, F.atrasadas)}
+        {cifra(paradas.length, F.parada, F.paradas)}
         {cifra(c.ativas, F.ativa, F.ativas)}
       </p>
       <p className="sem-dado">{F.explica}</p>
-      <p className="linha-sem-dado">
-        {c.sem_data === 1
-          ? preencher(F.sem_data_um, { rotulo: f.sem_dado.data_do_proximo_toque })
-          : preencher(F.sem_data, { rotulo: f.sem_dado.data_do_proximo_toque, n: numero(c.sem_data) })}
-      </p>
+      {motivo ? (
+        <>
+          <p className="linha-sem-dado">
+            {motivo.nenhum_toque === 1
+              ? preencher(F.nenhum_toque_um, { rotulo: f.sem_dado.data_do_proximo_toque })
+              : preencher(F.nenhum_toque, { rotulo: f.sem_dado.data_do_proximo_toque, n: numero(motivo.nenhum_toque) })}
+          </p>
+          <p className="linha-sem-dado">
+            {motivo.cadencia_terminada === 1
+              ? F.cadencia_terminada_um
+              : preencher(F.cadencia_terminada, { n: numero(motivo.cadencia_terminada) })}
+          </p>
+        </>
+      ) : (
+        <p className="linha-sem-dado">
+          {c.sem_data === 1
+            ? preencher(F.sem_data_um, { rotulo: f.sem_dado.data_do_proximo_toque })
+            : preencher(F.sem_data, { rotulo: f.sem_dado.data_do_proximo_toque, n: numero(c.sem_data) })}
+        </p>
+      )}
       <p className="linha-sem-dado">{preencher(F.tarefas, { rotulo: f.sem_dado.tarefas_hubspot })}</p>
 
       <h3>{F.lista_hoje}</h3>
       <Lista T={T} itens={f.vence_hoje} rotulo={F.lista_hoje} vazio={F.ninguem_hoje} />
       <h3>{F.lista_atrasadas}</h3>
-      <Lista T={T} itens={f.atrasadas} rotulo={F.lista_atrasadas} vazio={F.nenhuma_atrasada} />
+      <Lista T={T} itens={recentes} rotulo={F.lista_atrasadas} vazio={F.nenhuma_atrasada} />
+      {paradas.length ? (
+        <Detalhe rotulo={preencher(F.abrir_paradas, { n: numero(paradas.length) })}>
+          <Lista T={T} itens={paradas} rotulo={F.lista_paradas} vazio="" />
+        </Detalhe>
+      ) : null}
     </section>
   );
 }

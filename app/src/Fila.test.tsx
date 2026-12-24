@@ -65,9 +65,10 @@ describe("o que a Fila mostra", () => {
     await abrir();
     await screen.findByRole("heading", { name: "Fila de hoje · 15/12/2026" });
     const s = secaoFila();
-    expect(s.querySelector(".cifras")!.textContent).toBe("2 vencem hoje2 atrasadas12 inscrições ativas");
+    expect(s.querySelector(".cifras")!.textContent).toBe("2 vencem hoje2 atrasadas1 parada há mais de 30 dias12 inscrições ativas");
     expect([...s.querySelectorAll(".linha-sem-dado")].map((p) => p.textContent)).toEqual([
-      "falta: data do próximo toque: 7 inscrições ativas sem data",
+      "falta: data do próximo toque: 2 inscrições ativas sem nenhum toque enviado",
+      "Fora da lista: 4 inscrições ativas já passaram do último toque da cadência",
       "Tarefas do HubSpot: falta: HubSpot",
     ]);
   });
@@ -142,8 +143,50 @@ describe("o que a Fila mostra", () => {
     const s = secaoFila();
     expect(within(s).getByText(F.ninguem_hoje)).toBeTruthy();
     expect(within(s).getByText(F.nenhuma_atrasada)).toBeTruthy();
-    expect(s.querySelector(".cifras")!.textContent).toBe("0 vencem hoje0 atrasadas3 inscrições ativas");
-    expect(s.textContent).toContain("falta: data do próximo toque: 1 inscrição ativa sem data");
+    expect(s.querySelector(".cifras")!.textContent).toBe("0 vencem hoje0 atrasadas0 paradas há mais de 30 dias3 inscrições ativas");
+    expect(s.querySelector("details")).toBeNull();
+  });
+
+  it("singular nas duas linhas de quem está sem data", async () => {
+    const f = copia();
+    f.sem_data_por_motivo = { nenhum_toque: 1, cadencia_terminada: 1 };
+    await abrir(f);
+    await screen.findByRole("heading", { name: "Fila de hoje · 15/12/2026" });
+    expect(secaoFila().textContent).toContain("falta: data do próximo toque: 1 inscrição ativa sem nenhum toque enviado");
+    expect(secaoFila().textContent).toContain("Fora da lista: 1 inscrição ativa já passou do último toque da cadência");
+  });
+
+  it.each([
+    [7, "falta: data do próximo toque: 7 inscrições ativas sem data"],
+    [1, "falta: data do próximo toque: 1 inscrição ativa sem data"],
+  ])("sem a cockpit_6 no banco, o JSON antigo segue valendo, com a linha antiga (%i)", async (n, texto) => {
+    const f = copia();
+    delete f.sem_data_por_motivo;
+    f.contagens.sem_data = n;
+    await abrir(f);
+    await screen.findByRole("heading", { name: "Fila de hoje · 15/12/2026" });
+    expect([...secaoFila().querySelectorAll(".linha-sem-dado")].map((p) => p.textContent)).toEqual([
+      texto,
+      "Tarefas do HubSpot: falta: HubSpot",
+    ]);
+  });
+
+  it("vencida há mais de 30 dias sai das atrasadas e fica numa lista fechada, com a contagem (MOT-478)", async () => {
+    const f = copia();
+    f.atrasadas[0]!.dias_de_atraso = 31;
+    f.atrasadas[1]!.dias_de_atraso = 30;
+    await abrir(f);
+    await screen.findByRole("heading", { name: "Fila de hoje · 15/12/2026" });
+    const s = secaoFila();
+    expect(s.querySelector(".cifras")!.textContent).toBe(
+      "2 vencem hoje1 atrasada2 paradas há mais de 30 dias12 inscrições ativas",
+    );
+    expect(linhas(F.lista_atrasadas).map((l) => l[4])).toEqual(["10/12/202630 dias de atraso"]);
+    const fechada = s.querySelector("details")!;
+    expect(fechada.open).toBe(false);
+    expect(fechada.querySelector("summary")!.textContent).toBe("Paradas há mais de 30 dias (2)");
+    fechada.open = true;
+    expect(linhas(F.lista_paradas).map((l) => l[4])).toEqual(["14/12/202631 dias de atraso", "09/11/202636 dias de atraso"]);
   });
 });
 
@@ -243,6 +286,9 @@ describe("leitura da Fila", () => {
       (f: Record<string, any>) => (f.dia = "15/12/2026"),
       (f: Record<string, any>) => (f.contagens.sem_data = "7"),
       (f: Record<string, any>) => delete f.contagens.depois_do_dia,
+      (f: Record<string, any>) => (f.sem_data_por_motivo = null),
+      (f: Record<string, any>) => (f.sem_data_por_motivo.nenhum_toque = "2"),
+      (f: Record<string, any>) => delete f.sem_data_por_motivo.cadencia_terminada,
       (f: Record<string, any>) => (f.atrasadas = null),
       (f: Record<string, any>) => (f.vence_hoje[0].inscricao = "9001"),
       (f: Record<string, any>) => (f.vence_hoje[0].vence_em = null),

@@ -1,8 +1,10 @@
--- Ensaio da Fila de hoje: cockpit.ler_fila_do_dia(dia) da cockpit_2 (MOT-477) como a cockpit_4 (MOT-499) a deixou:
+-- Ensaio da Fila de hoje: cockpit.ler_fila_do_dia(dia) da cockpit_2 (MOT-477) como a cockpit_4 (MOT-499) e a
+-- cockpit_6 (MOT-478) a deixaram:
 -- devolve a Fila de hoje com nome, empresa e contato, só para membro, sem nunca mostrar excluído, opt-out, bloqueio ou
 -- "não quero", e sem coluna além da lista; o filtro de LGPD é o único, cockpit.pessoas_bloqueadas().
 -- Roda num banco com a saas_geo_1 a saas_geo_4, o banco_central mínimo (0_banco_central_minimo_local.sql,
--- 0_fila_minimo_local.sql e 0_relacionamentos_minimo_local.sql), a cockpit_1, a cockpit_2, a cockpit_3 e a cockpit_4,
+-- 0_fila_minimo_local.sql e 0_relacionamentos_minimo_local.sql), a cockpit_1, a cockpit_2, a cockpit_3, a
+-- cockpit_4 e a cockpit_6 (as datas que ela calcula têm o 6_data_do_proximo_toque.sql),
 -- numa chamada só; o raise do fim desfaz tudo e devolve o resultado de cada caso. Só dados INVENTADOS: contas teste-fila*@motim.cc e de um domínio inventado, nomes "Pessoa … Teste",
 -- e-mails @exemplo.test, telefones +55 11 0000-…, perfis teste-…-inventado, ids 00000000-0000-4000-8000-0000000f…., e o
 -- dia 15/12/2026.
@@ -38,13 +40,13 @@
 --       campo vazio nulo, e o próximo toque pelo dia em São Paulo e, no empate, pelo menor toque_n)
 --   f6  LGPD e "não quero": nenhum BLOQUEADA na saída, nenhuma inscrição de pessoa bloqueada ou excluída; controle: as
 --       pessoas 27 e 30 aparecem, e cada pessoa bloqueada tem um toque que venceria hoje
---   f7  forma: as chaves de cima, as de contagens e as de sem_dado são exatamente as da lista; cada item tem
+--   f7  forma: as chaves de cima, as de contagens, as de sem_data_por_motivo e as de sem_dado são exatamente as da lista; cada item tem
 --       exatamente as 15 chaves
 --   f8  sem coluna além da lista: nenhuma sentinela (texto, data ou número), ADIVINHADO ou DESCONHECIDO na saída;
 --       controle: a sentinela está em toda coluna marcada de toda tabela com linha, e todo valor de check tem linha
 --   f9  o membro, logado, não lê o banco_central direto (permission denied em cada tabela)
 --   f10 coerência: contagens.vence_hoje e contagens.atrasadas são o tamanho das listas, e ativas = vence_hoje +
---       atrasadas + sem_data + depois_do_dia
+--       atrasadas + sem_data + depois_do_dia; sem_data é a soma dos motivos
 --   f11 sem dia (null), a função usa hoje em São Paulo; um dia no futuro também vira hoje
 --   f12 booleano: inverter toda coluna booleana fora da lista não muda a saída; controle: há coluna invertida
 --   f13 controle do "não quero": a pessoa 28, com a resposta trocada de "nao" para "neutro", volta à Fila
@@ -66,6 +68,8 @@ declare
   livres constant text[] := array[
     'v_estrategias.id', 'v_estrategias.codigo', 'v_estrategias.situacao',
     'v_cadencias.id', 'v_cadencias.estrategia_id', 'v_cadencias.situacao',
+    'v_cadencias.dias', 'v_cadencias.ordem_canais', 'v_cadencias.n_toques',      -- a cockpit_6 lê para achar a data
+    'v_copies.cadencia_id', 'v_copies.toque_n', 'v_copies.canal', 'v_copies.excluido_em', 'v_respostas.toque_id',
     'v_inscricoes.id', 'v_inscricoes.cadencia_id', 'v_inscricoes.pessoa_id', 'v_inscricoes.empresa_id',
     'v_inscricoes.andamento', 'v_inscricoes.excluido_em',
     'v_toques.id', 'v_toques.inscricao_id', 'v_toques.toque_n', 'v_toques.canal', 'v_toques.envio',
@@ -380,6 +384,7 @@ begin
     'dia', '2026-12-15',
     'escopo', 'time inteiro',
     'contagens', jsonb_build_object('ativas', 9, 'vence_hoje', 5, 'atrasadas', 2, 'sem_data', 1, 'depois_do_dia', 1),
+    'sem_data_por_motivo', jsonb_build_object('nenhum_toque', 1, 'cadencia_terminada', 0),
     'vence_hoje', jsonb_build_array(
       jsonb_build_object('inscricao', 130, 'cadencia', 10, 'estrategia', 'est_a', 'passo', 2, 'canal', 'E-mail',
         'vence_em', '2026-12-15', 'dias_de_atraso', 0, 'respondeu', true, 'ultimo_toque_em', null,
@@ -439,11 +444,14 @@ begin
   -- f7: a forma exata
   falhas := '';
   if (select array_agg(k order by k collate "C") from jsonb_object_keys(coalesce(saida, '{}')) k)
-     is distinct from array['atrasadas', 'contagens', 'dia', 'escopo', 'sem_dado', 'vence_hoje', 'versao'] then
+     is distinct from array['atrasadas', 'contagens', 'dia', 'escopo', 'sem_dado', 'sem_data_por_motivo', 'vence_hoje', 'versao'] then
     falhas := falhas || ' chaves de cima;'; end if;
   if (select array_agg(k order by k collate "C") from jsonb_object_keys(coalesce(saida -> 'contagens', '{}')) k)
      is distinct from array['ativas', 'atrasadas', 'depois_do_dia', 'sem_data', 'vence_hoje'] then
     falhas := falhas || ' chaves de contagens;'; end if;
+  if (select array_agg(k order by k collate "C") from jsonb_object_keys(coalesce(saida -> 'sem_data_por_motivo', '{}')) k)
+     is distinct from array['cadencia_terminada', 'nenhum_toque'] then
+    falhas := falhas || ' chaves de sem_data_por_motivo;'; end if;
   if (select array_agg(k order by k collate "C") from jsonb_object_keys(coalesce(saida -> 'sem_dado', '{}')) k)
      is distinct from array['data_do_proximo_toque', 'tarefas_hubspot'] then
     falhas := falhas || ' chaves de sem_dado;'; end if;
@@ -481,8 +489,8 @@ begin
     execute format('select count(*) from banco_central.%I where not coalesce(%s, false)', col.table_name, cond) into t;
     if t::int > 0 then falhas := falhas || ' controle: ' || col.table_name || '.' || col.column_name || ' sem sentinela;'; end if;
   end loop;
-  -- as colunas de texto, data e número (não booleanas) das 17 tabelas do ensaio menos as livres (contado em 18/12/2026)
-  if n <> 244 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 244;'; end if;
+  -- as colunas de texto, data e número (não booleanas) das 17 tabelas do ensaio menos as livres (contado em 24/12/2026)
+  if n <> 236 then falhas := falhas || ' controle: ' || n || ' colunas marcadas, esperado 236;'; end if;
   -- todo valor de check das tabelas que a função lê tem linha (pg_constraint de produção, 17/12/2026)
   for t in
     select x from unnest(array[
@@ -552,6 +560,8 @@ begin
       and (saida #>> '{contagens,ativas}')::int = (saida #>> '{contagens,vence_hoje}')::int
           + (saida #>> '{contagens,atrasadas}')::int + (saida #>> '{contagens,sem_data}')::int
           + (saida #>> '{contagens,depois_do_dia}')::int
+      and (saida #>> '{contagens,sem_data}')::int = (saida #>> '{sem_data_por_motivo,nenhum_toque}')::int
+          + (saida #>> '{sem_data_por_motivo,cadencia_terminada}')::int
     then 'ok' else 'FALHOU' end);
 
   -- f11: sem dia, hoje em São Paulo
