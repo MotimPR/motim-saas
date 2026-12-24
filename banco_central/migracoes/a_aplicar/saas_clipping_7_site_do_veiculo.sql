@@ -28,7 +28,7 @@
 --   - authenticated: execute em corrigir_site_do_veiculo (42501 para quem não é membro) e em listar_audiencias;
 --   - service_role (as cargas): execute em sites_sugeridos, preencher_sites e site_proibido (o check a usa), e insert também
 --     em site e base da medição. Ela já tinha update em clipping.veiculos (saas_clipping_1).
--- A carga da medição grava uma linha por site (e não por veículo), em ordem de veiculo_id, para duas cargas ao mesmo tempo não se travarem.
+-- A carga da medição grava uma linha por site (e não por veículo), em ordem de site, para duas cargas ao mesmo tempo não se travarem.
 -- Os esquemas banco_central, saas e geo não são tocados.
 --
 -- Aplicar só numa transação (apply_migration do Supabase, ou psql -1 -v ON_ERROR_STOP=1).
@@ -93,14 +93,15 @@ begin
     raise exception 'endereço longo demais' using errcode = '22023';
   end if;
   v := lower(clipping.url_limpa(p_texto));
-  v := regexp_replace(v, '^https?://', '');
-  v := regexp_replace(v, '[?#].*$', '');
-  v := regexp_replace(v, '^([^/:]*):[0-9]*(?=/|$)', '\1');
-  v := regexp_replace(v, '^www[0-9]*\.', '');
-  v := rtrim(v, '/');
+  -- só o campo vazio confirma "sem site próprio"; o que fica vazio depois de limpar ("?", "https://") cai no erro abaixo
   if v = '' then
     return null;
   end if;
+  v := regexp_replace(v, '^https?://', '');
+  v := regexp_replace(v, '[?#].*$', '');
+  v := regexp_replace(v, '^([^/:]*):[0-9]*(?=/|$)', '\1');
+  v := regexp_replace(v, '^(www[0-9]*\.)+', '');
+  v := rtrim(v, '/');
   if v !~ '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9](/[a-z0-9._~-]+)?$' or length(v) > 200 then
     raise exception 'não é o endereço de um site; use só o site, ou o site e uma seção, sem o resto do link'
       using errcode = '22023';
@@ -113,7 +114,7 @@ end;
 $$;
 
 comment on function clipping.site_limpo(text) is
-  'O site a partir do endereço colado: sem http, www, porta, consulta e barra no fim; o host e no máximo uma seção (exemplo.com.br ou exemplo.com.br/secao). Vazio vira nulo. Erro 22023 para o que não é site ou é proibido.';
+  'O site a partir do endereço colado: sem http, www, porta, consulta e barra no fim; o host e no máximo uma seção (exemplo.com.br ou exemplo.com.br/secao). Só o campo vazio vira nulo. Erro 22023 para o que não é site ou é proibido.';
 revoke all on function clipping.site_limpo(text) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -167,7 +168,7 @@ end;
 $$;
 
 comment on function clipping.corrigir_site_do_veiculo(text, text) is
-  'O membro corrige ou confirma o site de um veículo, achado pelo nome sem diferenciar maiúscula. Site vazio ou nulo confirma que o veículo não tem site próprio. Devolve o site gravado. 42501 para quem não é membro, P0002 para veículo inexistente, 22023 para endereço que não vale.';
+  'O membro corrige ou confirma o site de um veículo, achado pelo nome sem diferenciar maiúscula. Site vazio ou nulo confirma que o veículo não tem site próprio. As medições do site antigo saem da conta deste veículo, também nos meses passados; continuam gravadas, e voltam se o site voltar. Devolve o site gravado. 42501 para quem não é membro, P0002 para veículo inexistente, 22023 para endereço que não vale.';
 revoke all on function clipping.corrigir_site_do_veiculo(text, text) from public, anon, service_role;
 grant execute on function clipping.corrigir_site_do_veiculo(text, text) to authenticated;
 
@@ -290,7 +291,7 @@ comment on table clipping.veiculo_audiencia is
 comment on column clipping.veiculo_audiencia.valor is
   'Zero é medição: a fonte respondeu e não estima audiência; a tela mostra "sem dado". Sem medição, não há linha.';
 comment on column clipping.veiculo_audiencia.site is
-  'O site que foi medido, no formato de clipping.veiculos.site. Conta para todo veículo que tem esse site hoje. Obrigatório no Semrush.';
+  'O site que foi medido, no formato de clipping.veiculos.site. Conta para todo veículo que tem esse site hoje. Obrigatório no Semrush. Circulação é do título, não do site: entra sem site.';
 comment on column clipping.veiculo_audiencia.base is
   'A base de país do Semrush (br, us, mobile-br...). Números de bases diferentes não se comparam. Obrigatória no Semrush.';
 

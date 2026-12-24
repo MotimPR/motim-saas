@@ -16,10 +16,10 @@
 --   c10 veículo já cadastrado num site conta como dono dele, mesmo sem link
 --   c11 preencher_sites (como service_role) grava só os sem dúvida, como automático; não toca confirmado; de novo, zero
 --   c12 a medição: Semrush sem site ou sem base, site proibido e base inválida recusados; zero entra; mês corrente não, o
---       anterior sim, e o corte é a meia-noite de São Paulo; outra fonte entra sem site; outro site ou outra base entra; repetida dá 23505, também com site nulo
+--       anterior sim, e o corte é a meia-noite de São Paulo; outra fonte entra sem site; outro site, outra base, outra métrica ou outra fonte entra; repetida dá 23505, também com site nulo
 --   c13 a leitura devolve site e base, só do site atual do veículo; corrigido o site, a medição do antigo sai; a do mesmo
 --       site gravada por outro veículo entra, uma linha por veículo, e o mês do site não se grava duas vezes; matéria excluída e outra marca não contam; de fora, zero
---   c14 service_role insere com site e base e não atualiza nem apaga medição
+--   c14 depois da 7, service_role não atualiza coluna nenhuma da medição, não apaga e não escolhe criado_em; a RLS segue ligada e forçada
 create function pg_temp.um(p_sql text, p_papel text, p_sub uuid) returns text
 language plpgsql
 as $$
@@ -119,7 +119,8 @@ begin
       ('https://www.Exemplo7.com.br/', 'exemplo7.com.br'), ('exemplo7.com.br', 'exemplo7.com.br'),
       ('  http://www1.exemplo7.com.br:8080/Secao/?a=1#b ', 'exemplo7.com.br/secao'), ('HTTPS://Blog.exemplo7.com', 'blog.exemplo7.com'),
       ('exemplo7.com.br?x=/y', 'exemplo7.com.br'), ('www.exemplo7.news', 'exemplo7.news'), ('nome.blogspot.com', 'nome.blogspot.com'),
-      ('', '<nulo>'), ('   ', '<nulo>'), ('https://', '<nulo>'),
+      ('', '<nulo>'), ('   ', '<nulo>'), ('https://', 'ERRO 22023'), ('?', 'ERRO 22023'), ('#N/D', 'ERRO 22023'), ('/', 'ERRO 22023'), ('www.', 'ERRO 22023'),
+      ('www.www.exemplo7.com.br', 'exemplo7.com.br'),
       ('exemplo7.com:80', 'exemplo7.com'), ('exemplo7.com:80x', 'ERRO 22023'), ('com.br', 'ERRO 22023'), ('https://www.com.br/', 'ERRO 22023'),
       (longo, 'ERRO 22023'), (right(longo, 200), right(longo, 200)),
       ('exemplo7.com.br/2026/10/materia', 'ERRO 22023'), ('Jornal Exemplo', 'ERRO 22023'), ('exemplo7', 'ERRO 22023'),
@@ -262,6 +263,8 @@ begin
       ('''trafego_de_busca'', ''2025-10-01'', 7, ''semrush'', ''unico7.test'', ''br''', 'ERRO 23505'),
       ('''trafego_de_busca'', ''2025-10-01'', 7, ''semrush'', ''unico7.test'', ''mobile-br''', '1'),
       ('''trafego_de_busca'', ''2025-10-01'', 8, ''semrush'', ''antigo7.test'', ''br''', '1'),
+      ('''visitas'', ''2025-10-01'', 7, ''semrush'', ''unico7.test'', ''br''', '1'),
+      ('''trafego_de_busca'', ''2025-10-01'', 7, ''similarweb'', ''unico7.test'', ''br''', '1'),
       ('''circulacao'', ''2025-10-01'', 9, ''ivc'', null, null', '1'),
       ('''circulacao'', ''2025-10-01'', 9, ''ivc'', null, null', 'ERRO 23505')) c(a, b)
   loop
@@ -278,7 +281,7 @@ begin
     exception when check_violation then t := 'recusou'; end;
     if t <> esperado then falhas := falhas || format(' fuso %s %s;', x, t); end if;
   end loop;
-  delete from clipping.veiculo_audiencia where veiculo_id = ids[2];
+  delete from clipping.veiculo_audiencia where veiculo_id = ids[2] or metrica = 'visitas' or fonte = 'similarweb';
   r := r || jsonb_build_object('c12', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- c13. Fora da lista: o veículo que só tem matéria excluída e o que só tem matéria de outra marca, os dois com medição
@@ -315,10 +318,16 @@ begin
 
   -- c14
   falhas := '';
-  foreach x in array array['update clipping.veiculo_audiencia set site = ''b7.test'' returning site', 'delete from clipping.veiculo_audiencia returning site'] loop
+  foreach x in array array['update clipping.veiculo_audiencia set site = ''b7.test'' returning site', 'update clipping.veiculo_audiencia set valor = 1 returning site',
+      'update clipping.veiculo_audiencia set base = ''us'' returning site', 'update clipping.veiculo_audiencia set criado_em = now() returning site',
+      'delete from clipping.veiculo_audiencia returning site',
+      format('insert into clipping.veiculo_audiencia (veiculo_id, metrica, mes_referencia, valor, fonte, site, base, criado_em) '
+             'values (%s, ''trafego_de_busca'', ''2025-09-01'', 1, ''semrush'', ''b7.test'', ''br'', now()) returning site', ids[2])] loop
     t := pg_temp.um(x, 'service_role', null);
     if t <> 'ERRO 42501' then falhas := falhas || format(' [%s] deu %s;', x, t); end if;
   end loop;
+  select c.relrowsecurity::text || c.relforcerowsecurity::text into t from pg_class c where c.oid = 'clipping.veiculo_audiencia'::regclass;
+  if t <> 'truetrue' then falhas := falhas || ' rls ' || t || ';'; end if;
   r := r || jsonb_build_object('c14', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   raise exception 'ENSAIO saas_clipping_7: %', r;
