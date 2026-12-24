@@ -701,6 +701,53 @@ begin
   raise notice 'o "não quero" da fila só sai com o "interessado" da mesma resposta: 25 casos, dois dias seguidos';
 end $t$;
 
+-- 7b. O envio anotado errado na fila: quem corrige, e quem não corrige, antes e depois de a Copies assumir ------------------
+create function pg_temp.envios(p_k text) returns text language sql as $$
+  select string_agg(t.toque_n || ':' || t.envio || ':' || coalesce((pg_temp.dia(0) - (t.enviado_em at time zone 'America/Sao_Paulo')::date)::text, '-'), ' ' order by t.toque_n)
+    from banco_central.toques t where t.inscricao_id = (pg_temp.insc(p_k)).id and t.excluido_em is null $$;
+do $t$
+declare r jsonb; x record; v_antes text; v_convite text := pg_temp.dm(14) || E' · Convite de conexão enviado\n';
+begin
+  -- C: o convite saiu há 14 dias, e o LinkedIn 1 está anotado como enviado há 10. Primeiro, só na fila: a data nova vale
+  r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('C', 'enviado', v_convite || pg_temp.dm(9) || ' · LinkedIn 1 enviado')), null, false);
+  if r#>>'{contagens,toques_alterados}' is distinct from '1' or pg_temp.envios('C') is distinct from '0:enviado:14 1:enviado:9' then
+    raise exception 'FALHOU: a data corrigida na fila não chegou: % %', pg_temp.envios('C'), pg_temp.cont(r);
+  end if;
+  -- "não enviado" no lugar de "enviado", ou a linha tirada: o envio fica, e é contado
+  for x in select * from (values ('não enviado', pg_temp.dm(9) || ' · LinkedIn 1 não enviado'), ('linha tirada', '')) v(nome, linha) loop
+    v_antes := pg_temp.retrato();
+    r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('C', 'enviado', v_convite || x.linha)), null, false);
+    if pg_temp.retrato() is distinct from v_antes or r#>>'{contagens,toque_sumiu_do_texto}' is distinct from '1' then
+      raise exception 'FALHOU, antes da Copies, %: % %', x.nome, pg_temp.envios('C'), pg_temp.cont(r);
+    end if;
+  end loop;
+
+  -- a Copies assume a inscrição, sem falar do LinkedIn 1: nenhuma correção na fila muda o envio, e a linha é contada
+  perform pg_temp.carga(jsonb_build_array(pg_temp.contato('C', 'Em trabalho', jsonb_build_array(pg_temp.toque(0, pg_temp.dia(14)), pg_temp.toque(2, pg_temp.dia(1))))), 'errado 1');
+  v_antes := pg_temp.retrato();
+  for x in select * from (values ('data', pg_temp.dm(8) || ' · LinkedIn 1 enviado'), ('não enviado', pg_temp.dm(9) || ' · LinkedIn 1 não enviado'), ('linha tirada', '')) v(nome, linha) loop
+    r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('C', 'enviado', v_convite || x.linha)), null, false);
+    if pg_temp.retrato() is distinct from v_antes or pg_temp.envios('C') is distinct from '0:enviado:14 1:enviado:9 2:enviado:1'
+       or r#>>'{contagens,ja_na_cadencia}' is distinct from '1' or r#>>'{contagens,toques_so_na_fila}' is distinct from '0'
+       or r#>>'{contagens,toque_sumiu_do_texto}' is distinct from '0' then
+      raise exception 'FALHOU, depois da Copies, %: % %', x.nome, pg_temp.envios('C'), pg_temp.cont(r);
+    end if;
+  end loop;
+
+  -- quem corrige é a Copies: "Enviado" com a data certa e, na cópia seguinte, "Não enviado". A fila segue com a linha errada
+  for x in select * from (values (1, pg_temp.toque(1, pg_temp.dia(8)), '1:enviado:8'),
+                                 (2, pg_temp.toque(1, pg_temp.dia(8)) || '{"envio": "nao_enviado", "enviado_em": null}', '1:nao_enviado:-')) v(n, toque, fica) loop
+    perform pg_temp.carga(jsonb_build_array(pg_temp.contato('C', 'Em trabalho', jsonb_build_array(pg_temp.toque(0, pg_temp.dia(14)), x.toque, pg_temp.toque(2, pg_temp.dia(1))))), 'errado, cópia ' || x.n);
+    r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('C', 'enviado', v_convite || pg_temp.dm(9) || ' · LinkedIn 1 enviado')), null, false);
+    if pg_temp.envios('C') is distinct from '0:enviado:14 ' || x.fica || ' 2:enviado:1' or r#>>'{contagens,toques_so_na_fila}' is distinct from (x.n - 1)::text then
+      raise exception 'FALHOU a correção pela Copies, cópia %: % %', x.n, pg_temp.envios('C'), pg_temp.cont(r);
+    end if;
+  end loop;
+  raise notice 'envio errado: a fila corrige a data até a Copies assumir; o envio que não houve, só a Copies desfaz';
+  raise exception 'desfaz' using errcode = 'P0560';
+exception when sqlstate 'P0560' then null;
+end $t$;
+
 -- 8. A pessoa entra depois na Copies: a cópia acha a mesma inscrição, passa a mandar nela, e a fila para -------------------
 do $t$
 declare r jsonb; v_ins bigint := (pg_temp.insc('C')).id; v_resp int; v_antes text;

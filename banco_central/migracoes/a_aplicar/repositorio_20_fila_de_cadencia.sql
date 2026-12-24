@@ -54,8 +54,14 @@
 --      "planejado" o toque que a fila gravou como enviado, e a pessoa já abordada volta a ser elegível no S01.
 -- A volta: ligada = false para a gravação na hora. Para voltar a função antiga, antes tirar a linha da aba de abas_fila.
 --
--- Limite: depois que a Copies tem toque na inscrição, corrigir a linha da fila não desfaz um envio anotado errado. Até
--- existir a marca de envio no Cockpit (MOT-567), a correção é no banco, com o OK do Felipe.
+-- Limite: o envio anotado errado na fila, depois de gravado (ensaio 7b):
+--   - antes de a Copies assumir a inscrição, corrigir a data na linha da fila corrige o toque. Trocar "enviado" por "não
+--     enviado", ou tirar a linha, não desfaz o envio: só conta em toque_sumiu_do_texto;
+--   - depois que a Copies assume, a linha da fila não muda mais nada, e só conta em ja_na_cadencia. Quem corrige é a Copies:
+--     "Enviado" com a data certa troca a data. O envio que não houve pede duas cópias: "Enviado" com data e, depois da
+--     cópia do dia, "Não enviado", com o texto na célula. O "Não enviado" direto não basta: com a repositorio_21, o envio
+--     da fila fica até a Central confirmar;
+--   - quem não está na Copies só se corrige no banco, com o OK do Felipe, até existir a marca de envio no Cockpit (MOT-567).
 -- Ensaio: banco_central/testes/copia_diaria/4_fila_de_cadencia.sql e mutantes_4.py.
 
 set local lock_timeout = '15s';
