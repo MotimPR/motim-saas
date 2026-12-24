@@ -18,6 +18,11 @@
  * o time pode acrescentar, tirar ou mudar colunas de lugar sem quebrar a cópia. Coluna (rotina) que o banco
  * não manda fica como está. Se nenhuma linha casar pelo ID, nada é gravado.
  *
+ * Aba de cadência (MOT-560, a "Fila | Sinais CMO"): a que tem as colunas LinkedIn, "<nome>: andamento", "<nome>: data do
+ * 1º toque" e "<nome>: observação". Só essas quatro saem da planilha. O banco lê os toques anotados e devolve o ID das
+ * linhas que estão sem ele; a cópia preenche só as células vazias da coluna "ID no banco central" e não muda mais nada.
+ * Sem a coluna do ID, a aba fica fora da cópia, como as outras.
+ *
  * O código da rotina fica só nas propriedades do script (Configurações do projeto, Propriedades
  * do script, chave ROTINA_TOKEN). Ele não aparece neste arquivo nem no registro de execução.
  * O registro de execução mostra só nomes de abas e contagens, nunca o conteúdo das linhas.
@@ -121,6 +126,72 @@ function colunasDaAba_(cab) {
   return col;
 }
 
+// As quatro colunas da aba de cadência, pelo cabeçalho, ou null quando a aba não é desse tipo. Duas colunas que servem
+// para o mesmo campo também dão null: a aba segue como as outras, e a função do banco avisa e não grava.
+function colunasDaCadencia_(cab) {
+  const serve = {
+    linkedin: /^linkedin$/, andamento: /^[^:]+: *andamento(?![a-zà-ú])/, primeiro_toque: /^[^:]+: *data do 1[ºo°] toque$/,
+    observacao: /^[^:]+: *observa[çc][ãa]o$/,
+  };
+  const col = {};
+  const completas = Object.keys(serve).every(function (campo) {
+    const achadas = [];
+    cab.forEach(function (h, j) { if (serve[campo].test(h.normalize('NFC').toLowerCase())) achadas.push(j); });
+    col[campo] = achadas[0];
+    return achadas.length === 1;
+  });
+  return completas ? col : null;
+}
+
+// As linhas da aba de cadência que vão para o banco: as que têm ID ou link, só com as quatro colunas.
+function linhasDaCadencia_(cab, linhas, colId, col) {
+  return linhas.filter(function (l) {
+    return normalizarId_(l[colId]) !== '' || String(l[col.linkedin] || '').trim() !== '';
+  }).map(function (l) {
+    const campos = {};
+    Object.keys(col).forEach(function (c) { campos[cab[col[c]]] = String(l[col[c]] === undefined ? '' : l[col[c]]); });
+    return { id: normalizarId_(l[colId]), campos: campos };
+  });
+}
+
+// Onde escrever os IDs que o banco devolveu ([{ link, id }]): só em linha com a célula do ID vazia e o mesmo link.
+// Devolve [{ i, id }], com i a posição em linhas. A aba é relida antes, então linha que mudou de lugar não atrapalha.
+function idsAPreencher_(linhas, colId, colLink, ids) {
+  const porLink = {};
+  ids.forEach(function (x) { porLink['l:' + String(x.link).trim()] = normalizarId_(x.id); });
+  const res = [];
+  linhas.forEach(function (l, i) {
+    const id = porLink['l:' + String(l[colLink] === undefined ? '' : l[colLink]).trim()];
+    if (id && String(l[colId] === undefined ? '' : l[colId]).trim() === '') res.push({ i: i, id: id });
+  });
+  return res;
+}
+
+// Preenche o ID das linhas da aba de cadência que estavam sem ele. Nenhuma outra célula é tocada.
+function preencherIds_(idsFilas) {
+  Object.keys(idsFilas || {}).forEach(function (nomeAba) {
+    const aba = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nomeAba);
+    if (!aba) return;
+    const valores = aba.getDataRange().getDisplayValues();
+    const cab = valores[LINHA_CABECALHO - 1].map(function (h) { return String(h).trim(); });
+    const colId = colunasDaAba_(cab).id;
+    const col = colunasDaCadencia_(cab);
+    if (colId < 0 || !col) return;
+    const celulas = idsAPreencher_(valores.slice(LINHA_CABECALHO), colId, col.linkedin, idsFilas[nomeAba]);
+    celulas.forEach(function (c) {
+      aba.getRange(PRIMEIRA_LINHA + c.i, colId + 1).setNumberFormat('@').setValue(c.id);
+    });
+    Logger.log(nomeAba + ': ' + celulas.length + ' IDs preenchidos, de ' + idsFilas[nomeAba].length + ' que o banco devolveu.');
+  });
+}
+
+// As contagens que não são zero, para o registro de execução.
+function contagens_(c) {
+  const res = {};
+  Object.keys(c || {}).forEach(function (k) { if (c[k] !== 0) res[k] = c[k]; });
+  return JSON.stringify(res);
+}
+
 function ehAbaFila_(nome) {
   return PREFIXOS_FILA.some(function (p) { return String(nome).indexOf(p) === 0; });
 }
@@ -142,6 +213,11 @@ function lerFilas_() {
     const col = colunasDaAba_(cab);
     if (col.id < 0) {
       Logger.log('A aba ' + nome + ' não tem a coluna "' + COLUNA_ID + '" na linha ' + LINHA_CABECALHO + ': fica fora da cópia.');
+      return;
+    }
+    const cadencia = colunasDaCadencia_(cab);
+    if (cadencia) {
+      filas[nome] = linhasDaCadencia_(cab, valores.slice(LINHA_CABECALHO), col.id, cadencia);
       return;
     }
     const repetidos = col.time.map(function (j) { return cab[j]; })
@@ -318,10 +394,19 @@ function copiarCentral(evento) {
   Logger.log('HTTP 200 (' + r.caracteres + ' caracteres enviados). Resumo: ' + JSON.stringify(r.json.resumo));
   Object.keys(r.json.filas || {}).forEach(function (aba) {
     const f = r.json.filas[aba];
-    Logger.log(aba + ', colunas do time: ' + JSON.stringify(f.contagens) + '; avisos: ' + (f.avisos || []).length);
+    if (f.ligada !== undefined) logarCadencia_(aba, f);
+    else Logger.log(aba + ', colunas do time: ' + JSON.stringify(f.contagens) + '; avisos: ' + (f.avisos || []).length);
   });
   logarAvisosFilas_(r.json.avisos);
   aplicarFilas_(r.json.filas_saida, false);
+  preencherIds_(r.json.ids_filas);
+}
+
+// A aba de cadência (MOT-560): o que entrou, ou entraria, no banco.
+function logarCadencia_(aba, f) {
+  Logger.log(aba + ', cadência ' + (f.ligada ? 'ligada' : 'desligada no banco') + (f.conferir ? ', só conferência (nada gravado)' : ', gravada') +
+    ': ' + contagens_(f.contagens));
+  (f.avisos || []).forEach(function (a) { Logger.log('Aviso da aba ' + aba + ': ' + a.tipo + (a.codigo ? ' (' + a.codigo + ')' : '') + (a.id ? ', pessoa ' + a.id : '')); });
 }
 
 function logarAvisosFilas_(avisos) {
@@ -336,6 +421,7 @@ function conferirFilas() {
   logarAvisosFilas_(r.json.avisos);
   Object.keys(r.json.conferencia || {}).forEach(function (aba) {
     const c = r.json.conferencia[aba];
+    if (c.ligada !== undefined) { logarCadencia_(aba, c); return; }
     Logger.log(aba + ': células do time que diferem do banco ' + JSON.stringify(c.contagens) +
       '; avisos: ' + (c.avisos || []).length + '; ids de exemplo: ' + (c.exemplos_ids || []).length);
   });

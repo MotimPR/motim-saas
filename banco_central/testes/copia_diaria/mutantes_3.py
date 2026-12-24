@@ -192,7 +192,7 @@ def main():
         if r.returncode:
             print("a cadeia não montou:", (r.stdout + r.stderr).decode(errors="replace")[-800:])
             return 1
-        print(f"cadeia sem a repositorio_19 montada em {time.time() - t0:.0f} s; {len(MUTANTES)} mutantes")
+        print(f"cadeia sem a {ARQ.name} montada em {time.time() - t0:.0f} s; {len(MUTANTES)} mutantes")
         res = rodar(tarefas)
     finally:
         docker("rm", "-fv", NOME)

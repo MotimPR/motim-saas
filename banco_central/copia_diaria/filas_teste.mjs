@@ -2,12 +2,30 @@
 // Roda sem rede e sem planilha: node --experimental-strip-types banco_central/copia_diaria/filas_teste.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { ehAbaFila, filtrarCampos, saidaDaAba, separarCadastradas } from "../../supabase/functions/copia-central/filas.ts";
+import {
+  camposDaCadencia, ehAbaFila, filtrarCampos, lerAba, saidaDaAba, separarCadastradas, separarPorTipo,
+} from "../../supabase/functions/copia-central/filas.ts";
 
 const codigo = readFileSync(new URL("./apps_script.gs", import.meta.url), "utf8");
-const ctx = vm.createContext({});
-vm.runInContext(codigo + "\nthis.mesclarFila_ = mesclarFila_; this.ehAbaFila_ = ehAbaFila_;", ctx);
-const { mesclarFila_, ehAbaFila_ } = ctx;
+// A planilha de mentira: as abas são matrizes de texto, e cada célula escrita fica em escritas.
+let abas = {};
+let escritas = [];
+const folha = (nome) => ({
+  getName: () => nome,
+  getDataRange: () => ({ getDisplayValues: () => abas[nome].map((l) => [...l]) }),
+  getRange: (lin, col) => {
+    const faixa = { setNumberFormat: () => faixa, setValue: (v) => { abas[nome][lin - 1][col - 1] = v; escritas.push([nome, lin, col, v]); } };
+    return faixa;
+  },
+});
+const registro = [];
+const ctx = vm.createContext({
+  Logger: { log: (t) => registro.push(String(t)) },
+  SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheets: () => Object.keys(abas).map(folha), getSheetByName: (n) => (abas[n] ? folha(n) : null) }) },
+});
+vm.runInContext(codigo + "\nthis.mesclarFila_ = mesclarFila_; this.ehAbaFila_ = ehAbaFila_; this.lerFilas_ = lerFilas_; " +
+  "this.colunasDaCadencia_ = colunasDaCadencia_; this.preencherIds_ = preencherIds_;", ctx);
+const { mesclarFila_, ehAbaFila_, lerFilas_, colunasDaCadencia_, preencherIds_ } = ctx;
 
 let falhas = 0;
 const ok = (cond, msg) => { if (!cond) { falhas++; console.log("FALHOU:", msg); } };
@@ -95,6 +113,69 @@ ok(JSON.stringify(r.colunasNovas) === JSON.stringify([0, 2, 4, 5, 6, 7]), "colun
 const f = filtrarCampos([{ id: "1", campos: { "Seleção do CEO": "entra", "Comentário TOUCH 1": "x", "Enviado?": "sim", "Empresa (rotina)": "y", "Observação do time": "o" } }], cabBanco);
 ok(JSON.stringify(Object.keys(f[0].campos).sort()) === JSON.stringify(["Observação do time", "Seleção do CEO"]), "só seleção e observação seguem: " + JSON.stringify(f[0].campos));
 ok(Object.keys(filtrarCampos([{ id: "1", campos: { "Seleção do CEO": "entra" } }], null)[0].campos).length === 0, "sem cabeçalhos, nenhum campo segue");
+
+// 13. Aba de cadência (MOT-560). O pré-vendedor é "Fulana", nome de teste; os perfis são inventados.
+const igual = (a, b, msg) => ok(JSON.stringify(a) === JSON.stringify(b), msg + ": " + JSON.stringify(a));
+const cabSinais = ["empresa", "nome", "LinkedIn", "observação", "Fulana: andamento (a fazer, enviado, cortado)", "Fulana: data do 1º toque",
+  "Fulana: observação", "Fulana positiva", "ID no banco central"];
+const link = (k) => "https://www.linkedin.com/in/teste-" + k;
+const linhaSinais = (k, id, and, obs) => ["Empresa " + k, "Pessoa " + k, k ? link(k) : "", "da rotina", and, "", obs, "sim", id];
+const planilha = () => ({
+  "Fila | Sinais CMO": [["faixa"], cabSinais, linhaSinais("a", "", "enviado", "10/12 · Convite de conexão enviado\n14/12 · LinkedIn 1 enviado"),
+    linhaSinais("b", "1.002", "a fazer", ""), linhaSinais("", "", "enviado", "sem link"), linhaSinais("c", "", "cortado", "")],
+  // a aba de seleção segue como antes: todas as colunas do time, e só linha com ID
+  "Fila | Direito USP": [["faixa"], ["Nome (rotina)", "Seleção do CEO", "LinkedIn", "Observação do time", "ID no banco central"],
+    ["A", "entra", link("x"), "obs", "10"], ["B", "", link("y"), "", ""]],
+  "Fila | Sem coluna de ID": [["faixa"], cabSinais.slice(0, 8), linhaSinais("a", "", "enviado", "").slice(0, 8)],
+});
+abas = planilha();
+const lidas = lerFilas_();
+igual(Object.keys(lidas).sort(), ["Fila | Direito USP", "Fila | Sinais CMO"], "sem a coluna do ID, a aba fica fora");
+igual(lidas["Fila | Direito USP"], [{ id: "10", campos: { "Seleção do CEO": "entra", "LinkedIn": link("x"), "Observação do time": "obs" } }], "Direito USP: a mesma leitura de antes");
+const sinais = lidas["Fila | Sinais CMO"];
+igual(sinais.map((l) => l.id), ["", "1002", ""], "cadência: linha com link e sem ID também vai; sem os dois, não");
+igual(Object.keys(sinais[0].campos), ["LinkedIn", cabSinais[4], cabSinais[5], cabSinais[6]], "cadência: só as quatro colunas saem da planilha");
+ok(sinais[0].campos["Fulana: observação"].split("\n").length === 2, "a observação chega com as quebras de linha");
+
+ok(colunasDaCadencia_(cabSinais) !== null && colunasDaCadencia_(cabBanco) === null, "o tipo da aba sai dos cabeçalhos");
+ok(colunasDaCadencia_([...cabSinais, "Beltrano: andamento"]) === null, "duas colunas de andamento: não adivinha");
+
+// o que a função manda para o banco: os quatro campos, com nome fixo
+const avc = [];
+const campos = camposDaCadencia("Fila | Sinais CMO", sinais, avc);
+igual(campos[0], { id: "", campos: { linkedin: link("a"), andamento: "enviado", primeiro_toque: "", observacao: "10/12 · Convite de conexão enviado\n14/12 · LinkedIn 1 enviado" } }, "campos com nome fixo");
+ok(campos.length === 3 && avc.length === 0, "todas as linhas seguem, sem aviso");
+const todas = [{ id: "1", campos: Object.fromEntries(cabSinais.map((h) => [h, h])) }];
+igual(camposDaCadencia("a", todas, avc)[0].campos.observacao, "Fulana: observação", "a observação é a do time, não a da rotina");
+for (const [tira, poe, tipo] of [["Fulana: observação", null, "aba_fila_sem_coluna"], [null, "Beltrano: andamento", "aba_fila_coluna_repetida"], ["LinkedIn", null, "aba_fila_sem_coluna"]]) {
+  const c = { ...todas[0].campos };
+  if (tira) delete c[tira];
+  if (poe) c[poe] = "";
+  const a = [];
+  ok(camposDaCadencia("a", [{ id: "1", campos: c }], a) === null && a.length === 1 && a[0].tipo === tipo, "coluna faltando ou repetida deixa a aba de fora: " + JSON.stringify(a));
+}
+const vazia = [];
+ok(camposDaCadencia("a", [], vazia) === null && vazia.length === 1, "aba sem linhas: aviso, nada gravado");
+
+// o cadastro: sem a coluna tipo (antes da migração), tudo é seleção; tipo desconhecido não é gravado
+igual(lerAba({ cabecalhos: ["x"] }), { tipo: "selecao", cabecalhos: ["x"] }, "cadastro de antes da migração");
+igual(lerAba({ tipo: "cadencia", cabecalhos: null }), { tipo: "cadencia", cabecalhos: null }, "cadastro da aba de cadência");
+const avt = [];
+igual(separarPorTipo(["u", "s", "z"], new Map([["u", lerAba({ tipo: "selecao" })], ["s", lerAba({ tipo: "cadencia" })], ["z", lerAba({ tipo: "outro" })]]), avt),
+  { selecao: ["u"], cadencia: ["s"] }, "separação por tipo");
+ok(avt.length === 1 && avt[0].tipo === "aba_fila_de_tipo_desconhecido" && avt[0].aba === "z", "tipo desconhecido vira aviso");
+
+// os IDs que voltam: só em célula vazia, pela linha que tem o link, mesmo que ela tenha mudado de lugar
+const p2 = planilha()["Fila | Sinais CMO"];
+abas = { "Fila | Sinais CMO": [p2[0], p2[1], p2[5], p2[3], p2[4], p2[2]] };
+const antes = JSON.stringify(abas);
+escritas = [];
+preencherIds_({ "Fila | Sinais CMO": [{ link: link("a"), id: 1001 }, { link: link("b"), id: 7 }, { link: link("c"), id: 1003 }, { link: link("fora"), id: 9 }], "Fila | Que não existe": [{ link: "x", id: 1 }] });
+igual(escritas, [["Fila | Sinais CMO", 3, 9, "1003"], ["Fila | Sinais CMO", 6, 9, "1001"]], "ID só nas células vazias, na linha do link");
+abas["Fila | Sinais CMO"][2][8] = ""; abas["Fila | Sinais CMO"][5][8] = "";
+ok(JSON.stringify(abas) === antes, "nenhuma outra célula muda");
+preencherIds_(undefined);
+ok(!registro.some((t) => t.includes("linkedin.com") || t.includes("Pessoa ") || t.includes("Convite")), "o registro de execução não tem dado das linhas");
 
 console.log(falhas ? `${falhas} falhas` : "filas: todos passaram");
 process.exit(falhas ? 1 : 0);
