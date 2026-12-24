@@ -8,8 +8,11 @@ Monta a cadeia inteira de migrações com o testes/s01/roda.sh, sem a lgpd_2 e s
 usa), e roda o ensaio em cópias desse banco, 4 ao mesmo tempo. Queda do banco e tempo estourado contam como erro, e não
 como mutante morto. MIGRACAO=<arquivo> troca a migração ensaiada. CONTAINER=<nome> deixa o banco de pé com a cadeia
 montada (a parte lenta) para a rodada seguinte; no fim, docker rm -fv <nome>. Sai 0 só com tudo certo.
-Fora da lista, por ser equivalente: tirar o filtro de tabela do relacionamento_id. Só a relacionamento_interacoes tem essa
-coluna; o filtro fica para o dia em que outra tabela a tiver.
+Fora da lista, por serem equivalentes:
+  - tirar o filtro de tabela do relacionamento_id. Só a relacionamento_interacoes tem essa coluna; o filtro fica para o dia
+    em que outra tabela a tiver;
+  - tirar o operacao = 'DELETE' dos pais desfeitos. O pai não está mais na tabela, então a última linha dele é um DELETE, e
+    a condição do último DELETE já descarta as anteriores.
 """
 
 import io
@@ -29,12 +32,13 @@ SQL = pathlib.Path(ARQ).read_text(encoding="utf-8")
 FIXO = os.environ.get("CONTAINER")
 NOME = FIXO or f"lgpd2-ensaio-{os.getpid()}"
 FILHAS = "toques respostas reunioes sinal_evidencias sinal_rascunhos relacionamento_interacoes".split()
-CASOS = ("a0 aplica normal b1 b2 b3 b4 b5 b6 s1 f1 f2 f3".split() + [f"{c}_{t}" for c in ("vivo", "desfeito") for t in FILHAS]
+CASOS = ("a0 aplica normal b1 b2 b3 b4 b5 b6 b7 s1 f1 f2 f3".split() + [f"{c}_{t}" for c in ("vivo", "desfeito") for t in FILHAS]
          + [f"chave_{t}" for t in FILHAS[:3]])
 INFRA = re.compile(r"[^\n]*(?:statement timeout|server closed the connection|connection to server|terminating connection|No space left)[^\n]*")
 
 DELETA = "a.tabela = '{}' and a.operacao = 'DELETE'"
 FORA = "\n      and not exists (select 1 from {} x where x.id = (a.chave ->> 'id')::bigint)"
+ULTIMO = "\n      and not exists (select 1 from auditoria u where u.tabela = a.tabela and u.chave = a.chave and u.operacao = 'DELETE' and u.id > a.id)"
 DONO = "a.tabela = '{}' and a.operacao = 'DELETE' and a.antes ->> 'pessoa_id' = any(v_ids::text[])"
 CHAVE = "\n           or (a.antes ->> 'pessoa_id' is null and chave_lapide(a.antes ->> 'chave_contato') = any(v_lap))"
 LADOS = "(a.antes ->> '{0}' = any({1}::text[]) or a.depois ->> '{0}' = any({1}::text[]))"
@@ -62,8 +66,8 @@ for tab, col, var, onde in GRUPOS:
         (f"{tab}_so_o_antes", lados, f"a.antes ->> '{col}' = any({var}::text[])"),
         (f"{tab}_so_o_depois", lados, f"a.depois ->> '{col}' = any({var}::text[])"),
         (f"{tab}_desfeitos_nao_contam", DELETA.format(tab), "false"),
-        (f"{tab}_por_qualquer_operacao", DELETA.format(tab), f"a.tabela = '{tab}'"),
         (f"{tab}_mesmo_se_voltou", FORA.format(tab), ""),
+        (f"{tab}_nao_so_o_ultimo_delete", FORA.format(tab) + ULTIMO, FORA.format(tab)),
     ]
     if tab != "relacionamentos":
         MUTANTES.append((f"{tab}_em_qualquer_tabela", onde + "\n", "true\n"))

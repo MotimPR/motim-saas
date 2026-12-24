@@ -16,6 +16,7 @@
 --   b5  o toque e o relacionamento de outra pessoa que só apontam para o sinal e a inscrição dela continuam na auditoria
 --   b6  a filha que passou da pessoa para a outra: a linha viva fica igual, saem as linhas da auditoria que citam a
 --       pessoa (a inclusão e a troca, inteiras) e fica a edição feita depois, já só da outra
+--   b7  o pai desfeito duas vezes: a primeira quando era da pessoa, a última quando já era da outra. As filhas da outra ficam
 --   s1  a parte de operação do S10 desfeita volta em citacoes_para_revisar
 --   f1  dono, grants, security definer, search_path e campos da resposta iguais aos de antes
 --   f2  aplicar de novo dá erro e não muda a função; f3  outro dono é recusado
@@ -142,6 +143,13 @@ begin
     perform pg_temp.desfazer(t, p, 'DELETE');
     perform pg_temp.passar(t, p, b);
     perform pg_temp.desfazer_filhas(pg_temp.filhas(t, p, 'b4:outra'));
+    p := pg_temp.pai(t, a, 'nome:b7|x');
+    perform pg_temp.desfazer(t, p);
+    perform pg_temp.desfazer(t, p, 'DELETE');
+    perform pg_temp.passar(t, p, b);
+    f := pg_temp.filhas(t, p, 'b7:outra');
+    if t <> 'sinais' then perform pg_temp.desfazer_filhas(f); end if;
+    perform pg_temp.desfazer(t, p);
   end loop;
 
   -- b6: a filha muda de pai; os textos ficam sem a marca, para não entrar nas contagens de cima
@@ -219,7 +227,7 @@ where i.quando = 'inicio' and i.quem in ('a', 'c') and i.caso = 'normal';
 -- o que é da outra fica com as mesmas linhas; no b5 entra 1 linha de auditoria a mais, a do ponteiro que a função tira
 select pg_temp.caso(x.k, count(*) = x.n and bool_and(coalesce(d.linhas, 0) = i.linhas + case when i.caso = 'b5' then 1 else 0 end),
                     count(*) || ' marcas; ' || string_agg(i.marca || ' ' || i.linhas || '>' || coalesce(d.linhas, 0), ', '))
-from (values ('b1', 'b', null, 21), ('b2', 'outra', 'b2', 6), ('b3', 'outra', 'b3', 6), ('b4', 'outra', 'b4', 6), ('b5', 'outra', 'b5', 2)) x(k, quem, caso, n)
+from (values ('b1', 'b', null, 21), ('b2', 'outra', 'b2', 6), ('b3', 'outra', 'b3', 6), ('b4', 'outra', 'b4', 6), ('b5', 'outra', 'b5', 2), ('b7', 'outra', 'b7', 6)) x(k, quem, caso, n)
 join estado i on i.quando = 'inicio' and i.quem = x.quem and (x.caso is null or i.caso = x.caso)
 left join estado d on d.quando = 'depois' and d.marca = i.marca group by x.k, x.n;
 
