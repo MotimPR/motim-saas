@@ -142,7 +142,7 @@ M = [
     ("a resposta de antes também sai", "l3", [("o.id < m.id and o.id = any (v_ids)));\n  -- d.", "o.id = any (v_ids)));\n  -- d.")]),
     ("a resposta ligada a outra pessoa sai", "l3", [("                             and not exists (select 1 from saas.chat_mensagem_pessoas mp where mp.mensagem_id = m.id)\n", "")]),
     ("a resposta da pergunta mascarada fica", "l1", [("  -- d. a resposta de cada pergunta mascarada\n  v_ids := v_ids || array(select m.id from saas.chat_mensagens m\n                           where m.pergunta_id = any (v_ids)", "  v_ids := v_ids || array(select m.id from saas.chat_mensagens m\n                           where false")]),
-    ("o seguimento que ficou não vai para revisão", "l5", [("                             or exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.id < m.id and o.id = any (v_ids)))\n                      order by", "                             or false)\n                      order by")]),
+    ("o seguimento que ficou não vai para revisão", "l5", [("                             or exists (select 1 from saas.chat_mensagens o where o.conversa_id = m.conversa_id and o.id < m.id and o.id = any (v_segue)))\n                      order by", "                             or false)\n                      order by")]),
     ("sem a lista de revisão", "l5", [("  if jsonb_array_length(v_chat -> 'revisar') > 0 then", "  if false then")]),
     ("lista de revisão cortada em 100", "l5", [("'ids', v_chat -> 'revisar'));", "'ids', (select jsonb_agg(x order by o) from jsonb_array_elements(v_chat -> 'revisar') with ordinality j(x, o) where o <= 100)));")]),
     # saas_chat_2 (MOT-543) -------------------------------------------------------------------------------------------------
@@ -170,7 +170,7 @@ M = [
     ("juntado fora da conta do nome em comum", "l4", [("unnest(p_nomes || p_juntados || p_antigos) x where btrim(", "unnest(p_antigos) x where false and btrim(")]),
     ("privilégio padrão fica na função nova", "a2", [("text[], text[], text[]) from public, anon, authenticated, service_role;", "text[], text[], text[]) from public;")]),
     # 45
-    ("a resposta da pergunta em revisão fica fora", "l5", [("                             or exists (select 1 from saas.chat_mensagens p where p.id = m.pergunta_id and coalesce(saas_chat.texto_norm(p.texto) ~ r_parte, false))\n", "")]),
+    ("a resposta da pergunta em revisão fica fora", "l10", [("                             or exists (select 1 from saas.chat_mensagens p where p.id = m.pergunta_id and coalesce(saas_chat.texto_norm(p.texto) ~ r_parte, false))\n", "")]),
     # 38
     ("teto do custo volta a US$ 5", "c4", [("custo_usd >= 0 and custo_usd <= 100)", "custo_usd >= 0 and custo_usd <= 5)")]),
     ("mensagem separa id inexistente de chave errada", "c5", [("    raise exception 'chat: pergunta % inexistente ou chave errada', p_pergunta using errcode = '22023';", "    if exists (select 1 from saas.chat_uso u where u.pergunta_id = p_pergunta) then raise exception 'chat: chave errada' using errcode = '22023'; end if;\n    raise exception 'chat: pergunta % inexistente ou chave errada', p_pergunta using errcode = '22023';")]),
