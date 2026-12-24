@@ -3,7 +3,7 @@ um check, uma chave estrangeira, uma regra de p_indicadores) e tem de morrer no 
 ou o ensaio abortando. Mutante que não aplica (erro de SQL na migração) conta como erro do mutante, não como morto.
 
 Uso, da raiz do repositório: python -I banco_central/testes/saas_clipping/mutantes_5.py [nome ...]
-Com nomes, roda só esses mutantes ("original" sozinho roda só o arquivo original). Sobe um Postgres 17 descartável (--rm) só, monta um banco com tudo até a saas_clipping_4 e clona esse banco para cada
+Com nomes, roda só esses mutantes ("original" sozinho roda só o arquivo original). Sobe um Postgres 17 descartável (--rm) só, monta um banco com tudo o que produção tinha antes dela (a 1, a 2, a 3, a 6, a 7 e a 4, nessa ordem) e clona esse banco para cada
 mutante (create database ... template), 4 por vez. O arquivo original passa pelo mesmo caminho e tem de dar tudo "ok".
 Sai 0 só se todos os mutantes morrerem e o original passar.
 """
@@ -26,11 +26,11 @@ NOME = f"saas-clipping-mutantes5-{os.getpid()}"
 CASOS = 12
 DETALHE = {}
 
-# O mesmo caminho do run_local.sh até a saas_clipping_4. A 4 pode já ter saído de a_aplicar/, com a versão no nome.
+# O mesmo caminho do run_local.sh até a saas_clipping_4, na ordem em que produção recebeu as migrações.
 BASE = [GEO / "0_auth_minimo_local.sql", *(next(MIG.glob(f"*_saas_geo_{n}_*.sql")) for n in range(1, 5)),
         AQUI / "0_privilegio_padrao_hostil.sql", next(MIG.glob("*_saas_clipping_1_*.sql")),
         GEO / "5_privilegio_padrao_hostil_service_role.sql", next(MIG.glob("*_saas_clipping_2_*.sql")),
-        AQUI / "3_semente_veiculos.sql", next(MIG.glob("*_saas_clipping_3_*.sql")), next(MIG.rglob("*saas_clipping_4_*.sql"))]
+        AQUI / "3_semente_veiculos.sql", *(next(MIG.glob(f"*_saas_clipping_{n}_*.sql")) for n in (3, 6, 7, 4))]
 
 
 def guarda(texto):

@@ -1,16 +1,18 @@
 -- Ensaio da migração saas_clipping_6_audiencia_dos_veiculos (MOT-514): o histórico de audiência do veículo e a leitura.
 -- Roda num banco com a saas_geo_1 a saas_geo_4, a saas_clipping_1 a saas_clipping_3 e a saas_clipping_6, com ou sem a
--- saas_clipping_4 e a saas_clipping_5, numa chamada só (o run_local.sh faz isso); o raise do fim desfaz tudo e devolve o
--- resultado de cada caso. Usa só registros de teste.
+-- saas_clipping_4, a saas_clipping_5 e a saas_clipping_7, numa chamada só (o run_local.sh faz isso); o raise do fim desfaz tudo e devolve o
+-- resultado de cada caso. Usa só registros de teste. A 7 mudou a tabela de propósito: com ela, a medição do Semrush leva
+-- site e base (c1, c5, c7, c9), zero entra e o mês corrente não (c5). O que é só da 7 fica no ensaio 7.
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum na tabela, nas colunas e na sequência; service_role só com select e
---      insert, este sem id nem criado_em; nada na sequência
+--      insert, este sem id nem criado_em (com a 7, também em site e base); nada na sequência
 --   c2 listar_audiencias: execute só para authenticated (nem anon, nem public, nem service_role)
 --   c3 a função é security definer, stable, com search_path vazio e dono com bypassrls
 --   c4 RLS ligada e forçada, sem política
---   c5 os checks: métrica e fonte fora da lista (planilha e manual incluídas), valor zero e negativo, dia que não é 1, mês
---      futuro, data antes de 2000 (e -infinity), veículo inexistente e nulos; o mês corrente passa
+--   c5 os checks: métrica e fonte fora da lista (planilha e manual incluídas), valor zero (só antes da 7) e negativo, dia que não é 1, mês
+--      futuro, data antes de 2000 (e -infinity), veículo inexistente e nulos; o mês corrente passa antes da 7
+--      e é recusado depois dela, e o zero, o contrário
 --   c6 uma medição por veículo, métrica, fonte e mês; outra fonte, outra métrica ou outro mês entra; veículo com medição
 --      não se apaga
 --   c7 a leitura do membro: só os veículos do cliente, cada medição uma vez com três matérias do mesmo veículo, sem os da
@@ -48,6 +50,7 @@ declare
   tab constant regclass := 'clipping.veiculo_audiencia';
   fn constant regprocedure := 'clipping.listar_audiencias(text)';
   ins constant text := 'insert into clipping.veiculo_audiencia (veiculo_id, metrica, mes_referencia, valor, fonte) values ';
+  com7 constant boolean := to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null;
 begin
   insert into clipping.veiculos (nome) values ('Veículo de teste 6 A') returning id into v_a;
   insert into clipping.veiculos (nome) values ('Veículo de teste 6 B') returning id into v_b;
@@ -70,12 +73,23 @@ begin
   -- o mesmo veículo tem matéria viva em outro cliente: não pode aparecer neste
   insert into clipping.materias (marca, veiculo_id, url_original, url_canonica, titulo, publicado_em, tipo_conteudo, origem)
     values ('teste-clip6-b', v_exc, 'https://exemplo6.test/7', 'https://exemplo6.test/7', '7', '2026-10-07', 'materia', 'ensaio');
+  -- as duas do Semrush em ordem: a leitura desempata o mesmo mês pelo id
+  if com7 then
+    update clipping.veiculos set site = 'exemplo6.test', site_preenchimento = 'confirmado', site_em = now() where id = v_a;
+    foreach x in array array['trafego_de_busca|1000', 'visitas|3000000000'] loop
+      execute 'insert into clipping.veiculo_audiencia (veiculo_id, metrica, mes_referencia, valor, fonte, site, base) '
+              'values ($1, $2, ''2026-10-01'', $3, ''semrush'', ''exemplo6.test'', ''br'')'
+        using v_a, split_part(x, '|', 1), split_part(x, '|', 2)::bigint;
+    end loop;
+  else
+    insert into clipping.veiculo_audiencia (veiculo_id, metrica, mes_referencia, valor, fonte) values
+      (v_a, 'trafego_de_busca', '2026-10-01', 1000, 'semrush'),
+      (v_a, 'visitas', '2026-10-01', 3000000000, 'semrush');
+  end if;
   insert into clipping.veiculo_audiencia (veiculo_id, metrica, mes_referencia, valor, fonte) values
     (v_a, 'visitantes_unicos', '2026-08-01', 900, 'similarweb'),
-    (v_a, 'trafego_de_busca', '2026-10-01', 1000, 'semrush'),
     (v_b, 'visitas', '2026-09-01', 70, 'midia_kit'),
     (v_exc, 'visitantes_unicos', '2026-10-01', 1, 'similarweb'),
-    (v_a, 'visitas', '2026-10-01', 3000000000, 'semrush'),
     (v_a, 'circulacao', '2020-01-01', 40, 'ivc'),
     (v_outro, 'visitantes_unicos', '2026-10-01', 2, 'similarweb'),
     (v_sem, 'visitantes_unicos', '2026-10-01', 3, 'similarweb');
@@ -105,7 +119,9 @@ begin
     end if;
     if papel <> 'service_role' and has_any_column_privilege(papel, tab, 'select') then t := t || ' coluna'; end if;
     esperado := case papel when 'service_role'
-      then 'select fonte:insert mes_referencia:insert metrica:insert valor:insert veiculo_id:insert' else '' end;
+      then case when com7 then 'select base:insert fonte:insert mes_referencia:insert metrica:insert site:insert valor:insert veiculo_id:insert'
+                else 'select fonte:insert mes_referencia:insert metrica:insert valor:insert veiculo_id:insert' end
+      else '' end;
     if t <> esperado then falhas := falhas || format(' %s=[%s];', papel, t); end if;
   end loop;
   r := r || jsonb_build_object('c1', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
@@ -135,7 +151,7 @@ begin
       ('(%s, ''pessoas'', ''2026-01-01'', 1, ''similarweb'')', '23514'),
       ('(%s, ''visitas'', ''2026-01-01'', 1, ''planilha'')', '23514'),
       ('(%s, ''visitas'', ''2026-01-01'', 1, ''manual'')', '23514'),
-      ('(%s, ''visitas'', ''2026-01-01'', 0, ''similarweb'')', '23514'),
+      ('(%s, ''visitas'', ''2026-01-01'', 0, ''similarweb'')', case when com7 then null else '23514' end),
       ('(%s, ''visitas'', ''2026-01-01'', -1, ''similarweb'')', '23514'),
       ('(%s, ''visitas'', ''2026-01-02'', 1, ''similarweb'')', '23514'),
       ('(%s, ''visitas'', ''-infinity'', 1, ''similarweb'')', '23514'),
@@ -149,11 +165,11 @@ begin
       ('(-%s, ''visitas'', ''2026-01-01'', 1, ''similarweb'')', '23503')) c(v, cod)
   loop
     t := pg_temp.um('with q as (' || ins || x || ' returning 1) select count(*)::text from q', 'service_role', null);
-    if t <> 'ERRO ' || esperado then falhas := falhas || format(' %s deu %s;', x, t); end if;
+    if t <> coalesce('ERRO ' || esperado, '1') then falhas := falhas || format(' %s deu %s;', x, t); end if;
   end loop;
   t := pg_temp.um('with q as (' || ins || format('(%s, ''circulacao'', date_trunc(''month'', now() at time zone ''UTC'')::date, 1, ''ivc'')', v_sem)
                   || ' returning 1) select count(*)::text from q', 'service_role', null);
-  if t <> '1' then falhas := falhas || ' mês corrente deu ' || t || ';'; end if;
+  if t <> (case when com7 then 'ERRO 23514' else '1' end) then falhas := falhas || ' mês corrente deu ' || t || ';'; end if;
   r := r || jsonb_build_object('c5', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- c6

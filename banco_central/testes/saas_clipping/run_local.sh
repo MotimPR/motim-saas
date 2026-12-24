@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479), saas_clipping_3 (MOT-490) e saas_clipping_4
-# (MOT-511) num Postgres 17
-# descartável (Docker), sem tocar o Supabase.
+# (MOT-511), saas_clipping_5 (MOT-512), saas_clipping_6 (MOT-514) e saas_clipping_7 (MOT-541) num Postgres 17 descartável
+# (Docker), sem tocar o Supabase.
 # Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [5] [6] [7]   (sem argumento, todos)
+# As migrações entram na ordem em que produção as recebeu: 1, 2, 3, 6, 7, 4, 5, qualquer que seja a ordem dos argumentos.
+# Cada ensaio roda logo depois da sua migração; o 2, o 4, o 6 e o 7 rodam de novo no fim quando outra migração veio depois. As listas fechadas de cada ensaio somam só o que cada migração presente cria.
 # Aplica o pedaço do auth do Supabase que o ensaio usa (saas_geo/0_auth_minimo_local.sql), a saas_geo_1 a saas_geo_4 (a
 # regra de saas.e_membro() que vale em produção desde 17/12/2026) e a saas_clipping_1, e roda o ensaio 1; depois aplica
 # a saas_clipping_2 e roda o ensaio 2, com a tabela casos_url_canonica.json (a mesma do teste do Python).
@@ -15,8 +17,8 @@
 # repeatable read. MIGRACAO3=<arquivo> troca a saas_clipping_3 ensaiada (mutantes_3.py).
 # O 4 aplica a saas_clipping_4 numa transação só e roda o ensaio 4 (o tier em camadas). MIGRACAO4=<arquivo> troca a
 # saas_clipping_4 ensaiada (mutantes_4.py).
-# O 5 aplica a saas_clipping_5 (MOT-512) numa transação só, roda o ensaio 5 e repete o ensaio 2: as funções de incluir e
-# corrigir recriadas têm de se comportar como antes. Pede o 4 na mesma chamada: run_local.sh 4 5.
+# O 5 aplica a saas_clipping_5 (MOT-512) numa transação só e roda o ensaio 5. O ensaio 2 roda no fim, mesmo sem ser pedido:
+# as funções de incluir e corrigir recriadas têm de se comportar como antes. Pede o 4 na mesma chamada: run_local.sh 4 5.
 # O 6 aplica a saas_clipping_6 (MOT-514) e roda o ensaio 6 (a audiência dos veículos). Sozinho ("6"), roda sem a
 # saas_clipping_4: a 6 não depende dela. MIGRACAO6=<arquivo> troca a saas_clipping_6 ensaiada.
 # O 7 aplica a saas_clipping_7 (MOT-541) e roda o ensaio 7 (o site do veículo e da medição). Pede o 6: run_local.sh 6 7.
@@ -69,6 +71,13 @@ sys.exit(1 if falhas or faltam else 0)
 ' "$1" "${2:-12}"
 }
 
+ensaio_2() {
+  local casos
+  casos="$(python -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8")), ensure_ascii=True))' "$aqui/casos_url_canonica.json")"
+  { { printf "select set_config('ensaio.casos_url', :'casos', false);\n"; cat "$aqui/2_gravar_por_cliente.sql"; } \
+      | rodar -v casos="$casos" 2>&1 || true; } | conferir 2
+}
+
 ensaios="${*:-1 2 3 4 5 6 7}"
 rc=0
 case " $ensaios " in *" 1 "*)
@@ -80,9 +89,7 @@ case " $ensaios " in *" 2 "*)
   # storage, graphql e afins); aqui ele vale para todo esquema, o caso mais duro. Vem depois do ensaio 1.
   rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
   rodar < "${MIGRACAO2:-$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql}"
-  casos="$(python -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8")), ensure_ascii=True))' "$aqui/casos_url_canonica.json")"
-  { { printf "select set_config('ensaio.casos_url', :'casos', false);\n"; cat "$aqui/2_gravar_por_cliente.sql"; } \
-      | rodar -v casos="$casos" 2>&1 || true; } | conferir 2 || rc=1 ;;
+  ensaio_2 || rc=1 ;;
 esac
 case " $ensaios " in *" 3 "*)
   case " $ensaios " in *" 2 "*) ;; *)
@@ -180,41 +187,9 @@ case " $ensaios " in *" 3 "*)
   # máquina carregada (com 3 ms, numa rodada lenta, saiu um nome por chamada e o teste não provou nada)
   rajada "rajada repeatable read" "Rajada RR 3" "repeatable read" 100 || rc=1 ;;
 esac
-case " $ensaios " in *" 4 "*)
-  # A saas_clipping_4 (MOT-511) vem depois da 3. Se o 3 não rodou, aplica o que ele aplicaria (a semente do
-  # levantamento do MOT-490 e a saas_clipping_3). A 4 não tem trava de dado.
-  case " $ensaios " in *" 3 "*) ;; *)
-    case " $ensaios " in *" 2 "*) ;; *)
-      rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
-      rodar < "$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql" ;;
-    esac
-    rodar < "$aqui/3_semente_veiculos.sql"
-    rodar -1 < "$mig/20261218130224_saas_clipping_3_veiculos_sem_caixa.sql" ;;
-  esac
-  rodar -1 < "${MIGRACAO4:-$mig/20261224145842_saas_clipping_4_tier_em_camadas.sql}"
-  { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1 ;;
-esac
-case " $ensaios " in *" 5 "*)
-  case " $ensaios " in *" 4 "*) ;; *) echo "o ensaio 5 pede o 4 na mesma chamada: run_local.sh 4 5"; exit 2 ;; esac
-  rodar -1 < "$mig/20261224175929_saas_clipping_5_entrevista_porta_voz_pauta.sql"
-  { rodar < "$aqui/5_entrevista_porta_voz_pauta.sql" 2>&1 || true; } | conferir 5 12 || rc=1
-  # O ensaio 2 de novo, sobre as funções recriadas. O c2 e o c4 contam as funções e as tabelas de quando só havia a
-  # saas_clipping_2 (a 4 e a 5 criaram outras): são os dois únicos que têm de falhar. O veículo de teste dele nasce com
-  # tier 2 sem subtipo, que a saas_clipping_4 recusa: aqui nasce com tier 1.
-  casos5="$(python -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8")), ensure_ascii=True))' "$aqui/casos_url_canonica.json")"
-  repete="$({ printf "select set_config('ensaio.casos_url', :'casos', false);\n"; sed "s/('Veículo de teste 2 A', 2)/('Veículo de teste 2 A', 1)/" "$aqui/2_gravar_por_cliente.sql"; } \
-      | rodar -v casos="$casos5" 2>&1 || true)"
-  printf '%s\n' "$repete" | sed -n 's/.*ENSAIO saas_clipping_2: //p' | head -1 | python -I -c '
-import json, sys
-r = json.loads(sys.stdin.read() or "{}")
-falhas = sorted(k for k, v in r.items() if v != "ok")
-print(f"saas_clipping_2 depois da 5: casos {len(r)} de 12; falhas: {falhas} (esperado: c2 e c4, pela contagem)")
-sys.exit(0 if len(r) == 12 and falhas == ["c2", "c4"] else 1)
-' || { printf '%s\n' "$repete"; rc=1; } ;;
-esac
 case " $ensaios " in *" 6 "*)
-  # Sem o 3 e sem o 4, aplica a saas_clipping_2, a semente e a saas_clipping_3, como o 4 faz.
-  case " $ensaios " in *" 3 "* | *" 4 "*) ;; *)
+  # Sem o 3, aplica a saas_clipping_2, a semente e a saas_clipping_3, como o 4 faz.
+  case " $ensaios " in *" 3 "*) ;; *)
     case " $ensaios " in *" 2 "*) ;; *)
       rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
       rodar < "$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql" ;;
@@ -248,4 +223,30 @@ case " $ensaios " in *" 7 "*)
   if printf '%s' "$saida" | grep -q "PREENCHEU [0-9]"; then echo "CORRIDA saas_clipping_7: ok, o preenchimento não espera a carga de matérias"
   else echo "CORRIDA saas_clipping_7: FALHOU: $saida"; rc=1; fi ;;
 esac
+case " $ensaios " in *" 4 "*)
+  # A saas_clipping_4 (MOT-511) vem depois da 3. Se nem o 3 nem o 6 rodaram, aplica o que eles aplicariam (a semente do
+  # levantamento do MOT-490 e a saas_clipping_3). A 4 não tem trava de dado.
+  case " $ensaios " in *" 3 "* | *" 6 "*) ;; *)
+    case " $ensaios " in *" 2 "*) ;; *)
+      rodar < "$raiz/banco_central/testes/saas_geo/5_privilegio_padrao_hostil_service_role.sql"
+      rodar < "$mig/20261218003953_saas_clipping_2_gravar_por_cliente.sql" ;;
+    esac
+    rodar < "$aqui/3_semente_veiculos.sql"
+    rodar -1 < "$mig/20261218130224_saas_clipping_3_veiculos_sem_caixa.sql" ;;
+  esac
+  rodar -1 < "${MIGRACAO4:-$mig/20261224145842_saas_clipping_4_tier_em_camadas.sql}"
+  { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1 ;;
+esac
+case " $ensaios " in *" 5 "*)
+  case " $ensaios " in *" 4 "*) ;; *) echo "o ensaio 5 pede o 4 na mesma chamada: run_local.sh 4 5"; exit 2 ;; esac
+  rodar -1 < "$mig/20261224175929_saas_clipping_5_entrevista_porta_voz_pauta.sql"
+  { rodar < "$aqui/5_entrevista_porta_voz_pauta.sql" 2>&1 || true; } | conferir 5 12 || rc=1 ;;
+esac
+# De novo, com tudo o que foi pedido já aplicado: uma migração posterior não pode mudar o que o ensaio de outra garante.
+# Só repete o ensaio que teve migração depois dele. O 1 e o 3 não repetem: contam o banco de quando só havia as deles.
+veio() { local n; for n in "$@"; do case " $ensaios " in *" $n "*) return 0 ;; esac; done; return 1; }
+if veio 5 || { veio 2 && veio 4 6 7; }; then echo "de novo, no fim: 2"; ensaio_2 || rc=1; fi
+if veio 6 && veio 7 4; then echo "de novo, no fim: 6"; { rodar < "$aqui/6_audiencia_dos_veiculos.sql" 2>&1 || true; } | conferir 6 10 || rc=1; fi
+if veio 7 && veio 4; then echo "de novo, no fim: 7"; { rodar < "$aqui/7_site_do_veiculo.sql" 2>&1 || true; } | conferir 7 14 || rc=1; fi
+if veio 4 && veio 5; then echo "de novo, no fim: 4"; { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1; fi
 exit $rc

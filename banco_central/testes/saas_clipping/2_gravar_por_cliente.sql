@@ -1,6 +1,7 @@
 -- Ensaio da migração saas_clipping_2_gravar_por_cliente (MOT-479): clientes, a escrita do app por funções security
 -- definer só para membro, quem lançou e a URL canônica igual à da carga.
--- Roda num banco com a saas_geo_1 a saas_geo_4, a saas_clipping_1 e a saas_clipping_2, numa chamada só, depois de
+-- Roda num banco com a saas_geo_1 a saas_geo_4, a saas_clipping_1 e a saas_clipping_2, com ou sem as seguintes (a 3 a
+-- 7): o c2 e o c4 somam à lista esperada só o que cada migração presente cria. Numa chamada só, depois de
 -- "select set_config('ensaio.casos_url', <json de casos_url_canonica.json>, false)" na mesma sessão (o run_local.sh faz
 -- isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
 -- teste-clip2*@motim.cc e de um domínio inventado, ids 00000000-0000-4000-8000-0000000d...., clientes "teste-clip2-a" e
@@ -8,12 +9,12 @@
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping (clientes incluída)
---   c2 authenticated executa exatamente listar_materias, listar_clientes, incluir_materia e corrigir_materia; anon e
---      public nenhuma função de clipping; service_role nenhuma de escrita nem interna
+--   c2 authenticated executa exatamente listar_materias, listar_clientes, incluir_materia e corrigir_materia (e as
+--      rotas da 4, da 5, da 6 e da 7, se aplicadas); anon e public nenhuma função de clipping; service_role nenhuma de escrita nem interna
 --   c3 as quatro rotas são security definer com search_path vazio e dono com bypassrls; as de leitura stable, as de
 --      escrita volatile; as internas (url_canonica, url_limpa, recodificar_consulta, veiculo_por_nome) com search_path
 --      vazio e security invoker
---   c4 RLS ligada e forçada nas 4 tabelas; 4 políticas, só de select, só para authenticated, por saas.e_membro();
+--   c4 RLS ligada e forçada nas 4 tabelas (mais 5 da 4, 3 da 5 e 1 da 6); 4 políticas (mais 4 da 4 e 3 da 5), só de select, só para authenticated, por saas.e_membro();
 --      service_role com select, insert e update em clientes e só isso; a MOTIM já é cliente; a matéria aponta para o
 --      cliente (chave estrangeira)
 --   c5 clipping.url_canonica dá, em cada caso da tabela, a mesma saída da carga em Python (espaços Unicode nas pontas e
@@ -46,7 +47,7 @@ declare
 begin
   -- dados de teste, como dono
   insert into clipping.clientes (marca, nome) values ('teste-clip2-b', 'Teste clip2 B'), ('teste-clip2-a', 'Teste clip2 A');
-  insert into clipping.veiculos (nome, tier_padrao) values ('Veículo de teste 2 A', 2) returning id into v_a;
+  insert into clipping.veiculos (nome, tier_padrao) values ('Veículo de teste 2 A', 1) returning id into v_a;
   insert into clipping.materias (marca, veiculo_id, url_original, url_canonica, titulo, publicado_em, tipo_conteudo,
                                  origem, porta_voz)
     values ('teste-clip2-a', v_a, 'https://exemplo2.test/a1', 'https://exemplo2.test/a1', 'Matéria A1', '2026-02-01',
@@ -90,9 +91,9 @@ begin
 
   -- c2: lista exata de funções que authenticated executa; anon e public nenhuma; service_role nenhuma de escrita nem interna
   declare
-    v_funcoes text[]; n_anon int; n_public int; n_servico int;
+    v_funcoes text[]; v_esperadas text[]; n_anon int; n_public int; n_servico int;
   begin
-    select coalesce(array_agg(ns.nspname || '.' || p.proname order by p.proname collate "C"), '{}') into v_funcoes
+    select coalesce(array_agg(p.proname::text order by p.proname collate "C"), '{}') into v_funcoes
       from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
       where ns.nspname = 'clipping' and has_function_privilege('authenticated', p.oid, 'execute');
     select count(*) into n_anon from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
@@ -103,9 +104,13 @@ begin
       where ns.nspname = 'clipping' and p.proname in ('incluir_materia', 'corrigir_materia', 'veiculo_por_nome',
                                                       'url_canonica', 'url_limpa', 'recodificar_consulta')
         and has_function_privilege('service_role', p.oid, 'execute');
+    select array_agg(f order by f collate "C") into v_esperadas from unnest(array['corrigir_materia', 'incluir_materia', 'listar_clientes', 'listar_materias']
+        || case when to_regclass('clipping.curadores') is not null then array['definir_setor', 'definir_setor_do_cliente', 'definir_tier_cliente', 'definir_tier_setor', 'definir_tier_veiculo', 'tier_efetivo'] else '{}' end
+        || case when to_regclass('clipping.porta_vozes') is not null then array['corrigir_pauta', 'corrigir_porta_voz', 'incluir_pauta', 'incluir_porta_voz', 'listar_participacoes', 'listar_pautas', 'listar_porta_vozes'] else '{}' end
+        || case when to_regclass('clipping.veiculo_audiencia') is not null then array['listar_audiencias'] else '{}' end
+        || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end) f;
     r := r || jsonb_build_object('c2', case
-      when v_funcoes = array['clipping.corrigir_materia', 'clipping.incluir_materia', 'clipping.listar_clientes',
-                             'clipping.listar_materias']
+      when v_funcoes = v_esperadas
            and n_anon = 0 and n_public = 0 and n_servico = 0 then 'ok'
       else format('FALHOU: authenticated=%s anon=%s public=%s service_role=%s', array_to_string(v_funcoes, ', '),
                   n_anon, n_public, n_servico) end);
@@ -128,6 +133,9 @@ begin
   -- c4: RLS, políticas, service_role em clientes, a MOTIM e a chave estrangeira
   declare
     tem text := ''; priv text;
+    com4 int := (to_regclass('clipping.curadores') is not null)::int;
+    com5 int := (to_regclass('clipping.porta_vozes') is not null)::int;
+    com6 int := (to_regclass('clipping.veiculo_audiencia') is not null)::int;
   begin
     foreach priv in array array['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger'] loop
       if has_table_privilege('service_role', 'clipping.clientes', priv) then
@@ -136,13 +144,13 @@ begin
     end loop;
     r := r || jsonb_build_object('c4', case when
         (select count(*) from pg_class c join pg_namespace ns on ns.oid = c.relnamespace
-         where ns.nspname = 'clipping' and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity) = 4
+         where ns.nspname = 'clipping' and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity) = 4 + 5 * com4 + 3 * com5 + com6
         and not exists (select 1 from pg_class c join pg_namespace ns on ns.oid = c.relnamespace
                         where ns.nspname = 'clipping' and c.relkind in ('r', 'p') and not (c.relrowsecurity and c.relforcerowsecurity))
         and (select count(*) from pg_policies
              where schemaname = 'clipping' and cmd = 'SELECT' and roles = array['authenticated']::name[]
-               and permissive = 'PERMISSIVE' and qual like '%saas.e_membro()%') = 4
-        and (select count(*) from pg_policies where schemaname = 'clipping') = 4
+               and permissive = 'PERMISSIVE' and qual like '%saas.e_membro()%') = 4 + 4 * com4 + 3 * com5
+        and (select count(*) from pg_policies where schemaname = 'clipping') = 4 + 4 * com4 + 3 * com5
         and tem = 'select,insert,update'
         and exists (select 1 from clipping.clientes where marca = 'motim')
         and exists (select 1 from pg_constraint where conname = 'materias_cliente' and contype = 'f'

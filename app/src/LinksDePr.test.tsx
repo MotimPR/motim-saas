@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Estado } from "./acesso";
@@ -224,7 +224,7 @@ describe("filtros, busca e resumo do topo", () => {
 
 describe("estados", () => {
   it("carregando, depois a lista", async () => {
-    let soltar: (m: Materia[]) => void = () => {};
+    let soltar: ((m: Materia[]) => void) | null = null;
     const fonte: Fonte = {
       ...fonteCom(LEITURA_DEMO),
       listarMaterias: () => new Promise<Materia[]>((r) => (soltar = r)),
@@ -232,7 +232,9 @@ describe("estados", () => {
     render(<LinksDePr fonte={fonte} />);
     expect(screen.getByText(T.carregando_clientes)).toBeTruthy();
     expect(await screen.findByText(T.carregando)).toBeTruthy();
-    soltar(MATERIAS_DEMO);
+    // o aviso aparece antes de o efeito pedir as matérias: soltar antes do pedido não soltaria nada
+    await waitFor(() => expect(soltar).not.toBeNull());
+    soltar!(MATERIAS_DEMO);
     await screen.findByRole("table");
   });
 
