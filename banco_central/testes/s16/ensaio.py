@@ -5,7 +5,8 @@ Uso, da raiz do repositório:
   python -I banco_central/testes/s16/ensaio.py mutantes    # e cada mutante, que tem de morrer no caso dito
 Monta a cadeia inteira de migrações com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele), sem a
 s16_1, e ensaia a s16_1 em cópias desse banco, 4 ao mesmo tempo no mesmo container.
-Fora do 1_carga.sql: s1, duas cargas do mesmo lote ao mesmo tempo dão um sinal só, e nenhuma falha.
+Fora do 1_carga.sql, com duas conexões: s1, duas cargas do mesmo lote ao mesmo tempo dão um sinal só, e nenhuma falha; s2, a
+ligação recusada durante a carga espera por ela e tira de vigor o sinal que ela gravou.
 Um mutante só conta como morto se o caso dito rodou e falhou: banco que não subiu ou ensaio abortado aparece como vivo.
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
 """
@@ -26,7 +27,7 @@ import ensaio_1 as e  # noqa: E402
 e.NOME = f"s16-ensaio-{os.getpid()}"
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("s16_1_vaga_como_sinal")).read_text(encoding="utf-8")
 TESTE = (AQUI / "1_carga.sql").read_text(encoding="utf-8")
-CASOS = [*re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M), "s1"]
+CASOS = [*re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M), "s1", "s2"]
 
 
 def arvore():
@@ -60,8 +61,9 @@ def casos(sql, b):
     return json.loads(m.group(1)) if m else {"abortou": (s.stderr or s.stdout)[-900:]}
 
 
-def simultaneas(sql, b):
-    """s1: a segunda carga começa com a primeira ainda aberta, e a primeira só confirma quando a segunda está parada numa trava."""
+def simultaneas(sql, b, k):
+    """A segunda conexão começa com a carga da primeira ainda aberta, e a primeira só confirma quando a segunda está parada numa
+    trava. s1: a segunda é outra carga do mesmo lote. s2: a segunda recusa a ligação."""
     lote = ("select banco_central.s16_carga(jsonb_build_object('formato', 's16-1', 'lido_em', (now() at time zone 'America/Sao_Paulo')::date, 'leituras', "
             "'[{\"fonte\": \"portal_solides\", \"situacao\": \"lida\"}]'::jsonb, 'vagas', jsonb_build_array(jsonb_build_object('fonte', 'portal_solides', "
             "'identificador', 'aurora', 'empresa', 'Aurora', 'numero', '1', 'titulo', 'Redator', 'pais', 'BR', 'grupo', 'conteudo', 'nivel', 4, "
@@ -77,16 +79,23 @@ select id, 'portal_solides', 'aurora', 'Aurora', 'confirmada', 'x', now() from b
     if r.returncode != 0:
         return "não rodou: " + r.stderr[-300:]
     um = "begin;\n" + lote + "\n" + esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.wait_event_type = 'Lock')") + "\ncommit;"
-    dois = esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.state <> 'idle' and a.wait_event = 'PgSleep')") + "\n" + lote
+    dois = esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.state <> 'idle' and a.wait_event = 'PgSleep')") + "\n" + (
+        lote if k == "s1" else "select banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes), 'recusada', 'x');")
     with ThreadPoolExecutor(2) as fila:
         s = list(fila.map(lambda q: e.psql(q, b, "-At"), (um, dois)))
-    n = e.psql(f"select count(*) from banco_central.sinais where codigo_sinal = 'S16'; \\c postgres\ndrop database {b} (force);", b, "-At").stdout.split("\n")[0]
-    certo = [x.returncode for x in s] == [0, 0] and '"nova": 1' in s[0].stdout and '"conhecida": 1' in s[1].stdout and n == "1"
+    n = e.psql(f"select count(*) || ' ' || max(situacao) from banco_central.sinais where codigo_sinal = 'S16'; \\c postgres\ndrop database {b} (force);", b, "-At").stdout.split("\n")[0]
+    certo = [x.returncode for x in s] == [0, 0] and '"nova": 1' in s[0].stdout and (
+        '"conhecida": 1' in s[1].stdout and n == "1 novo" if k == "s1" else n == "1 expirado")
     return "ok" if certo else "FALHOU: " + " | ".join((x.stderr or x.stdout)[-200:] for x in s) + f" sinais={n}"
 
 
 # (nome, caso em que tem de morrer, trecho, o que entra no lugar)
-CONTATO = "r.titulo ~* c_contato or coalesce(r.cidade, '') ~ '[0-9@]'"
+CONTATO_TITULO = "regexp_replace(r.titulo, c_anos, '', 'g') ~* c_contato"
+CONTATO_CIDADE = "coalesce(r.cidade, '') ~* (c_contato || '|[0-9]')"
+CONTATO = CONTATO_TITULO + " or " + CONTATO_CIDADE
+INTEIRA = "l.fonte = e.fonte and l.inteira"
+SEGURA = "(v_motivo = 'fora_do_brasil' and r.pais ~ '^[A-Z]{2}$' and r.pais <> 'BR') is not true"
+TRAVA = "  perform pg_advisory_xact_lock(hashtextextended('s16_carga', 0));"
 CONFIRMADA = "l.fonte = r.fonte and l.identificador = r.identificador and l.situacao = 'confirmada' and l.excluido_em is null"
 TITULO = "s10_nome_chave(g.detalhes ->> 'titulo') = r.titulo_chave and s10_nome_chave(g.detalhes ->> 'cidade') = r.cidade_chave"
 M = [
@@ -107,6 +116,9 @@ M = [
     ("recusada volta a ser sugerida", "c2", "and r.identificador = n.identificador and r.situacao = 'recusada' and r.excluido_em is null)", "and false)"),
     ("situação errada ao nascer", "n1", "0, v_ate, 'novo', v_chave, v_carga)", "0, v_ate, 'registrado', v_chave, v_carga)"),
     ("chave sem a fonte", "n1", "v_empresa || '|' || r.fonte || '|' || coalesce", "v_empresa || '|' || coalesce"),
+    ("chave sem o endereço", "u1", "coalesce(r.identificador || '|' || r.numero, r.link)", "coalesce(r.numero, r.link)"),
+    ("a mesma cidade em outra UF é a mesma", "u1", "and (g.detalhes ->> 'uf' <> r.uf) is not true ", ""),
+    ("sem UF conta como outra cidade", "u1", "(g.detalhes ->> 'uf' <> r.uf) is not true", "g.detalhes ->> 'uf' is not distinct from r.uf"),
     ("sem o trecho da cidade", "n1", "coalesce(' (' || nullif(concat_ws('/', r.cidade, r.uf), '') || ')', '')", "''"),
     ("ligação a confirmar já vira sinal", "n2", CONFIRMADA, CONFIRMADA.replace("= 'confirmada'", "<> 'recusada'")),
     ("a carga confirma sozinha", "n2", "insert into s16_ligacoes (empresa_id, fonte, identificador, nome_na_fonte, motivo, carga_id)\n  select c.empresa_id, c.fonte, c.identificador, c.nome_na_fonte, c.motivo, v_carga",
@@ -125,7 +137,7 @@ M = [
     ("republicada sem evidência", "r2", "     where not exists (select 1 from sinal_evidencias x where", "     where s.id is null and not exists (select 1 from sinal_evidencias x where"),
     ("prova excluída volta", "e5", "x.fonte = r.fonte and x.url = r.link);", "x.fonte = r.fonte and x.url = r.link and x.excluido_em is null);"),
     ("a outra fonte não é anotada", "r3", "else g.fontes_extra || r.fonte end", "else g.fontes_extra end"),
-    ("sem número, chave vazia", "r3", "coalesce(r.numero, r.link);", "coalesce(r.numero, '');"),
+    ("sem número, chave vazia", "r3", "coalesce(r.identificador || '|' || r.numero, r.link);", "coalesce(r.identificador || '|' || r.numero, '');"),
     ("a evidência não reconhece a vaga", "r4", "or e.data_lida is not null\n            or", "\n            or"),
     ("sem data conta como publicada hoje", "d1", "coalesce(r.publicada::date, s.data_lida, v_lido)", "coalesce(r.publicada::date, v_lido)"),
     ("sem data entra como certa", "d1", "case when r.publicada is null then 'inferido' else 'dito' end", "'dito'"),
@@ -133,28 +145,43 @@ M = [
     ("prazo de 89 dias", "d2", "not between 0 and 90 then", "not between 0 and 89 then"),
     ("publicada no futuro entra", "d2", "not between 0 and 90 then", "> 90 then"),
     ("conta a vaga fora do prazo", "d2", "    if v_lido - v_base not between", "    v_vistas := v_vistas || (r.fonte || '|' || v_empresa);\n    if v_lido - v_base not between"),
-    ("validade de 9 dias", "n1", "least(v_lido + 10, v_base + 90)", "least(v_lido + 9, v_base + 90)"),
-    ("validade passa dos 90 dias", "d3", "least(v_lido + 10, v_base + 90)", "v_lido + 10"),
+    ("validade de 16 dias", "n1", "least(v_lido + 17, v_base + 90)", "least(v_lido + 16, v_base + 90)"),
+    ("validade passa dos 90 dias", "d3", "least(v_lido + 17, v_base + 90)", "v_lido + 17"),
     ("leitura antiga encurta a última vez", "d3", "greatest((g.detalhes ->> 'ultima_vez_vista')::date, v_lido))\n       where g.id = v_id\n", "v_lido)\n       where g.id = v_id and v_lido <> (g.detalhes ->> 'ultima_vez_vista')::date or g.id = v_id\n"),
     ("país não é lido", "b1", "r.pais is distinct from 'BR' or ", ""),
     ("sem país conta como Brasil", "b1", "r.pais is distinct from 'BR'", "r.pais <> 'BR'"),
     ("UF não é lida", "b1", " or r.uf <> all (c_ufs)", ""),
-    ("qualquer link serve de prova", "l1", "if not s16_link_valido(r.fonte, r.identificador, r.numero, r.link) then", "if r.link is null then"),
+    ("qualquer link serve de prova", "l1", "when not s16_link_valido(r.fonte, r.identificador, r.numero, r.link) then", "when r.link is null then"),
+    ("outro endereço dentro do caminho", "l1", r"      and substr(p_link, 9) !~* '//|:|%3a|%2f%2f|linkedin(\.|%2e)|lnkd(\.|%2e)'" + "\n", ""),
+    ("perfil no caminho, sem https", "l1", r"|linkedin(\.|%2e)|lnkd(\.|%2e)'", "'"),
+    ("endereço codificado no caminho", "l1", r"|%3a|%2f%2f|", "|"),
     ("rede social vale como site", "l1", "      and p_identificador !~ '(^|", "      and p_identificador !~ 'nunca(^|"),
     ("link do site sem âncora no começo", "l1", "p_link ~ ('^https://([a-z0-9-]+", "p_link ~ ('([a-z0-9-]+"),
     ("link da Sólides só pelo começo do endereço", "l2", "p_link = 'https://' || p_identificador || '.vagas.solides.com.br/vaga/' || p_numero", "starts_with(p_link, 'https://' || p_identificador || '.vagas.solides.com.br/vaga/')"),
     ("link de outra empresa", "l2", "p_link = 'https://' || p_identificador || '.vagas.solides.com.br/vaga/' || p_numero", "p_link ~ ('^https://[a-z0-9-]+\\.vagas\\.solides\\.com\\.br/vaga/' || p_numero || '$')"),
-    ("contato no título passa", "l2", CONTATO, "coalesce(r.cidade, '') ~ '[0-9@]'"),
-    ("contato na cidade passa", "l2", CONTATO, "r.titulo ~* c_contato"),
+    ("contato no título passa", "l2", CONTATO, CONTATO_CIDADE),
+    ("contato na cidade passa", "l2", CONTATO, CONTATO_TITULO),
+    ("cidade sem o filtro de e-mail e link", "l2", CONTATO_CIDADE, "coalesce(r.cidade, '') ~ '[0-9]'"),
+    ("cidade sem o filtro de número", "l2", CONTATO_CIDADE, "coalesce(r.cidade, '') ~* c_contato"),
+    ("cidade só com o filtro antigo", "l2", CONTATO_CIDADE, "coalesce(r.cidade, '') ~ '[0-9@]'"),
+    ("link sem www e sem https no título passa", "l2", r"|[a-z0-9-]\.(com|br|net|org|io|ly|me|in|ee|app|link|site)/", ""),
+    (".NET/ conta como link", "l2", r"|[a-z0-9-]\.(com", r"|\.(com"),
+    ("2026-2027 conta como telefone", "l2", CONTATO_TITULO, "r.titulo ~* c_contato"),
+    ("telefone que parece ano passa, pelo começo", "l2", "'(?<![0-9)+-] ?)\\m20", "'\\m20"),
+    ("telefone que parece ano passa, pelo fim", "l2", "\\M(?![ ().+-]{0,3}[0-9])'", "\\M'"),
     ("campo a mais fica guardado", "l2", "              r.link, v_trecho, jsonb_strip_nulls(jsonb_build_object(", "              r.link, v_trecho, coalesce((select jsonb_object_agg(k, w) from jsonb_each(v_vagas -> (r.o::int - 1)) z(k, w) where k in ('recrutador', 'email')), '{}') || jsonb_strip_nulls(jsonb_build_object("),
     ("nunca encerra", "e1", "where g.codigo_sinal = 'S16' and (g.detalhes ->> 'ultima_vez_vista')::date < v_lido", "where false"),
     ("encerra e deixa a validade", "e1", "set valido_ate = p_dia - 1, detalhes", "set detalhes"),
-    ("fonte recusada encerra", "e2", "l.fonte = e.fonte and l.situacao = 'lida')", "l.fonte = e.fonte)"),
-    ("encerra sem olhar a leitura", "e2", "       and not exists (select 1 from sinal_evidencias e where e.sinal_id = g.id and e.excluido_em is null\n                         and not exists (select 1 from s16_leitura_das_contas(v_leituras) l\n                                          where l.empresa_id = g.empresa_id and l.fonte = e.fonte and l.situacao = 'lida'))", ""),
+    ("fonte recusada encerra", "e2", INTEIRA + ")", "l.fonte = e.fonte)"),
+    ("encerra sem olhar a leitura", "e2", "       and not exists (select 1 from sinal_evidencias e where e.sinal_id = g.id\n                         and not exists (select 1 from s16_leitura_das_contas(v_leituras, v_recusadas) l\n                                          where l.empresa_id = g.empresa_id and l.fonte = e.fonte and l.inteira))", ""),
+    ("a prova excluída não segura o sinal", "e6", "sinal_evidencias e where e.sinal_id = g.id\n", "sinal_evidencias e where e.sinal_id = g.id and e.excluido_em is null\n"),
     ("leitura de outra empresa vale", "e2", "and coalesce(e ->> 'identificador', l.identificador) = l.identificador", ""),
-    ("uma fonte lida basta", "e3", "and not exists (select 1 from s16_leitura_das_contas(v_leituras) l\n                                          where l.empresa_id = g.empresa_id and l.fonte = e.fonte and", "and not exists (select 1 from s16_leitura_das_contas(v_leituras) l\n                                          where l.empresa_id = g.empresa_id and"),
+    ("uma fonte lida basta", "e3", "l.empresa_id = g.empresa_id and " + INTEIRA, "l.empresa_id = g.empresa_id and l.inteira"),
     ("a leitura da fonte vence a da lista", "e3", "order by e ->> 'identificador' nulls last limit 1", "order by e ->> 'identificador' nulls first limit 1"),
-    ("a vaga que volta não reabre", "e4", "case when g.situacao = 'expirado' and v_ate >= v_hoje then 'novo' else g.situacao end", "g.situacao"),
+    ("a vaga que volta não reabre", "e4", "when g.detalhes ? 'acompanhava' then 'acompanhar' else 'novo' end", "else g.situacao end"),
+    ("quem volta perde o acompanhar", "e7", "when g.detalhes ? 'acompanhava' then 'acompanhar' else 'novo' end", "else 'novo' end"),
+    ("quem volta perde o rascunho aprovado", "e7", "      if s.situacao = 'expirado' then perform sinal_situacao_recalcula(v_id); end if;", ""),
+    ("a marca do acompanhar fica", "e7", "'{encerrada_em,acompanhava}'", "'{encerrada_em}'"),
     ("lote antigo reabre", "e4", "elsif v_lido < (s.detalhes ->> 'encerrada_em')::date then", "elsif false then"),
     ("enviado vira expirado", "e5", "case when situacao = 'enviado' then situacao else 'expirado' end", "'expirado'"),
     ("descartado volta", "e5", "elsif s.situacao = 'descartado' then", "elsif false then"),
@@ -182,7 +209,36 @@ M = [
     ("aceita a Gupy", "x1", "(e ->> 'fonte' in ('portal_solides', 'portal_site_empresa')\n", "(e ->> 'fonte' in ('portal_solides', 'portal_site_empresa', 'portal_gupy')\n"),
     ("aceita leitura repetida", "x1", "     or (select count(*) <> count(distinct (e ->> 'fonte', e ->> 'identificador')) from jsonb_array_elements(v_leituras) e) then", " then"),
     ("a mensagem repete o lote", "x1", "raise exception 's16_carga: formato desconhecido';", "raise exception 's16_carga: formato desconhecido %', p ->> 'formato';"),
-    ("sem a trava da carga simultânea", "s1", "  perform pg_advisory_xact_lock(hashtextextended('s16_carga', 0));\n", ""),
+    ("sem a trava da carga simultânea", "s1", TRAVA + "\n", "\n"),
+    ("a decisão não espera a carga", "s2", TRAVA + "  --", "  --"),
+    ("sem o revoke das sequências", "g1", "revoke all on sequence banco_central.s16_ligacoes_id_seq, banco_central.s16_leituras_id_seq from public, anon, authenticated, service_role;", ""),
+    ("recusada pela validação encerra", "b2", SEGURA, "false"),
+    ("vaga de outro país segura o sinal", "b2", SEGURA, "true"),
+    ("qualquer fora do Brasil encerra", "b2", SEGURA, "v_motivo <> 'fora_do_brasil'"),
+    ("país por extenso encerra", "b2", "r.pais ~ '^[A-Z]{2}$' and ", ""),
+    ("UF torta encerra", "b2", " and r.pais <> 'BR') is not true", ") is not true"),
+    ("publicada no futuro encerra", "b2", "      if v_base > v_lido then v_recusadas := v_recusadas || (r.fonte || '|' || r.identificador); end if;", ""),
+    ("vaga velha segura o sinal", "r1", "      if v_base > v_lido then v_recusadas", "      if true then v_recusadas"),
+    ("recusada segura a fonte toda", "b2", "then r.identificador else '' end);", "then '' else '' end);"),
+    ("sem endereço legível, encerra", "b2", "array['|', l.fonte || '|', l.fonte || '|' || l.identificador]", "array['|', l.fonte || '|' || l.identificador]"),
+    ("sem a fonte, encerra", "b2", "array['|', l.fonte || '|', ", "array[l.fonte || '|', "),
+    ("recusada conta como não tem vaga", "b2", "when l.inteira then 'lista_zero_vaga' else 'site_falhou' end", "else 'lista_zero_vaga' end"),
+    ("recusada conta zero vaga", "b2", "l.situacao = 'lida' and (v.n > 0 or l.inteira) then", "l.situacao = 'lida' then"),
+    ("data que não existe derruba o lote", "d4", "            and pg_input_is_valid(coalesce(r.publicada, '2000-01-01'), 'date')) is not true", "            ) is not true"),
+    ("dia da leitura que não existe repete o texto", "d4", " or not pg_input_is_valid(p ->> 'lido_em', 'date') then", " then"),
+    ("a tela fica com o link antigo", "v1", "     and (g.detalhes ->> 'ultima_vez_vista')::date = v_lido and not v_no_ar ? g.evidencia_url;", "     and false;"),
+    ("o link vai e volta", "v1", " and not v_no_ar ? g.evidencia_url;", ";"),
+    ("lote antigo troca o link", "v1", "     and (g.detalhes ->> 'ultima_vez_vista')::date = v_lido and not", "     and not"),
+    ("entra a republicada mais velha", "v1", "order by x.sinal_id, x.data_lida desc, x.id) e", "order by x.sinal_id, x.data_lida, x.id) e"),
+    ("a prova excluída vai para a tela", "v1", "where v_no_ar ? x.url and x.excluido_em is null order by", "where v_no_ar ? x.url order by"),
+    ("a fonte não acompanha o link", "v3", "set fonte = e.fonte, evidencia_url", "set evidencia_url"),
+    ("o trecho não acompanha o link", "v1", "evidencia_url = e.url, evidencia_trecho = e.trecho,", "evidencia_url = e.url,"),
+    ("o endereço não acompanha o link", "v2", "detalhes = (g.detalhes - 'numero') || (v_no_ar -> e.url)", "detalhes = g.detalhes"),
+    ("o número antigo fica", "v3", "(g.detalhes - 'numero') || (v_no_ar", "g.detalhes || (v_no_ar"),
+    ("a fonte antiga some", "v3", "array_remove(g.fontes_extra || g.fonte, e.fonte)", "array_remove(g.fontes_extra, e.fonte)"),
+    ("recusar tira o sinal de outra fonte", "k1", "              and s.fonte = l.fonte and s.detalhes", "              and s.detalhes"),
+    ("recusar tira o sinal de outro endereço", "u1", " and s.detalhes ->> 'identificador' = l.identificador),", "),"),
+    ("chave de outra conta derruba o lote", "j2", "      on conflict (chave_dedup) where excluido_em is null do nothing\n", ""),
 ]
 
 
@@ -192,11 +248,12 @@ def mutar(nome, de, para):
 
 
 def tudo(sql, b, k=None):
-    """k nulo: tudo. k = s1: só as cargas simultâneas. k = outro caso: só o 1_carga.sql."""
-    r = {} if k == "s1" else casos(sql, b)
-    if k in (None, "s1"):
-        v = simultaneas(sql, b + "_s")
-        r["s1 não rodou" if v.startswith("não rodou") else "s1"] = v
+    """k nulo: tudo. k = s1 ou s2: só esse, com as duas conexões. k = outro caso: só o 1_carga.sql."""
+    r = {} if k in ("s1", "s2") else casos(sql, b)
+    for x in ("s1", "s2"):
+        if k in (None, x):
+            v = simultaneas(sql, b + "_s", x)
+            r[f"{x} não rodou" if v.startswith("não rodou") else x] = v
     return r
 
 

@@ -28,19 +28,24 @@
 -- Regras:
 --   - ligação: nome parecido só cria uma ligação "a confirmar". Vaga só vira sinal em conta com ligação confirmada por uma
 --     pessoa. Empresa sem conta parecida não é guardada;
---   - repetição: chave S16|empresa|fonte|número (sem número, o link). O mesmo título na mesma cidade, com até 90 dias entre
---     as publicações, é o mesmo sinal: a segunda vaga entra como evidência;
+--   - repetição: chave S16|empresa|fonte|endereço|número (sem número, o link). O endereço entra porque nada garante que o
+--     número seja único na fonte inteira. O mesmo título na mesma cidade e UF, com até 90 dias entre as publicações, é o
+--     mesmo sinal: a segunda vaga entra como evidência;
 --   - prazo: publicada há até 90 dias; sem data, conta do dia em que foi vista pela primeira vez;
---   - validade: última vez vista mais 10 dias, sem passar dos 90 dias da publicação;
---   - fim: só encerra quando a lista foi lida e a vaga não estava nela. Fonte que recusou ou falhou não encerra nada.
+--   - validade: última vez vista mais 17 dias, sem passar dos 90 dias da publicação. Com uma rodada por semana, o sinal
+--     aguenta uma rodada perdida;
+--   - fim: só encerra quando a lista foi lida e a vaga não estava nela. Fonte que recusou ou falhou não encerra nada, e
+--     vaga recusada pela validação não encerra nada no endereço dela: ela está na lista, só não deu para entender.
 --     Vaga que volta reabre o mesmo sinal. Sinal descartado ou excluído por uma pessoa não volta;
 --   - pontos: 15 na vaga de nível mais alto da conta e 0 nas outras;
 --   - prova: o link tem de ser da própria empresa na fonte. Perfil de pessoa não entra: o sinal de vaga não tem pessoa
---     ligada, e por isso a cockpit.ler_sinais() não teria como esconder o link de quem está bloqueado;
+--     ligada, e por isso a cockpit.ler_sinais() não teria como esconder o link de quem está bloqueado. A tela mostra o
+--     link de uma vaga vista na última leitura: se a do sinal saiu, entra o da mais nova que está no ar;
 --   - título ou cidade com e-mail, telefone ou link não entra.
 
--- As chaves para empresas e cargas travam essas tabelas por um instante: com alguém gravando, desiste em vez de fazer fila.
-set local lock_timeout = '15s';
+-- As chaves para empresas e cargas travam essas tabelas por um instante. Com alguém gravando, desiste em meio segundo, antes
+-- de fazer fila ou de travar a carga diária (o banco só procura trava cruzada depois de 1 segundo). Desistiu: aplicar de novo.
+set local lock_timeout = '500ms';
 
 -- 1. O endereço da empresa na fonte e o link da vaga --------------------------------------------------------------------
 
@@ -62,6 +67,8 @@ language sql immutable parallel safe set search_path = '' as $$
     else (p_numero is null or p_numero ~ '^[A-Za-z0-9_-]{1,64}$')
       and char_length(p_link) <= 400
       and p_link ~ ('^https://([a-z0-9-]+\.)*' || replace(p_identificador, '.', '\.') || '/[^?#@[:space:]]+$')
+      -- outro endereço dentro do caminho, como em /ir/https://www.linkedin.com/in/...
+      and substr(p_link, 9) !~* '//|:|%3a|%2f%2f|linkedin(\.|%2e)|lnkd(\.|%2e)'
   end, false);
 $$;
 comment on function banco_central.s16_link_valido(text, text, text, text) is 'S16: o link é a página pública de uma vaga da própria empresa na fonte? Recusa perfil de pessoa, outro endereço e link com parâmetro.';
@@ -189,12 +196,14 @@ comment on function banco_central.s16_compara(jsonb) is 'S16: recebe a lista de 
 
 -- 4. O fim do sinal e a decisão da pessoa -------------------------------------------------------------------------------
 
--- Tira os sinais de vigor a partir do dia dado. O já enviado mantém a situação e só perde a validade.
+-- Tira os sinais de vigor a partir do dia dado. O já enviado mantém a situação e só perde a validade. O que uma pessoa pôs
+-- em acompanhar guarda isso, para a vaga que volta não perder a decisão.
 create function banco_central.s16_encerra(p_sinais bigint[], p_dia date) returns integer
 language plpgsql set search_path = banco_central, pg_catalog, pg_temp as $$
 declare n integer;
 begin
-  update sinais set valido_ate = p_dia - 1, detalhes = detalhes || jsonb_build_object('encerrada_em', p_dia),
+  update sinais set valido_ate = p_dia - 1, detalhes = detalhes || jsonb_build_object('encerrada_em', p_dia)
+           || case when situacao = 'acompanhar' then '{"acompanhava": true}'::jsonb else '{}' end,
          situacao = case when situacao = 'enviado' then situacao else 'expirado' end
    where id = any (p_sinais) and codigo_sinal = 'S16' and excluido_em is null
      and situacao not in ('descartado', 'expirado') and valido_ate >= p_dia;
@@ -212,6 +221,7 @@ begin
   end if;
   if coalesce(btrim(p_por), '') = '' then raise exception 's16_decide_ligacao: falta quem decidiu'; end if;
   perform set_config('app.usuario', p_por, true);
+  perform pg_advisory_xact_lock(hashtextextended('s16_carga', 0));  -- a carga em andamento ainda leria a decisão antiga
   select * into l from s16_ligacoes where id = p_ligacao_id and excluido_em is null for update;
   if not found then raise exception 's16_decide_ligacao: ligação % não encontrada', p_ligacao_id; end if;
   if l.situacao = p_decisao then return; end if;
@@ -233,11 +243,14 @@ comment on function banco_central.s16_decide_ligacao(bigint, text, text, text) i
 -- 5. A carga ------------------------------------------------------------------------------------------------------------
 
 -- A leitura de cada conta com ligação confirmada, por fonte: só é "lida" se todas as listas dela na fonte foram lidas.
-create function banco_central.s16_leitura_das_contas(p_leituras jsonb)
-returns table (empresa_id bigint, fonte text, situacao text)
+-- p_recusadas: fonte|endereço de cada vaga recusada pela validação (sem o endereço, vale para a fonte toda; sem a fonte, para
+-- todas). Com uma delas, a leitura não é inteira: não dá para dizer que uma vaga saiu da lista.
+create function banco_central.s16_leitura_das_contas(p_leituras jsonb, p_recusadas text[])
+returns table (empresa_id bigint, fonte text, situacao text, inteira boolean)
 language sql stable set search_path = '' as $$
   select l.empresa_id, l.fonte, case when bool_and(coalesce(x.situacao, 'falhou') = 'lida') then 'lida'
-                                     when bool_or(x.situacao = 'recusou') then 'recusou' else 'falhou' end
+                                     when bool_or(x.situacao = 'recusou') then 'recusou' else 'falhou' end,
+         bool_and(coalesce(x.situacao, 'falhou') = 'lida' and not array['|', l.fonte || '|', l.fonte || '|' || l.identificador] && p_recusadas)
   from banco_central.s16_ligacoes l
   left join lateral (
     select e ->> 'situacao' situacao from jsonb_array_elements(p_leituras) e
@@ -250,7 +263,9 @@ $$;
 create function banco_central.s16_carga(p jsonb) returns jsonb
 language plpgsql security definer set search_path = banco_central, pg_catalog, pg_temp as $$
 declare
-  c_contato constant text := '@|https?:|www\.|([0-9][ ().+-]{0,3}){8,}';
+  c_contato constant text := '@|https?:|www\.|[a-z0-9-]\.(com|br|net|org|io|ly|me|in|ee|app|link|site)/|([0-9][ ().+-]{0,3}){8,}';
+  -- "2026-2027" num título não é telefone, se não houver outro número colado
+  c_anos constant text := '(?<![0-9)+-] ?)\m20[2-3][0-9] ?- ?20[2-3][0-9]\M(?![ ().+-]{0,3}[0-9])';
   c_ufs constant text[] := string_to_array('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO', ' ');
   v_hoje constant date := (now() at time zone 'America/Sao_Paulo')::date;
   v_leituras jsonb := p -> 'leituras';
@@ -259,6 +274,11 @@ declare
   v_carga bigint;
   v_conta text[] := '{}';   -- o destino de cada vaga, um por vaga
   v_vistas text[] := '{}';  -- fonte|empresa de cada vaga no prazo
+  v_links text[] := '{}';   -- o link de cada vaga no prazo
+  v_origens text[] := '{}'; -- e, na mesma ordem, o endereço e o número dela
+  v_no_ar jsonb;            -- os dois juntos: link -> origem
+  v_recusadas text[] := '{}';  -- fonte|endereço de cada vaga recusada pela validação
+  v_motivo text;
   v_evidencias integer := 0;
   v_ligacoes integer;
   v_encerrados integer;
@@ -277,7 +297,9 @@ begin
   if jsonb_typeof(p) is distinct from 'object' or p ->> 'formato' is distinct from 's16-1' then
     raise exception 's16_carga: formato desconhecido';
   end if;
-  if coalesce(p ->> 'lido_em', '') !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 's16_carga: falta o dia da leitura'; end if;
+  if coalesce(p ->> 'lido_em', '') !~ '^\d{4}-\d{2}-\d{2}$' or not pg_input_is_valid(p ->> 'lido_em', 'date') then
+    raise exception 's16_carga: falta o dia da leitura';
+  end if;
   v_lido := (p ->> 'lido_em')::date;
   if v_lido not between v_hoje - 10 and v_hoje then raise exception 's16_carga: leitura no futuro ou de mais de 10 dias'; end if;
   if jsonb_typeof(v_leituras) is distinct from 'array' or jsonb_typeof(v_vagas) is distinct from 'array'
@@ -322,24 +344,28 @@ begin
           from jsonb_array_elements(v_vagas) with ordinality e(v, o)) x
     order by x.publicada nulls last, x.o
   loop
-    if (r.titulo <> '' and char_length(r.titulo) <= 200 and char_length(coalesce(r.cidade, '')) <= 100
-        and r.grupo in ('marketing', 'comunicacao', 'conteudo') and r.nivel ~ '^[0-9]$'
-        and coalesce(r.publicada, '2000-01-01') ~ '^\d{4}-\d{2}-\d{2}$') is not true then
-      v_conta := v_conta || 'invalida'::text; continue;
-    end if;
-    if not s16_link_valido(r.fonte, r.identificador, r.numero, r.link) then
-      v_conta := v_conta || 'link_invalido'::text; continue;
-    end if;
-    if r.titulo ~* c_contato or coalesce(r.cidade, '') ~ '[0-9@]' then
-      v_conta := v_conta || 'com_contato'::text; continue;
-    end if;
-    if r.pais is distinct from 'BR' or r.uf <> all (c_ufs) then
-      v_conta := v_conta || 'fora_do_brasil'::text; continue;
+    v_motivo := case
+      when (r.titulo <> '' and char_length(r.titulo) <= 200 and char_length(coalesce(r.cidade, '')) <= 100
+            and r.grupo in ('marketing', 'comunicacao', 'conteudo') and r.nivel ~ '^[0-9]$'
+            and coalesce(r.publicada, '2000-01-01') ~ '^20\d{2}-\d{2}-\d{2}$'
+            and pg_input_is_valid(coalesce(r.publicada, '2000-01-01'), 'date')) is not true then 'invalida'
+      when not s16_link_valido(r.fonte, r.identificador, r.numero, r.link) then 'link_invalido'
+      when regexp_replace(r.titulo, c_anos, '', 'g') ~* c_contato or coalesce(r.cidade, '') ~* (c_contato || '|[0-9]') then 'com_contato'
+      when r.pais is distinct from 'BR' or r.uf <> all (c_ufs) then 'fora_do_brasil' end;
+    if v_motivo is not null then
+      v_conta := v_conta || v_motivo;
+      -- Ela está na lista. Só o país escrito certo, e que não é o Brasil, diz que a vaga daqui acabou; o resto é formato que
+      -- não deu para ler, e segura o fim dos sinais do endereço.
+      if (v_motivo = 'fora_do_brasil' and r.pais ~ '^[A-Z]{2}$' and r.pais <> 'BR') is not true then
+        v_recusadas := v_recusadas || (coalesce(r.fonte, '') || '|'
+                       || case when s16_identificador_valido(r.fonte, r.identificador) then r.identificador else '' end);
+      end if;
+      continue;
     end if;
     select l.empresa_id into v_empresa from s16_ligacoes l
      where l.fonte = r.fonte and l.identificador = r.identificador and l.situacao = 'confirmada' and l.excluido_em is null;
     if not found then v_conta := v_conta || 'sem_ligacao'::text; continue; end if;
-    v_chave := 'S16|' || v_empresa || '|' || r.fonte || '|' || coalesce(r.numero, r.link);
+    v_chave := 'S16|' || v_empresa || '|' || r.fonte || '|' || coalesce(r.identificador || '|' || r.numero, r.link);
 
     -- O sinal desta vaga: pela chave ou pelo link já guardado; senão, pelo título e pela cidade.
     select g.*, e.data_lida into s
@@ -349,15 +375,21 @@ begin
      where g.empresa_id = v_empresa and g.codigo_sinal = 'S16'
        and (g.chave_dedup = v_chave or e.data_lida is not null
             or (s10_nome_chave(g.detalhes ->> 'titulo') = r.titulo_chave and s10_nome_chave(g.detalhes ->> 'cidade') = r.cidade_chave
-                and abs(g.data - coalesce(r.publicada::date, v_lido)) <= 90))
+                and (g.detalhes ->> 'uf' <> r.uf) is not true and abs(g.data - coalesce(r.publicada::date, v_lido)) <= 90))
      order by g.excluido_em is null desc, (g.chave_dedup = v_chave or e.data_lida is not null) desc, g.id
      limit 1;
     v_id := s.id;
 
     v_base := coalesce(r.publicada::date, s.data_lida, v_lido);
-    if v_lido - v_base not between 0 and 90 then v_conta := v_conta || 'fora_do_prazo'::text; continue; end if;
+    if v_lido - v_base not between 0 and 90 then
+      v_conta := v_conta || 'fora_do_prazo'::text;
+      if v_base > v_lido then v_recusadas := v_recusadas || (r.fonte || '|' || r.identificador); end if;  -- data errada, não vaga velha
+      continue;
+    end if;
     v_vistas := v_vistas || (r.fonte || '|' || v_empresa);
-    v_ate := least(v_lido + 10, v_base + 90);
+    v_links := v_links || r.link;
+    v_origens := v_origens || jsonb_strip_nulls(jsonb_build_object('identificador', r.identificador, 'numero', r.numero))::text;
+    v_ate := least(v_lido + 17, v_base + 90);
     v_trecho := r.titulo || coalesce(' (' || nullif(concat_ws('/', r.cidade, r.uf), '') || ')', '');
 
     if v_id is null then
@@ -372,7 +404,10 @@ begin
                 'publicada_em', r.publicada, 'numero', r.numero, 'identificador', r.identificador, 'grupo_termo', r.grupo,
                 'nivel', r.nivel::int, 'regra', left(p ->> 'regra', 20), 'primeira_vez_vista', v_lido, 'ultima_vez_vista', v_lido)),
               0, v_ate, 'novo', v_chave, v_carga)
+      on conflict (chave_dedup) where excluido_em is null do nothing
       returning id into v_id;
+      -- só depois de desfazer à mão uma junção de empresas: a chave ficou num sinal da outra conta. Não derruba o lote
+      if v_id is null then v_conta := v_conta || 'chave_de_outra_conta'::text; continue; end if;
       v_conta := v_conta || 'nova'::text;
     elsif s.excluido_em is not null then
       v_conta := v_conta || 'sinal_excluido'::text; continue;
@@ -386,13 +421,15 @@ begin
              valido_ate = greatest(g.valido_ate, v_ate),
              fontes_extra = case when r.fonte = g.fonte or r.fonte = any (g.fontes_extra) then g.fontes_extra
                                  else g.fontes_extra || r.fonte end,
-             situacao = case when g.situacao = 'expirado' and v_ate >= v_hoje then 'novo' else g.situacao end,
-             detalhes = (g.detalhes - 'encerrada_em') || jsonb_build_object('ultima_vez_vista',
+             situacao = case when g.situacao <> 'expirado' or v_ate < v_hoje then g.situacao
+                             when g.detalhes ? 'acompanhava' then 'acompanhar' else 'novo' end,
+             detalhes = (g.detalhes - '{encerrada_em,acompanhava}'::text[]) || jsonb_build_object('ultima_vez_vista',
                           greatest((g.detalhes ->> 'ultima_vez_vista')::date, v_lido))
        where g.id = v_id
          and (g.valido_ate < v_ate or (g.situacao = 'expirado' and v_ate >= v_hoje) or g.detalhes ? 'encerrada_em'
               or (g.detalhes ->> 'ultima_vez_vista')::date < v_lido
               or not (r.fonte = g.fonte or r.fonte = any (g.fontes_extra)));
+      if s.situacao = 'expirado' then perform sinal_situacao_recalcula(v_id); end if;  -- reaberto, volta aonde os rascunhos estão
     end if;
 
     insert into sinal_evidencias (sinal_id, fonte, url, trecho, data_lida, fonte_da_data, carga_id)
@@ -402,6 +439,16 @@ begin
     v_evidencias := v_evidencias + n;
   end loop;
 
+  -- A prova principal é a que a tela mostra. Se ela não foi vista nesta leitura, entra a mais nova das que foram, com o
+  -- endereço e o número dela: é por eles que a s16_decide_ligacao sabe de onde o sinal vem.
+  select coalesce(jsonb_object_agg(l, o::jsonb), '{}') into v_no_ar from unnest(v_links, v_origens) u(l, o);
+  update sinais g set fonte = e.fonte, evidencia_url = e.url, evidencia_trecho = e.trecho,
+         fontes_extra = array_remove(g.fontes_extra || g.fonte, e.fonte), detalhes = (g.detalhes - 'numero') || (v_no_ar -> e.url)
+    from (select distinct on (x.sinal_id) x.sinal_id, x.fonte, x.url, x.trecho from sinal_evidencias x
+           where v_no_ar ? x.url and x.excluido_em is null order by x.sinal_id, x.data_lida desc, x.id) e
+   where g.id = e.sinal_id and g.codigo_sinal = 'S16' and g.excluido_em is null and g.situacao <> 'descartado'
+     and (g.detalhes ->> 'ultima_vez_vista')::date = v_lido and not v_no_ar ? g.evidencia_url;
+
   -- 5c. A leitura por conta. Duas linhas da mesma conta só existem depois de uma juntar_empresas: fica a mais nova.
   delete from s16_leituras a using s16_leituras b
    where a.empresa_id = b.empresa_id and a.fonte = b.fonte and (a.lida_em, a.id) < (b.lida_em, b.id)
@@ -409,9 +456,9 @@ begin
   with vistas as (select x, count(*) n from unnest(v_vistas) x group by 1),
   alvo as materialized (
     select l.empresa_id, l.fonte, case l.situacao when 'recusou' then 'site_recusou' when 'falhou' then 'site_falhou'
-             else case when v.n > 0 then 'lista_com_vagas' else 'lista_zero_vaga' end end situacao,
-           case when l.situacao = 'lida' then coalesce(v.n, 0)::int end vagas
-      from s16_leitura_das_contas(v_leituras) l left join vistas v on v.x = l.fonte || '|' || l.empresa_id
+             else case when v.n > 0 then 'lista_com_vagas' when l.inteira then 'lista_zero_vaga' else 'site_falhou' end end situacao,
+           case when l.situacao = 'lida' and (v.n > 0 or l.inteira) then coalesce(v.n, 0)::int end vagas
+      from s16_leitura_das_contas(v_leituras, v_recusadas) l left join vistas v on v.x = l.fonte || '|' || l.empresa_id
     union all
     select po.empresa_id, e ->> 'fonte', 'pagina_nao_achada', null
       from v_pool_icp po cross join jsonb_array_elements(v_leituras) e
@@ -429,13 +476,14 @@ begin
     from alvo a
    where not exists (select 1 from s16_leituras t where t.empresa_id = a.empresa_id and t.fonte = a.fonte and t.excluido_em is null);
 
-  -- 5d. Encerra o que saiu da lista: não foi visto nesta leitura, e toda fonte que o mostrava foi lida.
+  -- 5d. Encerra o que saiu da lista: não foi visto nesta leitura, e toda fonte que o mostrava foi lida por inteiro. A prova
+  -- que uma pessoa excluiu também diz em que fonte procurar.
   v_encerrados := s16_encerra(array(
     select g.id from sinais g
      where g.codigo_sinal = 'S16' and (g.detalhes ->> 'ultima_vez_vista')::date < v_lido
-       and not exists (select 1 from sinal_evidencias e where e.sinal_id = g.id and e.excluido_em is null
-                         and not exists (select 1 from s16_leitura_das_contas(v_leituras) l
-                                          where l.empresa_id = g.empresa_id and l.fonte = e.fonte and l.situacao = 'lida'))), v_lido);
+       and not exists (select 1 from sinal_evidencias e where e.sinal_id = g.id
+                         and not exists (select 1 from s16_leitura_das_contas(v_leituras, v_recusadas) l
+                                          where l.empresa_id = g.empresa_id and l.fonte = e.fonte and l.inteira))), v_lido);
 
   -- 5e. Os pontos: 15 na vaga de nível mais alto de cada conta (empate: a mais nova) e 0 nas outras.
   update sinais g set pontos = a.pontos
@@ -462,9 +510,10 @@ alter table banco_central.s16_ligacoes force row level security;
 alter table banco_central.s16_leituras enable row level security;
 alter table banco_central.s16_leituras force row level security;
 revoke all on banco_central.s16_ligacoes, banco_central.s16_leituras from public, anon, authenticated, service_role;
+revoke all on sequence banco_central.s16_ligacoes_id_seq, banco_central.s16_leituras_id_seq from public, anon, authenticated, service_role;
 revoke all on function banco_central.s16_identificador_valido(text, text), banco_central.s16_link_valido(text, text, text, text),
   banco_central.s16_palavras(text), banco_central.s16_compara(jsonb), banco_central.s16_encerra(bigint[], date),
-  banco_central.s16_decide_ligacao(bigint, text, text, text), banco_central.s16_leitura_das_contas(jsonb),
+  banco_central.s16_decide_ligacao(bigint, text, text, text), banco_central.s16_leitura_das_contas(jsonb, text[]),
   banco_central.s16_carga(jsonb) from public, anon, authenticated, service_role;
 
 create trigger c_carimbo before update on banco_central.s16_ligacoes
