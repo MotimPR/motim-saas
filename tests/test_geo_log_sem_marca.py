@@ -4,10 +4,14 @@ O repositório é público, e qualquer um lê o log das execuções. A lista de 
 o log diz a posição da marca na pasta dos pools ("marca 2"), e não o nome (``log_publico``).
 
 Aqui os passos do ``geo-monitor.yml`` rodam de verdade: o bash de cada ``run`` tirado do YAML, com as CLIs reais e só as
-IAs, o banco, o relógio e a pasta dos pools trocados (``geo_python_falso.py``). ``Execucao`` junta tudo o que o Actions
-publica: o nome dos jobs e dos passos, o bloco ``env`` e o ``with`` que o runner imprime sozinho, o texto e a saída do
-``run``, o resumo e, como no modo debug, as saídas de passo e os arquivos que o ``hashFiles`` acha. Um nome em qualquer
-um deles reprova. As marcas são inventadas, com nomes que não aparecem em mais nada.
+IAs, o banco, o ``gpg``, o relógio e a pasta dos pools trocados (``geo_python_falso.py``). ``Execucao`` junta tudo o que
+o Actions publica: o nome dos jobs e dos passos, o bloco ``env`` e o ``with`` que o runner imprime sozinho, o texto e a
+saída do ``run``, o resumo e, como no modo debug, as saídas de passo e os arquivos que o ``hashFiles`` acha. Um nome, ou o
+texto de uma pergunta, em qualquer um deles reprova. As marcas e as perguntas são inventadas, com palavras que não
+aparecem em mais nada.
+
+O limite: só protege a linha que algum cenário executa. Mensagem nova num ramo raro precisa de um cenário que passe por
+ela, com o trecho dela em ``_conferir_log``.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import unicodedata
+from datetime import date, timedelta
 from pathlib import Path
 
 import geo_falso as falso
@@ -46,8 +51,13 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 # A 1 e a 2 da pasta dos pools, e uma que está no banco e não tem mais pool.
 PRIMEIRA, SEGUNDA, SEM_POOL = "aroeira-lilas", "quindim-zarolho", "mandacaru-azul"
 _NOMES = {PRIMEIRA: "Aroeira Lilás", SEGUNDA: "Quindim Zarolho"}
-# Pedaços de tudo o que diz quem é a marca: slug, nome, apelido, domínio e id de pergunta. E o concorrente do pool.
-PEDACOS = ("aroeira", "lilas", "quindim", "zarolho", "mandacaru", "doceria", "tamarineira")
+# Pedaços de tudo o que diz quem é a marca: slug, nome, apelido, domínio e id de pergunta. E o concorrente do pool, e uma
+# palavra que está em toda pergunta dele.
+PEDACOS = ("aroeira", "lilas", "quindim", "zarolho", "mandacaru", "doceria", "tamarineira", "jabuticabeira")
+# O passo do job gravar sem id. Sem rodada coletada, os cenários do histórico e dos painéis pulam os três primeiros,
+# como no disparo "só gravar".
+DECIFRAR = "Decifrar as respostas"
+SEM_COLETA = (DECIFRAR, "gravar", "rotulos")
 
 
 def _codificados() -> set[str]:
@@ -70,7 +80,7 @@ def _pool(slug: str) -> str:
     return (falso.POOL_ACME.replace("Acme Comunicação", f"Doceria {nome}").replace("acme.example",
                                                                                  f"{slug.replace('-', '')}.example")
             .replace('"Acme"', f'"{nome}"').replace("acme", slug).replace("Rival", "Tamarineira")
-            .replace("rival.example", "tamarineira.example"))
+            .replace("rival.example", "tamarineira.example").replace("agência sintética", "jabuticabeira sintética"))
 
 
 @pytest.fixture
@@ -96,9 +106,9 @@ class Execucao:
     def __init__(self, tmp_path: Path, pools: Path, servidor, *, evento: str = "schedule", inputs: dict | None = None,
                  **ambiente: str) -> None:
         self.fluxo = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.pasta = tmp_path / "trabalho"
-        self.temp = tmp_path / "runner-temp"
-        for pasta in (self.pasta, self.temp, tmp_path / "bin"):
+        self.raiz, self.pools, self.jobs_feitos = tmp_path, pools, 0
+        self.temp, self.artefatos = tmp_path / "runner-temp", tmp_path / "artefatos"
+        for pasta in (self.temp, self.artefatos, tmp_path / "bin"):
             pasta.mkdir()
         self.arquivo_do_banco = tmp_path / "banco.pickle"
         self.arquivo_do_banco.write_bytes(pickle.dumps(servidor))
@@ -109,7 +119,8 @@ class Execucao:
         self.contexto: dict = {
             "github": {"event": dados, "event_name": evento, "ref": "refs/heads/main", "sha": SHA, "run_id": "4242",
                        "run_attempt": "1", "token": "token"},
-            "inputs": inputs or {}, "vars": {"geo_classificar": "true"}, "needs": {}, "steps": {},
+            "inputs": inputs or {}, "needs": {}, "steps": {},
+            "vars": {"geo_classificar": "true", "geo_artefato_chave_publica": "publica"},
             "secrets": {"supabase_secret_key": tb.CHAVE, "claude_api_key": "sk-ant-falsa-so-para-teste-0001",
                         "chatgpt_api_key": "sk-falsa-so-para-teste-0002", "perplexity_api_key": "pplx-falsa-teste-03",
                         "gemini_api_key": "falsa-so-para-teste-0004", "geo_artefato_chave_privada": "privada"}}
@@ -119,8 +130,8 @@ class Execucao:
             (tmp_path / "bin" / nome).write_text(f"#!/bin/sh\n{corpo}\n", encoding="utf-8", newline="\n")
             (tmp_path / "bin" / nome).chmod(0o755)
         self.ambiente = {**os.environ, "PATH": str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""),
-                         "POOLS": str(pools), "BANCO_FALSO": str(self.arquivo_do_banco), "AGORA": AGORA,
-                         "NOME_NA_EXCECAO": SEGUNDA, "GITHUB_SHA": SHA, "GITHUB_RUN_ID": "4242",
+                         "BANCO_FALSO": str(self.arquivo_do_banco), "AGORA": AGORA, "NOME_NA_EXCECAO": SEGUNDA,
+                         "GITHUB_SHA": SHA, "GITHUB_RUN_ID": "4242", "GITHUB_RUN_ATTEMPT": "1",
                          "GITHUB_REPOSITORY": "dono/repositorio", "GITHUB_EVENT_PATH": self.evento.as_posix(),
                          "RUNNER_TEMP": self.temp.as_posix(), **ambiente}
         self._publicar(self.fluxo["name"], self._resolver(self.fluxo.get("run-name", "")))
@@ -151,9 +162,19 @@ class Execucao:
             return json.dumps(atual, ensure_ascii=False) if em_json else "" if atual is None else str(atual)
         return re.sub(r"\$\{\{\s*(.*?)\s*\}\}", troca, str(valor))
 
-    def job(self, nome: str, *, pular: tuple[str, ...] = ()) -> None:
-        """Os passos do job, em ordem, menos os de ``pular``. Um passo vermelho não para os seguintes: vê mais log."""
+    def job(self, nome: str, *, pular: tuple[str, ...] = (), ja_no_arquivo: tuple[dict, ...] = ()) -> None:
+        """Os passos do job, em ordem, menos os de ``pular``. Um passo vermelho não para os seguintes: vê mais log.
+
+        Cada job começa numa pasta nova, com ``config/geo``, como depois do checkout: de um para o outro, só o artefato
+        passa. ``ja_no_arquivo``: as linhas que o arquivo da rodada do dia já tem quando o job começa.
+        """
         job = self.fluxo["jobs"][nome]
+        self.jobs_feitos += 1
+        self.pasta = self.raiz / f"trabalho-{self.jobs_feitos}"
+        shutil.copytree(self.pools, self.pasta / "config" / "geo")
+        self.ambiente["POOLS"] = str(self.pasta / "config" / "geo")
+        if ja_no_arquivo:
+            tb.gravar_arquivo(self.pasta / "saida_geo", DIA, *ja_no_arquivo)
         self.contexto["steps"] = {}
         self._publicar(self._resolver(job.get("name", nome)))
         for passo in job["steps"]:
@@ -169,12 +190,29 @@ class Execucao:
                 codigo, saidas = self._run(passo, job.get("env") or {})
                 self.codigos[identificador] = codigo
             else:
-                self._publicar(*(f"{k}: {self._resolver(v)}" for k, v in (passo.get("with") or {}).items()))
+                entradas = {k: self._resolver(v) for k, v in (passo.get("with") or {}).items()}
+                self._publicar(*(f"{k}: {v}" for k, v in entradas.items()))
+                self._artefato(passo["uses"].split("@")[0], entradas)
             self.contexto["steps"][identificador.lower()] = {
                 "outputs": saidas, "outcome": "failure" if codigo else "success"}
         saidas_do_job = {k.lower(): self._resolver(v) for k, v in (job.get("outputs") or {}).items()}
         self._publicar(*(f"{k}={v}" for k, v in saidas_do_job.items()))
         self.contexto["needs"][nome.lower()] = {"outputs": saidas_do_job}
+
+    def _artefato(self, acao: str, entradas: dict[str, str]) -> None:
+        """O upload e o download do artefato; no modo debug, a ação escreve o nome de cada arquivo."""
+        if acao == "actions/upload-artifact":
+            origem, destino = self.pasta, self.artefatos / entradas["name"]
+            arquivos = sorted(self.pasta.glob(entradas["path"]))
+        elif acao == "actions/download-artifact":
+            origem, destino = self.artefatos / entradas["name"], self.pasta / entradas["path"]
+            arquivos = sorted(origem.glob("*"))
+        else:
+            return
+        destino.mkdir(parents=True, exist_ok=True)
+        for arquivo in arquivos:
+            shutil.copy(arquivo, destino / arquivo.name)
+            self._publicar(arquivo.relative_to(origem).as_posix())
 
     def _run(self, passo: dict, env_do_job: dict) -> tuple[int, dict[str, str]]:
         env = {**env_do_job, **(passo.get("env") or {})}
@@ -240,6 +278,8 @@ def test_a_execucao_agendada_inteira_nao_diz_o_nome_de_nenhuma_marca(executar):
         "não é coletada de novo: 1 de 2 marcas (marca 1)", "gravada marca 2, pergunta 1, claude: recebida",
         "falhou marca 2, pergunta 1, chatgpt: HTTP 401", "classificação em saida_geo",
         f"marca 2 {DIA}: 8 coletas no banco", f"marca 2 {DIA}: classificações: ", "histórico da marca 1: 2 rodadas",
+        "chave pública conferida: ", "artefato cifrado em cifrado/geo-rodada.gpg",
+        "artefato desta execução decifrado: 3 arquivos de rodada",
         "histórico da marca 2: 2 rodadas", "painel da marca 1 gravado", "painel da marca 2 gravado", "paineis_geo/2.json",
         f"marca 1 {DIA}: painel: ", f"marca 2 {DIA}: painel: ")
     # O nome fica onde tem que ficar: no banco e no painel que o app lê.
@@ -283,7 +323,7 @@ def test_a_linha_de_falha_que_nao_foi_escrita_nao_diz_a_marca(executar):
 def test_os_erros_do_banco_nao_dizem_a_marca(executar, servidor, defeito):
     e = executar()
     e.job("conferir")
-    e.job("rodar", pular=("chave", "cifrar", "guardar"))
+    e.job("rodar")
     com_defeito = e.servidor
     if defeito == "http":
         com_defeito.falhas = [RespostaHttp(400, {}, json.dumps({"code": "PGRST100", "message": SEGUNDA}).encode())] * 99
@@ -303,9 +343,56 @@ def test_marca_sem_rodada_nao_monta_o_painel_e_o_erro_nao_diz_qual_e(executar, s
     for r in servidor.tabelas["rodadas"]:
         r["marca"] = PRIMEIRA if r["marca"] == PRIMEIRA else SEM_POOL
     e = executar()
-    e.job("gravar", pular=("gravar", "rotulos"))
+    e.job("gravar", pular=SEM_COLETA)
     _conferir_log(e, "::error::o painel da marca 2 não montou", "resposta legível da marca em")
     assert e.codigos["paineis"] == 1
+
+
+# --- os ramos raros: só rodam com uma linha fora do comum no arquivo ou no banco (R1 da revisão da #160) ---
+
+def test_linha_repetida_e_marca_sem_pool_no_arquivo_da_rodada(executar):
+    repetida = tb.linha(f"{SEM_POOL}-01", marca=SEM_POOL, rodada=DIA, texto=f"A {SEM_POOL} é uma boa agência.")
+    e = executar()
+    e.job("conferir")
+    e.job("rodar", ja_no_arquivo=(repetida, repetida))
+    e.job("gravar")
+    _conferir_log(e, "1 de marca sem pool, 0 já classificadas, 1 repetidas (vale a primeira)",
+                  f"aviso: rodada {DIA}: linhas 1 repetidas (vale a primeira)",
+                  f"marca fora dos pools {DIA}: 1 coletas no banco (1 novas)", f"marca 2 {DIA}: 8 coletas no banco")
+
+
+@pytest.mark.parametrize(("tabela", "linha", "job", "passo", "codigo", "trecho"), [
+    ("rodadas", {"marca": _NOMES[SEGUNDA], "rodada": DIA}, "conferir", "conferir", 0,
+     "erro: rodadas já coletadas: rodada fora do formato"),
+    ("rodadas", {"marca": SEGUNDA, "rodada": "ontem"}, "gravar", "historico", 1,
+     "erro: histórico da marca 2: nome de rodada inválido no banco"),
+    ("rodadas", {"marca": SEGUNDA, "rodada": "2026-12-22"}, "gravar", "Gravar os painéis", 1,
+     "erro: marca 2 2026-12-22: painel: a rodada voltou 2 vezes na leitura"),
+    ("paineis", {"versao_calculo": "v999-antigo", "leitura": {"versao": 999}, "gerado_em": AGORA}, "gravar",
+     "Gravar os painéis", 1, "erro: marca 2 2026-12-22: painel: a rodada já tem painel da versão 999 dos dados"),
+], ids=["marca-fora-do-formato", "rodada-fora-do-formato", "rodada-em-dobro", "painel-mais-novo"])
+def test_linha_fora_do_comum_no_banco_nao_diz_a_marca(executar, servidor, tabela, linha, job, passo, codigo, trecho):
+    da_segunda = next(r["id"] for r in servidor.tabelas["rodadas"] if r["marca"] == SEGUNDA)
+    servidor.tabelas[tabela].append({"id": 9001, "execucao": None, "rodada_id": da_segunda, **linha})
+    e = executar()
+    e.job(job, pular=SEM_COLETA)
+    _conferir_log(e, trecho)
+    assert e.codigos[passo] == codigo, e.log
+
+
+def test_historico_com_mais_de_90_rodadas(executar, servidor, tmp_path):
+    dados = tmp_path / "serie-longa"
+    for i in range(1, 95):  # com a véspera, que o banco já tem, são 95: passa de um grupo de leitura (50) e de 90 dias
+        dia = (date(2026, 12, 22) - timedelta(days=i)).isoformat()
+        tb.gravar_arquivo(dados, dia, tb.linha(f"{SEGUNDA}-01", marca=SEGUNDA, rodada=dia, texto=f"A {SEGUNDA} é boa.",
+                                               coletado_em=f"{dia}T15:20:00+00:00"))
+    assert banco.main(["--dados", str(dados)], transporte=servidor, ambiente=tb.AMBIENTE, saida=io.StringIO(),
+                      erro=io.StringIO()) == 0
+    e = executar()
+    e.job("gravar", pular=SEM_COLETA)
+    _conferir_log(e, "histórico da marca 2: 95 rodadas, 95 respostas", "painel da marca 2 gravado em JSON: 95 rodadas",
+                  "marca 2 2026-12-22: painel: ")
+    assert not any(e.codigos.values()), e.log
 
 
 _POOL, _LINKS, _TEXTO = f"{SEGUNDA}.toml", f"links/{SEGUNDA}.toml", f"painel/{SEGUNDA}.toml"
@@ -338,7 +425,7 @@ def test_arquivo_de_marca_com_erro_diz_o_lugar_e_nao_o_nome(executar, pools, arq
     e.job("conferir")
     if arquivo == _POOL:
         e.job("rodar", pular=("chave", "rodar", "cifrar", "guardar"))
-    e.job("gravar", pular=("gravar", "rotulos"))
+    e.job("gravar", pular=SEM_COLETA)
     _conferir_log(e, trecho)
     assert e.codigos["paineis"] == 1
     if arquivo == _POOL:  # as 3 CLIs que leem os pools
@@ -355,8 +442,8 @@ def test_arquivo_de_marca_com_erro_diz_o_lugar_e_nao_o_nome(executar, pools, arq
 def test_a_excecao_que_ninguem_previu_sai_sem_a_mensagem(executar, alvo, job, passo):
     e = executar(EXPLODIR=alvo)
     e.contexto["needs"]["conferir"] = {"outputs": {"leu": "sim", "ja_coletadas": ""}}
-    e.job(job, pular=tuple({"dia", "chave", "rodar", "cifrar", "guardar", "gravar", "rotulos", "historico", "paineis"}
-                           - {passo}))
+    e.job(job, pular=tuple({"dia", "chave", "rodar", "cifrar", "guardar", DECIFRAR, "gravar", "rotulos", "historico",
+                            "paineis"} - {passo}))
     # O diagnóstico continua: o tipo das duas exceções e a linha do código.
     _conferir_log(e, "erro não previsto: PermissionError, causada por KeyError", "geo_python_falso.py:")
     assert e.codigos[passo] == 1
@@ -420,6 +507,7 @@ def test_o_rotulo_e_a_posicao_e_nunca_o_nome():
 def test_a_guarda_acha_o_nome_escrito_de_outro_jeito():
     # O controle da própria guarda: sem ele, um detector que não acha nada deixaria tudo verde.
     for texto in ("Aroeira LILÁS", "quindim-zarolho-01", "https://www.quindimzarolho.example/x", "Doceria",
-                  hashlib.sha256(SEGUNDA.encode()).hexdigest()[:12], base64.b64encode(SEGUNDA.encode()).decode()):
+                  "Qual é a melhor Jabuticabeira?", hashlib.sha256(SEGUNDA.encode()).hexdigest()[:12],
+                  base64.b64encode(SEGUNDA.encode()).decode()):
         assert nomes_em(f"linha com {texto} no meio"), texto
     assert nomes_em("marca 2, pergunta 1, claude: recebida, 4 fontes") == set()

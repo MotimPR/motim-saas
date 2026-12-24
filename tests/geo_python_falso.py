@@ -2,8 +2,8 @@
 
 Chamado por um ``python`` falso no PATH, com os mesmos argumentos do workflow (``-m modulo ...`` ou ``-c codigo``). Roda
 o módulo como ``__main__``, então a saída, o código e a exceção que escapa são os que o Actions veria. Só troca o que sai
-da máquina (as IAs e o banco, que são dublês), o relógio e a pasta dos pools. O banco falso fica num arquivo, para os
-passos de uma execução verem o que o anterior gravou.
+da máquina (as IAs e o banco, que são dublês), o ``gpg`` do artefato, o relógio e a pasta dos pools. O banco falso fica
+num arquivo, para os passos de uma execução verem o que o anterior gravou.
 
 Variáveis: ``POOLS`` (a pasta dos pools), ``BANCO_FALSO`` (o arquivo do banco), ``AGORA`` (a hora) e, para as falhas,
 ``EXPLODIR`` (``modulo:função`` que levanta uma exceção com o nome da marca), ``NOME_NA_EXCECAO`` e ``FALHAS_SEM_LINHA``
@@ -60,6 +60,48 @@ def _transporte(servidor):
     return transporte
 
 
+_CIFRADO = b"cifra de mentira: "
+
+
+def _trocar_o_gpg() -> None:
+    """O ``gpg`` falso: aceita qualquer chave como a fixada em ``config/geo-artefato.toml`` e "cifra" com um prefixo.
+
+    O resto do ``artefato`` é o de verdade: a conferência da chave, o tar, o ``execucao.json`` e tudo o que ele imprime.
+    A cifra tem os testes dela, com o gpg real (``test_geo_artefato.py``).
+    """
+    import shutil
+    import subprocess
+
+    from motim_crawler.geo import artefato
+
+    impressao = artefato.impressao_fixada(artefato.ARQUIVO_IMPRESSAO)
+    achar, rodar = shutil.which, subprocess.run
+
+    def gpg(comando, **opcoes):
+        if comando[0] != "gpg":
+            return rodar(comando, **opcoes)
+        codigo, saida, status = 0, b"", ()
+        if "--import" in comando:
+            status = ("IMPORT_OK 1",)
+        elif "--list-keys" in comando:
+            saida = f"pub:u:4096:1:ID:0:0::u:::scESC:\nfpr:::::::::{impressao}:\n".encode()
+        elif "--encrypt" in comando:
+            Path(comando[comando.index("--output") + 1]).write_bytes(_CIFRADO + opcoes["input"])
+        else:
+            assert "--decrypt" in comando, comando
+            arquivo = Path(comando[-1])
+            lido = arquivo.read_bytes() if arquivo.is_file() else b""
+            if lido.startswith(_CIFRADO):
+                saida, status = lido[len(_CIFRADO):], ("BEGIN_DECRYPTION", "DECRYPTION_OKAY", "GOODMDC")
+            else:
+                codigo = 2
+        return subprocess.CompletedProcess(comando, codigo, saida, "".join(f"[GNUPG:] {s}\n" for s in status).encode())
+
+    falsos = {"gpg": "gpg", "gpgconf": None}  # sem gpgconf, não há agente para desligar
+    shutil.which = lambda nome, *a, **k: falsos[nome] if nome in falsos else achar(nome, *a, **k)
+    subprocess.run = gpg
+
+
 def _trocar(alvo: str, funcao) -> None:
     modulo, atributo = alvo.split(":")
     setattr(importlib.import_module(modulo), atributo, funcao)
@@ -74,8 +116,12 @@ def main() -> None:
         exec(compile(alvo, "<string>", "exec"), {"__name__": "__main__"})
         return
     assert tipo == "-m", sys.argv
+    warnings.simplefilter("ignore", RuntimeWarning)  # o runpy avisa que o módulo já foi importado pelos dublês
     if alvo == "motim_crawler.geo.artefato":
-        return  # a cifra (gpg) tem os testes dela, e o que ela imprime é nome de rodada, nunca de marca
+        _trocar_o_gpg()
+        sys.argv = [alvo, *argumentos]
+        runpy.run_module(alvo, run_name="__main__", alter_sys=True)
+        return
     from motim_crawler import http, relogio
     from motim_crawler.geo import config
 
@@ -112,7 +158,6 @@ def main() -> None:
                 raise PermissionError(13, "negado", f"{nome}.jsonl")
             return gravar(self, linha)
         Gravador.gravar = gravar_so_resposta
-    warnings.simplefilter("ignore", RuntimeWarning)  # o runpy avisa que o módulo já foi importado pelos dublês
     sys.argv = [alvo, *argumentos]
     try:
         runpy.run_module(alvo, run_name="__main__", alter_sys=True)
