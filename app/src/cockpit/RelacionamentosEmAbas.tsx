@@ -1,7 +1,8 @@
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ErroDeLeitura, type Fonte } from "../fonte";
 import { Rolagem, Tabela } from "../painel/comum";
 import { ddmmaaaa, preencher } from "../painel/numeros";
+import { FormularioDeConversa, FormularioDeEdicao } from "./EditarRelacionamento";
 import { linkDoEmail, linkDoLinkedin, linkDoTelefone } from "./fila";
 import { numero, type Textos } from "./painel";
 import { lerRelacionamentos, mesAno, type ItemDeRelacionamento, type Relacionamentos as Dados } from "./relacionamentos";
@@ -9,7 +10,8 @@ import { lerRelacionamentos, mesAno, type ItemDeRelacionamento, type Relacioname
 // Relacionamentos do Cockpit de pré-vendas, etapa 3 (MOT-496): quem deu abertura, em 3 abas (Retomar contato, Com
 // Vendas e Histórico), com nome, empresa e contato. Lê só por cockpit.ler_relacionamentos (migração cockpit_3), sempre
 // para hoje em São Paulo (o padrão da função). Fica abaixo da Fila de hoje e tem o próprio estado de carga: "não
-// liberado" aqui não derruba a Fila nem o Painel. Só leitura: registrar conversa, promessa e dono é outro card.
+// liberado" aqui não derruba a Fila nem o Painel. Editar e registrar conversa (MOT-510) abrem um formulário acima da lista
+// (EditarRelacionamento.tsx), só nos itens com versao_do_registro (migração cockpit_8); sem ela, a tela avisa e segue lendo.
 // Campo vazio aparece como "falta: …", nunca em branco.
 
 type Carga =
@@ -23,17 +25,40 @@ type Carga =
 type Aba = "retomar" | "com_vendas" | "historico";
 const ABAS: Aba[] = ["retomar", "com_vendas", "historico"];
 
+type Edicao = { tipo: "editar" | "registrar"; item: ItemDeRelacionamento };
+
 export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
   const R = T.relacionamentos;
   const [carga, setCarga] = useState<Carga>({ tipo: "carregando" });
   const [aba, setAba] = useState<Aba>("retomar");
+  const [edicao, setEdicao] = useState<Edicao | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [leitura, setLeitura] = useState(0);
+  const [releitura, setReleitura] = useState<"em_dia" | "relendo" | "falhou">("em_dia");
+  const [voltarPara, setVoltarPara] = useState<string | null>(null);
+  const refAviso = useRef<HTMLParagraphElement>(null);
+  const refTitulo = useRef<HTMLHeadingElement>(null);
   const base = useId();
+
+  // Fechado o formulário, o foco volta para o botão que o abriu; depois de gravar, vai para o aviso. Enquanto a lista
+  // recarrega o botão está desabilitado: o foco espera no título, e fica nele se o botão não voltar.
+  useEffect(() => {
+    if (aviso) refAviso.current?.focus();
+  }, [aviso]);
+  useEffect(() => {
+    if (!voltarPara) return;
+    const botao = document.getElementById(voltarPara) as HTMLButtonElement | null;
+    const naoSaiu = document.activeElement === document.body || document.activeElement === refTitulo.current;
+    if (naoSaiu) (botao && !botao.disabled ? botao : refTitulo.current)?.focus();
+    if (releitura !== "relendo") setVoltarPara(null);
+  }, [voltarPara, releitura]);
 
   useEffect(() => {
     let vivo = true;
     fonte.lerRelacionamentos(null).then(
       (bruto) => {
         if (!vivo) return;
+        setReleitura("em_dia");
         if (bruto === null) return setCarga({ tipo: "vazio" });
         try {
           setCarga({ tipo: "pronto", dados: lerRelacionamentos(bruto) });
@@ -43,6 +68,8 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
       },
       (e: unknown) => {
         if (!vivo) return;
+        // Reler depois de gravar: se falhar, a lista de antes fica na tela, com o aviso.
+        if (leitura > 0) return setReleitura("falhou");
         // Função ainda não criada ou esquema fora da API: o app foi ao ar antes da migração cockpit_3.
         const codigo = e instanceof ErroDeLeitura ? e.codigo : undefined;
         setCarga({ tipo: codigo === "PGRST106" || codigo === "PGRST202" ? "nao_liberado" : "erro" });
@@ -51,7 +78,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
     return () => {
       vivo = false;
     };
-  }, [fonte]);
+  }, [fonte, leitura]);
 
   if (carga.tipo !== "pronto") {
     const aviso = carga.tipo !== "carregando" && carga.tipo !== "vazio";
@@ -76,6 +103,30 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
   const d = carga.dados;
   const nomeDaAba: Record<Aba, string> = { retomar: R.aba_retomar, com_vendas: R.aba_com_vendas, historico: R.aba_historico };
   const contagem: Record<Aba, number> = { retomar: d.contagens.retomar, com_vendas: d.contagens.com_vendas, historico: d.contagens.historico };
+  const E = R.edicao;
+  const reler = () => {
+    setReleitura("relendo");
+    setLeitura((n) => n + 1);
+  };
+  const abrir = (tipo: Edicao["tipo"], item: ItemDeRelacionamento) => {
+    setAviso(null);
+    setEdicao({ tipo, item });
+  };
+  const gravou = (texto: string) => {
+    setEdicao(null);
+    setAviso(texto);
+    reler();
+  };
+  const cancelar = () => {
+    if (edicao) setVoltarPara(idDoBotao(base, edicao.tipo, edicao.item));
+    setEdicao(null);
+  };
+  const recarregar = () => {
+    cancelar();
+    reler();
+  };
+  const semEscrita = [...d.retomar, ...d.com_vendas, ...d.historico].some((x) => x.versao_do_registro === undefined);
+  const lista = { T, d, base, abrir, ocupado: edicao !== null || releitura !== "em_dia" };
   const idAba = (a: Aba) => `${base}-aba-${a}`;
   const idPainel = (a: Aba) => `${base}-painel-${a}`;
   // Setas trocam de aba, como pede o padrão de abas (WAI-ARIA).
@@ -90,8 +141,42 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
 
   return (
     <section className="bloco-cockpit relacionamentos-cockpit" aria-labelledby="t-relacionamentos">
-      <h2 id="t-relacionamentos">{R.titulo}</h2>
+      <h2 id="t-relacionamentos" tabIndex={-1} ref={refTitulo}>
+        {R.titulo}
+      </h2>
       <p className="sem-dado">{R.explica}</p>
+      {semEscrita ? <p className="sem-dado">{E.nao_liberado}</p> : null}
+      {aviso ? (
+        <p className="aviso-gravado" role="status" tabIndex={-1} ref={refAviso}>
+          {aviso}
+        </p>
+      ) : null}
+      {releitura === "falhou" ? (
+        <p className="erro-formulario" role="alert">
+          {E.releitura_falhou}
+        </p>
+      ) : null}
+      {edicao?.tipo === "editar" ? (
+        <FormularioDeEdicao
+          T={T}
+          item={edicao.item}
+          fonte={fonte}
+          aoCancelar={cancelar}
+          aoRecarregar={recarregar}
+          aoGravar={(situacao) =>
+            gravou(preencher(E.gravado, { nome: edicao.item.nome ?? E.sem_nome, aba: nomeDaAba[situacao === "concluido" ? "historico" : (situacao as Aba)] }))
+          }
+        />
+      ) : edicao ? (
+        <FormularioDeConversa
+          T={T}
+          item={edicao.item}
+          fonte={fonte}
+          aoCancelar={cancelar}
+          aoRecarregar={recarregar}
+          aoGravar={() => gravou(preencher(E.registrada, { nome: edicao.item.nome ?? E.sem_nome }))}
+        />
+      ) : null}
       <div className="abas-cockpit" role="tablist" aria-label={R.abas_rotulo}>
         {ABAS.map((a) => (
           <button
@@ -113,20 +198,24 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
         {aba === "retomar" ? (
           <>
             <h3>{R.grupo_ate_hoje}</h3>
-            <Lista T={T} d={d} itens={d.retomar.filter((x) => x.faixa === "ate_hoje")} rotulo={R.grupo_ate_hoje} vazio={R.ninguem_ate_hoje} />
+            <Lista {...lista} itens={d.retomar.filter((x) => x.faixa === "ate_hoje")} rotulo={R.grupo_ate_hoje} vazio={R.ninguem_ate_hoje} />
             <h3>{R.grupo_agendado}</h3>
-            <Lista T={T} d={d} itens={d.retomar.filter((x) => x.faixa === "agendado")} rotulo={R.grupo_agendado} vazio={R.ninguem_agendado} />
+            <Lista {...lista} itens={d.retomar.filter((x) => x.faixa === "agendado")} rotulo={R.grupo_agendado} vazio={R.ninguem_agendado} />
             <h3>{R.grupo_sem_data}</h3>
-            <Lista T={T} d={d} itens={d.retomar.filter((x) => x.faixa === "sem_data")} rotulo={R.grupo_sem_data} vazio={R.ninguem_sem_data} />
+            <Lista {...lista} itens={d.retomar.filter((x) => x.faixa === "sem_data")} rotulo={R.grupo_sem_data} vazio={R.ninguem_sem_data} />
           </>
         ) : aba === "com_vendas" ? (
-          <Lista T={T} d={d} itens={d.com_vendas} rotulo={R.aba_com_vendas} vazio={R.ninguem_com_vendas} />
+          <Lista {...lista} itens={d.com_vendas} rotulo={R.aba_com_vendas} vazio={R.ninguem_com_vendas} />
         ) : (
-          <Lista T={T} d={d} itens={d.historico} rotulo={R.aba_historico} vazio={R.ninguem_historico} />
+          <Lista {...lista} itens={d.historico} rotulo={R.aba_historico} vazio={R.ninguem_historico} />
         )}
       </div>
     </section>
   );
+}
+
+function idDoBotao(base: string, tipo: Edicao["tipo"], x: ItemDeRelacionamento): string {
+  return `${base}-${tipo}-${x.relacionamento}`;
 }
 
 function rotuloDe(lista: string[][], chave: string | null): string | null {
@@ -134,8 +223,29 @@ function rotuloDe(lista: string[][], chave: string | null): string | null {
   return lista.find((par) => par[0] === chave)?.[1] ?? chave;
 }
 
-function Lista({ T, d, itens, rotulo, vazio }: { T: Textos; d: Dados; itens: ItemDeRelacionamento[]; rotulo: string; vazio: string }) {
+function Lista({
+  T,
+  d,
+  base,
+  abrir,
+  ocupado,
+  itens,
+  rotulo,
+  vazio,
+}: {
+  T: Textos;
+  d: Dados;
+  base: string;
+  abrir: (tipo: Edicao["tipo"], item: ItemDeRelacionamento) => void;
+  // Os botões da lista esperam com um formulário aberto (abrir outro perderia o que foi escrito) e com a lista velha na
+  // tela, relendo ou depois de a releitura falhar (editar dali daria conflito com a própria gravação).
+  ocupado: boolean;
+  itens: ItemDeRelacionamento[];
+  rotulo: string;
+  vazio: string;
+}) {
   const R = T.relacionamentos;
+  const E = R.edicao;
   const F = T.fila;
   if (!itens.length) return <p className="sem-dado">{vazio}</p>;
   return (
@@ -153,6 +263,30 @@ function Lista({ T, d, itens, rotulo, vazio }: { T: Textos; d: Dados; itens: Ite
                   {preencher(R.estrategia, { estrategia: x.estrategia ?? R.sem_estrategia, motivo })}
                   {x.situacao === "concluido" ? ` · ${R.situacao_concluido}` : ""}
                 </span>
+                {x.versao_do_registro === undefined ? null : (
+                  <span className="acoes-relacionamento">
+                    <button
+                      type="button"
+                      className="botao secundario"
+                      id={idDoBotao(base, "editar", x)}
+                      aria-label={preencher(E.editar_de, { nome: x.nome ?? E.sem_nome })}
+                      disabled={ocupado}
+                      onClick={() => abrir("editar", x)}
+                    >
+                      {E.editar}
+                    </button>
+                    <button
+                      type="button"
+                      className="botao secundario"
+                      id={idDoBotao(base, "registrar", x)}
+                      aria-label={preencher(E.registrar_de, { nome: x.nome ?? E.sem_nome })}
+                      disabled={ocupado}
+                      onClick={() => abrir("registrar", x)}
+                    >
+                      {E.registrar}
+                    </button>
+                  </span>
+                )}
               </td>
               <td>
                 <Campo valor={x.empresa} falta={F.falta_empresa} />
@@ -206,7 +340,7 @@ function Lista({ T, d, itens, rotulo, vazio }: { T: Textos; d: Dados; itens: Ite
                     <ul>
                       {x.historico.map((h, i) => (
                         <li key={i}>
-                          {preencher(R.conversa_item, { dia: ddmmaaaa(h.em), canal: h.canal ?? R.sem_canal, resumo: h.resumo })}
+                          {preencher(R.conversa_item, { dia: ddmmaaaa(h.em), canal: rotuloDe(R.canais, h.canal) ?? R.sem_canal, resumo: h.resumo })}
                         </li>
                       ))}
                     </ul>

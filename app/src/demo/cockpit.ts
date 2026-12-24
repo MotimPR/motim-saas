@@ -206,6 +206,7 @@ export const RELACIONAMENTOS_DEMO: Relacionamentos = {
     {
       ...VAZIO_REL,
       relacionamento: 8001,
+      versao_do_registro: 0,
       situacao: "retomar",
       motivo_abertura: "pediu_material",
       canal: "linkedin",
@@ -233,6 +234,7 @@ export const RELACIONAMENTOS_DEMO: Relacionamentos = {
     {
       ...VAZIO_REL,
       relacionamento: 8002,
+      versao_do_registro: 0,
       situacao: "retomar",
       motivo_abertura: "mais_para_frente",
       proximo_passo: "Retomar no começo do ano.",
@@ -244,6 +246,7 @@ export const RELACIONAMENTOS_DEMO: Relacionamentos = {
     {
       ...VAZIO_REL,
       relacionamento: 8003,
+      versao_do_registro: 0,
       situacao: "retomar",
       motivo_abertura: "indicou",
       faixa: "sem_data",
@@ -255,6 +258,7 @@ export const RELACIONAMENTOS_DEMO: Relacionamentos = {
     {
       ...VAZIO_REL,
       relacionamento: 8004,
+      versao_do_registro: 0,
       situacao: "com_vendas",
       motivo_abertura: "reuniao_realizada",
       canal: "reuniao",

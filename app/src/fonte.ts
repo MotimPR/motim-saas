@@ -1,4 +1,5 @@
 import { CONVERSAS_POR_VEZ, type FonteDoChat } from "./cockpit/chat";
+import type { DadosDaConversa, DadosDoRelacionamento } from "./cockpit/edicao";
 import { supabase } from "./supabase";
 
 // De onde os módulos leem. Em produção, só as funções do banco: o Presença em IA por geo.listar_rodadas e geo.ler_painel
@@ -110,6 +111,11 @@ export interface Fonte {
   // O JSON de Relacionamentos do Cockpit (MOT-496) para o dia (AAAA-MM-DD), ou para hoje em São Paulo com null; null se
   // a função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/relacionamentos.ts).
   lerRelacionamentos(dia: string | null): Promise<unknown | null>;
+  // Grava os campos editáveis de um relacionamento (cockpit.gravar_relacionamento, migração cockpit_8, MOT-510) e devolve a
+  // versão nova. A versão é a que a tela leu: se o registro mudou depois, o banco recusa (PT409). Erro é ErroDeGravacao.
+  gravarRelacionamento(id: number, versao: number, dados: DadosDoRelacionamento): Promise<number>;
+  // Registra uma conversa no relacionamento (cockpit.registrar_interacao, migração cockpit_8) e devolve o id dela.
+  registrarInteracao(id: number, conversa: DadosDaConversa): Promise<number>;
   // O JSON das taxas do Cockpit (MOT-522) nos 30 dias até o dia (AAAA-MM-DD), ou até ontem em São Paulo com null; null se
   // a função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/taxas.ts).
   lerTaxas(dia: string | null): Promise<unknown | null>;
@@ -131,7 +137,7 @@ export class ErroDeLeitura extends Error {
   }
 }
 
-// Erro do banco ao gravar uma matéria. O código é o do Postgres, que a tela traduz: 23505 (o link já está neste cliente;
+// Erro do banco ao gravar. O código é o do Postgres, que a tela traduz; nos Relacionamentos, em cockpit/edicao.ts. Na matéria: 23505 (o link já está neste cliente;
 // o detalhe traz "id N"), 22023 (endereço que não serve), 42501 (quem não é membro), 23503 (cliente que não existe),
 // P0002 (matéria inexistente ou excluída), 23514 (um check da tabela).
 export class ErroDeGravacao extends Error {
@@ -295,6 +301,25 @@ export const fonteSupabase: Fonte = {
     if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_relacionamentos não devolveu uma lista");
     const linhas = (data ?? []) as Array<{ relacionamentos: unknown }>;
     return linhas[0]?.relacionamentos ?? null;
+  },
+  async gravarRelacionamento(id, versao, dados) {
+    const { data, error } = await supabase().schema("cockpit").rpc("gravar_relacionamento", {
+      p_id: id,
+      p_versao: versao,
+      p_situacao: dados.situacao,
+      p_proximo_passo: dados.proximo_passo,
+      p_prometido: dados.prometido,
+      p_responsavel: dados.responsavel,
+      p_retomar_em: dados.retomar_em,
+      p_retomar_mes: dados.retomar_mes,
+    });
+    return idGravado("cockpit.gravar_relacionamento", data, error);
+  },
+  async registrarInteracao(id, conversa) {
+    const { data, error } = await supabase()
+      .schema("cockpit")
+      .rpc("registrar_interacao", { p_id: id, p_dia: conversa.dia, p_canal: conversa.canal, p_resumo: conversa.resumo });
+    return idGravado("cockpit.registrar_interacao", data, error);
   },
   async lerTaxas(dia) {
     const { data, error } = await supabase().schema("cockpit").rpc("ler_taxas", { p_dia: dia });

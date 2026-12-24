@@ -73,19 +73,19 @@ describe("as três abas", () => {
     await pronto();
     expect(linhas(R.grupo_ate_hoje)).toEqual([
       [
-        "Pessoa Exemplo CincoCargo de exemploexemplo_alfa · pediu material",
+        "Pessoa Exemplo CincoCargo de exemploexemplo_alfa · pediu materialEditarRegistrar conversa",
         "Empresa Exemplo Alfa",
         "pessoa.cinco@exemplo.test+55 11 0000-0005LinkedIn",
         "12/12/20263 dias de atrasoatualizado em 10/12/2026",
         "Mandar o material de exemplo.Contexto: Pediu o material de exemplo depois do segundo toque.",
         "Dono: Pessoa do timePrometemos: Material de exemplo até sexta.",
         "Reunião marcada em 20/12/2026, segundo a Centralfalta: reunião realizada no HubSpotConversa (2)" +
-          "11/12/2026 · email: Conversa de exemplo, pediu o material.08/12/2026 · linkedin: Conversa de exemplo, respondeu ao convite.",
+          "11/12/2026 · e-mail: Conversa de exemplo, pediu o material.08/12/2026 · LinkedIn: Conversa de exemplo, respondeu ao convite.",
       ],
     ]);
     expect(linhas(R.grupo_agendado)).toEqual([
       [
-        "Pessoa Exemplo Seisfalta: cargoexemplo_alfa · mais para frente",
+        "Pessoa Exemplo Seisfalta: cargoexemplo_alfa · mais para frenteEditarRegistrar conversa",
         "Empresa Exemplo Beta",
         "falta: e-mailfalta: telefonefalta: LinkedIn",
         "em 01/2027atualizado em 10/12/2026",
@@ -96,7 +96,7 @@ describe("as três abas", () => {
     ]);
     expect(linhas(R.grupo_sem_data)).toEqual([
       [
-        "Pessoa Exemplo Setefalta: cargosem estratégia · indicou",
+        "Pessoa Exemplo Setefalta: cargosem estratégia · indicouEditarRegistrar conversa",
         "falta: empresa",
         "falta: e-mailfalta: telefonefalta: LinkedIn",
         "falta: data de retomadaatualizado em 10/12/2026",
