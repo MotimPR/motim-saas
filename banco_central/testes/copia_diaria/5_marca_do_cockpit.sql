@@ -269,7 +269,12 @@ do $t$ begin
   update banco_central.toques set envio = 'planejado', enviado_em = enviado_em + interval '1 day' where fonte = 'cockpit';
   perform pg_temp.fila();
   perform pg_temp.confere('fila, outra origem sem o envio', pg_temp.le_fila(), 'enviado|10|00:00|com');
-  update banco_central.toques set fonte = 'central_fila' where fonte = 'cockpit';
+  -- limite: o envio que a fila gravou aqui continua com a origem antiga
+  perform pg_temp.confere('fila, a origem antiga fica', (select string_agg(fonte, ' ') from banco_central.toques where fonte in ('cockpit', 'central_fila')), 'cockpit');
+  -- no toque da própria fila, a data errada é corrigida
+  update banco_central.toques set fonte = 'central_fila', enviado_em = enviado_em + interval '1 day' where fonte = 'cockpit';
+  perform pg_temp.confere('fila, a própria data, contagem', pg_temp.fila()::text, '1');
+  perform pg_temp.confere('fila, a própria data', pg_temp.le_fila(), 'enviado|10|00:00|com');
   raise notice 'a aba de fila respeita a marca de envio e a data do envio de outra origem';
 end $t$;
 
@@ -323,7 +328,7 @@ create function pg_temp.confere_negados(p_dia text) returns void language sql as
 do $t$
 declare
   c_um constant text := '1:enviado:10:central_fila:Aba';
-  v_antes text; v_motivo text;
+  v_antes text; v_motivo text; v_outra text;
 begin
   perform pg_temp.grava_fila();
   perform pg_temp.confere('fila grava as duas', pg_temp.le_pessoa('Pessoa Fila Dois'), '1:enviado:9:central_fila:Fila 2:enviado:8:central_fila:Fila '
@@ -337,6 +342,15 @@ begin
   exception when sqlstate 'P0562' then null;
   end;
   perform pg_temp.confere('S01, controle sem o envio', v_motivo, 'elegivel');
+  -- limite: com outra origem, sem a marca do Cockpit, o "planejado" da Copies desfaz o envio
+  begin
+    update banco_central.toques set fonte = 'cockpit' where fonte = 'central_fila';
+    perform pg_temp.carga_copies();
+    v_outra := pg_temp.le_pessoa('Pessoa Fila');
+    raise exception using errcode = 'P0562', message = 'desfaz';
+  exception when sqlstate 'P0562' then null;
+  end;
+  perform pg_temp.confere('Copies, envio de outra origem', v_outra, '1:planejado:-:cockpit:Aba');
   update banco_central.toques t set envio = case when t.toque_n = 9 then t.envio else 'nao_enviado' end,
     envio_cockpit_por = case when t.toque_n <> 5 then 'time@teste' end, envio_cockpit_em = case when t.toque_n <> 5 then now() end
    from banco_central.inscricoes i join banco_central.pessoas p on p.id = i.pessoa_id
