@@ -37,6 +37,8 @@ MUTANTES = [
     ("sem_slug_pct", "where chave = 'linkedin:' || slug_pct(v_slug);", "where chave = 'linkedin:' || lower(v_slug);"),
     ("sem_lapide", "if tem_lapide(chaves_lapide(", "if false and tem_lapide(chaves_lapide("),
     ("sem_bloqueio", "if v_id = any (v_bloqueadas) then", "if false then"),
+    ("acha_so_pela_chave", "(i.pessoa_id = v_id or i.chave_contato = vp.chave)", "(i.chave_contato = vp.chave)"),
+    ("acha_so_pela_pessoa", "(i.pessoa_id = v_id or i.chave_contato = vp.chave)", "(i.pessoa_id = v_id)"),
     ("repetida_passa", "if v_id = any (v_vistos) then", "if false then"),
     ("nao_devolve_id", "ids := ids || jsonb_build_object('link', r#>>'{campos,linkedin}', 'id', v_id);", "null;"),
     # quem vence

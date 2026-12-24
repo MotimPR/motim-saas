@@ -288,9 +288,29 @@ begin
   raise notice 'dia 1: 25 linhas, 7 inscrições, 9 toques, 2 respostas; desligada e em conferência não gravam';
 end $t$;
 
+-- 3b. A pessoa já está na cadência com outra chave, ou a chave dela está lá sem a pessoa ligada: a fila não cria outra --
+do $t$
+declare r jsonb; v_f banco_central.pessoas%rowtype; v_caso text;
+begin
+  select * into v_f from banco_central.pessoas where nome = 'Pessoa Teste F';
+  foreach v_caso in array array['outra chave', 'sem pessoa ligada'] loop
+    begin
+      insert into banco_central.inscricoes (cadencia_id, pessoa_id, empresa_id, chave_contato, andamento, fonte)
+      select cadencia_id, case v_caso when 'outra chave' then v_f.id end, v_f.empresa_id,
+             case v_caso when 'outra chave' then 'nome:outra chave|teste' else v_f.chave end, 'Em trabalho', 'manual'
+        from banco_central.abas_fila where aba = 'Fila | Sinais CMO';
+      r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(pg_temp.linha('F', 'enviado', pg_temp.dm(5) || ' · Convite de conexão enviado')), null, false);
+      perform pg_temp.confere('F já na cadência, ' || v_caso, pg_temp.cont(r), '{"linhas":1,"ja_na_cadencia":1,"toques_so_na_fila":1,"ids_a_preencher":1,"fora_da_aba":7}');
+      raise exception 'desfaz' using errcode = 'P0560';
+    exception when sqlstate 'P0560' then null;
+    end;
+  end loop;
+  raise notice 'a mesma pessoa com outra chave, ou a chave sem a pessoa ligada: uma inscrição só';
+end $t$;
+
 -- 4. Quem já recebeu toque pelo próprio sinal sai da lista de elegíveis; o sinal aprovado, não --------------------------
 do $t$
-declare v_motivo text; v_eleg boolean; v_sinal bigint; v_rasc bigint; v_toque bigint; v_fonte text; v_ok boolean;
+declare v_motivo text; v_eleg boolean; v_sinal bigint; v_rasc bigint; v_rasc2 bigint; v_toque bigint; v_toque2 bigint; v_fonte text; v_ok boolean;
 begin
   select a.motivo_fora into v_motivo from banco_central.v_s01_avaliacao a join banco_central.toques t on t.sinal_id = a.sinal_id
    where t.inscricao_id = (pg_temp.insc('B')).id limit 1;
@@ -315,8 +335,11 @@ begin
   begin
     select s.id into v_sinal from banco_central.sinais s join banco_central.pessoas p on p.id = s.pessoa_id where p.nome = 'Pessoa Teste F';
     insert into banco_central.sinal_rascunhos (sinal_id, canal, texto) values (v_sinal, 'email', 'Texto de teste.') returning id into v_rasc;
+    insert into banco_central.sinal_rascunhos (sinal_id, canal, texto) values (v_sinal, 'linkedin', 'Texto de teste.') returning id into v_rasc2;
     update banco_central.sinais set situacao = 'em_revisao' where id = v_sinal;
     perform banco_central.sinal_rascunho_revisa(v_rasc, 'aprovado', null, 'ceo');
+    perform banco_central.sinal_rascunho_revisa(v_rasc2, 'aprovado', null, 'ceo');
+    perform banco_central.sinal_rascunho_confere(v_rasc2, 'growth');
     if banco_central.sinal_rascunho_confere(v_rasc, 'growth') is distinct from 'aprovado' then raise exception 'FALHOU: o sinal de F não ficou aprovado'; end if;
     with i as (insert into banco_central.inscricoes (cadencia_id, pessoa_id, empresa_id, chave_contato)
                select (select cadencia_id from banco_central.abas_fila where aba = 'Fila | Sinais CMO'), pessoa_id, empresa_id, 'teste:f' from banco_central.sinais where id = v_sinal returning id)
@@ -332,6 +355,12 @@ begin
     end loop;
     update banco_central.toques set fonte = null where id = v_toque;
     if banco_central.sinal_marca_enviado(v_sinal, v_rasc, 'bdr', v_toque) is distinct from 'enviado' then raise exception 'FALHOU: o fluxo formal não registrou o envio'; end if;
+    -- o segundo canal do mesmo sinal também passa, com o toque dele
+    insert into banco_central.toques (inscricao_id, envio, enviado_em, sinal_id) select inscricao_id, 'enviado', now(), v_sinal from banco_central.toques where id = v_toque returning id into v_toque2;
+    perform banco_central.sinal_marca_enviado(v_sinal, v_rasc2, 'bdr', v_toque2);
+    if (select count(*) from banco_central.sinal_rascunhos where sinal_id = v_sinal and enviado_em is not null and toque_id in (v_toque, v_toque2)) <> 2 then
+      raise exception 'FALHOU: o fluxo formal não registrou os dois canais';
+    end if;
     raise exception 'desfaz' using errcode = 'P0560';
   exception when sqlstate 'P0560' then null;
   end;
