@@ -95,6 +95,17 @@ class ClienteApi:
                      {"content-type": "application/json", "content-profile": ESQUEMA,
                       "prefer": f"resolution={resolucao},return=minimal"}, onde)
 
+    def atualizar(self, tabela: str, valores: dict, filtros: Sequence[tuple[str, str]], onde: str) -> None:
+        """PATCH das linhas do filtro. Sem filtro mudaria a tabela inteira, então é erro de quem chama.
+
+        A linha que não passa no filtro fica como está, sem erro: quem chama lê de volta para saber.
+        """
+        if not filtros:
+            raise ValueError("atualizar pede filtro")
+        corpo = json.dumps(valores, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        self._chamar("PATCH", tabela, filtros, corpo,
+                     {"content-type": "application/json", "content-profile": ESQUEMA, "prefer": "return=minimal"}, onde)
+
     def ler(self, tabela: str, colunas: str, filtros: Sequence[tuple[str, str]], onde: str, *,
             ordem: str = "id") -> list[dict]:
         """Todas as linhas do filtro, página por página, na ordem da coluna ``ordem`` (única, para a paginação não

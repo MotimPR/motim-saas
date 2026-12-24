@@ -138,6 +138,8 @@ def _carregar_matriz(args: argparse.Namespace, ambiente: Mapping[str, str], tran
                      dormir: Callable[[float], None], saida: TextIO, erro: TextIO) -> int:
     try:
         matriz = carga_matriz.ler_matriz(Path(args.arquivo))
+        if args.sem_tier:
+            carga_matriz.conferir_destino(Path(args.sem_tier), Path(args.arquivo))
     except carga.ErroCarga as exc:
         print(f"erro: {exc}", file=erro)
         return SAIDA_ARGUMENTO
@@ -157,7 +159,11 @@ def _carregar_matriz(args: argparse.Namespace, ambiente: Mapping[str, str], tran
         return SAIDA_FALHA
     carga_matriz.relatar(matriz, plano, args.gravar, saida)
     if args.sem_tier:
-        carga_matriz.gravar_sem_tier(plano, Path(args.sem_tier))
+        try:
+            carga_matriz.gravar_sem_tier(plano, Path(args.sem_tier))
+        except carga.ErroCarga as exc:
+            print(f"erro: {exc}", file=erro)
+            return SAIDA_FALHA
     return SAIDA_OK
 
 

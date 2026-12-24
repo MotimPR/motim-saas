@@ -2,7 +2,8 @@
 
 ``PostgrestFalso`` guarda as tabelas em memória e responde ao que ``clipping.api.ClienteApi`` pede: POST com
 ``on_conflict`` e ``resolution`` (ignore ou merge), GET com ``select``, filtros ``eq.`` e ``is.null``, ``order=id``,
-``limit`` e ``offset``. Confere a chave e o esquema em todo pedido.
+``limit`` e ``offset``, e PATCH de ``veiculos`` com os filtros ``id=in.(...)`` e ``tier_padrao=is.null``. Confere a
+chave e o esquema em todo pedido.
 
 ``SitesFalsos`` responde como o transporte de páginas (``paginas.transporte``): uma resposta por URL, ou uma exceção, e
 registra cada pedido com os cabeçalhos.
@@ -59,6 +60,9 @@ class PostgrestFalso:
         if req.metodo == "POST":
             assert req.cabecalhos.get("content-profile") == "clipping"
             return self._post(tabela, dict(consulta), corpo, req.cabecalhos.get("prefer", ""))
+        if req.metodo == "PATCH":
+            assert req.cabecalhos.get("content-profile") == "clipping"
+            return self._patch(tabela, dict(consulta), corpo)
         assert req.metodo == "GET" and req.cabecalhos.get("accept-profile") == "clipping"
         return self._get(tabela, consulta)
 
@@ -106,6 +110,16 @@ class PostgrestFalso:
             elif "merge-duplicates" in prefer:
                 existente.update(linha)
         return RespostaHttp(201, {}, b"")
+
+    def _patch(self, tabela: str, consulta: dict, corpo: dict) -> RespostaHttp:
+        # Só o PATCH da carga da matriz. Sem o is.null, trocaria tier definido por uma pessoa.
+        assert tabela == "veiculos" and set(consulta) == {"id", "tier_padrao"} and consulta["tier_padrao"] == "is.null"
+        ids = {int(i) for i in consulta["id"].removeprefix("in.(").removesuffix(")").split(",")}
+        if tabela not in self.ignorar_gravacao:
+            for linha in self.tabelas[tabela]:
+                if linha["id"] in ids and linha.get("tier_padrao") is None:
+                    linha.update(corpo)
+        return RespostaHttp(204, {}, b"")
 
     def _get(self, tabela: str, consulta: list[tuple[str, str]]) -> RespostaHttp:
         colunas, limite, deslocamento, filtros = None, 10_000, 0, []

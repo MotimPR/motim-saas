@@ -10,15 +10,18 @@ O arquivo é um CSV em UTF-8 com quatro colunas, uma linha por veículo do banco
 - ``tier``: 1, 2 ou 3;
 - ``subtipo``: ``especializado`` ou ``regional_premium``, obrigatório no tier 2 e vazio nos outros (o check
   ``veiculos_subtipo_tier2`` do banco recusa o resto);
-- ``situacao``: ``existente`` ou ``novo``. Quem prepara o arquivo já decidiu, com uma pessoa, que grafias são o mesmo
-  veículo; a coluna faz a carga conferir essa decisão contra o banco.
+- ``situacao``: ``existente``, ``novo`` ou ``novo-distinto``. Quem prepara o arquivo já decidiu, com uma pessoa, que
+  grafias são o mesmo veículo; a coluna faz a carga conferir essa decisão contra o banco.
 
 Regras:
 - ``existente`` que não está no banco para a carga: é grafia errada, e criar daria um veículo repetido;
 - ``novo`` parecido com outro veículo (o mesmo nome sem acento, espaço e pontuação) para a carga, esteja o outro no
   banco ou no arquivo. ``novo`` que já está no banco pelo nome é a segunda rodada da mesma carga;
+- ``novo-distinto`` é o ``novo`` que uma pessoa conferiu: tem grafia parecida com a de outro, mas é outro veículo. Não
+  para a carga, nem ele nem o parecido;
 - veículo que já tem no banco um tier diferente do arquivo para a carga: alguém mudou a régua, e quem decide é uma
-  pessoa. A carga só preenche tier vazio;
+  pessoa. A carga só preenche tier vazio, e o próprio pedido confere isso no banco (``tier_padrao=is.null``): o tier
+  definido por alguém durante a carga fica, e a conferência do fim falha com a linha;
 - tudo isso é conferido antes de gravar a primeira linha;
 - idempotente: manda só o que falta, e uma carga que caiu no meio se completa na seguinte. O veículo e o tier vão no
   mesmo pedido, então não fica veículo criado sem tier;
@@ -51,7 +54,8 @@ from motim_crawler.clipping.carga import ErroCarga, _chave_do_veiculo, _id, _ped
 
 COLUNAS = ("veiculo", "tier", "subtipo", "situacao")
 SUBTIPOS = ("especializado", "regional_premium")
-SITUACOES = ("existente", "novo")
+DISTINTO = "novo-distinto"
+SITUACOES = ("existente", "novo", DISTINTO)
 NOME_MAXIMO = 200
 
 
@@ -148,12 +152,16 @@ def ler_banco(cliente: ClienteApi) -> list[NoBanco]:
 def planejar(matriz: Matriz, banco: Sequence[NoBanco]) -> Plano:
     """O que falta gravar. ``ErroCarga`` quando o arquivo e o banco não combinam; nada foi gravado até aqui."""
     por_nome = {_chave_do_veiculo(v.nome): v for v in banco}
+    # O novo-distinto não conta como parecido de ninguém, nem depois de criado (a rodada que completa outra que caiu).
+    distintos = {_chave_do_veiculo(linha.veiculo) for linha in matriz.linhas if linha.situacao == DISTINTO}
     frouxas_no_banco: dict[str, list[int]] = {}
     for v in banco:
-        frouxas_no_banco.setdefault(chave_frouxa(v.nome), []).append(v.id)
+        if _chave_do_veiculo(v.nome) not in distintos:
+            frouxas_no_banco.setdefault(chave_frouxa(v.nome), []).append(v.id)
     frouxas_no_arquivo: dict[str, list[int]] = {}
     for linha in matriz.linhas:
-        frouxas_no_arquivo.setdefault(chave_frouxa(linha.veiculo), []).append(linha.numero)
+        if linha.situacao != DISTINTO:
+            frouxas_no_arquivo.setdefault(chave_frouxa(linha.veiculo), []).append(linha.numero)
 
     criar, preencher, iguais = [], [], 0
     faltando, parecidos, divergentes = [], [], []
@@ -168,6 +176,8 @@ def planejar(matriz: Matriz, banco: Sequence[NoBanco]) -> Plano:
                 divergentes.append((linha.numero, atual.id))
         elif linha.situacao == "existente":
             faltando.append(linha.numero)
+        elif linha.situacao == DISTINTO:
+            criar.append(linha)
         else:
             chave = chave_frouxa(linha.veiculo)
             if chave in frouxas_no_banco or len(frouxas_no_arquivo[chave]) > 1:
@@ -194,12 +204,19 @@ def planejar(matriz: Matriz, banco: Sequence[NoBanco]) -> Plano:
 def carregar(cliente: ClienteApi, matriz: Matriz) -> Plano:
     """Grava o que falta e confere de volta. ``ErroCarga`` antes de gravar; ``ErroApi`` na falha da gravação."""
     plano = planejar(matriz, ler_banco(cliente))
-    # O on_conflict é o nome exato: o do banco, quando o veículo existe em outra caixa (o índice em lower(nome) daria
-    # 23505 com a caixa do arquivo).
-    mandar = [_corpo(linha, linha.veiculo) for linha in plano.criar]
-    mandar += [_corpo(linha, atual.nome) for linha, atual in plano.preencher]
-    for pedaco in _pedacos(mandar):
-        cliente.inserir("veiculos", pedaco, "nome", "gravar tier dos veículos", atualizar=True)
+    # Nenhum pedido troca tier que já existe: o POST ignora o veículo que alguém criou depois da leitura, e o PATCH só
+    # pega o que segue sem tier. O que sobrar aparece na conferência.
+    for pedaco in _pedacos([{"nome": linha.veiculo, **_tier(linha)} for linha in plano.criar]):
+        cliente.inserir("veiculos", pedaco, "nome", "criar veículos")
+    por_tier: dict[tuple[int, str | None], list[dict]] = {}
+    for linha, atual in plano.preencher:
+        por_tier.setdefault((linha.tier, linha.subtipo), []).append({"id": atual.id, **_tier(linha)})
+    for grupo in por_tier.values():
+        for pedaco in _pedacos(grupo):
+            valores = {coluna: valor for coluna, valor in pedaco[0].items() if coluna != "id"}
+            ids = ",".join(str(v["id"]) for v in pedaco)
+            cliente.atualizar("veiculos", valores, [("id", f"in.({ids})"), ("tier_padrao", "is.null")],
+                              "gravar tier dos veículos")
     depois = {_chave_do_veiculo(v.nome): v for v in ler_banco(cliente)}
     errados = [linha.numero for linha in matriz.linhas
                if (v := depois.get(_chave_do_veiculo(linha.veiculo))) is None
@@ -210,15 +227,28 @@ def carregar(cliente: ClienteApi, matriz: Matriz) -> Plano:
     return plano
 
 
-def _corpo(linha: Linha, nome: str) -> dict:
-    return {"nome": nome, "tier_padrao": linha.tier, "subtipo_tier2": linha.subtipo}
+def _tier(linha: Linha) -> dict:
+    return {"tier_padrao": linha.tier, "subtipo_tier2": linha.subtipo}
+
+
+def conferir_destino(destino: Path, arquivo: Path) -> None:
+    """``ErroCarga`` quando a lista dos sem tier não pode ir para ``destino``. Roda antes de ler o banco: a lista só é
+    gravada no fim, e aí o erro viria depois da carga."""
+    if destino.is_dir() or not destino.parent.is_dir():
+        raise ErroCarga("--sem-tier precisa ser um arquivo, numa pasta que existe")
+    if destino.exists() and destino.samefile(arquivo):
+        raise ErroCarga("--sem-tier é o mesmo arquivo de --arquivo e apagaria a matriz")
 
 
 def gravar_sem_tier(plano: Plano, caminho: Path) -> None:
-    with caminho.open("w", encoding="utf-8", newline="") as arquivo:
-        escritor = csv.writer(arquivo)
-        escritor.writerow(["id", "veiculo"])
-        escritor.writerows([v.id, v.nome] for v in plano.sem_tier)
+    try:
+        with caminho.open("w", encoding="utf-8", newline="") as arquivo:
+            escritor = csv.writer(arquivo)
+            escritor.writerow(["id", "veiculo"])
+            escritor.writerows([v.id, v.nome] for v in plano.sem_tier)
+    except OSError:
+        raise ErroCarga("a lista de --sem-tier não foi gravada (arquivo aberto ou sem permissão); o resto valeu, e "
+                        "repetir o comando refaz a lista") from None
 
 
 def relatar(matriz: Matriz, plano: Plano, gravou: bool, saida: TextIO) -> None:
