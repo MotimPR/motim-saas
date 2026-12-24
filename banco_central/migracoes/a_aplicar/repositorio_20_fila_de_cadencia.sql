@@ -262,7 +262,17 @@ begin
            and exists (select 1 from respostas y where y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central' and y.tipo = 'humana');
         if v_n > 0 then
           n := jsonb_set(n, '{respostas_trocadas}', to_jsonb((n->>'respostas_trocadas')::int + v_n));
-          if not v_conferir then  -- o apagar vira marcação (fn_excluir_como_marcacao)
+          if not v_conferir then
+            -- o "não quero" que alguém marcou na resposta da fila passa para a de lá antes de a da fila sair, ou a pessoa
+            -- deixaria de estar bloqueada. Só "interessado" desbloqueia (Felipe, 24/12/2026, MOT-545)
+            if exists (select 1 from respostas x where x.inscricao_id = vi.id and x.excluido_em is null and x.fonte = c_origem and x.interesse = 'nao')
+               and not exists (select 1 from respostas y where y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central'
+                                and y.tipo = 'humana' and y.interesse in ('interessado', 'nao')) then
+              update respostas set interesse = 'nao'
+               where id = (select y.id from respostas y where y.inscricao_id = vi.id and y.excluido_em is null and y.fonte = 'central' and y.tipo = 'humana'
+                            order by y.recebida_em desc nulls last, y.id desc limit 1);
+            end if;
+            -- o apagar vira marcação (fn_excluir_como_marcacao)
             delete from respostas x where x.inscricao_id = vi.id and x.excluido_em is null and x.fonte = c_origem;
           end if;
         end if;
