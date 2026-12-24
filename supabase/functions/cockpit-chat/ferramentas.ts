@@ -13,7 +13,7 @@ export const FERRAMENTAS = [
   {
     name: "painel_do_dia",
     description:
-      "Contagens do time inteiro para um dia: toques e respostas do dia, toques por canal e por estratégia, os 7 dias até ele, o funil acumulado por estratégia (com as reuniões pedidas, marcadas e realizadas) e a meta de reuniões do mês. O funil só tem as estratégias com cadência em andamento ou em pausa. Use para saber como foi o dia, a semana ou o mês. Não traz nomes. Sem o dia, usa ontem, o último dia fechado.",
+      "Contagens do time inteiro para um dia: toques e respostas do dia, toques por canal e por estratégia, os 7 dias até ele, o funil acumulado por estratégia (com as reuniões pedidas, marcadas e realizadas) e a meta de reuniões do mês. O funil é sempre o de agora, qualquer que seja o dia pedido, conta contatos e só tem as estratégias com cadência em andamento ou em pausa. Não o apresente como o número daquele dia nem compare o funil de dois dias. Use para saber como foi o dia, a semana ou o mês. Não traz nomes. Sem o dia, usa ontem, o último dia fechado.",
     input_schema: { type: "object", properties: { dia: DIA }, additionalProperties: false },
   },
   {
@@ -25,7 +25,7 @@ export const FERRAMENTAS = [
   {
     name: "atividades_por_estrategia",
     description:
-      "Totais de toques, respostas e reuniões realizadas em um período de até 31 dias, por estratégia e canal e por dia e canal. Inclui as estratégias encerradas. O banco não guarda quando a reunião foi pedida ou marcada, então isso não dá para contar por período: o total acumulado está no painel_do_dia. O que está sem data vem à parte, somado de todo o histórico e não do período. Use para comparar estratégias, canais ou semanas. Não traz nomes. Para mais de 31 dias, faça mais de uma consulta.",
+      "Totais de toques, respostas e reuniões realizadas em um período de até 31 dias, por estratégia e canal e por dia e canal. Inclui as estratégias encerradas. O banco não guarda quando a reunião foi pedida ou marcada, então isso não dá para contar por período: o acumulado está no funil do painel_do_dia. As realizadas são as registradas na Central; o número oficial é o do HubSpot, que não está aqui. O que está sem data vem à parte, somado de todo o histórico e não do período. Use para comparar estratégias, canais ou semanas. Não traz nomes. Para mais de 31 dias, faça mais de uma consulta.",
     input_schema: {
       type: "object",
       properties: {
