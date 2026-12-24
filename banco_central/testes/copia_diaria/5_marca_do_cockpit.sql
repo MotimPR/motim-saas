@@ -259,21 +259,23 @@ do $t$ begin
 end $t$;
 
 -- A Copies assume quem a fila gravou ----------------------------------------------------------------------------------------
--- As duas pessoas da fila entram na Copies com a copy escrita. "Pessoa Fila" tem só o toque 1, com o envio por marcar.
--- "Pessoa Fila Dois" tem um caso por toque:
---   1 a Central diz não enviado, sem data: ficam o envio e a data da fila     2 enviado, com outra data: vale a Central
---   3 enviado sem a data: fica a data da fila      4 o Cockpit diz não enviado e a Central, enviado: fica o do Cockpit
---   5 o toque da fila que não está como enviado: segue a Central
---   6 e 7 são só da Copies: um deixa de estar enviado e volta a planejado; o outro perde só a data, e ela fica
---   8 a Central diz suspenso, sem data: ficam o envio e a data da fila, como no 1. Com o planejado da "Pessoa Fila", são os
---     três estados que a Central tem além do enviado
+-- As duas pessoas da fila entram na Copies com a copy escrita. "Pessoa Fila" tem só o toque 1, planejado na Central nos três
+-- dias. "Pessoa Fila Dois" tem um caso por toque:
+--   1 a Central diz não enviado, e 8 suspenso, sem data: ficam o envio e a data da fila, e os dois entram na contagem
+--   2 enviado com outra data: vale a Central, e a origem vira a dela. No dia 3 ela desmarca, e o toque volta a planejado
+--   3 enviado sem a data: fica a data da fila, e a origem também. No dia 3 a Central desmarca, e o envio continua
+--   4 o Cockpit diz não enviado, e a Central, enviado com data: a origem vira a da Central, e o envio fica o do Cockpit
+--   5 o toque da fila que não está como enviado: segue a Central. No dia 3 ela confirma o envio
+--   9 o Cockpit confirma o envio da fila, e a Central diz não enviado: fica, e não entra na contagem
+--   6, 7 e 10 são só da Copies. 6 deixa de estar enviado e volta a planejado; 7 era planejado, com a data prevista, e vira
+--     enviado sem data: fica sem data; 10 perde a data. O 10 tem outra origem, que a cópia não troca
 create temp table copies_fila (pessoa text, n smallint, envio text, dia int, texto text default 'Texto 1', primary key (pessoa, n));   -- dia: há quantos dias
 create function pg_temp.dia(n int) returns date language sql as $$ select (now() at time zone 'America/Sao_Paulo')::date - n $$;
 create function pg_temp.grava_fila() returns jsonb language sql as $$
   select banco_central.fila_grava_cadencia('Fila | Teste 562', jsonb_agg(jsonb_build_object('id', '', 'campos', jsonb_build_object('andamento', 'enviado',
     'primeiro_toque', '', 'linkedin', 'https://www.linkedin.com/in/' || x.slug, 'observacao', x.obs))), null, false)->'contagens'
     from (values ('pessoa-fila-562', to_char(pg_temp.dia(10), 'DD/MM') || ' · LinkedIn 1 enviado'),
-                 ('pessoa-fila-dois', (select string_agg(to_char(pg_temp.dia(10 - k), 'DD/MM') || ' · LinkedIn ' || k || ' enviado', E'\n') from unnest(array[1, 2, 3, 4, 5, 8]) k))) x(slug, obs) $$;
+                 ('pessoa-fila-dois', (select string_agg(to_char(pg_temp.dia(10 - k), 'DD/MM') || ' · LinkedIn ' || k || ' enviado', E'\n') from unnest(array[1, 2, 3, 4, 5, 8, 9]) k))) x(slug, obs) $$;
 create function pg_temp.carga_copies() returns jsonb language sql as $$
   select banco_central.carga_central_diaria(jsonb_set(pg_temp.payload(), '{abas,0,inscricoes}', (select jsonb_agg(jsonb_build_object(
     'cadencia', 'Cadência da fila', 'nome', x.pessoa, 'andamento', 'Em trabalho', 'slug', x.slug, 'ref', 'Aba de teste!' || x.slug,
@@ -291,21 +293,25 @@ create function pg_temp.motivo_s01() returns text language sql as $$
 
 insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url)
 select 'linkedin:pessoa-fila-dois', 'Pessoa Fila Dois', 'CMO', empresa_id, 'https://www.linkedin.com/in/pessoa-fila-dois' from banco_central.pessoas where nome = 'Pessoa Fila';
-update banco_central.abas_fila set passos = (select jsonb_agg(jsonb_build_object('rotulo', 'LinkedIn ' || k, 'toque_n', k, 'canal', 'LinkedIn')) from unnest(array[1, 2, 3, 4, 5, 8]) k)
+update banco_central.abas_fila set passos = (select jsonb_agg(jsonb_build_object('rotulo', 'LinkedIn ' || k, 'toque_n', k, 'canal', 'LinkedIn')) from unnest(array[1, 2, 3, 4, 5, 8, 9]) k)
  where aba = 'Fila | Teste 562';
 insert into copies_fila (pessoa, n, envio, dia) values ('Pessoa Fila', 1, 'planejado', null),
   ('Pessoa Fila Dois', 1, 'nao_enviado', null), ('Pessoa Fila Dois', 2, 'enviado', 3), ('Pessoa Fila Dois', 3, 'enviado', null), ('Pessoa Fila Dois', 4, 'enviado', 2),
-  ('Pessoa Fila Dois', 5, 'planejado', 1), ('Pessoa Fila Dois', 6, 'enviado', 4), ('Pessoa Fila Dois', 7, 'enviado', 4), ('Pessoa Fila Dois', 8, 'suspenso', null);
+  ('Pessoa Fila Dois', 5, 'planejado', 1), ('Pessoa Fila Dois', 6, 'enviado', 4), ('Pessoa Fila Dois', 7, 'planejado', 4), ('Pessoa Fila Dois', 8, 'suspenso', null),
+  ('Pessoa Fila Dois', 9, 'nao_enviado', null), ('Pessoa Fila Dois', 10, 'enviado', 4);
+-- a contagem dos que a Central nega, no resumo da carga, e as divergências (as outras pessoas do ensaio não estão nesta aba)
+create function pg_temp.confere_negados(p_dia text) returns void language sql as $$
+  select pg_temp.confere(p_dia || ', a Central nega', concat_ws(' ', resumo#>>'{contagens,toques_da_fila_que_a_central_nega}',
+           (select string_agg(distinct d->>'tipo', ' ') from jsonb_array_elements(resumo->'divergencias') d)), '2 sumiu_da_aba')
+    from banco_central.cargas where id = (select max(id) from banco_central.cargas) $$;
 do $t$
 declare
   c_um constant text := '1:enviado:10:central_fila:Aba';
-  c_dois constant text := '1:enviado:9:central_fila:Aba 2:enviado:3:central_fila:Aba 3:enviado:7:central_fila:Aba 4:nao_enviado:6:central_fila:Aba '
-                          || '5:planejado:1:central_fila:Aba 6:enviado:4:central:Aba 7:enviado:4:central:Aba 8:enviado:2:central_fila:Aba';
   v_antes text; v_motivo text;
 begin
   perform pg_temp.grava_fila();
   perform pg_temp.confere('fila grava as duas', pg_temp.le_pessoa('Pessoa Fila Dois'), '1:enviado:9:central_fila:Fila 2:enviado:8:central_fila:Fila '
-    || '3:enviado:7:central_fila:Fila 4:enviado:6:central_fila:Fila 5:enviado:5:central_fila:Fila 8:enviado:2:central_fila:Fila');
+    || '3:enviado:7:central_fila:Fila 4:enviado:6:central_fila:Fila 5:enviado:5:central_fila:Fila 8:enviado:2:central_fila:Fila 9:enviado:1:central_fila:Fila');
   perform pg_temp.confere('S01, antes da Copies', pg_temp.motivo_s01(), 'abordado_nos_ultimos_180_dias');
   -- sem o toque enviado, a mesma pessoa é elegível: é o que a cópia fazia com ela
   begin
@@ -315,38 +321,53 @@ begin
   exception when sqlstate 'P0562' then null;
   end;
   perform pg_temp.confere('S01, controle sem o envio', v_motivo, 'elegivel');
-  update banco_central.toques t set envio = 'nao_enviado', envio_cockpit_por = case when t.toque_n = 4 then 'time@teste' end,
-    envio_cockpit_em = case when t.toque_n = 4 then now() end
+  update banco_central.toques t set envio = case when t.toque_n = 9 then t.envio else 'nao_enviado' end,
+    envio_cockpit_por = case when t.toque_n <> 5 then 'time@teste' end, envio_cockpit_em = case when t.toque_n <> 5 then now() end
    from banco_central.inscricoes i join banco_central.pessoas p on p.id = i.pessoa_id
-   where i.id = t.inscricao_id and p.nome = 'Pessoa Fila Dois' and t.toque_n in (4, 5);
+   where i.id = t.inscricao_id and p.nome = 'Pessoa Fila Dois' and t.toque_n in (4, 5, 9);
 
-  -- dia 1 da Copies: ela assume as linhas (a referência muda), e a origem continua a da fila
+  -- dia 1 da Copies: ela assume as linhas (a referência muda)
   perform pg_temp.carga_copies();
   perform pg_temp.confere('Copies, dia 1', pg_temp.le_pessoa('Pessoa Fila'), c_um);
-  perform pg_temp.confere('Copies, dia 1', pg_temp.le_pessoa('Pessoa Fila Dois'), c_dois);
+  perform pg_temp.confere('Copies, dia 1', pg_temp.le_pessoa('Pessoa Fila Dois'), '1:enviado:9:central_fila:Aba 2:enviado:3:central:Aba '
+    || '3:enviado:7:central_fila:Aba 4:nao_enviado:6:central:Aba 5:planejado:1:central_fila:Aba 6:enviado:4:central:Aba 7:planejado:4:central:Aba '
+    || '8:enviado:2:central_fila:Aba 9:enviado:1:central_fila:Aba 10:enviado:4:central:Aba');
+  perform pg_temp.confere_negados('Copies, dia 1');
   perform pg_temp.confere('S01, Copies dia 1', pg_temp.motivo_s01(), 'abordado_nos_ultimos_180_dias');
+  update banco_central.toques set fonte = 'manual' where toque_n = 10 and fonte = 'central';
   -- dia 2: a mesma Copies e a mesma fila. Nada é regravado
   v_antes := pg_temp.retrato();
   perform pg_temp.confere('a fila parou', pg_temp.grava_fila()->>'ja_na_cadencia', '2');
   perform pg_temp.carga_copies();
   perform pg_temp.confere('Copies, dia 2', pg_temp.retrato(), v_antes);
+  perform pg_temp.confere_negados('Copies, dia 2');
 end $t$;
--- dia 3: o texto de todos muda, então todas as linhas são regravadas; 2 e 6 deixam de estar enviados, e 7 perde a data
-update copies_fila set texto = 'Texto 2', envio = case when n in (2, 6) then 'planejado' else envio end, dia = case when n in (2, 6, 7) then null else dia end;
-do $t$ begin
+-- dia 3: o texto de todos muda, então todas as linhas são regravadas
+update copies_fila c set texto = 'Texto 2', envio = coalesce(v.envio, c.envio), dia = case when v.n is null then c.dia else v.dia end
+  from copies_fila x left join (values (2, 'planejado', null), (3, 'planejado', null), (5, 'enviado', 1), (6, 'planejado', null), (7, 'enviado', null), (10, 'enviado', null)) v(n, envio, dia)
+    on v.n = x.n where x.pessoa = c.pessoa and x.n = c.n;
+do $t$
+declare v_dia3 text := '1:enviado:9:central_fila:Aba 2:planejado:-:central:Aba 3:enviado:7:central_fila:Aba 4:nao_enviado:6:central:Aba '
+  || '5:enviado:1:central:Aba 6:planejado:-:central:Aba 7:enviado:-:central:Aba 8:enviado:2:central_fila:Aba 9:enviado:1:central_fila:Aba 10:enviado:-:manual:Aba';
+begin
   perform pg_temp.carga_copies();
   perform pg_temp.confere('Copies, dia 3', pg_temp.le_pessoa('Pessoa Fila'), '1:enviado:10:central_fila:Aba');
-  -- 2 é o limite escrito no cabeçalho: a Central desmarcou, e o envio que a fila gravou continua
-  perform pg_temp.confere('Copies, dia 3', pg_temp.le_pessoa('Pessoa Fila Dois'), '1:enviado:9:central_fila:Aba 2:enviado:3:central_fila:Aba '
-    || '3:enviado:7:central_fila:Aba 4:nao_enviado:6:central_fila:Aba 5:planejado:1:central_fila:Aba 6:planejado:-:central:Aba 7:enviado:4:central:Aba 8:enviado:2:central_fila:Aba');
+  perform pg_temp.confere('Copies, dia 3', pg_temp.le_pessoa('Pessoa Fila Dois'), v_dia3);
+  perform pg_temp.confere_negados('Copies, dia 3');
   perform pg_temp.confere('S01, Copies dia 3', pg_temp.motivo_s01(), 'abordado_nos_ultimos_180_dias');
-  raise notice 'a Copies assume, e o envio que a fila gravou fica';
+  -- dia 4: a Central confirma o 8 com a mesma data que a fila gravou. Só a origem muda
+  update copies_fila set envio = 'enviado', dia = 2 where n = 8;
+  perform pg_temp.carga_copies();
+  perform pg_temp.confere('Copies, dia 4', pg_temp.le_pessoa('Pessoa Fila Dois'), replace(v_dia3, '8:enviado:2:central_fila', '8:enviado:2:central'));
+  raise notice 'a Copies assume, e o envio que a fila gravou fica até a Central confirmar';
 end $t$;
 
 -- A cadência fechada ------------------------------------------------------------------------------------------------------
--- 1 tem marca diferente da Central; 3 tem marca, e o texto muda depois do fechamento
+-- 1 tem marca diferente da Central; 3 tem marca, e o texto muda depois do fechamento. O toque 1 passa por envio da fila que
+-- a Central confirma: com a cadência fechada, a origem não muda e não vira divergência
 do $t$ begin
   perform pg_temp.aprova('copy', 1, 'cortar'), pg_temp.aprova('toque', 1, 'Cortar'), pg_temp.aprova('copy', 3, 'aprovado'), pg_temp.aprova('toque', 3, 'Aprovado');
+  update banco_central.toques set fonte = 'central_fila' where toque_n = 1 and fonte = 'central';
   update banco_central.cadencias set fechada_em = now() where nome = 'Cadência de teste';
 end $t$;
 update aba set texto = 'Texto 3' where n = 3;
