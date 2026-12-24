@@ -29,7 +29,7 @@ SQL = pathlib.Path(ARQ).read_text(encoding="utf-8")
 FIXO = os.environ.get("CONTAINER")
 NOME = FIXO or f"lgpd2-ensaio-{os.getpid()}"
 FILHAS = "toques respostas reunioes sinal_evidencias sinal_rascunhos relacionamento_interacoes".split()
-CASOS = ("a0 aplica normal b1 b2 b3 b4 b5 s1 f1 f2 f3".split() + [f"{c}_{t}" for c in ("vivo", "desfeito") for t in FILHAS]
+CASOS = ("a0 aplica normal b1 b2 b3 b4 b5 b6 s1 f1 f2 f3".split() + [f"{c}_{t}" for c in ("vivo", "desfeito") for t in FILHAS]
          + [f"chave_{t}" for t in FILHAS[:3]])
 INFRA = re.compile(r"[^\n]*(?:statement timeout|server closed the connection|connection to server|terminating connection|No space left)[^\n]*")
 

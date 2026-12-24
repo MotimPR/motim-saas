@@ -14,6 +14,8 @@
 --   b2 a b4  o pai já foi da pessoa e passou para outra: as filhas ficam. Pai no banco (b2); desfeito quando já era da outra
 --       (b3); desfeito quando era da pessoa, devolvido e passado para a outra (b4)
 --   b5  o toque e o relacionamento de outra pessoa que só apontam para o sinal e a inscrição dela continuam na auditoria
+--   b6  a filha que passou da pessoa para a outra: a linha viva fica igual, saem as linhas da auditoria que citam a
+--       pessoa (a inclusão e a troca, inteiras) e fica a edição feita depois, já só da outra
 --   s1  a parte de operação do S10 desfeita volta em citacoes_para_revisar
 --   f1  dono, grants, security definer, search_path e campos da resposta iguais aos de antes
 --   f2  aplicar de novo dá erro e não muda a função; f3  outro dono é recusado
@@ -103,6 +105,10 @@ create function pg_temp.marcas() returns table (marca text, tabela text, caso te
         union all select substring(contexto from 'marca:([^;]+);') from banco_central.relacionamentos) z
   where m is not null group by m $$;
 
+create temp table trocadas (tabela text, id bigint, viva jsonb);
+create function pg_temp.linha(p_tabela text, p_id bigint) returns jsonb language plpgsql as $$
+declare r jsonb;
+begin execute format('select to_jsonb(x) from banco_central.%I x where id = $1', p_tabela) into r using p_id; return r; end $$;
 -- Os casos ----------------------------------------------------------------------------------------------------------
 do $$
 declare g record; t text; p bigint; f jsonb; a bigint := pg_temp.id('a'); b bigint := pg_temp.id('b');
@@ -136,6 +142,16 @@ begin
     perform pg_temp.desfazer(t, p, 'DELETE');
     perform pg_temp.passar(t, p, b);
     perform pg_temp.desfazer_filhas(pg_temp.filhas(t, p, 'b4:outra'));
+  end loop;
+
+  -- b6: a filha muda de pai; os textos ficam sem a marca, para não entrar nas contagens de cima
+  for g in select * from (values ('toques', 'inscricoes', 'inscricao_id', 'texto'), ('respostas', 'inscricoes', 'inscricao_id', 'resumo'),
+      ('reunioes', 'inscricoes', 'inscricao_id', 'responsavel'), ('sinal_evidencias', 'sinais', 'sinal_id', 'trecho'),
+      ('sinal_rascunhos', 'sinais', 'sinal_id', 'texto'), ('relacionamento_interacoes', 'relacionamentos', 'relacionamento_id', 'resumo')) x(tab, pai, col, txt) loop
+    p := (pg_temp.filhas(g.pai, pg_temp.pai(g.pai, a, 'nome:b6|' || g.tab), 'x:x') ->> g.tab)::bigint;
+    execute format('update banco_central.%I set %I = $1, %I = $2 where id = $3', g.tab, g.col, g.txt) using pg_temp.pai(g.pai, b, 'nome:b6b|' || g.tab), 'troca', p;
+    execute format('update banco_central.%I set %I = $1 where id = $2', g.tab, g.txt) using 'só da outra', p;
+    insert into trocadas values (g.tab, p, pg_temp.linha(g.tab, p));
   end loop;
 
   insert into banco_central.toques (inscricao_id, sinal_id, texto)
@@ -207,6 +223,10 @@ from (values ('b1', 'b', null, 21), ('b2', 'outra', 'b2', 6), ('b3', 'outra', 'b
 join estado i on i.quando = 'inicio' and i.quem = x.quem and (x.caso is null or i.caso = x.caso)
 left join estado d on d.quando = 'depois' and d.marca = i.marca group by x.k, x.n;
 
+select pg_temp.caso('b6', count(*) = 6 and bool_and(viva is not null and viva = pg_temp.linha(tabela, id) and linhas = 1 and so_da_outra), string_agg(tabela || ' ' || linhas, ', '))
+from (select t.*, (select count(*) from banco_central.auditoria x where x.tabela = t.tabela and x.chave ->> 'id' = t.id::text) linhas,
+        exists (select 1 from banco_central.auditoria x where x.tabela = t.tabela and x.chave ->> 'id' = t.id::text and x.operacao = 'UPDATE'
+                and x.antes::text like '%"troca"%' and x.depois::text like '%"só da outra"%') so_da_outra from trocadas t) z;
 select pg_temp.caso('s1', r #> '{citacoes_para_revisar,auditoria,ids}' @> (select jsonb_agg(id) from banco_central.auditoria where tabela = 's10_operacao_partes')
   and (select count(*) from banco_central.auditoria where tabela = 's10_operacao_partes') = 2, r ->> 'citacoes_para_revisar')
 from volta where quando = 'depois';
