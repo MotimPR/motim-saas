@@ -32,9 +32,10 @@
 --      toques enviados com aprovação do Cockpit e texto_mudou_em maior que a aprovacao_cockpit_em são os que podem estar
 --      nesse caso. A lista também traz a mensagem que já estava enviada quando o texto mudou: a cópia é diária e não sabe
 --      o que veio antes no mesmo dia.
---      Limite: o envio da fila que a Central nunca confirmou com data não se corrige na Central nem na linha da fila (a
---      fila_grava_cadencia não toca em toque que a Copies já assumiu). Só a marca do Cockpit (MOT-567) corrige; até ela
---      existir, no banco, com o OK do Felipe.
+--      Limite: o envio que a fila gravou e que não houve não sai com "Não enviado" direto na Copies, nem pela linha da
+--      fila (a fila_grava_cadencia não toca em toque que a Copies já assumiu). Na Copies são duas cópias: "Enviado" com
+--      data e, depois da cópia do dia, "Não enviado" (ensaio 7b do 4_fila_de_cadencia.sql). Em cadência fechada, ou para
+--      quem não está na Copies, só a marca do Cockpit (MOT-567) corrige; até ela existir, no banco, com o OK do Felipe.
 --   3. fila_grava_cadencia (a aba "Fila | Sinais CMO"): com o envio marcado, o envio e a data do toque não mudam; o sinal
 --      que falta continua sendo preenchido. Sem a marca, o toque anotado na fila volta a enviado.
 --

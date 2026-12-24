@@ -82,6 +82,11 @@ MUTANTES = [
     ("nao_ve_o_andamento_da_copies", " or vi.fonte_ref is distinct from p_aba\n", "\n"),
     ("nao_ve_a_copies_assumir", SO_A_DA_FILA, "           ) then"),
     ("origem_central", "c_origem constant text := 'central_fila';", "c_origem constant text := 'central';"),
+    # o envio anotado errado (ensaio 7b)
+    ("nao_enviado_desfaz_o_envio", "        n := jsonb_set(n, '{toque_sumiu_do_texto}',",
+     "        update toques t set envio = 'nao_enviado', enviado_em = null where t.inscricao_id = vi.id and t.fonte = c_origem and exists (select 1 from fila_le_observacao(r#>>'{campos,observacao}', cfg.passos, v_hoje) o where o.tipo = 'nao_enviado' and o.toque_n = t.toque_n);\n        n := jsonb_set(n, '{toque_sumiu_do_texto}',"),
+    ("linha_corrigida_muda_a_copies", "        n := jsonb_set(n, '{toques_so_na_fila}',",
+     "        update toques t set enviado_em = o.dia::timestamp at time zone 'America/Sao_Paulo' from fila_le_observacao(r#>>'{campos,observacao}', cfg.passos, v_hoje) o where o.tipo = 'toque' and o.toque_n = t.toque_n and t.toque_n > 0 and t.inscricao_id = vi.id and t.envio = 'enviado';\n        n := jsonb_set(n, '{toques_so_na_fila}',"),
     ("excluida_volta", EXCLUIDA, EXCLUIDA.replace(" continue;", "")),
     ("resposta_em_dobro", TROCA_RESPOSTA, "null;"),
     ("homonimo_cria_outra", "continue when not v_tem_insc;", "null;"),
