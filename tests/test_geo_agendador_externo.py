@@ -72,11 +72,16 @@ def test_os_testes_do_worker_passam():
     node = shutil.which("node")
     if node is None:
         pytest.skip("sem node")
-    feito = subprocess.run([node, "--test", "test/disparo.test.mjs"], cwd=AGENDADOR, capture_output=True, text=True,
-                           encoding="utf-8", timeout=120)
-    assert feito.returncode == 0, feito.stdout + feito.stderr
-    assert re.search(r"^ℹ pass (\d+)$", feito.stdout, re.MULTILINE)[1] != "0"
-    assert re.search(r"^ℹ fail 0$", feito.stdout, re.MULTILINE)
+    # O reporter fica fixo: sem ele, com a saída capturada, o node 22 (runner Windows) imprime em tap e o 24, em spec.
+    feito = subprocess.run([node, "--test", "--test-reporter=tap", "test/disparo.test.mjs"], cwd=AGENDADOR,
+                           capture_output=True, text=True, encoding="utf-8", timeout=120)
+    saida = feito.stdout + feito.stderr
+    assert feito.returncode == 0, saida
+    totais = dict(re.findall(r"^# (tests|pass|fail) (\d+)$", feito.stdout, re.MULTILINE))
+    assert totais.keys() == {"tests", "pass", "fail"}, saida
+    # Todos passam, nenhum pulado. Num arquivo sem teste, o node conta o próprio arquivo como um teste que passou.
+    assert totais["pass"] == totais["tests"] != "0" and totais["fail"] == "0", saida
+    assert not re.search(r"^ok \d+ - .*disparo\.test\.mjs$", feito.stdout, re.MULTILINE), saida
 
 
 @pytest.mark.parametrize("atraso_da_reserva", [timedelta(minutes=5), timedelta(hours=4, minutes=30),
