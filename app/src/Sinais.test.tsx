@@ -49,6 +49,21 @@ const mostrando = () => document.querySelector(".mostrando-sinais")!.textContent
 const cifras = () => [...document.querySelectorAll(".cifra")].map((x) => x.textContent);
 const opcoesDe = (rotulo: string) => [...screen.getByLabelText<HTMLSelectElement>(rotulo).options].map((o) => o.textContent);
 
+// Vigia as saídas do navegador por onde um dado de pessoa poderia escapar.
+function vigiar() {
+  const espias = [
+    ...(["log", "info", "warn", "error", "debug"] as const).map((k) => vi.spyOn(console, k)),
+    vi.spyOn(Storage.prototype, "setItem"),
+    vi.spyOn(window.history, "pushState"),
+    vi.spyOn(window.history, "replaceState"),
+  ];
+  return () => {
+    for (const espia of espias) expect(espia).not.toHaveBeenCalled();
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe("/sinais");
+    expect(document.cookie).toBe("");
+  };
+}
+
 const sinal = (x: Partial<Sinal> = {}): Sinal => ({
   codigo: "S16",
   subtipo: null,
@@ -258,17 +273,12 @@ describe("filtros e busca", () => {
 
 describe("dado de pessoa não sai da tela", () => {
   it("busca e filtros não mudam o endereço, o console nem o armazenamento do navegador", async () => {
-    const console_ = (["log", "info", "warn", "error", "debug"] as const).map((k) => vi.spyOn(console, k));
-    const gravar = vi.spyOn(Storage.prototype, "setItem");
-    const empurrar = vi.spyOn(window.history, "pushState");
-    const trocar = vi.spyOn(window.history, "replaceState");
+    const nadaSaiu = vigiar();
     await abrir();
     await userEvent.type(screen.getByLabelText(T.filtros.busca), "gama");
     await userEvent.selectOptions(screen.getByLabelText(T.filtros.tipo), T.sinais.S01);
     expect(nomes()).toEqual(["Empresa Exemplo Gama"]);
-    expect(window.location.pathname + window.location.search + window.location.hash).toBe("/sinais");
-    for (const espia of [...console_, gravar, empurrar, trocar]) expect(espia).not.toHaveBeenCalled();
-    expect(document.cookie).toBe("");
+    nadaSaiu();
     const busca = screen.getByLabelText(T.filtros.busca);
     expect([busca.getAttribute("autocomplete"), busca.getAttribute("spellcheck"), busca.getAttribute("name")]).toEqual(["off", "false", null]);
   });
@@ -362,7 +372,8 @@ describe("quando não há o que mostrar", () => {
     }
   });
 
-  it("outro erro: o aviso genérico, sem a mensagem do banco", async () => {
+  it("outro erro: o aviso genérico, sem a mensagem do banco nem no console", async () => {
+    const nadaSaiu = vigiar();
     for (const e of [new ErroDeLeitura("SENTINELA", "42501"), new ErroDeLeitura("SENTINELA"), new TypeError("SENTINELA")]) {
       abrirCom(async () => {
         throw e;
@@ -371,6 +382,7 @@ describe("quando não há o que mostrar", () => {
       expect(document.body.textContent).not.toContain("SENTINELA");
       cleanup();
     }
+    nadaSaiu();
   });
 
   it("sem linha (quem não é membro): avisa, sem número nenhum", async () => {
@@ -379,28 +391,43 @@ describe("quando não há o que mostrar", () => {
     expect(document.querySelector(".cifras")).toBeNull();
   });
 
-  it("formato inválido: aviso, nunca um zero", async () => {
+  it("formato inválido: aviso, nunca um zero, e o JSON não vai para o console nem para o navegador", async () => {
+    const nadaSaiu = vigiar();
     const j = copia();
     delete j.contagens.por_grupo[0].empresas;
     abrirCom(async () => j);
     expect((await screen.findByRole("alert")).textContent).toBe(T.formato_invalido);
     expect(document.querySelector(".cifras, table")).toBeNull();
+    nadaSaiu();
   });
 
-  // Cada campo do contrato, faltando e com o tipo trocado.
-  const campos: Array<[string, (j: any) => any, string]> = [
-    ...["versao", "dia", "contagens", "empresas"].map((k): [string, (j: any) => any, string] => [k, (j) => j, k]),
-    ...["por_grupo", "por_sinal"].map((k): [string, (j: any) => any, string] => [`contagens.${k}`, (j) => j.contagens, k]),
-    ...["grupo", "empresas", "com_sinal", "sem_sinal"].map((k): [string, (j: any) => any, string] => [`por_grupo.${k}`, (j) => j.contagens.por_grupo[0], k]),
-    ...["codigo", "sinais", "empresas"].map((k): [string, (j: any) => any, string] => [`por_sinal.${k}`, (j) => j.contagens.por_sinal[0], k]),
-    ...["nome", "setor", "porte", "grupo", "sinais"].map((k): [string, (j: any) => any, string] => [`empresa.${k}`, (j) => j.empresas[0], k]),
-    ...["codigo", "subtipo", "data", "valido_ate", "evidencia", "pessoa"].map((k): [string, (j: any) => any, string] => [
-      `sinal.${k}`,
-      (j) => j.empresas[0].sinais[0],
-      k,
+  // Cada campo do contrato, faltando e com o tipo trocado: no primeiro item de cada lista e num que não é o primeiro (a
+  // última empresa, o segundo sinal da Beta), para a conferência não poder olhar só o começo.
+  type Dono = (j: any) => any;
+  const beta: Dono = (j) => j.empresas[1].sinais[1];
+  const donos: Array<[string, Dono, string[]]> = [
+    ["raiz", (j) => j, ["versao", "dia", "contagens", "empresas"]],
+    ["contagens", (j) => j.contagens, ["por_grupo", "por_sinal"]],
+    ...[0, -1].flatMap((n): Array<[string, Dono, string[]]> => [
+      [`por_grupo.at(${n})`, (j) => j.contagens.por_grupo.at(n), ["grupo", "empresas", "com_sinal", "sem_sinal"]],
+      [`por_sinal.at(${n})`, (j) => j.contagens.por_sinal.at(n), ["codigo", "sinais", "empresas"]],
+      [`empresas.at(${n})`, (j) => j.empresas.at(n), ["nome", "setor", "porte", "grupo", "sinais"]],
     ]),
-    ...["nome", "cargo", "linkedin"].map((k): [string, (j: any) => any, string] => [`pessoa.${k}`, (j) => j.empresas[0].sinais[0].pessoa, k]),
+    ...([["Alfa, 1º sinal", (j) => j.empresas[0].sinais[0]], ["Beta, 2º sinal", beta]] as Array<[string, Dono]>).flatMap(
+      ([nome, dono]): Array<[string, Dono, string[]]> => [
+        [nome, dono, ["codigo", "subtipo", "data", "valido_ate", "evidencia", "pessoa"]],
+        [`${nome}, pessoa`, (j) => dono(j).pessoa, ["nome", "cargo", "linkedin"]],
+      ],
+    ),
   ];
+  const campos = donos.flatMap(([nome, dono, ks]) => ks.map((k): [string, Dono, string] => [`${nome}: ${k}`, dono, k]));
+
+  it("os itens que não são o primeiro existem nos dados de exemplo", () => {
+    const j = copia();
+    expect([j.contagens.por_grupo.length, j.contagens.por_sinal.length, j.empresas.length].every((n) => n > 1)).toBe(true);
+    expect([j.empresas[1].nome, beta(j).pessoa.nome]).toEqual(["Empresa Exemplo Beta", "Pessoa Exemplo Dois"]);
+  });
+
   it.each(campos)("%s: faltar ou mudar de tipo é formato inválido", (_nome, dono, campo) => {
     expect(() => lerSinaisDoDia(copia())).not.toThrow();
     const sem = copia();
