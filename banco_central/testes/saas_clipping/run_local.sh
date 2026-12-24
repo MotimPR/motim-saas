@@ -228,7 +228,7 @@ esac
 case " $ensaios " in *" 7 "*)
   # A saas_clipping_7 (MOT-541) vem depois da 6, na mesma chamada. Antes dela, a trava: com medição gravada, ela recusa.
   case " $ensaios " in *" 6 "*) ;; *) echo "o ensaio 7 pede o 6 na mesma chamada: run_local.sh 6 7"; exit 2 ;; esac
-  mig7="${MIGRACAO7:-$mig/a_aplicar/saas_clipping_7_site_do_veiculo.sql}"
+  mig7="${MIGRACAO7:-$mig/20261224040721_saas_clipping_7_site_do_veiculo.sql}"
   if saida="$({ printf "begin;\ninsert into clipping.veiculo_audiencia (veiculo_id, metrica, mes_referencia, valor, fonte) select min(id), 'visitas', '2026-01-01', 1, 'semrush' from clipping.veiculos;\n"
                 cat "$mig7"; printf '\nrollback;\n'; } | rodar 2>&1)" || ! printf '%s' "$saida" | grep -q "MOT-541: já há medição gravada"; then
     echo "TRAVA saas_clipping_7: NÃO RECUSOU a tabela com medição"; rc=1

@@ -155,7 +155,7 @@ bash banco_central/testes/saas_clipping/run_local.sh 6        # ensaio 6 (saas_c
 python -I banco_central/testes/saas_clipping/mutantes_6.py    # um container só, um banco clonado por mutante
 ```
 
-**Site dos veículos** (`saas_clipping_7_site_do_veiculo`, MOT-541; `migracoes/a_aplicar/saas_clipping_7_site_do_veiculo.sql`, a aplicar depois da 6 e antes da primeira medição: com medição gravada, ela recusa). Decisões do Felipe de 23/12/2026:
+**Site dos veículos** (`saas_clipping_7_site_do_veiculo`, MOT-541; `migracoes/20261224040721_saas_clipping_7_site_do_veiculo.sql`, aplicada em 24/12/2026). Decisões do Felipe de 23/12/2026:
 
 - `clipping.veiculos` ganha o site, como foi preenchido (`automatico` ou `confirmado` por pessoa), quando e por quem. Confirmado e sem site quer dizer que o veículo não tem site próprio. Rede social, encurtador, Drive e plataforma de blog sem o nome do blog não valem como site;
 - `clipping.corrigir_site_do_veiculo(veiculo, site)`: a correção, só para membro. As medições do site antigo ficam guardadas e saem da conta, também nos meses passados;
