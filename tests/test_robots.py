@@ -1,7 +1,8 @@
 """A leitura do robots.txt, uma só para os robôs (MOT-579): o que o leitor padrão leria como permissão não vale.
 
 Só dado inventado. Em cada forma de ``PROIBIDAS`` o site proíbe tudo e o ``urllib.robotparser``, sozinho, responde
-que pode.
+que pode ou cai com erro. Medido no Python 3.14.5, com as 18 formas: responde que pode em 15, cai em 2 (os dois
+valores com dígito que não é número) e proíbe em 1, a do endereço, que só derruba o leitor do 3.12.
 """
 
 from __future__ import annotations
