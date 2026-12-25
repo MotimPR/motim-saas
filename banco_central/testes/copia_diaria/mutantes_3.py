@@ -76,6 +76,7 @@ MUTANTES = [
     ("toda_resposta_sem_analise", "             and texto_sem_conexao(t#>>'{resposta,texto}') then\n", "             then\n"),
     ("resposta_vira_anotacao", JA_RESPONDEU, JA_RESPONDEU.replace("then vr.tipo", "then v_tipo")),
     ("humana_perde_com_a_analise_apagada", JA_RESPONDEU, "when"),
+    ("humana_nunca_muda", JA_RESPONDEU, JA_RESPONDEU.replace("v_tipo = 'registro_time' and ", "")),
     ("automatica_nao_vira_anotacao", JA_RESPONDEU, JA_RESPONDEU.replace(" and vr.tipo = 'humana'", "")),
     ("resposta_depois_da_anotacao_escondida", "                          " + VIROU_RESPOSTA + "\n", ""),
     ("anotacao_reclassifica_o_ajuste_a_mao", VIROU_RESPOSTA, "when texto_sem_conexao(vr.resumo) then v_tipo"),
@@ -88,6 +89,7 @@ MUTANTES = [
     ("sem_checar_o_mot_471", "::regprocedure)) = 0 then", "::regprocedure)) < 0 then"),
     ("trava_sem_cargas", TRAVA, "lock table banco_central.respostas in"),
     ("trava_sem_respostas", TRAVA, "lock table banco_central.cargas in"),
+    ("trava_que_bloqueia_a_leitura", "in share row exclusive mode;", "in access exclusive mode;"),
     # a correção: as travas
     ("sem_trava_da_lista", "  if v_ids <> c_ids then", "  if false then"),
     ("lista_so_pelo_tamanho", "  if v_ids <> c_ids then", "  if cardinality(v_ids) < 28 then"),
@@ -112,6 +114,7 @@ MUTANTES = [
     ("apaga_o_texto", "set tipo = 'registro_time' where id = any (c_ids);", "set tipo = 'registro_time', resumo = null where id = any (c_ids);"),
     ("sem_usuario", "  perform set_config('app.usuario', 'migração repositorio_19 (MOT-540)', true);\n", ""),
     ("sem_origem", "  perform set_config('app.origem', 'repositorio_19: sem conexão não é resposta', true);\n", ""),
+    ("metade_corrigida_passa", "r.tipo = 'registro_time') = cardinality(c_ids) then", "r.tipo = 'registro_time') > 0 then"),
     ("segunda_vez_para", "    raise notice 'repositorio_19: as % linhas já estão corrigidas; nada a fazer', cardinality(c_ids);\n    return;\n", ""),
 ]
 

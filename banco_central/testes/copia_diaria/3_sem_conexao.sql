@@ -29,10 +29,24 @@ select set_config('teste.mig', :'mig', false) is not null as migracao_lida \gset
   \quit 3
 \endif
 
--- a função da carga como era antes: desfaz, no texto dela, cada troca escrita no arquivo da migração
+-- vazio no mutantes_3.py, que monta a cadeia sem a repositorio_23
+\set mig23 `cat "$MIGRACAO_23" 2> /dev/null || true`
+select set_config('teste.mig23', :'mig23', false) is not null as migracao_23_lida \gset
+
+-- a função da carga como era antes: desfaz, no texto dela, cada troca escrita no arquivo da migração. A repositorio_23
+-- (MOT-545) muda os mesmos trechos e sai primeiro; ela volta depois do caso 1, para a cópia rodar com a função da cadeia
 do $t$
 declare f regprocedure := 'banco_central.carga_central_diaria(jsonb,text,integer)'; d text := pg_get_functiondef(f); m text[]; n int := 0;
 begin
+  perform set_config('teste.funcao_da_cadeia', d, false);
+  if position('MOT-545' in d) > 0 then
+    for m in select regexp_matches(current_setting('teste.mig23'), '\[\$v\$(.*?)\$v\$,\s*\$n\$(.*?)\$n\$\]', 'g') loop
+      if position(m[2] in d) = 0 then raise exception 'FALHOU (preparo): a função não tem a troca % da repositorio_23', n + 1; end if;
+      d := replace(d, m[2], m[1]); n := n + 1;
+    end loop;
+    if position('MOT-545' in d) > 0 then raise exception 'FALHOU (preparo): sobrou a repositorio_23 depois de % trocas', n; end if;
+    n := 0;
+  end if;
   perform set_config('teste.funcao_nova', d, false);
   for m in select regexp_matches(current_setting('teste.mig'), '\[\$v\$(.*?)\$v\$,\s*\$n\$(.*?)\$n\$\]', 'g') loop
     if position(m[2] in d) = 0 then raise exception 'FALHOU (preparo): a função não tem a troca %', n + 1; end if;
@@ -204,7 +218,7 @@ end $t$;
 -- caso 1: a correção
 do $t$
 declare
-  v_fila jsonb; v_antes jsonb; v_aud bigint; n bigint; v_id bigint;
+  v_fila jsonb; v_antes jsonb; v_aud bigint; n bigint; v_id bigint; v_msg text;
 begin
   v_fila := pg_temp.fila();
   if (select count(*) from jsonb_object_keys(v_fila)) <> 29 or pg_temp.responderam(v_fila) <> 29 or pg_temp.funil('superminas') <> 29 then
@@ -219,6 +233,15 @@ begin
   if pg_get_functiondef('banco_central.carga_central_diaria(jsonb,text,integer)'::regprocedure) <> current_setting('teste.funcao_nova') then
     raise exception 'FALHOU caso 1: a função trocada junto com o dado não é a mesma da cadeia';
   end if;
+  -- a trava não para quem lê: outra sessão conta as respostas e as cargas com a migração ainda aberta
+  perform teste_540.dblink_connect('leitora', format('dbname=%s user=%s host=%s port=%s', current_database(), session_user,
+    split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port')));
+  perform teste_540.dblink_exec('leitora', 'set lock_timeout = ''300ms''');
+  begin
+    select x into n from teste_540.dblink('leitora', 'select (select count(*) from banco_central.respostas) + (select count(*) from banco_central.cargas)') t(x bigint);
+  exception when lock_not_available then raise exception 'FALHOU caso 1: a migração bloqueia a leitura';
+  end;
+  perform teste_540.dblink_disconnect('leitora');
 
   v_fila := pg_temp.fila();
   if (select count(*) from jsonb_object_keys(v_fila)) <> 29 or pg_temp.responderam(v_fila) <> 1 or v_fila -> 'Velha respondeu' <> 'true' then
@@ -246,6 +269,19 @@ begin
   if exists (select 1 from banco_central.auditoria where id > v_aud) then raise exception 'FALHOU caso 1: a segunda vez mudou algo'; end if;
   update banco_central.respostas set resumo = 'Pode me ligar na terça' where resumo = 'Sem conexão' and tipo = 'humana';
 
+  -- com a correção pela metade, a segunda vez para, em vez de dizer que não há nada a fazer
+  begin
+    update banco_central.respostas set tipo = 'humana' where id = 110;
+    begin
+      execute current_setting('teste.mig');
+      v_msg := 'sem erro';
+    exception when raise_exception then v_msg := sqlerrm;
+    end;
+    if v_msg not like 'repositorio_19: %fora da lista medida%nada mudou' then raise exception 'FALHOU caso 1: a correção pela metade passou (%)', v_msg; end if;
+    raise exception using errcode = 'P0540', message = 'desfaz a metade';
+  exception when sqlstate 'P0540' then null;
+  end;
+
   -- a auditoria desfaz
   begin
     select id into v_id from banco_central.auditoria where tabela = 'respostas' and operacao = 'UPDATE' and chave ->> 'id' = '110' order by id desc limit 1;
@@ -256,6 +292,9 @@ begin
   end;
   raise notice 'MOT-540: caso 1 passou (correção: Fila e funil de 29 para 1)';
 end $t$;
+
+-- daqui em diante, a função da cadeia inteira
+do $t$ begin execute current_setting('teste.funcao_da_cadeia'); end $t$;
 
 -- casos 3 e 4: a cópia, dois dias iguais
 create table pg_temp.dia1 as
@@ -283,7 +322,7 @@ select case when g = 30 then jsonb_set(j, '{toques,0,resposta,interesse}', '"int
     (19, 'Conexão só',  'Conexão', null, 'humana'),
     (20, 'Termina',     'Desculpe, fiquei sem conexão', null, 'humana'),
     -- a análise fora dos começos de frase que a função reconhece
-    (21, 'Recusou livre', 'Sem conexão', 'Não quer ser contatado', 'humana'),
+    (21, 'Recusou livre', 'Sem conexão', 'Pediu para encerrar o assunto', 'humana'),
     (22, 'Quer reunião',  'Sem conexão', 'Quer reunião na quinta', 'humana'),
     (23, 'Confirmou',     'Sem conexão', 'Reunião confirmada', 'humana'),
     (24, 'Com data',      'Sem conexão', null, 'registro_time'),
@@ -292,7 +331,9 @@ select case when g = 30 then jsonb_set(j, '{toques,0,resposta,interesse}', '"int
     (27, 'Análise vazia', 'Sem conexão', '  ', 'registro_time'),
     (28, 'Não quero dois', 'Não quero', 'Sem interesse', 'humana'),
     (29, 'Mudou de ideia', 'Não quero', 'Sem interesse', 'humana'),
-    (30, 'Só interesse',  'Sem conexão', null, 'humana')) x(g, nome, texto, analise, esperado)) y;
+    (30, 'Só interesse',  'Sem conexão', null, 'humana'),
+    (31, 'Voltou',        'Pode falar comigo', null, 'humana'),
+    (32, 'De férias',     'Falo na volta', null, 'humana')) x(g, nome, texto, analise, esperado)) y;
 
 do $t$
 declare
@@ -348,7 +389,9 @@ select * from (values
     (23, 'Confirmou',    'Sem conexão', null, false, 'humana', 'quem confirmou, com a análise apagada'),
     (26, 'Não quero',    'Sem conexão', null, false, 'humana', 'o "não quero" cuja célula virou "sem conexão"'),
     (28, 'Não quero dois', 'Não quero', null, false, 'humana', 'o "não quero" com a análise apagada'),
-    (29, 'Mudou de ideia', 'Vamos conversar', 'Aceitou conversar', false, 'humana', 'quem mudou de ideia')
+    (29, 'Mudou de ideia', 'Vamos conversar', 'Aceitou conversar', false, 'humana', 'quem mudou de ideia'),
+    (31, 'Voltou',       'Pode falar comigo', 'Falha de entrega', false, 'falha_entrega', 'a resposta que a análise diz ser falha'),
+    (32, 'De férias',    'Falo na volta', 'Resposta automática', false, 'automatica', 'a resposta que a análise diz ser automática')
   ) x(g, nome, texto, analise, com_data, esperado, porque);
 
 do $t$

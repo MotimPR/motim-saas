@@ -32,6 +32,11 @@ MIGRACAO_21=$(ls "$AQUI"/../../migracoes/*_repositorio_21_*.sql "$AQUI"/../../mi
 [ -n "$MIGRACAO_21" ] || { echo "FALHOU: não achei a migração repositorio_21"; exit 1; }
 export MIGRACAO_21
 
+# o 6_nao_quero_e_aviso.sql executa o arquivo da repositorio_23, para provar as travas; o 3_sem_conexao.sql desfaz as trocas dela
+MIGRACAO_23=$(ls "$AQUI"/../../migracoes/*_repositorio_23_*.sql "$AQUI"/../../migracoes/a_aplicar/repositorio_23_*.sql 2> /dev/null | head -1 || true)
+[ -n "$MIGRACAO_23" ] || { echo "FALHOU: não achei a migração repositorio_23"; exit 1; }
+export MIGRACAO_23
+
 falhas=0
 for t in "$AQUI"/[1-9]_*.sql; do
   [ -f "$t" ] || continue
