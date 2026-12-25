@@ -6,10 +6,11 @@
 //   2. Texto livre do HubSpot (título, nota, descrição, assunto ou corpo de e-mail, nome do negócio) não é pedido e não
 //      sai daqui: PROPRIEDADES é a lista inteira do que se pede, e a saída é montada campo a campo, com valor conferido.
 //   3. A tarefa de contato bloqueado sai inteira, das listas e das contagens: opt-out do HubSpot (hs_email_optout),
-//      quer_conversar_com_a_motim diferente de "sim", pessoa de cockpit.pessoas_bloqueadas(), chave com lápide, contato
+//      quer_conversar_com_a_motim diferente de "sim", base legal recusada na RD Station (rd_base_legal), pessoa de
+//      cockpit.pessoas_bloqueadas(), chave com lápide, contato
 //      que não deu para ler e tarefa com contatos demais. Na dúvida, sai. O modelo recebe o mesmo que receberia se a
 //      tarefa não existisse. O contato que o HubSpot bloqueia também é conferido no banco: a pessoa com que ele casa
-//      fica bloqueada para os outros cadastros dela no HubSpot. E se um dos dois sinais nem vem na resposta do HubSpot
+//      fica bloqueada para os outros cadastros dela no HubSpot. E se um dos três sinais nem vem na resposta do HubSpot
 //      (propriedade renomeada ou arquivada), a ferramenta não lê.
 //   4. Contato sem par no banco só soma em sem_pessoa_no_banco. Nenhum dado dele vai ao modelo.
 //   5. Total só com leitura completa. Na leitura parcial a saída não tem total nenhum, só "lidas" e o aviso. As
@@ -39,7 +40,7 @@ export const PROPRIEDADES = {
   tarefas: ["hs_task_type", "hs_task_status", "hs_timestamp", "hubspot_owner_id", "hs_task_sequence_id"],
   contatos: [
     "email", "hs_additional_emails", "hs_linkedin_url", "heyreachliurl", "lemlistlinkedinurl", "linkedin_profile_link",
-    "hs_email_optout", "quer_conversar_com_a_motim",
+    "hs_email_optout", "quer_conversar_com_a_motim", "rd_base_legal",
   ],
   negocios: ETAPAS.map((e) => e.data),
 } as const;
@@ -240,13 +241,20 @@ const texto = (v: unknown, teto: number): string | null => {
   return t && t.length <= teto ? t : null;
 };
 
-// Os dois sinais de bloqueio do HubSpot. Na dúvida (valor que não é o esperado, ou sinal que nem veio), bloqueia.
-export const SINAIS_DE_BLOQUEIO = ["hs_email_optout", "quer_conversar_com_a_motim"] as const;
+// Os três sinais de bloqueio do HubSpot. Na dúvida (valor que não é o esperado, ou sinal que nem veio), bloqueia.
+// rd_base_legal é a base legal que veio da RD Station na migração: "recusado" é pedido da pessoa e bloqueia para
+// sempre, como o opt-out (MOT-308). As três bases que valem e o campo vazio passam; qualquer outro valor bloqueia.
+// Este sinal é lido aqui porque quase nenhum contato recusado tem pessoa no banco: sem ele o contato sairia como
+// "sem par", ou casaria pelo LinkedIn com um cadastro livre.
+export const SINAIS_DE_BLOQUEIO = ["hs_email_optout", "quer_conversar_com_a_motim", "rd_base_legal"] as const;
+export const BASES_LEGAIS_QUE_PASSAM: readonly unknown[] = ["consentimento", "legitimo_interesse", "contrato_preexistente"];
 export function bloqueadoNoHubspot(p: Record<string, unknown>): boolean {
   const optout = p.hs_email_optout;
   if (!(optout === null || optout === "" || optout === "false" || optout === false)) return true;
   const quer = p.quer_conversar_com_a_motim;
-  return !(quer === null || quer === "" || quer === "sim");
+  if (!(quer === null || quer === "" || quer === "sim")) return true;
+  const base = p.rd_base_legal;
+  return !(base === null || base === "" || BASES_LEGAIS_QUE_PASSAM.includes(base));
 }
 
 // Os contatos, com o que serve para casar e para bloquear. Contato pedido que não voltou fica fora do mapa, e quem usa
@@ -260,7 +268,7 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal)
     for (const r of registros(corpo)) {
       if (!pedidos.has(r.id)) continue; // contato que ninguém pediu não entra
       const p = r.propriedades;
-      // Os dois sinais têm de vir na resposta, nem que vazios. Propriedade que sumiu do HubSpot (renomeada, arquivada)
+      // Os três sinais têm de vir na resposta, nem que vazios. Propriedade que sumiu do HubSpot (renomeada, arquivada)
       // não é "sem bloqueio": é resposta que não serve, e a ferramenta não lê.
       if (!SINAIS_DE_BLOQUEIO.every((s) => s in p)) throw invalida();
       // Valor que não dá para conferir no banco (não é texto, é longo demais, ou são e-mails demais) não é ignorado:

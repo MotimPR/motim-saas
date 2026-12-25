@@ -62,12 +62,21 @@ begin
   r := saas_chat.chat_gravar_resposta(p, v, t, pes, '[]', 1, 1, 1, 1, 0.001, 'claude-sonnet-5-6', 'end_turn');
   perform pg_temp.dono(); return r;
 end $$;
--- a conferência, como a conta p, na pergunta q: o JSON, ou nulo se vieram zero linhas
+-- a conferência, como a conta p, na pergunta q: o JSON, ou nulo se vieram zero linhas. A chamada que dá erro não
+-- derruba o ensaio: fica registrada em 'erro' (caso que não existe, então o ensaio original falha) e devolve nulo, e
+-- o caso que esperava a resposta falha pela comparação. Sem isso, o mutante que faz a função dar erro abortava tudo
+-- na primeira chamada e nunca chegava ao caso que tem de pegá-lo
 create function pg_temp.conf(p uuid, q bigint, c jsonb) returns jsonb language plpgsql as $$
 declare j jsonb; n int;
 begin
-  perform pg_temp.sou(p);
-  select count(*), min(x.conferencia::text)::jsonb into n, j from cockpit.conferir_contatos_do_hubspot(q, c) x;
+  begin
+    perform pg_temp.sou(p);
+    select count(*), min(x.conferencia::text)::jsonb into n, j from cockpit.conferir_contatos_do_hubspot(q, c) x;
+  exception when others then
+    perform pg_temp.dono();
+    perform pg_temp.ok('erro', false, sqlstate || ' ' || sqlerrm);
+    return null;
+  end;
   perform pg_temp.dono();
   if n > 1 then raise exception 'a conferência devolveu % linhas', n; end if;
   return j;

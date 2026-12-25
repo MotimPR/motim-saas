@@ -59,7 +59,7 @@ const LINK = "CANARIO-LINK";
 // O HubSpot simulado ---------------------------------------------------------------------------------------------------
 
 type T = { id: string; vence: string | null; tipo?: string | null; dono?: string | null; seq?: string | null; status?: string; contatos?: string[]; paginada?: boolean };
-type C = { id: string; email?: unknown; outros?: unknown; linkedin?: unknown; heyreach?: unknown; optout?: unknown; quer?: unknown; ausente?: boolean; omite?: string[] }; // omite = propriedades que nem vêm na resposta
+type C = { id: string; email?: unknown; outros?: unknown; linkedin?: unknown; heyreach?: unknown; optout?: unknown; quer?: unknown; base?: unknown; ausente?: boolean; omite?: string[] }; // omite = propriedades que nem vêm na resposta
 type Mundo = { tarefas: T[]; contatos: C[]; donos: Record<string, unknown>[]; negocios: { id: string; agendou?: string; entrou?: string; perdeu?: string }[] };
 type Banco = Record<string, { situacao: "pode"; pessoa: { id: number; nome: string; cargo: string | null; empresa: string | null } } | { situacao: "bloqueada" }>;
 type Op = {
@@ -196,7 +196,7 @@ function simulado(m: Mundo, rota: string, corpo: J, op: Op): [number, unknown] {
         continue;
       }
       const tudo: Record<string, unknown> = {
-        email: c.email, hs_additional_emails: c.outros, hs_linkedin_url: c.linkedin, heyreachliurl: c.heyreach, hs_email_optout: c.optout, quer_conversar_com_a_motim: c.quer,
+        email: c.email, hs_additional_emails: c.outros, hs_linkedin_url: c.linkedin, heyreachliurl: c.heyreach, hs_email_optout: c.optout, quer_conversar_com_a_motim: c.quer, rd_base_legal: c.base,
       };
       results.push({
         id, properties: {
@@ -365,6 +365,9 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
     ["não quer conversar com a Motim", com({ quer: "nao" }), BANCO, true],
     ["quer conversar com valor que não é o esperado", com({ quer: "talvez" }), BANCO, true],
     ["quer conversar que não é texto", com({ quer: 0 }), BANCO, true],
+    ["base legal recusada na RD Station", com({ base: "recusado" }), BANCO, true],
+    ["base legal com valor que não é o esperado", com({ base: "outra_base" }), BANCO, true],
+    ["base legal que não é texto", com({ base: 0 }), BANCO, true],
     ["bloqueada no banco", com({}), { ...BANCO, [CB]: { situacao: "bloqueada" } }, true],
     ["contato que o HubSpot não devolveu", com({ ausente: true }), BANCO, false],
     ["contato que não existe", com(null), BANCO, false],
@@ -388,6 +391,8 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
     ["sem os sinais", com({})], ["com os sinais liberando", com({ optout: "false", quer: "sim" })], ["com os sinais vazios", com({ optout: "", quer: "" })],
     ["opt-out falso como booleano", com({ optout: false, quer: null })], ["cinco contatos", com({}, { contatos: seis.slice(0, 5) })],
     ["dez e-mails", com({ outros: onze.split(";").slice(0, 9).join(";") })],
+    ["base legal de consentimento", com({ base: "consentimento" })], ["base legal de legítimo interesse", com({ base: "legitimo_interesse" })],
+    ["base legal de contrato", com({ base: "contrato_preexistente" })], ["base legal vazia", com({ base: "" })],
   ];
   for (const [caso, m] of livres) {
     const x = await rodar("hubspot_tarefas", {}, m);
@@ -403,13 +408,18 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
   const repetida = await rodar("hubspot_tarefas", {}, com({ optout: "true" }), { ...BANCO, [CB]: BANCO[C1] });
   assert(repetida.r.ok && repetida.r.texto === semAsDoC1.r.texto, `a mesma pessoa duas vezes no HubSpot\n  veio:     ${repetida.r.texto}\n  esperado: ${semAsDoC1.r.texto}`);
   igual(repetida.r.pessoas, semAsDoC1.r.pessoas);
+  // o mesmo com a base legal recusada: o cadastro recusado casa com a pessoa do C1, e as tarefas do C1 saem junto
+  const recusada = await rodar("hubspot_tarefas", {}, com({ base: "recusado" }), { ...BANCO, [CB]: BANCO[C1] });
+  igual([recusada.r.ok, recusada.r.texto, recusada.r.pessoas], [true, semAsDoC1.r.texto, semAsDoC1.r.pessoas]);
   // o controle: os dois cadastros sem bloqueio nenhum aparecem
   const semBloqueio = await rodar("hubspot_tarefas", {}, com({}), { ...BANCO, [CB]: BANCO[C1] });
   igual([semBloqueio.saida?.vencem_no_dia.total, semBloqueio.saida?.atrasadas.total, semBloqueio.r.pessoas], [5, 3, [11, 12]]);
 
   // o sinal de bloqueio que nem veio na resposta (propriedade renomeada ou arquivada no HubSpot): a ferramenta não lê,
   // em vez de tratar todo mundo como livre
-  for (const sinal of SINAIS_DE_BLOQUEIO) {
+  const sinais = ["hs_email_optout", "quer_conversar_com_a_motim", "rd_base_legal"];
+  igual([...SINAIS_DE_BLOQUEIO], sinais);
+  for (const sinal of sinais) {
     const m = mundo();
     m.contatos[1].omite = [sinal];
     const x = await rodar("hubspot_tarefas", {}, m);
@@ -423,15 +433,23 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
   });
   igual([intruso.r.texto, JSON.stringify(intruso.b.chamadas).includes("880000999")], [base.r.texto, false]);
 
-  const o = null, q = null; // os dois sinais vazios
+  // o contato livre tem os três sinais vazios. Cada linha mexe num sinal só, para o bloqueio ser daquele sinal
+  const livre = { hs_email_optout: null, quer_conversar_com_a_motim: null, rd_base_legal: null };
   for (const [p, bloqueia] of [
-    [{ hs_email_optout: o, quer_conversar_com_a_motim: q }, false], [{ hs_email_optout: "false", quer_conversar_com_a_motim: "sim" }, false],
-    [{ hs_email_optout: false, quer_conversar_com_a_motim: "" }, false], [{ hs_email_optout: "", quer_conversar_com_a_motim: q }, false],
-    [{ hs_email_optout: "true", quer_conversar_com_a_motim: q }, true], [{ hs_email_optout: "TRUE", quer_conversar_com_a_motim: q }, true], [{ hs_email_optout: 1, quer_conversar_com_a_motim: q }, true],
-    [{ hs_email_optout: "false", quer_conversar_com_a_motim: "nao" }, true], [{ hs_email_optout: o, quer_conversar_com_a_motim: "Sim" }, true], [{ hs_email_optout: o, quer_conversar_com_a_motim: ["sim"] }, true],
-    // o sinal que não veio bloqueia: sem ele não dá para dizer que a pessoa está livre
-    [{}, true], [{ quer_conversar_com_a_motim: "sim" }, true], [{ hs_email_optout: "false" }, true],
-  ] as [Record<string, unknown>, boolean][]) igual(bloqueadoNoHubspot(p), bloqueia, JSON.stringify(p));
+    [{}, false], [{ hs_email_optout: "false", quer_conversar_com_a_motim: "sim", rd_base_legal: "" }, false],
+    [{ hs_email_optout: false, quer_conversar_com_a_motim: "" }, false], [{ hs_email_optout: "" }, false],
+    [{ hs_email_optout: "true" }, true], [{ hs_email_optout: "TRUE" }, true], [{ hs_email_optout: 1 }, true],
+    [{ hs_email_optout: "false", quer_conversar_com_a_motim: "nao" }, true], [{ quer_conversar_com_a_motim: "Sim" }, true], [{ quer_conversar_com_a_motim: ["sim"] }, true],
+    // a base legal que veio da RD Station: as três que valem passam; "recusado" e qualquer outro valor bloqueiam
+    [{ rd_base_legal: "consentimento" }, false], [{ rd_base_legal: "legitimo_interesse" }, false], [{ rd_base_legal: "contrato_preexistente" }, false],
+    [{ rd_base_legal: "recusado" }, true], [{ rd_base_legal: "Recusado" }, true], [{ rd_base_legal: "Consentimento" }, true], [{ rd_base_legal: "outra_base" }, true],
+    [{ rd_base_legal: ["consentimento"] }, true], [{ rd_base_legal: 0 }, true], [{ rd_base_legal: false }, true],
+  ] as [Record<string, unknown>, boolean][]) igual(bloqueadoNoHubspot({ ...livre, ...p }), bloqueia, JSON.stringify(p));
+  // o sinal que não veio bloqueia, mesmo com os outros dois liberando: sem ele não dá para dizer que a pessoa está livre
+  igual(bloqueadoNoHubspot({}), true);
+  const liberando: Record<string, unknown> = { hs_email_optout: "false", quer_conversar_com_a_motim: "sim", rd_base_legal: "consentimento" };
+  igual(bloqueadoNoHubspot(liberando), false);
+  for (const sinal of sinais) igual(bloqueadoNoHubspot(Object.fromEntries(Object.entries(liberando).filter(([k]) => k !== sinal))), true, `sem ${sinal}`);
 });
 
 teste("hubspot canário: título, corpo, assunto de e-mail, nome e contato do HubSpot não chegam ao modelo, à tela, ao log nem ao registro", async () => {
@@ -460,7 +478,7 @@ teste("hubspot pedido: só as propriedades da lista, só os endereços fixos, e 
   // a lista inteira do que se pede ao HubSpot. Mudou aqui, mudou o que a function lê de lá: revisar o filtro de LGPD
   igual(PROPRIEDADES, {
     tarefas: ["hs_task_type", "hs_task_status", "hs_timestamp", "hubspot_owner_id", "hs_task_sequence_id"],
-    contatos: ["email", "hs_additional_emails", "hs_linkedin_url", "heyreachliurl", "lemlistlinkedinurl", "linkedin_profile_link", "hs_email_optout", "quer_conversar_com_a_motim"],
+    contatos: ["email", "hs_additional_emails", "hs_linkedin_url", "heyreachliurl", "lemlistlinkedinurl", "linkedin_profile_link", "hs_email_optout", "quer_conversar_com_a_motim", "rd_base_legal"],
     negocios: ["hs_v2_date_entered_1427905129", "hs_v2_date_entered_1427905130", "hs_v2_date_entered_1427905134"],
   });
   igual(Object.values(ROTAS).map((r) => `${r.metodo} ${r.caminho}`), [

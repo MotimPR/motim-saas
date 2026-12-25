@@ -150,7 +150,11 @@ M = [
     ("histórico sem bloqueio bloqueia pelo e-mail", "b7", "on hc.emails @> array[e.email]\n     where hc.bloqueio is not null", "on hc.emails @> array[e.email]"),
     ("histórico sem bloqueio bloqueia pelo perfil", "b7", "on hc.chave_linkedin = s.chave\n     where hc.bloqueio is not null", "on hc.chave_linkedin = s.chave"),
     ("sem o não quero pela chave de contato", "b8", "\n    union\n    select k.n from c_chave k\n      join banco_central.inscricoes i on i.chave_contato = k.chave\n      join banco_central.v_respostas r on r.inscricao_id = i.id\n     " + NAO, "),"),
-    ("resposta excluída bloqueia", "b8", NAO, "where r.interesse = 'nao'),"),
+    # tirar só o "excluido_em is null" não muda nada, porque a v_respostas já deixa as excluídas de fora (mutante
+    # equivalente, visto em 25/12: sobreviveu sem caso nenhum falhar). O que tem de morrer é ler as respostas sem a
+    # visão e sem o filtro
+    ("resposta excluída bloqueia", "b8", "join banco_central.v_respostas r on r.inscricao_id = i.id\n     " + NAO,
+     "join banco_central.respostas r on r.inscricao_id = i.id\n     where r.interesse = 'nao'),"),
     ("qualquer resposta bloqueia", "b8", NAO, "where r.excluido_em is null),"),
     ("endereço que não é perfil passa", "b9", "    select c.n from c where c.sem_perfil\n    union\n", ""),
     ("endereço em branco bloqueia", "b9", "from jsonb_array_elements(o.c -> 'linkedin') v where btrim(v #>> '{}') <> '') z) y),", "from jsonb_array_elements(o.c -> 'linkedin') v) z) y),"),
