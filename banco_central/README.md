@@ -255,13 +255,13 @@ python -I banco_central/testes/cockpit_chat/ponta_a_ponta.py
 
 ### O chat lê o HubSpot (MOT-563)
 
-A `cockpit_10_conferir_contatos_do_hubspot` (em `a_aplicar/`) cria uma função, `cockpit.conferir_contatos_do_hubspot(pergunta, contatos)`, e não muda nada que já existe. A function `cockpit-chat` lê tarefas no HubSpot e, antes de mandar qualquer coisa ao modelo, pergunta a ela, de cada contato (até 300 por chamada, só com o id, os e-mails e os endereços de LinkedIn):
+A `cockpit_10_conferir_contatos_do_hubspot` (em `a_aplicar/`) cria uma função, `cockpit.conferir_contatos_do_hubspot(pergunta, contatos)`, e não muda nada que já existe. A function `cockpit-chat` lê tarefas no HubSpot e, antes de mandar qualquer coisa ao modelo, pergunta a ela, de cada contato (até 300 por chamada, só com o id, os e-mails e os endereços de LinkedIn; vão também os contatos que o HubSpot bloqueia, para a pessoa com que eles casam ficar bloqueada para os outros cadastros dela):
 
 - **`pode`:** o contato é uma pessoa do banco e não está bloqueado. Volta a pessoa, com nome, cargo e empresa **do banco**. Nome de pessoa nunca vem do HubSpot.
 - **`bloqueada`:** o contato não aparece, nem em contagem, e o motivo não volta. Vale para quem casa com alguém de `cockpit.pessoas_bloqueadas()`, quem tem lápide (as duas versões do hash), quem está no histórico com bloqueio, quem respondeu "não quero" numa inscrição e quem traz um endereço de LinkedIn que não é um perfil.
 - **`sem_par`:** o contato não é ninguém do banco, ou casa com mais de uma pessoa. Só conta.
 
-Só para membro, e só com uma pergunta do chat aberta, de quem chama e não mascarada. A lápide é conferida com um hash por contato, e não um por lápide, como faz a `tem_lapide` (ressalva A2 da `cockpit_4`); o ensaio prova que a resposta é a mesma. A chave do HubSpot fica no segredo `HUBSPOT_TOKEN_LEITURA`, só de leitura; sem ela, as duas ferramentas dizem que não leram e o chat responde com o banco.
+Só para membro, e só com uma pergunta do chat de quem chama, não mascarada e aberta há menos de 3 minutos (o prazo da function mais a folga; o caso `j1` do ensaio confere a conta). A lápide é conferida com um hash por contato, e não um por lápide, como faz a `tem_lapide` (ressalva A2 da `cockpit_4`); o ensaio prova que a resposta é a mesma. A chave do HubSpot fica no segredo `HUBSPOT_TOKEN_LEITURA`, só de leitura; sem ela, as duas ferramentas dizem que não leram e o chat responde com o banco.
 
 O que as duas ferramentas leem do HubSpot: `hubspot_tarefas` traz as tarefas abertas de um dia e as atrasadas dos 30 dias anteriores (o corte da Fila de hoje; as mais antigas não são lidas, e a resposta diz isso). `hubspot_reunioes` traz só contagens do pipeline de pré-vendas, por etapa (reunião agendada, reunião realizada e negócio perdido) e por dia; não lê pessoa nenhuma, então não passa pela função acima.
 

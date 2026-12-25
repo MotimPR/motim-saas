@@ -7,11 +7,12 @@
 --   g2  anon e service_role não executam (42501); conta logada que não é membro, ou que deixou de ser com a pergunta
 --       aberta, recebe zero linhas
 --   p1  só com a pergunta aberta, de quem chama e não mascarada: a de outra pessoa do time, a fechada, a mascarada, a que
---       não existe e a nula dão zero linhas
+--       não existe e a nula dão zero linhas; a aberta há mais de 3 minutos também (a de 2 minutos ainda serve)
 --   f1  formato: o que não é lista, mais de 300, item que não é objeto, campo a mais, id que não é só dígito, listas que
 --       não são listas, mais de 10 itens, item que não é texto, texto longo e id repetido dão 22023; 300 passam
---   c1  casa com a pessoa do banco pelo id do HubSpot, pelo e-mail (de contatos e da chave, com maiúscula, espaço, mailto
---       e nome antes) e pelo perfil (a chave e o perfil gravado, com acento e com %); a pessoa vem do banco, na ordem
+--   c1  casa com a pessoa do banco pelo id do HubSpot (gravado na pessoa ou na chave hubspot:), pelo e-mail (de contatos
+--       e da chave, com maiúscula, espaço, mailto e nome antes) e pelo perfil (a chave, a chave linkedin_md5: do perfil
+--       com símbolo e o perfil gravado, com acento, com % e em maiúsculas); a pessoa vem do banco, na ordem
 --   c2  quem não é do banco e quem casa com duas pessoas saem como sem_par, sem pessoa; as contagens do casamento batem
 --   c3  a saída só tem os campos combinados; nada do que foi mandado volta; nome, cargo e empresa cortados em 200
 --   b1  opt-out            b2  exclusão marcada       b3  "não quero" numa inscrição da pessoa
@@ -108,7 +109,10 @@ insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url,
   ('linkedin:sentinela-j', 'SENTINELA J', null, null, null, null),
   ('linkedin:sentinela-k', 'SENTINELA K', null, null, null, null),
   ('linkedin:sentinela-l', 'SENTINELA L', null, null, null, null),   -- já com opt-out
-  ('linkedin:sentinela-m', 'SENTINELA M ' || repeat('n', 300), 'SENTINELA cargo ' || repeat('c', 300), null, null, null);
+  ('linkedin:sentinela-m', 'SENTINELA M ' || repeat('n', 300), 'SENTINELA cargo ' || repeat('c', 300), null, null, null),
+  ('hubspot:9300', 'SENTINELA N', null, null, null, null),                                                 -- a chave é o id do HubSpot
+  ('linkedin_md5:' || md5('linkedin:sentinela-%e2%9c%8a-no-banco'), 'SENTINELA O', null, null, null, null),   -- perfil com símbolo
+  ('salesnav:inventado-p', 'SENTINELA P', null, null, 'HTTPS://WWW.LINKEDIN.COM/IN/Sentinela-P', null);  -- perfil gravado em maiúsculas
 create function pg_temp.pes(k text) returns bigint language sql as $$ select id from banco_central.pessoas where nome like 'SENTINELA ' || k || '%' or nome like ' SENTINELA ' || k || ' ' $$;
 update banco_central.pessoas set opt_out = true where id = pg_temp.pes('L');
 insert into banco_central.contatos (pessoa_id, tipo, valor, origem, status) values
@@ -147,7 +151,7 @@ from unnest(array['anon', 'service_role']) papel;
 
 do $$
 declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; bia uuid := '00000000-0000-4000-8000-0000000000b1';
-  fora uuid := '00000000-0000-4000-8000-0000000000f1'; q bigint := (select q from aberta); f bigint; m bigint;
+  fora uuid := '00000000-0000-4000-8000-0000000000f1'; q bigint := (select q from aberta); f bigint; m bigint; v bigint;
   um jsonb := jsonb_build_array(pg_temp.ct('9001'));
 begin
   perform pg_temp.ok('g2', pg_temp.conf(ana, q, um) #>> '{contatos,0,situacao}' = 'pode', 'a ana, membro e com a pergunta aberta, não leu');
@@ -167,6 +171,12 @@ begin
   perform pg_temp.ok('p1', pg_temp.conf(ana, m, um) is null, 'pergunta mascarada');
   update saas.chat_mensagens set mascarada_em = null where id = m;
   perform pg_temp.ok('p1', pg_temp.conf(ana, m, um) is not null, 'a pergunta desmascarada não serviu');
+  -- a pergunta que ninguém fechou não serve para sempre: passou de 3 minutos, zero linhas
+  v := pg_temp.perg(ana, null, 'vai ficar velha');
+  update saas.chat_uso set aberta_em = now() - interval '2 minutes' where pergunta_id = v;
+  perform pg_temp.ok('p1', pg_temp.conf(ana, v, um) is not null, 'a pergunta aberta há 2 minutos não serviu');
+  update saas.chat_uso set aberta_em = now() - interval '4 minutes' where pergunta_id = v;
+  perform pg_temp.ok('p1', pg_temp.conf(ana, v, um) is null, 'pergunta aberta há mais de 3 minutos');
 end $$;
 
 -- f: formato
@@ -214,11 +224,17 @@ begin
     ('A', '{}', array['HTTPS://BR.LINKEDIN.COM/IN/SENTINELA-A#topo']), ('A', '{}', array['https://www.linkedin.com/in/sentinela-a/', 'https://linkedin.com/in/SENTINELA-A']),
     ('D', '{}', array['https://www.linkedin.com/in/josé-sentinela']), ('D', '{}', array['https://www.linkedin.com/in/jos%C3%A9-sentinela/']),
     ('E', '{}', array['https://www.linkedin.com/in/sentinela-e']),
+    ('O', '{}', array['https://www.linkedin.com/in/sentinela-✊-no-banco']), ('O', '{}', array['https://www.linkedin.com/in/sentinela-%E2%9C%8A-no-banco/']),
+    ('P', '{}', array['https://www.linkedin.com/in/sentinela-p']),
     ('B', array['bia.par@exemplo.test'], array['https://www.linkedin.com/in/sentinela-b'])) v(p, emails, perfis) loop
     j := pg_temp.um(pg_temp.ct('77', r.emails, r.perfis));
     perform pg_temp.ok('c1', j ->> 'situacao' = 'pode' and (j #>> '{pessoa,id}')::bigint = pg_temp.pes(r.p) and j #>> '{pessoa,nome}' = 'SENTINELA ' || r.p,
       format('%s por %s %s: %s', r.p, r.emails, r.perfis, j));
   end loop;
+  -- a pessoa cuja chave é o id do HubSpot, sem o id gravado na coluna
+  j := pg_temp.um(pg_temp.ct('9300'));
+  perform pg_temp.ok('c1', j ->> 'situacao' = 'pode' and (j #>> '{pessoa,id}')::bigint = pg_temp.pes('N'), 'pela chave hubspot: ' || j::text);
+  perform pg_temp.ok('c1', pg_temp.sit(pg_temp.ct('9399')) = 'sem_par', 'id do HubSpot que não é de ninguém casou');
   -- o telefone com cara de e-mail não casa; a ordem da saída é a da entrada
   perform pg_temp.ok('c1', pg_temp.sit(pg_temp.ct('77', array['tel.par@exemplo.test'])) = 'sem_par', 'casou pelo telefone');
   j := pg_temp.conf(ana, q, jsonb_build_array(pg_temp.ct('30', array['c.par@exemplo.test']), pg_temp.ct('10'), pg_temp.ct('9001'), pg_temp.ct('20', '{}', array['https://www.linkedin.com/in/sentinela-e'])));
@@ -242,6 +258,9 @@ begin
   perform pg_temp.ok('c2', j -> 'casamento' = '{"por_hubspot_id": 1, "por_email": 1, "por_linkedin": 1, "por_email_e_linkedin": 1, "sem_par": 2, "mais_de_uma_pessoa": 1}', 'contagens: ' || (j -> 'casamento')::text);
   perform pg_temp.ok('c2', (select array_agg(x ->> 'situacao' order by n) from jsonb_array_elements(j -> 'contatos') with ordinality t(x, n))
     = array['pode', 'pode', 'pode', 'pode', 'sem_par', 'sem_par', 'sem_par', 'bloqueada'], 'situações: ' || j::text);
+
+  j := pg_temp.conf(ana, q, jsonb_build_array(pg_temp.ct('9300'), pg_temp.ct('28', '{}', array['https://www.linkedin.com/in/sentinela-✊-no-banco'])));
+  perform pg_temp.ok('c2', j -> 'casamento' = '{"por_hubspot_id": 1, "por_email": 0, "por_linkedin": 1, "por_email_e_linkedin": 0, "sem_par": 0, "mais_de_uma_pessoa": 0}', 'contagens pela chave: ' || (j -> 'casamento')::text);
 
   -- c3: só os campos combinados, cortados; nada do que foi mandado volta
   j := pg_temp.conf(ana, q, jsonb_build_array(

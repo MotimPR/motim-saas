@@ -4,7 +4,7 @@
 // função. Os esquemas não levam dado pessoal (regra de retenção do MOT-497).
 
 import { ErroRpc, type Rpc } from "./banco.ts";
-import { FERRAMENTAS_HUBSPOT, reunioesDoHubspot, tarefasDoHubspot } from "./ferramentas_hubspot.ts";
+import { diaEmSP, FERRAMENTAS_HUBSPOT, reunioesDoHubspot, tarefasDoHubspot } from "./ferramentas_hubspot.ts";
 import { FalhaHubspot, type Hubspot } from "./hubspot.ts";
 
 // Teto do que volta ao modelo por rodada, somando as ferramentas dela.
@@ -139,6 +139,8 @@ export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: n
         const c = campos(entrada, ["de", "ate"]);
         const de = dia(c.de, "de"), ate = dia(c.ate, "ate");
         if (de > ate || (Date.parse(ate) - Date.parse(de)) / 86_400_000 > 30) throw new EntradaInvalida("o período vai de 1 a 31 dias, e o começo não pode ser depois do fim");
+        // o fim no futuro vira hoje; o começo no futuro deixaria o período de trás para frente
+        if (extra && de > diaEmSP(extra.agora())) throw new EntradaInvalida("o período não pode começar no futuro");
         if (!extra?.hubspot) return falhou(SEM_HUBSPOT);
         ({ texto, pessoas } = await reunioesDoHubspot(de, ate, { hubspot: extra.hubspot, rpc, pergunta: extra.pergunta, agora: extra.agora }, sinal));
         break;

@@ -24,9 +24,11 @@
 --   5. veio um endereço de LinkedIn que não é um perfil (/in/<slug>): não dá para conferir a lápide por ele.
 --
 -- Como casa com a pessoa do banco, só por chave forte (as mesmas da banco_central.v_historico_pessoa): o id do HubSpot
--- gravado na pessoa, um e-mail (de contatos ou da chave da pessoa) e o perfil do LinkedIn (a chave ou o perfil gravado).
--- Nome e empresa não casam ninguém. Limite conhecido (ressalva A1 da cockpit_4): a inscrição sem pessoa cuja chave de
--- contato é nome:<nome>|<empresa> não bloqueia por aqui.
+-- (gravado na pessoa, ou na chave hubspot:<id>), um e-mail (de contatos ou da chave da pessoa) e o perfil do LinkedIn (a
+-- chave, também a linkedin_md5: do perfil com símbolo, ou o perfil gravado de quem tem outra chave).
+-- Nome e empresa não casam ninguém. Limites conhecidos: a inscrição sem pessoa cuja chave de contato é
+-- nome:<nome>|<empresa> não bloqueia por aqui (ressalva A1 da cockpit_4); e a pessoa de chave linkedin: cujo perfil
+-- gravado é OUTRO perfil só casa pela chave (ler o perfil gravado de todas as pessoas a cada pergunta não cabe no tempo).
 --
 -- A lápide (ressalva A2 da cockpit_4): a banco_central.tem_lapide refaz o HMAC, e relê o segredo, a cada lápide da
 -- tabela. Com centenas de lápides e centenas de contatos isso não cabe numa pergunta. Aqui o hash de cada contato é
@@ -35,10 +37,12 @@
 -- faltar, a chamada inteira dá erro (e a ferramenta do chat diz que não leu): nunca responde "sem lápide" por engano.
 -- A banco_central.lapide_contem continua sem execute para papel de fora.
 --
--- Acesso: só a conta logada (authenticated), e só quem é membro (saas.e_membro()). E só com uma pergunta do chat aberta,
--- de quem chama e não mascarada: fora de uma pergunta em andamento a função devolve zero linhas. Até 300 contatos por
--- chamada. O que sobra de risco: um membro, com o próprio login e uma pergunta aberta, consegue perguntar se um e-mail
--- está bloqueado (sem o motivo). Cada pergunta aberta gasta a reserva do limite diário dele e fica no registro.
+-- Acesso: só a conta logada (authenticated), e só quem é membro (saas.e_membro()). E só com uma pergunta do chat aberta
+-- há menos de 3 minutos, de quem chama e não mascarada: fora de uma pergunta em andamento a função devolve zero linhas.
+-- A pergunta dura até 125 s na function (110 s de prazo e 15 s da gravação); sem os 3 minutos, a pergunta que ninguém
+-- fechou serviria para sempre. Até 300 contatos por chamada. O que sobra de risco: um membro, com o próprio login e uma
+-- pergunta aberta, consegue perguntar se um e-mail está bloqueado (sem o motivo), por 3 minutos a cada pergunta. Cada
+-- pergunta aberta gasta a reserva do limite diário dele e fica no registro.
 
 do $$
 begin
@@ -78,11 +82,12 @@ begin
   if not coalesce((select saas.e_membro()), false) then
     return;
   end if;
-  -- só dentro de uma pergunta em andamento: aberta, de quem chama e não mascarada
+  -- só dentro de uma pergunta em andamento: aberta há menos de 3 minutos, de quem chama e não mascarada
   perform 1
      from saas.chat_mensagens m
      join saas.chat_uso u on u.pergunta_id = m.id
-    where m.id = p_pergunta and m.autor = auth.uid() and m.mascarada_em is null and u.situacao = 'aberta';
+    where m.id = p_pergunta and m.autor = auth.uid() and m.mascarada_em is null and u.situacao = 'aberta'
+      and u.aberta_em > now() - interval '3 minutes';
   if not found then
     return;
   end if;
@@ -128,6 +133,11 @@ begin
     select c.n, p.id pessoa_id, 'hubspot_id'::text por
       from c join banco_central.pessoas p on btrim(p.hubspot_id) = c.id
     union
+    -- pessoa cuja chave é o próprio id do HubSpot, ou o perfil com símbolo (linkedin_md5:), no formato do banco
+    select k.n, p.id, case when k.chave like 'hubspot:%' then 'hubspot_id' else 'linkedin' end
+      from c_chave k join banco_central.pessoas p on p.chave = k.chave
+     where k.chave like 'hubspot:%' or k.chave like 'linkedin_md5:%'
+    union
     select e.n, ct.pessoa_id, 'email'
       from c_email e join banco_central.contatos ct on lower(btrim(ct.valor)) = e.email
      where ct.tipo = 'email' and ct.pessoa_id is not null
@@ -143,8 +153,8 @@ begin
     select s.n, p.id, 'linkedin'
       from c_perfil s
       join banco_central.pessoas p
-        on banco_central.slug_pct(substring(p.linkedin_url from '/in/([^/?#[:space:]]+)')) = s.slug
-     where p.chave not like 'linkedin:%' and p.linkedin_url ~ '/in/'),
+        on banco_central.slug_pct(substring(p.linkedin_url from '(?i)/in/([^/?#[:space:]]+)')) = s.slug
+     where p.chave not like 'linkedin:%' and p.linkedin_url ~* '/in/'),
   bloqueadas as materialized (select b.pessoa_id from cockpit.pessoas_bloqueadas() b where b.pessoa_id is not null),
   hashes as materialized (  -- o hash das chaves, uma vez por contato; sem lápide nenhuma, nem lê o segredo
     select c.n, banco_central.hashes_lapide(c.chaves) v1,
@@ -208,7 +218,7 @@ end;
 $f$;
 
 comment on function cockpit.conferir_contatos_do_hubspot(bigint, jsonb) is
-  'Filtro de LGPD das ferramentas do chat do Cockpit que leem o HubSpot (MOT-563). Recebe o id de uma pergunta aberta de quem chama e até 300 contatos do HubSpot ([{id, emails, linkedin}]) e devolve, de cada um: pode (com a pessoa do banco: id, nome, cargo e empresa), bloqueada (sem o motivo) ou sem_par; e as contagens do casamento. Bloqueia o contato que casa com alguém de cockpit.pessoas_bloqueadas(), o que tem lápide (as duas versões do hash), o que está no histórico com bloqueio, o da inscrição com "não quero" e o que traz endereço de LinkedIn que não é um perfil. Casa só por chave forte: id do HubSpot, e-mail e perfil. Zero linhas para quem não é membro e fora de uma pergunta aberta de quem chama. Não escreve nada.';
+  'Filtro de LGPD das ferramentas do chat do Cockpit que leem o HubSpot (MOT-563). Recebe o id de uma pergunta aberta de quem chama e até 300 contatos do HubSpot ([{id, emails, linkedin}]) e devolve, de cada um: pode (com a pessoa do banco: id, nome, cargo e empresa), bloqueada (sem o motivo) ou sem_par; e as contagens do casamento. Bloqueia o contato que casa com alguém de cockpit.pessoas_bloqueadas(), o que tem lápide (as duas versões do hash), o que está no histórico com bloqueio, o da inscrição com "não quero" e o que traz endereço de LinkedIn que não é um perfil. Casa só por chave forte: id do HubSpot, e-mail e perfil. Zero linhas para quem não é membro e fora de uma pergunta de quem chama, aberta há menos de 3 minutos. Não escreve nada.';
 
 -- Acesso: só a conta logada, e a função confere o membro e a pergunta. A service_role fica de fora, como na cockpit_1.
 revoke all on function cockpit.conferir_contatos_do_hubspot(bigint, jsonb) from public, anon, authenticated, service_role;

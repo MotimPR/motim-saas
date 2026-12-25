@@ -6,7 +6,9 @@ Uso, da raiz do repositório:
 Monta a cadeia inteira com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele), aplica a
 saas_chat_1, a saas_chat_2 e a saas_chat_3, como em produção, e ensaia a cockpit_10 em cópias desse banco, PARTES ao mesmo
 tempo no mesmo container (padrão 3).
-Os casos estão no 10_conferir_contatos_do_hubspot.sql. Aqui entram mais dois tipos:
+Os casos estão no 10_conferir_contatos_do_hubspot.sql. Aqui entram mais três tipos:
+  j1  a pergunta vale no banco (os 3 minutos da função) por mais tempo do que a function leva para respondê-la (o
+      PRAZO_MS do atender.ts mais o TETO_GRAVACAO_MS do registro.ts), com 30 s de folga
   x1  a migração não muda nada que já existia: funções (corpo, dono e acesso), tabelas, visões, colunas, políticas e
       esquemas de cockpit, banco_central, saas e saas_chat são os mesmos antes e depois
   t   as travas: já aplicada (t1), sem a saas_chat_1 (t2), sem a cockpit_4 (t3), outro dono (t4), sem bypassrls (t5) e sem
@@ -29,7 +31,7 @@ import ensaio_1 as e  # noqa: E402
 
 e.NOME = f"cockpit-10-ensaio-{os.getpid()}"
 PARTES = int(os.environ.get("PARTES", "3"))
-CASOS = "g1 g2 p1 f1 c1 c2 c3 b1 b2 b3 b4 b5 b6 b7 b8 b9 n1 l1 l2 l3 x1".split()
+CASOS = "g1 g2 p1 j1 f1 c1 c2 c3 b1 b2 b3 b4 b5 b6 b7 b8 b9 n1 l1 l2 l3 x1".split()
 TRAVAS = "t1 t2 t3 t4 t5 t6".split()
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("cockpit_10_conferir_contatos_do_hubspot")).read_text(encoding="utf-8")
 TESTE = (AQUI / "10_conferir_contatos_do_hubspot.sql").read_text(encoding="utf-8")
@@ -79,6 +81,10 @@ M = [
     ("pergunta de outra pessoa", "p1", " and m.autor = auth.uid()", ""),
     ("pergunta fechada", "p1", " and u.situacao = 'aberta'", ""),
     ("pergunta mascarada", "p1", " and m.mascarada_em is null", ""),
+    ("pergunta aberta para sempre", "p1", "\n      and u.aberta_em > now() - interval '3 minutes'", ""),
+    ("pergunta vale 5 minutos", "p1", "interval '3 minutes'", "interval '5 minutes'"),
+    ("pergunta vale 1 minuto", "p1", "interval '3 minutes'", "interval '1 minute'"),
+    ("pergunta vale menos que o prazo da function", "j1", "interval '3 minutes'", "interval '2 minutes'"),
     ("sem conferir a pergunta", "p1", "  if not found then\n    return;\n  end if;\n", ""),
     # formato
     ("301 contatos", "f1", "jsonb_array_length(p_contatos) > 300", "jsonb_array_length(p_contatos) > 301"),
@@ -101,11 +107,16 @@ M = [
     ("telefone casa como e-mail", "c1", "where ct.tipo = 'email' and ct.pessoa_id is not null", "where ct.pessoa_id is not null"),
     ("sem casar pelo e-mail da chave", "c1", "on lower(btrim(substr(p.chave, 7))) = e.email", "on false"),
     ("sem casar pelo perfil da chave", "c1", "join banco_central.pessoas p on p.chave = s.chave\n", "join banco_central.pessoas p on false\n"),
-    ("sem casar pelo perfil gravado", "c1", "     where p.chave not like 'linkedin:%' and p.linkedin_url ~ '/in/'),", "     where false),"),
+    ("sem casar pelo perfil gravado", "c1", "     where p.chave not like 'linkedin:%' and p.linkedin_url ~* '/in/'),", "     where false),"),
+    ("perfil gravado em maiúsculas não casa", "c1", "substring(p.linkedin_url from '(?i)/in/([^/?#[:space:]]+)')", "substring(p.linkedin_url from '/in/([^/?#[:space:]]+)')"),
+    ("perfil gravado em maiúsculas fica de fora", "c1", "and p.linkedin_url ~* '/in/'),", "and p.linkedin_url ~ '/in/'),"),
+    ("sem casar pela chave do id do HubSpot", "c1", "     where k.chave like 'hubspot:%' or k.chave like 'linkedin_md5:%'", "     where k.chave like 'linkedin_md5:%'"),
+    ("sem casar pela chave do perfil com símbolo", "c1", "     where k.chave like 'hubspot:%' or k.chave like 'linkedin_md5:%'", "     where k.chave like 'hubspot:%'"),
+    ("a chave do id do HubSpot conta como perfil", "c2", "case when k.chave like 'hubspot:%' then 'hubspot_id' else 'linkedin' end", "'linkedin'"),
     ("e-mail do contato sem normalizar", "c1", "select array(select distinct banco_central.email_lapide(v #>> '{}') from", "select array(select distinct v #>> '{}' from"),
     ("perfil do contato sem normalizar", "c1", "coalesce(banco_central.slug_pct(substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)')), '') slug",
      "coalesce(substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)'), '') slug"),
-    ("endereço em maiúsculas não vira perfil", "c1", "'(?i)/in/([^/?#[:space:]]+)'", "'/in/([^/?#[:space:]]+)'"),
+    ("endereço em maiúsculas não vira perfil", "c1", "substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)')", "substring(v #>> '{}' from '/in/([^/?#[:space:]]+)')"),
     ("saída fora da ordem", "c1", "end order by v.n), '[]'::jsonb),", "end order by v.id), '[]'::jsonb),"),
     ("duas pessoas e mostra uma", "c2", "when v.pessoas = 1 then jsonb_build_object(", "when v.pessoas >= 1 then jsonb_build_object("),
     ("a pessoa dos dois casamentos conta só no e-mail", "c2", "not v.por_hubspot and v.por_email and not v.por_linkedin)", "not v.por_hubspot and v.por_email)"),
@@ -163,6 +174,17 @@ M = [
 ]
 
 
+def janela_cabe(sql):
+    """j1: os minutos da pergunta na função do banco cobrem o prazo da function, com 30 s de folga."""
+    function = AQUI.parents[2] / "supabase" / "functions" / "cockpit-chat"
+
+    def ms(arquivo, nome):
+        return int(re.search(rf"\b{nome} = ([\d_]+);", (function / arquivo).read_text(encoding="utf-8")).group(1).replace("_", ""))
+
+    m = re.search(r"u\.aberta_em > now\(\) - interval '(\d+) minutes'", sql)
+    return bool(m) and int(m.group(1)) * 60_000 >= ms("atender.ts", "PRAZO_MS") + ms("registro.ts", "TETO_GRAVACAO_MS") + 30_000
+
+
 def mutar(nome, de, para):
     assert SQL.count(de) == 1, f"{nome}: o trecho aparece {SQL.count(de)} vez(es): {de[:80]!r}"
     return SQL.replace(de, para)
@@ -186,6 +208,7 @@ def casos(sql, b):
         return {"abortou": (s.stderr or s.stdout)[-600:]}, {}
     r = json.loads(m.group(1))
     r["x1"] = "ok" if foto == foto_antes[0] else "FALHOU: a migração mudou algo que já existia"
+    r["j1"] = "ok" if janela_cabe(sql) else "FALHOU: a pergunta vale no banco menos tempo do que a function leva"
     n = re.search(r"NOTAS cockpit_10: (\{.*\})", s.stdout)
     return r, json.loads(n.group(1)) if n else {}
 

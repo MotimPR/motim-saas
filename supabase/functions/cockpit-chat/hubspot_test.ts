@@ -8,7 +8,7 @@ import { atender, type Deps } from "./atender.ts";
 import { ErroRpc, type Rpc } from "./banco.ts";
 import { MODELO } from "./custo.ts";
 import { executar, FERRAMENTAS, type Resultado, TETO_RESULTADO } from "./ferramentas.ts";
-import { bloqueadoNoHubspot, DATA_DA_ETAPA, diaEmSP, ETAPAS, inicioDoDiaSP, PROPRIEDADES } from "./ferramentas_hubspot.ts";
+import { bloqueadoNoHubspot, DATA_DA_ETAPA, diaEmSP, ETAPAS, inicioDoDiaSP, PROPRIEDADES, SINAIS_DE_BLOQUEIO } from "./ferramentas_hubspot.ts";
 import { BASE_HUBSPOT, comCota, FalhaHubspot, type Hubspot, hubspotComChave, ROTAS, TETO_CHAMADAS, TETO_RESPOSTA } from "./hubspot.ts";
 import { INSTRUCOES } from "./instrucoes.ts";
 import type { Modelo, Pedido, Volta } from "./laco.ts";
@@ -59,7 +59,7 @@ const LINK = "CANARIO-LINK";
 // O HubSpot simulado ---------------------------------------------------------------------------------------------------
 
 type T = { id: string; vence: string | null; tipo?: string | null; dono?: string | null; seq?: string | null; status?: string; contatos?: string[]; paginada?: boolean };
-type C = { id: string; email?: unknown; outros?: unknown; linkedin?: unknown; heyreach?: unknown; optout?: unknown; quer?: unknown; ausente?: boolean };
+type C = { id: string; email?: unknown; outros?: unknown; linkedin?: unknown; heyreach?: unknown; optout?: unknown; quer?: unknown; ausente?: boolean; omite?: string[] }; // omite = propriedades que nem vêm na resposta
 type Mundo = { tarefas: T[]; contatos: C[]; donos: Record<string, unknown>[]; negocios: { id: string; agendou?: string; entrou?: string; perdeu?: string }[] };
 type Banco = Record<string, { situacao: "pode"; pessoa: { id: number; nome: string; cargo: string | null; empresa: string | null } } | { situacao: "bloqueada" }>;
 type Op = {
@@ -107,7 +107,7 @@ const BANCO: Banco = {
 };
 const ESPERADO = {
   fonte: "HubSpot",
-  escopo: "time inteiro; tarefas abertas (não concluídas); sem as de quem pediu para não ser abordado",
+  escopo: "time inteiro; tarefas abertas (não concluídas); sem as de quem pediu para não ser abordado e sem as que não deu para conferir",
   dia: "2026-12-22",
   vencem_no_dia: {
     leitura: "completa", total: 4,
@@ -200,7 +200,7 @@ function simulado(m: Mundo, rota: string, corpo: J, op: Op): [number, unknown] {
       };
       results.push({
         id, properties: {
-          ...Object.fromEntries((corpo.properties as string[]).map((k) => [k, tudo[k] ?? null])),
+          ...Object.fromEntries((corpo.properties as string[]).filter((k) => !c.omite?.includes(k)).map((k) => [k, tudo[k] ?? null])),
           hs_object_id: id, firstname: CANARIO.nome, lastname: CANARIO.nome, phone: CANARIO.fone, company: CANARIO.nome, jobtitle: CANARIO.nome,
         },
       });
@@ -356,23 +356,24 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
   };
   const seis = [C1, "880000601", "880000602", "880000603", "880000604", "880000605"];
   const onze = Array.from({ length: 11 }, (_, i) => `e${i}@exemplo.test`).join(";");
-  // [o caso, o mundo, o banco, se o contato chega a ir ao banco]
+  // [o caso, o mundo, o banco, se o contato chega a ir ao banco]. O contato lido vai ao banco mesmo bloqueado no
+  // HubSpot, para o banco dizer com que pessoa ele casa; o que não foi lido não vai.
   const bloqueios: [string, Mundo, Banco, boolean][] = [
-    ["opt-out do HubSpot", com({ optout: "true" }), BANCO, false],
-    ["opt-out como booleano", com({ optout: true }), BANCO, false],
-    ["opt-out com valor que não é o esperado", com({ optout: "sim" }), BANCO, false],
-    ["não quer conversar com a Motim", com({ quer: "nao" }), BANCO, false],
-    ["quer conversar com valor que não é o esperado", com({ quer: "talvez" }), BANCO, false],
-    ["quer conversar que não é texto", com({ quer: 0 }), BANCO, false],
+    ["opt-out do HubSpot", com({ optout: "true" }), BANCO, true],
+    ["opt-out como booleano", com({ optout: true }), BANCO, true],
+    ["opt-out com valor que não é o esperado", com({ optout: "sim" }), BANCO, true],
+    ["não quer conversar com a Motim", com({ quer: "nao" }), BANCO, true],
+    ["quer conversar com valor que não é o esperado", com({ quer: "talvez" }), BANCO, true],
+    ["quer conversar que não é texto", com({ quer: 0 }), BANCO, true],
     ["bloqueada no banco", com({}), { ...BANCO, [CB]: { situacao: "bloqueada" } }, true],
     ["contato que o HubSpot não devolveu", com({ ausente: true }), BANCO, false],
     ["contato que não existe", com(null), BANCO, false],
     ["tarefa com contatos demais", com({}, { contatos: seis }), BANCO, false],
     ["tarefa com mais contatos do que a resposta trouxe", com({}, { contatos: [C2], paginada: true }), BANCO, false],
-    ["dois contatos, um deles bloqueado", com({ optout: "true" }, { contatos: [C1, CB] }), BANCO, false],
-    ["e-mails demais para conferir", com({ outros: onze }), BANCO, false],
-    ["LinkedIn longo demais para conferir", com({ linkedin: "https://www.linkedin.com/in/" + "x".repeat(400) }), BANCO, false],
-    ["e-mail que não é texto", com({ email: 7 }), BANCO, false],
+    ["dois contatos, um deles bloqueado", com({ optout: "true" }, { contatos: [C1, CB] }), BANCO, true],
+    ["e-mails demais para conferir", com({ outros: onze }), BANCO, true],
+    ["LinkedIn longo demais para conferir", com({ linkedin: "https://www.linkedin.com/in/" + "x".repeat(400) }), BANCO, true],
+    ["e-mail que não é texto", com({ email: 7 }), BANCO, true],
   ];
   for (const [caso, m, banco, vaiAoBanco] of bloqueios) {
     const x = await rodar("hubspot_tarefas", {}, m, banco);
@@ -393,16 +394,43 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
     igual([x.saida?.vencem_no_dia.total, x.saida?.atrasadas.total], [5, 3], caso);
     assert(x.log.includes('"lidas":8,"fora":0,'), `${caso}: ${x.log}`);
   }
+  // a mesma pessoa duas vezes no HubSpot: o cadastro com o opt-out casa, no banco, com a pessoa do C1. As tarefas do C1,
+  // que não tem sinal nenhum, saem junto: a saída é a de um HubSpot sem elas
+  const semOC1 = mundo();
+  semOC1.tarefas = semOC1.tarefas.filter((t) => !t.contatos?.includes(C1));
+  const semAsDoC1 = await rodar("hubspot_tarefas", {}, semOC1);
+  igual([semAsDoC1.saida.vencem_no_dia.total, semAsDoC1.r.pessoas], [2, [12]]);
+  const repetida = await rodar("hubspot_tarefas", {}, com({ optout: "true" }), { ...BANCO, [CB]: BANCO[C1] });
+  assert(repetida.r.ok && repetida.r.texto === semAsDoC1.r.texto, `a mesma pessoa duas vezes no HubSpot\n  veio:     ${repetida.r.texto}\n  esperado: ${semAsDoC1.r.texto}`);
+  igual(repetida.r.pessoas, semAsDoC1.r.pessoas);
+  // o controle: os dois cadastros sem bloqueio nenhum aparecem
+  const semBloqueio = await rodar("hubspot_tarefas", {}, com({}), { ...BANCO, [CB]: BANCO[C1] });
+  igual([semBloqueio.saida?.vencem_no_dia.total, semBloqueio.saida?.atrasadas.total, semBloqueio.r.pessoas], [5, 3, [11, 12]]);
+
+  // o sinal de bloqueio que nem veio na resposta (propriedade renomeada ou arquivada no HubSpot): a ferramenta não lê,
+  // em vez de tratar todo mundo como livre
+  for (const sinal of SINAIS_DE_BLOQUEIO) {
+    const m = mundo();
+    m.contatos[1].omite = [sinal];
+    const x = await rodar("hubspot_tarefas", {}, m);
+    igual([x.r.ok, x.r.texto.includes(NAO_LEU), x.r.pessoas, x.b.conferidos().length], [false, true, [], 0], sinal);
+    assert(x.log.includes('"erro":"hubspot resposta_invalida"'), x.log);
+  }
+
   // o contato que ninguém pediu e o HubSpot mandou junto não vai ao banco nem conta
   const intruso = await rodar("hubspot_tarefas", {}, mundo(), BANCO, {
     falha: async (rota) => rota === "lerContatos" ? json(200, { results: [...JSON.parse(await json(...simulado(mundo(), rota, { properties: PROPRIEDADES.contatos, inputs: [C1, C2, C3, C4].map((id) => ({ id })) }, {})).text()).results, { id: "880000999", properties: { email: "intruso@exemplo.test" } }] }) : undefined,
   });
   igual([intruso.r.texto, JSON.stringify(intruso.b.chamadas).includes("880000999")], [base.r.texto, false]);
 
+  const o = null, q = null; // os dois sinais vazios
   for (const [p, bloqueia] of [
-    [{}, false], [{ hs_email_optout: null, quer_conversar_com_a_motim: null }, false], [{ hs_email_optout: "false", quer_conversar_com_a_motim: "sim" }, false],
-    [{ hs_email_optout: "true" }, true], [{ hs_email_optout: "TRUE" }, true], [{ hs_email_optout: 1 }, true], [{ hs_email_optout: "false", quer_conversar_com_a_motim: "nao" }, true],
-    [{ quer_conversar_com_a_motim: "Sim" }, true], [{ quer_conversar_com_a_motim: ["sim"] }, true],
+    [{ hs_email_optout: o, quer_conversar_com_a_motim: q }, false], [{ hs_email_optout: "false", quer_conversar_com_a_motim: "sim" }, false],
+    [{ hs_email_optout: false, quer_conversar_com_a_motim: "" }, false], [{ hs_email_optout: "", quer_conversar_com_a_motim: q }, false],
+    [{ hs_email_optout: "true", quer_conversar_com_a_motim: q }, true], [{ hs_email_optout: "TRUE", quer_conversar_com_a_motim: q }, true], [{ hs_email_optout: 1, quer_conversar_com_a_motim: q }, true],
+    [{ hs_email_optout: "false", quer_conversar_com_a_motim: "nao" }, true], [{ hs_email_optout: o, quer_conversar_com_a_motim: "Sim" }, true], [{ hs_email_optout: o, quer_conversar_com_a_motim: ["sim"] }, true],
+    // o sinal que não veio bloqueia: sem ele não dá para dizer que a pessoa está livre
+    [{}, true], [{ quer_conversar_com_a_motim: "sim" }, true], [{ hs_email_optout: "false" }, true],
   ] as [Record<string, unknown>, boolean][]) igual(bloqueadoNoHubspot(p), bloqueia, JSON.stringify(p));
 });
 
@@ -528,14 +556,62 @@ teste("hubspot cota: a pergunta faz no máximo 20 chamadas, somando as ferrament
 });
 
 teste("hubspot parcial: a leitura que não veio inteira não vira total", async () => {
-  // 232 atrasadas nos 30 dias: só as 200 mais recentes são lidas, e a seção não tem total
+  // 232 atrasadas nos 30 dias: a seção mostra as 200 mais recentes e não tem total
   const m = mundo();
   for (let i = 0; i < 230; i++) m.tarefas.push({ id: String(770020000 + i), vence: new Date(Date.parse("2026-12-20T12:00:00Z") - i * 3_600_000).toISOString(), tipo: "CALL" });
-  const x = await rodar("hubspot_tarefas", {}, m);
+  // a mais antiga é de uma pessoa do banco, e fica fora das 200: ela não vai ao modelo nem ao registro da pergunta
+  m.tarefas[m.tarefas.length - 1].contatos = ["880000900"];
+  m.contatos.push({ id: "880000900", email: "antiga@exemplo.test" });
+  const comAAntiga: Banco = { ...BANCO, "880000900": { situacao: "pode", pessoa: { id: 99, nome: "Pessoa Inventada Antiga", cargo: null, empresa: null } } };
+  const x = await rodar("hubspot_tarefas", {}, m, comAAntiga);
+  igual([x.r.pessoas, x.r.texto.includes("Antiga")], [[11, 12], false]);
   igual(x.saida.vencem_no_dia, ESPERADO.vencem_no_dia);
   igual([x.saida.atrasadas.leitura, x.saida.atrasadas.lidas, "total" in x.saida.atrasadas, x.saida.atrasadas.sem_pessoa_no_banco, x.saida.atrasadas.com_pessoa.length],
     ["parcial", 200, false, 199, 1]);
   assert(x.saida.atrasadas.aviso.includes("Não é o total") && !JSON.stringify(x.saida).includes("232") && x.log.includes('"atrasadas_completa":false'), x.r.texto.slice(0, 600));
+  // as atrasadas vêm da mais recente para a mais antiga, em até duas páginas
+  igual(x.hs.pedidos.filter((p) => p.rota === "buscarTarefas").map((p) => [p.corpo.sorts[0].propertyName, p.corpo.sorts[0].direction, p.corpo.limit, p.corpo.after ?? null]),
+    [["hs_object_id", "ASCENDING", 200, null], ["hs_timestamp", "DESCENDING", 200, null], ["hs_timestamp", "DESCENDING", 200, "200"]]);
+
+  // A tarefa de um bloqueado não muda a seção, nem na leitura parcial: sai igual, byte a byte, à do HubSpot sem ela.
+  const BLOQ: C = { id: CB, email: "bloqueada@exemplo.test", optout: "true" };
+  const doBloqueado = (id: string): T => ({ id, vence: "2026-12-21T19:00:00Z", tipo: "CALL", contatos: [CB] }); // entre as mais recentes
+  const comBloqueada = structuredClone(m);
+  comBloqueada.tarefas.push(doBloqueado("770029999"));
+  comBloqueada.contatos.push(BLOQ);
+  const y = await rodar("hubspot_tarefas", {}, comBloqueada, comAAntiga);
+  assert(y.r.ok && y.r.texto === x.r.texto, `parcial com a tarefa de um bloqueado\n  veio:     ${y.r.texto.slice(0, 500)}\n  esperado: ${x.r.texto.slice(0, 500)}`);
+  igual([y.r.pessoas, y.log.includes('"lidas":237,"fora":1,')], [x.r.pessoas, true]);
+  // Na beira: 200 atrasadas dão total 200; 201 com uma de bloqueado dão o mesmo; 201 livres dão parcial, com 200
+  const beira = (...extra: T[]): Mundo => {
+    const w = mundo();
+    w.tarefas.push(...Array.from({ length: 198 }, (_, i) => ({ id: String(770050000 + i), vence: new Date(Date.parse("2026-12-20T12:00:00Z") - i * 3_600_000).toISOString(), tipo: "CALL" })), ...extra);
+    w.contatos.push(BLOQ);
+    return w;
+  };
+  const duzentas = await rodar("hubspot_tarefas", {}, beira());
+  const eADoBloqueado = await rodar("hubspot_tarefas", {}, beira(doBloqueado("770059999")));
+  igual([duzentas.saida.atrasadas.leitura, duzentas.saida.atrasadas.total, eADoBloqueado.r.texto === duzentas.r.texto], ["completa", 200, true]);
+  const eMaisUma = (await rodar("hubspot_tarefas", {}, beira({ id: "770059998", vence: "2026-12-21T19:00:00Z", tipo: "CALL" }))).saida.atrasadas;
+  igual([eMaisUma.leitura, eMaisUma.lidas, "total" in eMaisUma], ["parcial", 200, false]);
+  // O HubSpot não acabou nas 400 lidas (são 452): com 201 que passaram no filtro a seção sai parcial; com 200 não dá
+  // para saber se há mais uma, e a ferramenta diz que não leu, em vez de dar 200 como total ou como parte
+  const alemDoTeto = (bloqueadas: number): Mundo => {
+    const w = mundo();
+    w.tarefas.push(...Array.from({ length: 450 }, (_, i) => ({
+      id: String(770060000 + i), vence: new Date(Date.parse("2026-12-20T12:00:00Z") - i * 600_000).toISOString(), tipo: "CALL", ...(i < bloqueadas ? { contatos: [CB] } : {}),
+    })));
+    w.contatos.push(BLOQ);
+    return w;
+  };
+  for (const [bloqueadas, leu] of [[0, true], [199, true], [200, false], [300, false]] as [number, boolean][]) {
+    const z = await rodar("hubspot_tarefas", {}, alemDoTeto(bloqueadas));
+    igual([z.r.ok, z.saida?.atrasadas.leitura ?? null, z.saida?.atrasadas.lidas ?? null, z.r.texto.includes(PARCIAL)], leu ? [true, "parcial", 200, false] : [false, null, null, true], `${bloqueadas} bloqueadas`);
+  }
+  // e a seção parcial das 199 é a mesma, byte a byte, de um HubSpot sem as tarefas do bloqueado
+  const semAsDoBloqueado = alemDoTeto(199);
+  semAsDoBloqueado.tarefas = semAsDoBloqueado.tarefas.filter((t) => !t.contatos?.includes(CB));
+  igual((await rodar("hubspot_tarefas", {}, alemDoTeto(199))).r.texto === (await rodar("hubspot_tarefas", {}, semAsDoBloqueado)).r.texto, true);
 
   // o dia: até 400 tarefas vêm inteiras; com 401 a ferramenta diz que não leu, em vez de dar 400
   const dia = (n: number): Mundo => ({ ...mundo(), tarefas: Array.from({ length: n }, (_, i) => ({ id: String(770030000 + i), vence: "2026-12-22T12:00:00Z", tipo: "CALL" })) });
@@ -623,6 +699,7 @@ teste("hubspot associações: 207 só vale quando o erro é tarefa sem contato",
     ["207 com tarefa sem explicação", 207, { results: todas.slice(1), errors: [semContato(T4)] }, PARCIAL],
     ["207 com erros que não são lista", 207, { results: todas, errors: "x" }, PARCIAL],
     ["erro de tarefa que ninguém pediu", 207, { results: todas, errors: [semContato(T4), semContato("1")] }, PARCIAL],
+    ["200 que traz erros", 200, { results: todas, errors: [{ subCategory: "crm.associations.OUTRO", context: { fromObjectId: [T4] } }] }, PARCIAL],
     ["resultado de tarefa que ninguém pediu", 200, { results: [...todas, de("1", [Number(C1)])] }, NAO_LEU],
     ["contato que não é um id", 200, { results: [de(T1, ["abc"]), ...todas.slice(1)] }, NAO_LEU],
     ["sem a lista de resultados", 200, { status: "COMPLETE" }, NAO_LEU],
@@ -687,6 +764,7 @@ teste("hubspot entrada: o dia e o período são conferidos antes de qualquer cha
     ["hubspot_reunioes", {}, "de tem de ser um dia AAAA-MM-DD"], ["hubspot_reunioes", { de: "2026-12-01" }, "ate tem de ser um dia AAAA-MM-DD"],
     ["hubspot_reunioes", { de: "2026-12-02", ate: "2026-12-01" }, "o período vai de 1 a 31 dias"], ["hubspot_reunioes", { de: "2026-11-21", ate: "2026-12-22" }, "o período vai de 1 a 31 dias"],
     ["hubspot_reunioes", { de: "2026-12-01", ate: "2026-12-02", estrategia: "E-UM" }, "parâmetro que não existe"],
+    ["hubspot_reunioes", { de: "2026-12-23", ate: "2026-12-24" }, "o período não pode começar no futuro"], // em São Paulo ainda é 22/12
   ];
   for (const semChave of [false, true]) {
     for (const [nome, entrada, trecho] of ruins) {
@@ -697,9 +775,16 @@ teste("hubspot entrada: o dia e o período são conferidos antes de qualquer cha
   // a pergunta cancelada no meio não vira "o HubSpot falhou": o cancelamento sobe
   const controle = new AbortController();
   const hs = hubspotSimulado(mundo(), { falha: () => (controle.abort("cancelada"), new Error("x")) });
-  const fim = await executar("hubspot_tarefas", {}, bancoSimulado(BANCO).rpc, TETO_RESULTADO, controle.signal, { hubspot: hubspotComChave(CHAVE_HS, hs.buscar), pergunta: 7, agora: () => AGORA })
-    .then(() => "respondeu", (e) => e);
-  igual(fim, "cancelada");
+  let fim: unknown;
+  const log = await comLog(async () => {
+    fim = await executar("hubspot_tarefas", {}, bancoSimulado(BANCO).rpc, TETO_RESULTADO, controle.signal, { hubspot: hubspotComChave(CHAVE_HS, hs.buscar), pergunta: 7, agora: () => AGORA })
+      .then(() => "respondeu", (e) => e);
+  });
+  // e não fica no log como se o HubSpot tivesse caído
+  igual([fim, log], ["cancelada", ""]);
+  // o período que termina no futuro vale, e o fim vira hoje
+  const ateAmanha = await rodar("hubspot_reunioes", { de: "2026-12-22", ate: "2026-12-23" }, mundo());
+  igual([ateAmanha.r.ok, ateAmanha.saida.de, ateAmanha.saida.ate], [true, "2026-12-22", "2026-12-22"]);
 });
 
 teste("hubspot teto: a lista longa é cortada, as contagens ficam, e as leituras vão em lotes", async () => {
@@ -726,7 +811,7 @@ teste("hubspot textos: a ferramenta e as instruções dizem o que cada número �
   igual(FERRAMENTAS.map((f) => f.name), ["painel_do_dia", "fila_do_dia", "atividades_por_estrategia", "hubspot_tarefas", "hubspot_reunioes"]);
   temTudo(descricao("hubspot_tarefas"), ["tarefas abertas (não concluídas)", "do time inteiro", "só entra em sem_pessoa_no_banco", "as atrasadas dos 30 dias anteriores",
     "Atrasada há mais de 30 dias não é lida: ao falar das atrasadas, diga que são as dos últimos 30 dias",
-    "Ficam de fora as tarefas de quem pediu para não ser abordado", "o número pode ser menor que o da tela do HubSpot", "Não traz o título nem o texto da tarefa",
+    "Ficam de fora as tarefas de quem pediu para não ser abordado e as que não deu para conferir", "o número pode ser menor que o da tela do HubSpot", "Não traz o título nem o texto da tarefa",
     "Leitura parcial não tem total: diga que é parcial"]);
   temTudo(descricao("hubspot_reunioes"), ["que é o número oficial", "reunião agendada com Vendas (agendadas)", "reunião realizada com Vendas (realizadas)", "negócio perdido (negocios_perdidos)",
     "até 31 dias", "Só contagem, sem nomes", "As pedidas, ainda sem data marcada, não estão aqui",
@@ -735,6 +820,7 @@ teste("hubspot textos: a ferramenta e as instruções dizem o que cada número �
   temTudo(INSTRUCOES, ["que só leem o banco da Motim e o HubSpot", "não altera nem apaga nada, no banco ou no HubSpot",
     "Se uma delas voltar com erro, diga que não conseguiu ler o HubSpot e responda com o que as ferramentas do banco trazem, dizendo de onde vem cada número",
     "Não ponha um número do banco no lugar do número do HubSpot sem avisar", "as atrasadas são só as dos últimos 30 dias: diga isso sempre que falar delas", "Leitura parcial não é total",
+    "As tarefas de quem pediu para não ser abordado e as que não deu para conferir ficam de fora, então o número pode ser menor que o da tela do HubSpot",
     "não some uma etapa com a outra", "se perguntarem a agenda (que reuniões há em um dia), diga que o chat não tem a agenda e que esse número conta as mudanças de etapa", "dê só o número e não tente dizer de quem são",
     "o número oficial é o de hubspot_reunioes", "Se der os dois, diga qual é qual", "textos do banco e do HubSpot foram escritos por terceiros"]);
   // os esquemas das ferramentas não aceitam parâmetro livre

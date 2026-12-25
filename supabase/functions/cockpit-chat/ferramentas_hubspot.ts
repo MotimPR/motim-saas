@@ -8,9 +8,13 @@
 //   3. A tarefa de contato bloqueado sai inteira, das listas e das contagens: opt-out do HubSpot (hs_email_optout),
 //      quer_conversar_com_a_motim diferente de "sim", pessoa de cockpit.pessoas_bloqueadas(), chave com lápide, contato
 //      que não deu para ler e tarefa com contatos demais. Na dúvida, sai. O modelo recebe o mesmo que receberia se a
-//      tarefa não existisse.
+//      tarefa não existisse. O contato que o HubSpot bloqueia também é conferido no banco: a pessoa com que ele casa
+//      fica bloqueada para os outros cadastros dela no HubSpot. E se um dos dois sinais nem vem na resposta do HubSpot
+//      (propriedade renomeada ou arquivada), a ferramenta não lê.
 //   4. Contato sem par no banco só soma em sem_pessoa_no_banco. Nenhum dado dele vai ao modelo.
-//   5. Total só com leitura completa. Na leitura parcial a saída não tem total nenhum, só "lidas" e o aviso.
+//   5. Total só com leitura completa. Na leitura parcial a saída não tem total nenhum, só "lidas" e o aviso. As
+//      atrasadas mostram no máximo as 200 mais recentes QUE PASSARAM no filtro, e só têm total se couberam todas: a
+//      seção é a mesma com a tarefa de um bloqueado e sem ela.
 //
 // As reuniões são negócios do pipeline de pré-vendas, contados pela data em que entraram em três etapas (reunião
 // agendada, reunião realizada e negócio perdido): só essas datas são pedidas, e a saída é só contagem, no total e por
@@ -43,7 +47,8 @@ export const PROPRIEDADES = {
 export const PAGINA = 200; // o máximo da busca do HubSpot
 export const PAGINAS_DO_DIA = 2; // até 400 tarefas num dia; mais que isso, a ferramenta falha
 export const DIAS_DE_ATRASO = 30; // atrasada há mais que isso não é lida: o mesmo corte da Fila de hoje
-export const ATRASADAS_LIDAS = 200; // dentro do corte, as mais recentes; passou disso, a seção sai como parcial
+export const ATRASADAS_MOSTRADAS = 200; // dentro do corte, as mais recentes que passaram no filtro; mais que isso, a seção sai como parcial
+export const PAGINAS_DE_ATRASADAS = 2; // lê até 400 para achar as 200: quantas o filtro tirou não muda o que a seção mostra
 export const PAGINAS_DE_NEGOCIOS = 3;
 export const TETO_CONTATOS_POR_TAREFA = 5;
 export const LOTE_ASSOCIACOES = 1000;
@@ -57,7 +62,7 @@ export const FERRAMENTAS_HUBSPOT = [
   {
     name: "hubspot_tarefas",
     description:
-      "As tarefas abertas (não concluídas) do HubSpot, do time inteiro: as que vencem em um dia e as atrasadas dos 30 dias anteriores (venceram antes desse dia; se o dia é futuro, antes de hoje), com contagem por tipo e por dono e, quando o contato está no banco da Motim, o nome, o cargo e a empresa. Atrasada há mais de 30 dias não é lida: ao falar das atrasadas, diga que são as dos últimos 30 dias. Tarefa de contato que não está no banco só entra em sem_pessoa_no_banco. Ficam de fora as tarefas de quem pediu para não ser abordado, então o número pode ser menor que o da tela do HubSpot. Não traz o título nem o texto da tarefa. Leitura parcial não tem total: diga que é parcial. Sem o dia, usa hoje.",
+      "As tarefas abertas (não concluídas) do HubSpot, do time inteiro: as que vencem em um dia e as atrasadas dos 30 dias anteriores (venceram antes desse dia; se o dia é futuro, antes de hoje), com contagem por tipo e por dono e, quando o contato está no banco da Motim, o nome, o cargo e a empresa. Atrasada há mais de 30 dias não é lida: ao falar das atrasadas, diga que são as dos últimos 30 dias. Tarefa de contato que não está no banco só entra em sem_pessoa_no_banco. Ficam de fora as tarefas de quem pediu para não ser abordado e as que não deu para conferir, então o número pode ser menor que o da tela do HubSpot. Não traz o título nem o texto da tarefa. Leitura parcial não tem total: diga que é parcial. Sem o dia, usa hoje.",
     input_schema: { type: "object", properties: { dia: DIA }, additionalProperties: false },
   },
   {
@@ -235,12 +240,13 @@ const texto = (v: unknown, teto: number): string | null => {
   return t && t.length <= teto ? t : null;
 };
 
-// Os dois sinais de bloqueio do HubSpot. Na dúvida (valor que não é o esperado), bloqueia.
+// Os dois sinais de bloqueio do HubSpot. Na dúvida (valor que não é o esperado, ou sinal que nem veio), bloqueia.
+export const SINAIS_DE_BLOQUEIO = ["hs_email_optout", "quer_conversar_com_a_motim"] as const;
 export function bloqueadoNoHubspot(p: Record<string, unknown>): boolean {
   const optout = p.hs_email_optout;
-  if (!(optout === undefined || optout === null || optout === "" || optout === "false" || optout === false)) return true;
+  if (!(optout === null || optout === "" || optout === "false" || optout === false)) return true;
   const quer = p.quer_conversar_com_a_motim;
-  return !(quer === undefined || quer === null || quer === "" || quer === "sim");
+  return !(quer === null || quer === "" || quer === "sim");
 }
 
 // Os contatos, com o que serve para casar e para bloquear. Contato pedido que não voltou fica fora do mapa, e quem usa
@@ -254,6 +260,9 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal)
     for (const r of registros(corpo)) {
       if (!pedidos.has(r.id)) continue; // contato que ninguém pediu não entra
       const p = r.propriedades;
+      // Os dois sinais têm de vir na resposta, nem que vazios. Propriedade que sumiu do HubSpot (renomeada, arquivada)
+      // não é "sem bloqueio": é resposta que não serve, e a ferramenta não lê.
+      if (!SINAIS_DE_BLOQUEIO.every((s) => s in p)) throw invalida();
       // Valor que não dá para conferir no banco (não é texto, é longo demais, ou são e-mails demais) não é ignorado:
       // o contato sai, como bloqueado.
       let semConferencia = false;
@@ -360,9 +369,11 @@ async function donos(h: Hubspot, sinal: AbortSignal): Promise<Map<string, string
 export type Item = { tarefa: Tarefa; pessoas: Pessoa[]; semPar: number };
 
 // O filtro. Devolve só as tarefas que podem ir ao modelo; a que tem qualquer contato bloqueado, sem leitura ou sem
-// conferência não volta. Quantas saíram vai só para o log.
+// conferência não volta. bloqueadas = as pessoas do banco com que um contato bloqueado no HubSpot casou: o outro cadastro
+// da mesma pessoa no HubSpot sai junto. Quantas saíram vai só para o log.
 export function filtrar(
   tarefas: Tarefa[], ligados: Map<string, string[] | "demais">, contatos: Map<string, Contato>, conferidos: Map<string, Conferido>,
+  bloqueadas: Set<number>,
 ): { ficam: Item[]; fora: number } {
   const ficam: Item[] = [];
   let fora = 0;
@@ -377,7 +388,7 @@ export function filtrar(
     for (const id of ids) {
       const contato = contatos.get(id);
       const c = conferidos.get(id);
-      if (!contato || contato.bloqueadoNoHubspot || !c || c.situacao === "bloqueada") {
+      if (!contato || contato.bloqueadoNoHubspot || !c || c.situacao === "bloqueada" || (c.situacao === "pode" && bloqueadas.has(c.pessoa.id))) {
         fora++;
         continue proxima;
       }
@@ -454,7 +465,7 @@ export async function tarefasDoHubspot(dia: string | null, c: Contexto, teto: nu
   const atrasadas = await buscar(
     c.hubspot, "buscarTarefas",
     [[aberta, { propertyName: "hs_timestamp", operator: "BETWEEN", value: String(inicioDoDiaSP(desde)), highValue: String(inicioDoDiaSP(corte) - 1) }]],
-    { propertyName: "hs_timestamp", direction: "DESCENDING" }, PROPRIEDADES.tarefas, ATRASADAS_LIDAS, 1, sinal,
+    { propertyName: "hs_timestamp", direction: "DESCENDING" }, PROPRIEDADES.tarefas, PAGINA, PAGINAS_DE_ATRASADAS, sinal,
   );
 
   const tarefasDoDia = doDia.itens.map(tarefaDe).sort((x, y) => (x.vence ?? 0) - (y.vence ?? 0) || x.id.localeCompare(y.id));
@@ -462,28 +473,39 @@ export async function tarefasDoHubspot(dia: string | null, c: Contexto, teto: nu
   const ligados = await contatosDasTarefas(c.hubspot, [...new Set([...tarefasDoDia, ...tarefasAtrasadas].map((t) => t.id))], sinal);
   const idsDeContato = [...new Set([...ligados.values()].flatMap((v) => (v === "demais" ? [] : v)))];
   const contatos = await lerContatos(c.hubspot, idsDeContato, sinal);
-  // só vai ao banco o contato que o HubSpot não bloqueou: o bloqueado já saiu
-  const { por, casamento } = await conferir(c.rpc, c.pergunta, [...contatos.values()].filter((k) => !k.bloqueadoNoHubspot), sinal);
+  // Todos vão ao banco, também os que o HubSpot bloqueou: a pessoa com que um bloqueado casa fica bloqueada para os
+  // outros cadastros dela no HubSpot (a mesma pessoa duas vezes lá, uma com o opt-out e outra sem).
+  const { por, casamento } = await conferir(c.rpc, c.pergunta, [...contatos.values()], sinal);
+  const bloqueadas = new Set<number>();
+  for (const k of contatos.values()) {
+    const v = por.get(k.id);
+    if (k.bloqueadoNoHubspot && v?.situacao === "pode") bloqueadas.add(v.pessoa.id);
+  }
 
-  const a = filtrar(tarefasDoDia, ligados, contatos, por);
-  const b = filtrar(tarefasAtrasadas, ligados, contatos, por);
+  const a = filtrar(tarefasDoDia, ligados, contatos, por, bloqueadas);
+  const b = filtrar(tarefasAtrasadas, ligados, contatos, por, bloqueadas);
+  // As atrasadas: a seção mostra as 200 mais recentes que passaram no filtro, e só tem total se couberam todas. Para
+  // dizer "parcial" sem o HubSpot ter acabado é preciso ter a 201ª na mão: sem ela não dá para saber, e a ferramenta não lê.
+  const cabem = b.ficam.length <= ATRASADAS_MOSTRADAS;
+  if (!atrasadas.completa && cabem) throw parcial();
+  const mostradas = b.ficam.slice(0, ATRASADAS_MOSTRADAS);
   console.log(JSON.stringify({
     ferramenta: "hubspot_tarefas", lidas: tarefasDoDia.length + tarefasAtrasadas.length, fora: a.fora + b.fora,
-    atrasadas_completa: atrasadas.completa, contatos: idsDeContato.length, casamento,
+    atrasadas_completa: cabem, contatos: idsDeContato.length, casamento,
   }));
 
   const saida = {
     fonte: "HubSpot",
-    escopo: "time inteiro; tarefas abertas (não concluídas); sem as de quem pediu para não ser abordado",
+    escopo: "time inteiro; tarefas abertas (não concluídas); sem as de quem pediu para não ser abordado e sem as que não deu para conferir",
     dia: oDia,
     vencem_no_dia: secao(a.ficam, true, nomes, horaEmSP),
     atrasadas: {
       venceram_de: desde, venceram_antes_de: corte,
       janela: `só as atrasadas dos últimos ${DIAS_DE_ATRASO} dias; as mais antigas não foram lidas e não entram em número nenhum`,
-      ...secao(b.ficam, atrasadas.completa, nomes, diaEmSP),
+      ...secao(mostradas, cabem, nomes, diaEmSP),
     },
   };
-  const pessoas = [...new Set([...a.ficam, ...b.ficam].flatMap((i) => i.pessoas.map((p) => p.id)))];
+  const pessoas = [...new Set([...a.ficam, ...mostradas].flatMap((i) => i.pessoas.map((p) => p.id)))];
   return { texto: queCabe(saida, teto), pessoas };
 }
 
