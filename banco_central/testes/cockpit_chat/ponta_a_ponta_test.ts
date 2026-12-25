@@ -32,7 +32,7 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     insert into banco_central.cadencias (estrategia_id, codigo, nome, quem_envia, situacao) select id, 'C-UM', 'Inventada', 'x', 'em_andamento' from banco_central.estrategias where codigo = 'E-UM';
     insert into banco_central.inscricoes (cadencia_id, pessoa_id, chave_contato, andamento)
       select c.id, p.id, p.chave, 'Em trabalho' from banco_central.cadencias c, banco_central.pessoas p where c.codigo = 'C-UM' and p.chave = 'linkedin:inventada-1';
-    insert into banco_central.toques (inscricao_id, toque_n, canal, envio, enviado_em) select id, 1, 'LinkedIn', 'planejado', now() from banco_central.inscricoes where chave_contato = 'linkedin:inventada-1';`);
+    insert into banco_central.toques (inscricao_id, toque_n, canal, envio, enviado_em) select id, 1, 'LinkedIn', 'planejado', now() - interval '7 days' from banco_central.inscricoes where chave_contato = 'linkedin:inventada-1';`);
   const [{ id: pessoa }] = await dono`select id::int from banco_central.pessoas where chave = 'linkedin:inventada-1'`;
 
   // o /rest/v1 do Supabase na frente do PostgREST

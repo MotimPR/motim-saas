@@ -2,7 +2,7 @@
 -- ensaio_10.py. Tudo numa transação que é desfeita no fim; as duas últimas linhas devolvem o resultado de cada caso e as
 -- medidas.
 --
---   g1  a função: definer, volatile, search_path vazio, execute só para authenticated; a lapide_contem e a
+--   g1  a função: definer, volatile, search_path igual ao das funções mais novas, execute só para authenticated; a lapide_contem e a
 --       pessoas_bloqueadas continuam sem execute para papel de fora
 --   g2  anon e service_role não executam (42501); conta logada que não é membro, ou que deixou de ser com a pergunta
 --       aberta, recebe zero linhas
@@ -149,7 +149,7 @@ begin
 end $$;
 
 -- g: acesso
-select pg_temp.ok('g1', count(*) = 1 and bool_and(p.prosecdef and p.provolatile = 'v' and p.proconfig = array['search_path=""']
+select pg_temp.ok('g1', count(*) = 1 and bool_and(p.prosecdef and p.provolatile = 'v' and p.proconfig = array['search_path=pg_catalog, pg_temp']
     and (select array_agg(distinct a.grantee::regrole::text order by a.grantee::regrole::text) from aclexplode(p.proacl) a) = array['authenticated', 'postgres']),
     string_agg(p.proname || ' ' || p.proacl::text, '; '))
 from pg_proc p where p.pronamespace = 'cockpit'::regnamespace and p.proname = 'conferir_contatos_do_hubspot';

@@ -175,9 +175,10 @@ begin
   perform pg_temp.ok('a6', j::text !~* 'sentinela', j::text);
 end $$;
 
--- f: a fila de hoje; os planejados são de ontem e hoje
+-- f: a fila de hoje; os planejados são de 7 e de 10 dias atrás. Planejado para hoje, o toque só entra na fila se hoje
+-- for dia útil: em feriado e fim de semana ele vence no dia útil seguinte, e o caso falhava por causa do calendário
 insert into banco_central.toques (inscricao_id, toque_n, canal, envio, enviado_em)
-select pg_temp.ins(k), 50, 'LinkedIn', 'planejado', now() - d * interval '1 day' from (values ('p1', 0), ('p1b', 0), ('p2', 3), ('p3', 0), ('p4', 0)) v(k, d);
+select pg_temp.ins(k), 50, 'LinkedIn', 'planejado', now() - d * interval '1 day' from (values ('p1', 7), ('p1b', 7), ('p2', 10), ('p3', 7), ('p4', 7)) v(k, d);
 do $$
 declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; f jsonb; g jsonb; p bigint[]; n int;
 begin

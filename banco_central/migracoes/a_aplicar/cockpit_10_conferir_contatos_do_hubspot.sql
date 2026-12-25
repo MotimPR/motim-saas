@@ -76,7 +76,7 @@ returns table (conferencia jsonb)
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $f$
 begin
   if not coalesce((select saas.e_membro()), false) then
