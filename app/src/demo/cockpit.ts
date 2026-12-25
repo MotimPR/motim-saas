@@ -1,5 +1,6 @@
 // Números INVENTADOS para o modo de demonstração e os testes do Cockpit de pré-vendas (MOT-455), no formato de
 // cockpit.ler_painel_do_dia (migração cockpit_1). Códigos de estratégia fictícios ("exemplo_*"): nenhum dado do banco.
+import type { Aberturas } from "../cockpit/aberturas";
 import type { FonteDoChat } from "../cockpit/chat";
 import type { FilaDoDia } from "../cockpit/fila";
 import type { ItemDeRelacionamento, Relacionamentos } from "../cockpit/relacionamentos";
@@ -173,7 +174,7 @@ export const FILA_DEMO: FilaDoDia = {
 
 // Relacionamentos INVENTADOS (MOT-496), no formato de cockpit.ler_relacionamentos (migração cockpit_3). Mesmas regras da
 // Fila: nomes "Pessoa Exemplo", empresas "Empresa Exemplo", e-mails exemplo.test, telefones 0000 e perfis de exemplo.
-const VAZIO_REL: Omit<ItemDeRelacionamento, "relacionamento" | "situacao" | "nome"> = {
+export const VAZIO_REL: Omit<ItemDeRelacionamento, "relacionamento" | "situacao" | "nome"> = {
   motivo_abertura: null,
   canal: null,
   contexto: null,
@@ -280,6 +281,47 @@ export const RELACIONAMENTOS_DEMO: Relacionamentos = {
     responsavel: "falta: dono",
     reuniao_hubspot: "falta: reunião realizada no HubSpot",
   },
+};
+
+// As aberturas INVENTADAS (MOT-561), no formato de cockpit.ler_aberturas (migração cockpit_9).
+export const ABERTURAS_DEMO: Aberturas = {
+  versao: "aberturas_1",
+  contagens: { aberturas: 3, sem_pessoa: 1 },
+  aberturas: [
+    {
+      inscricao: 7001,
+      respondeu_em: "2026-12-14",
+      interesse: "interessado",
+      canal: "linkedin",
+      analise: "Quer ver um caso do setor de exemplo antes de marcar conversa.",
+      estrategia: "exemplo_alfa",
+      nome: "Pessoa Exemplo Nove",
+      cargo: "Cargo de exemplo",
+      empresa: "Empresa Exemplo Alfa",
+    },
+    {
+      inscricao: 7002,
+      respondeu_em: "2026-12-11",
+      interesse: "indicou",
+      canal: "telefone",
+      analise: "Indicou outra pessoa do time de exemplo.",
+      estrategia: "exemplo_beta",
+      nome: "Pessoa Exemplo Dez",
+      cargo: null,
+      empresa: "Empresa Exemplo Beta",
+    },
+    {
+      inscricao: 7003,
+      respondeu_em: null,
+      interesse: "interessado",
+      canal: null,
+      analise: null,
+      estrategia: null,
+      nome: null,
+      cargo: null,
+      empresa: null,
+    },
+  ],
 };
 
 // As taxas INVENTADAS (MOT-522), no formato de cockpit.ler_taxas (migração cockpit_5). Qualificadores "Qualificador Alfa"

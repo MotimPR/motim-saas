@@ -1,3 +1,4 @@
+import { relacionamentoCriado, type DadosDaAbertura, type RelacionamentoCriado } from "./cockpit/aberturas";
 import { CONVERSAS_POR_VEZ, type FonteDoChat } from "./cockpit/chat";
 import type { DadosDaConversa, DadosDoRelacionamento } from "./cockpit/edicao";
 import { supabase } from "./supabase";
@@ -157,6 +158,12 @@ export interface Fonte {
   gravarRelacionamento(id: number, versao: number, dados: DadosDoRelacionamento): Promise<number>;
   // Registra uma conversa no relacionamento (cockpit.registrar_interacao, migração cockpit_8) e devolve o id dela.
   registrarInteracao(id: number, conversa: DadosDaConversa): Promise<number>;
+  // O JSON das aberturas que ainda não viraram relacionamento (cockpit.ler_aberturas, migração cockpit_9, MOT-561); null se a
+  // função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/aberturas.ts).
+  lerAberturas(): Promise<unknown | null>;
+  // Cria o relacionamento de uma abertura (cockpit.criar_relacionamento, migração cockpit_9). Se já existia, devolve o que
+  // existe, com criado = false. Erro é ErroDeGravacao.
+  criarRelacionamento(inscricao: number, dados: DadosDaAbertura): Promise<RelacionamentoCriado>;
   // O JSON das taxas do Cockpit (MOT-522) nos 30 dias até o dia (AAAA-MM-DD), ou até ontem em São Paulo com null; null se
   // a função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/taxas.ts).
   lerTaxas(dia: string | null): Promise<unknown | null>;
@@ -376,6 +383,20 @@ export const fonteSupabase: Fonte = {
       .schema("cockpit")
       .rpc("registrar_interacao", { p_id: id, p_dia: conversa.dia, p_canal: conversa.canal, p_resumo: conversa.resumo });
     return idGravado("cockpit.registrar_interacao", data, error);
+  },
+  async lerAberturas() {
+    const { data, error } = await supabase().schema("cockpit").rpc("ler_aberturas");
+    if (error) throw new ErroDeLeitura(error.message, error.code);
+    if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_aberturas não devolveu uma lista");
+    const linhas = (data ?? []) as Array<{ aberturas: unknown }>;
+    return linhas[0]?.aberturas ?? null;
+  },
+  async criarRelacionamento(inscricao, dados) {
+    const { data, error } = await supabase()
+      .schema("cockpit")
+      .rpc("criar_relacionamento", { p_inscricao: inscricao, p_situacao: dados.situacao, p_motivo: dados.motivo });
+    if (error) throw new ErroDeGravacao(error.message, error.code, error.details ?? undefined);
+    return relacionamentoCriado(data);
   },
   async lerTaxas(dia) {
     const { data, error } = await supabase().schema("cockpit").rpc("ler_taxas", { p_dia: dia });
