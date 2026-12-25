@@ -16,7 +16,7 @@ import pytest
 from motim_crawler.geo import classificacao as cl
 from motim_crawler.geo import classificadores as cs
 from motim_crawler.geo import motores
-from motim_crawler.http import FalhaRede, Requisicao, RespostaHttp
+from motim_crawler.http import FalhaRede, Requisicao, RespostaHttp, RespostaMalformada
 
 CHAVE_A = "sk-ant-falsa-so-para-teste-0001"
 CHAVE_O = "sk-falsa-so-para-teste-0002"
@@ -171,6 +171,7 @@ def test_luna_com_situacao_de_falha_sobe_como_falha():
      motores.ERRO_CONTA),
     (http(400, {"error": {"type": "invalid_request_error", "message": "corpo recusado"}}), motores.ERRO_CONTA),
     (FalhaRede("timeout"), motores.TRANSITORIO),
+    (RespostaMalformada("BadStatusLine"), motores.ERRO),
 ])
 def test_falha_da_api_sobe_pelo_classificar_sem_virar_revisao(preparada, desfecho):
     transporte = Transporte(claude=[preparada], openai=[luna()])
@@ -241,6 +242,7 @@ def test_o_gasto_nunca_passa_do_teto_mesmo_com_chamadas_no_limite():
 
 @pytest.mark.parametrize(("preparada", "cobrado"), [
     (FalhaRede("timeout"), "pior"),
+    (RespostaMalformada("BadStatusLine"), "pior"),
     (http(500, {"error": {"type": "api_error"}}), "pior"),
     (http(529, {"error": {"type": "overloaded_error"}}), "pior"),
     (RespostaHttp(200, {}, b"<html>proxy</html>"), "pior"),
