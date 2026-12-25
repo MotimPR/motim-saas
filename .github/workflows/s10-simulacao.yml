@@ -62,7 +62,16 @@ jobs:
           codigo=$?
           echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
           # O relatório também vai para o log, para ser lido pela API de logs (ele não tem título, trecho nem pessoa).
-          if [ -f saida_s10/relatorio.md ]; then cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"; cat saida_s10/relatorio.md; fi
+          # Ele traz texto de fora (empresa e link das matérias): enquanto passa pelo log, o Actions não lê comando
+          # nenhum, e só a senha sorteada aqui religa a leitura. A linha em branco garante a senha no começo da linha.
+          if [ -f saida_s10/relatorio.md ]; then
+            cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"
+            senha=$(python -c "import secrets; print(secrets.token_hex(16))")
+            echo "::stop-commands::$senha"
+            cat saida_s10/relatorio.md
+            echo
+            echo "::$senha::"
+          fi
           # 7 é "não configurado": falta o contato do User-Agent. Nada rodou.
           if [ "$codigo" -eq 7 ]; then
             echo "A simulação do S10 não rodou: falta o contato do User-Agent em config/s10.toml." >> "$GITHUB_STEP_SUMMARY"
