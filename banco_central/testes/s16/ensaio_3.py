@@ -50,12 +50,13 @@ CASOS = [*DE_UMA_SESSAO, *CORRIDAS, *TRAVAS, "n1"]
 
 
 def arvore():
-    """A pasta banco_central em tar, com LF, sem as s16_* da 3 em diante e sem os casos do S01 (só o preparo da cadeia)."""
+    """A pasta banco_central em tar, com LF, sem as s16_* da 3 em diante e sem os casos do S01 (só o preparo da cadeia).
+    As s16_* saem nas duas formas de nome: em a_aplicar/ e, depois de aplicadas, em migracoes/ com a versão na frente."""
     saida = io.BytesIO()
     with tarfile.open(fileobj=saida, mode="w") as t:
         for f in sorted((e.RAIZ / "banco_central").rglob("*")):
             rel = f.relative_to(e.RAIZ).as_posix()
-            if not f.is_file() or re.search(r"/s16_(?![12]_)\d+_", rel) or re.search(r"testes/s01/[1-9]\d*_", rel):
+            if not f.is_file() or re.search(r"migracoes/.*s16_(?![12]_)\d+_", rel) or re.search(r"testes/s01/[1-9]\d*_", rel):
                 continue
             dado = f.read_bytes().replace(b"\r\n", b"\n") if f.suffix in (".sql", ".sh") else f.read_bytes()
             info = tarfile.TarInfo(rel)
