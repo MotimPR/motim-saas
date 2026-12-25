@@ -22,6 +22,9 @@ B, I, N = "banco.ts", "index.ts", "instrucoes.ts"
 H, FH = "hubspot.ts", "ferramentas_hubspot.ts"
 JUNTOS = int(os.environ.get("MUTANTES_JUNTOS", "6"))
 PRAZO = int(os.environ.get("MUTANTES_PRAZO", "60"))
+# Expressão regular: roda só os mutantes cujo teste começa assim (e a rodada sem troca, só esses testes). Serve para
+# rodar em partes numa máquina cheia. Sem ela, roda tudo, que é o que vale como prova.
+SO = os.environ.get("MUTANTES_SO")
 # (nome, arquivo, início do nome do teste, de, para)
 TROCAS = [
     ("a ferramenta não avisa das encerradas", F, "reuniões por período", " Inclui as estratégias encerradas.", ""),
@@ -222,6 +225,7 @@ TROCAS = [
     ("as instruções deixam trocar o número do HubSpot pelo do banco", N, "hubspot textos", " Não ponha um número do banco no lugar do número do HubSpot sem avisar.", ""),
     ("as instruções não falam da leitura parcial", N, "hubspot textos", " Leitura parcial não é total: diga que viu só as atrasadas mais recentes e que o total está no HubSpot.", ""),
     ("as instruções não falam do corte de 30 dias", N, "hubspot textos", "as atrasadas são só as dos últimos 30 dias: diga isso sempre que falar delas. Leitura parcial", "Leitura parcial"),
+    ("as instruções não falam da agenda", N, "hubspot textos", " O dia de hubspot_reunioes é o da mudança de etapa no HubSpot, e não o dia em que a reunião acontece: se perguntarem a agenda (que reuniões há em um dia), diga que o chat não tem a agenda e que esse número conta as mudanças de etapa.", ""),
     ("as instruções deixam somar as etapas", N, "hubspot textos", " hubspot_reunioes também traz as agendadas e os negócios perdidos da pré-venda: não some uma etapa com a outra.", ""),
     ("as instruções deixam adivinhar quem é o contato sem par", N, "hubspot textos", ": dê só o número e não tente dizer de quem são.", "."),
     ("as instruções não dizem qual é o número oficial", N, "hubspot textos", "- Reuniões realizadas: o número oficial é o de hubspot_reunioes. O de atividades_por_estrategia é o registro da Central e pode ser diferente. Se der os dois, diga qual é qual.", "- Reuniões realizadas."),
@@ -229,6 +233,8 @@ TROCAS = [
     ("a ferramenta não diz que tira os bloqueados", FH, "hubspot textos", " Ficam de fora as tarefas de quem pediu para não ser abordado, então o número pode ser menor que o da tela do HubSpot.", ""),
     ("a ferramenta não diz que parcial não tem total", FH, "hubspot textos", " Leitura parcial não tem total: diga que é parcial.", ""),
     ("a ferramenta não diz que as antigas não são lidas", FH, "hubspot textos", " Atrasada há mais de 30 dias não é lida: ao falar das atrasadas, diga que são as dos últimos 30 dias.", ""),
+    ("a ferramenta não diz que o dia é o da etapa", FH, "hubspot textos", " O dia é o da mudança de etapa no HubSpot, e não o dia em que a reunião acontece: não é a agenda.", ""),
+    ("a resposta das reuniões não diz que dia é contado", FH, "hubspot reuniões", "      sobre_o_dia: \"é o dia em que o negócio mudou de etapa no HubSpot, e não o dia em que a reunião acontece; não é a agenda\",\n", ""),
     ("a ferramenta não diz as etapas", FH, "hubspot textos", " As etapas: reunião agendada com Vendas (agendadas), reunião realizada com Vendas (realizadas) e negócio perdido (negocios_perdidos).", ""),
     ("a ferramenta não diz que não traz o título", FH, "hubspot textos", " Não traz o título nem o texto da tarefa.", ""),
     ("as reuniões sem dizer que é o número oficial", FH, "hubspot textos", ", que é o número oficial:", ":"),
@@ -236,8 +242,9 @@ TROCAS = [
 ]
 
 
-def suite(pasta, filtro=None):
-    cmd = ["deno", "test", "--no-check", "--allow-net=127.0.0.1", "--allow-env", *(["--filter", f"/^{re.escape(filtro)}/"] if filtro else []), "chat_test.ts", "hubspot_test.ts"]
+def suite(pasta, filtro=None, cru=None):
+    expressao = f"/^(?:{cru})/" if cru else f"/^{re.escape(filtro)}/" if filtro else None
+    cmd = ["deno", "test", "--no-check", "--allow-net=127.0.0.1", "--allow-env", *(["--filter", expressao] if expressao else []), "chat_test.ts", "hubspot_test.ts"]
     try:
         r = subprocess.run(cmd, cwd=pasta / "cockpit-chat", capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
                            timeout=PRAZO, env={**os.environ, "NO_COLOR": "1"})
@@ -254,7 +261,8 @@ def main():
         def copia(n):
             return shutil.copytree(ORIGEM, raiz / n)
 
-        (passou, falhou), saida = suite(copia("original"))
+        trocas = [t for t in TROCAS if not SO or re.match(SO, t[2])]
+        (passou, falhou), saida = suite(copia("original"), cru=SO)
         print(f"sem troca: {passou} passaram, {falhou} falharam")
         if not passou or falhou:
             print(saida)
@@ -273,8 +281,9 @@ def main():
             return None if ruim else f"  MUTANTE VIVO: {nome} ({ok} passaram)" + ("" if ok else f"\n{fim}")
 
         with ThreadPoolExecutor(JUNTOS) as fila:
-            vivos = [v for v in fila.map(um, enumerate(TROCAS)) if v]
-        print("\n".join([*vivos, f"mutantes da cockpit-chat: {len(TROCAS) - len(vivos)} de {len(TROCAS)} mortos, cada um no teste esperado"]))
+            vivos = [v for v in fila.map(um, enumerate(trocas)) if v]
+        parte = f" (só {len(trocas)} dos {len(TROCAS)}: MUTANTES_SO={SO})" if SO else ""
+        print("\n".join([*vivos, f"mutantes da cockpit-chat: {len(trocas) - len(vivos)} de {len(trocas)} mortos, cada um no teste esperado{parte}"]))
         return 1 if vivos else 0
 
 

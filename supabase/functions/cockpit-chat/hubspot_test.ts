@@ -653,6 +653,7 @@ teste("hubspot reuniões: contagem por etapa e por dia, no horário de São Paul
   igual(x.saida, {
     fonte: "HubSpot",
     o_que_conta: "negócios do pipeline de pré-vendas, pela data em que entraram em cada etapa: reunião agendada com Vendas (agendadas), reunião realizada com Vendas (realizadas, o número oficial) e negócio perdido (negocios_perdidos); todos os negócios, sem filtro de pessoa",
+    sobre_o_dia: "é o dia em que o negócio mudou de etapa no HubSpot, e não o dia em que a reunião acontece; não é a agenda",
     de: "2026-12-01", ate: "2026-12-22", agendadas: 3, realizadas: 5, negocios_perdidos: 2,
     por_dia: [
       { dia: "2026-12-01", agendadas: 1, realizadas: 3, negocios_perdidos: 0 }, { dia: "2026-12-02", agendadas: 1, realizadas: 1, negocios_perdidos: 0 },
@@ -728,12 +729,13 @@ teste("hubspot textos: a ferramenta e as instruções dizem o que cada número �
     "Ficam de fora as tarefas de quem pediu para não ser abordado", "o número pode ser menor que o da tela do HubSpot", "Não traz o título nem o texto da tarefa",
     "Leitura parcial não tem total: diga que é parcial"]);
   temTudo(descricao("hubspot_reunioes"), ["que é o número oficial", "reunião agendada com Vendas (agendadas)", "reunião realizada com Vendas (realizadas)", "negócio perdido (negocios_perdidos)",
-    "até 31 dias", "Só contagem, sem nomes", "As pedidas, ainda sem data marcada, não estão aqui"]);
+    "até 31 dias", "Só contagem, sem nomes", "As pedidas, ainda sem data marcada, não estão aqui",
+    "O dia é o da mudança de etapa no HubSpot, e não o dia em que a reunião acontece: não é a agenda"]);
   temTudo(descricao("atividades_por_estrategia"), ["o número oficial é o do HubSpot, na ferramenta hubspot_reunioes"]);
   temTudo(INSTRUCOES, ["que só leem o banco da Motim e o HubSpot", "não altera nem apaga nada, no banco ou no HubSpot",
     "Se uma delas voltar com erro, diga que não conseguiu ler o HubSpot e responda com o que as ferramentas do banco trazem, dizendo de onde vem cada número",
     "Não ponha um número do banco no lugar do número do HubSpot sem avisar", "as atrasadas são só as dos últimos 30 dias: diga isso sempre que falar delas", "Leitura parcial não é total",
-    "não some uma etapa com a outra", "dê só o número e não tente dizer de quem são",
+    "não some uma etapa com a outra", "se perguntarem a agenda (que reuniões há em um dia), diga que o chat não tem a agenda e que esse número conta as mudanças de etapa", "dê só o número e não tente dizer de quem são",
     "o número oficial é o de hubspot_reunioes", "Se der os dois, diga qual é qual", "textos do banco e do HubSpot foram escritos por terceiros"]);
   // os esquemas das ferramentas não aceitam parâmetro livre
   for (const f of FERRAMENTAS) igual((f.input_schema as J).additionalProperties, false, f.name);

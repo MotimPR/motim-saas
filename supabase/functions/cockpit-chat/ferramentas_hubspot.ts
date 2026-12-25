@@ -14,7 +14,7 @@
 //
 // As reuniões são negócios do pipeline de pré-vendas, contados pela data em que entraram em três etapas (reunião
 // agendada, reunião realizada e negócio perdido): só essas datas são pedidas, e a saída é só contagem, no total e por
-// dia. Nenhuma propriedade de pessoa é lida, então esse número não passa pelo filtro (decisão do desenho, MOT-497),
+// dia. O dia é o da mudança de etapa, e não o da reunião: a agenda não está aqui. Nenhuma propriedade de pessoa é lida, então esse número não passa pelo filtro (decisão do desenho, MOT-497),
 // como o Painel.
 
 import { ErroRpc, type Rpc } from "./banco.ts";
@@ -63,7 +63,7 @@ export const FERRAMENTAS_HUBSPOT = [
   {
     name: "hubspot_reunioes",
     description:
-      "As reuniões segundo o HubSpot, que é o número oficial: quantos negócios do pipeline de pré-vendas entraram em cada etapa em um período de até 31 dias, no total e por dia. As etapas: reunião agendada com Vendas (agendadas), reunião realizada com Vendas (realizadas) e negócio perdido (negocios_perdidos). Só contagem, sem nomes, de todos os negócios. Use quando perguntarem quantas reuniões foram agendadas ou realizadas. As pedidas, ainda sem data marcada, não estão aqui.",
+      "As reuniões segundo o HubSpot, que é o número oficial: quantos negócios do pipeline de pré-vendas entraram em cada etapa em um período de até 31 dias, no total e por dia. As etapas: reunião agendada com Vendas (agendadas), reunião realizada com Vendas (realizadas) e negócio perdido (negocios_perdidos). O dia é o da mudança de etapa no HubSpot, e não o dia em que a reunião acontece: não é a agenda. Só contagem, sem nomes, de todos os negócios. Use quando perguntarem quantas reuniões foram agendadas ou realizadas. As pedidas, ainda sem data marcada, não estão aqui.",
     input_schema: {
       type: "object",
       properties: {
@@ -526,6 +526,7 @@ export async function reunioesDoHubspot(de: string, ate: string, c: Contexto, si
     texto: JSON.stringify({
       fonte: "HubSpot",
       o_que_conta: "negócios do pipeline de pré-vendas, pela data em que entraram em cada etapa: reunião agendada com Vendas (agendadas), reunião realizada com Vendas (realizadas, o número oficial) e negócio perdido (negocios_perdidos); todos os negócios, sem filtro de pessoa",
+      sobre_o_dia: "é o dia em que o negócio mudou de etapa no HubSpot, e não o dia em que a reunião acontece; não é a agenda",
       de, ate: fim,
       ...total,
       por_dia: [...porDia.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([dia, n]) => ({ dia, ...n })),
