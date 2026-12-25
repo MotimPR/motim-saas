@@ -41,7 +41,23 @@ import ensaio_1 as e  # noqa: E402
 
 e.NOME = f"s16-3-ensaio-{os.getpid()}"
 BASE = "s01_teste_base"
-SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("s16_3_confirmar_ligacao_pelo_cockpit")).read_text(encoding="utf-8")
+
+
+def migracao(nome):
+    """A mesma regra do ensaio.py. O arquivo de uma migração do S16: em a_aplicar/ ou, depois de aplicada, em migracoes/ com
+    a versão na frente do nome. Tem de haver exatamente um. Sem nenhum, ou com mais de um, o ensaio para aqui e diz qual
+    faltou ou sobrou: a cadeia de base é montada pelo nome dos arquivos."""
+    achados = sorted(f.relative_to(e.RAIZ).as_posix() for f in e.MIG.rglob("*.sql") if re.fullmatch(rf"(\d+_)?{re.escape(nome)}\.sql", f.name))
+    if len(achados) != 1:
+        sys.exit(f"PAROU: a migração {nome} tem de estar em exatamente um arquivo de banco_central/migracoes: "
+                 + ("faltou" if not achados else "sobrou, há " + " e ".join(achados)))
+    return e.RAIZ / achados[0]
+
+
+for _nome in ("s16_1_vaga_como_sinal", "s16_2_acertos_antes_da_primeira_gravacao"):
+    migracao(_nome)  # as duas ficam na cadeia de base: uma de cada, nem faltando nem sobrando
+ARQ_3 = migracao("s16_3_confirmar_ligacao_pelo_cockpit")
+SQL = pathlib.Path(os.environ.get("MIGRACAO") or ARQ_3).read_text(encoding="utf-8")
 TESTE = (AQUI / "3_ligacoes_pelo_cockpit.sql").read_text(encoding="utf-8")
 DE_UMA_SESSAO = re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M)
 CORRIDAS = "x1 x2 x3 x4 x5 x6 x7 x8 x9".split()
