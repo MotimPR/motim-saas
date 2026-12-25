@@ -88,7 +88,7 @@ insert into aba (n, analise, avisa) values
   (19, 'Comentou que nao ha interesse', 'possivel_recusa'),
   -- o que não avisa
   (20, 'Cadência encerrada', null),        (21, 'Pediu para suspender', null),   (22, 'Já tem agência', null),
-  (23, 'Agora não, retomar em março', null), (24, 'Disse que não aceitou', null), (25, 'Perfil desinteressado', null),
+  (23, 'Agora não, retomar em março', null), (24, 'Disse que não aceitou', 'possivel_recusa'), (25, 'Perfil desinteressado', 'possivel_recusa'),
   (26, 'Tema interessante', null),         (27, null, null),                      (28, 'Indicou a colega, que tem interesse', null),
   (29, 'Resposta automática: sem interesse em fornecedores', null),               (30, 'Falha de entrega, reunião marcada em aberto', null),
   (31, 'Tem outros interesses', null),
@@ -101,7 +101,7 @@ insert into aba (n, analise, avisa) values
   (90, 'Recusou', null), (91, 'Recusou', null), (92, 'Recusou', null), (93, 'Recusou', null), (94, 'Recusou', null),
   (95, 'Recusou', null), (96, 'Recusou', null), (97, 'Recusou', null),
   (130, 'Recusou', null), (131, 'Recusou', null), (132, 'Recusou', null), (133, 'Recusou', null), (134, 'Recusou', null),
-  (135, 'Recusou', null), (136, 'Recusou', null), (137, 'Recusou', null);
+  (135, 'Recusou', null), (136, 'Recusou', null), (137, 'Recusou', null), (138, 'Recusou', null);
 -- o que só o leitor chama de interesse: numa resposta sem "não quero", a leitura dele vale, e a cópia não avisa
 insert into aba (n, analise, lido) values (46, 'Disponível na quinta', 'interessado'), (47, 'Disponível, tem interesse', 'interessado'),
   (48, 'Disponível na sexta', 'interessado'), (128, 'Disponível, com interesse', 'interessado');
@@ -118,6 +118,24 @@ insert into aba (n, analise, avisa) values
   -- as que alguém lê e marca à mão antes do dia 2
   (122, 'Interessado', null),                                    (123, 'Achei que recusou, mas era engano', 'possivel_recusa'),
   (127, 'Interesse claro', null);
+-- a recusa dita de outro jeito: só avisa, não bloqueia. A 164 é um limite conhecido: recusou o canal, e não o contato
+insert into aba (n, analise, avisa) values
+  (140, 'Pediu para sair da lista', 'possivel_recusa'), (141, 'Pediu para remover o contato', 'possivel_recusa'),
+  (142, 'Pediu para não ser mais contatado', 'possivel_recusa'), (143, 'Pediram para não enviar mais mensagens', 'possivel_recusa'),
+  (144, 'Pediu pra parar', 'possivel_recusa'), (145, 'Pediu para nao receber nada', 'possivel_recusa'),
+  (146, 'Não quis conversar', 'possivel_recusa'), (147, 'Não aceitou a conversa', 'possivel_recusa'),
+  (148, 'Não deseja receber contato', 'possivel_recusa'), (149, 'Não gostaria de seguir', 'possivel_recusa'),
+  (150, 'Não se interessou', 'possivel_recusa'), (151, 'Agradeceu, mas não vai seguir', 'possivel_recusa'),
+  (152, 'Recusaram a proposta', 'possivel_recusa'), (153, 'Rejeitou a proposta', 'possivel_recusa'),
+  (154, 'Dispensou o contato', 'possivel_recusa'), (155, 'Dispensaram a conversa', 'possivel_recusa'),
+  (156, 'Demonstrou desinteresse', 'possivel_recusa'), (157, 'Resposta negativa', 'possivel_recusa'),
+  (158, 'Declina no momento', 'possivel_recusa'), (159, 'Negou a conversa', 'possivel_recusa'),
+  (160, 'Não, obrigado', 'possivel_recusa'), (161, 'Nao obrigada', 'possivel_recusa'), (170, 'Não, muito obrigada', 'possivel_recusa'),
+  (162, 'Eles não aceitaram', 'possivel_recusa'), (163, 'Eles não vão seguir', 'possivel_recusa'),
+  (164, 'Não quis por telefone, prefere e-mail', 'possivel_recusa'),
+  -- não é recusa
+  (165, 'Pediu para retornar em janeiro', null), (166, 'Não atendeu', null), (167, 'Agora não, obrigado', null),
+  (168, 'Não aceitou a conexão', null), (169, 'Não aceitou conexão', null);
 -- quem já está bloqueado. A linha que avisaria vem antes da recusa: o aviso só pode ser decidido no fim da cópia
 insert into aba (n, analise, avisa, cad, perfil, nome) values
   (60, 'Disse que recusou', null, 'Cadência A', 'teste-545-a', 'Pessoa das duas'),   (61, 'Recusou', null, 'Cadência B', 'teste-545-a', 'Pessoa das duas'),
@@ -136,7 +154,8 @@ begin
   perform pg_temp.confere('dia 1, respostas novas', pg_temp.dia('dia 1')->>'respostas_novas', (select count(*)::text from aba where texto is not null));
   for v in select * from (values (1, 'humana|-'), (9, 'humana|indicou'), (10, 'humana|interessado'), (12, 'humana|-'), (29, 'automatica|-'), (30, 'falha_entrega|-'),
       (40, 'humana|nao'), (41, 'humana|interessado'), (42, 'humana|interessado'), (43, 'humana|interessado'), (44, 'humana|nao'), (45, 'humana|nao'),
-      (46, 'humana|interessado'), (47, 'humana|interessado'), (104, 'humana|-'), (107, 'humana|-'), (108, 'humana|-'), (112, 'humana|interessado'), (113, 'humana|-'), (114, 'humana|-'), (70, 'registro_time|-')) x(n, esperado) loop
+      (46, 'humana|interessado'), (47, 'humana|interessado'), (104, 'humana|-'), (107, 'humana|-'), (108, 'humana|-'), (112, 'humana|interessado'), (113, 'humana|-'), (114, 'humana|-'),
+      (140, 'humana|-'), (152, 'humana|-'), (160, 'humana|-'), (70, 'registro_time|-')) x(n, esperado) loop
     perform pg_temp.confere('dia 1, linha ' || v.n, pg_temp.le(v.n), v.esperado);
   end loop;
   perform pg_temp.confere('dia 1, bloqueio pela chave', pg_temp.bloqueada('nome:pessoa 50|empresa teste')::text, 'true');
@@ -157,7 +176,7 @@ update aba set avisa = null where n in (12, 13, 123);
 update aba set avisa = 'possivel_interesse' where n = 128;     -- a análise fala em interesse, e a resposta ficou sem nenhum
 -- a pessoa marcou "não quero" sobre um interesse claro, e a Central mudou depois: a marca fica, e a cópia avisa que as duas
 -- se contradizem. Na 59 nada mudou depois da marca: não avisa
-update aba set analise = 'Interessado no começo, e pediu para parar', avisa = 'possivel_interesse' where n = 122;
+update aba set analise = 'Interessado no começo, e pediu tempo', avisa = 'possivel_interesse' where n = 122;
 update aba b set analise = v.analise, avisa = v.avisa from (values
   (50, 'Indicou a colega', null),                             -- não sai mais com "indicou"
   (51, 'Interessado em conversar', null),                     -- só "interessado" tira
@@ -168,6 +187,7 @@ update aba b set analise = v.analise, avisa = v.avisa from (values
   (57, 'Pediu material', null),
   -- começa por interesse claro e fala em recusa: o "não quero" fica, e alguém precisa ler
   (130, 'Interesse inicial, depois recusou', 'possivel_interesse'), (131, 'Interessado não está, sem interesse mesmo', 'possivel_interesse'),
+  (138, 'Aceitou conversar, depois pediu para sair da lista', 'possivel_interesse'),
   (132, 'Interesse zero', null)) v(n, analise, avisa) where v.n = b.n;   -- é recusa, e já está bloqueado
 -- só interesse claro desbloqueia: o que só o leitor chama de interesse não tira o "não quero"
 update aba b set analise = v.analise, avisa = v.avisa, lido = 'interessado' from (values
@@ -184,12 +204,12 @@ do $t$
 declare v record; v_cont jsonb;
 begin
   v_cont := pg_temp.dia('dia 2');
-  perform pg_temp.confere('dia 2, contagens', v_cont::text, '{"respostas_alteradas": 28}');
+  perform pg_temp.confere('dia 2, contagens', v_cont::text, '{"respostas_alteradas": 29}');
   for v in select * from (values (50, 'humana|nao'), (51, 'humana|interessado'), (52, 'falha_entrega|nao'), (53, 'humana|nao'), (54, 'humana|nao'),
       (55, 'humana|nao'), (56, 'humana|nao'), (57, 'humana|-'), (58, 'humana|-'), (59, 'humana|nao'),
       (90, 'humana|nao'), (91, 'humana|nao'), (92, 'humana|nao'), (93, 'humana|nao'), (94, 'humana|nao'),
       (95, 'humana|interessado'), (96, 'humana|interessado'), (97, 'humana|interessado'), (122, 'humana|nao'), (123, 'humana|neutro'), (127, 'humana|-'), (128, 'humana|-'), (130, 'humana|nao'),
-      (131, 'humana|nao'), (132, 'humana|nao'), (133, 'humana|nao'), (134, 'humana|nao'), (135, 'humana|nao'), (137, 'humana|nao'), (136, 'humana|interessado'), (70, 'humana|-'), (71, 'automatica|-'), (72, 'falha_entrega|-')) x(n, esperado) loop
+      (131, 'humana|nao'), (132, 'humana|nao'), (133, 'humana|nao'), (134, 'humana|nao'), (135, 'humana|nao'), (137, 'humana|nao'), (138, 'humana|nao'), (136, 'humana|interessado'), (70, 'humana|-'), (71, 'automatica|-'), (72, 'falha_entrega|-')) x(n, esperado) loop
     perform pg_temp.confere('dia 2, linha ' || v.n, pg_temp.le(v.n), v.esperado);
   end loop;
   -- a recusa sem pessoa ligada, em outra cadência, continua bloqueando a pessoa depois do "Indicou…"

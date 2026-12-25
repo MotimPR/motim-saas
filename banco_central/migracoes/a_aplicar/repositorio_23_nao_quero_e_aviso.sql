@@ -3,7 +3,9 @@
 --
 -- A cópia diária decide quem recusou contato pelo começo da análise da resposta. Decisões do Felipe em 24/12/2026: o "não
 -- quero" vale em todo o Cockpit até a análise da própria resposta virar "Interessado"; e a cópia avisa, sem bloquear
--- sozinha, quando a análise parece recusa sem começar por ela ("Pode seguir com o aviso").
+-- sozinha, quando a análise parece recusa sem começar por ela ("Pode seguir com o aviso"). Em 25/12/2026 entraram na lista
+-- os pedidos para parar, o "não" com outros verbos, "Não, obrigado" e as outras palavras de recusa ("pode incluir as frases
+-- novas de recusa").
 --
 -- O que muda na carga_central_diaria, só no bloco da resposta e no fim da função:
 --   1. O "não quero" só sai com uma análise que comece por interesse claro: interesse, interessado, reunião confirmada,
@@ -66,7 +68,8 @@ $v$,
    $n$  v_pulados_ref text[] := '{}';   -- referências (aba!coluna) dos contatos pulados
   v_falas jsonb := '[]'::jsonb;   -- MOT-545: análises que falam em recusa ou em interesse sem começar por isso
   c_claro constant text := '^\s*(interesse\M(?!\s+(nenhum|algum|zero|baixo|pouco)\M)|interessad[oa]s?\M|reuni[aã]o (confirmada|agendada|marcada)|aceitou\M(?!\s+((a\s+)?conex|o\s+convite\s+(de\s+conex|(no|do)\s+linkedin))))';   -- MOT-545: o começo que é interesse claro
-  c_recusa constant text := '\m(recusou|declinou|(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+interess(e\M|ad[oa])|interesse\s+(nenhum|zero)\M|n[aã]o\s+quer)';   -- MOT-545: a análise fala em recusa
+  -- MOT-545: a análise fala em recusa. "Agora não" e "não aceitou a conexão" não contam
+  c_recusa constant text := '\m(recus|declin|rejeit|dispens(ou|aram)|negou|negativ|desinteress|(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+interess(e\M|ad[oa])|interesse\s+(nenhum|zero)\M|n[aã]o\s+(quer|quis|desej|gostari|se\s+interess|v(ai|[aã]o)\s+seguir|aceit(ou|aram)\M(?!\s+(a\s+)?conex))|pedi(u|ram)\s+(para|pra)\s+(sair|parar|remover|n[aã]o\s+(ser|enviar|receber))|(?<!agora\s+)n[aã]o,?\s+(muito\s+)?obrigad)';
 $n$],
 
   [$v$'^\s*(interesse|reuni[aã]o (confirmada|agendada|marcada)|aceitou)' then 'interessado'

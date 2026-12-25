@@ -23,7 +23,10 @@ SOLTA = "(t#>>'{resposta,analise}' ~* c_claro and t#>>'{resposta,analise}' !~* c
 JA_CLARO = "\n" + " " * 63 + "or vr.analise ~* c_claro and vr.analise !~* c_recusa"
 SAI = f"when vr.interesse = 'nao' and ({SOLTA}{JA_CLARO}) then vr.interesse"
 A_MAO = "when vr.tipo = 'registro_time' and texto_sem_conexao(vr.resumo) and not$n$"
-RECUSA = r"'\m(recusou|declinou|(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+interess(e\M|ad[oa])|interesse\s+(nenhum|zero)\M|n[aã]o\s+quer)'"
+RECUSA = (r"'\m(recus|declin|rejeit|dispens(ou|aram)|negou|negativ|desinteress|"
+          r"(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+interess(e\M|ad[oa])|interesse\s+(nenhum|zero)\M|"
+          r"n[aã]o\s+(quer|quis|desej|gostari|se\s+interess|v(ai|[aã]o)\s+seguir|aceit(ou|aram)\M(?!\s+(a\s+)?conex))|"
+          r"pedi(u|ram)\s+(para|pra)\s+(sair|parar|remover|n[aã]o\s+(ser|enviar|receber))|(?<!agora\s+)n[aã]o,?\s+(muito\s+)?obrigad)'")
 NEGA = r"(?<!\m(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+)"
 SO_LEITOR = "v_int = 'interessado' and vr.interesse = 'nao' "
 INTERESSE = NEGA + r"\m(interesse\M(?!\s+(nenhum|zero)\M)|interessad[oa]|reuni[aã]o\s+(confirmada|agendada|marcada)|aceitou)'"
@@ -69,19 +72,25 @@ MUTANTES = [
     ("a_mao_se_perde", A_MAO, A_MAO.replace("vr.tipo = 'registro_time' and ", "")),
     ("anotacao_nunca_vira_resposta", A_MAO, A_MAO.replace("vr.tipo = 'registro_time'", "false")),
     # as palavras que avisam recusa
-    *sem("recusa_sem_a_palavra", RECUSA, "recusou|", "declinou|", "sem|", "nenhum|", "zero|", r"falta\s+de|", "|nunca", r"(\s+(?!mas\M)[^\s,.;:]+){0,2}", r"(?!mas\M)",
-         ",.;:", r"|ad[oa]", r"interesse\s+(nenhum|zero)\M|", r"|n[aã]o\s+quer"),
+    *sem("recusa_sem_a_palavra", RECUSA, "recus|", "declin|", "rejeit|", "dispens(ou|aram)|", "|aram", "negou|", "negativ|", "desinteress|", "sem|", "nenhum|", "zero|", r"falta\s+de|", "|nunca", r"(\s+(?!mas\M)[^\s,.;:]+){0,2}", r"(?!mas\M)",
+         ",.;:", r"|ad[oa]", r"interesse\s+(nenhum|zero)\M|", "quer|", "quis|", "desej|", "gostari|", r"se\s+interess|", r"v(ai|[aã]o)\s+seguir|", "|[aã]o",
+         r"|aceit(ou|aram)\M(?!\s+(a\s+)?conex)", r"(?!\s+(a\s+)?conex)", r"(a\s+)?", "|ram", "|pra", "sair|", "parar|", "remover|", "ser|", "enviar|", "|receber",
+         r"|n[aã]o\s+(ser|enviar|receber)", r"(?<!agora\s+)", ",?", r"(muito\s+)?", r"|(?<!agora\s+)n[aã]o,?\s+(muito\s+)?obrigad"),
+    ("recusa_nao_aceitaram_nao_conta", RECUSA, RECUSA.replace("aceit(ou|aram)", "aceit(ou)")),
+    ("recusa_nao_aceitou_a_conexao_com_artigo", RECUSA, RECUSA.replace(r"(a\s+)?conex", r"a\s+conex")),
+    ("recusa_com_pediu_para_qualquer_coisa", RECUSA, RECUSA.replace("(sair|", "(retornar|sair|")),
+    ("recusa_com_nao_atendeu", RECUSA, RECUSA.replace("(quer|", "(atend|quer|")),
     ("recusa_com_uma_palavra_so", RECUSA, RECUSA.replace("{0,2}", "{0,1}")),
     ("recusa_com_tres_palavras", RECUSA, RECUSA.replace("{0,2}", "{0,3}")),
     ("interesse_nenhum_nao_avisa_recusa", RECUSA, RECUSA.replace(r"interesse\s+(nenhum|zero)", r"interesse\s+(zero)")),
     ("interesse_zero_nao_avisa_recusa", RECUSA, RECUSA.replace(r"interesse\s+(nenhum|zero)", r"interesse\s+(nenhum)")),
-    ("recusa_com_encerrar", RECUSA, RECUSA.replace("recusou|", "recusou|encerr|")),
-    ("recusa_com_suspender", RECUSA, RECUSA.replace("recusou|", "recusou|suspen|")),
-    ("recusa_com_agencia", RECUSA, RECUSA.replace("recusou|", "recusou|ag[eê]ncia|")),
-    ("recusa_com_agora_nao", RECUSA, RECUSA.replace("recusou|", r"recusou|agora\s+n[aã]o|")),
+    ("recusa_com_encerrar", RECUSA, RECUSA.replace("recus|", "recus|encerr|")),
+    ("recusa_com_suspender", RECUSA, RECUSA.replace("recus|", "recus|suspen|")),
+    ("recusa_com_agencia", RECUSA, RECUSA.replace("recus|", "recus|ag[eê]ncia|")),
+    ("recusa_com_agora_nao", RECUSA, RECUSA.replace("recus|", r"recus|agora\s+n[aã]o|")),
     ("recusa_um_espaco_so", RECUSA, RECUSA.replace(r")\s+interess", ") interess")),
     ("recusa_diferencia_caixa", "~* c_recusa then", "~ c_recusa then"),
-    ("recusa_so_sem_acento", RECUSA, RECUSA.replace(r"|n[aã]o\s+quer", r"|nao\s+quer")),
+    ("recusa_so_sem_acento", RECUSA, RECUSA.replace(r"|n[aã]o\s+(quer", r"|nao\s+(quer")),
     ("recusa_ja_lida_avisa", RECUSA_LIDA, "if true\n"),
     ("recusa_so_sem_interesse_lido", RECUSA_LIDA, "if v_int is null\n"),
     # as palavras que avisam interesse

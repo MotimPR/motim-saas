@@ -322,7 +322,7 @@ select case when g = 30 then jsonb_set(j, '{toques,0,resposta,interesse}', '"int
     (19, 'Conexão só',  'Conexão', null, 'humana'),
     (20, 'Termina',     'Desculpe, fiquei sem conexão', null, 'humana'),
     -- a análise fora dos começos de frase que a função reconhece
-    (21, 'Recusou livre', 'Sem conexão', 'Pediu para não ser contatado', 'humana'),
+    (21, 'Recusou livre', 'Sem conexão', 'Pediu para encerrar o assunto', 'humana'),
     (22, 'Quer reunião',  'Sem conexão', 'Quer reunião na quinta', 'humana'),
     (23, 'Confirmou',     'Sem conexão', 'Reunião confirmada', 'humana'),
     (24, 'Com data',      'Sem conexão', null, 'registro_time'),
