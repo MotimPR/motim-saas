@@ -566,8 +566,8 @@ begin
                     || ':' || exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0), ' ' order by p.proname)
     into v from pg_proc p where p.pronamespace = 'cockpit'::regnamespace
      and p.proname in ('contatos_bloqueados', 'inscricoes_bloqueadas', 'relacionamentos_bloqueados', 'aberturas', 'ler_aberturas', 'criar_relacionamento');
-  if v is distinct from 'aberturas:false:s:search_path="":-:false contatos_bloqueados:false:s:search_path="":-:false criar_relacionamento:true:v:search_path="":authenticated:false inscricoes_bloqueadas:false:s:search_path="":-:false '
-       || 'ler_aberturas:true:s:search_path="":authenticated:false relacionamentos_bloqueados:false:s:search_path="":-:false' then f := f || ' ' || coalesce(v, 'nenhuma'); end if;
+  if v is distinct from 'aberturas:false:s:search_path=pg_catalog, pg_temp:-:false contatos_bloqueados:false:s:search_path=pg_catalog, pg_temp:-:false criar_relacionamento:true:v:search_path=pg_catalog, pg_temp:authenticated:false inscricoes_bloqueadas:false:s:search_path=pg_catalog, pg_temp:-:false '
+       || 'ler_aberturas:true:s:search_path=pg_catalog, pg_temp:authenticated:false relacionamentos_bloqueados:false:s:search_path=pg_catalog, pg_temp:-:false' then f := f || ' ' || coalesce(v, 'nenhuma'); end if;
   foreach x in array array['select count(*) from banco_central.inscricoes', 'select count(*) from banco_central.respostas',
                            'insert into banco_central.relacionamentos (pessoa_id) values (1) returning 1'] loop
     v := public.como(public.um(), x);

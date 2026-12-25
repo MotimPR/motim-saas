@@ -307,7 +307,7 @@ MUTANTES = [
     *((f"{r}_definer", r, "security invoker", "security definer") for r in (K, I, R, A)),
     *((f"{r}_invoker", r, "security definer", "security invoker") for r in (L, C)),
     *((f"{r}_volatil", r, "\nstable\n", "\nvolatile\n") for r in (K, I, R, A, L)), ("criar_estavel", C, "\nvolatile\n", "\nstable\n"),
-    *((f"{r}_sem_search_path", r, "\nset search_path = ''\n", "\n") for r in (K, I, R, A, L, C)),
+    *((f"{r}_sem_search_path", r, "\nset search_path = pg_catalog, pg_temp\n", "\n") for r in (K, I, R, A, L, C)),
     *((f"{r}_{p}_executa", None, "FIM", f"\ngrant execute on function cockpit.{ASSIN[r]} to {p};\n") for r in (K, I, R, A, L, C) for p in ("anon", "service_role", "public")),
     *((f"{r}_authenticated_executa", None, "FIM", f"\ngrant execute on function cockpit.{ASSIN[r]} to authenticated;\n") for r in (K, I, R, A)),
     # sem o revoke, vale o privilégio padrão hostil que o ensaio põe no banco

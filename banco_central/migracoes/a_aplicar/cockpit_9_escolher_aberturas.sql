@@ -79,7 +79,7 @@ returns table (chave text, pessoa_id bigint)
 language sql
 stable
 security invoker
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $f$
   with b as materialized (select x.pessoa_id from cockpit.pessoas_bloqueadas() x),
   k as materialized (
@@ -115,7 +115,7 @@ returns table (inscricao_id bigint)
 language sql
 stable
 security invoker
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $f$
   with b as materialized (select x.chave, x.pessoa_id from cockpit.contatos_bloqueados() x)
   select i.id from banco_central.inscricoes i join b on b.pessoa_id = i.pessoa_id
@@ -136,7 +136,7 @@ returns table (relacionamento_id bigint)
 language sql
 stable
 security invoker
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $f$
   -- a pessoa do relacionamento, mesmo quando ele não tem inscrição
   select r.id from banco_central.v_relacionamentos r
@@ -160,7 +160,7 @@ returns table (inscricao_id bigint, pessoa_id bigint, empresa_id bigint, estrate
 language sql
 stable
 security invoker
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $f$
   select distinct on (i.id) i.id, i.pessoa_id, coalesce(i.empresa_id, p.empresa_id), c.estrategia_id, x.recebida_em, x.interesse,
          -- sem olhar a caixa: a planilha escreve "WhatsApp" e "Whatsapp"
@@ -194,7 +194,7 @@ returns table (aberturas jsonb)
 language plpgsql
 stable
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $f$
 begin
   if not coalesce((select saas.e_membro()), false) then
@@ -238,7 +238,7 @@ returns jsonb
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $f$
 declare
   v_pessoa bigint;
