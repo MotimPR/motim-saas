@@ -4,17 +4,22 @@ de verdade.
 Uso, da raiz do repositório:
   python -I banco_central/testes/s16/sorteio_3.py [sequências=40] [passos=60] [semente=1]
 Sobe o mesmo Postgres 17 descartável do ensaio_3.py (Docker, --rm), aplica a s16_3 e, para cada sequência sorteada de
-ligações novas, entradas e saídas da lista de quem decide, membros desativados e reativados, ligações excluídas, leituras
-e decisões (certas e erradas, de quem pode e de quem não pode), compara o banco com o modelo depois de cada passo. Cada
-passo é uma transação. Só dado inventado.
-O modelo (classe Mundo) não lê a migração: diz quem lê, quem decide, o que cada chamada devolve e como cada ligação fica.
+ligações novas, entradas e saídas da lista de quem decide (também com o e-mail fora do formato), membros desativados e
+reativados, ligações excluídas, leituras e decisões (certas e erradas, de quem pode e de quem não pode), compara o banco
+com o modelo depois de cada passo. Cada passo é uma transação. Só dado inventado.
+O modelo (classe Mundo) não lê a migração: diz quem lê, quem decide, o que cada chamada devolve, como cada ligação fica e
+quem está na lista. Quem saiu da lista e a administradora do SaaS agem mais que os outros: é neles que a regra pode errar.
 Além da comparação, três regras são conferidas direto no que o banco devolve:
   J1  nunca há duas ligações vivas confirmadas com o mesmo endereço;
   J2  a ligação só muda de situação ou de quem decidiu num passo de decisão, e quem fica gravado estava na lista de quem
       decide quando o passo começou (a lista que o próprio banco mostrou no passo anterior);
   J3  a lista de quem decide só muda nos passos em que quem aplica as migrações a muda: nenhuma chamada do app mexe nela.
+Fica de fora, porque é dos casos do 3_ligacoes_pelo_cockpit.sql e do ensaio_3.py: os grants e os atributos das funções e da
+tabela, a auditoria e o carimbo da lista, as chaves do JSON uma a uma (página, motivo, datas), o teto de 200, o mesmo
+endereço em duas fontes (os formatos das duas fontes de hoje não se cruzam), a regra de quem decide chamada direto (pelas
+duas rotas, quem não é membro para antes dela), as corridas e as travas da aplicação.
 Sai 0 só sem nenhuma divergência. SORTEIO_NOME=<container> usa um Postgres que já está no ar, e SORTEIO_BASE=<banco> diz
-qual é o banco-modelo dele, com a cadeia aplicada até a s16_2.
+qual é o banco-modelo dele, com a cadeia aplicada até a s16_2. MIGRACAO=<arquivo> troca a migração, como no ensaio_3.py.
 """
 
 import json
@@ -35,7 +40,8 @@ CONTAS = ["Aurora Inventada", "Boreal Inventada", "Cintilante Inventada"]
 ENDERECOS = [(SOL, "alfa"), (SOL, "bravo"), (SITE, "charlie.com.br")]
 SITS = ("a_confirmar", "confirmada", "recusada")
 U = "00000000-0000-4000-8000-0000000003"
-# chave: (o sub do login, o e-mail do login). Gil está banida no Auth, e a conta "fora" é de outro domínio.
+# chave: (o sub do login, o e-mail do login). Gil está banida no Auth, a conta "fora" é de outro domínio, e Dora é
+# administradora do SaaS (o papel não entra na regra de quem decide).
 PESSOAS = {"ada": (U + "a1", "Ada.Inventada@motim.cc"), "beto": (U + "a2", "beto.inventado@motim.cc"),
            "caio": (U + "b1", "caio.inventado@motim.cc"), "dora": (U + "b2", "dora.inventada@motim.cc"),
            "gil": (U + "c2", "gil.inventada@motim.cc"), "fora": (U + "d1", "alguem@fora.test"),
@@ -55,6 +61,7 @@ class Mundo:
     def __init__(self):
         self.ligs = []       # na ordem de criação: [conta, fonte, endereço, situação, quem decidiu, observação, excluída, vez]
         self.lista = set()   # os e-mails de quem decide
+        self.linhas = 0      # as linhas da lista, com as de quem saiu: sair não apaga
         self.inativos = set()
         self.vez = 0
 
@@ -71,10 +78,13 @@ class Mundo:
         self.ligs.append([conta, fonte, ident, "a_confirmar", None, None, False, 0])
         return "ok"
 
-    def entra(self, p):
+    def entra(self, p, escrito=None):
+        if escrito is not None and escrito != self.email(p):
+            return "23514"   # só entra o e-mail em minúsculas e sem espaço
         if self.email(p) in self.lista:
             return "23505"
         self.lista.add(self.email(p))
+        self.linhas += 1
         return "ok"
 
     def sai(self, p):
@@ -131,7 +141,7 @@ class Mundo:
                 "ligacoes": [[k, l[0], l[1], l[2], l[5], outra(k, l)] for k, l in da_vez]}
 
     def retrato(self):
-        return {"l": [l[:7] for l in self.ligs], "q": sorted(self.lista)}
+        return {"l": [l[:7] for l in self.ligs], "q": sorted(self.lista), "n": self.linhas}
 
 
 # O banco ----------------------------------------------------------------------------------------------------------------
@@ -141,7 +151,8 @@ RETRATO = """select 'E ' || jsonb_build_object(
   'l', coalesce((select jsonb_agg(jsonb_build_array(l.id, c.nome, l.fonte, l.identificador, l.situacao, l.decidida_por, l.observacao,
                                                     l.excluido_em is not null) order by l.id)
                  from banco_central.s16_ligacoes l join banco_central.empresas c on c.id = l.empresa_id), '[]'::jsonb),
-  'q', coalesce((select jsonb_agg(q.email order by q.email) from banco_central.s16_quem_decide_ligacao q where q.excluido_em is null), '[]'::jsonb))::text;
+  'q', coalesce((select jsonb_agg(q.email order by q.email) from banco_central.s16_quem_decide_ligacao q where q.excluido_em is null), '[]'::jsonb),
+  'n', (select count(*) from banco_central.s16_quem_decide_ligacao))::text;
 """
 PREPARO = """set timezone = 'America/Sao_Paulo';
 create function pg_temp.como(p_sub text, p_sql text) returns text language plpgsql as $$
@@ -169,6 +180,7 @@ insert into auth.identities (id, user_id, provider, provider_id, identity_data, 
 select gen_random_uuid(), u.id, 'google', u.id::text,
        jsonb_build_object('email', u.email, 'email_verified', true, 'custom_claims', jsonb_build_object('hd', split_part(u.email, '@', 2))), now()
 from auth.users u where u.id::text like '{U}%';
+insert into saas.membros (email, nome, papel) values ('{PESSOAS['dora'][1]}', 'Pessoa Inventada', 'admin');
 insert into banco_central.empresas (chave, nome, icp)
 select 'nome:S16-3 sorteio ' || n, n, 'sim' from unnest(array[{", ".join(repr(c) for c in CONTAS)}]) n;
 """
@@ -188,11 +200,18 @@ def como(p, sql):
 
 def sorteia(rnd, passos):
     """Devolve os passos: (nome, sql, o que a chamada tem de devolver, o retrato esperado, a espécie do passo)."""
-    w, saida = Mundo(), []
+    w, saida, sairam = Mundo(), [], set()
 
     def pessoa(decide):
-        # quem pode decidir aparece mais nas decisões, para elas acontecerem
-        quem = [p for p in PESSOAS if w.pode(p)] if decide and rnd.random() < 0.7 else []
+        # quem pode decidir aparece mais nas decisões, para elas acontecerem; quem saiu da lista e a administradora do
+        # SaaS aparecem mais que os outros, porque é neles que a regra de quem decide pode errar; e quem lê é quase
+        # sempre da casa, para a leitura devolver a lista
+        r = rnd.random()
+        de_olho = [p for p in sorted(sairam | {"dora"}) if not w.pode(p)]
+        if decide:
+            quem = [p for p in PESSOAS if w.pode(p)] if r < 0.7 else de_olho if r < 0.85 else []
+        else:
+            quem = de_olho if r < 0.25 else list(DA_CASA) if r < 0.85 else []
         return rnd.choice(quem or list(PESSOAS))
 
     def ligacao():
@@ -201,6 +220,8 @@ def sorteia(rnd, passos):
 
     for _ in range(passos):
         r = rnd.random()
+        if not any(w.pode(p) for p in PESSOAS) and rnd.random() < 0.4:
+            r = 0.2   # ninguém pode decidir: mais chance de alguém entrar na lista, para as decisões acontecerem
         if r < 0.14 or not w.ligs:
             conta, (fonte, ident) = rnd.choice(CONTAS), rnd.choice(ENDERECOS)
             nome, especie, res = f"nova ligação: {conta}, {ident}", "dono", w.nova(conta, fonte, ident)
@@ -208,10 +229,16 @@ def sorteia(rnd, passos):
                        f"select id, {lit(fonte)}, {lit(ident)}, nome || ' S.A.', 'nome' from banco_central.empresas where nome = {lit(conta)}")
         elif r < 0.24:
             p = rnd.choice(["ada", "beto", "caio", "dora", "ada", "beto", "gil", "fora"])
-            nome, especie, res = f"{p} entra na lista", "lista", w.entra(p)
-            sql = dono(f"insert into banco_central.s16_quem_decide_ligacao (email) values ({lit(w.email(p))})")
+            r2 = rnd.random()   # de vez em quando, o e-mail como não pode entrar: com maiúscula ou com espaço
+            escrito = w.email(p).upper() if r2 < 0.08 else w.email(p) + " " if r2 < 0.16 else w.email(p)
+            nome, especie, res = f"{p} entra na lista como {escrito!r}", "lista", w.entra(p, escrito)
+            sql = dono(f"insert into banco_central.s16_quem_decide_ligacao (email) values ({lit(escrito)})")
+            if res == "ok":
+                sairam.discard(p)
         elif r < 0.30:
             p = rnd.choice(["ada", "beto", "caio", "dora", "gil", "fora"])
+            if w.email(p) in w.lista:
+                sairam.add(p)
             nome, especie, res = f"{p} sai da lista", "lista", w.sai(p)
             sql = dono(f"delete from banco_central.s16_quem_decide_ligacao where email = {lit(w.email(p))}")
         elif r < 0.34:
@@ -234,7 +261,7 @@ def sorteia(rnd, passos):
             # quase sempre a decisão que a situação aceita, para as gravações acontecerem
             certa = {"confirmada": "recusada", "recusada": "confirmada"}.get(atual) or rnd.choice(["confirmada", "recusada"])
             decisao = certa if rnd.random() < 0.85 else rnd.choice([None, "a_confirmar", "talvez", atual])
-            obs = rnd.choice([None, None, "", "  ", " era outra empresa \n", "outra", "x" * 500, " " + "x" * 501])
+            obs = rnd.choice([None, None, "", "  ", " era outra empresa \n", "outra", " " + "x" * 500 + "\n", "x" * 501])
             nome, especie, res = f"{p} decide a ligação {k}: {decisao}, lida {lida}", "decide", w.decide(p, k, decisao, lida, obs)
             sql = como(p, "format('select cockpit.decidir_ligacao_de_vagas(%L, %L, %L, %L)', "
                           f"{LIG.format(k) if k is not None else 'null::bigint'}, {lit(decisao)}::text, {lit(lida)}::text, {lit(obs)}::text)")
@@ -247,7 +274,7 @@ def confere(seq, texto):
     linhas = [l for l in texto.splitlines() if l[:2] in ("E ", "R ")]
     if len(linhas) != 2 * len(seq):
         return f"o banco devolveu {len(linhas)} linhas, e eram {2 * len(seq)}"
-    antes = {"l": [], "q": []}
+    antes = {"l": [], "q": [], "n": 0}
     for i, (nome, _sql, res, esperado, especie) in enumerate(seq):
         veio_r, veio = linhas[2 * i][2:], json.loads(linhas[2 * i + 1][2:])
         ids = [l[0] for l in veio["l"]]
@@ -265,8 +292,9 @@ def confere(seq, texto):
                 return f"{nome}: a leitura\n  banco:  {json.dumps(achou, ensure_ascii=False)}\n  modelo: {json.dumps(res, ensure_ascii=False)}"
         elif veio_r != res:
             return f"{nome}: o que a chamada devolveu\n  banco:  {veio_r[:300]}\n  modelo: {res}"
-        if {"l": [l[1:] for l in veio["l"]], "q": veio["q"]} != esperado:
-            dif = next(([a, b] for a, b in zip([l[1:] for l in veio["l"]] + [None] * 99, esperado["l"] + [None] * 99) if a != b), [veio["q"], esperado["q"]])
+        if {"l": [l[1:] for l in veio["l"]], "q": veio["q"], "n": veio["n"]} != esperado:
+            dif = next(([a, b] for a, b in zip([l[1:] for l in veio["l"]] + [None] * 99, esperado["l"] + [None] * 99) if a != b),
+                       [[veio["q"], veio["n"]], [esperado["q"], esperado["n"]]])
             return f"{nome}: o banco depois do passo\n  banco:  {json.dumps(dif[0], ensure_ascii=False)}\n  modelo: {json.dumps(dif[1], ensure_ascii=False)}"
         vistos = set()
         for l in veio["l"]:   # J1
