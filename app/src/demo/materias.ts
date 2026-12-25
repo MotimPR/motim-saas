@@ -1,6 +1,6 @@
 // Matérias INVENTADAS para o modo de demonstração e os testes do módulo Links de PR (MOT-465). Veículos e endereços
 // fictícios (domínios .example), da "Marca Exemplo": nenhum nome de cliente nem dado coletado.
-import type { Audiencia, Materia } from "../fonte";
+import type { Audiencia, Materia, TierDaMateria } from "../fonte";
 
 function materia(id: number, campos: Partial<Materia>): Materia {
   return {
@@ -40,4 +40,14 @@ export const MATERIAS_DEMO: Materia[] = [
 export const AUDIENCIAS_DEMO: Audiencia[] = [
   { veiculo: "Jornal Exemplo", metrica: "trafego_de_busca", mes_referencia: "2026-10-01", valor: 1200000, fonte: "semrush" },
   { veiculo: "Revista Modelo", metrica: "visitantes_unicos", mes_referencia: "2026-10-01", valor: 90000, fonte: "midia_kit" },
+];
+
+// Tiers INVENTADOS (MOT-519), um por camada, com e sem subtipo; a 4 e as mais antigas ficam sem tier.
+export const TIERS_DEMO: TierDaMateria[] = [
+  { materia_id: 1, tier: 1, subtipo_tier2: null, camada: "veiculo" },
+  { materia_id: 2, tier: 2, subtipo_tier2: "especializado", camada: "cliente" },
+  { materia_id: 3, tier: 2, subtipo_tier2: "regional_premium", camada: "setor" },
+  { materia_id: 5, tier: 1, subtipo_tier2: null, camada: "veiculo" },
+  { materia_id: 6, tier: 2, subtipo_tier2: null, camada: "materia" },
+  ...[4, 7, 8, 9, 10, 11, 12].map((materia_id) => ({ materia_id, tier: null, subtipo_tier2: null, camada: null })),
 ];

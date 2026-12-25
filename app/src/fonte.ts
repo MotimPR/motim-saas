@@ -56,6 +56,15 @@ export interface Audiencia {
   base?: string | null;
 }
 
+// O tier efetivo de uma matéria (clipping.listar_tiers, MOT-519), pela regra das camadas do banco: o da matéria, senão a
+// exceção do cliente, senão a do setor, senão o padrão do veículo. Tudo nulo quando nenhuma camada tem tier.
+export interface TierDaMateria {
+  materia_id: number;
+  tier: number | null;
+  subtipo_tier2: string | null; // especializado ou regional_premium; nulo fora do tier 2, e no 2 que veio só da matéria
+  camada: string | null; // materia, cliente, setor ou veiculo
+}
+
 // Um cliente atendido (clipping.listar_clientes): o slug de clipping.materias.marca, o nome da tela e quantas matérias não
 // excluídas ele tem.
 export interface Cliente {
@@ -92,6 +101,9 @@ export interface Fonte {
   // As medições de audiência dos veículos do cliente. Banco ainda sem a função (o app pode ser publicado antes da
   // migração): lista vazia, que a tela mostra como "sem dado". Outro erro é ErroDeLeitura.
   listarAudiencias(marca: string): Promise<Audiencia[]>;
+  // O tier efetivo de cada matéria do cliente. Banco ainda sem a função é ErroDeLeitura, como qualquer outro erro: a tela
+  // diz que não leu, em vez de calcular por conta própria um tier que pode divergir do banco.
+  listarTiers(marca: string): Promise<TierDaMateria[]>;
   // Os clientes, por nome; nenhum para quem não é membro.
   listarClientes(): Promise<Cliente[]>;
   // Lança uma matéria no cliente e devolve o id; erro do banco vira ErroDeGravacao, com o código.
@@ -246,6 +258,11 @@ export const fonteSupabase: Fonte = {
       if (e instanceof ErroDeLeitura && e.codigo === "PGRST202") return [];
       throw e;
     }
+  },
+  async listarTiers(marca) {
+    return lerEmPaginas<TierDaMateria>("clipping.listar_tiers", (de, ate) =>
+      supabase().schema("clipping").rpc("listar_tiers", { p_marca: marca }).range(de, ate),
+    );
   },
   async listarClientes() {
     const { data, error } = await supabase().schema("clipping").rpc("listar_clientes");
