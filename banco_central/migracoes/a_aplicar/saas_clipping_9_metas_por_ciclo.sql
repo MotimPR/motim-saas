@@ -13,7 +13,8 @@
 --   "8 indicadores fechados": total, tier_1, tier_2 (somado), tier_2_especializado, tier_2_regional, tier_3, entrevistas e
 --     backlinks. Meta por porta-voz, por tema, de ativação, de podcast e de evento ficam fora;
 --   "Qualquer membro, com histórico": todo membro cadastra e corrige; a correção guarda antes, depois, quem, quando e o
---     motivo, e a meta nova vale para o ciclo inteiro.
+--     motivo, e a meta nova vale para o ciclo inteiro;
+--   "Mostrar na tela": a leitura devolve quem cadastrou e quem corrigiu, pelo e-mail de trabalho da conta.
 --
 -- O que muda (só entra coisa nova; nenhuma tabela, coluna, dado ou função existente muda):
 --   - clipping.ciclos          um ciclo de um cliente: início, fim e meses (calculado);
@@ -40,17 +41,20 @@
 -- O motivo: a correção de ciclo, a exclusão de ciclo e a troca ou retirada de uma meta pedem motivo (23514 sem ele). Ele
 -- vai para o histórico por uma variável da transação (clipping.motivo), que as rotas gravam e o gatilho lê. Escrita direta
 -- nas tabelas, como dono do banco, entra no histórico com origem "direto" e o motivo que a variável tiver (nulo, em geral).
--- O motivo é texto livre: não escrever nele nome de pessoa.
+-- Motivo só de espaço em branco (espaço, tab, quebra de linha, espaço duro e os outros brancos do Unicode) conta como
+-- sem motivo. O motivo é texto livre: não escrever nele nome de pessoa.
 --
 -- Quem lê e quem escreve, como no resto do esquema:
 --   - anon: nada;
 --   - authenticated: execute nas 6 rotas; nenhum grant de tabela, de coluna nem de sequência. Escrita de quem não é
 --     membro dá 42501, e leitura, 0 linhas;
 --   - service_role: nada nas 4 tabelas novas nem nas funções novas;
---   - o histórico não aceita update, delete nem truncate de ninguém, nem do dono; ciclos, ciclo_meses e metas não aceitam
+--   - o histórico não aceita update, delete nem truncate comuns de ninguém, nem do dono (quem é dono da tabela ainda
+--     consegue desligar o gatilho: a trava é contra o engano, não contra o dono); ciclos, ciclo_meses e metas não aceitam
 --     truncate, que passaria sem deixar linha no histórico.
--- Dado pessoal: nenhum. criado_por, atualizado_por e mudado_por guardam só o id da conta; a leitura do histórico não o
--- devolve.
+-- Dado pessoal: nenhum gravado. criado_por, atualizado_por e mudado_por guardam só o id da conta. As duas leituras
+-- devolvem, só para membro, o e-mail de trabalho dessas contas, lido de auth.users na hora: conta apagada e linha
+-- gravada sem conta saem com o e-mail nulo, e nada precisa ser apagado aqui quando uma conta sai.
 -- Os esquemas banco_central, saas e geo não são tocados.
 --
 -- Aplicar só numa transação (apply_migration do Supabase, ou psql -1 -v ON_ERROR_STOP=1).
@@ -205,7 +209,7 @@ as $$
 declare
   v_por uuid := auth.uid();
   v_origem text := case when auth.uid() is not null then 'app' else 'direto' end;
-  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), '')), 500), '');
+  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u200B\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF'), 500), '');
 begin
   if tg_table_name = 'ciclos' then
     if tg_op = 'UPDATE' and new.inicio = old.inicio and new.fim = old.fim then
@@ -306,7 +310,7 @@ security invoker
 set search_path = ''
 as $$
 declare
-  v_motivo text := coalesce(btrim(p_motivo), '');
+  v_motivo text := coalesce(btrim(p_motivo, E' \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u200B\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF'), '');
 begin
   if length(v_motivo) > 500 then
     raise exception 'o motivo passa de 500 caracteres' using errcode = '23514';
@@ -453,14 +457,17 @@ comment on function clipping.definir_meta(bigint, text, integer, text) is
 
 create function clipping.listar_metas(p_marca text)
 returns table (ciclo_id bigint, inicio date, fim date, meses integer, indicador text, valor integer,
-               ritmo_mensal numeric, em_contagem boolean, criado_em timestamptz, atualizado_em timestamptz)
+               ritmo_mensal numeric, em_contagem boolean, criado_em timestamptz, atualizado_em timestamptz,
+               criado_por_email text, atualizado_por_email text)
 language sql
 stable
 security definer
 set search_path = ''
 as $$
   select c.id, c.inicio, c.fim, c.meses, m.indicador, m.valor,
-         round(m.valor::numeric / c.meses, 4), m.valor < 2 * c.meses, m.criado_em, m.atualizado_em
+         round(m.valor::numeric / c.meses, 4), m.valor < 2 * c.meses, m.criado_em, m.atualizado_em,
+         (select lower(u.email) from auth.users u where u.id = m.criado_por),
+         (select lower(u.email) from auth.users u where u.id = m.atualizado_por)
     from clipping.ciclos c
     left join clipping.metas m on m.ciclo_id = c.id
    where (select saas.e_membro())
@@ -469,18 +476,20 @@ as $$
 $$;
 
 comment on function clipping.listar_metas(text) is
-  'Os ciclos de um cliente, do mais antigo ao mais novo, com uma linha por meta, por indicador (ciclo sem meta: uma linha, com o indicador nulo). ritmo_mensal é a meta ÷ os meses do ciclo, com 4 casas; em_contagem é verdadeiro quando o ritmo fica abaixo de 2 (meta < 2 × meses), e a tela mostra contagem em vez de percentual (D8). criado_em e atualizado_em são os da meta. O alcançado não vem daqui: sai das matérias. Zero linhas para quem não é membro e para cliente sem ciclo.';
+  'Os ciclos de um cliente, do mais antigo ao mais novo, com uma linha por meta, por indicador (ciclo sem meta: uma linha, com o indicador nulo). ritmo_mensal é a meta ÷ os meses do ciclo, com 4 casas; em_contagem é verdadeiro quando o ritmo fica abaixo de 2 (meta < 2 × meses), e a tela mostra contagem em vez de percentual (D8). criado_em e atualizado_em são os da meta, e criado_por_email e atualizado_por_email, os e-mails de quem a cadastrou e de quem a corrigiu por último (nulo: nunca corrigida, conta apagada ou linha gravada sem conta). O alcançado não vem daqui: sai das matérias. Zero linhas para quem não é membro e para cliente sem ciclo.';
 
 create function clipping.listar_historico_de_metas(p_marca text)
 returns table (mudado_em timestamptz, origem text, objeto text, ciclo_id bigint, indicador text, valor_antes integer,
-               valor_depois integer, inicio_antes date, fim_antes date, inicio_depois date, fim_depois date, motivo text)
+               valor_depois integer, inicio_antes date, fim_antes date, inicio_depois date, fim_depois date, motivo text,
+               mudado_por_email text)
 language sql
 stable
 security definer
 set search_path = ''
 as $$
   select h.mudado_em, h.origem, h.objeto, h.ciclo_id, h.indicador, h.valor_antes, h.valor_depois, h.inicio_antes,
-         h.fim_antes, h.inicio_depois, h.fim_depois, h.motivo
+         h.fim_antes, h.inicio_depois, h.fim_depois, h.motivo,
+         (select lower(u.email) from auth.users u where u.id = h.mudado_por)
     from clipping.meta_historico h
    where (select saas.e_membro())
      and h.marca = p_marca
@@ -488,7 +497,7 @@ as $$
 $$;
 
 comment on function clipping.listar_historico_de_metas(text) is
-  'O histórico dos ciclos e das metas de um cliente, na ordem em que as mudanças foram gravadas, inclusive de ciclo já excluído. Não devolve quem mudou (fica só no banco). Zero linhas para quem não é membro.';
+  'O histórico dos ciclos e das metas de um cliente, na ordem em que as mudanças foram gravadas, inclusive de ciclo já excluído. mudado_por_email é o e-mail de quem mudou (nulo: conta apagada ou mudança feita sem conta). Zero linhas para quem não é membro.';
 
 revoke all on function clipping.definir_ciclo(text, date, date) from public, anon, service_role;
 revoke all on function clipping.corrigir_ciclo(bigint, date, date, text) from public, anon, service_role;

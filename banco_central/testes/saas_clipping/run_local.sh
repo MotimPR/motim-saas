@@ -259,35 +259,86 @@ case " $ensaios " in *" 9 "*)
   done
   mig9="$(ls "$mig"/*_saas_clipping_9_metas_por_ciclo.sql 2>/dev/null || echo "$mig/a_aplicar/saas_clipping_9_metas_por_ciclo.sql")"
   rodar -1 < "${MIGRACAO9:-$mig9}"
-  { rodar < "$aqui/9_metas_por_ciclo.sql" 2>&1 || true; } | conferir 9 14 || rc=1
-  # A corrida: A grava um ciclo e segura a transação 6 s; B grava, 2 s depois, outro ciclo do mesmo cliente que divide um
-  # mês com o de A. B tem de esperar por A (pelo menos 2 s, senão a corrida não aconteceu) e ser recusado: no fim há um
-  # ciclo só, com os 3 meses dele. Em read committed e em repeatable read, em que B não enxerga a linha de A: uma checagem
-  # "existe outro ciclo?" deixaria os dois entrarem; a chave de clipping.ciclo_meses não deixa.
+  { rodar < "$aqui/9_metas_por_ciclo.sql" 2>&1 || true; } | conferir 9 15 || rc=1
+  # As corridas rodam de dentro do container, num sh só com os dois psql: a ordem não depende do tempo do docker exec.
+  # A abre a transação, grava e segura 6 s; B só sai quando o banco mostra A no pg_sleep, e tem de esperar por A (pelo
+  # menos 2 s no relógio do banco, senão a corrida não aconteceu). Devolve "ms=<espera de B> <saída de B>".
+  corrida_dentro() {  # $1 = preparo da sessão de A e de B, $2 = SQL de A, $3 = begin de B, $4 = SQL de B
+    tr -d '\r' <<'DENTRO' | docker exec -i "$nome" sh -s -- "$@"
+q() { psql -X -U postgres -qAt "$@"; }
+q -v ON_ERROR_STOP=1 -c "$1" -c "begin" -c "$2" -c "select pg_sleep(6)" -c "commit" >/dev/null 2>&1 &
+i=0
+until [ "$(q -c "select count(*) from pg_stat_activity where state = 'active' and query = 'select pg_sleep(6)'")" = "1" ]; do
+  i=$((i + 1))
+  if [ "$i" -gt 150 ]; then echo "ms=-1 A não chegou ao pg_sleep"; wait; exit 0; fi
+  sleep 0.2
+done
+saida="$(q -v VERBOSITY=terse -c "$1" -c "select 't0=' || (extract(epoch from clock_timestamp()) * 1000)::bigint" -c "$3" -c "$4" -c "commit" \
+  -c "select 't1=' || (extract(epoch from clock_timestamp()) * 1000)::bigint" 2>&1 | tr '\n' ' ')"
+wait
+t0="$(printf '%s' "$saida" | sed -n 's/.*t0=\([0-9]*\).*/\1/p')"
+t1="$(printf '%s' "$saida" | sed -n 's/.*t1=\([0-9]*\).*/\1/p')"
+echo "ms=$(( ${t1:-0} - ${t0:-0} )) $(printf '%s' "$saida" | sed 's/t[01]=[0-9]*//g')"
+DENTRO
+  }
+  espera_de() { printf '%s' "$1" | sed -n 's/^ms=\(-\{0,1\}[0-9]*\) .*/\1/p'; }
+  # Dois ciclos no mesmo mês: A grava um ciclo; B grava outro, do mesmo cliente, que divide um mês com o de A. B tem de
+  # ser recusado: no fim há um ciclo só, com os 3 meses dele. Em read committed e em repeatable read, em que B não enxerga
+  # a linha de A: uma checagem "existe outro ciclo?" deixaria os dois entrarem; a chave de clipping.ciclo_meses não deixa.
   corrida_9() {  # $1 = nível de isolamento de B
-    local pid_a inicio_b saida_b espera_b estado
+    local b espera_b estado
     rodar -c "insert into clipping.clientes (marca, nome) values ('teste-corrida9', 'Teste corrida 9')"
-    docker exec "$nome" psql -U postgres -v ON_ERROR_STOP=1 -qAt \
-      -c "begin" -c "insert into clipping.ciclos (marca, inicio, fim) values ('teste-corrida9', '2026-07-01', '2026-09-30')" \
-      -c "select pg_sleep(6)" -c "commit" >/dev/null 2>&1 &
-    pid_a=$!
-    sleep 2
-    inicio_b="$(date +%s%3N)"
-    saida_b="$(rodar -At -c "begin isolation level $1" \
-      -c "insert into clipping.ciclos (marca, inicio, fim) values ('teste-corrida9', '2026-09-01', '2026-11-30')" -c "commit" 2>&1 || true)"
-    espera_b=$(( $(date +%s%3N) - inicio_b ))
-    wait "$pid_a" || true
+    b="$(corrida_dentro "set application_name = 'corrida9'" \
+      "insert into clipping.ciclos (marca, inicio, fim) values ('teste-corrida9', '2026-07-01', '2026-09-30')" \
+      "begin isolation level $1" \
+      "insert into clipping.ciclos (marca, inicio, fim) values ('teste-corrida9', '2026-09-01', '2026-11-30')" || true)"
+    espera_b="$(espera_de "$b")"
     estado="$(rodar -At -c "select count(*) || ' ' || coalesce(min(inicio)::text, '-') || ' ' || (select count(*) from clipping.ciclo_meses where marca = 'teste-corrida9') from clipping.ciclos where marca = 'teste-corrida9'")"
     rodar -c "delete from clipping.ciclos where marca = 'teste-corrida9'" -c "delete from clipping.clientes where marca = 'teste-corrida9'"
-    if [ "$estado" = "1 2026-07-01 3" ] && [ "$espera_b" -ge 2000 ] && printf '%s' "$saida_b" | grep -qE "tem ciclo em algum|could not serialize"; then
+    if [ "$estado" = "1 2026-07-01 3" ] && [ "${espera_b:-0}" -ge 2000 ] && printf '%s' "$b" | grep -qE "tem ciclo em algum|could not serialize"; then
       echo "CORRIDA saas_clipping_9 ($1): ok (B esperou $espera_b ms e foi recusado; um ciclo, 3 meses)"
     else
-      echo "CORRIDA saas_clipping_9 ($1): FALHOU (estado=$estado; B esperou $espera_b ms; B=$(printf '%s' "$saida_b" | tr '\n' ' ' | cut -c1-200))"
+      echo "CORRIDA saas_clipping_9 ($1): FALHOU (estado=$estado; B=$(printf '%s' "$b" | cut -c1-200))"
       return 1
     fi
   }
   corrida_9 "read committed" || rc=1
-  corrida_9 "repeatable read" || rc=1 ;;
+  corrida_9 "repeatable read" || rc=1
+  # As travas das rotas, que o ensaio de uma transação só não enxerga. Pela rota, como membro.
+  #   meta: duas primeiras metas do mesmo indicador ao mesmo tempo. Com a trava no ciclo, B espera, lê a meta de A e é
+  #     recusado por falta de motivo (a dele já é uma troca); sem ela, B bateria na chave, com um 23505 cru.
+  #   período: duas correções iguais ao mesmo tempo. Com a trava, B espera, lê o período de A e é recusado ("o período já
+  #     é este"); sem ela, B passaria com o período velho e devolveria o id, como se tivesse corrigido.
+  corrida_9_travas() {
+    local u m c b espera_b estado falhou=0
+    u="00000000-0000-4000-8000-0000000c9001"
+    m="set request.jwt.claims = '{\"sub\":\"$u\",\"role\":\"authenticated\"}'"
+    rodar -c "insert into clipping.clientes (marca, nome) values ('teste-corrida9', 'Teste corrida 9')" \
+      -c "insert into auth.users (id, email, email_confirmed_at, aud, role) values ('$u', 'teste-corrida9@motim.cc', now(), 'authenticated', 'authenticated')" \
+      -c "insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at) values (gen_random_uuid(), '$u', 'google', 'teste-corrida9', '{\"email\": \"teste-corrida9@motim.cc\", \"email_verified\": true, \"custom_claims\": {\"hd\": \"motim.cc\"}}', now(), now())"
+    c="$(rodar -At -c "insert into clipping.ciclos (marca, inicio, fim) values ('teste-corrida9', '2026-07-01', '2026-09-30') returning id")"
+    b="$(corrida_dentro "$m" "select clipping.definir_meta($c, 'total', 5)" "begin" "select clipping.definir_meta($c, 'total', 7)" || true)"
+    espera_b="$(espera_de "$b")"
+    estado="$(rodar -At -c "select coalesce(string_agg(indicador || '=' || valor, ','), '-') from clipping.metas where ciclo_id = $c")"
+    if [ "$estado" = "total=5" ] && [ "${espera_b:-0}" -ge 2000 ] && printf '%s' "$b" | grep -q "esta mudança pede o motivo"; then
+      echo "CORRIDA saas_clipping_9 (trava da meta): ok (B esperou $espera_b ms e foi recusado por falta de motivo; total=5)"
+    else
+      echo "CORRIDA saas_clipping_9 (trava da meta): FALHOU (estado=$estado; B=$(printf '%s' "$b" | cut -c1-200))"; falhou=1
+    fi
+    b="$(corrida_dentro "$m" "select clipping.corrigir_ciclo($c, '2026-07-01', '2026-12-31', 'corrida A')" "begin" \
+      "select clipping.corrigir_ciclo($c, '2026-07-01', '2026-12-31', 'corrida B')" || true)"
+    espera_b="$(espera_de "$b")"
+    estado="$(rodar -At -c "select (select fim::text from clipping.ciclos where id = $c) || ' ' || (select count(*) from clipping.meta_historico where ciclo_id = $c and objeto = 'ciclo' and motivo like 'corrida %')")"
+    if [ "$estado" = "2026-12-31 1" ] && [ "${espera_b:-0}" -ge 2000 ] && printf '%s' "$b" | grep -q "o período já é este"; then
+      echo "CORRIDA saas_clipping_9 (trava do período): ok (B esperou $espera_b ms e foi recusado; uma correção no histórico)"
+    else
+      echo "CORRIDA saas_clipping_9 (trava do período): FALHOU (estado=$estado; B=$(printf '%s' "$b" | cut -c1-200))"; falhou=1
+    fi
+    rodar -c "delete from clipping.ciclos where marca = 'teste-corrida9'" -c "delete from clipping.clientes where marca = 'teste-corrida9'" \
+      -c "delete from auth.identities where user_id = '$u'" -c "delete from auth.users where id = '$u'"
+    return "$falhou"
+  }
+  corrida_9_travas || rc=1 ;;
 esac
 # De novo, com tudo o que foi pedido já aplicado: uma migração posterior não pode mudar o que o ensaio de outra garante.
 # Só repete o ensaio que teve migração depois dele. O 1 e o 3 não repetem: contam o banco de quando só havia as deles.
