@@ -236,7 +236,7 @@ M = [
     ("o link vai e volta", "v1", "x.url = y.evidencia_url desc, ", ""),
     ("regrava o link igual", "r1", TROCA, TROCA.replace(" and e.url <> g.evidencia_url", "")),
     ("lote antigo troca o link", "v1", TROCA, " and g.situacao <> 'descartado' and e.url <> g.evidencia_url;"),
-    ("entra a republicada mais velha", "v1", "desc, x.data_lida desc, x.id) e", "desc, x.data_lida, x.id) e"),
+    ("entra a republicada mais velha", "v1", "desc, x.data_lida desc, x.id)\n", "desc, x.data_lida, x.id)\n"),
     ("a prova excluída vai para a tela", "v1", NO_AR, NO_AR.replace(" and x.excluido_em is null", "")),
     ("a fonte não acompanha o link", "v3", "set fonte = e.fonte, evidencia_url", "set evidencia_url"),
     ("o trecho não acompanha o link", "v1", "evidencia_url = e.url, evidencia_trecho = e.trecho,", "evidencia_url = e.url,"),

@@ -447,12 +447,15 @@ begin
   -- das que foram, com o endereço e o número dela: é por eles que a s16_decide_ligacao sabe de onde o sinal vem. A vaga no ar
   -- tem de ser da própria conta: o endereço recusado aqui pode ter sido confirmado em outra.
   select coalesce(jsonb_object_agg(l, o::jsonb), '{}') into v_no_ar from unnest(v_links, v_origens) u(l, o);
+  -- materialized: calculado uma vez só. Sem isso, com a estatística da tabela velha, o banco refaz a conta para cada sinal
+  with no_ar as materialized (
+    select distinct on (x.sinal_id) x.sinal_id, x.fonte, x.url, x.trecho
+      from sinal_evidencias x join sinais y on y.id = x.sinal_id
+     where v_no_ar ? (y.empresa_id || '|' || x.url) and x.excluido_em is null
+     order by x.sinal_id, x.url = y.evidencia_url desc, x.data_lida desc, x.id)
   update sinais g set fonte = e.fonte, evidencia_url = e.url, evidencia_trecho = e.trecho,
          fontes_extra = array_remove(g.fontes_extra || g.fonte, e.fonte), detalhes = (g.detalhes - 'numero') || (v_no_ar -> (g.empresa_id || '|' || e.url))
-    from (select distinct on (x.sinal_id) x.sinal_id, x.fonte, x.url, x.trecho
-            from sinal_evidencias x join sinais y on y.id = x.sinal_id
-           where v_no_ar ? (y.empresa_id || '|' || x.url) and x.excluido_em is null
-           order by x.sinal_id, x.url = y.evidencia_url desc, x.data_lida desc, x.id) e
+    from no_ar e
    where g.id = e.sinal_id and g.codigo_sinal = 'S16' and g.excluido_em is null and g.situacao <> 'descartado'
      and (g.detalhes ->> 'ultima_vez_vista')::date = v_lido and e.url <> g.evidencia_url;
 
