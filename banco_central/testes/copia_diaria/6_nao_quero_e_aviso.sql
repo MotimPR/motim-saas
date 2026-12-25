@@ -234,6 +234,9 @@ do $t$ begin
 end $t$;
 update aba set avisa = null where n in (12, 13, 123);
 update aba set avisa = 'possivel_interesse' where n = 128;     -- a análise fala em interesse, e a resposta ficou sem nenhum
+-- o mesmo com as cinco que só aceitaram a conexão: alguém tirou o interesse que o leitor pôs, e não é interesse claro
+do $t$ begin perform pg_temp.a_mao(n, $x$interesse = null$x$) from generate_series(335, 339) n; end $t$;
+update aba set avisa = 'possivel_interesse' where n between 335 and 339;
 -- a pessoa marcou "não quero" sobre um interesse claro, e a Central mudou depois: a marca fica, e a cópia avisa que as duas
 -- se contradizem. Na 59 e na 129, em que a análise põe o interesse em dúvida, nada mudou depois da marca: não avisa
 update aba set analise = 'Interessado no começo, e pediu tempo', avisa = 'possivel_interesse' where n = 122;
