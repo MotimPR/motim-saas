@@ -28,8 +28,22 @@ sys.path.insert(0, str(AQUI.parent / "saas_chat"))
 import ensaio_1 as e  # noqa: E402
 
 e.NOME = f"s16-ensaio-{os.getpid()}"
-S1 = pathlib.Path(e.achar("s16_1_vaga_como_sinal")).read_text(encoding="utf-8")
-S2 = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("s16_2_acertos_antes_da_primeira_gravacao")).read_text(encoding="utf-8")
+
+
+def migracao(nome):
+    """O arquivo de uma migração do S16: em a_aplicar/ ou, depois de aplicada, em migracoes/ com a versão na frente do nome.
+    Tem de haver exatamente um. Sem nenhum, ou com mais de um, o ensaio para aqui e diz qual faltou ou sobrou: a cadeia de
+    base é montada pelo nome dos arquivos."""
+    achados = sorted(f.relative_to(e.RAIZ).as_posix() for f in e.MIG.rglob("*.sql") if re.fullmatch(rf"(\d+_)?{re.escape(nome)}\.sql", f.name))
+    if len(achados) != 1:
+        sys.exit(f"PAROU: a migração {nome} tem de estar em exatamente um arquivo de banco_central/migracoes: "
+                 + ("faltou" if not achados else "sobrou, há " + " e ".join(achados)))
+    return e.RAIZ / achados[0]
+
+
+ARQ_1, ARQ_2 = migracao("s16_1_vaga_como_sinal"), migracao("s16_2_acertos_antes_da_primeira_gravacao")
+S1 = ARQ_1.read_text(encoding="utf-8")
+S2 = pathlib.Path(os.environ.get("MIGRACAO") or ARQ_2).read_text(encoding="utf-8")
 
 
 JUNTA = "\ncommit;\nbegin;\n"
