@@ -114,8 +114,9 @@ from typing import TextIO
 from urllib.parse import urlencode
 
 from motim_crawler.geo import motores, rodadas
-from motim_crawler.geo.config import PASTA_POOLS_PADRAO
+from motim_crawler.geo.config import PASTA_POOLS_PADRAO, pastas_do_cadastro
 from motim_crawler.geo.log_publico import executar, rotulo
+from motim_crawler.geo.pool import ErroPool, conferir_cadastro
 from motim_crawler.geo.pool import posicoes as posicoes_dos_pools
 from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, Transporte, cabecalho, chave_bem_formada,
                                 ler_retry_after, transporte_urllib)
@@ -788,8 +789,15 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
     if cliente is None:
         return SAIDA_SEM_CONFIGURAR
-    posicoes = posicoes_dos_pools(args.pools or PASTA_POOLS_PADRAO)
+    cadastro = pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO)
+    posicoes = posicoes_dos_pools(cadastro)
     if args.ja_coletadas:
+        # A lista vai por posição ao job que paga: com o cadastro pela metade, cada posição seria de outra marca.
+        try:
+            conferir_cadastro(cadastro)
+        except ErroPool as exc:
+            print(f"erro: {exc}: sem a posição das marcas não há lista", file=erro)
+            return SAIDA_FALHA
         if not posicoes:
             print("erro: nenhum pool na pasta dos pools: sem a posição das marcas não há lista", file=erro)
             return SAIDA_FALHA

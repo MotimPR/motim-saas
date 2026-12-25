@@ -1,4 +1,10 @@
-"""O pool de perguntas de cada marca: ``config/geo/<marca>.toml``.
+"""O pool de perguntas de cada marca: ``<marca>.toml`` numa pasta do cadastro.
+
+O cadastro das marcas pode estar em mais de uma pasta (MOT-538): a primeira é a de sempre (``config/geo``, neste
+repositório, que é público) e cada pasta a mais guarda marcas que não podem estar aqui. Uma pasta a mais precisa da
+lista das marcas que tem (``cadastro.toml``, ``marcas = [...]``), e a lista tem de bater com os arquivos: assim um
+arquivo que some, ou um ``.toml`` solto, é erro, e uma pasta sem marca nenhuma (lista vazia) é válida. A mesma marca
+em duas pastas é erro. A posição de cada marca é a ordem do nome do arquivo na soma das pastas.
 
 Um arquivo por marca, versionado. O tamanho é livre por marca (decisão do
 Felipe em 15/12/2026). Cada pergunta tem um ``id`` que não muda: é ele que
@@ -32,6 +38,7 @@ import hashlib
 import json
 import re
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,8 +47,10 @@ from motim_crawler.geo.log_publico import motivo_ilegivel
 FUNCOES = ("placar", "radar")
 TIPOS = ("indicacao", "duvida", "defesa", "marca")
 GRUPOS = ("", "exposicao", "controle")
-# Arquivos da pasta dos pools que não são pool: o dicionário de tipos de fonte do painel.
-ARQUIVOS_DE_APOIO = frozenset({"tipos_de_fonte.toml"})
+# A lista das marcas de uma pasta do cadastro: obrigatória em toda pasta depois da primeira.
+LISTA_DE_MARCAS = "cadastro.toml"
+# Arquivos da pasta dos pools que não são pool: o dicionário de tipos de fonte do painel e a lista das marcas.
+ARQUIVOS_DE_APOIO = frozenset({"tipos_de_fonte.toml", LISTA_DE_MARCAS})
 
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _DOMINIO = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
@@ -212,31 +221,111 @@ def carregar_pool(caminho: Path | str, onde: str | None = None) -> Pool:
     return Pool(slug, _nome(f"{onde} [marca]", marca), concorrentes, prompts, versao_das_perguntas(prompts))
 
 
-def _arquivos(pasta: Path) -> dict[str, Path]:
-    """Os arquivos de pool da pasta, por slug (o nome do arquivo), em ordem alfabética."""
-    return {p.stem: p for p in sorted(pasta.glob("*.toml")) if p.name not in ARQUIVOS_DE_APOIO}
+def _pastas(cadastro: Path | str | Sequence[Path | str]) -> tuple[Path, ...]:
+    """As pastas do cadastro: uma só (o caminho) ou várias (a sequência), na ordem dada."""
+    if isinstance(cadastro, (str, Path)):
+        return (Path(cadastro),)
+    return tuple(Path(pasta) for pasta in cadastro)
 
 
-def posicoes(pasta: Path | str) -> dict[str, int]:
-    """A posição de cada marca na pasta dos pools, a partir de 1: é ela que vai ao log público (``log_publico``).
+def _da_pasta(pasta: Path) -> list[Path]:
+    """Os arquivos de pool de uma pasta, sem os de apoio."""
+    return [p for p in pasta.glob("*.toml") if p.name not in ARQUIVOS_DE_APOIO]
 
-    Só lê os nomes dos arquivos, então vale mesmo com um pool fora do formato. Pasta ausente ou vazia: sem posição. Os
-    jobs de uma execução leem o mesmo commit, então a posição é a mesma em todos eles.
+
+def _arquivos(cadastro: Path | str | Sequence[Path | str]) -> dict[str, Path]:
+    """Os arquivos de pool do cadastro, por slug (o nome do arquivo), na ordem do nome do arquivo, somando as pastas.
+
+    Não confere nada: a mesma marca em duas pastas fica com o arquivo da primeira, e quem recusa é
+    ``conferir_cadastro``.
     """
-    return {slug: i for i, slug in enumerate(_arquivos(Path(pasta)), 1)}
+    achados = sorted((p.name, i, p) for i, pasta in enumerate(_pastas(cadastro)) for p in _da_pasta(pasta))
+    arquivos: dict[str, Path] = {}
+    for _, _, caminho in achados:
+        arquivos.setdefault(caminho.stem, caminho)
+    return arquivos
 
 
-def carregar_pools(pasta: Path | str, marcas: tuple[str, ...] = ()) -> tuple[Pool, ...]:
-    """Os pools da pasta, em ordem de slug. Com ``marcas``, só os pedidos; marca sem arquivo é erro."""
-    base = Path(pasta)
+def _marcas_da_lista(pasta: Path, onde: str) -> tuple[str, ...] | None:
+    """As marcas que a lista da pasta diz ter; ``None`` quando a pasta não tem lista."""
+    try:
+        bruto = (pasta / LISTA_DE_MARCAS).read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ErroPool(f"{onde}: lista de marcas ilegível: {type(exc).__name__}") from None
+    try:
+        dados = tomllib.loads(bruto.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ErroPool(f"{onde}: lista de marcas ilegível: {motivo_ilegivel(exc)}") from None
+    marcas = _chaves(f"{onde}: lista de marcas", dados, {"marcas"})["marcas"]
+    if not isinstance(marcas, list) or any(not isinstance(m, str) or not _SLUG.fullmatch(m) for m in marcas):
+        raise ErroPool(f"{onde}: a lista de marcas precisa ser uma lista de slugs (minúsculas, números e hífen)")
+    if len(set(marcas)) != len(marcas):
+        raise ErroPool(f"{onde}: a lista de marcas tem marca repetida")
+    return tuple(marcas)
+
+
+def conferir_cadastro(cadastro: Path | str | Sequence[Path | str]) -> None:
+    """Recusa o cadastro que não fecha: pasta a mais ausente ou sem lista, lista que não bate, marca em duas pastas.
+
+    Quem usa a posição das marcas para decidir alguma coisa (e não só para rotular o log) confere antes: com uma pasta
+    faltando, cada marca teria outra posição. As mensagens dizem a pasta pelo número e as marcas pela quantidade: o log
+    é público.
+    """
+    vistas: set[str] = set()
+    for i, pasta in enumerate(_pastas(cadastro), 1):
+        onde = f"pasta {i} do cadastro"
+        if i > 1 and not pasta.is_dir():
+            raise ErroPool(f"{onde} não encontrada")
+        slugs = {p.stem for p in _da_pasta(pasta)}
+        lista = _marcas_da_lista(pasta, onde)
+        if lista is None:
+            if i > 1:
+                raise ErroPool(f"{onde} sem a lista de marcas ({LISTA_DE_MARCAS})")
+        elif set(lista) != slugs:
+            raise ErroPool(f"{onde}: a lista de marcas não bate com os arquivos ({len(set(lista) - slugs)} na lista sem "
+                           f"arquivo, {len(slugs - set(lista))} arquivos fora da lista)")
+        if vistas & slugs:
+            raise ErroPool(f"{onde}: {len(vistas & slugs)} marcas que já estão em outra pasta do cadastro")
+        vistas |= slugs
+
+
+def posicoes(cadastro: Path | str | Sequence[Path | str]) -> dict[str, int]:
+    """A posição de cada marca no cadastro, a partir de 1: é ela que vai ao log público (``log_publico``).
+
+    É a ordem do nome do arquivo na soma das pastas. Só lê os nomes dos arquivos, então vale mesmo com um pool fora do
+    formato, e não recusa nada: serve para rotular o log. Quem decide pela posição chama antes ``conferir_cadastro``.
+    Pasta ausente ou vazia: sem posição. Os jobs de uma execução leem o mesmo commit, então a posição é a mesma
+    em todos eles.
+    """
+    return {slug: i for i, slug in enumerate(_arquivos(cadastro), 1)}
+
+
+def pasta_da_marca(cadastro: Path | str | Sequence[Path | str], slug: str) -> Path:
+    """A pasta do cadastro que tem o pool da marca: é nela que ficam os links (``links/``) e o texto (``painel/``)."""
+    return _arquivos(cadastro)[slug].parent
+
+
+def carregar_pools(cadastro: Path | str | Sequence[Path | str], marcas: tuple[str, ...] = ()) -> tuple[Pool, ...]:
+    """Os pools do cadastro, em ordem de slug. Com ``marcas``, só os pedidos; marca sem arquivo é erro.
+
+    ``cadastro`` é a pasta dos pools ou a sequência de pastas (a primeira e as a mais). Cadastro que não fecha é erro
+    para todas as marcas (``conferir_cadastro``): rodar só parte delas trocaria as posições.
+    """
+    pastas = _pastas(cadastro)
+    if not pastas:
+        raise ErroPool("nenhuma pasta de pools")
+    base = pastas[0]
     marcas = tuple(dict.fromkeys(marcas))  # marca repetida no pedido é uma marca só
     if not base.is_dir():
         raise ErroPool(f"pasta de pools não encontrada: {base}")
-    disponiveis = _arquivos(base)
+    conferir_cadastro(pastas)
+    disponiveis = _arquivos(pastas)
     if not disponiveis:
         raise ErroPool(f"nenhum pool em {base}")
     faltam = [m for m in marcas if m not in disponiveis]
     if faltam:
         raise ErroPool(f"{len(faltam)} de {len(marcas)} marcas pedidas não têm pool em {base} (há {len(disponiveis)} pools)")
-    lugar = posicoes(base)
+    lugar = posicoes(pastas)
     return tuple(carregar_pool(disponiveis[slug], f"pool {lugar[slug]}") for slug in (marcas or tuple(disponiveis)))
