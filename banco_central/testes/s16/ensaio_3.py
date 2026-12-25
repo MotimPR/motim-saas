@@ -19,6 +19,7 @@ Os casos de uma sessão estão no 3_ligacoes_pelo_cockpit.sql. Aqui ficam os que
       carga trocada
   n1  tudo de um dono sem superusuário, com os atributos do postgres do Supabase: aplica e os casos de uma sessão passam
 As sessões das corridas se esperam pelo estado uma da outra, nunca pelo relógio.
+O sorteio_3.py, ao lado, compara as mesmas funções com as regras escritas por fora do banco, em sequências sorteadas.
 Um mutante só conta como morto se o caso dito rodou e falhou: banco que não subiu ou ensaio abortado aparece como vivo.
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
 """
@@ -83,8 +84,7 @@ insert into auth.identities (id, user_id, provider, provider_id, identity_data, 
 select gen_random_uuid(), u.id, 'google', u.id::text,
        jsonb_build_object('email', u.email, 'email_verified', true, 'custom_claims', jsonb_build_object('hd', 'motim.cc')), now()
 from auth.users u where u.id in ('{ADA}', '{BETO}');
-insert into saas.membros (email, nome, papel) values
-  ('ada.inventada@motim.cc', 'Ada Inventada', 'admin'), ('beto.inventado@motim.cc', 'Beto Inventado', 'admin');
+insert into banco_central.s16_quem_decide_ligacao (email) values ('ada.inventada@motim.cc'), ('beto.inventado@motim.cc');
 insert into banco_central.empresas (chave, nome, icp, dominio)
 values ('nome:S16-3 Aurora Inventada', 'Aurora Inventada', 'sim', 'aurorainventada.com.br');
 insert into banco_central.s16_ligacoes (empresa_id, fonte, identificador, nome_na_fonte, motivo)
@@ -205,7 +205,7 @@ def trava(k, sql, b):
     antes, msg = {
         "t1": (SQL, "already exists"),
         "t2": (f"alter function {DECIDE} rename to outra;\n", "s16_3: aplique antes a s16_1_vaga_como_sinal"),
-        "t3": ("alter function saas.e_membro() rename to outra;\n", "s16_3: faltam o esquema cockpit, a saas.e_membro() ou a saas.membros"),
+        "t3": ("alter function saas.e_membro() rename to outra;\n", "s16_3: faltam o esquema cockpit ou a saas.e_membro()"),
         "t4": (papel.format("outro_dono"), "s16_3: aplique como o dono da s16_decide_ligacao, não como outro_dono"),
         "t5": (f"alter function {DECIDE} owner to sem_bypass;\n" + papel.format("sem_bypass"),
                "s16_3: aplique com um papel que tenha bypassrls, não como sem_bypass"),
@@ -237,7 +237,17 @@ def outro_dono(sql, b):
 
 LER, DECIDIR, PODE = "cockpit.ler_ligacoes_de_vagas(text)", "cockpit.decidir_ligacao_de_vagas(bigint, text, text, text)", "cockpit.pode_decidir_ligacao_de_vagas()"
 TODOS = "from public, anon, authenticated, service_role;"
-QUEM_LE = "  if not coalesce((select cockpit.pode_decidir_ligacao_de_vagas()), false) then\n    return;\n  end if;\n"
+LISTA = "banco_central.s16_quem_decide_ligacao"
+QUEM_LE = "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n"
+AVISO = "    'pode_decidir', coalesce((select cockpit.pode_decidir_ligacao_de_vagas()), false),\n"
+NA_LISTA = ("\n     and exists (select 1 from auth.users u join banco_central.s16_quem_decide_ligacao q on q.email = lower(u.email)\n"
+            "                  where u.id = (select auth.uid()) and q.excluido_em is null);")
+FORMATO = "check (email ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+$')"
+AUDITORIA = "select banco_central.ligar_auditoria('s16_quem_decide_ligacao');\n"
+CARIMBO = (f"create trigger c_carimbo before update on {LISTA}\n"
+           "  for each row execute function banco_central.fn_carimbo();\n")
+EXCLUSAO = (f"create trigger b_exclusao before delete on {LISTA}\n"
+            "  for each row when (pg_trigger_depth() = 0) execute function banco_central.fn_excluir_como_marcacao();\n")
 FORA_NA_LEITURA = ("  if v_situacao not in ('a_confirmar', 'confirmada', 'recusada') then\n"
                    "    raise exception 'cockpit: situação fora da lista' using errcode = '22023';\n  end if;\n")
 SO_MEMBRO = ("  if not coalesce((select saas.e_membro()), false) then\n"
@@ -290,19 +300,41 @@ M = [
     ("escrita sem search_path", "g1", "security definer\nset search_path = ''\nset lock_timeout", "security definer\nset lock_timeout"),
     ("escrita sem prazo para a trava", "g1", "set lock_timeout = '3s'  -- a espera pela carga, ou por outra gravação, acaba antes dos 8 s do papel authenticated\n", ""),
     ("prazo da trava acima do prazo da consulta", "g1", "set lock_timeout = '3s'", "set lock_timeout = '30s'"),
-    # quem pode
+    # a lista de quem decide
+    ("lista sem RLS", "g1", f"alter table {LISTA} enable row level security;\n", ""),
+    ("lista sem forçar a RLS", "g1", f"alter table {LISTA} force row level security;\n", ""),
+    ("lista com política que abre a leitura", "g1", AUDITORIA, AUDITORIA + f"create policy leitura on {LISTA} for select to authenticated using (true);\n"),
+    ("lista com leitura para o authenticated", "g1", f"revoke all on {LISTA} {TODOS}", f"revoke all on {LISTA} {TODOS}\ngrant select on {LISTA} to authenticated;"),
+    ("lista com escrita para a service_role", "g1", f"revoke all on {LISTA} {TODOS}", f"revoke all on {LISTA} {TODOS}\ngrant insert, delete on {LISTA} to service_role;"),
+    ("lista com uma coluna aberta para o anon", "g1", f"revoke all on {LISTA} {TODOS}", f"revoke all on {LISTA} {TODOS}\ngrant select (email) on {LISTA} to anon;"),
+    ("lista aceita e-mail com maiúscula", "g5", FORMATO, "check (email ~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$')"),
+    ("lista aceita e-mail com espaço", "g5", FORMATO, "check (email = lower(email) and position('@' in email) > 1)"),
+    ("lista aceita a mesma pessoa duas vezes", "g5", "create unique index s16_quem_decide_ligacao_email_key", "create index s16_quem_decide_ligacao_email_key"),
+    ("quem saiu da lista não pode voltar", "g4", "(email)\n  where excluido_em is null;", "(email);"),
+    ("apagar da lista apaga de verdade", "g5", EXCLUSAO, ""),
+    ("lista sem auditoria", "g5", AUDITORIA, ""),
+    ("lista sem o carimbo de quem mexeu", "g5", CARIMBO, ""),
+    # quem lê e quem decide
     ("leitura sem conferir quem pede", "g3", QUEM_LE, ""),
-    ("leitura só confere o membro", "g4", QUEM_LE, QUEM_LE.replace("cockpit.pode_decidir_ligacao_de_vagas()", "saas.e_membro()")),
+    ("leitura só para quem decide", "g4", QUEM_LE, QUEM_LE.replace("saas.e_membro()", "cockpit.pode_decidir_ligacao_de_vagas()")),
     ("leitura olha o valor antes de quem pede", "g3", QUEM_LE + FORA_NA_LEITURA, FORA_NA_LEITURA + QUEM_LE),
+    ("leitura avisa a todo membro que pode decidir", "g4", AVISO, "    'pode_decidir', coalesce((select saas.e_membro()), false),\n"),
+    ("leitura avisa sempre que pode decidir", "g4", AVISO, "    'pode_decidir', true,\n"),
+    ("leitura avisa sempre que não pode decidir", "l1", AVISO, "    'pode_decidir', false,\n"),
+    ("leitura sem o aviso de quem pode decidir", "l1", AVISO, ""),
     ("escrita sem conferir o membro", "g3", SO_MEMBRO, ""),
     ("escrita sem conferir quem pode", "g4", SO_QUEM_PODE, ""),
     ("escrita olha os valores antes de quem pede", "g3", SO_MEMBRO + SO_QUEM_PODE + DECISAO + LIDA, DECISAO + LIDA + SO_MEMBRO + SO_QUEM_PODE),
-    ("regra de quem pode sem o papel", "g4", " and m.ativo and m.papel = 'admin');", " and m.ativo);"),
-    ("regra de quem pode sem a linha em saas.membros", "g4",
-     "\n     and exists (select 1 from auth.users u join saas.membros m on m.email = lower(u.email)\n"
-     "                  where u.id = (select auth.uid()) and m.ativo and m.papel = 'admin');", ";"),
-    ("regra de quem pode sem o membro", "g3", "select coalesce((select saas.e_membro()), false)\n     and exists", "select exists"),
-    ("regra de quem pode compara o e-mail com a caixa do login", "l1", "m.email = lower(u.email)", "m.email = u.email"),
+    ("regra de quem decide sem a lista", "g4", NA_LISTA, ";"),
+    ("regra de quem decide conta quem saiu da lista", "g4", " and q.excluido_em is null);", ");"),
+    ("regra de quem decide aceita o administrador do SaaS", "g4",
+     [("     and exists (select 1 from auth.users u join banco_central.s16_quem_decide_ligacao q",
+       "     and (exists (select 1 from auth.users a join saas.membros m on m.email = lower(a.email)\n"
+       "                   where a.id = (select auth.uid()) and m.ativo and m.papel = 'admin')\n"
+       "          or exists (select 1 from auth.users u join banco_central.s16_quem_decide_ligacao q"),
+      (" and q.excluido_em is null);", " and q.excluido_em is null));")], None),
+    ("regra de quem decide sem o membro", "g3", "select coalesce((select saas.e_membro()), false)\n     and exists", "select exists"),
+    ("regra de quem decide compara o e-mail com a caixa do login", "l1", "q.email = lower(u.email)", "q.email = u.email"),
     # a leitura
     ("situação nula não é a padrão", "l1", "v_situacao text := coalesce(p_situacao, 'a_confirmar');", "v_situacao text := p_situacao;"),
     ("situação fora da lista passa na leitura", "l4", FORA_NA_LEITURA, ""),
@@ -376,10 +408,15 @@ M = [
     ("a espera pelo sinal sai crua", "x6", GRAVA + ESPERA, ESPERA + GRAVA),
     ("sem travar a linha", "x7", "       for update;\n", ";\n"),
     # a aplicação
-    ("create or replace apaga a trava de já aplicada", "t1", [(f"create function cockpit.{f}(", f"create or replace function cockpit.{f}(")
-                                                              for f in ("pode_decidir_ligacao_de_vagas", "ler_ligacoes_de_vagas", "decidir_ligacao_de_vagas")], None),
+    ("aplicar de novo passa calado", "t1",
+     [(f"create table {LISTA} (", f"create table if not exists {LISTA} ("),
+      ("create unique index s16_quem_decide_ligacao_email_key", "create unique index if not exists s16_quem_decide_ligacao_email_key"),
+      (f"create trigger c_carimbo before update on {LISTA}", f"create or replace trigger c_carimbo before update on {LISTA}"),
+      (f"create trigger b_exclusao before delete on {LISTA}", f"create or replace trigger b_exclusao before delete on {LISTA}"),
+      *[(f"create function cockpit.{f}(", f"create or replace function cockpit.{f}(")
+        for f in ("pode_decidir_ligacao_de_vagas", "ler_ligacoes_de_vagas", "decidir_ligacao_de_vagas")]], None),
     ("aplica sem a s16_1", "t2", "    raise exception 's16_3: aplique antes a s16_1_vaga_como_sinal';", "    null;"),
-    ("aplica sem a saas.e_membro()", "t3", "    raise exception 's16_3: faltam o esquema cockpit, a saas.e_membro() ou a saas.membros';", "    null;"),
+    ("aplica sem a saas.e_membro()", "t3", "    raise exception 's16_3: faltam o esquema cockpit ou a saas.e_membro()';", "    null;"),
     ("aplica com outro dono", "t4", "    raise exception 's16_3: aplique como o dono da s16_decide_ligacao, não como %', current_user;", "    null;"),
     ("aplica sem bypassrls", "t5", "    raise exception 's16_3: aplique com um papel que tenha bypassrls, não como %', current_user;", "    null;"),
     ("aplica com a trava da carga trocada", "t6", "    raise exception 's16_3: a trava da carga do S16 mudou; refazer esta migração sobre a trava nova';", "    null;"),

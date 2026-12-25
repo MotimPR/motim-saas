@@ -1,17 +1,23 @@
 -- Ensaio da migração s16_3 (MOT-581) sobre a cadeia de migrações do banco central, com a s16_1 na cadeia. Só dados
 -- INVENTADOS. Quem chama é o ensaio_3.py. Tudo numa transação que é desfeita no fim, e cada caso é desfeito antes do
--- seguinte. A última linha devolve o resultado de cada caso. As corridas (x1 a x5), as travas da aplicação (t1 a t5) e o
--- dono sem superusuário (n1) ficam no ensaio_3.py, porque pedem mais de uma sessão ou outro banco.
+-- seguinte. A última linha devolve o resultado de cada caso. As corridas (x1 a x7), as travas da aplicação (t1 a t6) e o
+-- dono sem superusuário (n1) ficam no ensaio_3.py, porque pedem mais de uma sessão ou outro banco. O sorteio_3.py compara
+-- as mesmas funções com as regras escritas por fora do banco.
 --
 --   g1  cada função: quem executa, definer ou invoker, volatilidade, search_path, fuso e espera de trava; os argumentos da
---       escrita não têm a pessoa; as tabelas e a s16_decide_ligacao seguem fechadas; anon e authenticated não escrevem em
---       saas.membros, que é de onde sai quem é admin
+--       escrita não têm a pessoa; as tabelas e a s16_decide_ligacao seguem fechadas; a lista de quem decide tem RLS ligada
+--       e forçada, nenhuma política e nenhum privilégio para os papéis do app, e nasce vazia
 --   g2  anon e service_role não executam nada, nem com o esquema aberto para eles; ninguém de fora executa a
 --       cockpit.pode_decidir_ligacao_de_vagas()
---   g3  quem não é membro (outro domínio, sem login, login que não existe, linha desativada, admin com a conta banida): a
---       leitura devolve zero linhas e a escrita recusa com 42501, sem olhar valor nem ligação
---   g4  membro que não é admin (sem linha em saas.membros, ou com papel membro): o mesmo, com a recusa própria
---   l1  a leitura padrão: cada chave do JSON e cada campo de uma ligação de cada fonte; situação nula é a padrão
+--   g3  quem não é membro (outro domínio, sem login, login que não existe, membro desativado, conta banida), mesmo com o
+--       e-mail na lista: a leitura devolve zero linhas e a escrita recusa com 42501, sem olhar valor nem ligação
+--   g4  membro fora da lista (sem linha em saas.membros, ou administrador do SaaS): lê, com pode_decidir falso, e não
+--       decide; quem entra na lista decide, quem sai deixa de decidir na hora e pode voltar; lista vazia, ninguém decide
+--   g5  a lista: e-mail só em minúsculas e sem espaço, um vigente por pessoa, apagar vira marcação, cada entrada e saída
+--       fica na auditoria com quem fez; os papéis do app não leem nem escrevem: o esquema barra, a tabela barra e, para
+--       anon e authenticated, a RLS sem política barra
+--   l1  a leitura padrão: cada chave do JSON (com pode_decidir) e cada campo de uma ligação de cada fonte; situação
+--       nula é a padrão
 --   l2  frase-sentinela em toda outra coluna de texto: nenhuma sai, em nenhuma das três listas
 --   l3  confirmada_para: só a outra ligação, confirmada e não excluída, do mesmo endereço
 --   l4  as três listas, a ordem de cada uma, a observação aparada, a excluída fora da lista e da contagem; situação
@@ -26,7 +32,8 @@
 --   d6  endereço já confirmado em outra ligação: PT409; recusada a outra, confirma; excluída ou recusada não impede
 --   d7  ligação que não existe, id nulo e ligação excluída: a mesma recusa P0002
 --   d8  valores fora do aceito: 22023 antes de olhar a ligação, sem repetir o que foi digitado; 500 caracteres cabem
---   u1  a auditoria traz o e-mail de quem decidiu, de cada pessoa, e a origem; app.usuario posto por fora não vale
+--   u1  a auditoria traz o e-mail de quem decidiu, de cada pessoa, e a origem; app.usuario posto por fora não vale;
+--       desfazer a decisão de outra pessoa deixa os dois passos, cada um com o seu nome
 
 begin;
 create temp table res (k text primary key, v text);
@@ -50,8 +57,9 @@ exception when others then
   return sqlstate || '|' || m || '|' || d || '|' || h;
 end $$;
 
--- as pessoas: duas admins, dois membros que não são admin, uma linha de admin desativada, uma admin com a conta banida no
--- Auth e uma conta de outro domínio
+-- as pessoas. Na lista de quem decide: Ada (sem linha em saas.membros) e Beto (papel membro). Fora da lista: Caio (sem
+-- linha em saas.membros) e Dora (administradora do SaaS). Na lista, mas sem passar na saas.e_membro(): Enzo (membro
+-- desativado), Gil (conta banida no Auth) e uma conta de outro domínio
 create function pg_temp.ada() returns text language sql as $$ select '00000000-0000-4000-8000-0000000003a1' $$;
 create function pg_temp.beto() returns text language sql as $$ select '00000000-0000-4000-8000-0000000003a2' $$;
 create function pg_temp.caio() returns text language sql as $$ select '00000000-0000-4000-8000-0000000003b1' $$;
@@ -65,6 +73,22 @@ create function pg_temp.ler_txt(p_sub text, p_situacao text default 'a_confirmar
   select pg_temp.como(p_sub, format('select x.ligacoes::text from cockpit.ler_ligacoes_de_vagas(%L) x', p_situacao)) $$;
 create function pg_temp.ler(p_situacao text default 'a_confirmar') returns jsonb language sql as $$
   select pg_temp.ler_txt(pg_temp.ada(), p_situacao)::jsonb $$;
+-- o que a leitura diz a cada pessoa sobre poder decidir: true, false, ou nulo para quem não lê
+create function pg_temp.pode(p_sub text) returns text language sql as $$
+  select pg_temp.ler_txt(p_sub)::jsonb ->> 'pode_decidir' $$;
+-- a regra chamada direto, como o dono das funções (ninguém do app a executa): o que ela diz de cada login
+create function pg_temp.regra(p_sub text) returns text language plpgsql as $$
+declare v boolean;
+begin
+  perform set_config('request.jwt.claims', case when p_sub is null then '' else json_build_object('sub', p_sub)::text end, true);
+  select cockpit.pode_decidir_ligacao_de_vagas() into v;
+  return coalesce(v::text, 'nulo');
+end $$;
+-- a lista, como quem aplica as migrações
+create function pg_temp.na_lista(p_email text) returns void language sql as $$
+  insert into banco_central.s16_quem_decide_ligacao (email) values (p_email) $$;
+create function pg_temp.fora_da_lista(p_email text) returns void language sql as $$
+  delete from banco_central.s16_quem_decide_ligacao where email = p_email $$;
 create function pg_temp.linhas(p_sub text, p_arg text default '') returns text language sql as $$
   select pg_temp.como(p_sub, 'select count(*) from cockpit.ler_ligacoes_de_vagas(' || p_arg || ')') $$;
 create function pg_temp.decidir(p_sub text, p_id bigint, p_decisao text, p_lida text, p_obs text default null) returns text language sql as $$
@@ -108,9 +132,15 @@ select gen_random_uuid(), u.id, 'google', u.id::text,
        jsonb_build_object('email', u.email, 'email_verified', true, 'custom_claims', jsonb_build_object('hd', split_part(u.email, '@', 2))), now()
 from auth.users u where u.id::text like '00000000-0000-4000-8000-0000000003%';
 insert into saas.membros (email, nome, papel, ativo) values
-  ('ada.inventada@motim.cc', 'Ada Inventada', 'admin', true), ('beto.inventado@motim.cc', 'Beto Inventado', 'admin', true),
-  ('dora.inventada@motim.cc', 'Dora Inventada', 'membro', true), ('enzo.inventado@motim.cc', 'Enzo Inventado', 'admin', false),
-  ('gil.inventada@motim.cc', 'Gil Inventada', 'admin', true);
+  ('beto.inventado@motim.cc', 'Beto Inventado', 'membro', true), ('dora.inventada@motim.cc', 'Dora Inventada', 'admin', true),
+  ('enzo.inventado@motim.cc', 'Enzo Inventado', 'admin', false), ('gil.inventada@motim.cc', 'Gil Inventada', 'admin', true);
+-- a lista nasce vazia (o g1 confere pelo que a migração deixou); quem a preenche é quem aplica, e aqui é o ensaio
+create temp table lista_ao_nascer as select count(*) n from banco_central.s16_quem_decide_ligacao;
+select set_config('app.usuario', 'quem.aplica@motim.cc', true), set_config('app.origem', 'aplicacao', true) \g /dev/null
+insert into banco_central.s16_quem_decide_ligacao (email) values
+  ('ada.inventada@motim.cc'), ('beto.inventado@motim.cc'), ('enzo.inventado@motim.cc'), ('gil.inventada@motim.cc'),
+  ('alguem@fora.test');
+select set_config('app.usuario', '', true), set_config('app.origem', '', true) \g /dev/null
 
 insert into banco_central.empresas (chave, nome, icp, dominio)
 select 'nome:S16-3 ' || n, n, 'sim', dom from (values
@@ -150,11 +180,21 @@ begin
     union all select p.proname from pg_proc p where p.pronamespace = 'banco_central'::regnamespace and p.proname like 's16\_%'
                 and has_function_privilege(r, p.oid, 'execute')) x;
   perform pg_temp.quer(v is null, 'abriu no banco: ' || v);
-  -- a regra de quem pode vale o que vale a escrita em saas.membros: quem grava lá escolhe quem é admin
-  select string_agg(r, ',') into v from unnest(array['anon', 'authenticated']) r
-   where has_table_privilege(r, 'saas.membros', 'insert, update, delete, truncate')
-      or has_any_column_privilege(r, 'saas.membros', 'insert, update');
-  perform pg_temp.quer(v is null, 'escreve em saas.membros: ' || v);
+  -- a regra de quem decide vale o que vale a escrita na lista: quem grava lá escolhe quem decide
+  select string_agg(r || ':' || o, ' ' order by r, o) into v
+  from unnest(array['anon', 'authenticated', 'service_role']) r
+  cross join lateral (
+    select 'tabela' o where has_table_privilege(r, 'banco_central.s16_quem_decide_ligacao', 'select, insert, update, delete, truncate, references, trigger')
+    union all select 'coluna' where has_any_column_privilege(r, 'banco_central.s16_quem_decide_ligacao', 'select, insert, update, references')
+    union all select 'sequência' where has_sequence_privilege(r, 'banco_central.s16_quem_decide_ligacao_id_seq', 'usage, select, update')) x;
+  perform pg_temp.quer(v is null, 'abriu a lista: ' || v);
+  select format('rls=%s forçada=%s políticas=%s dono=%s', c.relrowsecurity, c.relforcerowsecurity,
+                (select count(*) from pg_policy p where p.polrelid = c.oid),
+                pg_get_userbyid(c.relowner) = (select pg_get_userbyid(f.proowner) from pg_proc f
+                                                where f.oid = 'cockpit.decidir_ligacao_de_vagas(bigint, text, text, text)'::regprocedure)) into v
+  from pg_class c where c.oid = 'banco_central.s16_quem_decide_ligacao'::regclass;
+  perform pg_temp.quer(v = 'rls=t forçada=t políticas=0 dono=t', 'a lista: ' || v);
+  perform pg_temp.quer((select n from lista_ao_nascer) = 0, 'a lista nasceu com gente: ' || (select n from lista_ao_nascer));
 end $$;
 
 -- g2 ------------------------------------------------------------------------------------------------------------------
@@ -179,16 +219,12 @@ begin
   perform pg_temp.quer((pg_temp.linha(pg_temp.l1())).situacao = 'a_confirmar', 'a ligação mudou');
 end $$;
 
--- g3 e g4 -------------------------------------------------------------------------------------------------------------
--- as três chamadas de escrita: certa, com tudo fora do aceito, e para uma ligação que não existe
-create function pg_temp.recusa_a_todos(p_subs text[], p_recusa text) returns void language plpgsql as $$
+-- g3, g4 e g5 ---------------------------------------------------------------------------------------------------------
+-- as quatro chamadas de escrita: certa, com tudo fora do aceito, sem nada, e para uma ligação que não existe
+create function pg_temp.nao_decide(p_subs text[], p_recusa text) returns void language plpgsql as $$
 declare v text; s text; c text; f text := pg_temp.foto();
 begin
   foreach s in array p_subs loop
-    perform pg_temp.quer(pg_temp.linhas(s) = '0', 'a leitura devolveu linha a ' || coalesce(s, 'sem login') || ': ' || pg_temp.linhas(s));
-    perform pg_temp.quer(pg_temp.linhas(s, '''confirmada''') = '0', 'a leitura das confirmadas devolveu linha a ' || coalesce(s, 'sem login'));
-    v := pg_temp.linhas(s, '''SEGREDO-DIGITADO''');
-    perform pg_temp.quer(v = '0', 'a leitura olhou o valor antes de quem pede: ' || v);
     foreach c in array array[format('%s, ''confirmada'', ''a_confirmar''', pg_temp.l1()),
                              format('%s, ''SEGREDO-DIGITADO'', ''SEGREDO-DIGITADO'', repeat(''x'', 900)', pg_temp.l1()),
                              'null, null, null', '999999999, ''recusada'', ''confirmada'''] loop
@@ -199,18 +235,122 @@ begin
   perform pg_temp.quer(f = pg_temp.foto(), 'alguma coisa mudou');
 end $$;
 create function pg_temp.caso_g3() returns void language plpgsql as $$
+declare v text; s text; subs text[] := array[pg_temp.fora(), null, '00000000-0000-4000-8000-0000000003ff', pg_temp.enzo(), pg_temp.gil()];
 begin
-  perform pg_temp.recusa_a_todos(array[pg_temp.fora(), null, '00000000-0000-4000-8000-0000000003ff', pg_temp.enzo(), pg_temp.gil()],
-                                 '42501|cockpit: só para membro do SaaS||');
+  -- três deles estão na lista: sem passar na saas.e_membro(), a lista não vale
+  select string_agg(q.email, ' ' order by q.email) into v from banco_central.s16_quem_decide_ligacao q
+   where q.email in ('alguem@fora.test', 'enzo.inventado@motim.cc', 'gil.inventada@motim.cc') and q.excluido_em is null;
+  perform pg_temp.quer(v = 'alguem@fora.test enzo.inventado@motim.cc gil.inventada@motim.cc', 'a base do caso: ' || coalesce(v, 'ninguém'));
+  foreach s in array subs loop
+    -- a regra pede o membro por conta própria, sem depender de quem a chama conferir antes
+    perform pg_temp.quer(pg_temp.regra(s) = 'false', 'a regra aceitou ' || coalesce(s, 'sem login') || ': ' || pg_temp.regra(s));
+    perform pg_temp.quer(pg_temp.linhas(s) = '0', 'a leitura devolveu linha a ' || coalesce(s, 'sem login') || ': ' || pg_temp.linhas(s));
+    perform pg_temp.quer(pg_temp.linhas(s, '''confirmada''') = '0', 'a leitura das confirmadas devolveu linha a ' || coalesce(s, 'sem login'));
+    v := pg_temp.linhas(s, '''SEGREDO-DIGITADO''');
+    perform pg_temp.quer(v = '0', 'a leitura olhou o valor antes de quem pede: ' || v);
+  end loop;
+  perform pg_temp.nao_decide(subs, '42501|cockpit: só para membro do SaaS||');
 end $$;
 create function pg_temp.caso_g4() returns void language plpgsql as $$
+declare v text; s text; j jsonb;
+  recusa constant text := '42501|cockpit: sem permissão para decidir ligação de vagas||';
 begin
-  perform pg_temp.recusa_a_todos(array[pg_temp.caio(), pg_temp.dora()], '42501|cockpit: sem permissão para decidir ligação de vagas||');
-  -- a linha de admin vale a partir do momento em que existe, e deixa de valer quando o papel muda
-  insert into saas.membros (email, nome, papel) values ('caio.inventado@motim.cc', 'Caio Inventado', 'admin');
-  perform pg_temp.quer(pg_temp.linhas(pg_temp.caio()) = '1', 'o admin novo não leu');
-  update saas.membros set papel = 'membro' where email = 'caio.inventado@motim.cc';
-  perform pg_temp.quer(pg_temp.linhas(pg_temp.caio()) = '0', 'quem deixou de ser admin ainda lê');
+  -- quem só vê: lê o mesmo que quem decide, menos o aviso de que pode decidir
+  foreach s in array array[pg_temp.caio(), pg_temp.dora()] loop
+    j := pg_temp.ler_txt(s)::jsonb;
+    perform pg_temp.quer(j -> 'pode_decidir' = 'false' and j - 'pode_decidir' = pg_temp.ler() - 'pode_decidir'
+      and jsonb_array_length(j -> 'ligacoes') = 3, s || ' leu: ' || left(j::text, 300));
+    perform pg_temp.quer(pg_temp.ler_txt(s, 'confirmada')::jsonb - 'pode_decidir' = pg_temp.ler('confirmada') - 'pode_decidir', s || ' e as confirmadas');
+    v := pg_temp.ler_txt(s, 'SEGREDO-DIGITADO');
+    perform pg_temp.quer(v = '22023|cockpit: situação fora da lista||', s || ' e a situação fora da lista: ' || v);
+  end loop;
+  perform pg_temp.quer(pg_temp.pode(pg_temp.ada()) = 'true' and pg_temp.pode(pg_temp.beto()) = 'true', 'quem está na lista não foi avisado');
+  v := concat_ws(' ', pg_temp.regra(pg_temp.ada()), pg_temp.regra(pg_temp.beto()), pg_temp.regra(pg_temp.caio()), pg_temp.regra(pg_temp.dora()));
+  perform pg_temp.quer(v = 'true true false false', 'a regra, de cada pessoa: ' || v);
+  perform pg_temp.nao_decide(array[pg_temp.caio(), pg_temp.dora()], recusa);
+
+  -- entra na lista: decide. Sai: deixa de decidir na hora. Volta: decide de novo
+  perform pg_temp.na_lista('caio.inventado@motim.cc');
+  v := pg_temp.pode(pg_temp.caio()) || ' ' || pg_temp.decidir(pg_temp.caio(), pg_temp.l2(), 'recusada', 'a_confirmar');
+  perform pg_temp.quer(v = 'true ' || pg_temp.l2() and (pg_temp.linha(pg_temp.l2())).decidida_por = 'caio.inventado@motim.cc', 'quem entrou na lista: ' || v);
+  perform pg_temp.fora_da_lista('caio.inventado@motim.cc');
+  v := pg_temp.pode(pg_temp.caio()) || ' ' || pg_temp.decidir(pg_temp.caio(), pg_temp.l2(), 'confirmada', 'recusada');
+  perform pg_temp.quer(v = 'false ' || recusa and (pg_temp.linha(pg_temp.l2())).situacao = 'recusada', 'quem saiu da lista: ' || v);
+  perform pg_temp.na_lista('caio.inventado@motim.cc');
+  v := pg_temp.pode(pg_temp.caio()) || ' ' || pg_temp.decidir(pg_temp.caio(), pg_temp.l2(), 'confirmada', 'recusada');
+  perform pg_temp.quer(v = 'true ' || pg_temp.l2(), 'quem voltou para a lista: ' || v);
+
+  -- lista vazia: ninguém decide, e todo membro segue lendo
+  delete from banco_central.s16_quem_decide_ligacao;
+  perform pg_temp.quer(not exists (select 1 from banco_central.s16_quem_decide_ligacao where excluido_em is null), 'a lista não esvaziou');
+  perform pg_temp.quer(pg_temp.pode(pg_temp.ada()) = 'false' and pg_temp.pode(pg_temp.beto()) = 'false' and pg_temp.pode(pg_temp.caio()) = 'false',
+    'lista vazia e alguém foi avisado de que pode');
+  perform pg_temp.nao_decide(array[pg_temp.ada(), pg_temp.beto(), pg_temp.caio(), pg_temp.dora()], recusa);
+end $$;
+create function pg_temp.caso_g5() returns void language plpgsql as $$
+declare v text; r text; porta text; n bigint; fis bigint; c text;
+begin
+  -- o que não entra: fora do formato, nulo, e uma segunda linha vigente da mesma pessoa
+  foreach c in array array['''Caio.Inventado@motim.cc''', ''' caio.inventado@motim.cc''', '''caio.inventado@motim.cc ''',
+                           '''caio inventado@motim.cc''', '''caio.inventado''', '''''', 'null', '''ada.inventada@motim.cc'''] loop
+    begin
+      execute 'insert into banco_central.s16_quem_decide_ligacao (email) values (' || c || ')';
+      raise exception 'entrou na lista: %', c;
+    exception when check_violation or not_null_violation or unique_violation then null;
+    end;
+  end loop;
+
+  -- entrar, sair e voltar, como quem aplica: a linha antiga fica, com quem tirou, e tudo vai para a auditoria
+  select max(id) into n from banco_central.auditoria;
+  perform set_config('app.usuario', 'quem.aplica@motim.cc', true), set_config('app.origem', 'aplicacao', true);
+  perform pg_temp.na_lista('caio.inventado@motim.cc');
+  select count(*) into fis from banco_central.s16_quem_decide_ligacao;
+  perform set_config('app.motivo_exclusao', 'saiu do time', true);
+  perform pg_temp.fora_da_lista('caio.inventado@motim.cc');
+  perform set_config('app.motivo_exclusao', '', true);
+  select format('%s %s %s %s %s', count(*), count(*) filter (where q.excluido_em is null),
+                max(q.excluido_por) filter (where q.email = 'caio.inventado@motim.cc'),
+                max(q.motivo_exclusao) filter (where q.email = 'caio.inventado@motim.cc'),
+                max(q.atualizado_por) filter (where q.email = 'caio.inventado@motim.cc')) into v
+  from banco_central.s16_quem_decide_ligacao q;
+  perform pg_temp.quer(v = format('%s %s quem.aplica@motim.cc saiu do time quem.aplica@motim.cc', fis, fis - 1), 'sair da lista: ' || v);
+  perform pg_temp.na_lista('caio.inventado@motim.cc');
+  select string_agg((q.excluido_em is null)::text, ' ' order by q.id) into v from banco_central.s16_quem_decide_ligacao q where q.email = 'caio.inventado@motim.cc';
+  perform pg_temp.quer(v = 'false true', 'voltar para a lista: ' || v);
+  select string_agg(a.tabela || ':' || a.operacao || ':' || a.feito_por || ':' || coalesce(a.origem, '-') || ':' || coalesce(a.depois ->> 'email', '-')
+                    || ':' || ((a.depois ->> 'excluido_em') is not null), ' ' order by a.id) into v
+  from banco_central.auditoria a where a.id > n;
+  perform pg_temp.quer(v = 's16_quem_decide_ligacao:INSERT:quem.aplica@motim.cc:aplicacao:caio.inventado@motim.cc:false '
+    's16_quem_decide_ligacao:UPDATE:quem.aplica@motim.cc:aplicacao:caio.inventado@motim.cc:true '
+    's16_quem_decide_ligacao:INSERT:quem.aplica@motim.cc:aplicacao:caio.inventado@motim.cc:false', 'a auditoria da lista: ' || coalesce(v, 'sem linha'));
+  perform set_config('app.usuario', '', true), set_config('app.origem', '', true);
+
+  -- os papéis do app. São três portas: o esquema, a tabela e a RLS sem política. Cada uma tem de barrar sozinha.
+  -- A service_role tem bypassrls: para ela as portas são duas, e a terceira não é ensaiada
+  select count(*) into fis from banco_central.s16_quem_decide_ligacao;
+  foreach porta in array array['42501|permission denied for schema banco_central%', '42501|permission denied for table s16_quem_decide_ligacao%', 'rls'] loop
+    foreach r in array array['anon', 'authenticated', 'service_role'] loop
+      continue when porta = 'rls' and r = 'service_role';
+      v := pg_temp.como(pg_temp.ada(), 'select count(*) from banco_central.s16_quem_decide_ligacao', r);
+      perform pg_temp.quer(case porta when 'rls' then v = '0' else v like porta end, r || ' leu a lista: ' || v);
+      v := pg_temp.como(pg_temp.ada(), 'insert into banco_central.s16_quem_decide_ligacao (email) values (''dora.inventada@motim.cc'') returning id', r);
+      perform pg_temp.quer(case porta when 'rls' then v like '42501|new row violates row-level security policy%' else v like porta end, r || ' entrou na lista: ' || v);
+      v := pg_temp.como(pg_temp.ada(), 'with x as (delete from banco_central.s16_quem_decide_ligacao returning 1) select count(*) from x', r);
+      perform pg_temp.quer(case porta when 'rls' then v = '0' else v like porta end, r || ' apagou da lista: ' || v);
+      v := pg_temp.como(pg_temp.ada(), 'with x as (update banco_central.s16_quem_decide_ligacao set excluido_em = now() returning 1) select count(*) from x', r);
+      perform pg_temp.quer(case porta when 'rls' then v = '0' else v like porta end, r || ' mexeu na lista: ' || v);
+    end loop;
+    if porta like '%schema%' then
+      grant usage on schema banco_central to anon, authenticated, service_role;
+    else
+      grant select, insert, update, delete on banco_central.s16_quem_decide_ligacao to anon, authenticated, service_role;
+      grant usage on sequence banco_central.s16_quem_decide_ligacao_id_seq to anon, authenticated, service_role;
+    end if;
+  end loop;
+  select format('%s %s', count(*), count(*) filter (where q.excluido_em is null and q.email = 'dora.inventada@motim.cc')) into v
+  from banco_central.s16_quem_decide_ligacao q;
+  perform pg_temp.quer(v = fis || ' 0', 'a lista mudou pelo app: ' || v);
+  perform pg_temp.quer(pg_temp.pode(pg_temp.dora()) = 'false' and pg_temp.pode(pg_temp.ada()) = 'true', 'a regra mudou pelo app');
 end $$;
 
 -- l1 ------------------------------------------------------------------------------------------------------------------
@@ -218,7 +358,7 @@ create function pg_temp.caso_l1() returns void language plpgsql as $$
 declare j jsonb := pg_temp.ler(); e jsonb; a bigint := pg_temp.l1(); b bigint := pg_temp.l2(); c bigint := pg_temp.l3();
 begin
   perform pg_temp.quer(j - 'ligacoes' = jsonb_build_object('versao', 'ligacoes_de_vagas_1', 'situacao', 'a_confirmar', 'teto', 200,
-    'contagens', jsonb_build_object('a_confirmar', 3, 'confirmada', 1, 'recusada', 1)), 'o que vem antes da lista: ' || (j - 'ligacoes')::text);
+    'pode_decidir', true, 'contagens', jsonb_build_object('a_confirmar', 3, 'confirmada', 1, 'recusada', 1)), 'o que vem antes da lista: ' || (j - 'ligacoes')::text);
   perform pg_temp.quer(pg_temp.ids(j) = concat_ws(' ', c, a, b), 'a ordem: ' || pg_temp.ids(j));
   e := jsonb_build_object('id', a, 'empresa', 'Aurora Inventada', 'dominio', 'aurorainventada.com.br', 'fonte', 'portal_solides',
     'endereco', 'aurora-inventada', 'pagina', 'https://aurora-inventada.vagas.solides.com.br/', 'nome_na_fonte', 'Aurora Inventada S.A.',
@@ -510,6 +650,16 @@ begin
     pg_temp.l1(), pg_temp.l3()), 'a auditoria: ' || coalesce(v, 'sem linha'));
   perform pg_temp.quer((pg_temp.linha(pg_temp.l1())).decidida_por = 'ada.inventada@motim.cc' and (pg_temp.linha(pg_temp.l3())).decidida_por = 'beto.inventado@motim.cc',
     'quem decidiu: ' || (pg_temp.linha(pg_temp.l1())).decidida_por || ' e ' || (pg_temp.linha(pg_temp.l3())).decidida_por);
+  -- o Beto desfaz a decisão da Ada: a linha fica com quem fez por último, e a auditoria guarda os dois passos
+  select max(id) into n from banco_central.auditoria;
+  v := pg_temp.decidir(pg_temp.beto(), pg_temp.l1(), 'recusada', 'confirmada', 'era outra empresa');
+  perform pg_temp.quer(v = pg_temp.l1()::text and (pg_temp.linha(pg_temp.l1())).decidida_por = 'beto.inventado@motim.cc'
+    and (pg_temp.linha(pg_temp.l1())).decidida_em is not null, 'desfazer: ' || v || ' ' || (pg_temp.linha(pg_temp.l1())).decidida_por);
+  select string_agg(tabela || ':' || feito_por || ':' || coalesce(origem, '-') || ':' || (antes ->> 'decidida_por') || '>' || (depois ->> 'decidida_por')
+                    || ':' || (antes ->> 'situacao') || '>' || (depois ->> 'situacao'), ' ' order by id) into v
+  from banco_central.auditoria where id > n and tabela = 's16_ligacoes';
+  perform pg_temp.quer(v = 's16_ligacoes:beto.inventado@motim.cc:cockpit:ada.inventada@motim.cc>beto.inventado@motim.cc:confirmada>recusada',
+    'a auditoria de desfazer: ' || coalesce(v, 'sem linha'));
 end $$;
 
 create function pg_temp.roda(k text) returns void language plpgsql as $$
