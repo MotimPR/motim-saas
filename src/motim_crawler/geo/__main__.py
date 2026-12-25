@@ -34,11 +34,11 @@ from typing import TextIO
 
 from motim_crawler.geo import coleta, leitura, rodadas
 from motim_crawler.geo.config import (MOTORES, PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, ConfigGeo, ErroConfigGeo,
-                                      carregar_config, pasta_dados)
+                                      carregar_config, pasta_dados, pastas_do_cadastro)
 from motim_crawler.geo.log_publico import executar, rotulo
 from motim_crawler.geo.painel import ErroPainel
 from motim_crawler.geo.painel_leitura import ErroTextoDaMarca, carregar_texto_da_marca
-from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
+from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools, pasta_da_marca
 from motim_crawler.geo.pool import posicoes as posicoes_dos_pools
 from motim_crawler.http import Transporte, transporte_urllib
 from motim_crawler.relogio import Relogio, relogio_sistema
@@ -87,7 +87,8 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
         print("o painel é de uma marca só: passe um --marca", file=erro)
         return SAIDA_ARGUMENTO
     pasta_pools = Path(args.pools) if args.pools else PASTA_POOLS_PADRAO
-    posicoes = posicoes_dos_pools(pasta_pools)
+    cadastro = pastas_do_cadastro(pasta_pools)
+    posicoes = posicoes_dos_pools(cadastro)
     if args.posicao is not None:
         if marcas:
             print("--posicao e --marca não andam juntas", file=erro)
@@ -99,7 +100,7 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
     if marcas and marcas[0] not in posicoes:
         print(f"marca sem pool em {pasta_pools}", file=erro)
         return SAIDA_ARGUMENTO
-    pools = carregar_pools(pasta_pools, marcas)
+    pools = carregar_pools(cadastro, marcas)
     if len(pools) != 1:
         print(f"há {len(pools)} pools em {pasta_pools}: escolha a marca com --marca", file=erro)
         return SAIDA_ARGUMENTO
@@ -117,8 +118,10 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
         print("--json precisa terminar em .json", file=erro)
         return SAIDA_ARGUMENTO
     tipos = painel.carregar_tipos(pasta_pools / "tipos_de_fonte.toml")
-    links = painel.carregar_links(pasta_pools / "links" / f"{pool.slug}.toml", f"links da {no_log}")
-    texto = carregar_texto_da_marca(pasta_pools / "painel" / f"{pool.slug}.toml", pool.marca.nome,
+    # Os links e o texto da marca ficam na pasta do cadastro que tem o pool dela; os tipos de fonte, na dos pools.
+    pasta_marca = pasta_da_marca(cadastro, pool.slug)
+    links = painel.carregar_links(pasta_marca / "links" / f"{pool.slug}.toml", f"links da {no_log}")
+    texto = carregar_texto_da_marca(pasta_marca / "painel" / f"{pool.slug}.toml", pool.marca.nome,
                                     f"texto da {no_log}")
     dados = pasta_dados(args.dados)
     try:
@@ -145,7 +148,7 @@ def _painel(args: argparse.Namespace, saida: TextIO, erro: TextIO, relogio: Relo
 
 def _carregar(args: argparse.Namespace) -> tuple[ConfigGeo, tuple[Pool, ...]]:
     config = carregar_config(args.config)
-    pools = carregar_pools(args.pools or PASTA_POOLS_PADRAO, tuple(args.marca))
+    pools = carregar_pools(pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO), tuple(args.marca))
     return config, pools
 
 
@@ -192,7 +195,7 @@ def _rodada(args: argparse.Namespace, config: ConfigGeo, pools: tuple[Pool, ...]
     else:
         nome = args.rodada or rodadas.rodada_do_dia(relogio())
     rodada = rodadas.conferir_rodada(nome)
-    posicoes = posicoes_dos_pools(args.pools or PASTA_POOLS_PADRAO)
+    posicoes = posicoes_dos_pools(pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO))
     ja = set()
     for i, item in enumerate(args.ja_coletadas.split(), 1):
         achado = _JA_COLETADA.fullmatch(item)
@@ -314,7 +317,8 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
         if args.comando == "painel":
             return _painel(args, saida, erro, relogio)
         if args.comando == "contar":
-            print(len(carregar_pools(args.pools or PASTA_POOLS_PADRAO, tuple(args.marca))), file=saida)
+            cadastro = pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO)
+            print(len(carregar_pools(cadastro, tuple(args.marca))), file=saida)
             return SAIDA_OK
         config, pools = _carregar(args)
         if args.comando == "validar":
