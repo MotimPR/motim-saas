@@ -10,12 +10,15 @@
 -- O que muda na carga_central_diaria, só no bloco da resposta e no fim da função:
 --   1. O "não quero" só sai com uma análise que comece por interesse claro: interesse, interessado, reunião confirmada,
 --      agendada ou marcada, ou aceitou, sem falar em recusa no resto. "Interesse nenhum", "algum", "zero", "baixo" ou
---      "pouco" não é interesse claro, nem "Aceitou a conexão" e "Aceitou o convite no LinkedIn".
+--      "pouco" não é interesse claro, nem "Aceitou a conexão" e "Aceitou o convite no LinkedIn". Se a análise começa por
+--      interesse e o põe em dúvida ("Interessado? Não", "Interesse muito baixo", "Reunião marcada e cancelada", "Aceitou
+--      conectar"), o "não quero" também fica, e sai o aviso. É uma lista de palavras: frase nova pode escapar.
 --      "Indicou…" não tira mais o bloqueio, nem o que só o leitor da Central (copia-central/parser.ts) chama de interesse,
---      como "Disponível…" e "Pediu opções…" (Felipe, 25/12/2026: "só interesse claro desbloqueia"). A leitura de interesse
---      das outras respostas não muda. Quem lê o "não quero" é a cockpit.pessoas_bloqueadas(), que já olha as outras
---      cadências e o contato sem pessoa ligada. O "não quero" marcado à mão numa resposta que já dizia interesse claro
---      também não sai pela análise: quem marcou desfaz.
+--      como "Disponível…" e "Pediu opções…" (Felipe, 25/12/2026: "só interesse claro desbloqueia"). Nas outras
+--      respostas, o que o leitor chama de interesse continua valendo; só deixam de entrar como interessado as frases que
+--      não são mais interesse claro, como "Interesse baixo". Quem lê o "não quero" é a cockpit.pessoas_bloqueadas(), que
+--      já olha as outras cadências e o contato sem pessoa ligada. O "não quero" marcado à mão numa resposta que já dizia
+--      interesse claro fica quando a análise muda; mas sai se ela passar por outra frase e voltar a dizer interesse claro.
 --   2. "Interessado" e "Interessada" no começo da análise contam como interesse. Só "Interesse" contava, e quem escrevesse
 --      "Interessado" não desbloquearia ninguém.
 --   3. Dois avisos novos no resumo da carga, só com o tipo e a célula do toque na Central (ref), sem nome nem texto:
@@ -68,8 +71,13 @@ $v$,
    $n$  v_pulados_ref text[] := '{}';   -- referências (aba!coluna) dos contatos pulados
   v_falas jsonb := '[]'::jsonb;   -- MOT-545: análises que falam em recusa ou em interesse sem começar por isso
   c_claro constant text := '^\s*(interesse\M(?!\s+(nenhum|algum|zero|baixo|pouco)\M)|interessad[oa]s?\M|reuni[aã]o (confirmada|agendada|marcada)|aceitou\M(?!\s+((a\s+)?conex|o\s+convite\s+(de\s+conex|(no|do)\s+linkedin))))';   -- MOT-545: o começo que é interesse claro
+  -- MOT-545: começa por interesse claro, mas nega, desiste ou fala só da conexão: o "não quero" fica, e o aviso pede leitura
+  c_duvida constant text := '^[^.,;/\n]{0,40}\m((n[aã]o|nunca|nem|sem|nenhuma?|zero)\M|m[ií]nimo|baix|pouc|pequen|frac|limitad|inexist|perdid|outra\s+ag[eê]ncia)|\m(desist|cancel|desmarc|bloque|parar\M|descadastr|remov(er|id)|sa(ir|[ií]da)\s+d[aeo]\s+(lista|base|cad[eê]ncia)|sumiu\M|engano\M|(mas|agora|por[eé]m)\s+(n[aã]o|sem)\M|depois\M.*\mn[aã]o\M|n[aã]o\s+(compare|aparec)|sem\s+(respo|retorno))|^\s*aceitou\M(?!\s+((a|uma)\s+)?(convers|fal|marc|bat|reuni|call|particip)).*\m(conex|conect|linkedin|rede\M|pedido|solicita|convite\M(?!\s+(para|pra|d[aeo])\s+((a|uma|o|um)\s+)?(reuni|convers|call|caf|papo)))';
+  -- MOT-545: o que nega o interesse que vem logo depois, na mesma linha e sem passar por pontuação. [^\S\n] é qualquer
+  -- espaço, menos a quebra de linha: em produção (ICU), também o que não quebra (U+00A0)
+  c_nega constant text := '(nenhum|zero|falta(\s+de)?|perd(eu|eram)(\s+o)?|deix(ou|aram)\s+de\s+ter|sem(\s+(qualquer|o\s+menor|muito|mais|real|demonstrar|mostrar))?|(n[aã]o|ñ|n|nunca|nem)([^\S\n]+(?!(mas|por[eé]m|e|se\s+(h[aá]|tem|existe))\M)[^\s,.;:/()?!–—-]+){0,4})[^\S\n]+';
   -- MOT-545: a análise fala em recusa. "Agora não" e "não aceitou a conexão" não contam
-  c_recusa constant text := '\m(recus|declin|rejeit|dispens(ou|aram)|negou|negativ|desinteress|(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+interess(e\M|ad[oa])|interesse\s+(nenhum|zero)\M|n[aã]o\s+(quer|quis|desej|gostari|se\s+interess|v(ai|[aã]o)\s+seguir|aceit(ou|aram)\M(?!\s+(a\s+)?conex))|pedi(u|ram)\s+(para|pra)\s+(sair|parar|remover|n[aã]o\s+(ser|enviar|receber))|(?<!agora\s+)n[aã]o,?\s+(muito\s+)?obrigad)';
+  c_recusa constant text := '\m(recus|declin|rejeit|dispens(ou|aram)|negou|negativ|desinteress|' || c_nega || 'interess(e\M|ad[oa])|interesse\s+(nenhum|zero)\M|n[aã]o\s+(quer|quis|desej|gostari|se\s+interess|v(ai|[aã]o)\s+seguir|aceit(ou|aram)\M(?!\s+(a\s+)?conex))|pedi(u|ram)\s+(para|pra)\s+(sair|parar|remover|n[aã]o\s+(ser|enviar|receber))|(?<!agora\s+)n[aã]o,?\s+(muito\s+)?obrigad)';
 $n$],
 
   [$v$'^\s*(interesse|reuni[aã]o (confirmada|agendada|marcada)|aceitou)' then 'interessado'
@@ -86,12 +94,12 @@ $n$],
   [$v$              -- MOT-540: o "não quero" só sai com uma análise que diga outro interesse
               interesse = case when vr.interesse = 'nao' and v_int is null then vr.interesse
 $v$,
-   $n$              -- MOT-545: o "não quero" só sai quando a análise da própria resposta começa por interesse claro e não fala em
-              -- recusa ("Interesse inicial, depois recusou"). O v_int não serve: ele também traz a leitura do parser.ts,
-              -- que chama "Disponível" e "Pediu opções" de interesse. E se a análise anterior já era interesse claro, o
-              -- "não quero" foi marcado à mão: a cópia não desfaz
-              interesse = case when vr.interesse = 'nao' and ((t#>>'{resposta,analise}' ~* c_claro and t#>>'{resposta,analise}' !~* c_recusa) is not true
-                                                               or vr.analise ~* c_claro and vr.analise !~* c_recusa) then vr.interesse
+   $n$              -- MOT-545: o "não quero" só sai quando a análise da própria resposta começa por interesse claro, não fala em
+              -- recusa ("Interesse inicial, depois recusou") e não põe o interesse em dúvida ("Interessado? Não").
+              -- O v_int não serve: ele também traz a leitura do parser.ts, que chama "Disponível" e "Pediu opções" de
+              -- interesse. E se a análise anterior já era interesse claro, o "não quero" foi marcado à mão: a cópia não desfaz
+              interesse = case when vr.interesse = 'nao' and ((t#>>'{resposta,analise}' ~* c_claro and t#>>'{resposta,analise}' !~* c_recusa and t#>>'{resposta,analise}' !~* c_duvida) is not true
+                                                               or vr.analise ~* c_claro and vr.analise !~* c_recusa and vr.analise !~* c_duvida) then vr.interesse
 $n$],
 
   [$v$            n := jsonb_set(n, '{respostas_alteradas}', to_jsonb(coalesce((n->>'respostas_alteradas')::int, 0) + 1));
@@ -107,7 +115,7 @@ $v$,
           end if;
           if v_int is distinct from 'nao' and (v_int = 'interessado' and vr.interesse = 'nao'   -- o "não quero" pode ter ficado
                   or (t#>>'{resposta,analise}' ~* c_claro) is not true
-                     and t#>>'{resposta,analise}' ~* '(?<!\m(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+)\m(interesse\M(?!\s+(nenhum|zero)\M)|interessad[oa]|reuni[aã]o\s+(confirmada|agendada|marcada)|aceitou)') then
+                     and t#>>'{resposta,analise}' ~* ('(?<!\m' || c_nega || ')\m(interesse\M(?!\s+(nenhum|zero)\M)|interessad[oa]|reuni[aã]o\s+(confirmada|agendada|marcada)|aceitou)')) then
             v_falas := v_falas || jsonb_build_object('tipo', 'possivel_interesse', 'ref', t->>'ref', 'toque', v_toq);
           end if;
 $n$],

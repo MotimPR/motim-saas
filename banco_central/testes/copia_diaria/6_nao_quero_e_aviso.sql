@@ -105,7 +105,7 @@ insert into aba (n, analise, avisa) values
 -- o que só o leitor chama de interesse: numa resposta sem "não quero", a leitura dele vale, e a cópia não avisa
 insert into aba (n, analise, lido) values (46, 'Disponível na quinta', 'interessado'), (47, 'Disponível, tem interesse', 'interessado'),
   (48, 'Disponível na sexta', 'interessado'), (128, 'Disponível, com interesse', 'interessado');
--- o interesse negado é recusa, com até duas palavras no meio e sem passar por vírgula nem por "mas"
+-- o interesse negado é recusa, e não passa por vírgula nem por "mas"
 insert into aba (n, analise, avisa) values
   (100, 'Não está interessado', 'possivel_recusa'),              (101, 'Não tem mais interesse', 'possivel_recusa'),
   (102, 'Nenhum interesse', 'possivel_recusa'),                  (103, 'Zero interesse', 'possivel_recusa'),
@@ -117,7 +117,7 @@ insert into aba (n, analise, avisa) values
   (114, 'Interesse zero', 'possivel_recusa'),
   -- as que alguém lê e marca à mão antes do dia 2
   (122, 'Interessado', null),                                    (123, 'Achei que recusou, mas era engano', 'possivel_recusa'),
-  (127, 'Interesse claro', null);
+  (127, 'Interesse claro', null),                                (174, 'Interesse claro', null), (175, null, null);
 -- a recusa dita de outro jeito: só avisa, não bloqueia. A 164 é um limite conhecido: recusou o canal, e não o contato
 insert into aba (n, analise, avisa) values
   (140, 'Pediu para sair da lista', 'possivel_recusa'), (141, 'Pediu para remover o contato', 'possivel_recusa'),
@@ -136,11 +136,59 @@ insert into aba (n, analise, avisa) values
   -- não é recusa
   (165, 'Pediu para retornar em janeiro', null), (166, 'Não atendeu', null), (167, 'Agora não, obrigado', null),
   (168, 'Não aceitou a conexão', null), (169, 'Não aceitou conexão', null);
+-- a análise que começa por interesse claro, numa resposta que a Central dizia recusada. Dia 1, 'Recusou'; dia 2, a frase daqui
+create temp table duvida as
+-- põe o interesse em dúvida, desiste, ou fala só da conexão: o "não quero" fica, e alguém precisa ler
+select 199 + o::int n, frase, false sai from unnest(array[
+  'Interessado? Não', 'Interessada nao ficou', 'Interessado nunca ficou', 'Interesse nem tanto', 'Interessado sem agenda',
+  'Interesse: nenhum', 'Interesse em nenhuma das ofertas', 'Interesse - zero', 'Interesse mínimo', 'Interesse muito baixo',
+  'Interesse ainda pouco claro', 'Interesse pequeno no momento', 'Interesse fraco', 'Interesse limitado',
+  'Interesse inexistente', 'Interesse perdido', 'Reunião marcada com outra agência', 'Reunião agendada, mas desistiu',
+  'Reunião marcada, e depois cancelada', 'Reunião marcada, depois desmarcou', 'Aceitou falar, e depois bloqueou a gente',
+  'Interesse no começo, e mandou parar', 'Interessada, depois pediu descadastro',
+  'Interessada, e solicitou remover o contato', 'Interessada, solicitou ser removida',
+  'Interessado, solicitou sair da lista', 'Interessado, solicitou saída da base', 'Interessado, vai sair da cadência',
+  'Interesse no começo, sumiu', 'Reunião marcada, foi engano', 'Interessado, mas não agora', 'Interessada, agora não',
+  'Interessado, porém não este ano', 'Interesse claro, mas sem verba', 'Interessada no início, depois disse que não',
+  'Reunião marcada, não compareceu', 'Reunião confirmada, não apareceu', 'Aceitou falar, sem resposta',
+  'Aceitou falar, sem retorno', 'Aceitou minha conexão', 'Aceitou conectar', 'Aceitou no LinkedIn', 'Aceitou entrar na rede',
+  'Aceitou o pedido', 'Aceitou a solicitação', 'Aceitou o convite', 'Aceitou convite no LinkedIn',
+  'Aceitou meu convite de conexão']) with ordinality x(frase, o)
+union all
+-- interesse claro, com o "não" ou o "sem" falando de outra coisa: o "não quero" sai
+select 259 + o::int, frase, true from unnest(array[
+  'Reunião marcada para a semana que vem', 'Interessado, não tem pressa', 'Reunião marcada. Não precisa confirmar',
+  'Interessado; sem data ainda', 'Interessada / sem data ainda', E'Interessado\nNão atende de manhã',
+  'Interessado em conversar com o time todo na próxima quinta e não antes', 'Interessado, quer sair da agência atual',
+  'Interessado, hoje está com outra agência', 'Interessado, depois de março', 'Aceitou conversar no LinkedIn',
+  'Aceitou falar pelo LinkedIn', 'Aceitou marcar pelo LinkedIn', 'Aceitou bater um papo no LinkedIn',
+  'Aceitou a reunião pelo LinkedIn', 'Aceitou uma call pelo LinkedIn', 'Aceitou participar pelo LinkedIn',
+  'Aceitou o convite pra conversar', 'Aceitou o convite para uma call', 'Aceitou o convite para um café',
+  'Aceitou o convite para o papo', 'Aceitou o convite da reunião', 'Interessado, e aceitou a conexão',
+  'Reunião agendada para sexta', 'Reuniao marcada na terça']) with ordinality x(frase, o);
+insert into aba (n, analise) select n, 'Recusou' from duvida;
+-- o que nega o interesse: até quatro palavras depois do "não", na mesma linha e sem passar por pontuação, "mas", "porém", "e" nem "se há"
+insert into aba (n, analise, avisa) select 299 + o, frase, 'possivel_recusa' from unnest(array[
+  'Falta interesse do lado deles', 'Perdeu o interesse', 'Perderam o interesse', 'Perdeu interesse',
+  'Deixou de ter interesse', 'Deixaram de ter interesse', 'Sem qualquer interesse', 'Sem o menor interesse',
+  'Sem muito interesse', 'Sem mais interesse', 'Sem real interesse', 'Respondeu sem demonstrar interesse',
+  'Respondeu sem mostrar interesse', 'Ñ tem interesse', 'n tem interesse', 'Nem um pouco interessado',
+  'Não faz parte do interesse da empresa', 'Não está mais assim tão interessada',
+  E'Disse estar sem\tinteresse']) with ordinality x(frase, o);
+insert into aba (n, analise, avisa) select 319 + o, frase, 'possivel_interesse' from unnest(array[
+  'Não consegui falar com ele mostrou interesse', 'Não pode agora porém tem interesse', 'Não sei se há interesse',
+  'Não disse se tem interesse', 'Não sabe se existe interesse', 'Não atendeu / interessada, retomar',
+  'Não atendeu (tem interesse)', '(não atendeu) tem interesse', 'Não atendeu? Tem interesse', 'Não atendeu! Tem interesse',
+  'Não atendeu – tem interesse', 'Não atendeu — tem interesse', 'Não atendeu - tem interesse',
+  E'Não atendeu\nTem interesse, ligar amanhã', E'Não atendeu\ninteresse em 2027', 'Aceitou a conexão no LinkedIn',
+  'Aceitou conexão', 'Aceitou o convite de conexão', 'Aceitou o convite no LinkedIn',
+  'Aceitou o convite do LinkedIn', 'Não atendeu. Tem interesse', 'Não atendeu; tem interesse', 'Não atendeu: tem interesse']) with ordinality x(frase, o);
 -- quem já está bloqueado. A linha que avisaria vem antes da recusa: o aviso só pode ser decidido no fim da cópia
 insert into aba (n, analise, avisa, cad, perfil, nome) values
   (60, 'Disse que recusou', null, 'Cadência A', 'teste-545-a', 'Pessoa das duas'),   (61, 'Recusou', null, 'Cadência B', 'teste-545-a', 'Pessoa das duas'),
   (62, 'Mostrou interesse', null, 'Cadência A', 'teste-545-b', 'Outra das duas'),    (63, 'Recusou', null, 'Cadência B', 'teste-545-b', 'Outra das duas'),
   (64, 'Disse que recusou', null, 'Cadência A', null, 'Sem perfil'),                 (65, 'Recusou', null, 'Cadência B', null, 'Sem perfil'),
+  (176, 'Disse que recusou', null, 'Cadência A', null, 'Sem perfil, repetida'),      (177, 'Recusou', null, 'Cadência B', null, 'Sem perfil, repetida'),
   (66, 'Disse que recusou', null, 'Cadência A', 'teste-545-c', 'Pediu para sair'),   (67, 'Mostrou interesse', null, 'Cadência B', 'teste-545-c', 'Pediu para sair'),
   (68, 'Disse que recusou', 'possivel_recusa', 'Cadência A', 'teste-545-d', 'Livre com perfil'),
   (124, 'Vai ver com o time', null, 'Cadência A', 'teste-545-antiga', 'Pessoa repetida'), (125, 'Vai ver com o time', null, 'Cadência A', 'teste-545-nova', 'Pessoa que fica');
@@ -170,7 +218,12 @@ do $t$ begin
           -- o contrário do que o começo da análise diz: alguém leu e decidiu, e a cópia não avisa nem desfaz
           pg_temp.a_mao(58, $x$interesse = null$x$), pg_temp.a_mao(59, $x$interesse = 'nao'$x$), pg_temp.a_mao(48, $x$interesse = null$x$);
   perform pg_temp.a_mao(122, $x$interesse = 'nao'$x$), pg_temp.a_mao(123, $x$interesse = 'neutro'$x$),
-          pg_temp.a_mao(127, $x$interesse = null$x$), pg_temp.a_mao(128, $x$interesse = null$x$);
+          pg_temp.a_mao(127, $x$interesse = null$x$), pg_temp.a_mao(128, $x$interesse = null$x$),
+          -- o tipo ajustado à mão numa resposta que não era "Sem conexão"
+          pg_temp.a_mao(175, $x$tipo = 'registro_time'$x$);
+  -- a fila passou o "não quero" para uma resposta de interesse claro: quem mexeu por último não foi a cópia da Central
+  perform set_config('app.usuario', 'cópia diária da Central (Fila | Teste 545)', true);
+  perform pg_temp.a_mao(174, $x$interesse = 'nao'$x$);
 end $t$;
 update aba set avisa = null where n in (12, 13, 123);
 update aba set avisa = 'possivel_interesse' where n = 128;     -- a análise fala em interesse, e a resposta ficou sem nenhum
@@ -199,18 +252,24 @@ update aba b set analise = v.analise, avisa = v.avisa, lido = 'interessado' from
   (135, 'Aceitou o convite de conexao', 'possivel_interesse'), (136, 'Aceitou o convite para a reunião', null),
   (137, 'Aceitou conexão', 'possivel_interesse'),
   (95, 'Aceitou conversar', null), (96, 'Reunião confirmada', null), (97, 'Interesse explícito', null)) v(n, analise, avisa) where v.n = b.n;
+update aba b set analise = d.frase, avisa = case when not d.sai then 'possivel_interesse' end from duvida d where d.n = b.n;
 update aba set texto = 'Sem conexão 22/12' where n in (70, 71, 72);
+update aba set texto = 'Outra anotação' where n = 175;
 do $t$
 declare v record; v_cont jsonb;
 begin
   v_cont := pg_temp.dia('dia 2');
-  perform pg_temp.confere('dia 2, contagens', v_cont::text, '{"respostas_alteradas": 29}');
+  perform pg_temp.confere('dia 2, contagens', v_cont::text, '{"respostas_alteradas": 103}');
   for v in select * from (values (50, 'humana|nao'), (51, 'humana|interessado'), (52, 'falha_entrega|nao'), (53, 'humana|nao'), (54, 'humana|nao'),
       (55, 'humana|nao'), (56, 'humana|nao'), (57, 'humana|-'), (58, 'humana|-'), (59, 'humana|nao'),
       (90, 'humana|nao'), (91, 'humana|nao'), (92, 'humana|nao'), (93, 'humana|nao'), (94, 'humana|nao'),
       (95, 'humana|interessado'), (96, 'humana|interessado'), (97, 'humana|interessado'), (122, 'humana|nao'), (123, 'humana|neutro'), (127, 'humana|-'), (128, 'humana|-'), (130, 'humana|nao'),
-      (131, 'humana|nao'), (132, 'humana|nao'), (133, 'humana|nao'), (134, 'humana|nao'), (135, 'humana|nao'), (137, 'humana|nao'), (138, 'humana|nao'), (136, 'humana|interessado'), (70, 'humana|-'), (71, 'automatica|-'), (72, 'falha_entrega|-')) x(n, esperado) loop
+      (131, 'humana|nao'), (132, 'humana|nao'), (133, 'humana|nao'), (134, 'humana|nao'), (135, 'humana|nao'), (137, 'humana|nao'), (138, 'humana|nao'), (136, 'humana|interessado'), (70, 'humana|-'), (71, 'automatica|-'), (72, 'falha_entrega|-'),
+      (174, 'humana|nao'), (175, 'registro_time|-')) x(n, esperado) loop
     perform pg_temp.confere('dia 2, linha ' || v.n, pg_temp.le(v.n), v.esperado);
+  end loop;
+  for v in select n, frase, case when sai then 'humana|interessado' else 'humana|nao' end esperado from duvida loop
+    perform pg_temp.confere('dia 2, linha ' || v.n || ', "' || v.frase || '"', pg_temp.le(v.n), v.esperado);
   end loop;
   -- a recusa sem pessoa ligada, em outra cadência, continua bloqueando a pessoa depois do "Indicou…"
   perform pg_temp.confere('dia 2, bloqueio pela chave', pg_temp.bloqueada('nome:pessoa 50|empresa teste')::text, 'true');
@@ -224,12 +283,13 @@ do $t$ begin
                                        (select id from banco_central.pessoas where chave = 'linkedin:teste-545-antiga'), 'mesma pessoa', 'teste');
 end $t$;
 update aba set analise = 'Disse que recusou', avisa = 'possivel_recusa' where n = 124;
--- a análise que falava em recusa passa a só dizer interesse: esse "não quero" veio da Central, e não de uma marca à mão, e sai
-update aba set analise = 'Interessado em conversar', avisa = null where n = 130;
+-- a análise que falava em recusa (130) ou em dúvida (200) passa a só dizer interesse: esse "não quero" veio da Central, e não de uma marca à mão, e sai
+update aba set analise = 'Interessado em conversar', avisa = null where n in (130, 200);
 insert into aba (n, analise, cad, perfil, nome) values (126, 'Recusou', 'Cadência B', 'teste-545-antiga', 'Pessoa repetida');
 do $t$ begin
   perform pg_temp.dia('dia 2, pessoa juntada');
   perform pg_temp.confere('dia 2, linha 130 com interesse claro', pg_temp.le(130), 'humana|interessado');
+  perform pg_temp.confere('dia 2, linha 200 com interesse claro', pg_temp.le(200), 'humana|interessado');
   perform pg_temp.confere('dia 2, a pessoa nova da chave antiga', pg_temp.bloqueada('linkedin:teste-545-antiga')::text, 'true');
   perform pg_temp.confere('dia 2, a pessoa que ficou', pg_temp.bloqueada('linkedin:teste-545-nova')::text, 'false');
   raise notice 'dia 2: a recusa de quem ficou, depois de juntar duas pessoas, avisa';
@@ -288,6 +348,20 @@ do $t$ begin
   perform pg_temp.confere('dia 5, contagens', pg_temp.dia('dia 5')::text, '{"toques_alterados": 1, "respostas_novas": 1, "respostas_alteradas": 1}'::jsonb::text);
   raise notice 'dia 5: a análise que muda avisa de novo, e cada resposta avisa uma vez';
 end $t$;
+-- ainda no dia 5, a recusa do contato sem pessoa que não está na Central de hoje, e que continua valendo pela chave: a que a
+-- fila gravou (64), e a de uma inscrição excluída (177, que sai da Central; a 176 é a outra inscrição do mesmo contato)
+do $t$ begin
+  insert into banco_central.respostas (inscricao_id, toque_id, tipo, resumo, interesse, fonte)
+  select inscricao_id, id, 'humana', 'Resposta da fila', 'nao', 'central_fila' from banco_central.toques where texto = 'Roteiro 64';
+  update banco_central.inscricoes i set excluido_em = now() from banco_central.toques t where t.inscricao_id = i.id and t.texto = 'Roteiro 177';
+end $t$;
+delete from aba where n = 177;
+update aba set avisa = null where n = 64;
+update aba set avisa = 'possivel_recusa' where n = 7;  -- o canal já não muda
+do $t$ begin
+  perform pg_temp.dia('dia 5, recusa pela chave');
+  raise notice 'dia 5: a recusa da fila e a de inscrição excluída calam o aviso do contato sem pessoa';
+end $t$;
 
 -- Dias 6 a 8: o "não quero" que veio da fila ------------------------------------------------------------------------------------
 -- Alguém marca o "não quero" na resposta que a fila do S01 gravou (repositorio_20). A Copies traz a mesma resposta, com uma
@@ -314,7 +388,6 @@ do $t$ begin
   perform pg_temp.confere('a fila grava a resposta', pg_temp.fila()->>'respostas_novas', '1');
   update banco_central.respostas set interesse = 'nao' where fonte = 'central_fila';
   perform pg_temp.confere('bloqueada pela resposta da fila', pg_temp.bloqueada('linkedin:teste-545-fila')::text, 'true');
-  update aba set avisa = 'possivel_recusa' where n = 7;
   insert into aba (n, perfil, nome, respondeu_em) values (80, 'teste-545-fila', 'Pessoa da fila', (now() at time zone 'America/Sao_Paulo')::date - 7);
   -- o toque que a fila gravou tem mais de 7 dias, e a Copies muda o texto dele: o aviso que já existia
   perform pg_temp.dia_da_fila('dia 6', 'Conversou e mostrou interesse', 'toque_antigo_alterado', '1', 'humana|nao', true);
