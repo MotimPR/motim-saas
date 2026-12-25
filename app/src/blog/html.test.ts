@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { conferirHtml } from "./checagem/html.mjs";
 import { abrir, enderecoDeLink, limparColado, paraOEditor, serializar } from "./html";
 
@@ -41,6 +41,12 @@ describe("colar de outro programa", () => {
     );
     expect(html).toBe('<h2>Título</h2>\n<p>Texto <strong>forte</strong><em> e leve</em> <a href="https://exemplo.test/">fonte</a></p>\n<ul>\n<li>item</li>\n</ul>');
     expect(imagens).toBe(1);
+  });
+
+  it("lê o negrito e o itálico mesmo com o estilo bloqueado pela política de segurança", () => {
+    const estilo = vi.spyOn(HTMLElement.prototype, "style", "get").mockReturnValue({} as CSSStyleDeclaration);
+    expect(limparColado('<p><span style="color:red; FONT-WEIGHT: 700 !important">a</span><span style="font-style:italic">b</span><b style="font-weight:normal">c</b></p>').html).toBe("<p><strong>a</strong><em>b</em>c</p>");
+    estilo.mockRestore();
   });
 
   it("Word: parágrafos com marcador viram lista, com o nível de dentro", () => {

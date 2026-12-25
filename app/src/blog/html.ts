@@ -150,6 +150,9 @@ function serializarParaLeitura(raiz: Node): string {
   return [...raiz.childNodes].map(andar).join("");
 }
 
+// O valor sai do texto do atributo: com a política de segurança do app (style-src 'self'), o navegador não aplica o estilo do
+// que foi colado, e a propriedade style vem vazia.
+const doEstilo = (e: Element, nome: string) => e.getAttribute("style")?.match(new RegExp(`(?:^|;)\\s*${nome}\\s*:\\s*([^;!]+)`, "i"))?.[1]?.trim().toLowerCase() ?? "";
 const TROCAS: Record<string, string> = { b: "strong", i: "em", h1: "h2", h5: "h4", h6: "h4" };
 /** O que alguém copiou de outro lugar, só com o que o site aceita. Imagem colada não entra: ela precisa de origem e descrição. */
 export function limparColado(html: string): { html: string; imagens: number } {
@@ -165,10 +168,11 @@ export function limparColado(html: string): { html: string; imagens: number } {
   };
   listasDoWord(corpo);
   // O Google Docs embrulha tudo num <b> que não é negrito, e diz o negrito no estilo do <span>.
-  for (const e of [...corpo.querySelectorAll<HTMLElement>("b, strong, i, em, span, font")].reverse()) {
-    const peso = e.style.fontWeight;
+  for (const e of [...corpo.querySelectorAll("b, strong, i, em, span, font")].reverse()) {
+    const peso = doEstilo(e, "font-weight");
+    const inclinado = doEstilo(e, "font-style");
     const negrito = peso ? peso === "bold" || peso === "bolder" || Number(peso) >= 600 : /^(b|strong)$/.test(e.localName);
-    const italico = e.style.fontStyle ? e.style.fontStyle === "italic" : /^(i|em)$/.test(e.localName);
+    const italico = inclinado ? inclinado === "italic" : /^(i|em)$/.test(e.localName);
     const temBloco = e.querySelector("p, h1, h2, h3, h4, h5, h6, ul, ol, table, div, blockquote") !== null;
     const noTitulo = e.closest("h1, h2, h3, h4, h5, h6, th") !== null;
     let dentro: Node[] = [...e.childNodes];
