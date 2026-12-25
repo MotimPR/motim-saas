@@ -3,7 +3,8 @@
 -- e chama as funções de verdade. Só dado inventado.
 --
 -- A tabela aba faz o papel da planilha: cada linha é um contato com um toque e uma resposta, e mudar a linha é editar a
--- Central. A coluna avisa diz o que a cópia do dia tem de avisar naquela linha. Dias:
+-- Central. A coluna avisa diz o que a cópia do dia tem de avisar naquela linha, e a coluna lido é o interesse que o
+-- leitor (copia-central/parser.ts) manda junto: ele marca "interessado" também em "Disponível" e "Pediu opções". Dias:
 --   1 tudo entra: cada palavra que avisa, o que não avisa, quem já está bloqueado (e por qual caminho)
 --   2 a análise muda: o "não quero" que fica e o que sai, e o tipo ajustado à mão com o texto mudando
 --   3 a mesma Central, com a célula em outro lugar   4 o prazo, com as datas gravadas mudadas à mão
@@ -19,7 +20,7 @@ select set_config('teste.mig', :'mig', false) is not null as migracao_lida \gset
 \endif
 
 create temp table aba (n int primary key, analise text, avisa text, texto text default 'Resposta de teste', cad text default 'Cadência B',
-                       perfil text, nome text, celula text default 'T', canal text default 'LinkedIn', respondeu_em date);
+                       perfil text, nome text, celula text default 'T', canal text default 'LinkedIn', respondeu_em date, lido text);
 
 create function pg_temp.payload() returns jsonb language sql as $$
   select jsonb_build_object(
@@ -30,7 +31,7 @@ create function pg_temp.payload() returns jsonb language sql as $$
         'andamento', 'Em trabalho', 'slug', perfil, 'ref', 'Aba de teste!P' || n,
         'toques', jsonb_build_array(jsonb_build_object('nome', 'Toque 1', 'toque_n', 1, 'texto', 'Roteiro ' || n, 'canal', canal,
           'aprovacao', 'Aprovado', 'envio', 'enviado', 'enviado_em', '2026-12-10', 'ref', 'Aba de teste!' || celula || n,
-          'resposta', case when texto is not null then jsonb_build_object('texto', texto, 'data', respondeu_em, 'analise', analise, 'interesse', null) end))) order by n)
+          'resposta', case when texto is not null then jsonb_build_object('texto', texto, 'data', respondeu_em, 'analise', analise, 'interesse', lido) end))) order by n)
         from aba)))) $$;
 create function pg_temp.confere(p_nome text, p_veio text, p_esperado text) returns void language plpgsql as $$
 begin
@@ -83,6 +84,8 @@ insert into aba (n, analise, avisa) values
   (13, 'Está INTERESSADA', 'possivel_interesse'),              (14, 'Na terça, reunião marcada', 'possivel_interesse'),
   (15, 'Pensou e aceitou', 'possivel_interesse'),
   (16, 'Primeiro recusou, depois aceitou', 'possivel_recusa possivel_interesse'),
+  (17, 'Na sexta, reuniao  confirmada', 'possivel_interesse'), (18, 'Ontem, reunião agendada', 'possivel_interesse'),
+  (19, 'Comentou que nao ha interesse', 'possivel_recusa'),
   -- o que não avisa
   (20, 'Cadência encerrada', null),        (21, 'Pediu para suspender', null),   (22, 'Já tem agência', null),
   (23, 'Agora não, retomar em março', null), (24, 'Disse que não aceitou', null), (25, 'Perfil desinteressado', null),
@@ -94,14 +97,35 @@ insert into aba (n, analise, avisa) values
   (44, 'Recusou, mas com interesse em 2027', null), (45, 'Não tem interesse, reunião marcada foi engano', null),
   -- os que mudam no dia 2
   (50, 'Recusou', null), (51, 'Recusou', null), (52, 'Declinou', null), (53, 'Sem interesse', null), (54, 'Recusou', null),
-  (55, 'Recusou', null), (56, 'Recusou', null), (57, 'Interesse claro', null), (58, 'Recusou', null), (59, 'Interesse claro', null);
+  (55, 'Recusou', null), (56, 'Recusou', null), (57, 'Interesse claro', null), (58, 'Recusou', null), (59, 'Interesse claro', null),
+  (90, 'Recusou', null), (91, 'Recusou', null), (92, 'Recusou', null), (93, 'Recusou', null), (94, 'Recusou', null),
+  (95, 'Recusou', null), (96, 'Recusou', null), (97, 'Recusou', null),
+  (130, 'Recusou', null), (131, 'Recusou', null), (132, 'Recusou', null), (133, 'Recusou', null), (134, 'Recusou', null),
+  (135, 'Recusou', null), (136, 'Recusou', null), (137, 'Recusou', null);
+-- o que só o leitor chama de interesse: numa resposta sem "não quero", a leitura dele vale, e a cópia não avisa
+insert into aba (n, analise, lido) values (46, 'Disponível na quinta', 'interessado'), (47, 'Disponível, tem interesse', 'interessado'),
+  (48, 'Disponível na sexta', 'interessado'), (128, 'Disponível, com interesse', 'interessado');
+-- o interesse negado é recusa, com até duas palavras no meio e sem passar por vírgula nem por "mas"
+insert into aba (n, analise, avisa) values
+  (100, 'Não está interessado', 'possivel_recusa'),              (101, 'Não tem mais interesse', 'possivel_recusa'),
+  (102, 'Nenhum interesse', 'possivel_recusa'),                  (103, 'Zero interesse', 'possivel_recusa'),
+  (104, 'Interesse nenhum', 'possivel_recusa'),                  (105, 'Respondeu: interesse zero', 'possivel_recusa'),
+  (106, 'Nunca teve interesse', 'possivel_recusa'),              (107, 'Interesse baixo', 'possivel_interesse'),
+  (108, 'Interesse pouco claro', 'possivel_interesse'),          (109, 'Agora não mas tem interesse', 'possivel_interesse'),
+  (110, 'Não atendeu e demonstrou interesse', 'possivel_interesse'), (111, 'Não pôde falar, interesse em 2027', 'possivel_interesse'),
+  (112, 'Interessados em conversar', null),                      (113, 'Interesse algum dia, talvez', 'possivel_interesse'),
+  (114, 'Interesse zero', 'possivel_recusa'),
+  -- as que alguém lê e marca à mão antes do dia 2
+  (122, 'Interessado', null),                                    (123, 'Achei que recusou, mas era engano', 'possivel_recusa'),
+  (127, 'Interesse claro', null);
 -- quem já está bloqueado. A linha que avisaria vem antes da recusa: o aviso só pode ser decidido no fim da cópia
 insert into aba (n, analise, avisa, cad, perfil, nome) values
   (60, 'Disse que recusou', null, 'Cadência A', 'teste-545-a', 'Pessoa das duas'),   (61, 'Recusou', null, 'Cadência B', 'teste-545-a', 'Pessoa das duas'),
   (62, 'Mostrou interesse', null, 'Cadência A', 'teste-545-b', 'Outra das duas'),    (63, 'Recusou', null, 'Cadência B', 'teste-545-b', 'Outra das duas'),
   (64, 'Disse que recusou', null, 'Cadência A', null, 'Sem perfil'),                 (65, 'Recusou', null, 'Cadência B', null, 'Sem perfil'),
   (66, 'Disse que recusou', null, 'Cadência A', 'teste-545-c', 'Pediu para sair'),   (67, 'Mostrou interesse', null, 'Cadência B', 'teste-545-c', 'Pediu para sair'),
-  (68, 'Disse que recusou', 'possivel_recusa', 'Cadência A', 'teste-545-d', 'Livre com perfil');
+  (68, 'Disse que recusou', 'possivel_recusa', 'Cadência A', 'teste-545-d', 'Livre com perfil'),
+  (124, 'Vai ver com o time', null, 'Cadência A', 'teste-545-antiga', 'Pessoa repetida'), (125, 'Vai ver com o time', null, 'Cadência A', 'teste-545-nova', 'Pessoa que fica');
 insert into aba (n, texto) values (70, 'Sem conexão'), (71, 'Sem conexão'), (72, 'Sem conexão'), (73, null);
 insert into banco_central.pessoas (chave, nome, opt_out, fontes) values ('linkedin:teste-545-c', 'Pediu para sair', true, array['teste']),
   -- a pessoa que só se liga à linha 50 pela chave de contato (a inscrição não tem pessoa)
@@ -112,7 +136,7 @@ begin
   perform pg_temp.confere('dia 1, respostas novas', pg_temp.dia('dia 1')->>'respostas_novas', (select count(*)::text from aba where texto is not null));
   for v in select * from (values (1, 'humana|-'), (9, 'humana|indicou'), (10, 'humana|interessado'), (12, 'humana|-'), (29, 'automatica|-'), (30, 'falha_entrega|-'),
       (40, 'humana|nao'), (41, 'humana|interessado'), (42, 'humana|interessado'), (43, 'humana|interessado'), (44, 'humana|nao'), (45, 'humana|nao'),
-      (70, 'registro_time|-')) x(n, esperado) loop
+      (46, 'humana|interessado'), (47, 'humana|interessado'), (104, 'humana|-'), (107, 'humana|-'), (108, 'humana|-'), (112, 'humana|interessado'), (113, 'humana|-'), (114, 'humana|-'), (70, 'registro_time|-')) x(n, esperado) loop
     perform pg_temp.confere('dia 1, linha ' || v.n, pg_temp.le(v.n), v.esperado);
   end loop;
   perform pg_temp.confere('dia 1, bloqueio pela chave', pg_temp.bloqueada('nome:pessoa 50|empresa teste')::text, 'true');
@@ -125,9 +149,15 @@ do $t$ begin
   perform pg_temp.a_mao(71, $x$tipo = 'automatica'$x$), pg_temp.a_mao(72, $x$tipo = 'falha_entrega'$x$),
           pg_temp.a_mao(12, $x$interesse = 'interessado'$x$), pg_temp.a_mao(13, $x$interesse = 'neutro'$x$),
           -- o contrário do que o começo da análise diz: alguém leu e decidiu, e a cópia não avisa nem desfaz
-          pg_temp.a_mao(58, $x$interesse = null$x$), pg_temp.a_mao(59, $x$interesse = 'nao'$x$);
+          pg_temp.a_mao(58, $x$interesse = null$x$), pg_temp.a_mao(59, $x$interesse = 'nao'$x$), pg_temp.a_mao(48, $x$interesse = null$x$);
+  perform pg_temp.a_mao(122, $x$interesse = 'nao'$x$), pg_temp.a_mao(123, $x$interesse = 'neutro'$x$),
+          pg_temp.a_mao(127, $x$interesse = null$x$), pg_temp.a_mao(128, $x$interesse = null$x$);
 end $t$;
-update aba set avisa = null where n in (12, 13);
+update aba set avisa = null where n in (12, 13, 123);
+update aba set avisa = 'possivel_interesse' where n = 128;     -- a análise fala em interesse, e a resposta ficou sem nenhum
+-- a pessoa marcou "não quero" sobre um interesse claro, e a Central mudou depois: a marca fica, e a cópia avisa que as duas
+-- se contradizem. Na 59 nada mudou depois da marca: não avisa
+update aba set analise = 'Interessado no começo, e pediu para parar', avisa = 'possivel_interesse' where n = 122;
 update aba b set analise = v.analise, avisa = v.avisa from (values
   (50, 'Indicou a colega', null),                             -- não sai mais com "indicou"
   (51, 'Interessado em conversar', null),                     -- só "interessado" tira
@@ -135,20 +165,54 @@ update aba b set analise = v.analise, avisa = v.avisa from (values
   (54, 'Conversamos, está interessada', 'possivel_interesse'), -- bloqueado por ela mesma: alguém precisa ler
   (55, 'Indicou a colega e tem interesse', 'possivel_interesse'),
   (56, 'Repetiu que não quer', null),                         -- já está bloqueado
-  (57, 'Pediu material', null)) v(n, analise, avisa) where v.n = b.n;
+  (57, 'Pediu material', null),
+  -- começa por interesse claro e fala em recusa: o "não quero" fica, e alguém precisa ler
+  (130, 'Interesse inicial, depois recusou', 'possivel_interesse'), (131, 'Interessado não está, sem interesse mesmo', 'possivel_interesse'),
+  (132, 'Interesse zero', null)) v(n, analise, avisa) where v.n = b.n;   -- é recusa, e já está bloqueado
+-- só interesse claro desbloqueia: o que só o leitor chama de interesse não tira o "não quero"
+update aba b set analise = v.analise, avisa = v.avisa, lido = 'interessado' from (values
+  (90, 'Disponível na quinta', 'possivel_interesse'),         -- seguem bloqueados, e alguém precisa ler
+  (91, 'Pediu opções de data', 'possivel_interesse'), (92, 'Abriu espaço na agenda', 'possivel_interesse'), (93, 'Pediu portfólio', 'possivel_interesse'),
+  (94, 'Disponível, tem interesse', 'possivel_interesse'),
+  -- aceitar a conexão no LinkedIn não é interesse claro; aceitar outra coisa é
+  (133, 'Aceitou a conexão no LinkedIn, sem resposta', 'possivel_interesse'), (134, 'Aceitou o convite no LinkedIn', 'possivel_interesse'),
+  (135, 'Aceitou o convite de conexao', 'possivel_interesse'), (136, 'Aceitou o convite para a reunião', null),
+  (137, 'Aceitou conexão', 'possivel_interesse'),
+  (95, 'Aceitou conversar', null), (96, 'Reunião confirmada', null), (97, 'Interesse explícito', null)) v(n, analise, avisa) where v.n = b.n;
 update aba set texto = 'Sem conexão 22/12' where n in (70, 71, 72);
 do $t$
 declare v record; v_cont jsonb;
 begin
   v_cont := pg_temp.dia('dia 2');
-  perform pg_temp.confere('dia 2, contagens', v_cont::text, '{"respostas_alteradas": 11}');
+  perform pg_temp.confere('dia 2, contagens', v_cont::text, '{"respostas_alteradas": 28}');
   for v in select * from (values (50, 'humana|nao'), (51, 'humana|interessado'), (52, 'falha_entrega|nao'), (53, 'humana|nao'), (54, 'humana|nao'),
-      (55, 'humana|nao'), (56, 'humana|nao'), (57, 'humana|-'), (58, 'humana|-'), (59, 'humana|nao'), (70, 'humana|-'), (71, 'automatica|-'), (72, 'falha_entrega|-')) x(n, esperado) loop
+      (55, 'humana|nao'), (56, 'humana|nao'), (57, 'humana|-'), (58, 'humana|-'), (59, 'humana|nao'),
+      (90, 'humana|nao'), (91, 'humana|nao'), (92, 'humana|nao'), (93, 'humana|nao'), (94, 'humana|nao'),
+      (95, 'humana|interessado'), (96, 'humana|interessado'), (97, 'humana|interessado'), (122, 'humana|nao'), (123, 'humana|neutro'), (127, 'humana|-'), (128, 'humana|-'), (130, 'humana|nao'),
+      (131, 'humana|nao'), (132, 'humana|nao'), (133, 'humana|nao'), (134, 'humana|nao'), (135, 'humana|nao'), (137, 'humana|nao'), (136, 'humana|interessado'), (70, 'humana|-'), (71, 'automatica|-'), (72, 'falha_entrega|-')) x(n, esperado) loop
     perform pg_temp.confere('dia 2, linha ' || v.n, pg_temp.le(v.n), v.esperado);
   end loop;
   -- a recusa sem pessoa ligada, em outra cadência, continua bloqueando a pessoa depois do "Indicou…"
   perform pg_temp.confere('dia 2, bloqueio pela chave', pg_temp.bloqueada('nome:pessoa 50|empresa teste')::text, 'true');
   raise notice 'dia 2: o "não quero" só sai com "Interessado", e o tipo ajustado à mão fica';
+end $t$;
+
+-- Ainda no dia 2: duas pessoas viram uma, e a chave antiga volta com "Recusou" em outra cadência. Nasce uma pessoa nova, e só
+-- ela é bloqueada: o "não quero" dela não cala o aviso de quem ficou
+do $t$ begin
+  perform banco_central.juntar_pessoas((select id from banco_central.pessoas where chave = 'linkedin:teste-545-nova'),
+                                       (select id from banco_central.pessoas where chave = 'linkedin:teste-545-antiga'), 'mesma pessoa', 'teste');
+end $t$;
+update aba set analise = 'Disse que recusou', avisa = 'possivel_recusa' where n = 124;
+-- a análise que falava em recusa passa a só dizer interesse: esse "não quero" veio da Central, e não de uma marca à mão, e sai
+update aba set analise = 'Interessado em conversar', avisa = null where n = 130;
+insert into aba (n, analise, cad, perfil, nome) values (126, 'Recusou', 'Cadência B', 'teste-545-antiga', 'Pessoa repetida');
+do $t$ begin
+  perform pg_temp.dia('dia 2, pessoa juntada');
+  perform pg_temp.confere('dia 2, linha 130 com interesse claro', pg_temp.le(130), 'humana|interessado');
+  perform pg_temp.confere('dia 2, a pessoa nova da chave antiga', pg_temp.bloqueada('linkedin:teste-545-antiga')::text, 'true');
+  perform pg_temp.confere('dia 2, a pessoa que ficou', pg_temp.bloqueada('linkedin:teste-545-nova')::text, 'false');
+  raise notice 'dia 2: a recusa de quem ficou, depois de juntar duas pessoas, avisa';
 end $t$;
 
 -- Dia 3: a mesma Central, com uma coluna a mais: a célula de hoje é a que vale no aviso ----------------------------------------
@@ -233,8 +297,12 @@ do $t$ begin
   update aba set avisa = 'possivel_recusa' where n = 7;
   insert into aba (n, perfil, nome, respondeu_em) values (80, 'teste-545-fila', 'Pessoa da fila', (now() at time zone 'America/Sao_Paulo')::date - 7);
   -- o toque que a fila gravou tem mais de 7 dias, e a Copies muda o texto dele: o aviso que já existia
-  perform pg_temp.dia_da_fila('dia 6', 'Vai ver com o time', 'toque_antigo_alterado', '1', 'humana|nao', true);
+  perform pg_temp.dia_da_fila('dia 6', 'Conversou e mostrou interesse', 'toque_antigo_alterado', '1', 'humana|nao', true);
+  -- a marca chegou pela fila, depois da cópia: com a mesma Central, a cópia seguinte avisa
+  perform pg_temp.dia_da_fila('dia 6, a cópia de novo', 'Conversou e mostrou interesse', 'possivel_interesse', '0', 'humana|nao', true);
   perform pg_temp.dia_da_fila('dia 7', 'Indicou outra pessoa', null, '0', 'humana|nao', true);
+  update aba set lido = 'interessado' where n = 80;
+  perform pg_temp.dia_da_fila('dia 7, só o leitor diz interesse', 'Disponível na quinta', 'possivel_interesse', '0', 'humana|nao', true);
   perform pg_temp.dia_da_fila('dia 8', 'Interessado em conversar', null, '0', 'humana|interessado', false);
   raise notice 'dias 6 a 8: o "não quero" que veio da fila também só sai com "Interessado"';
 end $t$;
@@ -242,6 +310,7 @@ end $t$;
 -- O acesso e as travas da migração ------------------------------------------------------------------------------------------
 do $t$
 declare v record; v_msg text; c_carga constant text := 'banco_central.carga_central_diaria(jsonb,text,integer)';
+  c_trecho constant text := E'  v_pulados_ref text[] := \'{}\';   -- referências (aba!coluna) dos contatos pulados\n';
 begin
   if exists (select 1 from unnest(array['anon', 'authenticated', 'service_role', 'public']) p(papel) where has_function_privilege(p.papel, c_carga, 'execute')) then
     raise exception 'FALHOU: papel de fora executa a cópia';
@@ -249,10 +318,13 @@ begin
   for v in select * from (values
       ('já aplicada', 'MOT-545', 'MOT-545', 'repositorio_23: já aplicada'),
       ('sem a repositorio_21', 'MOT-562', 'MOT-000', 'repositorio_23: aplique antes a repositorio_21%'),
-      ('função diferente da esperada', 'MOT-545', 'MOT-000', 'repositorio_23: trecho 2 de %carga_central_diaria%aparece 0 vez%')) x(nome, de, para, esperado) loop
+      ('função diferente da esperada', 'MOT-545', 'MOT-000', 'repositorio_23: trecho 2 de %carga_central_diaria%aparece 0 vez%'),
+      -- o primeiro trecho aparece duas vezes, a segunda dentro de um comentário
+      ('trecho repetido', 'MOT-545', 'MOT-000', 'repositorio_23: trecho 1 de %carga_central_diaria%aparece 2 vez%')) x(nome, de, para, esperado) loop
     v_msg := 'sem erro';
     begin
-      execute replace(pg_get_functiondef(c_carga::regprocedure), v.de, v.para);
+      execute replace(replace(pg_get_functiondef(c_carga::regprocedure), v.de, v.para),
+                      case when v.nome = 'trecho repetido' then c_trecho else '' end, c_trecho || '/*' || c_trecho || '*/');
       begin
         execute current_setting('teste.mig');
       exception when others then v_msg := sqlerrm;
@@ -262,5 +334,5 @@ begin
     end;
     if v_msg not like v.esperado then raise exception 'FALHOU trava (%): %', v.nome, v_msg; end if;
   end loop;
-  raise notice 'acesso fechado e três travas';
+  raise notice 'acesso fechado e quatro travas';
 end $t$;

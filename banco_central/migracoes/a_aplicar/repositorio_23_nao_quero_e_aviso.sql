@@ -6,14 +6,22 @@
 -- sozinha, quando a análise parece recusa sem começar por ela ("Pode seguir com o aviso").
 --
 -- O que muda na carga_central_diaria, só no bloco da resposta e no fim da função:
---   1. O "não quero" só sai com uma análise que comece por interesse. "Indicou…" não tira mais o bloqueio. Quem lê o
---      "não quero" é a cockpit.pessoas_bloqueadas(), que já olha as outras cadências e o contato sem pessoa ligada.
+--   1. O "não quero" só sai com uma análise que comece por interesse claro: interesse, interessado, reunião confirmada,
+--      agendada ou marcada, ou aceitou, sem falar em recusa no resto. "Interesse nenhum", "algum", "zero", "baixo" ou
+--      "pouco" não é interesse claro, nem "Aceitou a conexão" e "Aceitou o convite no LinkedIn".
+--      "Indicou…" não tira mais o bloqueio, nem o que só o leitor da Central (copia-central/parser.ts) chama de interesse,
+--      como "Disponível…" e "Pediu opções…" (Felipe, 25/12/2026: "só interesse claro desbloqueia"). A leitura de interesse
+--      das outras respostas não muda. Quem lê o "não quero" é a cockpit.pessoas_bloqueadas(), que já olha as outras
+--      cadências e o contato sem pessoa ligada. O "não quero" marcado à mão numa resposta que já dizia interesse claro
+--      também não sai pela análise: quem marcou desfaz.
 --   2. "Interessado" e "Interessada" no começo da análise contam como interesse. Só "Interesse" contava, e quem escrevesse
 --      "Interessado" não desbloquearia ninguém.
 --   3. Dois avisos novos no resumo da carga, só com o tipo e a célula do toque na Central (ref), sem nome nem texto:
 --      - possivel_recusa: a análise fala em recusa sem começar por ela, e o contato não está bloqueado;
 --      - possivel_interesse: a análise fala em interesse sem começar por ele nem por recusa, e a resposta está sem interesse
---        registrado, com o contato não bloqueado, ou é ela mesma o "não quero" que bloqueia.
+--        registrado, com o contato não bloqueado, ou é ela mesma o "não quero" que bloqueia. Nesse caso avisa também o que
+--        só o leitor chama de interesse, e o interesse claro que a Central escreveu depois de alguém marcar o "não quero" à
+--        mão. Interesse negado ("não está interessado", "nenhum interesse") avisa recusa.
 --      O aviso sai em p_prazo_aviso dias de São Paulo (hoje 7), contando o dia em que a resposta entrou ou mudou. A data é
 --      a da linha (atualizado_em ou, se ela nunca mudou, criado_em): uma alteração em massa recomeça a contagem.
 --      A carga com aviso e sem divergência termina "com_aviso", como já acontece com os outros avisos.
@@ -57,11 +65,13 @@ select pg_temp.trocar_trecho('banco_central.carga_central_diaria(jsonb,text,inte
 $v$,
    $n$  v_pulados_ref text[] := '{}';   -- referências (aba!coluna) dos contatos pulados
   v_falas jsonb := '[]'::jsonb;   -- MOT-545: análises que falam em recusa ou em interesse sem começar por isso
+  c_claro constant text := '^\s*(interesse\M(?!\s+(nenhum|algum|zero|baixo|pouco)\M)|interessad[oa]s?\M|reuni[aã]o (confirmada|agendada|marcada)|aceitou\M(?!\s+((a\s+)?conex|o\s+convite\s+(de\s+conex|(no|do)\s+linkedin))))';   -- MOT-545: o começo que é interesse claro
+  c_recusa constant text := '\m(recusou|declinou|(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+interess(e\M|ad[oa])|interesse\s+(nenhum|zero)\M|n[aã]o\s+quer)';   -- MOT-545: a análise fala em recusa
 $n$],
 
   [$v$'^\s*(interesse|reuni[aã]o (confirmada|agendada|marcada)|aceitou)' then 'interessado'
 $v$,
-   $n$'^\s*(interesse|interessad[oa]|reuni[aã]o (confirmada|agendada|marcada)|aceitou)' then 'interessado'
+   $n$c_claro then 'interessado'
 $n$],
 
   [$v$                          -- MOT-540: o texto deixou de ser "sem conexão": a pessoa respondeu
@@ -73,8 +83,12 @@ $n$],
   [$v$              -- MOT-540: o "não quero" só sai com uma análise que diga outro interesse
               interesse = case when vr.interesse = 'nao' and v_int is null then vr.interesse
 $v$,
-   $n$              -- MOT-545: o "não quero" só sai quando a análise da própria resposta vira "Interessado"
-              interesse = case when vr.interesse = 'nao' and v_int is distinct from 'interessado' then vr.interesse
+   $n$              -- MOT-545: o "não quero" só sai quando a análise da própria resposta começa por interesse claro e não fala em
+              -- recusa ("Interesse inicial, depois recusou"). O v_int não serve: ele também traz a leitura do parser.ts,
+              -- que chama "Disponível" e "Pediu opções" de interesse. E se a análise anterior já era interesse claro, o
+              -- "não quero" foi marcado à mão: a cópia não desfaz
+              interesse = case when vr.interesse = 'nao' and ((t#>>'{resposta,analise}' ~* c_claro and t#>>'{resposta,analise}' !~* c_recusa) is not true
+                                                               or vr.analise ~* c_claro and vr.analise !~* c_recusa) then vr.interesse
 $n$],
 
   [$v$            n := jsonb_set(n, '{respostas_alteradas}', to_jsonb(coalesce((n->>'respostas_alteradas')::int, 0) + 1));
@@ -85,11 +99,12 @@ $v$,
           -- MOT-545: a análise fala em recusa ou em interesse, e a regra acima só lê o começo. Quem avisa é o fim da
           -- função, quando todas as respostas do dia já entraram e se sabe quem está bloqueado
           if v_int is distinct from 'nao'
-             and t#>>'{resposta,analise}' ~* '\m(recusou|declinou|sem\s+interesse|n[aã]o\s+(tem|h[aá])\s+interesse|falta\s+de\s+interesse|n[aã]o\s+quer)' then
+             and t#>>'{resposta,analise}' ~* c_recusa then
             v_falas := v_falas || jsonb_build_object('tipo', 'possivel_recusa', 'ref', t->>'ref', 'toque', v_toq);
           end if;
-          if coalesce(v_int, '') not in ('nao', 'interessado')
-             and t#>>'{resposta,analise}' ~* '(?<!\m(sem|falta\s+de|n[aã]o(\s+(tem|h[aá]))?)\s+)\m(interesse\M|interessad[oa]|reuni[aã]o\s+(confirmada|agendada|marcada)|aceitou)' then
+          if v_int is distinct from 'nao' and (v_int = 'interessado' and vr.interesse = 'nao'   -- o "não quero" pode ter ficado
+                  or (t#>>'{resposta,analise}' ~* c_claro) is not true
+                     and t#>>'{resposta,analise}' ~* '(?<!\m(sem|nenhum|zero|falta\s+de|(n[aã]o|nunca)(\s+(?!mas\M)[^\s,.;:]+){0,2})\s+)\m(interesse\M(?!\s+(nenhum|zero)\M)|interessad[oa]|reuni[aã]o\s+(confirmada|agendada|marcada)|aceitou)') then
             v_falas := v_falas || jsonb_build_object('tipo', 'possivel_interesse', 'ref', t->>'ref', 'toque', v_toq);
           end if;
 $n$],
@@ -103,13 +118,17 @@ $v$,
       join respostas r on r.toque_id = (x.fala->>'toque')::bigint and r.fonte = 'central' and r.excluido_em is null
       join inscricoes ix on ix.id = r.inscricao_id
      where r.tipo = 'humana'
+       and r.interesse is distinct from 'neutro'   -- só existe marcado à mão: alguém já leu
        and (coalesce(r.atualizado_em, r.criado_em) at time zone 'America/Sao_Paulo')::date > v_hoje - p_prazo_aviso
-       and case when x.fala->>'tipo' = 'possivel_interesse' and r.interesse = 'nao' then true   -- só ele desbloqueia
+       and case when x.fala->>'tipo' = 'possivel_interesse' and r.interesse = 'nao'
+                 -- é ela que bloqueia, e alguém precisa ler. Com interesse claro na análise, o "não quero" foi marcado à mão:
+                 -- avisa se quem mexeu por último foi a cópia, e não quem marcou
+                 then (r.analise ~* c_claro) is not true or r.atualizado_por = current_setting('app.usuario', true)
                 when x.fala->>'tipo' = 'possivel_interesse' and r.interesse is not null then false
                 else not exists (select 1 from cockpit.pessoas_bloqueadas() b where b.pessoa_id = ix.pessoa_id)
                  -- contato sem pessoa ligada: o "não quero" dele vale pela chave
                  and not exists (select 1 from inscricoes iy join respostas ry on ry.inscricao_id = iy.id
-                                  where iy.chave_contato = ix.chave_contato and ry.excluido_em is null and ry.interesse = 'nao') end
+                                  where ix.pessoa_id is null and iy.chave_contato = ix.chave_contato and ry.excluido_em is null and ry.interesse = 'nao') end
     ), '[]'::jsonb);
   update cargas set terminada_em = now(),
 $n$]]);
