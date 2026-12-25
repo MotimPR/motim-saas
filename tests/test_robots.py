@@ -53,6 +53,7 @@ PROIBIDAS = {
     "regra que ficaria presa ao grupo de outro robô": resposta("User-agent: outro\nDisallow: /a\n\u200bUser-agent: *\nDisallow: /\n".encode()),
     "Crawl-delay com dígito que não é número": resposta("User-agent: *\nCrawl-delay: \u00b2\nDisallow: /\n".encode()),
     "Request-rate com dígito que não é número": resposta("User-agent: *\nRequest-rate: \u00b2/\u00b2\nDisallow: /\n".encode()),
+    "regra com endereço que derruba o leitor padrão do Python 3.12": resposta(b"User-agent: *\nDisallow: //[\nDisallow: /\n"),
     "Allow pela metade na última linha, no teto de bytes": resposta(PROIBE + b"Allow: /", truncada=True),
 }
 
