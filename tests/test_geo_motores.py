@@ -9,6 +9,7 @@ import pytest
 
 from motim_crawler.geo import motores
 from motim_crawler.geo.config import CAMINHO_PADRAO, carregar_config
+from motim_crawler.http import RespostaMalformada
 
 CONFIG = carregar_config(CAMINHO_PADRAO)
 PERGUNTA = "Qual é a melhor agência sintética do país?"
@@ -77,6 +78,9 @@ def test_falhas_de_http_e_de_rede_sao_classificadas():
     assert (limite.desfecho, limite.espera) == (motores.TRANSITORIO, 7.0)
     assert uma(falso.erro(529, "overloaded_error")).desfecho == motores.TRANSITORIO
     assert uma(falso.FalhaRede("TimeoutError")).desfecho == motores.TRANSITORIO
+    # A resposta fora do padrão HTTP pode ter sido cobrada: não volta como passageira, que a coleta repetiria.
+    with pytest.raises(RespostaMalformada):
+        uma(RespostaMalformada("BadStatusLine"))
     # Erro de chave: só o tipo. A mensagem da API pode repetir a chave.
     chave = uma(falso.erro(401, "authentication_error", "chave sk-sintetica recusada"))
     assert chave.desfecho == motores.ERRO_CONTA and "sk-sintetica" not in chave.detalhe
@@ -196,6 +200,13 @@ def test_claude_busca_que_nao_termina_nao_vira_resposta_e_leva_o_que_foi_cobrado
     meio = perguntar("claude", falso.TransporteGeoFalso(
         claude=[falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=()), falso.erro(529, "overloaded_error")]))
     assert meio.desfecho == motores.TRANSITORIO and (meio.tokens_entrada, meio.tokens_saida) == (9000, 600)
+
+    # Resposta fora do padrão HTTP no meio da retomada: sobe, e quem chamou não repete as duas chamadas.
+    torta = falso.TransporteGeoFalso(
+        claude=[falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=()), RespostaMalformada("IncompleteRead")])
+    with pytest.raises(RespostaMalformada):
+        perguntar("claude", torta)
+    assert torta.chamadas("claude") == 2
 
 
 def test_fonte_com_endereco_malformado_e_campo_de_texto_nulo_nao_derrubam_nem_viram_texto():

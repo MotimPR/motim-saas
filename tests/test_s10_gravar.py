@@ -87,6 +87,15 @@ def test_erro_do_banco_vira_falha_sem_o_endereco(tmp_path):
     assert "permission denied" in erro.getvalue() and "postgresql://" not in erro.getvalue()
 
 
+def test_a_primeira_linha_do_erro_do_banco_vai_saneada_para_o_log(tmp_path):
+    """Ela pode repetir um valor do lote, que veio de um feed, e o Actions lê ``##[`` em qualquer ponto da linha."""
+    erro = io.StringIO()
+    c = Conexao(erro=RuntimeError("valor fora da faixa: Acme ##[add-mask]x | y\x1b[31m\nDETAIL: SENTINELA"))
+    assert main(["gravar", "--lote", _lote(tmp_path)], conexao_pronta=c, saida=io.StringIO(), erro=erro) == SAIDA_FALHA
+    assert erro.getvalue() == ("erro: a carga falhou no banco: RuntimeError: valor fora da faixa: "
+                               "Acme ##\\[add-mask\\]x \\| y \\[31m\n")
+
+
 def test_resumo_em_texto_e_aceito_e_resumo_vazio_e_falha():
     assert g.gravar(LOTE, Conexao(json.dumps({"ok": 1}))) == {"ok": 1}
     with pytest.raises(g.ErroGravacao):

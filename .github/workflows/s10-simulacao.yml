@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"  # o leitor de robots.txt do 3.12 não entende curinga e pediria o que ele proíbe
       - name: Instalar o crawler (só a biblioteca padrão)
         run: pip install -e .
       - name: Simular
@@ -62,7 +62,16 @@ jobs:
           codigo=$?
           echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
           # O relatório também vai para o log, para ser lido pela API de logs (ele não tem título, trecho nem pessoa).
-          if [ -f saida_s10/relatorio.md ]; then cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"; cat saida_s10/relatorio.md; fi
+          # Ele traz texto de fora (empresa e link das matérias): enquanto passa pelo log, o Actions não lê comando
+          # nenhum, e só a senha sorteada aqui religa a leitura. A linha em branco garante a senha no começo da linha.
+          if [ -f saida_s10/relatorio.md ]; then
+            cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"
+            senha=$(python -c "import secrets; print(secrets.token_hex(16))")
+            echo "::stop-commands::$senha"
+            cat saida_s10/relatorio.md
+            echo
+            echo "::$senha::"
+          fi
           # 7 é "não configurado": falta o contato do User-Agent. Nada rodou.
           if [ "$codigo" -eq 7 ]; then
             echo "A simulação do S10 não rodou: falta o contato do User-Agent em config/s10.toml." >> "$GITHUB_STEP_SUMMARY"
