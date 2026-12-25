@@ -45,7 +45,7 @@ MIGRACOES = "begin;\n" + SQL + "\ncommit;\n"
 TESTE = (AQUI / "1_carga.sql").read_text(encoding="utf-8")
 TODOS = "p.proname like 'caso\\_%'"
 assert TESTE.count(TODOS) == 1
-CASOS = [*re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M), "s1", "s2", "h1", "h2", "h3"]
+CASOS = [*re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M), "s1", "s2", "s3", "h1", "h2", "h3"]
 
 
 def arvore():
@@ -84,8 +84,10 @@ def casos(sql, b, k=None):
 
 
 def simultaneas(sql, b, k):
-    """A segunda conexão começa com a carga da primeira ainda aberta, e a primeira só confirma quando a segunda está parada numa
-    trava. s1: a segunda é outra carga do mesmo lote. s2: a segunda recusa a ligação."""
+    """A segunda conexão começa com a transação da primeira ainda aberta, e a primeira só confirma quando a segunda está parada
+    numa trava. s1: carga e, depois, outra carga do mesmo lote. s2: carga e, depois, a recusa da ligação. s3: a rotina que vence
+    os sinais e, depois, a carga, com um sinal aprovado e já vencido: se a rotina não pegasse a trava da carga, a carga leria o
+    sinal ainda aprovado, esperaria a linha dele e o reabriria como novo, sem olhar o rascunho."""
     lote = ("select banco_central.s16_carga(jsonb_build_object('formato', 's16-1', 'lido_em', (now() at time zone 'America/Sao_Paulo')::date, 'leituras', "
             "'[{\"fonte\": \"portal_solides\", \"situacao\": \"lida\"}]'::jsonb, 'vagas', jsonb_build_array(jsonb_build_object('fonte', 'portal_solides', "
             "'identificador', 'aurora', 'empresa', 'Aurora', 'numero', '1', 'titulo', 'Redator', 'pais', 'BR', 'grupo', 'conteudo', 'nivel', 4, "
@@ -97,17 +99,28 @@ def simultaneas(sql, b, k):
 \\c {b}\nbegin;\n{sql}\ncommit;\ninsert into banco_central.empresas (chave, nome, icp) values ('nome:aurora', 'Aurora', 'sim');
 insert into banco_central.s16_ligacoes (empresa_id, fonte, identificador, nome_na_fonte, situacao, decidida_por, decidida_em)
 select id, 'portal_solides', 'aurora', 'Aurora', 'confirmada', 'x', now() from banco_central.empresas where chave = 'nome:aurora';"""
+    if k == "s3":   # a carga já passou uma vez; o sinal dela tem rascunho aprovado e venceu há 3 dias, sem a rotina ter passado
+        antes += f"""
+{lote}
+set session_replication_role = replica;
+insert into banco_central.sinal_rascunhos (sinal_id, canal, assunto, texto, status, revisado_por, revisado_em, conferido_por, conferido_em)
+select id, 'email', 'Teste', 'Texto inventado para o ensaio.', 'aprovado', 'Pessoa Inventada', now(), 'Outra Inventada', now() from banco_central.sinais where codigo_sinal = 'S16';
+update banco_central.sinais set situacao = 'aprovado', valido_ate = current_date - 3 where codigo_sinal = 'S16';
+set session_replication_role = origin;"""
     r = e.psql(papel_do_banco(antes, b), "postgres", "-At")
     if r.returncode != 0:
         return "não rodou: " + r.stderr[-300:]
-    um = "begin;\n" + lote + "\n" + esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.wait_event_type = 'Lock')") + "\ncommit;"
+    um = "begin;\n" + ("select banco_central.sinais_expira();" if k == "s3" else lote) + "\n" + esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.wait_event_type = 'Lock')") + "\ncommit;"
     dois = esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.state <> 'idle' and a.wait_event = 'PgSleep')") + "\n" + (
-        lote if k == "s1" else "select banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes), 'recusada', 'x');")
+        lote if k in ("s1", "s3") else "select banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes), 'recusada', 'x');")
     with ThreadPoolExecutor(2) as fila:
         s = list(fila.map(lambda q: e.psql(q, b, "-At"), (um, dois)))
     n = e.psql(f"select count(*) || ' ' || max(situacao) from banco_central.sinais where codigo_sinal = 'S16'; \\c postgres\ndrop database {b} (force);", b, "-At").stdout.split("\n")[0]
-    certo = [x.returncode for x in s] == [0, 0] and '"nova": 1' in s[0].stdout and (
-        '"conhecida": 1' in s[1].stdout and n == "1 novo" if k == "s1" else n == "1 expirado")
+    if k == "s3":
+        certo = '"conhecida": 1' in s[1].stdout and n == "1 aprovado"
+    else:
+        certo = '"nova": 1' in s[0].stdout and ('"conhecida": 1' in s[1].stdout and n == "1 novo" if k == "s1" else n == "1 expirado")
+    certo = certo and [x.returncode for x in s] == [0, 0]
     return "ok" if certo else "FALHOU: " + " | ".join((x.stderr or x.stdout)[-200:] for x in s) + f" sinais={n}"
 
 
@@ -161,7 +174,10 @@ TROCA = " and g.situacao <> 'descartado'\n     and (g.detalhes ->> 'ultima_vez_v
 SEM = "and g.excluido_em is null and g.situacao not in ('descartado', 'expirado') and g.valido_ate >= v_hoje\n"
 DA_CONTA = "on l.empresa_id = p.empresa_id and l.fonte = x.fonte and l.situacao = 'confirmada' and l.excluido_em is null\n"
 NUMERO = "case when e.fonte = 'portal_solides' then regexp_replace(e.url, '^.*/', '') end"
-ORDEM = "(e.prova_excluida is true or g.situacao = 'descartado'), (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id"
+DECISAO = "(g.situacao in ('enviado', 'acompanhar') or g.detalhes ? 'acompanhava') desc,"
+ORDEM = "(e.prova_excluida is true or g.situacao = 'descartado'),\n              " + DECISAO + "\n              (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id"
+FORA = "jsonb_build_object('encerrada_em', v_lido)\n   where g.id = any (v_fim) and g.excluido_em is null and g.situacao <> 'descartado' and not g.detalhes ? 'encerrada_em';"
+TRAVA_DA_ROTINA = "  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('s16_carga', 0));\n"
 EXPIRA = "set detalhes = case when situacao = 'acompanhar' and jsonb_typeof(detalhes) = 'object' then"
 GUARDA = "(values ('banco_central.s16_carga(jsonb)', '"
 ENTRA = "    update sinais g set fonte = o.fonte, evidencia_url = o.url, evidencia_trecho = o.trecho,\n"
@@ -360,6 +376,20 @@ M = [
     ("depois da junção, a vaga é do sinal descartado", "j3", ORDEM, ORDEM.replace(" or g.situacao = 'descartado'", "")),
     ("depois da junção, a vaga é do sinal que a rotina venceu", "j4", ORDEM, ORDEM.replace("g.situacao = 'expirado' or ", "")),
     ("depois da junção, a vaga é do sinal vencido", "j4", ORDEM, ORDEM.replace(" or g.valido_ate < v_hoje", "")),
+    ("depois da junção, a vaga é do sinal em vigor e não do que tem a decisão", "j7", DECISAO + "\n              ", ""),
+    ("depois da junção, o enviado não conta como decisão", "j7", DECISAO, DECISAO.replace("'enviado', ", "")),
+    ("depois da junção, o acompanhar não conta como decisão", "j7", DECISAO, DECISAO.replace(", 'acompanhar'", "")),
+    ("depois da junção, a marca do acompanhar não conta como decisão", "j7", DECISAO, DECISAO.replace(" or g.detalhes ? 'acompanhava'", "")),
+    ("depois da junção, quem tem a decisão fica por último", "j7", DECISAO, DECISAO.replace(") desc,", "),")),
+    ("depois da junção, a decisão vale mais que poder atualizar", "j7", ORDEM,
+     DECISAO + "\n              (e.prova_excluida is true or g.situacao = 'descartado'),\n              (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id"),
+    ("quem já saiu de vigor não guarda o dia da leitura completa", "ef", FORA, FORA.replace("where g.id = any (v_fim)", "where false and g.id = any (v_fim)")),
+    ("o dia guardado é o de hoje, não o da leitura", "ef", FORA, FORA.replace("v_lido)", "v_hoje)")),
+    ("o descartado também guarda o dia da leitura", "ef", FORA, FORA.replace(" and g.situacao <> 'descartado'", "")),
+    ("o sinal excluído também guarda o dia da leitura", "ef", FORA, FORA.replace(" and g.excluido_em is null", "")),
+    ("a rotina não espera a carga", "s3", TRAVA_DA_ROTINA, ""),
+    ("a rotina pega outra trava", "s3", TRAVA_DA_ROTINA, TRAVA_DA_ROTINA.replace("'s16_carga'", "'s16_rotina'")),
+    ("a rotina só guarda o acompanhar do S16", "x2", EXPIRA, EXPIRA.replace("situacao = 'acompanhar'", "situacao = 'acompanhar' and codigo_sinal = 'S16'")),
     ("a vaga do descartado vira prova do vizinho", "j5", "(g.chave_dedup = v_chave or e.data_lida is not null) desc,\n", "\n"),
     ("o endereço do sinal não acompanha o da vaga", "v9", TROCA, TROCA.replace(" or e.origem ->> 'identificador' is distinct from g.detalhes ->> 'identificador'", "")),
     ("vindo por dois endereços, troca o que guardava", "v9", "order by (t.o ->> 'identificador' = y.detalhes ->> 'identificador') desc nulls last, t.n limit 1) origem", "order by t.n limit 1) origem"),
@@ -374,8 +404,8 @@ M = [
     ("a carga muda o caminho de busca", "h3", "create or replace function banco_central.s16_carga(p jsonb) returns jsonb\nlanguage plpgsql security definer set search_path = banco_central, pg_catalog, pg_temp as $$", "create or replace function banco_central.s16_carga(p jsonb) returns jsonb\nlanguage plpgsql security definer set search_path = pg_temp, banco_central, pg_catalog as $$"),
     ("a rotina é apagada e criada de novo", "h3", "create or replace function banco_central.sinais_expira() returns integer\n", "drop function banco_central.sinais_expira();\ncreate function banco_central.sinais_expira() returns integer\n"),
     ("a rotina muda o caminho de busca", "h3", "language plpgsql set search_path = '' as $$\ndeclare n integer;", "language plpgsql set search_path = pg_catalog as $$\ndeclare n integer;"),
-    ("a guarda não olha a carga", "h1", GUARDA, "(values ('banco_central.sinais_expira()', '"),
-    ("a guarda não olha a rotina", "h2", "), ('banco_central.sinais_expira()', '", "), ('banco_central.s16_carga(jsonb)', '"),
+    ("a guarda não olha a carga", "h1", GUARDA + "f30e586cf00297cbcf54a004fd2cb988'), (", "(values ("),
+    ("a guarda não olha a rotina", "h2", ", ('banco_central.sinais_expira()', '420f94b86872dabbae0557248ee478b5')", ""),
     ("a guarda avisa e segue", "h1", "      raise exception 's16_2: a função %", "      raise notice 's16_2: a função %"),
     # os mutantes que os dois revisores da terceira volta acharam vivos
     ("a prova excluída segura o acompanhar", "qa", "elsif s.prova_excluida then", "elsif s.prova_excluida and s.situacao <> 'acompanhar' then"),
@@ -396,10 +426,10 @@ def mutar(nome, de, para):
 
 
 def tudo(sql, b, k=None):
-    """k nulo: tudo. k = s1 ou s2: só esse, com as duas conexões. k = h1 ou h2: só a guarda da s16_2. k = h3: só a conferência de que a s16_2 troca o corpo e mais nada. k = outro caso: só o
+    """k nulo: tudo. k = s1, s2 ou s3: só esse, com as duas conexões. k = h1 ou h2: só a guarda da s16_2. k = h3: só a conferência de que a s16_2 troca o corpo e mais nada. k = outro caso: só o
     1_carga.sql."""
-    r = {} if k in ("s1", "s2", "h1", "h2", "h3") else casos(sql, b, k)
-    for x in ("s1", "s2"):
+    r = {} if k in ("s1", "s2", "s3", "h1", "h2", "h3") else casos(sql, b, k)
+    for x in ("s1", "s2", "s3"):
         if k in (None, x):
             v = simultaneas(sql, b + "_s", x)
             r[f"{x} não rodou" if v.startswith("não rodou") else x] = v

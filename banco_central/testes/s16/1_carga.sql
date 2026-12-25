@@ -941,7 +941,7 @@ begin  -- como o q3, com o sinal mais antigo descartado por uma pessoa: a vaga �
 end $$;
 create function pg_temp.caso_j4() returns void language plpgsql as $$
 declare r jsonb; p text; a bigint := pg_temp.emp('Aurora Inventada'); b bigint := pg_temp.emp('Cintilante'); duas jsonb := pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'));
-begin  -- o sinal mais antigo já saiu de vigor e o da outra conta foi enviado: a vaga é do que está em vigor
+begin  -- nenhum dos dois sinais da vaga tem decisão de pessoa, e o mais antigo já saiu de vigor: a vaga é do que está em vigor
   perform pg_temp.carga(duas, 4);
   perform banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes where empresa_id = a), 'recusada', 'Pessoa Inventada');
   perform pg_temp.liga('Cintilante', 'portal_solides', 'aurora-inventada');
@@ -952,11 +952,10 @@ begin  -- o sinal mais antigo já saiu de vigor e o da outra conta foi enviado: 
   update banco_central.sinais set situacao = case detalhes ->> 'numero' when '101' then 'expirado' else 'novo' end, detalhes = detalhes - 'encerrada_em',
          valido_ate = case detalhes ->> 'numero' when '101' then pg_temp.hoje() else pg_temp.hoje() - 1 end
    where codigo_sinal = 'S16' and (detalhes ->> 'primeira_vez_vista')::date = pg_temp.hoje() - 4;
-  update banco_central.sinais set situacao = 'enviado' where codigo_sinal = 'S16' and (detalhes ->> 'primeira_vez_vista')::date = pg_temp.hoje() - 2;
   set local session_replication_role = origin;
   r := pg_temp.carga(duas);
   select string_agg(situacao || ' ' || (pg_temp.hoje() - (detalhes ->> 'ultima_vez_vista')::date), ',' order by id) into p from banco_central.sinais where codigo_sinal = 'S16';
-  perform pg_temp.quer(r ->> 'conhecida' = '2' and r ->> 'sinais_encerrados' = '0' and p = 'expirado 4,novo 4,enviado 0,enviado 0', p || r::text);
+  perform pg_temp.quer(r ->> 'conhecida' = '2' and r ->> 'sinais_encerrados' = '0' and p = 'expirado 4,novo 4,novo 0,novo 0', p || r::text);
 end $$;
 create function pg_temp.caso_v9() returns void language plpgsql as $$
 declare o bigint; duas jsonb := pg_temp.lista(pg_temp.lida(), pg_temp.lida('portal_site_empresa')); u text := 'https://vagas.aurorainventada.com.br/vagas/redator';
@@ -1053,10 +1052,19 @@ begin  -- a rotina que vence os sinais é de todo o motor: segue fechada como er
     and not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) x(papel) where has_function_privilege(x.papel, 'banco_central.sinais_expira()', 'execute')), 'a função abriu');
   perform pg_temp.carga(duas, 2);
   update banco_central.sinais set situacao = 'acompanhar' where detalhes ->> 'numero' = '101';
-  update banco_central.sinais set valido_ate = current_date - 1 where codigo_sinal = 'S16';
+  -- um sinal de outro código, em acompanhar: a marca é de todo o motor, não só do S16
+  set local session_replication_role = replica;
+  insert into banco_central.sinais (empresa_id, tipo, data, fonte, codigo_sinal, subtipo, classificacao_origem, confianca, evidencia_url,
+                                    evidencia_trecho, detalhes, pontos, valido_ate, situacao, chave_dedup, carga_id)
+  select empresa_id, tipo, data, fonte, 'S01', subtipo, classificacao_origem, confianca, evidencia_url, evidencia_trecho, '{"ensaio": "x2"}', pontos,
+         valido_ate, 'acompanhar', 'S01|ensaio|x2', carga_id from banco_central.sinais where detalhes ->> 'numero' = '101';
+  set local session_replication_role = origin;
+  update banco_central.sinais set valido_ate = current_date - 1 where codigo_sinal = 'S16' or chave_dedup = 'S01|ensaio|x2';
   n := banco_central.sinais_expira();
   execute q into p;
-  perform pg_temp.quer(n >= 2 and p = 'expirado true,expirado false' and pg_temp.vivos() = 0, 'a rotina: ' || n || ' ' || p);
+  perform pg_temp.quer(n >= 3 and p = 'expirado true,expirado false' and pg_temp.vivos() = 0, 'a rotina: ' || n || ' ' || p);
+  perform pg_temp.quer((select situacao = 'expirado' and detalhes = '{"ensaio": "x2", "acompanhava": true}' from banco_central.sinais where chave_dedup = 'S01|ensaio|x2'),
+    'o sinal de outro código não guardou o acompanhar');
   r := pg_temp.carga(duas);
   execute q into p;
   perform pg_temp.quer(p = 'acompanhar false,novo false' and pg_temp.vivos() = 2, 'a vaga que volta: ' || p || r::text);
@@ -1139,6 +1147,60 @@ begin  -- como o q3, com o sinal da prova excluída ainda em vigor por outra vag
   r := pg_temp.carga(pg_temp.lista(outra, pelo_subdominio), 0, duas);
   perform pg_temp.quer(r ->> 'conhecida' = '2' and r ->> 'prova_excluida' is null and r ->> 'sinais_encerrados' = '0' and pg_temp.vivos('Cintilante') = 2,
     'o sinal bom saiu: ' || r::text);
+end $$;
+create function pg_temp.caso_j7() returns void language plpgsql as $$
+declare r jsonb; p text; a bigint := pg_temp.emp('Aurora Inventada'); b bigint := pg_temp.emp('Cintilante');
+  quatro jsonb := pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'), pg_temp.vaga('{"numero": "103", "titulo": "Revisor"}'),
+    pg_temp.vaga('{"numero": "104", "titulo": "Editor"}'));
+  q text := $q$select string_agg(situacao || ' ' || (pg_temp.hoje() - (detalhes ->> 'ultima_vez_vista')::date) || ' ' || (detalhes ? 'acompanhava')::text, ',' order by id)
+              from banco_central.sinais where codigo_sinal = 'S16'$q$;
+begin  -- os sinais mais antigos guardam a decisão de uma pessoa e saíram de vigor; os da outra conta são novos e estão em vigor: a vaga é do que tem a decisão
+  perform pg_temp.carga(quatro, 4);
+  set local session_replication_role = replica;
+  update banco_central.sinais set situacao = case detalhes ->> 'numero' when '102' then 'enviado' else 'acompanhar' end where codigo_sinal = 'S16';
+  set local session_replication_role = origin;
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('104');  -- o quarto tem a decisão, mas a prova dele foi excluída
+  perform banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes where empresa_id = a), 'recusada', 'Pessoa Inventada');
+  execute q into p;
+  perform pg_temp.quer(p = 'expirado 4 true,enviado 4 false,expirado 4 true,expirado 4 true', 'preparo: ' || p);
+  perform pg_temp.liga('Cintilante', 'portal_solides', 'aurora-inventada');
+  perform pg_temp.carga(quatro, 2);
+  perform pg_temp.quer(pg_temp.vivos('Cintilante') = 4 and pg_temp.todos() = 8, 'preparo, a outra conta');
+  perform banco_central.juntar_empresas(b, a, 'é a mesma', 'Pessoa Inventada');
+  -- o terceiro: em acompanhar e vencido, sem a rotina ter passado (sem a marca e sem o dia do fim)
+  set local session_replication_role = replica;
+  update banco_central.sinais set situacao = 'acompanhar', detalhes = detalhes - 'encerrada_em' - 'acompanhava'
+   where codigo_sinal = 'S16' and detalhes ->> 'numero' = '103' and (detalhes ->> 'primeira_vez_vista')::date = pg_temp.hoje() - 4;
+  set local session_replication_role = origin;
+  r := pg_temp.carga(quatro);
+  execute q into p;
+  -- os três primeiros voltam com a decisão, e os novos deles saem de vigor; o quarto não pode ser atualizado, e a vaga fica com o novo
+  perform pg_temp.quer(r ->> 'conhecida' = '4' and r ->> 'prova_excluida' is null and r ->> 'sinais_encerrados' = '3'
+    and p = 'acompanhar 0 false,enviado 0 false,acompanhar 0 false,expirado 4 true,expirado 2 false,expirado 2 false,expirado 2 false,novo 0 false',
+    'a vaga não foi para o sinal com a decisão: ' || p || r::text);
+  perform pg_temp.quer((select count(*) = 4 from banco_central.sinais where codigo_sinal = 'S16' and valido_ate >= pg_temp.hoje()), 'quantos seguem valendo');
+end $$;
+create function pg_temp.caso_ef() returns void language plpgsql as $$
+declare r jsonb; q text := $q$select string_agg(situacao || ' ' || (pg_temp.hoje() - valido_ate) || ' ' || coalesce((pg_temp.hoje() - (detalhes ->> 'encerrada_em')::date)::text, '-')
+    || ' ' || (excluido_em is not null)::text, ',' order by id) from banco_central.sinais where codigo_sinal = 'S16'$q$; p text;
+  tres jsonb := pg_temp.lista(pg_temp.vaga('{}', 12), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}', 12), pg_temp.vaga('{"numero": "103", "titulo": "Revisor"}', 12));
+begin  -- o sinal saiu de vigor só pela validade; uma leitura completa não o vê; depois chega um lote mais antigo, com a vaga
+  perform pg_temp.carga(tres, 9);
+  perform banco_central.sinal_descarta((select id from banco_central.sinais where detalhes ->> 'numero' = '102'), 'não serve', 'Pessoa Inventada');
+  delete from banco_central.sinais where detalhes ->> 'numero' = '103';
+  set local session_replication_role = replica;  -- a validade passou há 3 dias, sem a rotina e sem encerramento
+  update banco_central.sinais set valido_ate = pg_temp.hoje() - 3 where codigo_sinal = 'S16';
+  set local session_replication_role = origin;
+  execute q into p; perform pg_temp.quer(p = 'novo 3 - false,descartado 3 - false,novo 3 - true', 'preparo: ' || p);
+  r := pg_temp.carga('[]', 1);
+  execute q into p;
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '0' and p = 'novo 3 1 false,descartado 3 - false,novo 3 - true', 'a leitura completa não guardou o dia: ' || p || r::text);
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga('{}', 12)), 2);
+  execute q into p;
+  perform pg_temp.quer(r ->> 'conhecida' = '1' and p = 'novo 3 1 false,descartado 3 - false,novo 3 - true' and pg_temp.vivos() = 0, 'o lote antigo reabriu o sinal: ' || p || r::text);
+  -- a vaga que volta de verdade reabre, e o dia sai
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga('{}', 12)));
+  perform pg_temp.quer(pg_temp.vivos() = 1 and not (pg_temp.sinal()).detalhes ? 'encerrada_em', 'a volta: ' || to_jsonb(pg_temp.sinal())::text);
 end $$;
 
 create function pg_temp.roda(k text) returns void language plpgsql as $$
