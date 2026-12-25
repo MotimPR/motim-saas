@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 _NAO_ALFANUMERICO = re.compile(r"[^a-z0-9]+")
 _ESPACOS = re.compile(r"\s+")
 _TAG = re.compile(r"<[^>]+>")
+_ATIVOS_NO_LOG = frozenset("\\|[]`<>")
 
 
 def plano(texto: str) -> str:
@@ -118,6 +119,19 @@ def fonte_do_veiculo(veiculo: str) -> str:
     """O nome do veículo no vocabulário de fonte do contrato: ``portal_<nome>``."""
     slug = re.sub(r"[^a-z0-9]+", "_", plano(veiculo)).strip("_")
     return f"portal_{slug}" if slug else "portal_desconhecido"
+
+
+def para_o_log(valor: object, limite: int = 600) -> str:
+    """Texto que veio de fora (feed, portal, API, banco), pronto para o relatório e para o log do Actions, que são
+    públicos. Nenhum texto de fora chega a eles sem passar por aqui.
+
+    Fica numa linha só e sem caractere de controle nem invisível: o Actions lê comando na linha que começa por
+    ``::``, e a quebra de linha é o que levaria o texto ao começo de uma. A barra vertical quebraria a tabela; o
+    colchete, a crase e os sinais de menor e maior abririam link, código ou HTML no resumo; e ``##[`` é lido como
+    comando em qualquer ponto da linha. Todos saem com a barra invertida na frente.
+    """
+    texto = " ".join("".join(c if c.isprintable() else " " for c in str(valor)).split())[:limite]
+    return "".join("\\" + c if c in _ATIVOS_NO_LOG else c for c in texto)
 
 
 def sem_html(texto: str, limite: int = 500) -> str:

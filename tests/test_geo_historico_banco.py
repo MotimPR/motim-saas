@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 import geo_demo
+import geo_falso as falso
 import pytest
 from test_geo_banco import AMBIENTE, CHAVE, TEXTO_SECRETO, PostgrestFalso, gravar_arquivo, linha
 
@@ -33,9 +34,11 @@ def _gravar_no_banco(servidor: PostgrestFalso, dados: Path) -> None:
     assert codigo == banco.SAIDA_OK, erro.getvalue()
 
 
-def _ler(servidor: PostgrestFalso, destino: Path, *marcas: str, ambiente=None):
+def _ler(servidor: PostgrestFalso, destino: Path, *marcas: str, ambiente=None, pools: Path | None = None):
     saida, erro = io.StringIO(), io.StringIO()
     argumentos = ["--destino", str(destino)]
+    if pools is not None:
+        argumentos += ["--pools", str(pools)]
     for marca in marcas:
         argumentos += ["--marca", marca]
     codigo = main(argumentos, transporte=servidor, ambiente=AMBIENTE if ambiente is None else ambiente, saida=saida,
@@ -109,8 +112,13 @@ def test_o_painel_do_banco_e_igual_ao_painel_dos_arquivos(demo, tmp_path, monkey
     monkeypatch.setattr(historico_banco, "IDS_POR_LEITURA", 3)
     servidor.teto = 5
     servidor.requisicoes.clear()
-    codigo, saida, _ = _ler(servidor, tmp_path / "historico", "motim")
-    assert codigo == SAIDA_OK and f"histórico da marca 1: {RODADAS_DA_PROVA} rodadas" in saida
+    # A posição no log vem da pasta de pools do teste, e não da config/geo real, que muda quando entra uma marca. A
+    # inventada vem antes da motim: com a pasta real de hoje, que só tem a motim, sairia marca 1.
+    pools = tmp_path / "pools"
+    shutil.copytree(demo / "pools", pools)
+    falso.escrever_pool(pools, "aroeira-lilas", falso.POOL_ACME.replace("acme", "aroeira-lilas"))
+    codigo, saida, _ = _ler(servidor, tmp_path / "historico", "motim", pools=pools)
+    assert codigo == SAIDA_OK and f"histórico da marca 2: {RODADAS_DA_PROVA} rodadas" in saida
     # Paginação por chave (revisão da #91, achado 70): offset relê as linhas puladas e o custo cresce ao quadrado.
     pedidos = [parse_qsl(urlsplit(r.url).query) for r in servidor.requisicoes if "/respostas" in r.url]
     assert not any(n == "offset" for p in pedidos for n, _ in p)

@@ -29,6 +29,7 @@ from motim_crawler.config import RAIZ_REPOSITORIO
 
 VARIAVEL_CONFIG = "MOTIM_GEO_CONFIG"
 VARIAVEL_DADOS = "MOTIM_GEO_DADOS"
+VARIAVEL_CADASTRO = "MOTIM_GEO_CADASTRO"
 CAMINHO_PADRAO = RAIZ_REPOSITORIO / "config" / "geo.toml"
 PASTA_POOLS_PADRAO = RAIZ_REPOSITORIO / "config" / "geo"
 PASTA_DADOS_PADRAO = RAIZ_REPOSITORIO / "data" / "geo"
@@ -137,6 +138,17 @@ def pasta_dados(argumento: str | None = None) -> Path:
         return Path(argumento)
     do_ambiente = os.environ.get(VARIAVEL_DADOS, "").strip()
     return Path(do_ambiente) if do_ambiente else PASTA_DADOS_PADRAO
+
+
+def pastas_do_cadastro(pasta_pools: Path | str) -> tuple[Path, ...]:
+    """As pastas do cadastro das marcas: a dos pools e, com ``MOTIM_GEO_CADASTRO``, a pasta a mais (MOT-538).
+
+    A pasta dos pools é a de ``--pools`` ou ``config/geo``, neste repositório, que é público. A pasta a mais guarda as
+    marcas que não podem estar aqui e vem só do ambiente, para valer em toda chamada de uma execução sem depender de
+    cada linha de comando lembrar dela. As regras da pasta a mais estão em ``pool.py``.
+    """
+    a_mais = os.environ.get(VARIAVEL_CADASTRO, "").strip()
+    return (Path(pasta_pools), Path(a_mais)) if a_mais else (Path(pasta_pools),)
 
 
 def _conferir_chaves(onde: str, secao: object, chaves: set[str]) -> dict:

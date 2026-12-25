@@ -66,7 +66,10 @@ def _data(texto: str | None) -> date | None:
             return None
         if momento.tzinfo is None:
             momento = momento.replace(tzinfo=BRASILIA)  # ISO sem fuso, de portal brasileiro
-    return momento.astimezone(BRASILIA).date()
+    try:
+        return momento.astimezone(BRASILIA).date()
+    except OverflowError:
+        return None  # data na beira do calendário (ano 1 ou 9999): com o fuso, sai da faixa
 
 
 def _texto(no: ET.Element | None) -> str:
@@ -82,11 +85,17 @@ def _materia(fonte, descoberta, veiculo, url, titulo, resumo, quando, consulta, 
                    origem if publicado else "sem_data", consulta)
 
 
+# Sem o nome da raiz: ele vem do documento, e com o endereço do namespace traz o que o portal quiser.
+RAIZ_DESCONHECIDA = "raiz desconhecida: não é RSS nem Atom"
+
+
 def _raiz(corpo: bytes) -> ET.Element:
     try:
         return ET.fromstring(corpo)
-    except ET.ParseError as exc:
-        raise FeedIlegivel(f"XML ilegível: {exc.msg if hasattr(exc, 'msg') else type(exc).__name__}") from None
+    except (ET.ParseError, LookupError, ValueError) as exc:
+        # Só o tipo: a mensagem do leitor de XML cita o documento (o nome de uma entidade, a codificação declarada).
+        # LookupError é a codificação que o Python não conhece; ValueError, a de vários bytes, que o leitor recusa.
+        raise FeedIlegivel(f"XML ilegível ({type(exc).__name__})") from None
 
 
 def ler_feed(corpo: bytes, *, fonte: str, veiculo: str) -> list[Materia]:
@@ -108,7 +117,7 @@ def ler_feed(corpo: bytes, *, fonte: str, veiculo: str) -> list[Materia]:
             materias.append(_materia(fonte, "rss", veiculo, link, _texto(entrada.find(f"{_ATOM}title")),
                                      _texto(entrada.find(f"{_ATOM}summary")), quando, None, origem))
     else:
-        raise FeedIlegivel(f"raiz desconhecida: {raiz.tag}")
+        raise FeedIlegivel(RAIZ_DESCONHECIDA)
     return [m for m in materias if m is not None]
 
 
@@ -126,7 +135,7 @@ def ler_google_news(corpo: bytes, *, consulta: str) -> list[Materia]:
     """Itens da busca do Google News. O veículo vem do item; o resumo é só o título."""
     raiz = _raiz(corpo)
     if raiz.find("channel") is None:
-        raise FeedIlegivel(f"raiz desconhecida: {raiz.tag}")
+        raise FeedIlegivel(RAIZ_DESCONHECIDA)
     materias: list[Materia | None] = []
     for item in raiz.iter("item"):
         veiculo = _texto(item.find("source"))

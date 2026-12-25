@@ -1,5 +1,5 @@
 import { linkDoLinkedin } from "../cockpit/fila";
-import { ddmmaaaa, doDicionario } from "../painel/numeros";
+import { ddmmaaaa, doDicionario, preencher } from "../painel/numeros";
 import TEXTOS_PADRAO from "./textos.json";
 
 // A lógica do módulo Sinais (MOT-558), sem React: a conferência do JSON de cockpit.ler_sinais (migração saas_sinais_1,
@@ -133,6 +133,36 @@ export function venceLogo(dia: string, s: Sinal): boolean {
   return n >= 0 && n <= DIAS_PARA_VENCER;
 }
 
+// "vence amanhã", "vence em 5 dias"; com mais de um sinal no mesmo dia, "vencem amanhã".
+export function textoDoVencimento(T: Textos, dias: number, sinais = 1): string {
+  const um = sinais === 1;
+  if (dias === 0) return um ? T.vence_hoje : T.vencem_hoje;
+  if (dias === 1) return um ? T.vence_amanha : T.vencem_amanha;
+  return preencher(um ? T.vence_em : T.vencem_em, { n: String(dias) });
+}
+
+// O aviso dos sinais da empresa que a linha não mostra. Diz todo vencimento próximo entre eles, do mais perto para o mais
+// longe: assim, cada sinal que o topo conta como "vence nos próximos 7 dias" aparece em alguma linha (MOT-578).
+export function avisoDosOutros(T: Textos, dia: string, outros: Sinal[]): { texto: string; venceLogo: boolean } | null {
+  if (!outros.length) return null;
+  const mais = outros.length === 1 ? T.mais_um : preencher(T.mais, { n: String(outros.length) });
+  const porPrazo = new Map<number, number>(); // dias até vencer, e quantos sinais vencem nesse dia
+  for (const s of outros.filter((x) => venceLogo(dia, x))) {
+    const dias = diasAteVencer(dia, s);
+    porPrazo.set(dias, (porPrazo.get(dias) ?? 0) + 1);
+  }
+  if (!porPrazo.size) return { texto: mais, venceLogo: false };
+  const prazos = [...porPrazo].sort((a, b) => a[0] - b[0]);
+  const texto =
+    outros.length === 1
+      ? preencher(T.mais_um_vence, { mais, vence: textoDoVencimento(T, prazos[0]![0]) })
+      : preencher(T.mais_vencem, {
+          mais,
+          lista: prazos.map(([dias, n]) => preencher(T.mais_item, { n: String(n), vence: textoDoVencimento(T, dias, n) })).join(", "),
+        });
+  return { texto, venceLogo: true };
+}
+
 export interface Resumo {
   monitoradas: number;
   comSinal: number;
@@ -160,6 +190,18 @@ export const SEM_FILTRO: Filtros = { busca: "", grupo: "", tipo: "", sinal: "" }
 export const temFiltro = (f: Filtros) => f.busca.trim() !== "" || f.grupo !== "" || f.tipo !== "" || f.sinal !== "";
 
 const semAcento = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+export const nomeDaEmpresa = (T: Textos, e: EmpresaMonitorada) => e.nome?.trim() || T.falta_empresa;
+
+// Os nomes que se repetem na lista inteira, sem ligar para acento, caixa ou espaço a mais. Nessas empresas a linha mostra
+// o setor (MOT-578); conta a lista inteira, e não só a filtrada, para o setor não sumir quando o filtro esconde a outra.
+const chaveDoNome = (T: Textos, e: EmpresaMonitorada) => semAcento(nomeDaEmpresa(T, e)).replace(/\s+/g, " ");
+
+export function comNomeRepetido(T: Textos, empresas: EmpresaMonitorada[]): Set<EmpresaMonitorada> {
+  const vezes = new Map<string, number>();
+  for (const e of empresas) vezes.set(chaveDoNome(T, e), (vezes.get(chaveDoNome(T, e)) ?? 0) + 1);
+  return new Set(empresas.filter((e) => vezes.get(chaveDoNome(T, e))! > 1));
+}
 
 // Os sinais da empresa que passam no filtro de tipo, na ordem do banco (o primeiro é o último sinal).
 export function sinaisDoTipo(T: Textos, e: EmpresaMonitorada, tipo: string): Sinal[] {

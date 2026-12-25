@@ -51,7 +51,7 @@ from typing import TextIO
 
 from motim_crawler.geo.classificacao import (NAO_E_A_MARCA, RECOMENDACOES, REGRA, TONS, VERSAO_REGRA, Acerto,
                                              medir_acerto)
-from motim_crawler.geo.config import PASTA_POOLS_PADRAO
+from motim_crawler.geo.config import PASTA_POOLS_PADRAO, pastas_do_cadastro
 from motim_crawler.geo.leitura import celulas_da_rodada
 from motim_crawler.geo.motores import RECEBIDA, TRUNCADA
 from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
@@ -451,7 +451,7 @@ def main(argv: Sequence[str] | None = None, *, saida: TextIO | None = None, erro
         return SAIDA_OK if exc.code == 0 else SAIDA_ARGUMENTO
     try:
         if args.comando == "sortear":
-            pools = carregar_pools(Path(args.pools) if args.pools else PASTA_POOLS_PADRAO, (args.marca,))
+            pools = carregar_pools(pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO), (args.marca,))
             pool = next((p for p in pools if p.slug == args.marca), None)
             if pool is None:
                 print(f"marca sem pool: {args.marca}", file=erro)

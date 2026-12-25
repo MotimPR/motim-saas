@@ -6,11 +6,14 @@ barra o urllib real. Regras que valem para todo cliente:
 - redirecionamento não é seguido, porque um 3xx levaria o cabeçalho com a
   chave para outro endereço;
 - falha de rede vira ``FalhaRede`` só com o tipo do erro: a mensagem do
-  sistema pode repetir a URL inteira.
+  sistema pode repetir a URL inteira;
+- resposta fora do padrão HTTP vira ``RespostaMalformada``, também só com o
+  tipo: a mensagem do erro repete um pedaço da resposta, e o log é público.
 """
 
 from __future__ import annotations
 
+import http.client
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -35,6 +38,14 @@ class RespostaHttp:
 
 class FalhaRede(Exception):
     """Timeout ou falha de rede no transporte. O cliente a trata como transitória."""
+
+
+class RespostaMalformada(FalhaRede):
+    """O servidor respondeu fora do padrão HTTP: linha de status, cabeçalho ou corpo que não se lê.
+
+    É uma ``FalhaRede``, para nenhum cliente cair com ela. Quem paga por chamada a separa da queda de rede: aqui o
+    servidor respondeu, e pode ter cobrado.
+    """
 
 
 Transporte = Callable[[Requisicao], RespostaHttp]
@@ -64,6 +75,9 @@ def transporte_urllib(req: Requisicao) -> RespostaHttp:
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         # Só o tipo do erro: a mensagem do sistema pode trazer o endereço.
         raise FalhaRede(type(exc).__name__) from None
+    except (http.client.HTTPException, ValueError, OverflowError) as exc:
+        # Só o tipo, e sem o erro original encadeado: a mensagem dele traz um pedaço da resposta.
+        raise RespostaMalformada(type(exc).__name__) from None
 
 
 def cabecalho(cabecalhos: Mapping[str, str], nome: str) -> str | None:

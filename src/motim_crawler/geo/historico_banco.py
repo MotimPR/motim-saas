@@ -54,7 +54,7 @@ from typing import TextIO
 
 from motim_crawler.geo import rodadas
 from motim_crawler.geo.banco import _SLUG, IDS_POR_LEITURA, ErroBanco, _Cliente, cliente_do_ambiente
-from motim_crawler.geo.config import PASTA_POOLS_PADRAO
+from motim_crawler.geo.config import PASTA_POOLS_PADRAO, pastas_do_cadastro
 from motim_crawler.geo.log_publico import executar, rotulo
 from motim_crawler.geo.motores import GRAVAVEIS
 from motim_crawler.geo.pool import ErroPool, carregar_pools
@@ -176,14 +176,14 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     if destino.exists() and (not destino.is_dir() or any(destino.iterdir())):
         print(f"erro: {destino} já existe e não está vazia", file=erro)
         return SAIDA_ARGUMENTO
-    pasta_pools = Path(args.pools) if args.pools else PASTA_POOLS_PADRAO
+    cadastro = pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO)
     if not marcas:
         try:
-            marcas = [p.slug for p in carregar_pools(pasta_pools)]
+            marcas = [p.slug for p in carregar_pools(cadastro)]
         except ErroPool as exc:
             print(f"erro: {exc}. Nada foi escrito.", file=erro)
             return SAIDA_FALHA
-    posicoes = posicoes_dos_pools(pasta_pools)
+    posicoes = posicoes_dos_pools(cadastro)
     cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
     if cliente is None:
         return SAIDA_SEM_CONFIGURAR

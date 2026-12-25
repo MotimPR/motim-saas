@@ -66,7 +66,7 @@ from pathlib import Path
 from typing import TextIO
 
 from motim_crawler.geo import banco, classificacao, classificadores, leitura, motores, rodadas
-from motim_crawler.geo.config import PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, pasta_dados
+from motim_crawler.geo.config import PASTA_POOLS_PADRAO, VARIAVEIS_MOTOR, pasta_dados, pastas_do_cadastro
 from motim_crawler.geo.log_publico import executar, rotulo
 from motim_crawler.geo.pool import ErroPool, Pool, carregar_pools
 from motim_crawler.geo.pool import posicoes as posicoes_dos_pools
@@ -237,8 +237,7 @@ def classificar_tarefa(tarefa: Tarefa, par: Sequence[classificadores._Classifica
 def _classificar(args: argparse.Namespace, ambiente: Mapping[str, str], saida: TextIO, erro: TextIO,
                  transporte: Transporte, relogio: Relogio) -> int:
     dados = pasta_dados(args.dados)
-    pasta_pools = Path(args.pools) if args.pools else PASTA_POOLS_PADRAO
-    pools = {p.slug: p for p in carregar_pools(pasta_pools, ())}
+    pools = {p.slug: p for p in carregar_pools(pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO), ())}
     nomes = (classificadores.NOME_HAIKU, classificadores.NOME_LUNA)
     tarefas, contagem = planejar(dados, pools, nomes)
     chamadas = sum(len(t.faltam) for t in tarefas)
@@ -475,7 +474,7 @@ def _gravar(args: argparse.Namespace, cliente: banco._Cliente, saida: TextIO, er
     if not escolhidas:
         print(f"nenhum arquivo de classificações em {dados}: nada a gravar", file=saida)
         return SAIDA_OK
-    posicoes = posicoes_dos_pools(args.pools or PASTA_POOLS_PADRAO)
+    posicoes = posicoes_dos_pools(pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO))
     de_fora = com_erro = 0
     for rodada in escolhidas:
         linhas, ilegiveis = rodadas.ler_classificacoes(dados, rodada)
