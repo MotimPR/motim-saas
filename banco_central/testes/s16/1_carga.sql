@@ -1,4 +1,4 @@
--- Ensaio da migração s16_1 (MOT-575) sobre a cadeia de migrações do banco central. Só dados INVENTADOS. Quem chama é o
+-- Ensaio das migrações s16_1 (MOT-575) e s16_2 (MOT-581) sobre a cadeia de migrações do banco central. Só dados INVENTADOS. Quem chama é o
 -- ensaio.py. Tudo numa transação que é desfeita no fim, e cada caso é desfeito antes do seguinte. A última linha devolve o
 -- resultado de cada caso.
 --
@@ -24,7 +24,8 @@
 --   e2  fonte que recusou, que falhou ou que não está no lote não encerra nada
 --   e3  vaga em duas fontes: só encerra quando as duas foram lidas; a leitura de uma lista vale mais que a da fonte
 --   e4  vaga que volta reabre o mesmo sinal; lote antigo não reabre
---   e5  enviado mantém a situação; descartado e excluído não voltam, nem republicados; prova excluída também não
+--   e5  enviado mantém a situação; descartado e excluído não voltam, nem republicados; prova excluída também não, e o
+--       enviado que fica sem prova sai de vigor na mesma carga
 --   p1  15 pontos na vaga de nível mais alto da conta e 0 nas outras, e a vez passa quando ela encerra
 --   t1  a leitura por conta separa tem_vaga, nao_tem_vaga e nao_consegui_ler
 --   j1  juntar duas empresas com as mesmas ligações e leituras funciona, e a carga seguinte não duplica
@@ -51,6 +52,34 @@
 --   v8  a única prova foi excluída: o sinal encerra, e só uma vaga com outro link o reabre
 --   e8  a vaga recusada de um endereço não segura a do outro; a prova de um endereço que não é mais da conta não segura nada
 --   e9  a vaga que volta num lote já vencido não reabre o sinal nem perde o acompanhar
+--   Da terceira volta da revisão (s16_2, MOT-581):
+--   q1  a única prova foi excluída e outra vaga do endereço vem ilegível: o sinal encerra, e a tela não mostra o link
+--   q2  a prova da tela foi excluída e a lista não foi lida por inteiro: a tela passa para a mais nova das outras provas
+--   q3  o endereço passou de uma conta para a outra e as duas foram juntadas: a vaga é do sinal bom, não do que tem a
+--       prova excluída
+--   q4  duas cargas no mesmo dia, com a prova excluída entre elas: o sinal encerra na segunda
+--   q5  a única prova foi excluída e a fonte falhou: encerra do mesmo jeito
+--   q6  a vaga da prova excluída segue na lista, ao lado de uma ilegível: ela não segura o sinal, que tem outra prova
+--   q7  a prova da tela foi excluída e, no mesmo dia, a lista vem inteira sem a vaga da outra prova: encerra
+--   q8  a prova de um endereço recusado, ou de uma ligação excluída, não vai para a tela
+--   q9  a troca da prova excluída não mexe no descartado nem no que já saiu de vigor
+--   qa  a prova excluída não segura o acompanhar nem o enviado, e o primeiro guarda a marca
+--   w1  a prova excluída e posta de volta vale
+--   j3  como o q3, com o sinal mais antigo descartado por uma pessoa
+--   j4  depois da junção, entre dois sinais da mesma vaga, ela é do que está em vigor
+--   j6  como o q3, com o sinal da prova excluída ainda em vigor por outra vaga: a vaga é do sinal bom
+--   j5  a vaga do sinal descartado não vira prova do outro sinal da conta com o mesmo título
+--   v9  o mesmo link passa a vir de outro endereço confirmado da conta: o sinal guarda esse, e a recusa dele o tira
+--   va  a prova que entra na tela traz a fonte, o trecho e o endereço dela; entre dois endereços, o mais específico
+--   vb  a prova da tela foi excluída e o lote traz outra: entra a que veio no lote, não a mais nova das guardadas
+--   ea  o lote já vencido não apaga o dia em que o sinal encerrou: um lote antigo, depois, não o reabre
+--   eb  link de site que termina em .html ou em barra segura o sinal quando o site não foi lido
+--   ec  a ligação excluída, sem recusa, não segura o sinal
+--   ed  o enviado que já encerrou não encerra de novo num lote antigo, nem é reaberto pela repetição dele
+--   ee  lote mais antigo que a última vez em que o sinal foi visto troca a prova da tela, e não o encerra
+--   t3  a conta com dois endereços: um recusou e o outro foi lido; só um deles no lote; a conta fora do lote não muda
+--   x3  a rotina só escreve a marca: o resto do detalhes fica como era, e o que não é objeto não é tocado
+--   x2  a sinais_expira() segue fechada, guarda o acompanhar de quem vence, e a vaga que volta o devolve
 begin;
 create temp table res (k text primary key, v text);
 create function pg_temp.quer(c boolean, d text) returns void language plpgsql as $$
@@ -411,9 +440,7 @@ begin
   delete from banco_central.sinal_evidencias where sinal_id = (pg_temp.sinal()).id;
   r := pg_temp.carga(pg_temp.lista(pg_temp.vaga()));
   perform pg_temp.quer(r ->> 'evidencias_novas' = '0' and pg_temp.provas() = 3, 'a prova excluída voltou: ' || r::text);
-  perform pg_temp.carga('[]', 0);
-  update banco_central.sinais set detalhes = detalhes || jsonb_build_object('ultima_vez_vista', pg_temp.hoje() - 1) where detalhes ->> 'numero' = '101';
-  r := pg_temp.carga('[]', 0);
+  -- era a única prova do enviado: ele sai de vigor nesta carga, e mantém a situação
   perform pg_temp.quer(r ->> 'sinais_encerrados' = '1' and pg_temp.vivos() = 0 and (pg_temp.sinal()).situacao = 'enviado', 'o enviado: ' || r::text);
 end $$;
 create function pg_temp.caso_p1() returns void language plpgsql as $$
@@ -767,6 +794,351 @@ begin  -- a vaga volta num lote já vencido, e só depois republicada
   perform pg_temp.quer(f = pg_temp.foto(), 'a repetição do lote vencido mudou algo');
   perform pg_temp.carga(pg_temp.lista(pg_temp.vaga('{"numero": "201"}', 1)));
   perform pg_temp.quer((pg_temp.sinal()).situacao = 'acompanhar', 'perdeu o acompanhar: ' || (pg_temp.sinal()).situacao);
+end $$;
+-- Da terceira volta da revisão (s16_2, MOT-581)
+create function pg_temp.caso_q1() returns void language plpgsql as $$
+declare r jsonb;
+begin  -- a pessoa excluiu a única prova, e outra vaga do mesmo endereço vem ilegível: a lista não foi lida por inteiro
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 4);
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator rh@exemplo.test"}')));
+  perform pg_temp.quer(r ->> 'prova_excluida' = '1' and r ->> 'sinais_encerrados' = '1' and pg_temp.vivos() = 0 and pg_temp.tela() is null,
+    'o link excluído segue na tela: ' || coalesce(pg_temp.tela(), 'nada') || r::text);
+end $$;
+create function pg_temp.caso_q2() returns void language plpgsql as $$
+declare r jsonb; s banco_central.sinais; f text; ilegivel jsonb := pg_temp.lista(pg_temp.vaga('{"numero": "102", "titulo": "Redator rh@exemplo.test"}'));
+begin  -- a prova da tela foi excluída, há outras guardadas e o endereço não foi lido por inteiro: o sinal segue, com a mais nova delas
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "201"}', 4), pg_temp.vaga('{"numero": "301", "titulo": "ANALISTA DE MARKETING"}', 3)), 3);
+  perform pg_temp.quer(pg_temp.todos() = 1 and pg_temp.provas() = 3 and pg_temp.tela() = pg_temp.link('101'), 'preparo');
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  r := pg_temp.carga(ilegivel);
+  s := pg_temp.sinal();
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '0' and pg_temp.vivos() = 1 and pg_temp.tela() = pg_temp.link('301') and s.detalhes ->> 'numero' = '301'
+    and s.detalhes ->> 'identificador' = 'aurora-inventada' and s.evidencia_trecho = 'ANALISTA DE MARKETING (Curitiba/PR)' and s.fonte = 'portal_solides'
+    and s.fontes_extra = '{}', 'a tela: ' || coalesce(pg_temp.tela(), 'nada') || to_jsonb(s)::text || r::text);
+  f := pg_temp.foto();
+  perform pg_temp.carga(ilegivel);
+  perform pg_temp.quer(f = pg_temp.foto(), 'a repetição do lote mudou algo');
+end $$;
+create function pg_temp.caso_q3() returns void language plpgsql as $$
+declare r jsonb; a bigint := pg_temp.emp('Aurora Inventada'); b bigint := pg_temp.emp('Cintilante');
+begin  -- o endereço foi de uma conta e depois da outra, e as duas foram juntadas: a vaga é do sinal bom, não do que tem a prova excluída
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 4);
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  perform banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes where empresa_id = a), 'recusada', 'Pessoa Inventada');
+  perform pg_temp.liga('Cintilante', 'portal_solides', 'aurora-inventada');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 2);
+  perform pg_temp.quer(pg_temp.vivos('Cintilante') = 1 and pg_temp.todos() = 2, 'preparo');
+  perform banco_central.juntar_empresas(b, a, 'é a mesma', 'Pessoa Inventada');
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga()));
+  perform pg_temp.quer(r ->> 'conhecida' = '1' and r ->> 'prova_excluida' is null and r ->> 'sinais_encerrados' = '0' and pg_temp.vivos('Cintilante') = 1, 'o sinal bom saiu: ' || r::text);
+end $$;
+create function pg_temp.caso_q4() returns void language plpgsql as $$
+declare r jsonb;
+begin  -- duas cargas no mesmo dia, e a prova excluída entre elas
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()));
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga()));
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '1' and pg_temp.vivos() = 0, 'a exclusão não teve efeito no mesmo dia: ' || r::text);
+end $$;
+create function pg_temp.caso_q5() returns void language plpgsql as $$
+declare r jsonb;
+begin  -- a única prova foi excluída e a fonte falhou: a tela não espera a fonte voltar
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 2);
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  r := pg_temp.carga('[]', 0, pg_temp.lista(pg_temp.lida('portal_solides', 'falhou')));
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '1' and pg_temp.vivos() = 0 and pg_temp.tela() is null, 'o link excluído segue na tela: ' || coalesce(pg_temp.tela(), 'nada') || r::text);
+end $$;
+create function pg_temp.caso_q6() returns void language plpgsql as $$
+declare r jsonb; duas jsonb := pg_temp.lista(pg_temp.lida(), pg_temp.lida('portal_site_empresa'));
+  outra jsonb := pg_temp.site('{"identificador": "zinco-inventado.com.br", "empresa": "Zinco Qualquer", "link": "https://zinco-inventado.com.br/vagas/1"}');
+begin  -- a prova excluída é de uma vaga que segue na lista, ao lado de uma ilegível; a outra prova é de um site lido por inteiro, de onde a vaga saiu
+  perform pg_temp.liga('Aurora Inventada', 'portal_site_empresa', 'aurorainventada.com.br');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.site()), 2, duas);
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.site()), 1, duas);
+  perform pg_temp.quer(pg_temp.todos() = 1 and pg_temp.vivos() = 1 and pg_temp.tela() = 'https://www.aurorainventada.com.br/vagas/analista-de-marketing', 'preparo: ' || coalesce(pg_temp.tela(), 'nada'));
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator rh@exemplo.test"}'), outra), 0, duas);
+  perform pg_temp.quer(r ->> 'prova_excluida' = '1' and r ->> 'sinais_encerrados' = '1' and pg_temp.vivos() = 0, 'a vaga da prova excluída segurou o sinal: ' || r::text);
+end $$;
+create function pg_temp.caso_q7() returns void language plpgsql as $$
+declare r jsonb;
+begin  -- a prova da tela foi excluída, e a carga seguinte, do mesmo dia, lê a lista inteira sem a vaga da outra prova
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "201"}', 4)));
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga()));
+  perform pg_temp.quer(r ->> 'prova_excluida' = '1' and r ->> 'sinais_encerrados' = '1' and pg_temp.vivos() = 0, 'a exclusão não teve efeito no mesmo dia: ' || r::text);
+end $$;
+create function pg_temp.caso_q8() returns void language plpgsql as $$
+declare r jsonb; o bigint := pg_temp.liga('Aurora Inventada', 'portal_solides', 'aurora-filial'); u bigint := pg_temp.liga('Aurora Inventada', 'portal_solides', 'aurora-sul');
+begin  -- duas vagas, cada uma republicada em outro endereço da conta; depois um é recusado e a ligação do outro é excluída
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"identificador": "aurora-filial", "numero": "900"}', 3),
+    pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'), pg_temp.vaga('{"identificador": "aurora-sul", "numero": "901", "titulo": "Redator"}', 3)), 2);
+  perform pg_temp.quer(pg_temp.todos() = 2 and pg_temp.provas() = 4, 'preparo');
+  perform banco_central.s16_decide_ligacao(o, 'recusada', 'Pessoa Inventada');
+  delete from banco_central.s16_ligacoes where id = u;
+  perform pg_temp.quer(pg_temp.vivos() = 2 and (select excluido_em is not null and situacao = 'confirmada' from banco_central.s16_ligacoes where id = u), 'preparo: os sinais são do primeiro endereço');
+  delete from banco_central.sinal_evidencias where url in (pg_temp.link('101'), pg_temp.link('102'));
+  r := pg_temp.carga('[]', 0, pg_temp.lista(pg_temp.lida('portal_solides', 'falhou')));
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '2' and pg_temp.vivos() = 0 and pg_temp.tela() is null, 'a prova de um endereço que não é mais da conta foi para a tela: ' || coalesce(pg_temp.tela(), 'nada') || r::text);
+end $$;
+create function pg_temp.caso_q9() returns void language plpgsql as $$
+declare p text;
+begin  -- a troca da prova excluída não mexe no descartado nem no que já saiu de vigor, também num lote de dias atrás
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "201"}', 4), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'), pg_temp.vaga('{"numero": "202", "titulo": "Redator"}', 4),
+    pg_temp.vaga('{"numero": "103", "titulo": "Jornalista"}'), pg_temp.vaga('{"numero": "203", "titulo": "Jornalista"}', 4)), 2);
+  perform banco_central.sinal_descarta((select id from banco_central.sinais where detalhes ->> 'numero' = '101'), 'não serve', 'Pessoa Inventada');
+  -- o enviado que passou da validade, e o que a rotina venceu no relógio UTC, com a validade ainda no dia
+  set local session_replication_role = replica;
+  update banco_central.sinais set situacao = 'enviado', valido_ate = pg_temp.hoje() - 1 where detalhes ->> 'numero' = '102';
+  update banco_central.sinais set situacao = 'expirado', valido_ate = pg_temp.hoje() where detalhes ->> 'numero' = '103';
+  set local session_replication_role = origin;
+  delete from banco_central.sinal_evidencias where url in (pg_temp.link('101'), pg_temp.link('102'), pg_temp.link('103'));
+  perform pg_temp.carga('[]', 2, pg_temp.lista(pg_temp.lida('portal_solides', 'falhou')));
+  select string_agg(situacao || ' ' || right(evidencia_url, 3) || ' ' || (detalhes ->> 'numero'), ',' order by id) into p from banco_central.sinais where codigo_sinal = 'S16';
+  perform pg_temp.quer(p = 'descartado 101 101,enviado 102 102,expirado 103 103', p);
+end $$;
+create function pg_temp.caso_qa() returns void language plpgsql as $$
+declare r jsonb; p text; duas jsonb := pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'));
+begin  -- a prova excluída não segura nem o acompanhar, nem o enviado
+  perform pg_temp.carga(duas, 2);
+  set local session_replication_role = replica;
+  update banco_central.sinais set situacao = case detalhes ->> 'numero' when '101' then 'acompanhar' else 'enviado' end where codigo_sinal = 'S16';
+  set local session_replication_role = origin;
+  delete from banco_central.sinal_evidencias where url in (pg_temp.link('101'), pg_temp.link('102'));
+  r := pg_temp.carga(duas);
+  select string_agg(situacao || ' ' || (pg_temp.hoje() - (detalhes ->> 'ultima_vez_vista')::date) || ' ' || (detalhes ? 'acompanhava')::text, ',' order by id) into p
+    from banco_central.sinais where codigo_sinal = 'S16';
+  perform pg_temp.quer(r ->> 'prova_excluida' = '2' and r ->> 'conhecida' is null and r ->> 'sinais_encerrados' = '2' and pg_temp.vivos() = 0
+    and p = 'expirado 2 true,enviado 2 false', p || r::text);
+end $$;
+create function pg_temp.caso_w1() returns void language plpgsql as $$
+declare r jsonb; i bigint;
+begin  -- a pessoa excluiu a prova e depois a pôs de volta: a linha viva vale, e a excluída do mesmo link não conta
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 2);
+  i := (pg_temp.sinal()).id;
+  delete from banco_central.sinal_evidencias where sinal_id = i;
+  insert into banco_central.sinal_evidencias (sinal_id, fonte, url, trecho, data_lida, fonte_da_data)
+  select sinal_id, fonte, url, trecho, data_lida, fonte_da_data from banco_central.sinal_evidencias where sinal_id = i;
+  perform pg_temp.quer(pg_temp.provas() = 2, 'preparo');
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga()));
+  perform pg_temp.quer(r ->> 'conhecida' = '1' and r ->> 'prova_excluida' is null and r ->> 'sinais_encerrados' = '0' and r ->> 'evidencias_novas' = '0'
+    and pg_temp.vivos() = 1 and pg_temp.tela() = pg_temp.link('101'), 'a prova posta de volta não valeu: ' || r::text);
+end $$;
+create function pg_temp.caso_j3() returns void language plpgsql as $$
+declare r jsonb; a bigint := pg_temp.emp('Aurora Inventada'); b bigint := pg_temp.emp('Cintilante');
+begin  -- como o q3, com o sinal mais antigo descartado por uma pessoa: a vaga é do sinal bom da outra conta
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 4);
+  perform banco_central.sinal_descarta((pg_temp.sinal()).id, 'não serve', 'Pessoa Inventada');
+  perform banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes where empresa_id = a), 'recusada', 'Pessoa Inventada');
+  perform pg_temp.liga('Cintilante', 'portal_solides', 'aurora-inventada');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 2);
+  perform pg_temp.quer(pg_temp.vivos('Cintilante') = 1 and pg_temp.todos() = 2, 'preparo');
+  perform banco_central.juntar_empresas(b, a, 'é a mesma', 'Pessoa Inventada');
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga()));
+  perform pg_temp.quer(r ->> 'conhecida' = '1' and r ->> 'sinal_descartado' is null and r ->> 'sinais_encerrados' = '0' and pg_temp.vivos('Cintilante') = 1, 'o sinal bom saiu: ' || r::text);
+  perform pg_temp.quer((select count(*) = 1 from banco_central.sinais where codigo_sinal = 'S16' and situacao = 'descartado'), 'o descartado mudou');
+end $$;
+create function pg_temp.caso_j4() returns void language plpgsql as $$
+declare r jsonb; p text; a bigint := pg_temp.emp('Aurora Inventada'); b bigint := pg_temp.emp('Cintilante'); duas jsonb := pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'));
+begin  -- o sinal mais antigo já saiu de vigor e o da outra conta foi enviado: a vaga é do que está em vigor
+  perform pg_temp.carga(duas, 4);
+  perform banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes where empresa_id = a), 'recusada', 'Pessoa Inventada');
+  perform pg_temp.liga('Cintilante', 'portal_solides', 'aurora-inventada');
+  perform pg_temp.carga(duas, 2);
+  perform banco_central.juntar_empresas(b, a, 'é a mesma', 'Pessoa Inventada');
+  -- os dois mais antigos: um que a rotina venceu no relógio UTC, com a validade ainda no dia; o outro vencido e ainda não marcado
+  set local session_replication_role = replica;
+  update banco_central.sinais set situacao = case detalhes ->> 'numero' when '101' then 'expirado' else 'novo' end, detalhes = detalhes - 'encerrada_em',
+         valido_ate = case detalhes ->> 'numero' when '101' then pg_temp.hoje() else pg_temp.hoje() - 1 end
+   where codigo_sinal = 'S16' and (detalhes ->> 'primeira_vez_vista')::date = pg_temp.hoje() - 4;
+  update banco_central.sinais set situacao = 'enviado' where codigo_sinal = 'S16' and (detalhes ->> 'primeira_vez_vista')::date = pg_temp.hoje() - 2;
+  set local session_replication_role = origin;
+  r := pg_temp.carga(duas);
+  select string_agg(situacao || ' ' || (pg_temp.hoje() - (detalhes ->> 'ultima_vez_vista')::date), ',' order by id) into p from banco_central.sinais where codigo_sinal = 'S16';
+  perform pg_temp.quer(r ->> 'conhecida' = '2' and r ->> 'sinais_encerrados' = '0' and p = 'expirado 4,novo 4,enviado 0,enviado 0', p || r::text);
+end $$;
+create function pg_temp.caso_v9() returns void language plpgsql as $$
+declare o bigint; duas jsonb := pg_temp.lista(pg_temp.lida(), pg_temp.lida('portal_site_empresa')); u text := 'https://vagas.aurorainventada.com.br/vagas/redator';
+  pelo_dominio jsonb := pg_temp.site(jsonb_build_object('titulo', 'Redator', 'link', u));
+  pelo_subdominio jsonb := pg_temp.site(jsonb_build_object('titulo', 'Redator', 'link', u, 'identificador', 'vagas.aurorainventada.com.br'));
+begin  -- o domínio e um subdomínio dele são endereços confirmados da conta, e o mesmo link passa a vir pelo segundo
+  perform pg_temp.liga('Aurora Inventada', 'portal_site_empresa', 'aurorainventada.com.br');
+  perform pg_temp.carga(pg_temp.lista(pelo_dominio), 1, duas);
+  perform pg_temp.quer((pg_temp.sinal()).detalhes ->> 'identificador' = 'aurorainventada.com.br', 'preparo');
+  o := pg_temp.liga('Aurora Inventada', 'portal_site_empresa', 'vagas.aurorainventada.com.br');
+  perform pg_temp.carga(pg_temp.lista(pelo_subdominio), 0, duas);
+  perform pg_temp.quer(pg_temp.todos() = 1 and (pg_temp.sinal()).detalhes ->> 'identificador' = 'vagas.aurorainventada.com.br', 'o sinal guarda o primeiro endereço: ' || ((pg_temp.sinal()).detalhes ->> 'identificador'));
+  perform pg_temp.carga(pg_temp.lista(pelo_dominio, pelo_subdominio), 0, duas);
+  perform pg_temp.quer((pg_temp.sinal()).detalhes ->> 'identificador' = 'vagas.aurorainventada.com.br', 'vindo pelos dois, trocou o que guardava');
+  perform banco_central.s16_decide_ligacao(o, 'recusada', 'Pessoa Inventada');
+  perform pg_temp.quer(pg_temp.vivos() = 0, 'recusar o endereço da vaga não tirou o sinal na hora');
+end $$;
+create function pg_temp.caso_va() returns void language plpgsql as $$
+declare r jsonb; s banco_central.sinais; o bigint; u text := 'https://vagas.aurorainventada.com.br/vagas/analista.html';
+begin  -- a prova da tela foi excluída e nenhuma fonte foi lida: entra a outra prova, que é de dois endereços confirmados da conta
+  perform pg_temp.liga('Aurora Inventada', 'portal_site_empresa', 'aurorainventada.com.br');
+  o := pg_temp.liga('Aurora Inventada', 'portal_site_empresa', 'vagas.aurorainventada.com.br');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.site(jsonb_build_object('titulo', 'ANALISTA DE MARKETING', 'link', u))), 2, pg_temp.lista(pg_temp.lida(), pg_temp.lida('portal_site_empresa')));
+  perform pg_temp.quer(pg_temp.todos() = 1 and pg_temp.tela() = pg_temp.link('101'), 'preparo');
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  r := pg_temp.carga('[]', 0, pg_temp.lista(pg_temp.lida('portal_solides', 'falhou'), pg_temp.lida('portal_site_empresa', 'falhou')));
+  s := pg_temp.sinal();
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '0' and pg_temp.vivos() = 1 and pg_temp.tela() = u and s.fonte = 'portal_site_empresa' and s.fontes_extra = '{portal_solides}'
+    and s.evidencia_trecho = 'ANALISTA DE MARKETING (Curitiba/PR)' and s.detalhes ->> 'identificador' = 'vagas.aurorainventada.com.br' and not s.detalhes ? 'numero',
+    coalesce(pg_temp.tela(), 'nada') || to_jsonb(s)::text || r::text);
+  perform banco_central.s16_decide_ligacao(o, 'recusada', 'Pessoa Inventada');
+  perform pg_temp.quer(pg_temp.vivos() = 0, 'recusar o endereço da prova que entrou não tirou o sinal');
+end $$;
+create function pg_temp.caso_ea() returns void language plpgsql as $$
+declare f text; nova jsonb := pg_temp.lista(pg_temp.vaga('{"numero": "201"}', 5));
+begin  -- o sinal encerrou; a vaga volta num lote já vencido e, depois, chega um lote mais antigo que o dia em que ele encerrou
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga('{}', 86)), 4);
+  perform pg_temp.carga('[]', 2);
+  perform pg_temp.quer((pg_temp.sinal()).situacao = 'expirado' and (pg_temp.sinal()).detalhes ->> 'encerrada_em' = (pg_temp.hoje() - 2)::text, 'preparo');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga('{}', 92)), 2);
+  perform pg_temp.quer((pg_temp.sinal()).situacao = 'expirado' and (pg_temp.sinal()).detalhes ->> 'encerrada_em' = (pg_temp.hoje() - 2)::text, 'o lote vencido apagou o dia em que o sinal encerrou');
+  perform pg_temp.carga(nova, 3);
+  perform pg_temp.quer((pg_temp.sinal()).situacao = 'expirado' and pg_temp.vivos() = 0, 'o lote antigo reabriu o sinal');
+  -- a vaga que volta de verdade reabre, e o dia em que ele encerrou sai
+  perform pg_temp.carga(nova);
+  perform pg_temp.quer(pg_temp.vivos() = 1 and pg_temp.todos() = 1 and not (pg_temp.sinal()).detalhes ? 'encerrada_em', 'a volta: ' || to_jsonb(pg_temp.sinal())::text);
+  f := pg_temp.foto();
+  perform pg_temp.carga(nova);
+  perform pg_temp.quer(f = pg_temp.foto(), 'a repetição do lote mudou algo');
+end $$;
+create function pg_temp.caso_eb() returns void language plpgsql as $$
+declare r jsonb;
+begin  -- link de site que termina em .html ou em barra: a prova segura o sinal quando o site não foi lido
+  perform pg_temp.liga('Aurora Inventada', 'portal_site_empresa', 'aurorainventada.com.br');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.site('{"titulo": "Redator", "link": "https://www.aurorainventada.com.br/vagas/redator.html"}'),
+    pg_temp.site('{"titulo": "Jornalista", "link": "https://www.aurorainventada.com.br/vagas/jornalista/"}')), 2, pg_temp.lista(pg_temp.lida(), pg_temp.lida('portal_site_empresa')));
+  perform pg_temp.quer(pg_temp.vivos() = 2, 'preparo');
+  r := pg_temp.carga('[]', 0, pg_temp.lista(pg_temp.lida(), pg_temp.lida('portal_site_empresa', 'falhou')));
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '0' and pg_temp.vivos() = 2, 'o site não foi lido e o sinal saiu: ' || r::text);
+end $$;
+create function pg_temp.caso_ec() returns void language plpgsql as $$
+declare r jsonb;
+begin  -- a ligação foi excluída por uma pessoa, sem recusa: o endereço não é mais da conta e não segura o sinal
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 2);
+  delete from banco_central.s16_ligacoes where empresa_id = pg_temp.emp('Aurora Inventada');
+  perform pg_temp.quer((select excluido_em is not null and situacao = 'confirmada' from banco_central.s16_ligacoes where empresa_id = pg_temp.emp('Aurora Inventada')) and pg_temp.vivos() = 1, 'preparo');
+  r := pg_temp.carga('[]', 0, pg_temp.lista(pg_temp.lida('portal_solides', 'falhou')));
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '1' and pg_temp.vivos() = 0, 'a ligação excluída segurou o sinal: ' || r::text);
+end $$;
+create function pg_temp.caso_t3() returns void language plpgsql as $$
+declare q text := $q$select string_agg(e.nome || '=' || l.situacao || '/' || coalesce(l.vagas::text, '-') || '/' || (pg_temp.hoje() - l.lida_em), ' ' order by e.nome)
+    from banco_central.s16_leituras l join banco_central.empresas e on e.id = l.empresa_id where e.nome in ('Aurora Inventada', 'Cintilante') and l.fonte = 'portal_solides' and l.excluido_em is null$q$; p text;
+begin  -- a conta com dois endereços, e a que ficou fora do lote
+  perform pg_temp.liga('Aurora Inventada', 'portal_solides', 'aurora-filial');
+  perform pg_temp.liga('Cintilante', 'portal_solides', 'cintilante');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 3);
+  execute q into p;
+  perform pg_temp.quer(p = 'Aurora Inventada=lista_com_vagas/1/3 Cintilante=lista_zero_vaga/0/3', 'preparo: ' || p);
+  -- só um dos dois endereços da Aurora veio no lote: a conta entra na leitura; a Cintilante, que não veio, fica como estava
+  perform pg_temp.carga('[]', 2, pg_temp.lista(pg_temp.lida('portal_solides', 'recusou', 'aurora-inventada')));
+  execute q into p;
+  perform pg_temp.quer(p = 'Aurora Inventada=site_recusou/-/2 Cintilante=lista_zero_vaga/0/3', 'um endereço no lote e o outro fora: ' || p);
+  -- um endereço recusou e o outro foi lido: a conta recusou
+  perform pg_temp.carga('[]', 1, pg_temp.lista(pg_temp.lida('portal_solides', 'recusou', 'aurora-inventada'), pg_temp.lida('portal_solides', 'lida', 'aurora-filial')));
+  execute q into p;
+  perform pg_temp.quer(p = 'Aurora Inventada=site_recusou/-/1 Cintilante=lista_zero_vaga/0/3', 'um recusou e o outro foi lido: ' || p);
+  perform pg_temp.quer(pg_temp.vivos() = 1, 'a leitura parcial encerrou o sinal');
+end $$;
+create function pg_temp.caso_x2() returns void language plpgsql as $$
+declare n int; p text; r jsonb; duas jsonb := pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'));
+  q text := $q$select string_agg(situacao || ' ' || (detalhes ? 'acompanhava')::text, ',' order by id) from banco_central.sinais where codigo_sinal = 'S16'$q$;
+begin  -- a rotina que vence os sinais é de todo o motor: segue fechada como era, e guarda o acompanhar
+  perform pg_temp.quer((select not f.prosecdef and f.proconfig = array['search_path=""'] from pg_proc f where f.oid = 'banco_central.sinais_expira()'::regprocedure)
+    and not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) x(papel) where has_function_privilege(x.papel, 'banco_central.sinais_expira()', 'execute')), 'a função abriu');
+  perform pg_temp.carga(duas, 2);
+  update banco_central.sinais set situacao = 'acompanhar' where detalhes ->> 'numero' = '101';
+  update banco_central.sinais set valido_ate = current_date - 1 where codigo_sinal = 'S16';
+  n := banco_central.sinais_expira();
+  execute q into p;
+  perform pg_temp.quer(n >= 2 and p = 'expirado true,expirado false' and pg_temp.vivos() = 0, 'a rotina: ' || n || ' ' || p);
+  r := pg_temp.carga(duas);
+  execute q into p;
+  perform pg_temp.quer(p = 'acompanhar false,novo false' and pg_temp.vivos() = 2, 'a vaga que volta: ' || p || r::text);
+end $$;
+create function pg_temp.caso_x3() returns void language plpgsql as $$
+declare p text; antes jsonb;
+begin  -- a rotina só escreve a marca: o resto do detalhes fica como era, e o que não é objeto não é tocado
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'),
+    pg_temp.vaga('{"numero": "103", "titulo": "Revisor"}'), pg_temp.vaga('{"numero": "104", "titulo": "Editor"}')), 2);
+  update banco_central.sinais set situacao = 'acompanhar' where detalhes ->> 'numero' in ('101', '103');
+  select detalhes into antes from banco_central.sinais where detalhes ->> 'numero' = '101';
+  update banco_central.sinais set detalhes = '["solto"]' where detalhes ->> 'numero' in ('103', '104');
+  update banco_central.sinais set valido_ate = current_date - 1 where codigo_sinal = 'S16';
+  perform banco_central.sinais_expira();
+  select string_agg(situacao || ' ' || case when jsonb_typeof(detalhes) <> 'object' then detalhes::text when detalhes - 'acompanhava' = antes then 'igual'
+           else (detalhes ? 'acompanhava')::text end, ',' order by id) into p from banco_central.sinais where codigo_sinal = 'S16';
+  perform pg_temp.quer(p = 'expirado igual,expirado false,expirado ["solto"],expirado ["solto"]', 'a rotina: ' || p);
+  perform pg_temp.quer((select detalhes -> 'acompanhava' = 'true' from banco_central.sinais where detalhes ->> 'numero' = '101'), 'a marca');
+end $$;
+create function pg_temp.caso_vb() returns void language plpgsql as $$
+declare s banco_central.sinais;
+begin  -- a prova da tela foi excluída e o lote traz outra: entra a que veio no lote, não a mais nova das guardadas
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "201"}', 4), pg_temp.vaga('{"numero": "301"}', 3)), 1);
+  perform pg_temp.quer(pg_temp.todos() = 1 and pg_temp.provas() = 3 and pg_temp.tela() = pg_temp.link('101'), 'preparo');
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "201"}', 4)));
+  s := pg_temp.sinal();
+  perform pg_temp.quer(pg_temp.vivos() = 1 and pg_temp.tela() = pg_temp.link('201') and s.detalhes ->> 'numero' = '201', 'a tela: ' || coalesce(pg_temp.tela(), 'nada'));
+end $$;
+create function pg_temp.caso_ed() returns void language plpgsql as $$
+declare r jsonb; f text;
+begin  -- o enviado que já encerrou não encerra de novo num lote mais antigo: o dia do fim recuaria, e a repetição do lote o reabriria
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 4);
+  set local session_replication_role = replica;
+  update banco_central.sinais set situacao = 'enviado' where codigo_sinal = 'S16';
+  set local session_replication_role = origin;
+  r := pg_temp.carga('[]', 0);
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '1' and pg_temp.vivos() = 0 and (pg_temp.sinal()).situacao = 'enviado'
+    and (pg_temp.sinal()).detalhes ->> 'encerrada_em' = pg_temp.hoje()::text, 'preparo: ' || r::text);
+  f := pg_temp.foto();
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 2);
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '0' and f = pg_temp.foto(), 'o lote antigo mexeu no enviado que já tinha encerrado: ' || r::text);
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga()), 2);
+  perform pg_temp.quer(pg_temp.vivos() = 0 and f = pg_temp.foto(), 'a repetição do lote antigo reabriu o sinal');
+end $$;
+create function pg_temp.caso_ee() returns void language plpgsql as $$
+declare r jsonb;
+begin  -- a prova da tela foi excluída, e chega um lote mais antigo que a última vez em que o sinal foi visto: a tela troca, o sinal segue
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "201"}', 4)));
+  delete from banco_central.sinal_evidencias where url = pg_temp.link('101');
+  r := pg_temp.carga('[]', 1);
+  perform pg_temp.quer(r ->> 'sinais_encerrados' = '0' and pg_temp.vivos() = 1 and pg_temp.tela() = pg_temp.link('201'), 'o lote antigo: ' || coalesce(pg_temp.tela(), 'nada') || r::text);
+end $$;
+create function pg_temp.caso_j5() returns void language plpgsql as $$
+declare r jsonb;
+begin  -- a vaga do sinal descartado não vira prova do outro sinal da conta com o mesmo título
+  perform pg_temp.carga(pg_temp.lista(pg_temp.vaga('{}', 88)), 4);
+  perform banco_central.sinal_descarta((pg_temp.sinal()).id, 'não serve', 'Pessoa Inventada');
+  update banco_central.sinais set data = data - 3 where codigo_sinal = 'S16';  -- 91 dias antes de hoje: a próxima já é outro sinal
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga('{"numero": "201"}', 0)));
+  perform pg_temp.quer(r ->> 'nova' = '1' and pg_temp.todos() = 2, 'preparo: ' || r::text);
+  r := pg_temp.carga(pg_temp.lista(pg_temp.vaga('{}', 88), pg_temp.vaga('{"numero": "201"}', 0)));
+  perform pg_temp.quer(r ->> 'sinal_descartado' = '1' and r ->> 'conhecida' = '1' and r ->> 'evidencias_novas' = '0' and pg_temp.provas() = 2,
+    'a vaga do descartado virou prova do outro: ' || r::text);
+end $$;
+create function pg_temp.caso_j6() returns void language plpgsql as $$
+declare r jsonb; a bigint := pg_temp.emp('Aurora Inventada'); b bigint := pg_temp.emp('Cintilante');
+  duas jsonb := pg_temp.lista(pg_temp.lida(), pg_temp.lida('portal_site_empresa')); u text := 'https://vagas.aurorainventada.com.br/vagas/redator';
+  pelo_dominio jsonb := pg_temp.site(jsonb_build_object('titulo', 'Redator', 'link', u));
+  outra jsonb := pg_temp.site('{"titulo": "Redator", "link": "https://www.aurorainventada.com.br/vagas/redator-2"}');
+  pelo_subdominio jsonb := pg_temp.site(jsonb_build_object('titulo', 'Redator', 'link', u, 'identificador', 'vagas.aurorainventada.com.br'));
+begin  -- como o q3, com o sinal da prova excluída ainda em vigor por outra vaga: a vaga é do sinal bom
+  perform pg_temp.liga('Aurora Inventada', 'portal_site_empresa', 'aurorainventada.com.br');
+  perform pg_temp.liga('Cintilante', 'portal_site_empresa', 'vagas.aurorainventada.com.br');
+  perform pg_temp.carga(pg_temp.lista(pelo_dominio, outra, pelo_subdominio), 2, duas);
+  perform pg_temp.quer(pg_temp.vivos() = 1 and pg_temp.vivos('Cintilante') = 1 and pg_temp.provas() = 3
+    and (pg_temp.sinal()).id < (pg_temp.sinal('Cintilante')).id, 'preparo: ' || pg_temp.provas());
+  delete from banco_central.sinal_evidencias e using banco_central.sinais g where g.id = e.sinal_id and g.empresa_id = a and e.url = u;
+  perform banco_central.juntar_empresas(b, a, 'é a mesma', 'Pessoa Inventada');
+  r := pg_temp.carga(pg_temp.lista(outra, pelo_subdominio), 0, duas);
+  perform pg_temp.quer(r ->> 'conhecida' = '2' and r ->> 'prova_excluida' is null and r ->> 'sinais_encerrados' = '0' and pg_temp.vivos('Cintilante') = 2,
+    'o sinal bom saiu: ' || r::text);
 end $$;
 
 create function pg_temp.roda(k text) returns void language plpgsql as $$
