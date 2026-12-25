@@ -23,7 +23,7 @@
 --      a ficha de onde o texto nasceu não é descartada nem muda de natureza (MB031); ficha descartada não muda (MB030)
 --   f4 a carga das peças do planejamento: entram como fichas abertas e incompletas, repetir não duplica, e só o dono roda
 --   t1 o rascunho nunca é barrado: salva vazio, sem ficha completa, sem checagem; só o que veio muda; o texto entra
---      como veio; o sha acompanha o conteúdo
+--      como veio; o sha acompanha o conteúdo (o campo pela metade está no c2)
 --   t2 gravação que chegou depois de outra é recusada (MB020) e nada muda
 --   t3 histórico de versões: outra pessoa, ou o pedido da tela, abre a versão seguinte; a lista mostra a atual e de quem é
 --   t4 aviso de quem está editando: cada um vê o outro, sair tira, e quem some há mais de 2 minutos sai do aviso
@@ -58,6 +58,22 @@
 --      (MB092), endereço, data e hora travam na publicação (MB093)
 --   n1 números: o que falta para ter fonte, exemplo de conta sem fonte, e onde cada número é usado
 --   l1 leituras da tela: lista sem o corpo, texto inexistente, links nos dois sentidos, registro sem conteúdo de texto
+--   c1 a ficha de notícia da casa que vira outro tipo depois de o texto nascer: recebe a decisão "novo" (só ela, e só
+--      uma vez), segue no mesmo texto, e o texto publica com o link que o tipo novo pede
+--   c2 o rascunho guarda o campo pela metade: pergunta sem resposta, lista de perguntas vazia (vira nulo), grupo, guia,
+--      serviço, autor e imagem fora do formato; o pedido cobra o formato (MB016, com os campos no detalhe) e a
+--      importação também (23514)
+--   c3 a imagem removida volta no mesmo caminho, como imagem nova, e serve de capa; entre as que valem, o caminho é único
+--   c4 a conclusão que não consegue repetir a troca do link no banco não aborta e marca a origem para conferência,
+--      com o sha que o banco conhecia: a troca que passaria do tamanho do corpo, e a origem que mudou no ar no meio;
+--      e a publicação da origem que termina depois de a troca chegar também marca
+--   c5 cancelar: na fila não marca; a retomada pela mesma execução renova o prazo de 30 minutos; cancelado com a
+--      publicação em andamento, o texto fica marcado para conferência e o endereço não muda (MB073) até uma
+--      publicação terminar
+--   c6 duas trocas aceitas no mesmo trecho da mesma origem (MB052), antes e depois de a primeira ir ao site; link
+--      recusado, outra origem e outro trecho não são barrados
+--   c7 link aceito para texto que já está no ar e não mudou: o pedido sai só para levar o link; sem link, MB012
+--   c8 o link que já foi ao site não volta a valer, mesmo com o trecho de antes ainda no texto de origem
 
 create function pg_temp.como(p_sql text, p_papel text, p_sub uuid) returns text
 language plpgsql
@@ -120,6 +136,55 @@ create function pg_temp.fim(p text) returns text language sql as $$
   select case when p = '' then 'ok' else 'FALHOU:' || p end
 $$;
 
+-- Para os casos c1 a c8: atalhos do caminho que os casos de cima fazem passo a passo.
+-- importa, como o dono, um texto que já está no ar
+create function pg_temp.imp(p_endereco text, p_corpo text) returns bigint language plpgsql as $$
+begin
+  return (blog.importar_do_site(p_endereco, jsonb_build_object('titulo', 'Texto ' || p_endereco, 'corpo', p_corpo, 'publicado', '2025-03-10'),
+                                repeat('a', 40)) ->> 'texto')::bigint;
+end $$;
+-- como a conta um: ficha completa do tipo dado, a decisão "novo" se o tipo pede, o texto e o endereço
+create function pg_temp.novo(p_endereco text, p_tipo text) returns bigint language plpgsql as $$
+declare f bigint; j jsonb;
+begin
+  f := pg_temp.n(pg_temp.m1(format('select blog.salvar_ficha(null, %L)', jsonb_build_object(
+    'titulo_provisorio', 'Texto ' || p_endereco, 'perguntas', jsonb_build_array('Pergunta de teste?'), 'termo_principal', 'termo de teste',
+    'tipo_texto', p_tipo, 'natureza', 'novo', 'leitor', 'Pessoa de teste', 'momento', 'Quando está testando', 'pagina_principal', '/guia-de-teste/',
+    'pagina_destino', '/servico-de-teste/', 'angulo', 'Ângulo de teste', 'prova', 'Prova de teste')::text)));
+  if p_tipo <> 'noticia_da_casa' then
+    perform pg_temp.m1(format($q$select blog.registrar_decisao_parecido(%s, 'novo')$q$, f));
+  end if;
+  j := pg_temp.js(pg_temp.m1(format('select blog.criar_texto(%s)', f)));
+  perform pg_temp.m1(format('select blog.definir_endereco(%s, %L)', j ->> 'texto', p_endereco));
+  return (j ->> 'texto')::bigint;
+end $$;
+-- como a conta um: salva p_campos na versão atual, registra a checagem (sem itens), assina a leitura e pede a publicação.
+-- Devolve o que o pedido devolveu, ou o erro dele (o detalhe fica em ensaio.detalhe).
+create function pg_temp.pedir(p_texto bigint, p_modo text, p_campos text default '{}') returns text language plpgsql as $$
+declare j jsonb; v bigint; rv integer; c bigint;
+begin
+  select x.id, x.revisao into v, rv from blog.versoes x join blog.textos t on t.versao_atual_id = x.id where t.id = p_texto;
+  j := pg_temp.js(pg_temp.m1(format('select blog.salvar_rascunho(%s, %s, %s, %L)', p_texto, v, rv, p_campos)));
+  if j ? 'nao_e_json' then return 'ao salvar: ' || (j ->> 'nao_e_json'); end if;
+  c := pg_temp.n(pg_temp.m1(format($q$select blog.registrar_checagem(%s, %s, %L, 'regras-3', '[]')$q$, j ->> 'versao', j ->> 'revisao', p_modo)));
+  perform pg_temp.m1(format($q$select blog.assinar_leitura(%s, '{}', 'Pessoa de Teste Um')$q$, c));
+  return pg_temp.m1(format('select blog.pedir_publicacao(%s, %s, %L, %L)', p_texto, j ->> 'versao', p_modo,
+                           case when p_modo = 'texto' then 'Mudança de teste.' end));
+end $$;
+-- como a conta um: sugere a troca de frase no texto de origem, apontando para o texto de destino
+create function pg_temp.link(p_de bigint, p_para bigint, p_antes text, p_depois text) returns bigint language plpgsql as $$
+begin
+  return pg_temp.n(pg_temp.m1(format('select blog.sugerir_link(%L)', jsonb_build_object(
+    'de_texto', p_de, 'para_texto', p_para, 'trecho_antes', p_antes, 'trecho_depois', p_depois, 'por_maquina', true)::text)));
+end $$;
+-- como o robô: pega o pedido aberto do texto, e conclui um pedido com os links que o site recebeu
+create function pg_temp.pegar(p_texto bigint, p_execucao text) returns jsonb language plpgsql as $$
+begin return pg_temp.js(pg_temp.robo(format('select blog_publicacao.pegar_pedido(%s, %L)', p_texto, p_execucao))); end $$;
+create function pg_temp.concluir(p_pedido bigint, p_links text default '[]', p_arquivo_sha text default repeat('d', 40)) returns jsonb language plpgsql as $$
+begin
+  return pg_temp.js(pg_temp.robo(format($q$select blog_publicacao.concluir_pedido(%s, repeat('c', 40), %L, %L)$q$, p_pedido, p_arquivo_sha, p_links)));
+end $$;
+
 do $t$
 declare
   r jsonb := '{}'::jsonb;
@@ -144,6 +209,7 @@ declare
   pt bigint; ps bigint; ps2 bigint; ps3 bigint; pn bigint; pu bigint;
   ox bigint; ov bigint; yx bigint; yv bigint; f6 bigint; l6 bigint; c6 bigint; p6 bigint; po bigint;
   n1 bigint; uso1 bigint; uso2 bigint;
+  ca bigint; cb bigint; cc bigint; cd bigint; cv bigint; cf bigint; cl bigint; cl2 bigint; cl3 bigint; cp bigint; cp2 bigint; ci bigint; ci2 bigint;
   chamadas constant text[] := array[
     $q$select blog.salvar_ficha(null, '{}')$q$,
     $q$select blog.registrar_decisao_parecido(1, 'novo')$q$,
@@ -483,8 +549,8 @@ begin
   j := pg_temp.js(pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, 4, '{"teve_ia":false}')$q$, tx, v1)));
   f := f || pg_temp.eh('o sha é só do que vai ao arquivo', (j ->> 'conteudo_sha256' = y)::text, 'true')
          || pg_temp.eh('campo desconhecido', pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, 5, '{"endereco":"x"}')$q$, tx, v1)), 'ERRO 22023')
-         || pg_temp.eh('grupo com espaço', pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, 5, '{"grupo":"Com Espaço"}')$q$, tx, v1)), 'ERRO 23514')
-         || pg_temp.eh('faq fora do formato', pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, 5, '{"faq":[{"pergunta":"P?","resposta":"R","outra":"x"}]}')$q$, tx, v1)), 'ERRO 23514')
+         || pg_temp.eh('grupo maior que o limite', pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, 5, '{"grupo":"%s"}')$q$, tx, v1, repeat('g', 61))), 'ERRO 22023')
+         || pg_temp.eh('pergunta com chave que não existe', pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, 5, '{"faq":[{"pergunta":"P?","resposta":"R","outra":"x"}]}')$q$, tx, v1)), 'ERRO 23514')
          || pg_temp.eh('campos não vêm num objeto', pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, 5, '[]')$q$, tx, v1)), 'ERRO 22023')
          || pg_temp.eh('texto inexistente', pg_temp.m1($q$select blog.salvar_rascunho(999999, 1, 1, '{}')$q$), 'ERRO P0002');
   j := pg_temp.js(pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, 5, '{"faq":[{"pergunta":"Pergunta de teste?","resposta":"Resposta de teste."}]}')$q$, tx, v1)));
@@ -1200,6 +1266,252 @@ begin
   select count(*)::text into x from blog.registro g where (g.por = 'conta') <> (g.usuario is not null and g.email like '%@motim.cc');
   f := f || pg_temp.eh('toda linha de conta tem a conta', x, '0');
   r := r || jsonb_build_object('l1', pg_temp.fim(f));
+
+  -- c1: a ficha de notícia da casa que vira outro tipo depois de o texto nascer
+  cf := pg_temp.n(pg_temp.m1($q$select blog.salvar_ficha(null, '{"titulo_provisorio":"Notícia que vira definição","tipo_texto":"noticia_da_casa","natureza":"novo","angulo":"Ângulo de teste","prova":"Prova de teste"}')$q$));
+  j := pg_temp.js(pg_temp.m1(format('select blog.criar_texto(%s)', cf)));
+  ca := (j ->> 'texto')::bigint;
+  f := pg_temp.eh('a notícia nasce sem decisão', (ca > 0)::text, 'true')
+    || pg_temp.eh('a ficha vira definição', pg_temp.m1(format($q$select blog.salvar_ficha(%s, '{"tipo_texto":"definicao","perguntas":["Pergunta de teste?"],"termo_principal":"termo de teste","leitor":"Pessoa de teste","momento":"Quando está testando","pagina_principal":"/guia-de-teste/","pagina_destino":"/servico-de-teste/"}')$q$, cf)), cf::text);
+  j := pg_temp.js(pg_temp.m1(format('select blog.ler_ficha(%s)', cf)));
+  f := f || pg_temp.eh('só falta a decisão', concat_ws('|', j ->> 'falta', j ->> 'completa'), '["decisao_sobre_parecido"]|false')
+         || pg_temp.eh('atualizar não vale na ficha de onde o texto nasceu', pg_temp.m1(format($q$select blog.registrar_decisao_parecido(%s, 'atualizar', %s)$q$, cf, sx)), 'ERRO MB031')
+         || pg_temp.eh('juntar também não', pg_temp.m1(format($q$select blog.registrar_decisao_parecido(%s, 'juntar', %s)$q$, cf, sx)), 'ERRO MB031')
+         || pg_temp.eh('novo vale', pg_temp.m2(format($q$select blog.registrar_decisao_parecido(%s, 'novo')$q$, cf)), '');
+  j := pg_temp.js(pg_temp.m1(format('select blog.ler_texto(%s)', ca)));
+  f := f || pg_temp.eh('a ficha segue no texto, decidida e completa',
+                       concat_ws('|', j -> 'ficha' ->> 'id', j -> 'ficha' ->> 'decisao', j -> 'ficha' ->> 'decisao_por', j -> 'ficha' ->> 'completa', j -> 'ficha' ->> 'texto_nasceu_daqui'),
+                       concat_ws('|', cf, 'novo', e_m2, 'true', 'true'))
+         || pg_temp.eh('a decisão registrada não muda', pg_temp.m1(format($q$select blog.registrar_decisao_parecido(%s, 'novo')$q$, cf)), 'ERRO MB031');
+  select concat_ws('|', g.texto_id, g.detalhe ->> 'decisao') into x from blog.registro g where g.acao = 'ficha_decisao' and (g.detalhe ->> 'ficha')::bigint = cf;
+  f := f || pg_temp.eh('a decisão fica no registro do texto', x, ca || '|novo')
+         || pg_temp.eh('endereço', pg_temp.m1(format($q$select blog.definir_endereco(%s, 'noticia-que-vira-definicao')$q$, ca)), '')
+         || pg_temp.eh('como definição, o texto pede link', pg_temp.pedir(ca, 'texto', '{"titulo":"Notícia que vira definição","corpo":"<p>Corpo de teste.</p>"}'), 'ERRO MB009');
+  cb := pg_temp.imp('origem-da-definicao', '<p>Frase da origem da definição.</p>');
+  cl := pg_temp.link(cb, ca, 'Frase da origem da definição.', 'Frase da origem da <a href="/blog/noticia-que-vira-definicao/">definição</a>.');
+  x := pg_temp.m2(format('select blog.decidir_link(%s, true)', cl));
+  j := pg_temp.js(pg_temp.pedir(ca, 'texto'));
+  cp := (j ->> 'pedido')::bigint;
+  f := f || pg_temp.eh('com o link, vira pedido', concat_ws(',', (cp > 0)::text, j ->> 'tipo'), 'true,publicar');
+  j := pg_temp.pegar(ca, 'execucao-c1');
+  j := pg_temp.concluir(cp, format('[{"id":%s}]', cl));
+  f := f || pg_temp.eh('e vai ao ar', concat_ws('|', j ->> 'situacao', j ->> 'links_aplicados', j ->> 'textos_a_conferir'), 'no_ar|1|[]');
+  j := pg_temp.js(pg_temp.m1(format('select blog.ler_ficha(%s)', cf)));
+  f := f || pg_temp.eh('a ficha fecha com a publicação', j ->> 'fechada_por', 'publicacao');
+  r := r || jsonb_build_object('c1', pg_temp.fim(f));
+
+  -- c2: o rascunho guarda o campo pela metade; o formato é cobrado no pedido e na importação
+  cc := pg_temp.novo('rascunho-pela-metade', 'noticia_da_casa');
+  select t.versao_atual_id into cv from blog.textos t where t.id = cc;
+  f := '';
+  i := 1;
+  foreach c in array array[
+    '{"corpo":"<p>Corpo novo, salvo junto com a pergunta.</p>","faq":[{"pergunta":"Pergunta ainda sem resposta?"}]}',
+    '{"faq":[{"pergunta":"Pergunta de teste?","resposta":null},{"pergunta":"","resposta":""},{}]}',
+    '{"faq":[]}',
+    '{"guia":"guia-terminada-em-hifen-","servico":"/servico-sem-a-barra","grupo":"Grupo Com Espaço","autor":"Autora de Teste","imagem":"/img/com espaço.webp"}'] loop
+    j := pg_temp.js(pg_temp.m1(format('select blog.salvar_rascunho(%s, %s, %s, %L)', cc, cv, i, c)));
+    i := i + 1;
+    f := f || pg_temp.eh('o rascunho guarda ' || c, j ->> 'revisao', i::text);
+  end loop;
+  select concat_ws('|', v.corpo, coalesce(v.faq::text, 'nulo'), v.grupo, v.guia, v.servico, v.autor, v.imagem) into x from blog.versoes v where v.id = cv;
+  f := f || pg_temp.eh('o corpo não se perde, e a lista vazia de perguntas vira nulo', x,
+                       '<p>Corpo novo, salvo junto com a pergunta.</p>|nulo|Grupo Com Espaço|guia-terminada-em-hifen-|/servico-sem-a-barra|Autora de Teste|/img/com espaço.webp');
+  -- o que nem o rascunho guarda: a lista de perguntas que não é lista de pares, e o campo maior que o limite
+  foreach c in array array[
+    '{"faq":{"pergunta":"Não é lista"}}|23514', '{"faq":["texto solto"]}|23514', '{"faq":[{"pergunta":"P?","resposta":"R","outra":"x"}]}|23514',
+    '{"faq":[{"pergunta":1}]}|23514', format('{"faq":[{"pergunta":"%s"}]}|23514', repeat('p', 501)), format('{"faq":[{"resposta":"%s"}]}|23514', repeat('r', 5001)),
+    format('{"faq":[%s]}|23514', (select string_agg('{}', ',') from generate_series(1, 21))),
+    format('{"grupo":"%s"}|22023', repeat('g', 61)), format('{"guia":"%s"}|22023', repeat('g', 151)), format('{"servico":"%s"}|22023', repeat('s', 201)),
+    format('{"autor":"%s"}|22023', repeat('a', 81)), format('{"imagem":"%s"}|22023', repeat('i', 501))] loop
+    f := f || pg_temp.eh('o rascunho recusa ' || left(c, 40), pg_temp.m1(format('select blog.salvar_rascunho(%s, %s, %s, %L)', cc, cv, i, split_part(c, '|', 1))), 'ERRO ' || split_part(c, '|', 2));
+  end loop;
+  j := pg_temp.js(pg_temp.m1(format($q$select blog.salvar_rascunho(%s, %s, %s, '{"faq":[%s]}')$q$, cc, cv, i, (select string_agg('{}', ',') from generate_series(1, 20)))));
+  f := f || pg_temp.eh('vinte perguntas cabem', j ->> 'revisao', (i + 1)::text)
+         || pg_temp.eh('o pedido cobra o formato', pg_temp.pedir(cc, 'texto', '{"titulo":"Rascunho pela metade","faq":[{"pergunta":"Pergunta ainda sem resposta?"}]}'), 'ERRO MB016')
+         || pg_temp.eh('os campos fora do formato vão no detalhe', current_setting('ensaio.detalhe'), 'imagem, grupo, guia, servico, autor, faq')
+         || pg_temp.eh('falta só a resposta', pg_temp.pedir(cc, 'texto', '{"grupo":"grupo-de-teste","guia":"guia-de-teste","servico":"/servico-de-teste/","autor":null,"imagem":null}'), 'ERRO MB016')
+         || pg_temp.eh('só as perguntas no detalhe', current_setting('ensaio.detalhe'), 'faq');
+  j := pg_temp.js(pg_temp.pedir(cc, 'texto', '{"faq":[{"pergunta":"Pergunta de teste?","resposta":"Resposta de teste."}]}'));
+  f := f || pg_temp.eh('no formato, vira pedido', concat_ws(',', ((j ->> 'pedido')::bigint > 0)::text, j ->> 'tipo'), 'true,publicar');
+  foreach c in array array['"grupo":"Grupo Com Espaço"', '"guia":"guia-"', '"servico":"/sem-a-barra"', '"autor":"Autora de Teste"', '"imagem":"/img/com espaço.webp"',
+                           '"faq":[{"pergunta":"Sem resposta?"}]', '"faq":[{"pergunta":"","resposta":"R"}]'] loop
+    f := f || pg_temp.eh('importação com ' || c, pg_temp.dono_v(format($q$select blog.importar_do_site('importado-fora-do-formato', '{"titulo":"T","corpo":"C","publicado":"2025-03-10",%s}', repeat('a', 40))$q$, c)), 'ERRO 23514');
+  end loop;
+  j := pg_temp.js(pg_temp.dono_v($q$select blog.importar_do_site('importado-sem-perguntas', '{"titulo":"T","corpo":"C","publicado":"2025-03-10","faq":[]}', repeat('a', 40))$q$));
+  select coalesce(v.faq::text, 'nulo') into x from blog.versoes v where v.id = (j ->> 'versao')::bigint;
+  select count(*)::text into y from blog.textos t where t.endereco = 'importado-fora-do-formato';
+  f := f || pg_temp.eh('na importação, a lista vazia de perguntas entra como nulo, e nada do recusado fica', concat_ws('|', x, y), 'nulo|0');
+  r := r || jsonb_build_object('c2', pg_temp.fim(f));
+
+  -- c3: a imagem removida volta no mesmo caminho
+  cc := pg_temp.novo('imagem-que-volta', 'noticia_da_casa');
+  c := format($q$select blog.registrar_imagem(%s, '{"caminho":"/img/capa-de-teste.webp","descricao":"Capa de teste","origem_tipo":"propria"}')$q$, cc);
+  ci := pg_temp.n(pg_temp.m1(c));
+  f := pg_temp.eh('registra a capa', (ci > 0)::text, 'true')
+    || pg_temp.eh('o mesmo caminho de novo', pg_temp.m1(c), 'ERRO 23505')
+    || pg_temp.eh('remove', pg_temp.m1(format('select blog.remover_imagem(%s)', ci)), '');
+  ci2 := pg_temp.n(pg_temp.m1(c));
+  f := f || pg_temp.eh('a removida não segura o caminho', (ci2 > ci)::text, 'true')
+         || pg_temp.eh('entre as que valem, o caminho segue único', pg_temp.m2(c), 'ERRO 23505')
+         || pg_temp.eh('a nova se corrige', pg_temp.m1(format($q$select blog.corrigir_imagem(%s, '{"descricao":"Capa de teste, corrigida"}')$q$, ci2)), '');
+  j := pg_temp.js(pg_temp.pedir(cc, 'texto', '{"titulo":"Imagem que volta","corpo":"<p>Corpo de teste.</p>","imagem":"/img/capa-de-teste.webp","imagem_descricao":"Capa de teste"}'));
+  select count(*) || '/' || count(*) filter (where q.removida_em is null) into x from blog.imagens q where q.texto_id = cc;
+  f := f || pg_temp.eh('e serve de capa no pedido', concat_ws('|', ((j ->> 'pedido')::bigint > 0)::text, x), 'true|2/1');
+  r := r || jsonb_build_object('c3', pg_temp.fim(f));
+
+  -- c4: a conclusão que não consegue repetir no banco a troca que o site recebeu
+  -- primeiro: a troca passaria do tamanho do corpo
+  ca := pg_temp.imp('origem-no-limite', '<p>Frase do limite.</p>' || repeat('x', 599970));
+  cb := pg_temp.novo('destino-do-limite', 'noticia_da_casa');
+  cl := pg_temp.link(ca, cb, 'Frase do limite.', 'Frase do <a href="/blog/destino-do-limite/">limite</a>.');
+  f := pg_temp.eh('aceita a troca no texto grande', pg_temp.m1(format('select blog.decidir_link(%s, true)', cl)), '');
+  j := pg_temp.js(pg_temp.pedir(cb, 'texto', '{"titulo":"Destino do limite","corpo":"<p>Corpo de teste.</p>"}'));
+  cp := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(cb, 'execucao-c4a');
+  f := f || pg_temp.eh('o robô leva a troca', concat_ws('|', j ->> 'situacao', jsonb_array_length(j -> 'links_de_entrada')), 'publicando|1');
+  j := pg_temp.concluir(cp, format('[{"id":%s,"arquivo_sha":"%s"}]', cl, repeat('e', 40)));
+  f := f || pg_temp.eh('a conclusão não aborta', concat_ws('|', j ->> 'situacao', j ->> 'links_aplicados', j ->> 'textos_a_conferir'), format('no_ar|1|[%s]', ca));
+  select concat_ws('|', t.conferir_com_o_site::text, t.arquivo_sha, (select count(*) from blog.versoes v where v.texto_id = t.id),
+                   (select (k.aplicado_em is not null)::text from blog.links k where k.id = cl)) into x from blog.textos t where t.id = ca;
+  f := f || pg_temp.eh('a origem fica marcada, com o sha que o banco conhecia e sem versão nova', x, concat_ws('|', 'true', sha_a, 1, 'true'));
+  -- segundo: com a publicação do destino em andamento, a origem muda no ar e perde a frase
+  ca := pg_temp.imp('origem-que-muda', '<p>Frase que vai sumir.</p><p>Outra frase.</p>');
+  cb := pg_temp.novo('destino-da-que-muda', 'noticia_da_casa');
+  cl := pg_temp.link(ca, cb, 'Frase que vai sumir.', 'Frase que vai <a href="/blog/destino-da-que-muda/">sumir</a>.');
+  x := pg_temp.m1(format('select blog.decidir_link(%s, true)', cl));
+  j := pg_temp.js(pg_temp.pedir(cb, 'texto', '{"titulo":"Destino da que muda","corpo":"<p>Corpo de teste.</p>"}'));
+  cp := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(cb, 'execucao-c4b');
+  f := f || pg_temp.eh('o robô leva a troca da origem que vai mudar', jsonb_array_length(j -> 'links_de_entrada')::text, '1');
+  j := pg_temp.js(pg_temp.pedir(ca, 'correcao', '{"corpo":"<p>Outra frase.</p>"}'));
+  cp2 := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(ca, 'execucao-c4c');
+  j := pg_temp.concluir(cp2, '[]', repeat('2', 40));
+  f := f || pg_temp.eh('a origem muda no ar', concat_ws('|', j ->> 'situacao', j ->> 'textos_a_conferir'), 'no_ar|[]');
+  j := pg_temp.concluir(cp, format('[{"id":%s,"arquivo_sha":"%s"}]', cl, repeat('e', 40)));
+  f := f || pg_temp.eh('a troca que o banco não repete', concat_ws('|', j ->> 'situacao', j ->> 'links_aplicados', j ->> 'textos_a_conferir'), format('no_ar|1|[%s]', ca));
+  select concat_ws('|', t.conferir_com_o_site::text, t.arquivo_sha, v.corpo) into x from blog.textos t join blog.versoes v on v.id = t.versao_no_ar_id where t.id = ca;
+  j := pg_temp.js(pg_temp.m1(format('select blog.ler_texto(%s)', ca)));
+  f := f || pg_temp.eh('a origem fica marcada, com o sha da publicação dela', x, concat_ws('|', 'true', repeat('2', 40), '<p>Outra frase.</p>'))
+         || pg_temp.eh('a tela vê a marca', j -> 'texto' ->> 'conferir_com_o_site', 'true');
+  -- terceiro: a origem tem publicação em andamento quando a troca chega; a publicação dela termina sem a troca
+  ca := pg_temp.imp('origem-com-pedido', '<p>Frase da origem com pedido.</p>');
+  cb := pg_temp.novo('destino-da-com-pedido', 'noticia_da_casa');
+  cl := pg_temp.link(ca, cb, 'Frase da origem com pedido.', 'Frase da origem com <a href="/blog/destino-da-com-pedido/">pedido</a>.');
+  x := pg_temp.m1(format('select blog.decidir_link(%s, true)', cl));
+  j := pg_temp.js(pg_temp.pedir(ca, 'correcao', '{"descricao":"Descrição corrigida"}'));
+  cp2 := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(ca, 'execucao-c4d');
+  j := pg_temp.js(pg_temp.pedir(cb, 'texto', '{"titulo":"Destino da com pedido","corpo":"<p>Corpo de teste.</p>"}'));
+  cp := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(cb, 'execucao-c4e');
+  j := pg_temp.concluir(cp, format('[{"id":%s,"arquivo_sha":"%s"}]', cl, repeat('e', 40)));
+  select t.conferir_com_o_site::text into x from blog.textos t where t.id = ca;
+  f := f || pg_temp.eh('o destino vai ao ar e o banco repete a troca', concat_ws('|', j ->> 'situacao', j ->> 'links_aplicados', j ->> 'textos_a_conferir', x), 'no_ar|1|[]|false');
+  j := pg_temp.concluir(cp2, '[]', repeat('4', 40));
+  select t.conferir_com_o_site::text into x from blog.textos t where t.id = ca;
+  f := f || pg_temp.eh('a publicação da origem, que saiu sem a troca, pede conferência', concat_ws('|', j ->> 'situacao', j ->> 'textos_a_conferir', x), format('no_ar|[%s]|true', ca));
+  r := r || jsonb_build_object('c4', pg_temp.fim(f));
+
+  -- c5: cancelar com a publicação em andamento
+  ca := pg_temp.novo('cancelado-na-fila', 'noticia_da_casa');
+  j := pg_temp.js(pg_temp.pedir(ca, 'texto', '{"titulo":"Texto do pedido cancelado","corpo":"<p>Corpo de teste.</p>"}'));
+  cp := (j ->> 'pedido')::bigint;
+  f := pg_temp.eh('cancela na fila', pg_temp.m1(format('select blog.cancelar_pedido(%s)', cp)), '');
+  select t.conferir_com_o_site::text into x from blog.textos t where t.id = ca;
+  f := f || pg_temp.eh('cancelar na fila não marca', x, 'false')
+         || pg_temp.eh('e o endereço ainda muda', pg_temp.m1(format($q$select blog.definir_endereco(%s, 'cancelado-publicando')$q$, ca)), '');
+  j := pg_temp.js(pg_temp.pedir(ca, 'texto'));
+  cp := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(ca, 'execucao-c5');
+  -- o pedido fechado não aceita mudança: a condição deixa o caso acusar, em vez de abortar o ensaio, se o pedido já fechou
+  update blog.pedidos set iniciado_em = clock_timestamp() - interval '31 minutes' where id = cp and situacao = 'publicando';
+  j := pg_temp.pegar(ca, 'execucao-c5');
+  select (q.iniciado_em > clock_timestamp() - interval '1 minute')::text into x from blog.pedidos q where q.id = cp;
+  f := f || pg_temp.eh('a retomada renova o começo', concat_ws('|', j ->> 'situacao', x), 'publicando|true')
+         || pg_temp.eh('e o prazo de cancelar recomeça', pg_temp.m1(format('select blog.cancelar_pedido(%s)', cp)), 'ERRO MB070');
+  update blog.pedidos set iniciado_em = clock_timestamp() - interval '31 minutes' where id = cp and situacao = 'publicando';
+  f := f || pg_temp.eh('preso há 31 minutos, cancela', pg_temp.m2(format($q$select blog.cancelar_pedido(%s, 'a publicação parou')$q$, cp)), '');
+  j := pg_temp.js(pg_temp.m1(format('select blog.ler_texto(%s)', ca)));
+  f := f || pg_temp.eh('o texto fica marcado para conferência', concat_ws('|', j -> 'texto' ->> 'conferir_com_o_site', j -> 'texto' ->> 'situacao', j -> 'pedido' ->> 'situacao'), 'true|rascunho|falhou')
+         || pg_temp.eh('com a marca, o endereço não muda', pg_temp.m1(format($q$select blog.definir_endereco(%s, 'outro-endereco-do-cancelado')$q$, ca)), 'ERRO MB073')
+         || pg_temp.eh('a conclusão atrasada é recusada', pg_temp.robo(format($q$select blog_publicacao.concluir_pedido(%s, repeat('c', 40), repeat('d', 40))$q$, cp)), 'ERRO MB072');
+  select g.detalhe ->> 'estava' into x from blog.registro g where g.acao = 'pedido_cancelado' and (g.detalhe ->> 'pedido')::bigint = cp;
+  f := f || pg_temp.eh('o registro diz que o pedido estava publicando', x, 'publicando');
+  -- a publicação seguinte, que termina, tira a marca
+  j := pg_temp.js(pg_temp.pedir(ca, 'texto'));
+  cp := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(ca, 'execucao-c5b');
+  j := pg_temp.concluir(cp);
+  select concat_ws('|', t.conferir_com_o_site::text, t.endereco) into x from blog.textos t where t.id = ca;
+  f := f || pg_temp.eh('a publicação que termina tira a marca', concat_ws('|', j ->> 'situacao', x), 'no_ar|false|cancelado-publicando');
+  r := r || jsonb_build_object('c5', pg_temp.fim(f));
+
+  -- c6: duas trocas aceitas no mesmo trecho da mesma origem dariam um link dentro do outro
+  ca := pg_temp.imp('origem-das-duas-trocas', '<p>Frase das duas trocas.</p>');
+  cb := pg_temp.novo('destino-um-das-trocas', 'noticia_da_casa');
+  cc := pg_temp.novo('destino-dois-das-trocas', 'noticia_da_casa');
+  cl := pg_temp.link(ca, cb, 'duas trocas', '<a href="/blog/destino-um-das-trocas/">duas trocas</a>');
+  cl2 := pg_temp.link(ca, cc, 'duas trocas', '<a href="/blog/destino-dois-das-trocas/">duas trocas</a>');
+  f := pg_temp.eh('aceita a primeira', pg_temp.m1(format('select blog.decidir_link(%s, true)', cl)), '')
+    || pg_temp.eh('aceitar de novo a mesma não é recusado', pg_temp.m1(format('select blog.decidir_link(%s, true)', cl)), '')
+    || pg_temp.eh('a segunda no mesmo trecho', pg_temp.m2(format('select blog.decidir_link(%s, true)', cl2)), 'ERRO MB052')
+    || pg_temp.eh('recusar a segunda pode', pg_temp.m2(format('select blog.decidir_link(%s, false)', cl2)), '')
+    || pg_temp.eh('recusa a primeira', pg_temp.m1(format('select blog.decidir_link(%s, false)', cl)), '')
+    || pg_temp.eh('link recusado não segura o trecho', pg_temp.m2(format('select blog.decidir_link(%s, true)', cl2)), '')
+    || pg_temp.eh('e a primeira não volta', pg_temp.m1(format('select blog.decidir_link(%s, true)', cl)), 'ERRO MB052');
+  -- o mesmo trecho em outra origem é outra troca
+  cd := pg_temp.imp('outra-origem-das-trocas', '<p>Aqui também há duas trocas.</p>');
+  cl3 := pg_temp.link(cd, cb, 'duas trocas', '<a href="/blog/destino-um-das-trocas/">duas trocas</a>');
+  f := f || pg_temp.eh('o mesmo trecho em outra origem entra', pg_temp.m1(format('select blog.decidir_link(%s, true)', cl3)), '');
+  -- depois de ir ao site, o trecho de antes segue no texto, dentro do link: o outro aceite continua recusado
+  j := pg_temp.js(pg_temp.pedir(cc, 'texto', '{"titulo":"Destino dois das trocas","corpo":"<p>Corpo de teste.</p>"}'));
+  cp := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(cc, 'execucao-c6');
+  j := pg_temp.concluir(cp, format('[{"id":%s}]', cl2));
+  select v.corpo into x from blog.textos t join blog.versoes v on v.id = t.versao_no_ar_id where t.id = ca;
+  f := f || pg_temp.eh('a troca no ar', concat_ws('|', j ->> 'links_aplicados', x), '1|<p>Frase das <a href="/blog/destino-dois-das-trocas/">duas trocas</a>.</p>')
+         || pg_temp.eh('o outro aceite não põe um link dentro do outro', pg_temp.m1(format('select blog.decidir_link(%s, true)', cl)), 'ERRO MB052');
+  cl := pg_temp.link(ca, cb, 'Frase das', 'Frase <a href="/blog/destino-um-das-trocas/">das</a>');
+  f := f || pg_temp.eh('outro trecho da mesma origem entra', pg_temp.m1(format('select blog.decidir_link(%s, true)', cl)), '');
+  r := r || jsonb_build_object('c6', pg_temp.fim(f));
+
+  -- c7: link aceito para um texto que já está no ar e não mudou
+  ca := pg_temp.imp('origem-do-link-tardio', '<p>Frase do link tardio.</p>');
+  cb := pg_temp.imp('destino-do-link-tardio', '<p>Texto que já está no ar.</p>');
+  f := pg_temp.eh('sem mudança e sem link, não há o que publicar', pg_temp.pedir(cb, 'correcao'), 'ERRO MB012');
+  cl := pg_temp.link(ca, cb, 'Frase do link tardio.', 'Frase do <a href="/blog/destino-do-link-tardio/">link tardio</a>.');
+  x := pg_temp.m1(format('select blog.decidir_link(%s, true)', cl));
+  j := pg_temp.js(pg_temp.m1(format('select blog.listar_links(%s)', cb)));
+  f := f || pg_temp.eh('a tela diz que o link vai na publicação', j -> 0 ->> 'vai_na_publicacao', 'true');
+  j := pg_temp.js(pg_temp.pedir(cb, 'correcao'));
+  cp := (j ->> 'pedido')::bigint;
+  f := f || pg_temp.eh('o pedido sai só para levar o link', concat_ws(',', (cp > 0)::text, j ->> 'tipo'), 'true,atualizar');
+  j := pg_temp.pegar(cb, 'execucao-c7');
+  f := f || pg_temp.eh('o robô leva o link', concat_ws('|', j ->> 'situacao', jsonb_array_length(j -> 'links_de_entrada')), 'publicando|1');
+  j := pg_temp.concluir(cp, format('[{"id":%s,"arquivo_sha":"%s"}]', cl, repeat('e', 40)));
+  select v.corpo into x from blog.textos t join blog.versoes v on v.id = t.versao_no_ar_id where t.id = ca;
+  f := f || pg_temp.eh('o link vai ao ar no texto de origem', concat_ws('|', j ->> 'situacao', j ->> 'links_aplicados', x), 'no_ar|1|<p>Frase do <a href="/blog/destino-do-link-tardio/">link tardio</a>.</p>')
+         || pg_temp.eh('com o link aplicado, de novo não há o que publicar', pg_temp.pedir(cb, 'correcao'), 'ERRO MB012');
+  r := r || jsonb_build_object('c7', pg_temp.fim(f));
+
+  -- c8: o link que já foi ao site não volta a valer, mesmo com o trecho de antes ainda no texto de origem
+  ca := pg_temp.imp('origem-do-aplicado', '<p>Frase do aplicado.</p>');
+  cb := pg_temp.novo('destino-do-aplicado', 'definicao');
+  cl := pg_temp.link(ca, cb, 'Frase do aplicado.', 'Frase do aplicado. Veja o <a href="/blog/destino-do-aplicado/">destino</a>.');
+  x := pg_temp.m1(format('select blog.decidir_link(%s, true)', cl));
+  j := pg_temp.js(pg_temp.pedir(cb, 'texto', '{"titulo":"Destino do aplicado","corpo":"<p>Corpo de teste.</p>"}'));
+  cp := (j ->> 'pedido')::bigint;
+  j := pg_temp.pegar(cb, 'execucao-c8');
+  j := pg_temp.concluir(cp, format('[{"id":%s}]', cl));
+  select blog.ocorrencias(v.corpo, 'Frase do aplicado.')::text into x from blog.textos t join blog.versoes v on v.id = t.versao_no_ar_id where t.id = ca;
+  f := pg_temp.eh('aplicado, e o trecho de antes segue uma vez só na origem', concat_ws('|', j ->> 'situacao', j ->> 'links_aplicados', x), 'no_ar|1|1');
+  j := pg_temp.js(pg_temp.m1(format('select blog.listar_links(%s)', cb)));
+  select count(*)::text into x from blog.links_de_entrada(cb);
+  f := f || pg_temp.eh('o aplicado não vai de novo', concat_ws('|', j -> 0 ->> 'vai_na_publicacao', x), 'false|0')
+         || pg_temp.eh('nem serve de motivo para publicar', pg_temp.pedir(cb, 'correcao'), 'ERRO MB012');
+  r := r || jsonb_build_object('c8', pg_temp.fim(f));
 
   raise notice 'VERIFICACOES %', current_setting('ensaio.verificacoes', true);
   raise exception 'ENSAIO saas_blog_1: %', r;

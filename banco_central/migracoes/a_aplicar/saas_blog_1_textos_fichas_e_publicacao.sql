@@ -32,7 +32,8 @@
 --      sem ficha e sem link, e a conta da tela usaria isso para publicar texto novo como correção pequena. Quem roda a
 --      importação dos textos antigos, e por onde, é decisão da PR 7.
 --
--- Rascunho nunca é barrado: salvar não confere ficha, checagem, link nem campo obrigatório.
+-- Rascunho nunca é barrado: salvar não confere ficha, checagem, link, campo obrigatório nem o formato de grupo, guia,
+-- serviço, autor, imagem e perguntas frequentes. O campo entra pela metade, e o formato é cobrado no pedido (MB016).
 --
 -- Regras de publicar (blog.pedir_publicacao). Cada recusa tem o seu código:
 --   MB001 a versão pedida não é a mais nova do texto          MB009 texto novo sem link aceito vindo de outro texto no ar
@@ -42,7 +43,7 @@
 --   MB005 sem checagem desta versão neste modo                MB013 o texto no ar mudou depois que este rascunho começou
 --   MB006 a checagem tem item que barra                       MB014 título ou corpo vazio
 --   MB007 lista de leitura sem a assinatura de quem pede      MB015 imagem do texto sem descrição ou sem origem
---   MB008 ficha ausente ou incompleta (só no modo texto)
+--   MB008 ficha ausente ou incompleta (só no modo texto)      MB016 campo do post fora do formato
 -- Com o pedido na fila ou publicando, o que ele conferiu não muda: a ficha, o OK de autoria, as imagens e a decisão
 -- dos links que chegam ao texto recusam com MB002 até o pedido fechar. E o robô confere de novo, ao pegar o pedido,
 -- se o rascunho segue em dia e se o link de entrada segue valendo (o texto de origem pode ter mudado no ar).
@@ -118,7 +119,7 @@ create table blog.textos (
   constraint textos_arquivo_sha check (arquivo_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$')
 );
 comment on table blog.textos is
-  'Um texto do blog por endereço. origem: saas (nasceu no editor) ou site (importado do repositório do site). situacao: rascunho (nunca foi ao ar) ou no_ar. versao_atual_id é a última versão salva; versao_no_ar_id, a que está publicada. publicado (AAAA-MM-DD) e hora (HH:MM, de São Paulo) são os campos do arquivo do post. arquivo_sha: o arquivo do post como o site o tinha na última publicação ou importação, para notar mudança feita por fora. conferir_com_o_site: o banco não conseguiu repetir uma troca de frase que o site recebeu.';
+  'Um texto do blog por endereço. origem: saas (nasceu no editor) ou site (importado do repositório do site). situacao: rascunho (nunca foi ao ar) ou no_ar. versao_atual_id é a última versão salva; versao_no_ar_id, a que está publicada. publicado (AAAA-MM-DD) e hora (HH:MM, de São Paulo) são os campos do arquivo do post. arquivo_sha: o arquivo do post como o site o tinha na última publicação ou importação, para notar mudança feita por fora. conferir_com_o_site: o banco não conseguiu repetir uma troca de frase que o site recebeu, ou um pedido foi cancelado com a publicação em andamento. A marca sai quando uma publicação do texto termina; com ela, o endereço não muda.';
 comment on column blog.textos.endereco is
   'O nome do arquivo do post e o endereço /blog/<endereco>/. Só minúsculas, números e hífen. Não muda depois da primeira publicação.';
 
@@ -158,12 +159,14 @@ create table blog.versoes (
   constraint versoes_descricao check (length(descricao) <= 1000),
   constraint versoes_resumo check (length(resumo) <= 2000),
   constraint versoes_corpo check (length(corpo) <= 600000),
-  constraint versoes_imagem check (length(imagem) <= 500 and imagem !~ '[[:space:][:cntrl:]]'),
+  -- imagem, grupo, guia, serviço e autor só têm o tamanho conferido aqui: o rascunho guarda o campo pela metade, e o
+  -- formato é cobrado no pedido e na importação (blog.post_fora_do_formato)
+  constraint versoes_imagem check (length(imagem) <= 500),
   constraint versoes_imagem_descricao check (length(imagem_descricao) <= 500),
-  constraint versoes_grupo check (grupo ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(grupo) <= 60),
-  constraint versoes_guia check (guia ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(guia) <= 150),
-  constraint versoes_servico check (servico ~ '^/[a-z0-9-]+(/[a-z0-9-]+)*/$' and length(servico) <= 200),
-  constraint versoes_autor check (autor ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(autor) <= 80),
+  constraint versoes_grupo check (length(grupo) <= 60),
+  constraint versoes_guia check (length(guia) <= 150),
+  constraint versoes_servico check (length(servico) <= 200),
+  constraint versoes_autor check (length(autor) <= 80),
   constraint versoes_relacao_comercial check (length(relacao_comercial) <= 500),
   constraint versoes_sha check (conteudo_sha256 ~ '^[0-9a-f]{64}$'),
   constraint versoes_congelada check ((congelada_em is null) = (congelada_por is null)),
@@ -171,7 +174,7 @@ create table blog.versoes (
 );
 create index versoes_texto on blog.versoes (texto_id, numero desc);
 comment on table blog.versoes is
-  'O histórico de cada texto. O salvamento automático regrava a versão aberta e sobe a revisao; a versão congela (congelada_em) quando é checada, importada do site ou criada pela troca de frase de um link, e daí em diante não muda nem some. Salvar por cima de versão congelada, ou de versão de outra pessoa, abre a versão seguinte. base_no_ar_id: a versão que estava no ar quando esta começou. autor nulo: quem assina é a MOTIM. conteudo_sha256 é calculado pelo banco sobre os campos do post.';
+  'O histórico de cada texto. O salvamento automático regrava a versão aberta e sobe a revisao; a versão congela (congelada_em) quando é checada, importada do site ou criada pela troca de frase de um link, e daí em diante não muda nem some. Salvar por cima de versão congelada, ou de versão de outra pessoa, abre a versão seguinte. base_no_ar_id: a versão que estava no ar quando esta começou. autor nulo: quem assina é a MOTIM. conteudo_sha256 é calculado pelo banco sobre os campos do post. O rascunho pode guardar grupo, guia, serviço, autor, imagem e perguntas frequentes pela metade; a versão que vai ao ar passou pelo formato (blog.post_fora_do_formato).';
 comment on column blog.versoes.teve_ia is 'Se houve IA na escrita. Nulo: ninguém respondeu.';
 comment on column blog.versoes.relacao_comercial is 'A relação comercial do texto, se houver (por exemplo, link pago ou trocado). Nulo: nada declarado.';
 
@@ -308,7 +311,6 @@ create table blog.imagens (
   atualizada_em        timestamptz not null default now(),
   removida_em          timestamptz,
   removida_por         uuid,
-  constraint imagens_caminho_unico unique (texto_id, caminho),
   constraint imagens_caminho check (caminho ~ '^[^[:space:][:cntrl:]]+$' and length(caminho) <= 500),
   constraint imagens_descricao check (length(descricao) <= 500),
   constraint imagens_origem_tipo check (origem_tipo in ('propria', 'cliente', 'veiculo', 'banco_de_imagens', 'ia', 'outra')),
@@ -319,8 +321,10 @@ create table blog.imagens (
   constraint imagens_tipo_mime check (tipo_mime in ('image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif')),
   constraint imagens_removida check ((removida_em is null) = (removida_por is null))
 );
+-- um caminho por texto entre as imagens que valem: a removida não ocupa o caminho, e ele pode ser registrado de novo
+create unique index imagens_caminho_unico on blog.imagens (texto_id, caminho) where removida_em is null;
 comment on table blog.imagens is
-  'As imagens de um texto: onde o arquivo está (caminho), a descrição (o texto alternativo), a origem (origem_tipo e origem: de onde veio, crédito ou licença), as medidas e o sha256. Descrição e origem podem faltar no rascunho; com imagem sem descrição ou sem origem, o texto não vira pedido de publicação (MB015). SVG não entra. Remover só marca.';
+  'As imagens de um texto: onde o arquivo está (caminho), a descrição (o texto alternativo), a origem (origem_tipo e origem: de onde veio, crédito ou licença), as medidas e o sha256. Descrição e origem podem faltar no rascunho; com imagem sem descrição ou sem origem, o texto não vira pedido de publicação (MB015). SVG não entra. Remover só marca, e o mesmo caminho pode ser registrado de novo.';
 
 create table blog.numeros (
   id                    bigint generated always as identity primary key,
@@ -785,7 +789,8 @@ begin
   return (p ->> k)::bigint;
 end $$;
 
--- As perguntas frequentes do post: uma lista de até 20 pares pergunta e resposta, só com essas duas chaves.
+-- As perguntas frequentes do post, na forma que vai ao site: uma lista de 1 a 20 pares pergunta e resposta, só com
+-- essas duas chaves, as duas preenchidas.
 create function blog.faq_valida(p jsonb) returns boolean
 language sql immutable set search_path = pg_catalog, pg_temp as $$
   select p is null or (
@@ -799,7 +804,37 @@ language sql immutable set search_path = pg_catalog, pg_temp as $$
           or length(e ->> 'pergunta') not between 1 and 500
           or length(e ->> 'resposta') not between 1 and 5000));
 $$;
-alter table blog.versoes add constraint versoes_faq check (blog.faq_valida(faq));
+-- No rascunho o par pode estar pela metade: a pergunta sem a resposta, ou vazia. Segue sendo uma lista de 1 a 20
+-- objetos, só com as chaves pergunta e resposta, cada uma um texto (até 500 e 5000 caracteres) ou nula.
+create function blog.faq_de_rascunho(p jsonb) returns boolean
+language sql immutable set search_path = pg_catalog, pg_temp as $$
+  select p is null or (
+    jsonb_typeof(p) = 'array' and jsonb_array_length(p) between 1 and 20
+    and not exists (
+      select 1 from jsonb_array_elements(p) e
+       where case when jsonb_typeof(e) <> 'object' then true
+                  else exists (select 1 from jsonb_each(e) c
+                                where c.key not in ('pergunta', 'resposta')
+                                   or jsonb_typeof(c.value) not in ('string', 'null'))
+                    or length(coalesce(e ->> 'pergunta', '')) > 500
+                    or length(coalesce(e ->> 'resposta', '')) > 5000
+             end));
+$$;
+alter table blog.versoes add constraint versoes_faq check (blog.faq_de_rascunho(faq));
+
+-- O que, nos campos do post, está fora do formato que o site aceita. Vazio: tudo certo. Salvar o rascunho não confere
+-- isto; a versão que vira pedido de publicação e o texto importado, sim.
+create function blog.post_fora_do_formato(v blog.versoes) returns text[]
+language sql stable set search_path = pg_catalog, pg_temp as $$
+  select array_remove(array[
+    case when v.imagem ~ '[[:space:][:cntrl:]]' then 'imagem' end,
+    case when v.grupo !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then 'grupo' end,
+    case when v.guia !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then 'guia' end,
+    case when v.servico !~ '^/[a-z0-9-]+(/[a-z0-9-]+)*/$' then 'servico' end,
+    case when v.autor !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then 'autor' end,
+    case when not blog.faq_valida(v.faq) then 'faq' end
+  ], null);
+$$;
 
 -- Quantas vezes o trecho aparece no texto, sem sobreposição.
 create function blog.ocorrencias(p_texto text, p_trecho text) returns integer
@@ -967,7 +1002,9 @@ begin
   if f.fechada_em is not null then
     raise exception 'blog: a ficha % está fechada e não muda', p_ficha using errcode = 'MB030';
   end if;
-  if f.texto_nasceu_daqui then
+  -- o texto já nasceu desta ficha: a decisão que existe não muda. Só falta decisão quando a ficha era de notícia da
+  -- casa, que não a pede, e virou outro tipo depois. Aí vale só "novo", e o texto da ficha segue o mesmo.
+  if f.texto_nasceu_daqui and (f.decisao is not null or p_decisao is distinct from 'novo') then
     raise exception 'blog: o texto já nasceu desta ficha; a decisão não muda' using errcode = 'MB031';
   end if;
   if exists (select 1 from blog.pedidos p where p.ficha_id = p_ficha and p.situacao in ('na_fila', 'publicando')) then
@@ -989,17 +1026,18 @@ begin
   begin
     update blog.fichas x set
       decisao = p_decisao, decisao_por = v_uid, decisao_por_email = blog.email_da_conta(v_uid), decisao_em = now(),
-      texto_id = p_texto,
+      texto_id = case when f.texto_nasceu_daqui then x.texto_id else p_texto end,
       parecidos = coalesce(p_parecidos, x.parecidos),
       atualizada_por = v_uid, atualizada_por_email = blog.email_da_conta(v_uid), atualizada_em = now()
     where x.id = p_ficha;
   exception when unique_violation then
     raise exception 'blog: este texto já tem uma ficha aberta' using errcode = 'MB034';
   end;
-  perform blog.registrar('conta', 'ficha_decisao', p_texto, jsonb_build_object('ficha', p_ficha, 'decisao', p_decisao));
+  perform blog.registrar('conta', 'ficha_decisao', case when f.texto_nasceu_daqui then f.texto_id else p_texto end,
+                         jsonb_build_object('ficha', p_ficha, 'decisao', p_decisao));
 end $$;
 comment on function blog.registrar_decisao_parecido(bigint, text, bigint, jsonb) is
-  'Registra a decisão sobre o texto parecido, com quem decidiu e quando: novo (a ficha é de texto novo), ou atualizar ou juntar (a ficha é de atualização, e p_texto é o texto no ar que ela atualiza). p_parecidos guarda os textos que a tela mostrou. Decisão que não combina com a natureza: MB032. Texto fora do ar: MB033. Texto que já tem ficha aberta: MB034. Ficha num pedido de publicação aberto: MB002.';
+  'Registra a decisão sobre o texto parecido, com quem decidiu e quando: novo (a ficha é de texto novo), ou atualizar ou juntar (a ficha é de atualização, e p_texto é o texto no ar que ela atualiza). p_parecidos guarda os textos que a tela mostrou. Decisão que não combina com a natureza: MB032. Texto fora do ar: MB033. Texto que já tem ficha aberta: MB034. Ficha num pedido de publicação aberto: MB002. Na ficha de onde o texto já nasceu, a decisão registrada não muda (MB031); se ela ainda não tem decisão (era notícia da casa e virou outro tipo), aceita só "novo", e o texto segue o mesmo.';
 
 create function blog.descartar_ficha(p_ficha bigint, p_motivo text default null) returns void
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
@@ -1075,6 +1113,8 @@ declare
   v_email text;
   v_texto bigint; v_versao bigint;
   v_publicado date;
+  v blog.versoes;
+  v_fora text[];
 begin
   perform blog.so_chaves(p_campos, array['titulo', 'titulo_seo', 'descricao', 'resumo', 'corpo', 'imagem', 'imagem_descricao',
     'grupo', 'guia', 'servico', 'autor', 'faq', 'publicado', 'atualizado', 'hora']);
@@ -1101,14 +1141,21 @@ begin
             blog.txt_cru(p_campos, 'corpo', 600000), blog.txt_cru(p_campos, 'imagem', 500),
             blog.txt_cru(p_campos, 'imagem_descricao', 500), blog.txt_cru(p_campos, 'grupo', 60),
             blog.txt_cru(p_campos, 'guia', 150), blog.txt_cru(p_campos, 'servico', 200), blog.txt_cru(p_campos, 'autor', 80),
-            nullif(p_campos -> 'faq', 'null'::jsonb), v_uid, v_email, repeat('0', 64), now(), 'importacao')
-    returning id into v_versao;
+            nullif(nullif(p_campos -> 'faq', 'null'::jsonb), '[]'::jsonb), v_uid, v_email, repeat('0', 64), now(),
+            'importacao')
+    returning * into v;
+  v_versao := v.id;
+  -- o texto importado entra no ar: os campos têm de estar no formato que o site aceita
+  v_fora := blog.post_fora_do_formato(v);
+  if cardinality(v_fora) > 0 then
+    raise exception 'blog: há campo do post fora do formato' using errcode = '23514', detail = array_to_string(v_fora, ', ');
+  end if;
   update blog.textos t set versao_atual_id = v_versao, versao_no_ar_id = v_versao, situacao = 'no_ar' where t.id = v_texto;
   perform blog.registrar('carga', 'texto_importado', v_texto, jsonb_build_object('versao', v_versao, 'endereco', p_endereco));
   return jsonb_build_object('texto', v_texto, 'versao', v_versao, 'numero', 1, 'revisao', 1);
 end $$;
 comment on function blog.importar_do_site(text, jsonb, text) is
-  'Sem execute para ninguém: quem roda é o dono, na carga dos textos antigos (a entrega da importação decide o caminho). Um texto importado entra como "no ar" sem ficha e sem link, e por isso a conta da tela não importa. Traz para o banco um post que já está no site, como ele está: o endereço, os campos do arquivo (com publicado, atualizado e hora) e o sha do arquivo. O texto entra como no ar, com a versão 1 congelada, sem ficha. Os campos do post entram sem tirar espaço. Endereço que já existe: 23505. Formato de endereço, data e hora conferidos (22023 e 23514).';
+  'Sem execute para ninguém: quem roda é o dono, na carga dos textos antigos (a entrega da importação decide o caminho). Um texto importado entra como "no ar" sem ficha e sem link, e por isso a conta da tela não importa. Traz para o banco um post que já está no site, como ele está: o endereço, os campos do arquivo (com publicado, atualizado e hora) e o sha do arquivo. O texto entra como no ar, com a versão 1 congelada, sem ficha. Os campos do post entram sem tirar espaço. Endereço que já existe: 23505. Formato de endereço, data e hora conferidos (22023 e 23514), e também o de grupo, guia, serviço, autor, imagem e perguntas frequentes (23514, com os campos no detalhe). A lista de perguntas vazia vira nulo.';
 
 create function blog.definir_endereco(p_texto bigint, p_endereco text) returns void
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
@@ -1126,6 +1173,10 @@ begin
   if exists (select 1 from blog.pedidos p where p.texto_id = p_texto and p.situacao in ('na_fila', 'publicando')) then
     raise exception 'blog: há pedido de publicação aberto para este texto' using errcode = 'MB002';
   end if;
+  -- um pedido foi cancelado com a publicação em andamento: o site pode ter recebido o post neste endereço
+  if t.conferir_com_o_site then
+    raise exception 'blog: o texto está marcado para conferência com o site; o endereço não muda' using errcode = 'MB073';
+  end if;
   begin
     update blog.textos x set endereco = p_endereco where x.id = p_texto;
   exception when unique_violation then
@@ -1134,7 +1185,7 @@ begin
   perform blog.registrar('conta', 'endereco_definido', p_texto, jsonb_build_object('endereco', p_endereco));
 end $$;
 comment on function blog.definir_endereco(bigint, text) is
-  'Define ou troca o endereço de um texto que nunca foi ao ar e não tem pedido aberto. Só minúsculas, números e hífen (23514). Endereço de outro texto: 23505. Depois de publicado: MB093.';
+  'Define ou troca o endereço de um texto que nunca foi ao ar e não tem pedido aberto. Só minúsculas, números e hífen (23514). Endereço de outro texto: 23505. Depois de publicado: MB093. Texto marcado para conferência com o site (um pedido dele foi cancelado com a publicação em andamento): MB073.';
 
 create function blog.salvar_rascunho(p_texto bigint, p_versao bigint, p_revisao integer, p_campos jsonb,
                                      p_nova_versao boolean default false, p_trouxe_o_no_ar bigint default null)
@@ -1172,7 +1223,7 @@ begin
   if p_campos ? 'guia' then n.guia := blog.txt_cru(p_campos, 'guia', 150); end if;
   if p_campos ? 'servico' then n.servico := blog.txt_cru(p_campos, 'servico', 200); end if;
   if p_campos ? 'autor' then n.autor := blog.txt_cru(p_campos, 'autor', 80); end if;
-  if p_campos ? 'faq' then n.faq := nullif(p_campos -> 'faq', 'null'::jsonb); end if;
+  if p_campos ? 'faq' then n.faq := nullif(nullif(p_campos -> 'faq', 'null'::jsonb), '[]'::jsonb); end if;
   if p_campos ? 'teve_ia' then n.teve_ia := blog.bool(p_campos, 'teve_ia'); end if;
   if p_campos ? 'relacao_comercial' then n.relacao_comercial := blog.txt(p_campos, 'relacao_comercial', 500); end if;
 
@@ -1209,7 +1260,7 @@ begin
                             'conteudo_sha256', n.conteudo_sha256);
 end $$;
 comment on function blog.salvar_rascunho(bigint, bigint, integer, jsonb, boolean, bigint) is
-  'Salva o rascunho de um texto, como membro (senão 42501). Nunca é barrado por ficha, checagem ou link. p_versao e p_revisao são os que a tela leu: se outra gravação chegou antes, MB020, com a versão e a revisão de agora no detalhe, e nada é gravado. Regrava a versão aberta de quem salva e sobe a revisão; abre a versão seguinte se a atual está congelada, se é de outra pessoa ou se p_nova_versao vier verdadeiro. p_trouxe_o_no_ar: a tela avisou que o texto no ar mudou, a pessoa trouxe a mudança para o rascunho, e este é o número da versão no ar que ela trouxe (se não for a que está no ar agora, MB013); abre versão nova, em dia. Só os campos que vierem mudam. Devolve a versão, o número, a revisão e o sha do conteúdo.';
+  'Salva o rascunho de um texto, como membro (senão 42501). Nunca é barrado por ficha, checagem ou link, nem pelo formato de grupo, guia, serviço, autor, imagem e perguntas frequentes: o campo entra pela metade e o formato é cobrado no pedido (MB016). A lista de perguntas vazia vira nulo; cada par pode vir sem a resposta. p_versao e p_revisao são os que a tela leu: se outra gravação chegou antes, MB020, com a versão e a revisão de agora no detalhe, e nada é gravado. Regrava a versão aberta de quem salva e sobe a revisão; abre a versão seguinte se a atual está congelada, se é de outra pessoa ou se p_nova_versao vier verdadeiro. p_trouxe_o_no_ar: a tela avisou que o texto no ar mudou, a pessoa trouxe a mudança para o rascunho, e este é o número da versão no ar que ela trouxe (se não for a que está no ar agora, MB013); abre versão nova, em dia. Só os campos que vierem mudam. Devolve a versão, o número, a revisão e o sha do conteúdo.';
 
 create function blog.registrar_ok_de_autoria(p_texto bigint, p_autor text, p_ok_de text, p_ok_em date) returns bigint
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
@@ -1360,7 +1411,7 @@ begin
   end if;
   perform blog.registrar('conta', 'imagem_removida', v_texto, jsonb_build_object('imagem', p_imagem));
 end $$;
-comment on function blog.remover_imagem(bigint) is 'Marca uma imagem como removida do texto. Não apaga a linha nem o arquivo. Com pedido de publicação aberto no texto: MB002.';
+comment on function blog.remover_imagem(bigint) is 'Marca uma imagem como removida do texto. Não apaga a linha nem o arquivo. O mesmo caminho pode ser registrado de novo, como imagem nova. Com pedido de publicação aberto no texto: MB002.';
 
 create function blog.salvar_numero(p_id bigint, p_campos jsonb) returns bigint
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
@@ -1477,13 +1528,15 @@ language plpgsql volatile security definer set search_path = pg_catalog, pg_temp
 declare
   v_uid uuid := blog.exigir_escrita();
   l blog.links;
-  v_para bigint;
+  v_para bigint; v_de bigint;
 begin
-  select x.para_texto_id into v_para from blog.links x where x.id = p_link;
+  select x.para_texto_id, x.de_texto_id into v_para, v_de from blog.links x where x.id = p_link;
   if not found then
     raise exception 'blog: link inexistente' using errcode = 'P0002';
   end if;
-  -- primeiro o texto de destino, depois o link: a mesma ordem da conclusão do pedido
+  -- primeiro os textos (o de origem e o de destino, na ordem do id, como na conclusão do pedido), depois o link. A
+  -- trava no texto de origem põe em fila dois aceites de troca na mesma frase.
+  perform 1 from blog.textos x where x.id in (v_de, v_para) order by x.id for no key update;
   perform blog.travar_sem_pedido(v_para);
   select * into l from blog.links x where x.id = p_link for update;
   if p_aceita is null then
@@ -1499,6 +1552,14 @@ begin
         where t.id = l.de_texto_id and t.situacao = 'no_ar'), 0) <> 1 then
     raise exception 'blog: o trecho não aparece uma vez só no texto de origem, como ele está no ar' using errcode = 'MB051';
   end if;
+  -- duas trocas aceitas no mesmo trecho da mesma origem dariam um link dentro do outro. A segunda é recusada enquanto
+  -- a primeira espera para ir ao site, e também depois: se o trecho de antes sobrou no texto, sobrou dentro do link.
+  if p_aceita and l.trecho_antes is not null and exists (
+       select 1 from blog.links k
+        where k.de_texto_id = l.de_texto_id and k.id <> l.id and k.situacao = 'aceito'
+          and k.trecho_antes = l.trecho_antes) then
+    raise exception 'blog: outro link aceito já troca este mesmo trecho do texto de origem' using errcode = 'MB052';
+  end if;
   update blog.links x set situacao = case when p_aceita then 'aceito' else 'recusado' end,
                           decidido_por = v_uid, decidido_por_email = blog.email_da_conta(v_uid), decidido_em = now()
    where x.id = p_link;
@@ -1506,7 +1567,7 @@ begin
                          jsonb_build_object('link', p_link, 'para_texto', l.para_texto_id));
 end $$;
 comment on function blog.decidir_link(bigint, boolean) is
-  'Aceita ou recusa uma sugestão de link, com quem decidiu e quando. A decisão pode mudar enquanto o link não foi ao site (depois, MB050). Aceitar uma troca de frase pede que o trecho de antes apareça uma vez só no texto de origem, como ele está no ar (senão MB051). Com pedido de publicação aberto no texto de destino, a decisão espera o pedido fechar (MB002).';
+  'Aceita ou recusa uma sugestão de link, com quem decidiu e quando. A decisão pode mudar enquanto o link não foi ao site (depois, MB050). Aceitar uma troca de frase pede que o trecho de antes apareça uma vez só no texto de origem, como ele está no ar (senão MB051), e que nenhum outro link aceito, já no site ou não, troque o mesmo trecho da mesma origem (senão MB052: daria um link dentro do outro). Com pedido de publicação aberto no texto de destino, a decisão espera o pedido fechar (MB002).';
 
 -- 8. A checagem e a lista de leitura ----------------------------------------------------------------------------------
 
@@ -1645,6 +1706,11 @@ begin
   if coalesce(btrim(v.titulo, E' \t\r\n'), '') = '' or coalesce(btrim(v.corpo, E' \t\r\n'), '') = '' then
     raise exception 'blog: texto sem título ou sem corpo' using errcode = 'MB014';
   end if;
+  -- o rascunho guarda campo pela metade; o que vai ao site tem de estar no formato
+  v_falta := blog.post_fora_do_formato(v);
+  if cardinality(v_falta) > 0 then
+    raise exception 'blog: há campo do post fora do formato' using errcode = 'MB016', detail = array_to_string(v_falta, ', ');
+  end if;
   -- o rascunho nasceu de uma versão no ar que já não é a que está no ar: alguém publicou, ou um link entrou, no meio
   if not blog.rascunho_em_dia(v, t.versao_no_ar_id) then
     raise exception 'blog: o texto no ar mudou depois que este rascunho começou; traga a mudança e salve uma versão nova'
@@ -1692,12 +1758,14 @@ begin
     raise exception 'blog: o texto é assinado por pessoa e falta o OK dela registrado' using errcode = 'MB010';
   end if;
 
-  -- atualização de conteúdo muda a data do texto: pede o que mudou. E nada se publica igual ao que já está no ar.
+  -- atualização de conteúdo muda a data do texto: pede o que mudou. E nada se publica igual ao que já está no ar, a
+  -- não ser para levar ao site um link de entrada aceito: aí a mudança é no texto de origem.
   if v_tipo = 'atualizar' then
     if p_modo = 'texto' and v_o_que is null then
       raise exception 'blog: atualização de conteúdo pede "o que mudou"' using errcode = 'MB011';
     end if;
-    if v.conteudo_sha256 = (select a.conteudo_sha256 from blog.versoes a where a.id = t.versao_no_ar_id) then
+    if not exists (select 1 from blog.links_de_entrada(p_texto) e)
+       and v.conteudo_sha256 = (select a.conteudo_sha256 from blog.versoes a where a.id = t.versao_no_ar_id) then
       raise exception 'blog: o conteúdo é igual ao que está no ar; não há o que publicar' using errcode = 'MB012';
     end if;
   end if;
@@ -1729,7 +1797,7 @@ begin
   return jsonb_build_object('pedido', v_pedido, 'texto', p_texto, 'tipo', v_tipo);
 end $$;
 comment on function blog.pedir_publicacao(bigint, bigint, text, text) is
-  'Transforma a versão atual de um texto em pedido de publicação, na fila, como membro (senão 42501). É aqui que as regras de publicar valem: a versão é a mais nova (MB001), sem outro pedido aberto (MB002), com endereço (MB003), título e corpo (MB014), nascida da versão que está no ar (MB013); com checagem desta versão neste modo (MB005) sem item que barra (MB006) e com a lista de leitura assinada por quem pede (MB007); no modo texto, com ficha aberta e completa (MB008); texto novo, com um link aceito vindo de outro texto no ar, menos notícia da casa (MB009); texto assinado por pessoa, com o OK dela (MB010); atualização de conteúdo, com "o que mudou" (MB011) e conteúdo diferente do que está no ar (MB012); sem imagem do texto sem descrição ou origem, e com a imagem de capa nova ou trocada descrita no texto e registrada (MB015). Correção pequena só em texto que já está no ar (MB004). Devolve só números: o pedido, o texto e o tipo.';
+  'Transforma a versão atual de um texto em pedido de publicação, na fila, como membro (senão 42501). É aqui que as regras de publicar valem: a versão é a mais nova (MB001), sem outro pedido aberto (MB002), com endereço (MB003), título e corpo (MB014), nascida da versão que está no ar (MB013); com checagem desta versão neste modo (MB005) sem item que barra (MB006) e com a lista de leitura assinada por quem pede (MB007); no modo texto, com ficha aberta e completa (MB008); texto novo, com um link aceito vindo de outro texto no ar, menos notícia da casa (MB009); texto assinado por pessoa, com o OK dela (MB010); com os campos do post no formato (MB016, com os campos no detalhe); atualização de conteúdo, com "o que mudou" (MB011) e conteúdo diferente do que está no ar, a não ser que haja link de entrada aceito a levar ao site (MB012); sem imagem do texto sem descrição ou origem, e com a imagem de capa nova ou trocada descrita no texto e registrada (MB015). Correção pequena só em texto que já está no ar (MB004). Devolve só números: o pedido, o texto e o tipo.';
 
 create function blog.cancelar_pedido(p_pedido bigint, p_motivo text default null) returns void
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
@@ -1757,10 +1825,15 @@ begin
                             motivo_falha = 'Cancelado por ' || v_email || coalesce(': ' || v_motivo, '') || '.',
                             cancelado_por = v_uid, cancelado_por_email = v_email
    where x.id = p_pedido;
-  perform blog.registrar('conta', 'pedido_cancelado', v_texto, jsonb_build_object('pedido', p_pedido));
+  -- cancelado com a publicação em andamento: o workflow pode ter gravado no site, e a conclusão atrasada será
+  -- recusada. O texto fica marcado para conferência, e o endereço dele não muda enquanto a marca estiver lá.
+  if p.situacao = 'publicando' then
+    update blog.textos x set conferir_com_o_site = true where x.id = v_texto;
+  end if;
+  perform blog.registrar('conta', 'pedido_cancelado', v_texto, jsonb_build_object('pedido', p_pedido, 'estava', p.situacao));
 end $$;
 comment on function blog.cancelar_pedido(bigint, text) is
-  'Fecha como "falhou", com a etapa "cancelado" e quem cancelou, um pedido que está na fila, ou que está publicando há mais de 30 minutos (antes disso, MB070). Pedido já fechado: MB071. Serve para o texto não ficar preso num pedido que o workflow largou.';
+  'Fecha como "falhou", com a etapa "cancelado" e quem cancelou, um pedido que está na fila, ou que está publicando há mais de 30 minutos (antes disso, MB070). Pedido já fechado: MB071. Serve para o texto não ficar preso num pedido que o workflow largou. Cancelar um pedido que estava publicando marca o texto para conferência com o site (o post pode ter sido gravado), e com a marca o endereço não muda (MB073); a marca sai quando uma publicação do texto termina.';
 
 -- 10. As leituras da tela ---------------------------------------------------------------------------------------------
 
@@ -2101,6 +2174,8 @@ begin
     if p.execucao is distinct from p_execucao then
       raise exception 'blog: o pedido % já está sendo publicado por outra execução', p.id using errcode = 'MB072';
     end if;
+    -- a retomada conta como começo: o prazo de 30 minutos para cancelar recomeça
+    update blog.pedidos x set iniciado_em = clock_timestamp() where x.id = p.id returning * into p;
   else
     -- o que está no ar mudou depois do pedido (a troca de frase de um link, por exemplo): gravar esta versão no site
     -- apagaria a mudança. E o texto de origem do link pode ter mudado no ar com o pedido na fila: sem link de entrada,
@@ -2153,7 +2228,7 @@ begin
         from blog.imagens i where i.texto_id = t.id and i.removida_em is null), '[]'::jsonb));
 end $$;
 comment on function blog_publicacao.pegar_pedido(bigint, text) is
-  'O começo da publicação: recebe só o número do texto e o identificador da execução, passa o pedido da fila para "publicando", decide as datas do arquivo (dia e hora de São Paulo) e devolve o que o workflow grava no site: o post, os links de entrada a aplicar em outros textos e as imagens. Se o texto no ar mudou depois do pedido (etapa base_desatualizada), ou se o texto novo ficou sem link de entrada porque o texto de origem mudou no ar (etapa sem_link), o pedido fecha como "falhou" e a resposta traz só situacao = falhou e a etapa: o workflow para sem gravar nada. Execução fora do formato: 22023. A mesma execução pode chamar de novo; outra execução recebe MB072. Só o papel blog_publicador executa.';
+  'O começo da publicação: recebe só o número do texto e o identificador da execução, passa o pedido da fila para "publicando", decide as datas do arquivo (dia e hora de São Paulo) e devolve o que o workflow grava no site: o post, os links de entrada a aplicar em outros textos e as imagens. Se o texto no ar mudou depois do pedido (etapa base_desatualizada), ou se o texto novo ficou sem link de entrada porque o texto de origem mudou no ar (etapa sem_link), o pedido fecha como "falhou" e a resposta traz só situacao = falhou e a etapa: o workflow para sem gravar nada. Execução fora do formato: 22023. A mesma execução pode chamar de novo, e o prazo de 30 minutos para cancelar recomeça; outra execução recebe MB072. Só o papel blog_publicador executa.';
 
 create function blog_publicacao.concluir_pedido(p_pedido bigint, p_commit text, p_arquivo_sha text,
                                                 p_links jsonb default '[]'::jsonb) returns jsonb
@@ -2239,7 +2314,9 @@ begin
     select * into s from blog.textos x where x.id = l.de_texto_id;
     select * into sv from blog.versoes x where x.id = s.versao_no_ar_id;
     v_nova := null;
-    if found and blog.ocorrencias(sv.corpo, l.trecho_antes) = 1 then
+    -- a troca que passaria do tamanho do corpo não é repetida aqui: cai na conferência, como a que não acha o trecho
+    if found and blog.ocorrencias(sv.corpo, l.trecho_antes) = 1
+       and length(replace(sv.corpo, l.trecho_antes, l.trecho_depois)) <= 600000 then
       insert into blog.versoes (texto_id, numero, origem, base_no_ar_id, titulo, titulo_seo, descricao, resumo, corpo, imagem,
                                 imagem_descricao, grupo, guia, servico, autor, faq, teve_ia, relacao_comercial,
                                 conteudo_sha256, congelada_em, congelada_por)
@@ -2255,9 +2332,10 @@ begin
         arquivo_sha = coalesce(e ->> 'arquivo_sha', x.arquivo_sha)
       where x.id = s.id;
     else
-      -- o site já recebeu a troca; se o banco não consegue repeti-la, não desfaz nada: marca o texto para conferência
-      update blog.textos x set conferir_com_o_site = true, arquivo_sha = coalesce(e ->> 'arquivo_sha', x.arquivo_sha)
-       where x.id = s.id;
+      -- o site já recebeu a troca; se o banco não consegue repeti-la, não desfaz nada: marca o texto para conferência.
+      -- O sha do arquivo fica o antigo, de propósito: o banco não tem o que o site tem, e a publicação seguinte do
+      -- texto de origem tem de notar a diferença, e não gravar por cima da troca.
+      update blog.textos x set conferir_com_o_site = true where x.id = s.id;
       v_conferir := v_conferir || to_jsonb(s.id);
     end if;
     update blog.links x set aplicado_em = clock_timestamp(), aplicado_no_pedido_id = p.id where x.id = l.id;
@@ -2272,7 +2350,7 @@ begin
                             'links_ignorados', v_ignorados, 'textos_a_conferir', v_conferir);
 end $$;
 comment on function blog_publicacao.concluir_pedido(bigint, text, text, jsonb) is
-  'O fim da publicação que deu certo: o pedido passa de "publicando" para "no ar", com o commit e o sha do arquivo gravados no site; o texto passa a ter a versão do pedido no ar, com as datas decididas no começo; a ficha do pedido fecha. p_links: os links de entrada que o workflow aplicou, cada um com o id e o sha novo do arquivo do texto de origem; o banco repete a troca de frase numa versão nova do texto de origem, ou marca o texto para conferência se não conseguir. Repetir a chamada com o mesmo commit não muda nada. Só o papel blog_publicador executa.';
+  'O fim da publicação que deu certo: o pedido passa de "publicando" para "no ar", com o commit e o sha do arquivo gravados no site; o texto passa a ter a versão do pedido no ar, com as datas decididas no começo; a ficha do pedido fecha. p_links: os links de entrada que o workflow aplicou, cada um com o id e o sha novo do arquivo do texto de origem; o banco repete a troca de frase numa versão nova do texto de origem, ou marca o texto para conferência se não conseguir (o trecho não aparece mais uma vez só, ou a troca passaria do tamanho do corpo); nesse caso o sha conhecido do arquivo de origem fica o antigo, para a publicação seguinte dele notar a diferença. Repetir a chamada com o mesmo commit não muda nada. Só o papel blog_publicador executa.';
 
 create function blog_publicacao.falhar_pedido(p_pedido bigint, p_etapa text, p_motivo text) returns void
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$

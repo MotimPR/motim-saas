@@ -20,6 +20,13 @@ ISOLAMENTO = ("  if current_setting('transaction_isolation') <> 'read committed'
               "    raise exception 'blog: isolamento % não aceito', current_setting('transaction_isolation') using errcode = '25001';\n"
               "  end if;\n")
 
+# trechos que mais de um mutante troca
+NASCEU = "  if f.texto_nasceu_daqui and (f.decisao is not null or p_decisao is distinct from 'novo') then"
+MARCA = "      update blog.textos x set conferir_com_o_site = true where x.id = s.id;"
+FORA = "    atualizado = p.atualizado, arquivo_sha = p_arquivo_sha, conferir_com_o_site = v_fora"
+CANCELA = "  if p.situacao = 'publicando' then\n    update blog.textos x set conferir_com_o_site = true where x.id = v_texto;"
+OUTRO = "        where k.de_texto_id = l.de_texto_id and k.id <> l.id and k.situacao = 'aceito'\n"
+
 # (nome, caso que tem de falhar, [(de, para), ...])
 M = [
     # quem entra
@@ -134,7 +141,7 @@ M = [
     ("falha em pedido que já está no ar", "r5", [("  if p.situacao = 'no_ar' then\n    raise exception 'blog: o pedido % já está no ar'", "  if false then\n    raise exception 'blog: o pedido % já está no ar'")]),
     # correção e atualização
     ("atualização sem dizer o que mudou", "u2", [("    if p_modo = 'texto' and v_o_que is null then", "    if false then")]),
-    ("publica igual ao que está no ar", "u2", [("    if v.conteudo_sha256 = (select a.conteudo_sha256 from blog.versoes a where a.id = t.versao_no_ar_id) then", "    if false then")]),
+    ("publica igual ao que está no ar", "u2", [("    if not exists (select 1 from blog.links_de_entrada(p_texto) e)\n       and v.conteudo_sha256 = (select a.conteudo_sha256 from blog.versoes a where a.id = t.versao_no_ar_id) then", "    if false then")]),
     # gatilhos
     ("pedido fechado muda", "g1", [("  if old.situacao in ('no_ar', 'falhou') then\n    raise exception 'blog: o pedido % já fechou", "  if false then\n    raise exception 'blog: o pedido % já fechou")]),
     ("versão congelada muda", "g1", [("    if old.congelada_em is not null then\n      raise exception 'blog: a versão % está congelada", "    if false then\n      raise exception 'blog: a versão % está congelada")]),
@@ -152,6 +159,58 @@ M = [
                                      "                     'titulo', va.titulo, 'titulo_seo', va.titulo_seo, 'descricao', va.descricao, 'autor', va.autor, 'corpo', va.corpo,")]),
     ("o registro guarda o nome de quem deu o OK", "l1", [("  perform blog.registrar('conta', 'autoria_ok', p_texto, jsonb_build_object('autorizacao', v_id));",
                                                           "  perform blog.registrar('conta', 'autoria_ok', p_texto, jsonb_build_object('autorizacao', v_id, 'ok_de', p_ok_de));")]),
+    # a ficha de onde o texto nasceu, quando o tipo muda depois
+    ("a decisão da ficha de onde o texto nasceu muda", "c1", [(NASCEU, "  if f.texto_nasceu_daqui and p_decisao is distinct from 'novo' then")]),
+    ("a ficha de onde o texto nasceu aceita atualizar", "c1", [(NASCEU, "  if f.texto_nasceu_daqui and f.decisao is not null then")]),
+    ("a ficha de onde o texto nasceu nunca recebe a decisão", "c1", [(NASCEU, "  if f.texto_nasceu_daqui then")]),
+    ("a decisão solta a ficha do texto", "c1", [("      texto_id = case when f.texto_nasceu_daqui then x.texto_id else p_texto end,", "      texto_id = p_texto,")]),
+    ("a decisão sai do registro do texto", "c1", [("  perform blog.registrar('conta', 'ficha_decisao', case when f.texto_nasceu_daqui then f.texto_id else p_texto end,", "  perform blog.registrar('conta', 'ficha_decisao', p_texto,")]),
+    # o rascunho pela metade, e o formato cobrado no pedido e na importação
+    ("o formato do grupo volta a barrar o rascunho", "c2", [("  constraint versoes_grupo check (length(grupo) <= 60),", "  constraint versoes_grupo check (grupo ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(grupo) <= 60),")]),
+    ("a imagem com espaço volta a barrar o rascunho", "c2", [("  constraint versoes_imagem check (length(imagem) <= 500),", "  constraint versoes_imagem check (length(imagem) <= 500 and imagem !~ '[[:space:][:cntrl:]]'),")]),
+    ("a pergunta sem resposta volta a barrar o rascunho", "c2", [("check (blog.faq_de_rascunho(faq));", "check (blog.faq_valida(faq));")]),
+    ("a lista vazia de perguntas não vira nulo no rascunho", "c2", [("  if p_campos ? 'faq' then n.faq := nullif(nullif(p_campos -> 'faq', 'null'::jsonb), '[]'::jsonb); end if;", "  if p_campos ? 'faq' then n.faq := nullif(p_campos -> 'faq', 'null'::jsonb); end if;")]),
+    ("a lista vazia de perguntas não vira nulo na importação", "c2", [("            nullif(nullif(p_campos -> 'faq', 'null'::jsonb), '[]'::jsonb), v_uid, v_email, repeat('0', 64), now(),", "            nullif(p_campos -> 'faq', 'null'::jsonb), v_uid, v_email, repeat('0', 64), now(),")]),
+    ("o pedido não cobra o formato", "c2", [("  if cardinality(v_falta) > 0 then\n    raise exception 'blog: há campo do post fora do formato' using errcode = 'MB016'", "  if false then\n    raise exception 'blog: há campo do post fora do formato' using errcode = 'MB016'")]),
+    ("a importação não cobra o formato", "c2", [("  if cardinality(v_fora) > 0 then\n    raise exception 'blog: há campo do post fora do formato' using errcode = '23514'", "  if false then\n    raise exception 'blog: há campo do post fora do formato' using errcode = '23514'")]),
+    ("imagem com espaço vai ao pedido", "c2", [("    case when v.imagem ~ '[[:space:][:cntrl:]]' then 'imagem' end,\n", "")]),
+    ("grupo fora do formato vai ao pedido", "c2", [("    case when v.grupo !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then 'grupo' end,\n", "")]),
+    ("guia fora do formato vai ao pedido", "c2", [("    case when v.guia !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then 'guia' end,\n", "")]),
+    ("serviço fora do formato vai ao pedido", "c2", [("    case when v.servico !~ '^/[a-z0-9-]+(/[a-z0-9-]+)*/$' then 'servico' end,\n", "")]),
+    ("autor fora do formato vai ao pedido", "c2", [("    case when v.autor !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then 'autor' end,\n", "")]),
+    ("pergunta sem resposta vai ao pedido", "c2", [("    case when not blog.faq_valida(v.faq) then 'faq' end\n", "    null\n")]),
+    ("o rascunho guarda pergunta com chave que não existe", "t1", [("                                where c.key not in ('pergunta', 'resposta')\n                                   or jsonb_typeof(c.value)", "                                where jsonb_typeof(c.value)")]),
+    ("o rascunho guarda pergunta que não é texto", "c2", [("\n                                   or jsonb_typeof(c.value) not in ('string', 'null'))", ")")]),
+    ("o rascunho guarda item de pergunta que não é objeto", "c2", [("       where case when jsonb_typeof(e) <> 'object' then true", "       where case when jsonb_typeof(e) <> 'object' then false")]),
+    ("o rascunho guarda pergunta maior que o limite", "c2", [("                    or length(coalesce(e ->> 'pergunta', '')) > 500\n", "")]),
+    ("o rascunho guarda resposta maior que o limite", "c2", [("                    or length(coalesce(e ->> 'resposta', '')) > 5000\n", "")]),
+    ("o rascunho guarda mais de vinte perguntas", "c2", [("between 1 and 20\n    and not exists (\n      select 1 from jsonb_array_elements(p) e\n       where case when", "between 1 and 2000\n    and not exists (\n      select 1 from jsonb_array_elements(p) e\n       where case when")]),
+    # a imagem removida
+    ("a imagem removida segura o caminho", "c3", [("on blog.imagens (texto_id, caminho) where removida_em is null;", "on blog.imagens (texto_id, caminho);")]),
+    ("duas imagens que valem no mesmo caminho", "c3", [("create unique index imagens_caminho_unico on", "create index imagens_caminho_unico on")]),
+    # a conclusão que não repete a troca no banco
+    ("a troca que passa do tamanho aborta a conclusão", "c4", [("    if found and blog.ocorrencias(sv.corpo, l.trecho_antes) = 1\n       and length(replace(sv.corpo, l.trecho_antes, l.trecho_depois)) <= 600000 then", "    if found and blog.ocorrencias(sv.corpo, l.trecho_antes) = 1 then")]),
+    ("a troca que o banco não repete não marca a origem", "c4", [(MARCA, "      null;")]),
+    ("a marca da origem vem com o sha novo", "c4", [(MARCA, "      update blog.textos x set conferir_com_o_site = true, arquivo_sha = coalesce(e ->> 'arquivo_sha', x.arquivo_sha) where x.id = s.id;")]),
+    ("a origem a conferir não vai na resposta", "c4", [("      v_conferir := v_conferir || to_jsonb(s.id);", "      null;")]),
+    ("a publicação que saiu sem a troca não marca o texto", "c4", [(FORA, "    atualizado = p.atualizado, arquivo_sha = p_arquivo_sha, conferir_com_o_site = false")]),
+    ("o texto a conferir não vai na resposta", "c4", [("    v_conferir := v_conferir || to_jsonb(v_texto);", "    null;")]),
+    # cancelar com a publicação em andamento
+    ("a publicação que termina não tira a marca", "c5", [(FORA, "    atualizado = p.atualizado, arquivo_sha = p_arquivo_sha, conferir_com_o_site = (v_fora or x.conferir_com_o_site)")]),
+    ("cancelar publicando não marca o texto", "c5", [(CANCELA, "  if false then\n    update blog.textos x set conferir_com_o_site = true where x.id = v_texto;")]),
+    ("cancelar na fila marca o texto", "c5", [(CANCELA, "  if true then\n    update blog.textos x set conferir_com_o_site = true where x.id = v_texto;")]),
+    ("o endereço muda com o texto marcado", "c5", [("  if t.conferir_com_o_site then\n    raise exception 'blog: o texto está marcado", "  if false then\n    raise exception 'blog: o texto está marcado")]),
+    ("a retomada não renova o prazo de cancelar", "c5", [("    update blog.pedidos x set iniciado_em = clock_timestamp() where x.id = p.id returning * into p;\n", "")]),
+    # duas trocas no mesmo trecho
+    ("duas trocas aceitas no mesmo trecho", "c6", [("    raise exception 'blog: outro link aceito já troca este mesmo trecho do texto de origem' using errcode = 'MB052';", "    null;")]),
+    ("link recusado ou só sugerido segura o trecho", "c6", [(OUTRO, "        where k.de_texto_id = l.de_texto_id and k.id <> l.id\n")]),
+    ("o mesmo trecho em outra origem é barrado", "c6", [(OUTRO, "        where k.id <> l.id and k.situacao = 'aceito'\n")]),
+    ("aceitar de novo o mesmo link é barrado", "c6", [(OUTRO, "        where k.de_texto_id = l.de_texto_id and k.situacao = 'aceito'\n")]),
+    ("a troca que já foi ao site deixa de segurar o trecho", "c6", [("          and k.trecho_antes = l.trecho_antes) then", "          and k.trecho_antes = l.trecho_antes and k.aplicado_em is null) then")]),
+    ("outro trecho da mesma origem é barrado", "c6", [("        where k.de_texto_id = l.de_texto_id and k.id <> l.id and k.situacao = 'aceito'\n          and k.trecho_antes = l.trecho_antes) then", "        where k.de_texto_id = l.de_texto_id and k.id <> l.id and k.situacao = 'aceito') then")]),
+    # o link de entrada e o texto que não mudou
+    ("link aceito não sai sem mudança no texto", "c7", [("    if not exists (select 1 from blog.links_de_entrada(p_texto) e)\n       and v.conteudo_sha256 =", "    if v.conteudo_sha256 =")]),
+    ("link que já foi ao site volta a valer", "c8", [("     and l.aplicado_em is null\n     and l.trecho_antes is not null", "     and l.trecho_antes is not null")]),
     # ao mesmo tempo
     ("gravação sem trava no texto", "x1", [("    'grupo', 'guia', 'servico', 'autor', 'faq', 'teve_ia', 'relacao_comercial']);\n  select * into t from blog.textos x where x.id = p_texto for no key update;",
                                             "    'grupo', 'guia', 'servico', 'autor', 'faq', 'teve_ia', 'relacao_comercial']);\n  select * into t from blog.textos x where x.id = p_texto;")]),
@@ -162,6 +221,14 @@ M = [
     ("gravar em isolamento alto", "x4", [("  if current_setting('transaction_isolation') <> 'read committed' then\n    raise exception 'blog: isolamento % não aceito', current_setting('transaction_isolation') using errcode = '25001';\n  end if;\n  return v_uid;",
                                           "  return v_uid;")]),
     ("robô conclui em isolamento alto", "x4", [(ISOLAMENTO + "  if p_links is null", "  if p_links is null")]),
+    ("a trava comum não trava o texto", "x6", [("  perform 1 from blog.textos x where x.id = p_texto for no key update;\n  if exists", "  perform 1 from blog.textos x where x.id = p_texto;\n  if exists")]),
+    ("gravar a ficha sem travar a ficha", "x7", [("    select * into f from blog.fichas x where x.id = p_id for update;", "    select * into f from blog.fichas x where x.id = p_id;")]),
+    ("pedir sem travar a ficha", "x8", [("x.texto_id = p_texto and x.fechada_em is null for update;", "x.texto_id = p_texto and x.fechada_em is null;")]),
+    ("checagem sem travar o texto", "x9", [("  select * into t from blog.textos x where x.id = v_texto for no key update;\n  select * into v from blog.versoes x where x.id = p_versao;",
+                                           "  select * into t from blog.textos x where x.id = v_texto;\n  select * into v from blog.versoes x where x.id = p_versao;")]),
+    ("cancelar sem travar o texto e o pedido", "x10", [("  perform 1 from blog.textos x where x.id = v_texto for no key update;\n  select * into p from blog.pedidos x where x.id = p_pedido for update;\n  if p.situacao in",
+                                                        "  select * into p from blog.pedidos x where x.id = p_pedido;\n  if p.situacao in")]),
+    ("aceitar o link sem travar o texto de origem", "x11", [("  perform 1 from blog.textos x where x.id in (v_de, v_para) order by x.id for no key update;\n", "")]),
     # travas da aplicação
     ("aplica duas vezes", "z1", [("  if to_regnamespace('blog') is not null or to_regnamespace('blog_publicacao') is not null then", "  if false then")]),
     ("aplica sem bypassrls", "z2", [("  if not (select r.rolbypassrls or r.rolsuper from pg_catalog.pg_roles r where r.rolname = current_user) then", "  if false then")]),
