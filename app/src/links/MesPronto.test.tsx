@@ -223,6 +223,9 @@ describe("Tier 1 e Tier 2 na tela (MOT-519)", () => {
     expect(nota("tier1")).toContain(T.notas.tier_atualizando);
     rerender(<MesPronto materias={MATERIAS_DEMO} tiers={pronto(TIERS_DEMO)} />);
     expect(nota("tier1")).not.toContain(T.notas.tier_atualizando);
+    rerender(<MesPronto materias={MATERIAS_DEMO} tiers={{ ...pronto(semTier(MATERIAS_DEMO)), relendo: true }} />);
+    expect(nota("tier1")).toContain(T.notas.tier_atualizando);
+    expect(nota("tier1")).not.toContain(T.notas.tier_sem);
   });
 
   it("a leitura dos tiers falha (a rota ainda não existe no banco): não lido, sem calcular por conta própria, e a página segue", async () => {
@@ -294,6 +297,13 @@ describe("entrevistas, porta-voz e pauta na tela (MOT-519)", () => {
     const participacoes = CADASTRO_DEMO.participacoes.filter((x) => x.materia_id === 2);
     render(<MesPronto materias={MATERIAS_DEMO} cadastro={pronto({ participacoes })} />);
     expect(nota("porta_voz")).toContain("Sem porta-voz: 1. Não preenchido: 1.");
+  });
+
+  it("pauta preenchida em parte: cada número diz de quantas matérias tem o dado", () => {
+    const participacoes = [1, 2].map((materia_id) => ({ materia_id, participacao: materia_id === 1 ? "mencao" : null, pauta_id: 1, porta_vozes: [] }));
+    const materias = MATERIAS_DEMO.map((x) => ({ ...x, backlink: x.id === 1 ? false : null }) as MateriaDoMes);
+    render(<MesPronto materias={materias} cadastro={pronto({ participacoes })} />);
+    expect(nota("pauta")).toContain("Matérias: 2. Entrevistas: 0 (1 de 2 matérias com o dado). Backlinks: 0 (1 de 2 matérias com o dado).");
   });
 
   it("a leitura do cadastro falha: os três ficam como não lidos, e a página segue", async () => {

@@ -11,6 +11,7 @@ const resposta = vi.hoisted(() => ({
   linhas: [] as unknown[],
   maxRows: 1000,
   erroDaPagina: null as unknown,
+  soNaFuncao: null as string | null, // o erro da página só nesta função; nulo, em todas
   pedidos: [] as Array<[number, number]>,
 }));
 
@@ -22,7 +23,7 @@ vi.mock("./supabase", () => ({
         return Object.assign(Promise.resolve(resposta.atual), {
           range: async (de: number, ate: number) => {
             resposta.pedidos.push([de, ate]);
-            if (resposta.erroDaPagina) return { data: null, error: resposta.erroDaPagina };
+            if (resposta.erroDaPagina && (resposta.soNaFuncao ?? funcao) === funcao) return { data: null, error: resposta.erroDaPagina };
             const fim = Math.min(ate + 1, de + resposta.maxRows);
             return { data: resposta.linhas.slice(de, fim), error: null };
           },
@@ -79,6 +80,20 @@ describe("Links de PR: o tier efetivo das matérias (MOT-519)", () => {
 });
 
 describe("Links de PR: participações, porta-vozes e pautas (MOT-519)", () => {
+  it("basta uma das três funções falhar para a leitura inteira falhar", async () => {
+    resposta.linhas = materias(1);
+    try {
+      resposta.erroDaPagina = { message: "ausente", code: "42501" };
+      for (const f of ["listar_participacoes", "listar_porta_vozes", "listar_pautas"]) {
+        resposta.soNaFuncao = f;
+        expect(await fonteSupabase.lerCadastro("motim").catch((e: unknown) => e), f).toBeInstanceOf(ErroDeLeitura);
+      }
+    } finally {
+      resposta.erroDaPagina = null;
+      resposta.soNaFuncao = null;
+    }
+  });
+
   it("lê as três funções do cliente, em páginas, e uma falha derruba a leitura", async () => {
     resposta.linhas = materias(1001);
     resposta.chamadas = [];

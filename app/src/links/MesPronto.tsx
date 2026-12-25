@@ -96,7 +96,7 @@ export function MesPronto({
         : tiers.tipo === "erro"
           ? N.tier_erro
           : juntar(
-              c.total === 0 ? N.sem_materia : c.valor === null && !naoLidas ? N.tier_sem : "",
+              c.total === 0 ? N.sem_materia : c.valor === null && !naoLidas && !relendo ? N.tier_sem : "",
               naoLidas ? preencher(relendo ? N.tier_relendo : N.tier_nao_lidas, { n: num(naoLidas), total: num(c.total) }) : relendo && c.total ? N.tier_atualizando : "",
               c.camadas.length ? preencher(N.tier_camadas, { lista: c.camadas.map(([k, n]) => preencher(N.tipo_item, { tipo: doDicionario(N.camadas, k) ?? k, n: num(n) })).join(", ") }) : "",
               c.valor === null ? "" : explica,
@@ -133,6 +133,8 @@ export function MesPronto({
     vozes.comVarios ? N.porta_voz_varios : "",
   );
 
+  // Dentro do item não há coluna para a cobertura: ela vai ao lado do número, para o que falta conferir não passar por zero.
+  const comCobertura = (c: Coberto<number>) => (numero(c) ?? T.sem_dado) + (cobertura(c) ? ` (${cobertura(c)})` : "");
   const notaDasPautas = ind.porPauta.valor === null ? N.pauta_sem : (
     <>
       <ul style={LISTA}>
@@ -142,8 +144,8 @@ export function MesPronto({
               nome: p.nome ?? N.fora_do_cadastro,
               origem: p.origem === null ? T.sem_dado : (doDicionario(N.origens, p.origem) ?? p.origem),
               materias: num(p.materias),
-              entrevistas: p.entrevistas === null ? T.sem_dado : num(p.entrevistas),
-              backlinks: p.backlinks === null ? T.sem_dado : num(p.backlinks),
+              entrevistas: comCobertura(p.entrevistas),
+              backlinks: comCobertura(p.backlinks),
             })}
           </li>
         ))}

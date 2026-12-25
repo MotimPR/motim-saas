@@ -92,8 +92,8 @@ export interface PautaDoMes {
   nome: string | null; // null = pauta que o cadastro lido não tem
   origem: string | null;
   materias: number;
-  entrevistas: number | null; // null = nenhuma matéria da pauta foi classificada
-  backlinks: number | null; // null = nenhuma matéria da pauta tem o backlink marcado
+  entrevistas: Coberto<number>; // o total conta só o tipo matéria, e pode ser menor que materias
+  backlinks: Coberto<number>;
 }
 
 export interface IndicadoresDoMes {
@@ -240,7 +240,7 @@ function cadastroDoMes(doMes: MateriaDoMes[], cadastro: CadastroDoCliente): Pick
       .map((id) => {
         const ms = com.filter((m) => idDaPauta(m) === id);
         const p = pautaDe.get(id);
-        return { nome: p?.nome ?? null, origem: p?.origem ?? null, materias: ms.length, entrevistas: contarEntrevistas(ms).valor, backlinks: contarBacklinks(ms).valor };
+        return { nome: p?.nome ?? null, origem: p?.origem ?? null, materias: ms.length, entrevistas: contarEntrevistas(ms), backlinks: contarBacklinks(ms) };
       })
       .sort((a, b) => b.materias - a.materias || (a.nome ?? "").localeCompare(b.nome ?? "", "pt-BR"));
 

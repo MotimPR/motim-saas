@@ -2,8 +2,8 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { LEITURA_DEMO } from "../demo/dados";
-import { MATERIAS_DEMO, TIERS_DEMO } from "../demo/materias";
-import type { Fonte, TierDaMateria } from "../fonte";
+import { CADASTRO_DEMO, MATERIAS_DEMO, TIERS_DEMO } from "../demo/materias";
+import type { CadastroDoCliente, Fonte, TierDaMateria } from "../fonte";
 import { fonteCom } from "../testes_apoio";
 import { LinksDePr } from "./LinksDePr";
 import { TEXTOS_PADRAO } from "./materias";
@@ -89,5 +89,38 @@ describe("a leitura dos tiers na página", () => {
     await userEvent.selectOptions(screen.getByLabelText("Cliente"), "marca-exemplo");
     await screen.findAllByText(T.mes.notas.tier_carregando);
     expect(valor()).toBe(T.mes.carregando);
+  });
+});
+
+describe("a leitura do cadastro na página", () => {
+  const entrevistas = () => document.querySelector('[data-indicador="entrevistas"] dd')?.textContent;
+  const abrir = (segunda: Promise<CadastroDoCliente>) => {
+    const respostas = [Promise.resolve(CADASTRO_DEMO), segunda];
+    const marcas: string[] = [];
+    render(<LinksDePr fonte={{ ...base(), lerCadastro: (marca) => (marcas.push(marca), respostas[marcas.length - 1]!) } satisfies Fonte} />);
+    return marcas;
+  };
+
+  it("depois de gravar, lê o cadastro de novo e mostra o que chegou", async () => {
+    let soltar: (v: CadastroDoCliente) => void = () => {};
+    const marcas = abrir(new Promise((r) => (soltar = r)));
+    await waitFor(() => expect(entrevistas()).toBe("1"));
+    await lancar();
+    await screen.findByText(T.gravada);
+    expect(marcas).toEqual(["motim", "motim"]);
+    expect(entrevistas()).toBe("1");
+    soltar({ ...CADASTRO_DEMO, participacoes: CADASTRO_DEMO.participacoes.map((p) => ({ ...p, participacao: "entrevista" })) });
+    await waitFor(() => expect(entrevistas()).toBe("2"));
+  });
+
+  it("a releitura depois de gravar falha: não lido nos três, sem o número antigo", async () => {
+    let falhar: (e: Error) => void = () => {};
+    abrir(new Promise((_, r) => (falhar = r)));
+    await waitFor(() => expect(entrevistas()).toBe("1"));
+    await lancar();
+    await screen.findByText(T.gravada);
+    falhar(new Error("caiu"));
+    await waitFor(() => expect(entrevistas()).toBe(T.mes.nao_lido));
+    expect(screen.queryAllByText(T.mes.notas.cadastro_erro)).toHaveLength(3);
   });
 });

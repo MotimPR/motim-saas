@@ -153,8 +153,8 @@ describe("entrevistas, porta-voz e pauta pelo cadastro (MOT-519)", () => {
     const i = mes(ms, [p(1, "entrevista", [], 2), p(2, "mencao", [], 2), p(3, null, [], 1), p(5, "entrevista", [], 2)]);
     expect(i.porPauta).toEqual({
       valor: [
-        { nome: "Pauta 2", origem: "reativa", materias: 3, entrevistas: 1, backlinks: 1 },
-        { nome: "Pauta 1", origem: "proativa", materias: 1, entrevistas: null, backlinks: null },
+        { nome: "Pauta 2", origem: "reativa", materias: 3, entrevistas: { valor: 1, preenchidas: 2, total: 2 }, backlinks: { valor: 1, preenchidas: 2, total: 3 } },
+        { nome: "Pauta 1", origem: "proativa", materias: 1, entrevistas: { valor: null, preenchidas: 0, total: 1 }, backlinks: { valor: null, preenchidas: 0, total: 1 } },
       ],
       preenchidas: 4,
       total: 5,
@@ -165,7 +165,14 @@ describe("entrevistas, porta-voz e pauta pelo cadastro (MOT-519)", () => {
     const i = mes([m(1, {}), m(2, { publicado_em: "2026-09-30" })], [p(1, "entrevista", [{ id: 9, papel: "entrevistado" }], 9), p(2, "entrevista", [{ id: 1, papel: "entrevistado" }], 1)]);
     expect(i.entrevistas.valor).toBe(1);
     expect(i.porPortaVoz.valor).toEqual([[null, 1]]);
-    expect(i.porPauta.valor).toEqual([{ nome: null, origem: null, materias: 1, entrevistas: 1, backlinks: null }]);
+    expect(i.porPauta.valor).toEqual([{ nome: null, origem: null, materias: 1, entrevistas: { valor: 1, preenchidas: 1, total: 1 }, backlinks: { valor: null, preenchidas: 0, total: 1 } }]);
+  });
+
+  it("pauta preenchida em parte: o zero de entrevistas e de backlinks vem com a cobertura", () => {
+    const i = mes([m(1, { backlink: false }), ...[2, 3, 4, 5].map((id) => m(id, {}))], [p(1, "mencao", [], 1), ...[2, 3, 4, 5].map((id) => p(id, null, [], 1))]);
+    expect(i.porPauta.valor).toEqual([
+      { nome: "Pauta 1", origem: "proativa", materias: 5, entrevistas: { valor: 0, preenchidas: 1, total: 5 }, backlinks: { valor: 0, preenchidas: 1, total: 5 } },
+    ]);
   });
 });
 
