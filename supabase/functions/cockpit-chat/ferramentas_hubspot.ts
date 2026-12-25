@@ -1,0 +1,535 @@
+// As duas ferramentas que leem o HubSpot (MOT-563): tarefas abertas e reuniões por etapa. Só leitura.
+//
+// A regra de LGPD, aplicada aqui, ANTES de qualquer coisa ir ao modelo:
+//   1. Nome de pessoa nunca vem do HubSpot. De lá a function lê só ids, datas, tipo, dono e os sinais de bloqueio. Nome,
+//      cargo e empresa vêm do banco, pela cockpit.conferir_contatos_do_hubspot, depois do filtro único.
+//   2. Texto livre do HubSpot (título, nota, descrição, assunto ou corpo de e-mail, nome do negócio) não é pedido e não
+//      sai daqui: PROPRIEDADES é a lista inteira do que se pede, e a saída é montada campo a campo, com valor conferido.
+//   3. A tarefa de contato bloqueado sai inteira, das listas e das contagens: opt-out do HubSpot (hs_email_optout),
+//      quer_conversar_com_a_motim diferente de "sim", pessoa de cockpit.pessoas_bloqueadas(), chave com lápide, contato
+//      que não deu para ler e tarefa com contatos demais. Na dúvida, sai. O modelo recebe o mesmo que receberia se a
+//      tarefa não existisse.
+//   4. Contato sem par no banco só soma em sem_pessoa_no_banco. Nenhum dado dele vai ao modelo.
+//   5. Total só com leitura completa. Na leitura parcial a saída não tem total nenhum, só "lidas" e o aviso.
+//
+// As reuniões são negócios do pipeline de pré-vendas, contados pela data em que entraram em três etapas (reunião
+// agendada, reunião realizada e negócio perdido): só essas datas são pedidas, e a saída é só contagem, no total e por
+// dia. Nenhuma propriedade de pessoa é lida, então esse número não passa pelo filtro (decisão do desenho, MOT-497),
+// como o Painel.
+
+import { ErroRpc, type Rpc } from "./banco.ts";
+import { FalhaHubspot, type Hubspot } from "./hubspot.ts";
+
+// As três etapas do pipeline de pré-vendas (930425192) que as reuniões contam (MOT-497). O HubSpot guarda, em cada
+// negócio, a data de entrada em cada etapa, numa propriedade com o id da etapa no nome.
+export const ETAPAS = [
+  { nome: "agendadas", data: "hs_v2_date_entered_1427905129" }, // Reunião Agendada com Vendas
+  { nome: "realizadas", data: "hs_v2_date_entered_1427905130" }, // Reunião Realizada com Vendas: o número oficial
+  { nome: "negocios_perdidos", data: "hs_v2_date_entered_1427905134" }, // Negócio Perdido
+] as const;
+export type Etapa = (typeof ETAPAS)[number]["nome"];
+export const DATA_DA_ETAPA = ETAPAS[1].data; // a da reunião realizada
+
+// Tudo o que esta function pede ao HubSpot. Nenhuma propriedade de texto livre e nenhuma de e-mail enviado.
+export const PROPRIEDADES = {
+  tarefas: ["hs_task_type", "hs_task_status", "hs_timestamp", "hubspot_owner_id", "hs_task_sequence_id"],
+  contatos: [
+    "email", "hs_additional_emails", "hs_linkedin_url", "heyreachliurl", "lemlistlinkedinurl", "linkedin_profile_link",
+    "hs_email_optout", "quer_conversar_com_a_motim",
+  ],
+  negocios: ETAPAS.map((e) => e.data),
+} as const;
+
+export const PAGINA = 200; // o máximo da busca do HubSpot
+export const PAGINAS_DO_DIA = 2; // até 400 tarefas num dia; mais que isso, a ferramenta falha
+export const DIAS_DE_ATRASO = 30; // atrasada há mais que isso não é lida: o mesmo corte da Fila de hoje
+export const ATRASADAS_LIDAS = 200; // dentro do corte, as mais recentes; passou disso, a seção sai como parcial
+export const PAGINAS_DE_NEGOCIOS = 3;
+export const TETO_CONTATOS_POR_TAREFA = 5;
+export const LOTE_ASSOCIACOES = 1000;
+export const LOTE_CONTATOS = 100;
+export const LOTE_CONFERENCIA = 300; // o teto da função do banco
+export const EMAILS_POR_CONTATO = 10; // também o teto da função do banco; contato com mais que isso sai
+
+const DIA = { type: "string", description: "Dia no formato AAAA-MM-DD, no horário de São Paulo." };
+
+export const FERRAMENTAS_HUBSPOT = [
+  {
+    name: "hubspot_tarefas",
+    description:
+      "As tarefas abertas (não concluídas) do HubSpot, do time inteiro: as que vencem em um dia e as atrasadas dos 30 dias anteriores (venceram antes desse dia; se o dia é futuro, antes de hoje), com contagem por tipo e por dono e, quando o contato está no banco da Motim, o nome, o cargo e a empresa. Atrasada há mais de 30 dias não é lida: ao falar das atrasadas, diga que são as dos últimos 30 dias. Tarefa de contato que não está no banco só entra em sem_pessoa_no_banco. Ficam de fora as tarefas de quem pediu para não ser abordado, então o número pode ser menor que o da tela do HubSpot. Não traz o título nem o texto da tarefa. Leitura parcial não tem total: diga que é parcial. Sem o dia, usa hoje.",
+    input_schema: { type: "object", properties: { dia: DIA }, additionalProperties: false },
+  },
+  {
+    name: "hubspot_reunioes",
+    description:
+      "As reuniões segundo o HubSpot, que é o número oficial: quantos negócios do pipeline de pré-vendas entraram em cada etapa em um período de até 31 dias, no total e por dia. As etapas: reunião agendada com Vendas (agendadas), reunião realizada com Vendas (realizadas) e negócio perdido (negocios_perdidos). Só contagem, sem nomes, de todos os negócios. Use quando perguntarem quantas reuniões foram agendadas ou realizadas. As pedidas, ainda sem data marcada, não estão aqui.",
+    input_schema: {
+      type: "object",
+      properties: {
+        de: { ...DIA, description: "Primeiro dia do período, AAAA-MM-DD." },
+        ate: { ...DIA, description: "Último dia do período, AAAA-MM-DD, incluído." },
+      },
+      required: ["de", "ate"],
+      additionalProperties: false,
+    },
+  },
+] as const;
+
+export type Contexto = { hubspot: Hubspot; rpc: Rpc; pergunta: number; agora: () => number };
+export type Saida = { texto: string; pessoas: number[] };
+
+// Datas no horário de São Paulo ---------------------------------------------------------------------------------------
+
+const FUSO = "America/Sao_Paulo";
+const DIA_MS = 86_400_000;
+
+function partesEmSP(ms: number): Record<string, number> {
+  const f = new Intl.DateTimeFormat("en-US", {
+    timeZone: FUSO, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+  return Object.fromEntries(f.formatToParts(ms).filter((p) => p.type !== "literal").map((p) => [p.type, Number(p.value)]));
+}
+
+const dois = (n: number): string => String(n).padStart(2, "0");
+
+export function diaEmSP(ms: number): string {
+  const p = partesEmSP(ms);
+  return `${p.year}-${dois(p.month)}-${dois(p.day)}`;
+}
+
+function horaEmSP(ms: number): string {
+  const p = partesEmSP(ms);
+  return `${dois(p.hour)}:${dois(p.minute)}`;
+}
+
+// O instante em que o dia começa em São Paulo. O desvio vem do próprio fuso, não de um -03:00 fixo.
+export function inicioDoDiaSP(dia: string): number {
+  const meiaNoiteUtc = Date.parse(`${dia}T00:00:00Z`);
+  const desvio = (ms: number): number => {
+    const p = partesEmSP(ms);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  };
+  const palpite = meiaNoiteUtc - desvio(meiaNoiteUtc);
+  return meiaNoiteUtc - desvio(palpite);
+}
+
+// O que vem do HubSpot, conferido campo a campo --------------------------------------------------------------------
+
+const ID = /^\d{1,20}$/;
+const parcial = (): FalhaHubspot => new FalhaHubspot("leitura_parcial");
+const invalida = (): FalhaHubspot => new FalhaHubspot("resposta_invalida");
+
+const objeto = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+function idDe(v: unknown): string | null {
+  const s = typeof v === "number" && Number.isSafeInteger(v) ? String(v) : v;
+  return typeof s === "string" && ID.test(s) ? s : null;
+}
+
+// Data e hora: o HubSpot responde em ISO 8601; aceita também o número em milissegundos.
+function instante(v: unknown): number | null {
+  if (typeof v !== "string" || !v || v.length > 40) return null;
+  const ms = /^\d{10,14}$/.test(v) ? Number(v) : Date.parse(v);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+type Registro = { id: string; propriedades: Record<string, unknown> };
+
+function registros(corpo: Record<string, unknown>): Registro[] {
+  if (!Array.isArray(corpo.results)) throw invalida();
+  return corpo.results.map((x) => {
+    const o = objeto(x);
+    const id = idDe(o?.id);
+    const propriedades = objeto(o?.properties);
+    if (!id || !propriedades) throw invalida();
+    return { id, propriedades };
+  });
+}
+
+type Filtro = { propertyName: string; operator: string; value?: string; highValue?: string };
+type Ordem = { propertyName: string; direction: "ASCENDING" | "DESCENDING" };
+// Leitura de várias páginas ordena pelo id, que não empata: com empate, a página seguinte pode repetir ou pular item.
+const PELO_ID: Ordem = { propertyName: "hs_object_id", direction: "ASCENDING" };
+
+// A busca, página a página. Os filtros de um grupo valem juntos; entre grupos, basta um. completa = o HubSpot disse
+// que acabou. Total maior que o lido sem próxima página é resposta cortada: falha, em vez de sair como se fosse tudo.
+async function buscar(
+  h: Hubspot, rota: "buscarTarefas" | "buscarNegocios", grupos: Filtro[][], ordem: Ordem,
+  propriedades: readonly string[], porPagina: number, paginas: number, sinal: AbortSignal,
+): Promise<{ itens: Registro[]; completa: boolean }> {
+  const itens = new Map<string, Registro>();
+  let depois: string | undefined;
+  for (let p = 0; p < paginas; p++) {
+    const { corpo } = await h(rota, {
+      filterGroups: grupos.map((filters) => ({ filters })), sorts: [ordem], properties: propriedades, limit: porPagina, ...(depois ? { after: depois } : {}),
+    }, sinal);
+    const total = corpo.total;
+    if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) throw invalida();
+    for (const r of registros(corpo)) itens.set(r.id, r);
+    const proxima = objeto(objeto(corpo.paging)?.next)?.after;
+    if (proxima === undefined || proxima === null) {
+      if (total > itens.size) throw parcial();
+      return { itens: [...itens.values()], completa: true };
+    }
+    depois = typeof proxima === "number" ? String(proxima) : (proxima as string);
+    if (typeof depois !== "string" || !/^\d{1,10}$/.test(depois)) throw invalida();
+  }
+  return { itens: [...itens.values()], completa: false };
+}
+
+// Os contatos ligados a cada tarefa. "demais" = mais contatos do que dá para conferir: a tarefa sai.
+// Tarefa sem contato: o HubSpot a deixa de fora dos resultados (200) ou a cita num erro NO_ASSOCIATIONS_FOUND (207).
+// Qualquer outro erro, ou tarefa sem explicação num 207, é leitura parcial.
+export async function contatosDasTarefas(h: Hubspot, tarefas: string[], sinal: AbortSignal): Promise<Map<string, string[] | "demais">> {
+  const saida = new Map<string, string[] | "demais">();
+  for (let i = 0; i < tarefas.length; i += LOTE_ASSOCIACOES) {
+    const lote = tarefas.slice(i, i + LOTE_ASSOCIACOES);
+    const pedidas = new Set(lote);
+    const { status, corpo } = await h("contatosDasTarefas", { inputs: lote.map((id) => ({ id })) }, sinal);
+    if (!Array.isArray(corpo.results)) throw invalida();
+    for (const x of corpo.results) {
+      const o = objeto(x);
+      const de = idDe(objeto(o?.from)?.id);
+      if (!de || !pedidas.has(de) || !Array.isArray(o?.to)) throw invalida();
+      const contatos = new Set<string>();
+      for (const t of o.to) {
+        const c = idDe(objeto(t)?.toObjectId);
+        if (!c) throw invalida();
+        contatos.add(c);
+      }
+      const antes = saida.get(de);
+      if (o.paging !== undefined && o.paging !== null) saida.set(de, "demais");
+      else if (antes !== "demais") saida.set(de, [...new Set([...(antes ?? []), ...contatos])]);
+    }
+    const semContato = new Set<string>();
+    if (status === 207 || corpo.errors !== undefined) {
+      if (!Array.isArray(corpo.errors)) throw parcial();
+      for (const e of corpo.errors) {
+        const o = objeto(e);
+        const ids = objeto(o?.context)?.fromObjectId;
+        if (o?.subCategory !== "crm.associations.NO_ASSOCIATIONS_FOUND" || !Array.isArray(ids) || ids.length === 0) throw parcial();
+        for (const v of ids) {
+          const id = idDe(v);
+          if (!id || !pedidas.has(id)) throw parcial();
+          semContato.add(id);
+        }
+      }
+    }
+    for (const id of lote) {
+      if (saida.has(id)) continue;
+      if (status === 207 && !semContato.has(id)) throw parcial();
+      saida.set(id, []);
+    }
+  }
+  for (const [id, c] of saida) if (c !== "demais" && c.length > TETO_CONTATOS_POR_TAREFA) saida.set(id, "demais");
+  return saida;
+}
+
+export type Contato = { id: string; emails: string[]; linkedin: string[]; bloqueadoNoHubspot: boolean };
+
+const texto = (v: unknown, teto: number): string | null => {
+  if (typeof v !== "string") return null;
+  const t = v.replaceAll("\u0000", "").trim();
+  return t && t.length <= teto ? t : null;
+};
+
+// Os dois sinais de bloqueio do HubSpot. Na dúvida (valor que não é o esperado), bloqueia.
+export function bloqueadoNoHubspot(p: Record<string, unknown>): boolean {
+  const optout = p.hs_email_optout;
+  if (!(optout === undefined || optout === null || optout === "" || optout === "false" || optout === false)) return true;
+  const quer = p.quer_conversar_com_a_motim;
+  return !(quer === undefined || quer === null || quer === "" || quer === "sim");
+}
+
+// Os contatos, com o que serve para casar e para bloquear. Contato pedido que não voltou fica fora do mapa, e quem usa
+// o mapa trata a falta como bloqueio. A normalização do e-mail e do perfil é do banco: aqui o valor vai como veio.
+export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal): Promise<Map<string, Contato>> {
+  const saida = new Map<string, Contato>();
+  for (let i = 0; i < ids.length; i += LOTE_CONTATOS) {
+    const lote = ids.slice(i, i + LOTE_CONTATOS);
+    const pedidos = new Set(lote);
+    const { corpo } = await h("lerContatos", { properties: PROPRIEDADES.contatos, propertiesWithHistory: [], inputs: lote.map((id) => ({ id })) }, sinal);
+    for (const r of registros(corpo)) {
+      if (!pedidos.has(r.id)) continue; // contato que ninguém pediu não entra
+      const p = r.propriedades;
+      // Valor que não dá para conferir no banco (não é texto, é longo demais, ou são e-mails demais) não é ignorado:
+      // o contato sai, como bloqueado.
+      let semConferencia = false;
+      const limpo = (v: unknown, teto: number): string | null => {
+        if (v === undefined || v === null) return null;
+        const t = typeof v === "string" ? v.replaceAll("\u0000", "").trim() : null;
+        if (t === null || t.length > teto) semConferencia = true;
+        return t !== null && t !== "" && t.length <= teto ? t : null;
+      };
+      const unicos = (vs: unknown[], teto: number): string[] => [...new Set(vs.map((v) => limpo(v, teto)).filter((v): v is string => v !== null))];
+      const emails = unicos([p.email, ...(typeof p.hs_additional_emails === "string" ? p.hs_additional_emails.split(";") : [p.hs_additional_emails])], 254);
+      const linkedin = unicos([p.hs_linkedin_url, p.heyreachliurl, p.lemlistlinkedinurl, p.linkedin_profile_link], 400);
+      if (emails.length > EMAILS_POR_CONTATO) semConferencia = true;
+      saida.set(r.id, {
+        id: r.id, emails: emails.slice(0, EMAILS_POR_CONTATO), linkedin, bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia,
+      });
+    }
+  }
+  return saida;
+}
+
+export type Pessoa = { id: number; nome: string; cargo: string | null; empresa: string | null };
+export type Conferido = { situacao: "pode"; pessoa: Pessoa } | { situacao: "bloqueada" } | { situacao: "sem_par" };
+
+const CASAMENTO = ["por_hubspot_id", "por_email", "por_linkedin", "por_email_e_linkedin", "sem_par", "mais_de_uma_pessoa"] as const;
+const foraDoFormato = (): ErroRpc => new ErroRpc(200, "conferencia_fora_do_formato");
+
+// O banco diz, de cada contato, se pode aparecer (e quem é, no banco), se está bloqueado ou se não tem par. A resposta
+// tem de trazer exatamente os contatos mandados; qualquer coisa fora disso derruba a ferramenta.
+export async function conferir(
+  rpc: Rpc, pergunta: number, contatos: Contato[], sinal: AbortSignal,
+): Promise<{ por: Map<string, Conferido>; casamento: Record<string, number> }> {
+  const por = new Map<string, Conferido>();
+  const casamento: Record<string, number> = Object.fromEntries(CASAMENTO.map((k) => [k, 0]));
+  for (let i = 0; i < contatos.length; i += LOTE_CONFERENCIA) {
+    const lote = contatos.slice(i, i + LOTE_CONFERENCIA);
+    const v = await rpc("cockpit", "conferir_contatos_do_hubspot", {
+      p_pergunta: pergunta, p_contatos: lote.map((c) => ({ id: c.id, emails: c.emails, linkedin: c.linkedin })),
+    }, sinal);
+    // zero linhas = o banco não reconheceu o membro ou a pergunta
+    const linha = Array.isArray(v) && v.length === 1 ? objeto(objeto(v[0])?.conferencia) : null;
+    if (!linha || !Array.isArray(linha.contatos) || linha.contatos.length !== lote.length) throw foraDoFormato();
+    const mandados = new Set(lote.map((c) => c.id));
+    for (const x of linha.contatos) {
+      const o = objeto(x);
+      const id = typeof o?.id === "string" ? o.id : null;
+      if (!id || !mandados.has(id) || por.has(id)) throw foraDoFormato();
+      if (o?.situacao === "bloqueada" || o?.situacao === "sem_par") {
+        por.set(id, { situacao: o.situacao });
+        continue;
+      }
+      const p = objeto(o?.pessoa);
+      const nome = texto(p?.nome, 200);
+      if (o?.situacao !== "pode" || !p || !Number.isSafeInteger(p.id) || (p.id as number) <= 0 || !nome) throw foraDoFormato();
+      por.set(id, { situacao: "pode", pessoa: { id: p.id as number, nome, cargo: texto(p.cargo, 200), empresa: texto(p.empresa, 200) } });
+    }
+    const c = objeto(linha.casamento);
+    for (const k of CASAMENTO) {
+      const n = c?.[k];
+      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) throw foraDoFormato();
+      casamento[k] += n;
+    }
+  }
+  return { por, casamento };
+}
+
+// As tarefas ------------------------------------------------------------------------------------------------------------
+
+const TIPOS = new Map([
+  ["CALL", "ligação"], ["EMAIL", "e-mail"], ["TODO", "a fazer"], ["MEETING", "reunião"],
+  ["LINKED_IN", "LinkedIn"], ["LINKED_IN_MESSAGE", "LinkedIn"], ["LINKED_IN_CONNECT", "LinkedIn"],
+]);
+
+type Tarefa = { id: string; tipo: string; vence: number | null; dono: string | null; deSequencia: boolean };
+
+function tarefaDe(r: Registro): Tarefa {
+  const p = r.propriedades;
+  const t = p.hs_task_type;
+  return {
+    id: r.id,
+    tipo: typeof t === "string" && t ? (TIPOS.get(t) ?? "outro") : "sem tipo",
+    vence: instante(p.hs_timestamp),
+    dono: idDe(p.hubspot_owner_id),
+    deSequencia: idDe(p.hs_task_sequence_id) !== null,
+  };
+}
+
+// O nome do dono é de alguém do time, escrito por quem administra a conta. Entra só se for curto e só de letras.
+const NOME_DE_DONO = /^\p{L}[\p{L}\p{M} .'-]{0,39}$/u;
+
+async function donos(h: Hubspot, sinal: AbortSignal): Promise<Map<string, string>> {
+  const { corpo } = await h("donos", null, sinal);
+  if (!Array.isArray(corpo.results)) throw invalida();
+  const saida = new Map<string, string>();
+  for (const x of corpo.results) {
+    const o = objeto(x);
+    const id = idDe(o?.id);
+    const nome = [o?.firstName, o?.lastName].filter((s): s is string => typeof s === "string").join(" ").replace(/\s+/g, " ").trim();
+    if (id && NOME_DE_DONO.test(nome)) saida.set(id, nome);
+  }
+  return saida;
+}
+
+export type Item = { tarefa: Tarefa; pessoas: Pessoa[]; semPar: number };
+
+// O filtro. Devolve só as tarefas que podem ir ao modelo; a que tem qualquer contato bloqueado, sem leitura ou sem
+// conferência não volta. Quantas saíram vai só para o log.
+export function filtrar(
+  tarefas: Tarefa[], ligados: Map<string, string[] | "demais">, contatos: Map<string, Contato>, conferidos: Map<string, Conferido>,
+): { ficam: Item[]; fora: number } {
+  const ficam: Item[] = [];
+  let fora = 0;
+  proxima: for (const tarefa of tarefas) {
+    const ids = ligados.get(tarefa.id);
+    if (ids === undefined || ids === "demais") {
+      fora++;
+      continue;
+    }
+    const pessoas = new Map<number, Pessoa>();
+    let semPar = 0;
+    for (const id of ids) {
+      const contato = contatos.get(id);
+      const c = conferidos.get(id);
+      if (!contato || contato.bloqueadoNoHubspot || !c || c.situacao === "bloqueada") {
+        fora++;
+        continue proxima;
+      }
+      if (c.situacao === "pode") pessoas.set(c.pessoa.id, c.pessoa);
+      else semPar++;
+    }
+    ficam.push({ tarefa, pessoas: [...pessoas.values()], semPar });
+  }
+  return { ficam, fora };
+}
+
+type Linha = { tipo: string; vence: string; dono: string; de_sequencia: boolean; pessoas: { nome: string; cargo: string | null; empresa: string | null }[]; outros_contatos_fora_do_banco?: number };
+type Secao = {
+  leitura: "completa" | "parcial"; total?: number; lidas?: number; aviso?: string;
+  por_tipo: { tipo: string; tarefas: number }[]; por_dono: { dono: string; tarefas: number }[]; de_sequencia: number;
+  com_pessoa: Linha[]; sem_pessoa_no_banco: number; lista_cortada?: string;
+};
+
+const AVISO_PARCIAL = "leitura parcial: só as atrasadas mais recentes dentro dos 30 dias. Não é o total, e não dá para dizer quantas são ao todo. O total está no HubSpot.";
+
+function secao(itens: Item[], completa: boolean, nomes: Map<string, string>, vence: (ms: number) => string): Secao {
+  const contar = (chave: (i: Item) => string) => {
+    const m = new Map<string, number>();
+    for (const i of itens) m.set(chave(i), (m.get(chave(i)) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  };
+  const dono = (i: Item): string => i.tarefa.dono === null ? "sem dono" : (nomes.get(i.tarefa.dono) ?? "outro dono");
+  return {
+    leitura: completa ? "completa" : "parcial",
+    ...(completa ? { total: itens.length } : { lidas: itens.length, aviso: AVISO_PARCIAL }),
+    por_tipo: contar((i) => i.tarefa.tipo).map(([tipo, tarefas]) => ({ tipo, tarefas })),
+    por_dono: contar(dono).map(([d, tarefas]) => ({ dono: d, tarefas })),
+    de_sequencia: itens.filter((i) => i.tarefa.deSequencia).length,
+    com_pessoa: itens.filter((i) => i.pessoas.length > 0).map((i) => ({
+      tipo: i.tarefa.tipo, vence: i.tarefa.vence === null ? "sem data" : vence(i.tarefa.vence), dono: dono(i), de_sequencia: i.tarefa.deSequencia,
+      pessoas: i.pessoas.map((p) => ({ nome: p.nome, cargo: p.cargo, empresa: p.empresa })),
+      ...(i.semPar > 0 ? { outros_contatos_fora_do_banco: i.semPar } : {}),
+    })),
+    sem_pessoa_no_banco: itens.filter((i) => i.pessoas.length === 0).length,
+  };
+}
+
+// A lista longa demais perde o fim das atrasadas, e depois o das do dia. As contagens ficam inteiras.
+function queCabe(saida: { vencem_no_dia: Secao; atrasadas: Secao } & Record<string, unknown>, teto: number): string {
+  const totais = { vencem_no_dia: saida.vencem_no_dia.com_pessoa.length, atrasadas: saida.atrasadas.com_pessoa.length };
+  let t = JSON.stringify(saida);
+  while (t.length > teto && saida.vencem_no_dia.com_pessoa.length + saida.atrasadas.com_pessoa.length > 0) {
+    const nome = saida.atrasadas.com_pessoa.length > 0 ? "atrasadas" : "vencem_no_dia";
+    const s = saida[nome];
+    s.com_pessoa = s.com_pessoa.slice(0, Math.floor(s.com_pessoa.length * 0.8));
+    s.lista_cortada = `mostrando ${s.com_pessoa.length} de ${totais[nome]} com pessoa; as contagens não mudam`;
+    t = JSON.stringify(saida);
+  }
+  return t;
+}
+
+export async function tarefasDoHubspot(dia: string | null, c: Contexto, teto: number, sinal: AbortSignal): Promise<Saida> {
+  const hoje = diaEmSP(c.agora());
+  const oDia = dia ?? hoje;
+  const inicio = inicioDoDiaSP(oDia);
+  // atrasada = venceu antes do dia pedido, ou antes de hoje se o dia pedido é futuro: as duas seções nunca se repetem
+  const corte = oDia < hoje ? oDia : hoje;
+  // e só as dos 30 dias antes do corte: as mais antigas são muitas, afogariam a resposta e não são lidas
+  const desde = new Date(Date.parse(`${corte}T00:00:00Z`) - DIAS_DE_ATRASO * DIA_MS).toISOString().slice(0, 10);
+  const aberta: Filtro = { propertyName: "hs_task_status", operator: "NEQ", value: "COMPLETED" };
+
+  const nomes = await donos(c.hubspot, sinal);
+  const doDia = await buscar(
+    c.hubspot, "buscarTarefas",
+    [[aberta, { propertyName: "hs_timestamp", operator: "BETWEEN", value: String(inicio), highValue: String(inicio + DIA_MS - 1) }]],
+    PELO_ID, PROPRIEDADES.tarefas, PAGINA, PAGINAS_DO_DIA, sinal,
+  );
+  if (!doDia.completa) throw parcial(); // o dia tem de vir inteiro
+  const atrasadas = await buscar(
+    c.hubspot, "buscarTarefas",
+    [[aberta, { propertyName: "hs_timestamp", operator: "BETWEEN", value: String(inicioDoDiaSP(desde)), highValue: String(inicioDoDiaSP(corte) - 1) }]],
+    { propertyName: "hs_timestamp", direction: "DESCENDING" }, PROPRIEDADES.tarefas, ATRASADAS_LIDAS, 1, sinal,
+  );
+
+  const tarefasDoDia = doDia.itens.map(tarefaDe).sort((x, y) => (x.vence ?? 0) - (y.vence ?? 0) || x.id.localeCompare(y.id));
+  const tarefasAtrasadas = atrasadas.itens.map(tarefaDe);
+  const ligados = await contatosDasTarefas(c.hubspot, [...new Set([...tarefasDoDia, ...tarefasAtrasadas].map((t) => t.id))], sinal);
+  const idsDeContato = [...new Set([...ligados.values()].flatMap((v) => (v === "demais" ? [] : v)))];
+  const contatos = await lerContatos(c.hubspot, idsDeContato, sinal);
+  // só vai ao banco o contato que o HubSpot não bloqueou: o bloqueado já saiu
+  const { por, casamento } = await conferir(c.rpc, c.pergunta, [...contatos.values()].filter((k) => !k.bloqueadoNoHubspot), sinal);
+
+  const a = filtrar(tarefasDoDia, ligados, contatos, por);
+  const b = filtrar(tarefasAtrasadas, ligados, contatos, por);
+  console.log(JSON.stringify({
+    ferramenta: "hubspot_tarefas", lidas: tarefasDoDia.length + tarefasAtrasadas.length, fora: a.fora + b.fora,
+    atrasadas_completa: atrasadas.completa, contatos: idsDeContato.length, casamento,
+  }));
+
+  const saida = {
+    fonte: "HubSpot",
+    escopo: "time inteiro; tarefas abertas (não concluídas); sem as de quem pediu para não ser abordado",
+    dia: oDia,
+    vencem_no_dia: secao(a.ficam, true, nomes, horaEmSP),
+    atrasadas: {
+      venceram_de: desde, venceram_antes_de: corte,
+      janela: `só as atrasadas dos últimos ${DIAS_DE_ATRASO} dias; as mais antigas não foram lidas e não entram em número nenhum`,
+      ...secao(b.ficam, atrasadas.completa, nomes, diaEmSP),
+    },
+  };
+  const pessoas = [...new Set([...a.ficam, ...b.ficam].flatMap((i) => i.pessoas.map((p) => p.id)))];
+  return { texto: queCabe(saida, teto), pessoas };
+}
+
+// As reuniões, por etapa -------------------------------------------------------------------------------------------------
+
+export async function reunioesDoHubspot(de: string, ate: string, c: Contexto, sinal: AbortSignal): Promise<Saida> {
+  const hoje = diaEmSP(c.agora());
+  const fim = ate > hoje ? hoje : ate; // como nas atividades: o futuro vira hoje
+  const inicio = inicioDoDiaSP(de);
+  const final = inicioDoDiaSP(fim) + DIA_MS - 1;
+  // um grupo de filtro por etapa: volta o negócio que entrou em qualquer uma das três no período
+  const lido = await buscar(
+    c.hubspot, "buscarNegocios",
+    ETAPAS.map((e) => [{ propertyName: e.data, operator: "BETWEEN", value: String(inicio), highValue: String(final) }]),
+    PELO_ID, PROPRIEDADES.negocios, PAGINA, PAGINAS_DE_NEGOCIOS, sinal,
+  );
+  if (!lido.completa) throw parcial(); // sem a leitura inteira não há total
+  const zero = (): Record<Etapa, number> => ({ agendadas: 0, realizadas: 0, negocios_perdidos: 0 });
+  const total = zero();
+  const porDia = new Map<string, Record<Etapa, number>>();
+  for (const r of lido.itens) {
+    let noPeriodo = 0;
+    for (const e of ETAPAS) {
+      const v = r.propriedades[e.data];
+      if (v === undefined || v === null || v === "") continue; // o negócio não passou por essa etapa
+      const quando = instante(v);
+      if (quando === null) throw invalida();
+      if (quando < inicio || quando > final) continue; // passou pela etapa, mas fora do período pedido
+      noPeriodo++;
+      total[e.nome]++;
+      const d = diaEmSP(quando);
+      const doDia = porDia.get(d) ?? zero();
+      doDia[e.nome]++;
+      porDia.set(d, doDia);
+    }
+    if (noPeriodo === 0) throw invalida(); // negócio que o período pedido não explica
+  }
+  console.log(JSON.stringify({ ferramenta: "hubspot_reunioes", lidas: lido.itens.length }));
+  return {
+    texto: JSON.stringify({
+      fonte: "HubSpot",
+      o_que_conta: "negócios do pipeline de pré-vendas, pela data em que entraram em cada etapa: reunião agendada com Vendas (agendadas), reunião realizada com Vendas (realizadas, o número oficial) e negócio perdido (negocios_perdidos); todos os negócios, sem filtro de pessoa",
+      de, ate: fim,
+      ...total,
+      por_dia: [...porDia.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([dia, n]) => ({ dia, ...n })),
+    }),
+    pessoas: [],
+  };
+}

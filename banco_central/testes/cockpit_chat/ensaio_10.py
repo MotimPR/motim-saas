@@ -1,0 +1,264 @@
+"""Ensaio e mutantes da cockpit_10 (MOT-563) num Postgres 17 descartável (Docker, --rm), sem tocar o Supabase.
+
+Uso, da raiz do repositório:
+  python -I banco_central/testes/cockpit_chat/ensaio_10.py             # os casos e as travas da aplicação
+  python -I banco_central/testes/cockpit_chat/ensaio_10.py mutantes    # e cada mutante, que tem de morrer no caso dito
+Monta a cadeia inteira com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele), aplica a
+saas_chat_1, a saas_chat_2 e a saas_chat_3, como em produção, e ensaia a cockpit_10 em cópias desse banco, PARTES ao mesmo
+tempo no mesmo container (padrão 3).
+Os casos estão no 10_conferir_contatos_do_hubspot.sql. Aqui entram mais dois tipos:
+  x1  a migração não muda nada que já existia: funções (corpo, dono e acesso), tabelas, visões, colunas, políticas e
+      esquemas de cockpit, banco_central, saas e saas_chat são os mesmos antes e depois
+  t   as travas: já aplicada (t1), sem a saas_chat_1 (t2), sem a cockpit_4 (t3), outro dono (t4), sem bypassrls (t5) e sem
+      as funções da lápide (t6)
+Um mutante só conta como morto se a migração trocada aplicou, o ensaio rodou até o fim e o caso dito falhou. O que não
+aplicou ou abortou aparece à parte e faz o ensaio sair 1.
+MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
+"""
+
+import json
+import os
+import pathlib
+import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+AQUI = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(AQUI.parent / "saas_chat"))
+import ensaio_1 as e  # noqa: E402
+
+e.NOME = f"cockpit-10-ensaio-{os.getpid()}"
+PARTES = int(os.environ.get("PARTES", "3"))
+CASOS = "g1 g2 p1 f1 c1 c2 c3 b1 b2 b3 b4 b5 b6 b7 b8 b9 n1 l1 l2 l3 x1".split()
+TRAVAS = "t1 t2 t3 t4 t5 t6".split()
+SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("cockpit_10_conferir_contatos_do_hubspot")).read_text(encoding="utf-8")
+TESTE = (AQUI / "10_conferir_contatos_do_hubspot.sql").read_text(encoding="utf-8")
+
+# Tudo o que já existia nos quatro esquemas, numa linha por objeto. A função nova fica de fora.
+ESQUEMAS = "('cockpit', 'banco_central', 'saas', 'saas_chat')"
+FOTO = f"""
+select md5(coalesce(string_agg(x.l, E'\\n' order by x.l), '')) from (
+  select 'f ' || p.oid::regprocedure::text || ' ' || md5(pg_get_functiondef(p.oid)) || ' ' || coalesce(p.proacl::text, '-') || ' ' || p.proowner::regrole::text l
+    from pg_proc p
+   where p.pronamespace::regnamespace::text in {ESQUEMAS} and p.prokind in ('f', 'p')
+     and p.oid is distinct from to_regprocedure('cockpit.conferir_contatos_do_hubspot(bigint,jsonb)')
+  union all
+  select 'r ' || c.oid::regclass::text || ' ' || c.relkind::text || ' ' || coalesce(c.relacl::text, '-') || ' ' || c.relowner::regrole::text || ' ' || c.relrowsecurity::text || c.relforcerowsecurity::text
+    from pg_class c where c.relnamespace::regnamespace::text in {ESQUEMAS}
+  union all
+  select 'c ' || a.attrelid::regclass::text || '.' || a.attname || ' ' || a.atttypid::regtype::text || ' ' || coalesce(a.attacl::text, '-')
+    from pg_attribute a join pg_class c on c.oid = a.attrelid
+   where c.relnamespace::regnamespace::text in {ESQUEMAS} and a.attnum > 0 and not a.attisdropped
+  union all
+  select 'v ' || v.schemaname || '.' || v.viewname || ' ' || md5(v.definition) from pg_views v where v.schemaname in {ESQUEMAS}
+  union all
+  select 'p ' || o.schemaname || '.' || o.tablename || ' ' || o.policyname || ' ' || o.cmd || ' ' || o.roles::text || ' ' || coalesce(o.qual, '-') || ' ' || coalesce(o.with_check, '-')
+    from pg_policies o where o.schemaname in {ESQUEMAS}
+  union all
+  select 'n ' || n.nspname || ' ' || coalesce(n.nspacl::text, '-') from pg_namespace n where n.nspname in {ESQUEMAS}) x
+"""
+foto_antes = [""]
+
+F = "cockpit.conferir_contatos_do_hubspot(bigint, jsonb)"
+GRANT = f"grant execute on function {F} to authenticated;"
+BLOQUEADAS = "select b.pessoa_id from cockpit.pessoas_bloqueadas() b where b.pessoa_id is not null"
+PELA_PESSOA = "select k.n from casou k where exists (select 1 from bloqueadas b where b.pessoa_id = k.pessoa_id)"
+CHAVES = "banco_central.chaves_lapide(null, x.emails, null, o.c ->> 'id',"
+V1 = "    select h.n from hashes h cross join lateral unnest(h.v1) x(hash)\n      join banco_central.lapides l on l.versao_hash = 1 and l.chave_hash = x.hash\n"
+NAO = "where r.excluido_em is null and r.interesse = 'nao'),"
+CONTA = "count(*) filter (where not v.bloqueado and "
+# (nome, caso que tem de falhar, de, para)
+M = [
+    # acesso
+    ("privilégio padrão fica na função", "g1", f"revoke all on function {F} from public, anon, authenticated, service_role;", ""),
+    ("sem o acesso da conta logada", "g1", GRANT, ""),
+    ("abre a lapide_contem para a conta logada", "g1", GRANT, GRANT + "\ngrant execute on function banco_central.lapide_contem(text[]) to authenticated;"),
+    ("definer vira invoker", "g1", "security definer\n", "security invoker\n"),
+    ("search_path solto", "g1", "set search_path = ''\n", ""),
+    ("sem conferir o membro", "g2", "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n", ""),
+    ("pergunta de outra pessoa", "p1", " and m.autor = auth.uid()", ""),
+    ("pergunta fechada", "p1", " and u.situacao = 'aberta'", ""),
+    ("pergunta mascarada", "p1", " and m.mascarada_em is null", ""),
+    ("sem conferir a pergunta", "p1", "  if not found then\n    return;\n  end if;\n", ""),
+    # formato
+    ("301 contatos", "f1", "jsonb_array_length(p_contatos) > 300", "jsonb_array_length(p_contatos) > 301"),
+    ("campo a mais", "f1", "                         when (c - array['id', 'emails', 'linkedin']) <> '{}'::jsonb then true\n", ""),
+    ("id com letra", "f1", "'^[0-9]{1,20}$'", "'^[0-9a-z]{1,20}$'"),
+    ("id com 21 dígitos", "f1", "'^[0-9]{1,20}$'", "'^[0-9]{1,21}$'"),
+    ("id com espaço", "f1", "'^[0-9]{1,20}$'", "'^[0-9 ]{1,20}$'"),
+    ("id repetido", "f1", "\n     or (select count(distinct c ->> 'id') from jsonb_array_elements(p_contatos) c) <> jsonb_array_length(p_contatos) then", " then"),
+    ("lista faltando", "f1", "                         when jsonb_typeof(c -> 'emails') is distinct from 'array'\n                           or jsonb_typeof(c -> 'linkedin') is distinct from 'array' then true\n", ""),
+    ("11 e-mails", "f1", "jsonb_array_length(c -> 'emails') > 10", "jsonb_array_length(c -> 'emails') > 11"),
+    ("11 perfis", "f1", "jsonb_array_length(c -> 'linkedin') > 10", "jsonb_array_length(c -> 'linkedin') > 11"),
+    ("texto de 501 caracteres", "f1", "length(v #>> '{}') > 500", "length(v #>> '{}') > 501"),
+    ("item que não é texto", "f1", "where jsonb_typeof(v) <> 'string' or length", "where length"),
+    # casamento
+    ("sem casar pelo id do HubSpot", "c1", "on btrim(p.hubspot_id) = c.id", "on false"),
+    ("id do HubSpot gravado com espaço não casa", "c1", "on btrim(p.hubspot_id) = c.id", "on p.hubspot_id = c.id"),
+    ("sem casar pelo e-mail de contatos", "c1", "on lower(btrim(ct.valor)) = e.email", "on false"),
+    ("e-mail gravado com maiúscula não casa", "c1", "on lower(btrim(ct.valor)) = e.email", "on btrim(ct.valor) = e.email"),
+    ("e-mail gravado com espaço não casa", "c1", "on lower(btrim(ct.valor)) = e.email", "on lower(ct.valor) = e.email"),
+    ("telefone casa como e-mail", "c1", "where ct.tipo = 'email' and ct.pessoa_id is not null", "where ct.pessoa_id is not null"),
+    ("sem casar pelo e-mail da chave", "c1", "on lower(btrim(substr(p.chave, 7))) = e.email", "on false"),
+    ("sem casar pelo perfil da chave", "c1", "join banco_central.pessoas p on p.chave = s.chave\n", "join banco_central.pessoas p on false\n"),
+    ("sem casar pelo perfil gravado", "c1", "     where p.chave not like 'linkedin:%' and p.linkedin_url ~ '/in/'),", "     where false),"),
+    ("e-mail do contato sem normalizar", "c1", "select array(select distinct banco_central.email_lapide(v #>> '{}') from", "select array(select distinct v #>> '{}' from"),
+    ("perfil do contato sem normalizar", "c1", "coalesce(banco_central.slug_pct(substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)')), '') slug",
+     "coalesce(substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)'), '') slug"),
+    ("endereço em maiúsculas não vira perfil", "c1", "'(?i)/in/([^/?#[:space:]]+)'", "'/in/([^/?#[:space:]]+)'"),
+    ("saída fora da ordem", "c1", "end order by v.n), '[]'::jsonb),", "end order by v.id), '[]'::jsonb),"),
+    ("duas pessoas e mostra uma", "c2", "when v.pessoas = 1 then jsonb_build_object(", "when v.pessoas >= 1 then jsonb_build_object("),
+    ("a pessoa dos dois casamentos conta só no e-mail", "c2", "not v.por_hubspot and v.por_email and not v.por_linkedin)", "not v.por_hubspot and v.por_email)"),
+    ("duas pessoas contam como sem par", "c2", CONTA + "v.pessoas = 0)", CONTA + "v.pessoas <> 1)"),
+    ("o bloqueado entra na contagem por e-mail", "c2", "'por_email', " + CONTA, "'por_email', count(*) filter (where "),
+    ("nome sem corte", "c3", "nullif(left(btrim(p.nome), 200), '')", "nullif(btrim(p.nome), '')"),
+    ("cargo sem corte", "c3", "nullif(left(btrim(p.cargo), 200), '')", "nullif(btrim(p.cargo), '')"),
+    ("o motivo do bloqueio na saída", "c3", "jsonb_build_object('id', v.id, 'situacao', 'bloqueada')", "jsonb_build_object('id', v.id, 'situacao', 'bloqueada', 'motivo', 'filtro')"),
+    ("os e-mails mandados voltam", "c3", "else jsonb_build_object('id', v.id, 'situacao', 'sem_par')",
+     "else jsonb_build_object('id', v.id, 'situacao', 'sem_par', 'emails', (select to_jsonb(c.emails) from c where c.n = v.n))"),
+    # o filtro único, pela pessoa
+    ("sem o filtro único", "b1", "    " + PELA_PESSOA + "\n    union\n", ""),
+    ("filtro só com o opt-out", "b2", BLOQUEADAS, "select p.id pessoa_id from banco_central.pessoas p where p.opt_out"),
+    ("filtro sem o não quero", "b3", BLOQUEADAS, "select p.id pessoa_id from banco_central.pessoas p where p.opt_out or p.excluido_motivo is not null"),
+    ("filtro sem o histórico", "b4", BLOQUEADAS, BLOQUEADAS + " and not exists (select 1 from banco_central.v_historico_pessoa hp where hp.pessoa_id = b.pessoa_id)"),
+    ("bloqueio só quando casa com uma pessoa", "b5", PELA_PESSOA, "select k.n from casou k where (select count(distinct k2.pessoa_id) from casou k2 where k2.n = k.n) = 1 and exists (select 1 from bloqueadas b where b.pessoa_id = k.pessoa_id)"),
+    # a lápide
+    ("sem a lápide da versão 1", "b6", "on l.versao_hash = 1 and l.chave_hash = x.hash\n", "on false\n"),
+    ("sem a lápide da versão 0", "b6", "on l.versao_hash = 0 and l.chave_hash = x.hash\n", "on false\n"),
+    ("versão 0 conferida como versão 1", "l1", "on l.versao_hash = 0 and l.chave_hash = x.hash\n", "on l.versao_hash = 1 and l.chave_hash = x.hash\n"),
+    ("lápide sem o id do HubSpot", "b6", CHAVES, "banco_central.chaves_lapide(null, x.emails, null, null,"),
+    ("lápide sem os e-mails", "b6", CHAVES, "banco_central.chaves_lapide(null, null, null, o.c ->> 'id',"),
+    ("lápide sem os perfis", "b6", "array(select 'linkedin:' || s from unnest(y.slugs) s)) chaves", "'{}'::text[]) chaves"),
+    ("lê o segredo mesmo sem lápide", "l2", "    from c\n    where exists (select 1 from banco_central.lapides)),", "    from c),"),
+    ("o hash refeito a cada lápide, como na tem_lapide", "l3", V1, "    select c.n from c join banco_central.lapides l on l.versao_hash = 1 and l.chave_hash = any(banco_central.hashes_lapide(c.chaves))\n"),
+    # histórico e inscrição, sem pessoa no banco
+    ("sem o histórico pelo id", "b7", "    select c.n from c join banco_central.historico_contatos hc on hc.hubspot_id = c.id where hc.bloqueio is not null\n    union\n", ""),
+    ("sem o histórico pelo e-mail", "b7", "    select e.n from c_email e join banco_central.historico_contatos hc on hc.emails @> array[e.email]\n     where hc.bloqueio is not null\n    union\n", ""),
+    ("sem o histórico pelo perfil", "b7", "    select s.n from c_perfil s join banco_central.historico_contatos hc on hc.chave_linkedin = s.chave\n     where hc.bloqueio is not null\n    union\n", ""),
+    ("histórico sem bloqueio bloqueia pelo id", "b7", "on hc.hubspot_id = c.id where hc.bloqueio is not null", "on hc.hubspot_id = c.id"),
+    ("histórico sem bloqueio bloqueia pelo e-mail", "b7", "on hc.emails @> array[e.email]\n     where hc.bloqueio is not null", "on hc.emails @> array[e.email]"),
+    ("histórico sem bloqueio bloqueia pelo perfil", "b7", "on hc.chave_linkedin = s.chave\n     where hc.bloqueio is not null", "on hc.chave_linkedin = s.chave"),
+    ("sem o não quero pela chave de contato", "b8", "\n    union\n    select k.n from c_chave k\n      join banco_central.inscricoes i on i.chave_contato = k.chave\n      join banco_central.v_respostas r on r.inscricao_id = i.id\n     " + NAO, "),"),
+    ("resposta excluída bloqueia", "b8", NAO, "where r.interesse = 'nao'),"),
+    ("qualquer resposta bloqueia", "b8", NAO, "where r.excluido_em is null),"),
+    ("endereço que não é perfil passa", "b9", "    select c.n from c where c.sem_perfil\n    union\n", ""),
+    ("endereço em branco bloqueia", "b9", "from jsonb_array_elements(o.c -> 'linkedin') v where btrim(v #>> '{}') <> '') z) y),", "from jsonb_array_elements(o.c -> 'linkedin') v) z) y),"),
+    # não interferência
+    ("o bloqueado conta como sem par", "n1", "'sem_par', " + CONTA, "'sem_par', count(*) filter (where "),
+    ("o bloqueado conta nas duas pessoas", "n1", "'mais_de_uma_pessoa', " + CONTA, "'mais_de_uma_pessoa', count(*) filter (where "),
+    ("o bloqueado conta no perfil", "n1", "'por_linkedin', " + CONTA, "'por_linkedin', count(*) filter (where "),
+    # nada que existia muda
+    ("troca a pessoas_bloqueadas", "x1", GRANT, GRANT + "\ncreate or replace function cockpit.pessoas_bloqueadas() returns table (pessoa_id bigint) language sql stable security invoker set search_path = '' as $x$\n"
+     "  select b.pessoa_id from (select p.id pessoa_id from banco_central.pessoas p where coalesce(p.opt_out, false) or p.excluido_motivo is not null\n"
+     "    union select hp.pessoa_id from banco_central.v_historico_pessoa hp join banco_central.historico_contatos hc on hc.id = hp.contato_id where hc.bloqueio is not null\n"
+     "    union select i.pessoa_id from banco_central.inscricoes i join banco_central.v_respostas x on x.inscricao_id = i.id where x.excluido_em is null and x.interesse = 'nao') b $x$;"),
+    ("dá leitura de uma tabela à conta logada", "x1", GRANT, GRANT + "\ngrant select on banco_central.historico_contatos to authenticated;"),
+    # as travas da aplicação
+    ("aplica duas vezes", "t1", "    raise exception 'cockpit_10: já aplicada';", "    null;"),
+    ("aplica sem a saas_chat_1", "t2", "    raise exception 'cockpit_10: aplique antes a saas_chat_1_historico_e_registro';", "    null;"),
+    ("aplica sem a cockpit_4", "t3", "    raise exception 'cockpit_10: aplique antes a cockpit_4_fila_ajustes';", "    null;"),
+    ("aplica com outro dono", "t4", "    raise exception 'cockpit_10: aplique como o dono da cockpit.pessoas_bloqueadas(), não como %', current_user;", "    null;"),
+    ("aplica sem bypassrls", "t5", "    raise exception 'cockpit_10: aplique com um papel que tenha bypassrls, não como %', current_user;", "    null;"),
+    ("aplica sem as funções da lápide", "t6", "    raise exception 'cockpit_10: faltam as funções da lápide (lgpd_1_apagar_pessoa)';", "    null;"),
+]
+
+
+def mutar(nome, de, para):
+    assert SQL.count(de) == 1, f"{nome}: o trecho aparece {SQL.count(de)} vez(es): {de[:80]!r}"
+    return SQL.replace(de, para)
+
+
+def banco(nome, base="chat_base"):
+    e.psql(f"drop database if exists {nome} (force)", "postgres", checar=True)
+    e.psql(f"create database {nome} template {base}", "postgres", checar=True)
+
+
+def casos(sql, b):
+    """Um banco novo, a migração numa transação e os casos. Devolve os casos e as medidas."""
+    banco(b)
+    s = e.psql(sql, b, "-1")
+    if s.returncode != 0:
+        return {"aplicar": s.stderr[:400]}, {}
+    foto = e.psql(FOTO, b, "-At", checar=True).stdout.strip()
+    s = e.psql(TESTE, b, "-At")
+    m = re.search(r"ENSAIO cockpit_10: (\{.*\})", s.stdout)
+    if not m:
+        return {"abortou": (s.stderr or s.stdout)[-600:]}, {}
+    r = json.loads(m.group(1))
+    r["x1"] = "ok" if foto == foto_antes[0] else "FALHOU: a migração mudou algo que já existia"
+    n = re.search(r"NOTAS cockpit_10: (\{.*\})", s.stdout)
+    return r, json.loads(n.group(1)) if n else {}
+
+
+def trava(k, sql, b):
+    papel = "create schema if not exists x; grant usage, create on schema cockpit to {0}; grant usage on schema saas, saas_chat, banco_central to {0}; set local role {0};\n"
+    base, antes, msg = {
+        "t1": ("chat_base", SQL, "já aplicada"),
+        "t2": ("s01_teste_base", "", "aplique antes a saas_chat_1"),
+        "t3": ("chat_base", "alter function cockpit.pessoas_bloqueadas() rename to outra;\n", "aplique antes a cockpit_4"),
+        "t4": ("chat_base", papel.format("outro_dono"), "aplique como o dono"),
+        "t5": ("chat_base", "alter function cockpit.pessoas_bloqueadas() owner to sem_bypass;\n" + papel.format("sem_bypass"), "que tenha bypassrls"),
+        "t6": ("chat_base", "alter function banco_central.hashes_lapide(text[]) rename to outra;\n", "faltam as funções da lápide"),
+    }[k]
+    banco(b, base)
+    s = e.psql(antes + sql, b, "-1")
+    return "ok" if s.returncode != 0 and msg in s.stderr else f"FALHOU: {s.stderr[:300]}"
+
+
+def tudo(sql, b, k=None):
+    """k nulo: os casos e as travas. k = uma trava: só ela. k = um caso: só os casos."""
+    r, notas = ({}, {}) if k in TRAVAS else casos(sql, b)
+    for t in TRAVAS if k is None else [k] if k in TRAVAS else []:
+        r[t] = trava(t, sql, b)
+    return r, notas
+
+
+def main():
+    assert len({n for n, *_ in M}) == len(M), "nome de mutante repetido"
+    trocas = [(n, k, mutar(n, de, para)) for n, k, de, para in M] if sys.argv[1:] == ["mutantes"] else []
+    e.subir()
+    try:
+        banco("chat_base", "s01_teste_base")
+        for m in ("saas_chat_1_historico_e_registro", "saas_chat_2_exclusao_ressalvas", "saas_chat_3_ferramentas_de_leitura"):
+            s = e.psql(e.achar(m).read_text(encoding="utf-8"), "chat_base", "-1")
+            if s.returncode != 0:
+                print(f"a {m} não aplicou: {s.stderr[:500]}")
+                return 1
+        e.psql("create role outro_dono bypassrls; create role sem_bypass;", "postgres", checar=True)
+        foto_antes[0] = e.psql(FOTO, "chat_base", "-At", checar=True).stdout.strip()
+        r, notas = tudo(SQL, "original")
+        for k in [*r, *(k for k in CASOS + TRAVAS if k not in r)]:
+            if r.get(k) != "ok":
+                print(f"  {k}: {r.get(k, 'faltou')}")
+        for k, v in notas.items():
+            print(f"  medida ({k}): {v}")
+        certos = sum(r.get(k) == "ok" for k in CASOS + TRAVAS)
+        print(f"cockpit_10: {certos} de {len(CASOS + TRAVAS)} casos ok")
+        if certos != len(CASOS + TRAVAS) or set(r) - set(CASOS + TRAVAS):
+            return 1
+
+        def um(x):
+            i, (nome, caso, sql) = x
+            r, _ = tudo(sql, f"mut_{i}", caso)
+            e.psql(f"drop database if exists mut_{i} (force)", "postgres")
+            return nome, caso, r
+
+        with ThreadPoolExecutor(PARTES) as fila:
+            saida = list(fila.map(um, enumerate(trocas)))
+        mortos = 0
+        for nome, caso, r in saida:
+            if "aplicar" in r or "abortou" in r:
+                print(f"  MUTANTE NÃO RODOU ({caso}): {nome}: {r}")
+            elif r.get(caso, "faltou") == "ok" or caso not in r:
+                print(f"  MUTANTE VIVO no {caso}: {nome} (falharam: {sorted(k for k, v in r.items() if v != 'ok') or 'nenhum'})")
+            else:
+                mortos += 1
+        if trocas:
+            print(f"mutantes da cockpit_10: {mortos} de {len(trocas)} mortos, cada um no caso esperado")
+        return 0 if mortos == len(trocas) else 1
+    finally:
+        e.descer()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

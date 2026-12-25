@@ -1,8 +1,11 @@
-// As três ferramentas do modelo, todas só de leitura (MOT-542). O modelo escolhe a ferramenta e os parâmetros; o nome da
-// função do banco é fixo aqui, e todo parâmetro é conferido antes. Nada do que o modelo escreve vira SQL, endereço ou nome
-// de função. Os esquemas não levam dado pessoal (regra de retenção do MOT-497).
+// As ferramentas do modelo, todas só de leitura: três leem o banco (MOT-542) e duas leem o HubSpot (MOT-563, em
+// ferramentas_hubspot.ts). O modelo escolhe a ferramenta e os parâmetros; o nome da função do banco e o endereço do
+// HubSpot são fixos, e todo parâmetro é conferido antes. Nada do que o modelo escreve vira SQL, endereço ou nome de
+// função. Os esquemas não levam dado pessoal (regra de retenção do MOT-497).
 
 import { ErroRpc, type Rpc } from "./banco.ts";
+import { FERRAMENTAS_HUBSPOT, reunioesDoHubspot, tarefasDoHubspot } from "./ferramentas_hubspot.ts";
+import { FalhaHubspot, type Hubspot } from "./hubspot.ts";
 
 // Teto do que volta ao modelo por rodada, somando as ferramentas dela.
 export const TETO_RESULTADO = 40_000;
@@ -25,7 +28,7 @@ export const FERRAMENTAS = [
   {
     name: "atividades_por_estrategia",
     description:
-      "Totais de toques, respostas e reuniões realizadas em um período de até 31 dias, por estratégia e canal e por dia e canal. Inclui as estratégias encerradas. O banco não guarda quando a reunião foi pedida ou marcada, então isso não dá para contar por período: o acumulado está no funil do painel_do_dia. As realizadas são as registradas na Central; o número oficial é o do HubSpot, que não está aqui. O que está sem data vem à parte, somado de todo o histórico e não do período. Use para comparar estratégias, canais ou semanas. Não traz nomes. Para mais de 31 dias, faça mais de uma consulta.",
+      "Totais de toques, respostas e reuniões realizadas em um período de até 31 dias, por estratégia e canal e por dia e canal. Inclui as estratégias encerradas. O banco não guarda quando a reunião foi pedida ou marcada, então isso não dá para contar por período: o acumulado está no funil do painel_do_dia. As realizadas são as registradas na Central; o número oficial é o do HubSpot, na ferramenta hubspot_reunioes. O que está sem data vem à parte, somado de todo o histórico e não do período. Use para comparar estratégias, canais ou semanas. Não traz nomes. Para mais de 31 dias, faça mais de uma consulta.",
     input_schema: {
       type: "object",
       properties: {
@@ -37,7 +40,15 @@ export const FERRAMENTAS = [
       additionalProperties: false,
     },
   },
+  ...FERRAMENTAS_HUBSPOT,
 ] as const;
+
+// O que as ferramentas do HubSpot precisam além do banco. hubspot nulo = a chave não está configurada.
+export type Extra = { hubspot: Hubspot | null; pergunta: number; agora: () => number };
+
+const SEM_HUBSPOT = "o HubSpot não está ligado ao chat; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
+const HUBSPOT_FALHOU = "não deu para ler o HubSpot agora; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
+const HUBSPOT_PARCIAL = "o HubSpot tem mais itens do que dá para ler de uma vez, e leitura parcial não vale como total; diga que não conseguiu ler o HubSpot para esse pedido e, se fizer sentido, sugira um dia ou um período menor";
 
 export type Resultado = { texto: string; ok: boolean; pessoas: number[] };
 
@@ -90,7 +101,7 @@ function filaQueCabe(fila: Record<string, unknown>, teto: number): string {
 const falhou = (erro: string): Resultado => ({ texto: JSON.stringify({ erro }), ok: false, pessoas: [] });
 
 // Nunca lança, fora o cancelamento: o erro volta ao modelo como resultado, sem a mensagem do banco.
-export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: number, sinal: AbortSignal): Promise<Resultado> {
+export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: number, sinal: AbortSignal, extra?: Extra): Promise<Resultado> {
   try {
     let texto: string;
     let pessoas: number[] = [];
@@ -117,6 +128,21 @@ export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: n
         texto = JSON.stringify(linha(await rpc("cockpit", "ler_atividades_por_estrategia", args, sinal)).atividades);
         break;
       }
+      case "hubspot_tarefas": {
+        const c = campos(entrada, ["dia"]);
+        const d = c.dia === undefined ? null : dia(c.dia, "dia");
+        if (!extra?.hubspot) return falhou(SEM_HUBSPOT);
+        ({ texto, pessoas } = await tarefasDoHubspot(d, { hubspot: extra.hubspot, rpc, pergunta: extra.pergunta, agora: extra.agora }, teto, sinal));
+        break;
+      }
+      case "hubspot_reunioes": {
+        const c = campos(entrada, ["de", "ate"]);
+        const de = dia(c.de, "de"), ate = dia(c.ate, "ate");
+        if (de > ate || (Date.parse(ate) - Date.parse(de)) / 86_400_000 > 30) throw new EntradaInvalida("o período vai de 1 a 31 dias, e o começo não pode ser depois do fim");
+        if (!extra?.hubspot) return falhou(SEM_HUBSPOT);
+        ({ texto, pessoas } = await reunioesDoHubspot(de, ate, { hubspot: extra.hubspot, rpc, pergunta: extra.pergunta, agora: extra.agora }, sinal));
+        break;
+      }
       default:
         return falhou("ferramenta que não existe");
     }
@@ -126,13 +152,20 @@ export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: n
   } catch (e) {
     sinal.throwIfAborted();
     if (e instanceof EntradaInvalida) return falhou(e.message);
+    if (nome.startsWith("hubspot_")) {
+      // O HubSpot falhou, ou a conferência no banco falhou, e sem ela nada do HubSpot pode sair. O motivo fica no log
+      // (o hubspot.ts já gravou o status); o modelo só sabe que não leu.
+      const motivo = e instanceof FalhaHubspot ? `hubspot ${e.motivo}` : e instanceof ErroRpc ? `${e.status} ${e.codigo}` : "rede";
+      console.error(JSON.stringify({ ferramenta: nomeParaRegistro(nome), erro: motivo }));
+      return falhou(e instanceof FalhaHubspot && e.motivo === "leitura_parcial" ? HUBSPOT_PARCIAL : HUBSPOT_FALHOU);
+    }
     if (e instanceof ErroRpc && e.codigo === "22023") return falhou("período inválido: de 1 a 31 dias, sem começar no futuro");
     console.error(JSON.stringify({ ferramenta: nomeParaRegistro(nome), erro: e instanceof ErroRpc ? `${e.status} ${e.codigo}` : "rede" }));
     return falhou("a consulta falhou; diga que o dado não veio");
   }
 }
 
-// O nome que vai para o registro: só os três conhecidos. O modelo pode inventar qualquer texto.
+// O nome que vai para o registro: só os conhecidos. O modelo pode inventar qualquer texto.
 export function nomeParaRegistro(nome: string): string {
   return FERRAMENTAS.some((f) => f.name === nome) ? nome : "desconhecida";
 }

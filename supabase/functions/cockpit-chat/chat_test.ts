@@ -1,6 +1,7 @@
 // Testes do chat do Cockpit (MOT-542) com o modelo simulado. Sem rede de fora, sem banco e sem chave: só dados INVENTADOS.
 // O que fala com o SDK usa um servidor falso em 127.0.0.1. A gravação de verdade é ensaiada em
 // banco_central/testes/cockpit_chat/ponta_a_ponta.py. Os mutantes das guardas: banco_central/testes/cockpit_chat/mutantes_function.py.
+// As ferramentas que leem o HubSpot (MOT-563) têm os testes em hubspot_test.ts.
 
 import { atender, contexto, type Deps, PRAZO_MS } from "./atender.ts";
 import { ErroRpc, PRAZO_RPC_MS, type Rpc, rpcComLogin } from "./banco.ts";
@@ -511,7 +512,7 @@ const temTudo = (texto: string, trechos: string[]) => igual(trechos.filter((t) =
 
 teste("reuniões por período: o modelo sabe que são só as realizadas, com as estratégias encerradas", () => {
   temTudo(descricao("atividades_por_estrategia"), ["reuniões realizadas", "Inclui as estratégias encerradas", "O banco não guarda quando a reunião foi pedida ou marcada",
-    "o número oficial é o do HubSpot, que não está aqui"]);
+    "o número oficial é o do HubSpot, na ferramenta hubspot_reunioes"]);
   temTudo(INSTRUCOES, ["Reuniões por período são só as realizadas", "diga que o banco não guarda essa data",
     "dizendo que é acumulado e só das estratégias com cadência em andamento ou em pausa", "um contato com duas reuniões realizadas vale um lá e dois aqui"]);
   return Promise.resolve();

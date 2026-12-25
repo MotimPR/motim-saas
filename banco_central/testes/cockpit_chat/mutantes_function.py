@@ -1,8 +1,10 @@
-"""Mutantes da Edge Function cockpit-chat (MOT-542): cada guarda retirada tem de derrubar o teste dela.
+"""Mutantes da Edge Function cockpit-chat (MOT-542; o HubSpot é do MOT-563): cada guarda retirada tem de derrubar o teste dela.
 
 Uso, da raiz do repositório (precisa do Deno 2): python -I banco_central/testes/cockpit_chat/mutantes_function.py
 Copia supabase/functions para uma pasta temporária, troca um trecho (que tem de aparecer uma vez só) e roda só o teste
 esperado. Antes, a suíte inteira tem de passar sem troca. 6 ao mesmo tempo. Sai 0 só com todos mortos.
+Em máquina cheia: MUTANTES_JUNTOS (padrão 6) e MUTANTES_PRAZO, em segundos por rodada (padrão 60). A rodada que estoura
+o prazo conta como mutante vivo, nunca como morto.
 """
 
 import os
@@ -17,6 +19,9 @@ from concurrent.futures import ThreadPoolExecutor
 ORIGEM = pathlib.Path(__file__).resolve().parents[3] / "supabase" / "functions"
 A, L, F, M, R, C = "atender.ts", "laco.ts", "ferramentas.ts", "modelo.ts", "registro.ts", "custo.ts"
 B, I, N = "banco.ts", "index.ts", "instrucoes.ts"
+H, FH = "hubspot.ts", "ferramentas_hubspot.ts"
+JUNTOS = int(os.environ.get("MUTANTES_JUNTOS", "6"))
+PRAZO = int(os.environ.get("MUTANTES_PRAZO", "60"))
 # (nome, arquivo, início do nome do teste, de, para)
 TROCAS = [
     ("a ferramenta não avisa das encerradas", F, "reuniões por período", " Inclui as estratégias encerradas.", ""),
@@ -27,7 +32,7 @@ TROCAS = [
     ("as instruções não dizem que o funil é o de agora", N, "o funil: o modelo sabe", "- O funil do painel_do_dia é sempre o de agora, qualquer que seja o dia pedido. Não", "- Não"),
     ("as instruções deixam comparar dois dias do funil", N, "o funil: o modelo sabe", " Não o apresente como o número daquele dia nem compare o funil de dois dias.", ""),
     ("a ferramenta não fala da data que falta", F, "reuniões por período", " O banco não guarda quando a reunião foi pedida ou marcada, então isso não dá para contar por período: o acumulado está no funil do painel_do_dia.", ""),
-    ("a ferramenta não fala do HubSpot", F, "reuniões por período", " As realizadas são as registradas na Central; o número oficial é o do HubSpot, que não está aqui.", ""),
+    ("a ferramenta não fala do HubSpot", F, "reuniões por período", " As realizadas são as registradas na Central; o número oficial é o do HubSpot, na ferramenta hubspot_reunioes.", ""),
     ("as instruções não falam das pedidas e marcadas", N, "reuniões por período", " Se perguntarem quantas foram pedidas ou marcadas em um período, diga que o banco não guarda essa data e dê o número do funil do painel_do_dia, dizendo que é acumulado e só das estratégias com cadência em andamento ou em pausa.", ""),
     ("as instruções dão o acumulado como total", N, "reuniões por período", "dizendo que é acumulado e só das estratégias com cadência em andamento ou em pausa.", "dizendo que é acumulado."),
     ("as instruções não separam contato de reunião", N, "reuniões por período", " O funil conta contatos, e atividades_por_estrategia conta reuniões: um contato com duas reuniões realizadas vale um lá e dois aqui.", ""),
@@ -77,7 +82,7 @@ TROCAS = [
     ("ids tortos passam", F, "as pessoas gravadas", "if (!Array.isArray(v) || !v.every((x) => Number.isSafeInteger(x) && x > 0))", "if (!Array.isArray(v))"),
     ("fila sem corte", F, "fila grande demais", "while (texto.length > teto && ", "while (false && "),
     ("mensagem do banco vai ao modelo", F, "ferramenta que falha", "return falhou(\"a consulta falhou; diga que o dado não veio\");", "return falhou(String((e as ErroRpc).detalhe));"),
-    ("nome inventado no log", F, "o log não leva", "ferramenta: nomeParaRegistro(nome), erro", "ferramenta: nome + \" SIGILO\", erro"),
+    ("nome inventado no log", F, "o log não leva", "ferramenta: nomeParaRegistro(nome), erro: e instanceof ErroRpc", "ferramenta: nome + \" SIGILO\", erro: e instanceof ErroRpc"),
     ("cache de 1 hora", M, "SDK: o pedido", "        cache_control: { type: \"ephemeral\" },\n", "        cache_control: { type: \"ephemeral\", ttl: \"1h\" },\n"),
     ("sem esforço declarado", M, "SDK: o pedido", "        output_config: { effort: \"low\" },\n", ""),
     ("ferramentas somem na última", M, "SDK: o pedido", "tools: FERRAMENTAS as unknown as Anthropic.Tool[],", "tools: (p.comFerramentas ? FERRAMENTAS : []) as unknown as Anthropic.Tool[],"),
@@ -132,13 +137,112 @@ TROCAS = [
     ("sem waitUntil", I, "index: a pergunta", ": EdgeRuntime.waitUntil(p)", ": void p"),
     ("sem segundo plano", A, "index: a pergunta", "d.segundoPlano(\n        trabalhar()", "void (\n        trabalhar()"),
     ("sem aviso de desligamento", I, "index: a pergunta", "addEventListener(\"beforeunload\", () => vivas.forEach((c) => c.abort(\"desligamento\")));", ""),
+    # MOT-563: o chat lê o HubSpot (testes em hubspot_test.ts)
+    ("opt-out do HubSpot ignorado", FH, "hubspot filtro", "  if (!(optout === undefined || optout === null || optout === \"\" || optout === \"false\" || optout === false)) return true;\n", ""),
+    ("opt-out com valor estranho passa", FH, "hubspot filtro", "if (!(optout === undefined || optout === null || optout === \"\" || optout === \"false\" || optout === false)) return true;", "if (optout === \"true\" || optout === true) return true;"),
+    ("só o \"nao\" bloqueia", FH, "hubspot filtro", "return !(quer === undefined || quer === null || quer === \"\" || quer === \"sim\");", "return quer === \"nao\";"),
+    ("o não quero do HubSpot é ignorado", FH, "hubspot filtro", "return !(quer === undefined || quer === null || quer === \"\" || quer === \"sim\");", "return false;"),
+    ("bloqueado no HubSpot vai adiante", FH, "hubspot filtro", "bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia,", "bloqueadoNoHubspot: semConferencia,"),
+    ("valor que não dá para conferir é ignorado", FH, "hubspot filtro", "bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia,", "bloqueadoNoHubspot: bloqueadoNoHubspot(p),"),
+    ("onze e-mails conferidos pela metade", FH, "hubspot filtro", "      if (emails.length > EMAILS_POR_CONTATO) semConferencia = true;\n", ""),
+    ("valor longo ou que não é texto é só ignorado", FH, "hubspot filtro", "        if (t === null || t.length > teto) semConferencia = true;\n", ""),
+    ("bloqueada no banco aparece", FH, "hubspot filtro", "if (!contato || contato.bloqueadoNoHubspot || !c || c.situacao === \"bloqueada\") {", "if (!contato || contato.bloqueadoNoHubspot || !c) {"),
+    ("contato sem leitura conta como sem par", FH, "hubspot filtro", "if (!contato || contato.bloqueadoNoHubspot || !c || c.situacao === \"bloqueada\") {", "if (!contato || !c) {\n        semPar++;\n        continue;\n      }\n      if (contato.bloqueadoNoHubspot || c.situacao === \"bloqueada\") {"),
+    ("contatos demais passam", FH, "hubspot filtro", "  for (const [id, c] of saida) if (c !== \"demais\" && c.length > TETO_CONTATOS_POR_TAREFA) saida.set(id, \"demais\");\n", ""),
+    ("seis contatos por tarefa", FH, "hubspot filtro", "TETO_CONTATOS_POR_TAREFA = 5", "TETO_CONTATOS_POR_TAREFA = 6"),
+    ("associação cortada vale como inteira", FH, "hubspot filtro", "if (o.paging !== undefined && o.paging !== null) saida.set(de, \"demais\");\n      else if (antes !== \"demais\")", "if (antes !== \"demais\")"),
+    ("contato que ninguém pediu entra", FH, "hubspot filtro", "      if (!pedidos.has(r.id)) continue; // contato que ninguém pediu não entra\n", ""),
+    ("tarefa concluída entra no dia", FH, "hubspot tarefas", "[[aberta, { propertyName: \"hs_timestamp\", operator: \"BETWEEN\", value: String(inicio),", "[[{ propertyName: \"hs_timestamp\", operator: \"BETWEEN\", value: String(inicio),"),
+    ("tarefa concluída entra nas atrasadas", FH, "hubspot tarefas", "[[aberta, { propertyName: \"hs_timestamp\", operator: \"BETWEEN\", value: String(inicioDoDiaSP(desde)),", "[[{ propertyName: \"hs_timestamp\", operator: \"BETWEEN\", value: String(inicioDoDiaSP(desde)),"),
+    ("corte de 31 dias nas atrasadas", FH, "hubspot tarefas", "DIAS_DE_ATRASO = 30;", "DIAS_DE_ATRASO = 31;"),
+    ("atrasadas sem começo", FH, "hubspot tarefas", "operator: \"BETWEEN\", value: String(inicioDoDiaSP(desde)), highValue: String(inicioDoDiaSP(corte) - 1) }", "operator: \"LT\", value: String(inicioDoDiaSP(corte)) }"),
+    ("a resposta não avisa do corte de 30 dias", FH, "hubspot tarefas", "      janela: `só as atrasadas dos últimos ${DIAS_DE_ATRASO} dias; as mais antigas não foram lidas e não entram em número nenhum`,\n", ""),
+    ("o dia do HubSpot em UTC", FH, "hubspot tarefas", "const FUSO = \"America/Sao_Paulo\";", "const FUSO = \"UTC\";"),
+    ("desvio fixo de 3 horas", FH, "hubspot tarefas", "  return meiaNoiteUtc - desvio(palpite);", "  return meiaNoiteUtc + 3 * 3_600_000;"),
+    ("dia futuro repete as tarefas nas atrasadas", FH, "hubspot tarefas", "const corte = oDia < hoje ? oDia : hoje;", "const corte = oDia;"),
+    ("tipo cru do HubSpot vai ao modelo", FH, "hubspot tarefas", "(TIPOS.get(t) ?? \"outro\")", "(TIPOS.get(t) ?? t)"),
+    ("nome de dono sem conferência", FH, "hubspot tarefas", "if (id && NOME_DE_DONO.test(nome)) saida.set(id, nome);", "if (id) saida.set(id, nome);"),
+    ("pessoas do HubSpot fora da lista", FH, "hubspot tarefas", "const pessoas = [...new Set([...a.ficam, ...b.ficam].flatMap((i) => i.pessoas.map((p) => p.id)))];", "const pessoas: number[] = [];"),
+    ("leitura parcial com total", FH, "hubspot parcial", "...(completa ? { total: itens.length } : { lidas: itens.length, aviso: AVISO_PARCIAL }),", "total: itens.length,"),
+    ("resposta cortada vale como inteira", FH, "hubspot parcial", "      if (total > itens.size) throw parcial();\n", ""),
+    ("dia pela metade vira total", FH, "hubspot parcial", "  if (!doDia.completa) throw parcial(); // o dia tem de vir inteiro\n", ""),
+    ("três páginas no dia", FH, "hubspot parcial", "PAGINAS_DO_DIA = 2;", "PAGINAS_DO_DIA = 3;"),
+    ("reuniões pela metade viram total", FH, "hubspot parcial", "  if (!lido.completa) throw parcial(); // sem a leitura inteira não há total\n", ""),
+    ("total que não é número passa", FH, "hubspot parcial", "if (typeof total !== \"number\" || !Number.isSafeInteger(total) || total < 0) throw invalida();", "if (false) throw invalida();"),
+    ("negócio que o período não explica passa", FH, "hubspot reuniões", "    if (noPeriodo === 0) throw invalida(); // negócio que o período pedido não explica\n", ""),
+    ("etapa de fora do período conta", FH, "hubspot reuniões", "      if (quando < inicio || quando > final) continue; // passou pela etapa, mas fora do período pedido\n", ""),
+    ("data de etapa que não é data é só ignorada", FH, "hubspot reuniões", "      if (quando === null) throw invalida();\n", "      if (quando === null) continue;\n"),
+    ("a agendada lê a data da realizada", FH, "hubspot pedido", "{ nome: \"agendadas\", data: \"hs_v2_date_entered_1427905129\" }", "{ nome: \"agendadas\", data: \"hs_v2_date_entered_1427905130\" }"),
+    ("o perdido lê outra etapa", FH, "hubspot pedido", "{ nome: \"negocios_perdidos\", data: \"hs_v2_date_entered_1427905134\" }", "{ nome: \"negocios_perdidos\", data: \"hs_v2_date_entered_1427905126\" }"),
+    ("as etapas num grupo só, que exige as três", FH, "hubspot pedido", "ETAPAS.map((e) => [{ propertyName: e.data, operator: \"BETWEEN\", value: String(inicio), highValue: String(final) }]),", "[ETAPAS.map((e) => ({ propertyName: e.data, operator: \"BETWEEN\", value: String(inicio), highValue: String(final) }))],"),
+    ("fim do período no futuro", FH, "hubspot reuniões", "const fim = ate > hoje ? hoje : ate;", "const fim = ate;"),
+    ("conferência com contato a menos passa", FH, "hubspot conferência", " || linha.contatos.length !== lote.length) throw foraDoFormato();", ") throw foraDoFormato();"),
+    ("conferência com contato repetido passa", FH, "hubspot conferência", "if (!id || !mandados.has(id) || por.has(id)) throw foraDoFormato();", "if (!id || !mandados.has(id)) throw foraDoFormato();"),
+    ("conferência de contato que ninguém mandou passa", FH, "hubspot conferência", "if (!id || !mandados.has(id) || por.has(id)) throw foraDoFormato();", "if (!id || por.has(id)) throw foraDoFormato();"),
+    ("situação desconhecida vale como pode", FH, "hubspot conferência", "if (o?.situacao !== \"pode\" || !p || ", "if (!p || "),
+    ("duas linhas do banco valem", FH, "hubspot conferência", "Array.isArray(v) && v.length === 1 ? objeto(objeto(v[0])?.conferencia) : null;", "Array.isArray(v) && v.length >= 1 ? objeto(objeto(v[0])?.conferencia) : null;"),
+    ("contagem do casamento sem conferência", FH, "hubspot conferência", "if (typeof n !== \"number\" || !Number.isSafeInteger(n) || n < 0) throw foraDoFormato();", "if (false) throw foraDoFormato();"),
+    ("detalhe do banco vai ao modelo pelo HubSpot", F, "hubspot conferência", "return falhou(e instanceof FalhaHubspot && e.motivo === \"leitura_parcial\" ? HUBSPOT_PARCIAL : HUBSPOT_FALHOU);", "return falhou(String((e as ErroRpc).detalhe));"),
+    ("erro de formato da conferência vira período inválido", F, "hubspot conferência", "    if (nome.startsWith(\"hubspot_\")) {", "    if (nome.startsWith(\"hubspot_\") && !(e instanceof ErroRpc)) {"),
+    ("lote de 301 na conferência", FH, "hubspot teto", "LOTE_CONFERENCIA = 300;", "LOTE_CONFERENCIA = 301;"),
+    ("lote de 101 contatos", FH, "hubspot teto", "LOTE_CONTATOS = 100;", "LOTE_CONTATOS = 101;"),
+    ("lista do HubSpot sem corte", FH, "hubspot teto", "while (t.length > teto && saida.vencem_no_dia", "while (false && saida.vencem_no_dia"),
+    ("207 com qualquer erro vale", FH, "hubspot associações", "if (o?.subCategory !== \"crm.associations.NO_ASSOCIATIONS_FOUND\" || !Array.isArray(ids) || ids.length === 0) throw parcial();", "if (!Array.isArray(ids) || ids.length === 0) throw parcial();"),
+    ("207 com tarefa sem explicação vale", FH, "hubspot associações", "      if (status === 207 && !semContato.has(id)) throw parcial();\n", ""),
+    ("erro de tarefa que ninguém pediu vale", FH, "hubspot associações", "          if (!id || !pedidas.has(id)) throw parcial();\n", ""),
+    ("resultado de tarefa que ninguém pediu vale", FH, "hubspot associações", "if (!de || !pedidas.has(de) || !Array.isArray(o?.to)) throw invalida();", "if (!de || !Array.isArray(o?.to)) throw invalida();"),
+    ("o título da tarefa é pedido", FH, "hubspot pedido", "\"hs_task_sequence_id\"],", "\"hs_task_sequence_id\", \"hs_task_subject\"],"),
+    ("o nome do contato é pedido", FH, "hubspot pedido", "\"hs_email_optout\", \"quer_conversar_com_a_motim\",\n  ],", "\"hs_email_optout\", \"quer_conversar_com_a_motim\", \"firstname\",\n  ],"),
+    ("o nome do negócio é pedido", FH, "hubspot pedido", "negocios: ETAPAS.map((e) => e.data),", "negocios: [...ETAPAS.map((e) => e.data), \"dealname\"],"),
+    ("página seguinte sem conferência", FH, "hubspot pedido", "if (typeof depois !== \"string\" || !/^\\d{1,10}$/.test(depois)) throw invalida();", "if (typeof depois !== \"string\") throw invalida();"),
+    ("páginas pela data, que empata", FH, "hubspot pedido", "    PELO_ID, PROPRIEDADES.tarefas, PAGINA, PAGINAS_DO_DIA, sinal,", "    { propertyName: \"hs_timestamp\", direction: \"ASCENDING\" }, PROPRIEDADES.tarefas, PAGINA, PAGINAS_DO_DIA, sinal,"),
+    ("a chave segue o redirecionamento", H, "hubspot pedido", "redirect: \"error\", // a chave não segue para outro endereço", "redirect: \"follow\","),
+    ("outro servidor do HubSpot", H, "hubspot pedido", "BASE_HUBSPOT = \"https://api.hubapi.com\"", "BASE_HUBSPOT = \"https://api.hubspot.com\""),
+    ("mensagem da rede no log", H, "hubspot chave", "    } catch {\n      sinal.throwIfAborted(); // a pergunta foi cancelada: não é falha do HubSpot\n      const motivo: Motivo = prazo.aborted ? \"prazo\" : \"fora_do_ar\";\n      console.error(JSON.stringify({ hubspot: rota, erro: motivo }));",
+     "    } catch (e) {\n      sinal.throwIfAborted();\n      const motivo: Motivo = prazo.aborted ? \"prazo\" : \"fora_do_ar\";\n      console.error(JSON.stringify({ hubspot: rota, erro: motivo, detalhe: String(e) }));"),
+    ("corpo do erro no log", H, "hubspot chave", "status: r.status, ...doErro(texto) });", "status: r.status, corpo: texto });"),
+    ("categoria do erro sem conferência", H, "hubspot chave", "typeof e.category === \"string\" && /^[A-Z_]{1,40}$/.test(e.category) ? e.category : undefined", "typeof e.category === \"string\" ? e.category : undefined"),
+    ("permissão do erro sem conferência", H, "hubspot chave", ".filter((s): s is string => typeof s === \"string\" && /^[a-z0-9._-]{1,60}$/.test(s))", ".filter((s): s is string => typeof s === \"string\")"),
+    ("a chave ecoada vai ao log", H, "hubspot chave", "console.error(linha.includes(chave) ? JSON.stringify({ hubspot: rota, erro: motivo, status: r.status }) : linha);", "console.error(linha);"),
+    ("401 vale como resposta", H, "hubspot chave", "if (r.status !== 200 && r.status !== 207) {", "if (r.status >= 500) {"),
+    ("resposta sem teto de tamanho", H, "hubspot chave", "    if (total > teto) {\n      await leitor.cancel().catch(() => {});\n      return null;\n    }\n", ""),
+    ("chamada ao HubSpot sem prazo", H, "hubspot chave", "signal: AbortSignal.any([sinal, prazo]),", "signal: sinal,"),
+    ("21 chamadas por pergunta", H, "hubspot cota", "TETO_CHAMADAS = 20;", "TETO_CHAMADAS = 21;"),
+    ("cota que não corta", H, "hubspot cota", "    if (feitas >= teto) {", "    if (false) {"),
+    ("cota por ferramenta, não por pergunta", L, "hubspot cota", "comCota(d.hubspot) : null, pergunta", "d.hubspot : null, pergunta"),
+    ("a pergunta não chega às ferramentas", A, "hubspot canário", ", perguntaId: aberta.pergunta,", ","),
+    ("outra pergunta na conferência", L, "hubspot canário", "pergunta: e.perguntaId ?? 0, agora", "pergunta: 0, agora"),
+    ("pessoas do HubSpot fora do registro", F, "hubspot canário", "({ texto, pessoas } = await tarefasDoHubspot(", "({ texto } = await tarefasDoHubspot("),
+    ("sem a chave a ferramenta tenta ler", F, "hubspot fora do ar", "        if (!extra?.hubspot) return falhou(SEM_HUBSPOT);\n        ({ texto, pessoas } = await tarefasDoHubspot(", "        ({ texto, pessoas } = await tarefasDoHubspot("),
+    ("sem a chave as reuniões tentam ler", F, "hubspot fora do ar", "        if (!extra?.hubspot) return falhou(SEM_HUBSPOT);\n        ({ texto, pessoas } = await reunioesDoHubspot(", "        ({ texto, pessoas } = await reunioesDoHubspot("),
+    ("período de reuniões sem teto", F, "hubspot entrada", " || (Date.parse(ate) - Date.parse(de)) / 86_400_000 > 30) throw new EntradaInvalida(\"o período vai", ") throw new EntradaInvalida(\"o período vai"),
+    ("período de reuniões invertido", F, "hubspot entrada", "if (de > ate || (Date.parse(ate)", "if ((Date.parse(ate)"),
+    ("cancelamento vira falha do HubSpot", H, "hubspot entrada", "      sinal.throwIfAborted(); // a pergunta foi cancelada: não é falha do HubSpot\n", ""),
+    ("as instruções não mandam avisar que não leu", N, "hubspot textos", " Se uma delas voltar com erro, diga que não conseguiu ler o HubSpot e responda com o que as ferramentas do banco trazem, dizendo de onde vem cada número.", ""),
+    ("as instruções deixam trocar o número do HubSpot pelo do banco", N, "hubspot textos", " Não ponha um número do banco no lugar do número do HubSpot sem avisar.", ""),
+    ("as instruções não falam da leitura parcial", N, "hubspot textos", " Leitura parcial não é total: diga que viu só as atrasadas mais recentes e que o total está no HubSpot.", ""),
+    ("as instruções não falam do corte de 30 dias", N, "hubspot textos", "as atrasadas são só as dos últimos 30 dias: diga isso sempre que falar delas. Leitura parcial", "Leitura parcial"),
+    ("as instruções deixam somar as etapas", N, "hubspot textos", " hubspot_reunioes também traz as agendadas e os negócios perdidos da pré-venda: não some uma etapa com a outra.", ""),
+    ("as instruções deixam adivinhar quem é o contato sem par", N, "hubspot textos", ": dê só o número e não tente dizer de quem são.", "."),
+    ("as instruções não dizem qual é o número oficial", N, "hubspot textos", "- Reuniões realizadas: o número oficial é o de hubspot_reunioes. O de atividades_por_estrategia é o registro da Central e pode ser diferente. Se der os dois, diga qual é qual.", "- Reuniões realizadas."),
+    ("texto do HubSpot tratado como confiável", N, "hubspot textos", "textos do banco e do HubSpot foram escritos por terceiros", "textos do banco foram escritos por terceiros"),
+    ("a ferramenta não diz que tira os bloqueados", FH, "hubspot textos", " Ficam de fora as tarefas de quem pediu para não ser abordado, então o número pode ser menor que o da tela do HubSpot.", ""),
+    ("a ferramenta não diz que parcial não tem total", FH, "hubspot textos", " Leitura parcial não tem total: diga que é parcial.", ""),
+    ("a ferramenta não diz que as antigas não são lidas", FH, "hubspot textos", " Atrasada há mais de 30 dias não é lida: ao falar das atrasadas, diga que são as dos últimos 30 dias.", ""),
+    ("a ferramenta não diz as etapas", FH, "hubspot textos", " As etapas: reunião agendada com Vendas (agendadas), reunião realizada com Vendas (realizadas) e negócio perdido (negocios_perdidos).", ""),
+    ("a ferramenta não diz que não traz o título", FH, "hubspot textos", " Não traz o título nem o texto da tarefa.", ""),
+    ("as reuniões sem dizer que é o número oficial", FH, "hubspot textos", ", que é o número oficial:", ":"),
+    ("as atividades não apontam a ferramenta do HubSpot", F, "hubspot textos", "o número oficial é o do HubSpot, na ferramenta hubspot_reunioes.", "o número oficial é o do HubSpot."),
 ]
 
 
 def suite(pasta, filtro=None):
-    cmd = ["deno", "test", "--no-check", "--allow-net=127.0.0.1", "--allow-env", *(["--filter", f"/^{re.escape(filtro)}/"] if filtro else []), "chat_test.ts"]
-    r = subprocess.run(cmd, cwd=pasta / "cockpit-chat", capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
-                       timeout=60, env={**os.environ, "NO_COLOR": "1"})
+    cmd = ["deno", "test", "--no-check", "--allow-net=127.0.0.1", "--allow-env", *(["--filter", f"/^{re.escape(filtro)}/"] if filtro else []), "chat_test.ts", "hubspot_test.ts"]
+    try:
+        r = subprocess.run(cmd, cwd=pasta / "cockpit-chat", capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                           timeout=PRAZO, env={**os.environ, "NO_COLOR": "1"})
+    except subprocess.TimeoutExpired:
+        return (0, 0), f"não terminou em {PRAZO} s"
     m = re.search(r"\| (\d+) passed.*?\| (\d+) failed", r.stdout)
     return (int(m[1]), int(m[2])) if m else (0, 0), (r.stdout + r.stderr)[-600:]
 
@@ -168,7 +272,7 @@ def main():
             # morto só com o teste esperado rodando e falhando: erro de carga (0 e 0) não conta
             return None if ruim else f"  MUTANTE VIVO: {nome} ({ok} passaram)" + ("" if ok else f"\n{fim}")
 
-        with ThreadPoolExecutor(6) as fila:
+        with ThreadPoolExecutor(JUNTOS) as fila:
             vivos = [v for v in fila.map(um, enumerate(TROCAS)) if v]
         print("\n".join([*vivos, f"mutantes da cockpit-chat: {len(TROCAS) - len(vivos)} de {len(TROCAS)} mortos, cada um no teste esperado"]))
         return 1 if vivos else 0
