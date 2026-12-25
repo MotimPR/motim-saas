@@ -232,7 +232,7 @@ describe("da checagem à publicação", () => {
     clicar(/^Publicar/);
     const painel = screen.getByRole("region", { name: T.publicar.titulo });
     within(painel).queryAllByRole("checkbox").forEach((c) => fireEvent.click(c));
-    if (within(painel).queryByLabelText(T.publicar.nome)) escrever(T.publicar.nome, "Pessoa Exemplo");
+    escrever(T.publicar.nome, "Pessoa Exemplo");
     fireEvent.submit(painel.querySelector("form")!);
     await screen.findByText(T.publicar.na_fila_espera);
     expect((await banco.lerTexto(id)).pedido).toMatchObject({ modo: "correcao", tipo: "atualizar" });

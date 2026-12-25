@@ -10,6 +10,8 @@ import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 
 const EU = "ana@exemplo.test";
 const OUTRA = "bruno@exemplo.test";
+// Os tamanhos que o banco aceita em cada campo do rascunho.
+const LIMITES: Partial<Record<keyof Campos, number>> = { titulo: 300, titulo_seo: 300, descricao: 1000, resumo: 2000, corpo: 600000, imagem: 500, imagem_descricao: 500, relacao_comercial: 500 };
 const recusar = (codigo: string, detalhe?: string): never => {
   throw new ErroDeGravacao(codigo, codigo, detalhe);
 };
@@ -258,6 +260,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         const t = texto(id);
         if (t.publicado) recusar("MB093");
         if (pedidoAberto(id)) recusar("MB002");
+        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(endereco) || endereco.length > 120) recusar("23514");
         if (textos.some((x) => x.id !== id && x.endereco === endereco)) recusar("23505");
         t.endereco = endereco;
       }),
@@ -267,6 +270,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         const atual = versao(t.versao_atual);
         if (atual.id !== v0 || atual.revisao !== revisao) recusar("MB020", JSON.stringify({ versao: atual.id, numero: atual.numero, revisao: atual.revisao }));
         if (trouxe !== null && trouxe !== t.versao_no_ar) recusar("MB013");
+        for (const [k, max] of Object.entries(LIMITES)) if (String(campos[k as keyof Campos] ?? "").length > max) recusar("22023");
         const nova = novaVersao || trouxe !== null || atual.congelada_em !== null || (atual.criada_por !== null && atual.criada_por !== EU);
         if (!nova) {
           Object.assign(atual, campos, { revisao: atual.revisao + 1, salva_em: quando() });
@@ -341,7 +345,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         if (modo === "correcao" && t.situacao !== "no_ar") recusar("MB004");
         if (!c) recusar("MB005");
         if (c!.barra) recusar("MB006");
-        if (c!.leitura.length && !c!.assinada) recusar("MB007");
+        if (!c!.assinada) recusar("MB007");
         if (modo === "texto" && !(f && fichaInteira(f).completa)) recusar("MB008");
         if (t.situacao === "rascunho" && f?.tipo_texto !== "noticia_da_casa" && !links.some((l) => l.para_texto === id && vai(l))) recusar("MB009");
         if (atual.autor && !autorizacoes.some((a) => a.texto === id && a.autor === atual.autor)) recusar("MB010");

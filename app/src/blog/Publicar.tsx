@@ -65,7 +65,8 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
     );
 
   async function publicar() {
-    if (!lido || (leitura.length > 0 && nome.trim().length < 2)) return setErro(P.falta_marcar);
+    // O banco pede a assinatura de quem publica mesmo quando não há item de leitura.
+    if (!lido || nome.trim().length < 2) return setErro(P.falta_marcar);
     if (pedeMudou && !mudou.trim()) return setErro(T.erros.MB011);
     await rodar(async () => {
       const salva = await salvar();
@@ -77,7 +78,7 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
       const gravar = itensParaGravar(agora);
       const checagem = await fonte.registrarChecagem(salva.versao, salva.revisao, modo, REGRAS, gravar);
       const codigos = [...new Set(gravar.filter((i) => i.tipo === "leitura").map((i) => i.codigo))];
-      if (codigos.length) await fonte.assinarLeitura(checagem, codigos, nome.trim());
+      await fonte.assinarLeitura(checagem, codigos, nome.trim());
       await fonte.pedirPublicacao(texto.id, salva.versao, modo, mudou.trim() || null);
       await tela.recarregar();
     });
@@ -114,10 +115,10 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
               })}
             </fieldset>
           ) : null}
-          {leitura.length ? <Entrada rotulo={P.nome} valor={nome} mudar={setNome} max={120} /> : null}
+          <Entrada rotulo={P.nome} valor={nome} mudar={setNome} max={120} />
           {juntos.length ? <p className="ajuda">{preencher(P.links, { textos: juntos.join("; ") })}</p> : null}
           {erro ? <Falha frase={erro} /> : null}
-          <button type="submit" className="botao" disabled={ocupado}>{ocupado ? P.publicando : leitura.length ? P.assinar : P.titulo}</button>
+          <button type="submit" className="botao" disabled={ocupado}>{ocupado ? P.publicando : P.assinar}</button>
         </form>
       )}
     </section>

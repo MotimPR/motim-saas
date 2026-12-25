@@ -16,7 +16,11 @@ it("nenhuma frase das telas está escrita no código", async () => {
   // O conteúdo dos textos inventados e as frases das regras do site são dado, e não frase da tela.
   const olhar = () => {
     const copia = document.body.cloneNode(true) as HTMLElement;
-    copia.querySelectorAll(".blog-corpo, .texto, .blog-nivel, .blog-publicar li, input, textarea, h1, .chamada, .blog-google, .blog-tabela a").forEach((x) => x.remove());
+    copia.querySelectorAll(".blog-corpo, .texto, .blog-nivel q, .blog-nivel li > b:not([class]), .blog-publicar li, input, textarea, h1, .chamada, .blog-google, .blog-tabela a").forEach((x) => x.remove());
+    // Opção de número é um texto do blog, na lista de onde o link pode sair: o título dele é dado.
+    copia.querySelectorAll("option").forEach((o) => /^\d+$/.test(o.value) && o.remove());
+    // Da lista da checagem sai só a mensagem da regra, que é o texto solto do item: os botões e os rótulos ficam.
+    copia.querySelectorAll(".blog-nivel[aria-label] li").forEach((li) => [...li.childNodes].forEach((n) => n.nodeType === 3 && n.remove()));
     vistas.push(copia.textContent!);
   };
   const botao = (chave: string) => fireEvent.click(screen.getByRole("button", { name: `⟦${chave}⟧` }));
@@ -36,5 +40,7 @@ it("nenhuma frase das telas está escrita no código", async () => {
   olhar();
   const tudo = vistas.join("\n");
   expect(tudo).toContain("⟦");
-  expect(originais.filter((p) => tudo.includes(p))).toEqual([]);
+  // A marca leva o nome da chave (escrever.palavras), que pode ser igual a uma frase.
+  const semMarcas = tudo.replace(/⟦[^⟧]*⟧/g, "");
+  expect(originais.filter((p) => semMarcas.includes(p))).toEqual([]);
 }, 90000); // percorre todas as telas: 22 s com a máquina ocupada
