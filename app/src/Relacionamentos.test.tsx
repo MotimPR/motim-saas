@@ -63,8 +63,8 @@ describe("as três abas", () => {
     await abrir();
     await pronto();
     const abas = within(secao()).getAllByRole("tab");
-    expect(abas.map((a) => a.textContent)).toEqual(["Retomar contato (3)", "Com Vendas (1)", "Histórico (0)"]);
-    expect(abas.map((a) => a.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    expect(abas.map((a) => a.textContent)).toEqual(["Retomar contato (3)", "Com Vendas (1)", "Histórico (0)", R.aberturas.aba]);
+    expect(abas.map((a) => a.getAttribute("aria-selected"))).toEqual(["true", "false", "false", "false"]);
     expect(within(secao()).getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(abas[0]!.id);
   });
 
@@ -123,14 +123,14 @@ describe("as três abas", () => {
   it("as setas trocam de aba e levam o foco", async () => {
     await abrir();
     await pronto();
-    const [retomar, vendas, historico] = within(secao()).getAllByRole("tab");
+    const [retomar, vendas, historico, aberturas] = within(secao()).getAllByRole("tab");
     fireEvent.keyDown(retomar!, { key: "ArrowRight" });
     expect(vendas!.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(vendas);
     fireEvent.keyDown(vendas!, { key: "ArrowLeft" });
     fireEvent.keyDown(retomar!, { key: "ArrowLeft" });
-    expect(historico!.getAttribute("aria-selected")).toBe("true");
-    expect([retomar, vendas, historico].map((a) => a!.tabIndex)).toEqual([-1, -1, 0]);
+    expect(aberturas!.getAttribute("aria-selected")).toBe("true");
+    expect([retomar, vendas, historico, aberturas].map((a) => a!.tabIndex)).toEqual([-1, -1, -1, 0]);
   });
 
   it("nenhuma célula fica em branco: campo vazio vira 'falta: …'", async () => {

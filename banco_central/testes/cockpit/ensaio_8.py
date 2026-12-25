@@ -292,11 +292,11 @@ def tar(arqs):
 
 
 def arvore():
-    """A pasta banco_central com LF, sem os casos do S01, sem a cockpit_8 e sem as saas_clipping_*."""
+    """A pasta banco_central com LF, sem os casos do S01, sem a cockpit_8 em diante e sem as saas_clipping_*."""
     arqs = {}
     for f in sorted((RAIZ / "banco_central").rglob("*")):
         rel = f.relative_to(RAIZ).as_posix()
-        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|cockpit_8_)", rel):
+        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|cockpit_[89]_)", rel):
             continue
         arqs["w/" + rel] = f.read_bytes().replace(b"\r\n", b"\n")
     return tar(arqs)
