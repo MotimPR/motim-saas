@@ -297,10 +297,13 @@ def test_cadastro_que_nao_fecha_nao_chama_motor_nenhum(publica: Path, privada: P
     monkeypatch.setenv("MOTIM_ANTHROPIC_TOKEN", falso.CHAVE_FALSA)
     monkeypatch.setenv(VARIAVEL_CADASTRO, str(privada))
     quebra(privada)
-    for extra in ((), ("--marca", "graviola")):
+    # Sem --apply é a chamada do passo "dia" do workflow, que vem antes do passo pago. O código é 1, nunca 0 (coletar)
+    # nem 3 (dia já coletado): com 1 o "dia" fica vermelho e o pago não roda (em test_geo_workflow_publico,
+    # test_dia_com_outro_codigo_fica_vermelho_sem_argumentos).
+    for extra in ((), ("--marca", "graviola"), ("--apply",), ("--apply", "--marca", "graviola")):
         codigo, saida, erro, transporte = _cli("rodada", "--pools", str(publica), "--dados", str(tmp_path / "dados"),
-                                               "--motor", "claude", "--apply", *extra)
-        assert codigo not in (SAIDA_OK, cli.SAIDA_JA_COLETADA) and transporte.chamadas == []
+                                               "--motor", "claude", *extra)
+        assert codigo == cli.SAIDA_FALHA == 1 and transporte.chamadas == []
         assert "pasta 2 do cadastro" in erro
         _sem_nome(saida + erro, privada)
     assert not (tmp_path / "dados").exists()
