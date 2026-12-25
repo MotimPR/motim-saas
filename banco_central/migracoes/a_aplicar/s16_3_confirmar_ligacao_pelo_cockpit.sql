@@ -28,6 +28,8 @@
 -- migrações, por SQL, com a autorização do growth. O repositório é público: nenhum nome ou e-mail entra aqui, e com a
 -- lista vazia ninguém decide. Tirar alguém é apagar a linha, que vira marcação (excluido_em), como no resto do
 -- banco_central: a pessoa deixa de decidir na hora, e a história fica. Pôr e tirar ficam na auditoria, com quem fez.
+-- "Na hora" tem um limite dito: a escrita confere a regra na entrada e de novo com as travas na mão, logo antes de
+-- gravar. A saída que entra depois dessa segunda conferência vale da decisão seguinte em diante.
 -- O e-mail fora do domínio do SaaS, de conta banida ou de membro desativado pode até estar na lista: não decide, porque
 -- a regra pede as duas coisas.
 --
@@ -45,9 +47,13 @@
 -- Ordem: a confirmar, pelo endereço (as contas parecidas com o mesmo endereço ficam juntas) e pelo nome da conta; as
 -- decididas, da mais recente para a mais antiga.
 --
--- A escrita. Passos, nesta ordem: quem pode, os valores, as travas, o estado, a gravação.
+-- A escrita. Passos, nesta ordem: quem pode, os valores, as travas, quem pode de novo, o estado, a gravação.
 --   - quem decidiu é o e-mail do login (auth.users pelo auth.uid()), que vai para decidida_por e para a auditoria, com a
 --     origem 'cockpit'. Não há parâmetro para a pessoa, e o app.usuario posto por fora não vale;
+--   - quem pode é conferido duas vezes. Na entrada, para quem não pode não chegar às travas. E depois delas, porque a
+--     espera pode durar segundos: quem saiu da lista, foi desativado ou banido nesse meio recebe 42501 e nada é gravado.
+--     Dessa segunda conferência até o fim da gravação não há outra (são milissegundos, ou até 3 s quando a recusa de
+--     uma confirmada espera um sinal preso);
 --   - desfazer é gravar a decisão contrária: recusar a confirmada (os sinais que vieram dela saem de vigor) ou confirmar
 --     a recusada. A linha fica com quem fez por último e quando, e a auditoria guarda cada passo. Voltar a "a
 --     confirmar" não existe na s16_decide_ligacao, e esta migração não muda isso;
@@ -63,7 +69,8 @@
 --     longas seguidas (a carga, a linha e o sinal) passariam dos 8 s: aí quem corta é o statement_timeout do papel,
 --     com 57014, e nada é gravado.
 -- Erros, sempre com texto fixo, sem nada do que foi digitado:
---   42501  quem não é membro, ou é membro e não está na lista (antes de olhar qualquer valor ou ligação);
+--   42501  quem não é membro, ou é membro e não está na lista (antes de olhar qualquer valor ou ligação), e quem
+--          deixou de poder enquanto esperava as travas (antes de olhar a ligação);
 --   22023  decisão ou situação fora da lista, situação lida igual à decisão, observação longa demais;
 --   PT503  a carga ou outra gravação segurou uma trava por mais de 3 s: nada é gravado, tentar de novo;
 --   P0002  a ligação não existe ou foi excluída (a mesma recusa, de propósito);
@@ -271,6 +278,13 @@ begin
       from banco_central.s16_ligacoes l
      where l.id = p_id and l.excluido_em is null
        for update;
+    -- Quem pode, de novo, com as travas na mão: quem deixou de poder durante a espera não grava, nem fica sabendo do
+    -- estado da ligação. O e-mail do login sai da mesma consulta, para a regra e a pessoa serem da mesma leitura.
+    select lower(u.email) into v_email from auth.users u
+     where u.id = (select auth.uid()) and cockpit.pode_decidir_ligacao_de_vagas();
+    if v_email is null then
+      raise exception 'cockpit: sem permissão para decidir ligação de vagas' using errcode = '42501';
+    end if;
     if v_id is null then
       raise exception 'cockpit: esta ligação não está mais disponível' using errcode = 'P0002';
     end if;
@@ -284,7 +298,6 @@ begin
       raise exception 'cockpit: este endereço já está confirmado em outra ligação' using errcode = 'PT409';
     end if;
 
-    select lower(u.email) into strict v_email from auth.users u where u.id = (select auth.uid());
     perform set_config('app.origem', 'cockpit', true);
     perform banco_central.s16_decide_ligacao(v_id, p_decisao, v_email, v_observacao);
   exception when lock_not_available then

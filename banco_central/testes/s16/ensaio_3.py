@@ -15,6 +15,8 @@ Os casos de uma sessão estão no 3_ligacoes_pelo_cockpit.sql. Aqui ficam os que
   x5  a outra sessão tem a trava da carga e pede a linha (a carga e a s16_decide_ligacao reais): ninguém fica preso
   x6  recusar uma confirmada com o sinal dela preso por outra sessão: PT503, a ligação segue confirmada e o sinal em vigor
   x7  a ligação é excluída enquanto a decisão espera a linha: P0002
+  x8  a pessoa sai da lista enquanto a decisão dela espera a linha: 42501, e nada é gravado
+  x9  a pessoa sai da lista e a ligação é excluída enquanto a decisão espera: 42501, e não a recusa da ligação
   t1 a t6  as travas da aplicação: já aplicada, sem a s16_1, sem a saas.e_membro(), outro dono, sem bypassrls e a trava da
       carga trocada
   n1  tudo de um dono sem superusuário, com os atributos do postgres do Supabase: aplica e os casos de uma sessão passam
@@ -42,7 +44,7 @@ BASE = "s01_teste_base"
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("s16_3_confirmar_ligacao_pelo_cockpit")).read_text(encoding="utf-8")
 TESTE = (AQUI / "3_ligacoes_pelo_cockpit.sql").read_text(encoding="utf-8")
 DE_UMA_SESSAO = re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M)
-CORRIDAS = "x1 x2 x3 x4 x5 x6 x7".split()
+CORRIDAS = "x1 x2 x3 x4 x5 x6 x7 x8 x9".split()
 TRAVAS = "t1 t2 t3 t4 t5 t6".split()
 CASOS = [*DE_UMA_SESSAO, *CORRIDAS, *TRAVAS, "n1"]
 
@@ -124,6 +126,8 @@ ATE_ACABAR = "call public.esperar('select exists (select 1 from public.acabou)')
 FIM = "commit;\nselect 'A TERMINOU';\n"
 CONFIRMADA_COM_SINAL = ("select banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes), 'confirmada', 'Pessoa Inventada');\n"
                         "select banco_central.s16_carga(public.lote()) \\g /dev/null\n")
+# A Ada sai da lista de quem decide na sessão que segura a trava, depois de a decisão dela já ter passado pela entrada
+SAI_DA_LISTA = "delete from banco_central.s16_quem_decide_ligacao where email = 'ada.inventada@motim.cc';\n"
 ESTADO = ("select l.situacao || ' ' || coalesce(l.decidida_por, '-') || ' ' || (l.excluido_em is not null) || ' ' || "
           "(select count(*) from banco_central.v_sinais_ativos s where s.codigo_sinal = 'S16') from banco_central.s16_ligacoes l")
 
@@ -142,6 +146,8 @@ def depois(*pedidos):
 
 # caso: (o que vem antes, a sessão que segura, a que decide, o que a que decide tem de dizer, o estado no fim)
 # No x1, o primeiro pedido tem a decisão fora da lista: se esperasse a carga, sairia com PT503 como o segundo.
+# No x8 e no x9, a Ada passa pela entrada com a lista como estava e fica esperando a linha; quem segura a linha tira a Ada
+# da lista e solta. No x9 a ligação também some: a recusa tem de ser a de quem pode, que vem antes do estado da ligação.
 X = {
     "x1": ("", CARGA + SEGUREI + ATE_ACABAR + FIM, depois((ADA, "talvez", "a_confirmar"), (ADA, "confirmada", "a_confirmar")),
            "22023: cockpit: decisão fora da lista|PT503: cockpit: outra gravação está em andamento; tente de novo", "a_confirmar - false 0"),
@@ -157,6 +163,10 @@ X = {
            depois((ADA, "recusada", "confirmada")), "PT503: cockpit: outra gravação está em andamento; tente de novo", "confirmada Pessoa Inventada false 1"),
     "x7": ("", PEGAR + "begin;\ndelete from banco_central.s16_ligacoes where id = :l;\n" + SEGUREI + ATE_ESPERAREM + FIM,
            depois((ADA, "confirmada", "a_confirmar")), "P0002: cockpit: esta ligação não está mais disponível", "a_confirmar - true 0"),
+    "x8": ("", PEGAR + "begin;\nselect 1 from banco_central.s16_ligacoes where id = :l for update \\g /dev/null\n" + SEGUREI + ATE_ESPERAREM + SAI_DA_LISTA + FIM,
+           depois((ADA, "confirmada", "a_confirmar")), "42501: cockpit: sem permissão para decidir ligação de vagas", "a_confirmar - false 0"),
+    "x9": ("", PEGAR + "begin;\ndelete from banco_central.s16_ligacoes where id = :l;\n" + SEGUREI + ATE_ESPERAREM + SAI_DA_LISTA + FIM,
+           depois((ADA, "confirmada", "a_confirmar")), "42501: cockpit: sem permissão para decidir ligação de vagas", "a_confirmar - true 0"),
 }
 
 
@@ -271,7 +281,12 @@ JA_CONFIRMADO = ("    if p_decisao = 'confirmada' and exists (\n         select 
                  "          where o.fonte = v_fonte and o.identificador = v_identificador and o.situacao = 'confirmada'\n"
                  "            and o.excluido_em is null) then\n"
                  "      raise exception 'cockpit: este endereço já está confirmado em outra ligação' using errcode = 'PT409';\n    end if;\n")
-EMAIL = "    select lower(u.email) into strict v_email from auth.users u where u.id = (select auth.uid());\n"
+DE_NOVO = ("    select lower(u.email) into v_email from auth.users u\n"
+           "     where u.id = (select auth.uid()) and cockpit.pode_decidir_ligacao_de_vagas();\n")
+SEM_PODER = ("    if v_email is null then\n"
+             "      raise exception 'cockpit: sem permissão para decidir ligação de vagas' using errcode = '42501';\n    end if;\n")
+LONGO = ("  if length(v_observacao) > 500 then\n"
+         "    raise exception 'cockpit: texto longo demais' using errcode = '22023';\n  end if;\n")
 GRAVA = "    perform banco_central.s16_decide_ligacao(v_id, p_decisao, v_email, v_observacao);\n"
 ESPERA = ("  exception when lock_not_available then\n"
           "    raise exception 'cockpit: outra gravação está em andamento; tente de novo' using errcode = 'PT503';\n  end;\n")
@@ -307,6 +322,12 @@ M = [
     ("lista com leitura para o authenticated", "g1", f"revoke all on {LISTA} {TODOS}", f"revoke all on {LISTA} {TODOS}\ngrant select on {LISTA} to authenticated;"),
     ("lista com escrita para a service_role", "g1", f"revoke all on {LISTA} {TODOS}", f"revoke all on {LISTA} {TODOS}\ngrant insert, delete on {LISTA} to service_role;"),
     ("lista com uma coluna aberta para o anon", "g1", f"revoke all on {LISTA} {TODOS}", f"revoke all on {LISTA} {TODOS}\ngrant select (email) on {LISTA} to anon;"),
+    ("lista com manutenção para o authenticated", "g1", f"revoke all on {LISTA} {TODOS}", f"revoke all on {LISTA} {TODOS}\ngrant maintain on {LISTA} to authenticated;"),
+    ("lista com leitura para o papel da captura", "g1", f"revoke all on {LISTA} {TODOS}", f"revoke all on {LISTA} {TODOS}\ngrant select on {LISTA} to s16_captura;"),
+    ("lista com uma coluna aberta para o papel da captura", "g1", f"revoke all on {LISTA} {TODOS}",
+     f"revoke all on {LISTA} {TODOS}\ngrant update (email) on {LISTA} to s16_captura;"),
+    ("sequência da lista aberta para o papel da captura", "g1", f"revoke all on {LISTA} {TODOS}",
+     f"revoke all on {LISTA} {TODOS}\ngrant usage on sequence {LISTA}_id_seq to s16_captura;"),
     ("lista aceita e-mail com maiúscula", "g5", FORMATO, "check (email ~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$')"),
     ("lista aceita e-mail com espaço", "g5", FORMATO, "check (email = lower(email) and position('@' in email) > 1)"),
     ("lista aceita a mesma pessoa duas vezes", "g5", "create unique index s16_quem_decide_ligacao_email_key", "create index s16_quem_decide_ligacao_email_key"),
@@ -370,9 +391,9 @@ M = [
     ("a confirmada de outra fonte conta na leitura", "l3", DA_OUTRA, DA_OUTRA.replace("o.fonte = d.fonte and ", "")),
     ("a confirmada excluída conta na leitura", "l3", "from vivas o join banco_central.empresas oe", "from banco_central.s16_ligacoes o join banco_central.empresas oe"),
     # a escrita
-    ("quem decidiu vem do app.usuario", "u1", EMAIL,
-     "    v_email := coalesce(nullif(current_setting('app.usuario', true), ''), (select lower(u.email) from auth.users u where u.id = (select auth.uid())));\n"),
-    ("quem decidiu com a caixa do login", "d1", "select lower(u.email) into strict v_email", "select u.email into strict v_email"),
+    ("quem decidiu vem do app.usuario", "u1", GRAVA,
+     GRAVA.replace("v_email,", "coalesce(nullif(current_setting('app.usuario', true), ''), v_email),")),
+    ("quem decidiu com a caixa do login", "d1", "select lower(u.email) into v_email", "select u.email into v_email"),
     ("sem a origem", "u1", "    perform set_config('app.origem', 'cockpit', true);\n", ""),
     ("não devolve o id", "d1", "  return v_id;\n", "  return null;\n"),
     ("observação da escrita não aparada", "d1", OBS_DA_ESCRITA, "p_observacao"),
@@ -395,6 +416,9 @@ M = [
     ("501 caracteres cabem", "d8", "if length(v_observacao) > 500 then", "if length(v_observacao) > 501 then"),
     ("500 caracteres não cabem", "d8", "if length(v_observacao) > 500 then", "if length(v_observacao) >= 500 then"),
     ("o limite conta o espaço em volta", "d8", "if length(v_observacao) > 500 then", "if length(p_observacao) > 500 then"),
+    ("situação lida conferida depois da ligação", "d8", [(LIDA, ""), (SEM_LIGACAO, SEM_LIGACAO + LIDA)], None),
+    ("situação igual conferida depois da ligação", "d8", [(IGUAL, ""), (SEM_LIGACAO, SEM_LIGACAO + IGUAL)], None),
+    ("texto longo conferido depois da ligação", "d8", [(LONGO, ""), (SEM_LIGACAO, SEM_LIGACAO + LONGO)], None),
     ("a recusa repete o que foi digitado", "d8", "raise exception 'cockpit: decisão fora da lista' using errcode = '22023';",
      "raise exception 'cockpit: decisão fora da lista: %', p_decisao using errcode = '22023';"),
     # as travas
@@ -407,6 +431,10 @@ M = [
     ("sem a trava da carga", "x5", TRAVA_DA_CARGA, ""),
     ("a espera pelo sinal sai crua", "x6", GRAVA + ESPERA, ESPERA + GRAVA),
     ("sem travar a linha", "x7", "       for update;\n", ";\n"),
+    ("não confere quem pode depois das travas", "x8", DE_NOVO, DE_NOVO.replace(" and cockpit.pode_decidir_ligacao_de_vagas()", "")),
+    ("depois das travas só olha se o login existe", "x8", DE_NOVO + SEM_PODER, DE_NOVO),
+    ("quem deixou de poder na espera recebe erro cru", "x8", "select lower(u.email) into v_email", "select lower(u.email) into strict v_email"),
+    ("o estado da ligação antes de conferir quem pode de novo", "x9", DE_NOVO + SEM_PODER + SEM_LIGACAO, SEM_LIGACAO + DE_NOVO + SEM_PODER),
     # a aplicação
     ("aplicar de novo passa calado", "t1",
      [(f"create table {LISTA} (", f"create table if not exists {LISTA} ("),

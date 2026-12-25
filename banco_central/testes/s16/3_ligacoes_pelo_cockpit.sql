@@ -184,10 +184,22 @@ begin
   select string_agg(r || ':' || o, ' ' order by r, o) into v
   from unnest(array['anon', 'authenticated', 'service_role']) r
   cross join lateral (
-    select 'tabela' o where has_table_privilege(r, 'banco_central.s16_quem_decide_ligacao', 'select, insert, update, delete, truncate, references, trigger')
+    select 'tabela' o where has_table_privilege(r, 'banco_central.s16_quem_decide_ligacao',
+                                                'select, insert, update, delete, truncate, references, trigger, maintain')
     union all select 'coluna' where has_any_column_privilege(r, 'banco_central.s16_quem_decide_ligacao', 'select, insert, update, references')
     union all select 'sequência' where has_sequence_privilege(r, 'banco_central.s16_quem_decide_ligacao_id_seq', 'usage, select, update')) x;
   perform pg_temp.quer(v is null, 'abriu a lista: ' || v);
+  -- e não só os três papéis do app: nenhum papel além do dono tem privilégio na lista, nas colunas ou na sequência dela
+  select string_agg(x.de || ':' || x.quem || ':' || x.o_que, ' ' order by x.de, x.quem, x.o_que) into v
+  from (select c.relname::text de, case when a.grantee = 0 then 'public' else pg_get_userbyid(a.grantee)::text end quem, a.privilege_type::text o_que
+          from pg_class c cross join lateral aclexplode(c.relacl) a
+         where c.oid in ('banco_central.s16_quem_decide_ligacao'::regclass, 'banco_central.s16_quem_decide_ligacao_id_seq'::regclass)
+           and a.grantee <> c.relowner
+        union all
+        select 'coluna ' || t.attname, case when a.grantee = 0 then 'public' else pg_get_userbyid(a.grantee)::text end, a.privilege_type::text
+          from pg_attribute t cross join lateral aclexplode(t.attacl) a
+         where t.attrelid = 'banco_central.s16_quem_decide_ligacao'::regclass) x;
+  perform pg_temp.quer(v is null, 'outro papel com privilégio na lista: ' || v);
   select format('rls=%s forçada=%s políticas=%s dono=%s', c.relrowsecurity, c.relforcerowsecurity,
                 (select count(*) from pg_policy p where p.polrelid = c.oid),
                 pg_get_userbyid(c.relowner) = (select pg_get_userbyid(f.proowner) from pg_proc f
@@ -269,7 +281,8 @@ begin
   perform pg_temp.quer(v = 'true true false false', 'a regra, de cada pessoa: ' || v);
   perform pg_temp.nao_decide(array[pg_temp.caio(), pg_temp.dora()], recusa);
 
-  -- entra na lista: decide. Sai: deixa de decidir na hora. Volta: decide de novo
+  -- entra na lista: decide. Sai: deixa de decidir na hora. Volta: decide de novo. (Sair enquanto a decisão espera uma
+  -- trava pede duas sessões: são as corridas x8 e x9 do ensaio_3.py)
   perform pg_temp.na_lista('caio.inventado@motim.cc');
   v := pg_temp.pode(pg_temp.caio()) || ' ' || pg_temp.decidir(pg_temp.caio(), pg_temp.l2(), 'recusada', 'a_confirmar');
   perform pg_temp.quer(v = 'true ' || pg_temp.l2() and (pg_temp.linha(pg_temp.l2())).decidida_por = 'caio.inventado@motim.cc', 'quem entrou na lista: ' || v);
@@ -626,9 +639,14 @@ begin
   end loop;
   v := pg_temp.decidir(pg_temp.ada(), pg_temp.l1(), 'confirmada', 'a_confirmar', 'SEGREDO-DIGITADO ' || repeat('x', 484));
   perform pg_temp.quer(v = '22023|cockpit: texto longo demais||', '501 caracteres: ' || v);
-  -- os valores vêm antes da ligação: com tudo errado e a ligação inexistente, a recusa é a dos valores
-  v := pg_temp.decidir(pg_temp.ada(), 999999999, 'excluida', 'a_confirmar');
-  perform pg_temp.quer(v = '22023|cockpit: decisão fora da lista||', 'valor errado e ligação que não existe: ' || v);
+  -- os valores vêm antes da ligação: com cada valor errado e a ligação inexistente, a recusa é a do valor
+  v := concat_ws(' # ', pg_temp.decidir(pg_temp.ada(), 999999999, 'excluida', 'a_confirmar'),
+                        pg_temp.decidir(pg_temp.ada(), 999999999, 'confirmada', 'excluida'),
+                        pg_temp.decidir(pg_temp.ada(), 999999999, 'confirmada', 'confirmada'),
+                        pg_temp.decidir(pg_temp.ada(), 999999999, 'confirmada', 'a_confirmar', repeat('x', 501)));
+  perform pg_temp.quer(v = concat_ws(' # ', '22023|cockpit: decisão fora da lista||', '22023|cockpit: situação fora da lista||',
+                                            '22023|cockpit: a ligação já está nessa situação||', '22023|cockpit: texto longo demais||'),
+                       'valor errado e ligação que não existe: ' || v);
   perform pg_temp.quer(f = pg_temp.foto(), 'alguma coisa mudou');
   -- 500 cabem, e o espaço em volta não conta
   v := pg_temp.decidir(pg_temp.ada(), pg_temp.l1(), 'confirmada', 'a_confirmar', '   ' || repeat('x', 500) || E' \n ');
@@ -650,11 +668,14 @@ begin
     pg_temp.l1(), pg_temp.l3()), 'a auditoria: ' || coalesce(v, 'sem linha'));
   perform pg_temp.quer((pg_temp.linha(pg_temp.l1())).decidida_por = 'ada.inventada@motim.cc' and (pg_temp.linha(pg_temp.l3())).decidida_por = 'beto.inventado@motim.cc',
     'quem decidiu: ' || (pg_temp.linha(pg_temp.l1())).decidida_por || ' e ' || (pg_temp.linha(pg_temp.l3())).decidida_por);
-  -- o Beto desfaz a decisão da Ada: a linha fica com quem fez por último, e a auditoria guarda os dois passos
+  -- o Beto desfaz a decisão da Ada: a linha fica com quem fez por último e quando, e a auditoria guarda os dois passos.
+  -- A decisão da Ada vai para dois dias atrás antes, porque aqui tudo é uma transação só e o now() não anda
+  update banco_central.s16_ligacoes set decidida_em = now() - interval '2 days' where id = pg_temp.l1();
   select max(id) into n from banco_central.auditoria;
   v := pg_temp.decidir(pg_temp.beto(), pg_temp.l1(), 'recusada', 'confirmada', 'era outra empresa');
   perform pg_temp.quer(v = pg_temp.l1()::text and (pg_temp.linha(pg_temp.l1())).decidida_por = 'beto.inventado@motim.cc'
-    and (pg_temp.linha(pg_temp.l1())).decidida_em is not null, 'desfazer: ' || v || ' ' || (pg_temp.linha(pg_temp.l1())).decidida_por);
+    and (pg_temp.linha(pg_temp.l1())).decidida_em = now(),
+    'desfazer: ' || v || ' ' || (pg_temp.linha(pg_temp.l1())).decidida_por || ' ' || (pg_temp.linha(pg_temp.l1())).decidida_em);
   select string_agg(tabela || ':' || feito_por || ':' || coalesce(origem, '-') || ':' || (antes ->> 'decidida_por') || '>' || (depois ->> 'decidida_por')
                     || ':' || (antes ->> 'situacao') || '>' || (depois ->> 'situacao'), ' ' order by id) into v
   from banco_central.auditoria where id > n and tabela = 's16_ligacoes';
