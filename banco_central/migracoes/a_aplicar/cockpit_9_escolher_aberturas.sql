@@ -9,13 +9,18 @@
 --   1. cockpit.contatos_bloqueados() e cockpit.inscricoes_bloqueadas(): quem o Cockpit não pode mostrar. Um "não quero" em
 --      qualquer cadência bloqueia o contato em todas (decisão do Felipe em 24/12/2026). O contato é reconhecido pela chave:
 --      a da pessoa e as de todas as inscrições dela. Depois da juntar_pessoas, a chave antiga só está na inscrição, e a
---      planilha pode recriar a pessoa com ela: o bloqueio de um dos dois registros vale para o outro.
+--      planilha pode recriar a pessoa com ela: o bloqueio de um dos dois registros vale para o outro, também o do histórico
+--      de abordagens (descadastro, recusou), que é casado pelo perfil.
 --      Limites:
 --        - Por nome não bloqueia (decisão do Felipe em 25/12/2026). Sem o LinkedIn na planilha, a cópia diária grava a chave
 --          "nome:<nome>|<empresa>", sem pessoa ligada. Um "não quero" ali não tira da lista a pessoa de mesmo nome na mesma
 --          empresa. Em 25/12/2026 há 1 "não quero" assim, e nenhuma pessoa com o nome dele.
---        - A pessoa que saiu numa junção sem ter inscrição leva a chave dela embora, e só a auditoria a guarda. Em
---          25/12/2026 há 6 assim, todas com chave da CVM, que a planilha não usa.
+--        - A pessoa que saiu numa junção sem deixar a chave dela numa inscrição leva a chave embora, e só a auditoria a
+--          guarda. Sem inscrição: em 25/12/2026 há 6 assim, todas com chave da CVM, que a planilha não usa. Com a inscrição
+--          gravada como "pessoa:<id>", em vez do perfil: há 32, todas da carga de 04/12/2026 (leitura_cowork); nenhuma é de
+--          pessoa bloqueada ou que saiu numa junção, e nenhuma função do banco grava essa chave. O conserto é na juntar_pessoas.
+--        - Três registros da mesma pessoa: o "não quero" de um recriado bloqueia quem ficou, e não o outro recriado.
+--        - O bloqueio do histórico casado só pelo id do HubSpot ou do Apollo se perde quando os dois registros têm ids diferentes.
 --   2. cockpit.relacionamentos_bloqueados(): mesma assinatura. O relacionamento passa a ser bloqueado também pelo contato e
 --      pela inscrição do item 1; antes, só por cockpit.pessoas_bloqueadas() e pelo "não quero" na própria inscrição. Vale nas
 --      abas e nas duas escritas da cockpit_8 (MOT-523).
@@ -83,6 +88,9 @@ as $f$
     join banco_central.respostas x on x.inscricao_id = i.id
     where x.excluido_em is null and x.interesse = 'nao'
     union
+    -- a do perfil com bloqueio no histórico de abordagens: depois de uma junção, nenhuma pessoa tem mais essa chave
+    select hc.chave_linkedin from banco_central.historico_contatos hc where hc.bloqueio is not null and hc.chave_linkedin is not null
+    union
     -- e as de quem já está bloqueado: a da pessoa e as das inscrições dela
     select p.chave from banco_central.pessoas p join b on b.pessoa_id = p.id
     union
@@ -98,7 +106,7 @@ as $f$
 $f$;
 
 comment on function cockpit.contatos_bloqueados() is
-  'Filtro único do contato nos Relacionamentos (MOT-561): as chaves de contato e as pessoas que o Cockpit não pode mostrar, cada linha com uma das duas. Chaves: a de toda inscrição com "não quero" (interesse = nao, não excluída) e todas as de quem está em cockpit.pessoas_bloqueadas(). Pessoas: as que têm uma dessas chaves, a dela ou a de uma inscrição dela. Não casa por nome e empresa. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
+  'Filtro único do contato nos Relacionamentos (MOT-561): as chaves de contato e as pessoas que o Cockpit não pode mostrar, cada linha com uma das duas. Chaves: a de toda inscrição com "não quero" (interesse = nao, não excluída), a do perfil com bloqueio no histórico de abordagens e todas as de quem está em cockpit.pessoas_bloqueadas(). Pessoas: as que têm uma dessas chaves, a dela ou a de uma inscrição dela. Não casa por nome e empresa. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
 
 revoke all on function cockpit.contatos_bloqueados() from public, anon, authenticated, service_role;
 

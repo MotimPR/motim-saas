@@ -38,7 +38,7 @@ RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
 FIXO = os.environ.get("CONTAINER")
 NOME = FIXO or f"cockpit9-ensaio-{os.getpid()}"
-CASOS = ("a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 "
+CASOS = ("a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 "
          "l1 l2 l3 l4 l5 l6 montagem n1 n2 n3 u1 u2 v1 v2 v3 x1 x2 x3 x4 x5 x6 x7 x8").split()
 CASOS_8 = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 b9 g1 g2 g3 g4 g5 g6 g7 g8 i1 i2 i3 i4 l1 u1".split()
 
@@ -203,6 +203,11 @@ MUTANTES = [
     ("k_sem_pessoas_bloqueadas", K, "from cockpit.pessoas_bloqueadas() x", "from cockpit.pessoas_bloqueadas() x where false"),
     ("k_sem_a_chave_da_pessoa", K, "join k on k.chave = p.chave", "join k on false"),
     ("k_sem_as_chaves_das_inscricoes", K, "join k on k.chave = i.chave_contato", "join k on false"),
+    ("k_sem_o_historico", K, "hc.bloqueio is not null and hc.chave_linkedin is not null", "false"),
+    ("k_historico_sem_bloqueio", K, "hc.bloqueio is not null and ", ""),
+    ("k_historico_sem_perfil", K, " and hc.chave_linkedin is not null", ""),
+    ("k_so_inscricao_ativa_do_bloqueado", K, "join b on b.pessoa_id = i.pessoa_id)", "join b on b.pessoa_id = i.pessoa_id where i.excluido_em is null)"),
+    ("k_so_inscricao_ativa_da_pessoa", K, " where i.pessoa_id is not null", " where i.pessoa_id is not null and i.excluido_em is null"),
     ("k_linha_vazia", K, " where i.pessoa_id is not null", ""),
     ("k_bloqueia_todas", K, "join k on k.chave = p.chave", "join k on true"),
     ("k_bloqueia_por_nome", K, " where i.pessoa_id is not null", " where i.pessoa_id is not null" + POR_NOME),

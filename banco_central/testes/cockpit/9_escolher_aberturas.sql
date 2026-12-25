@@ -24,11 +24,13 @@
 --       e recusa as escritas; sem o bloqueio, tudo volta (controle negativo). opt-out, exclusão marcada, descadastro,
 --       recusou, eliminação, e o "não quero": na própria inscrição, noutra da pessoa, pela chave sem pessoa, pela chave com
 --       outra pessoa, em inscrição excluída, e pela chave da pessoa quando a da inscrição é outra
---   b12 a b15  os mesmos passos quando a chave do bloqueio é outra, com a juntar_pessoas e a cópia diária reais:
+--   b12 a b16  os mesmos passos quando a chave do bloqueio é outra, com a juntar_pessoas e a cópia diária reais:
+--       (em b12, b13 e b16 a inscrição de quem saiu está excluída)
 --       b12 pessoas juntadas, e a planilha traz o "não quero" com a chave antiga, numa pessoa que a cópia recria
 --       b13 o contrário: o opt-out é de quem ficou, e a abertura é da pessoa recriada com a chave antiga
 --       b14 a inscrição da pessoa guarda a chave de outra, que pediu opt-out e não tem inscrição
 --       b15 "não quero" em registro do time, numa inscrição excluída e sem pessoa, com um "interessado" mais novo nela: bloqueia
+--       b16 pessoas juntadas, e o descadastro está no histórico pelo perfil de quem saiu, que ninguém recriou
 --   n1  o "não quero" excluído e o de outra chave não bloqueiam ninguém
 --   n2  limite aceito (decisão do Felipe em 25/12/2026): o "não quero" gravado só com nome e empresa não bloqueia a pessoa
 --       de mesmo nome na mesma empresa, nem na lista, nem na criação, nem nas abas
@@ -427,7 +429,7 @@ call public.bloqueio('b9', 'chavedeoutra', public.dizer('n-chavedeoutra'), publi
 call public.bloqueio('b10', 'chaveexcluida', public.dizer('n-chaveexcluida'), public.desdizer('n-chaveexcluida'));
 call public.bloqueio('b11', 'chavedapessoa', public.dizer('n-chavedapessoa'), public.desdizer('n-chavedapessoa'));
 
--- b12 a b15: a chave do bloqueio é outra --------------------------------------------------------------------------------
+-- b12 a b16: a chave do bloqueio é outra --------------------------------------------------------------------------------
 do $$
 declare fica bigint; f text := ''; r text;
 begin
@@ -438,6 +440,10 @@ begin
     if (select i.pessoa_id from banco_central.inscricoes i where i.id = public.insc('ABR!' || r)) is not distinct from fica
        or (select i.pessoa_id from banco_central.inscricoes i where i.id = public.insc(r || '-sai')) is distinct from fica then f := f || ' ' || r || ' não montou o caso;'; end if;
   end loop;
+  fica := public.nova('j3-fica', 'C-ABR', 'interessado');
+  perform banco_central.juntar_pessoas(fica, public.nova('j3-sai', 'C-ABR2', null), 'mesma pessoa em dois registros', 'ensaio');
+  update banco_central.inscricoes set excluido_em = now() where fonte_ref in ('j1-sai', 'j2-sai', 'j3-sai');
+  if (select count(*) from banco_central.inscricoes i where i.fonte_ref in ('j1-sai', 'j2-sai', 'j3-sai') and i.excluido_em is not null) <> 3 then f := f || ' não excluiu as inscrições;'; end if;
   perform public.nova('guarda', 'C-ABR', 'interessado');
   insert into banco_central.pessoas (chave, nome) values ('linkedin:abr-dona-da-chave', 'Pessoa Teste dona');
   insert into banco_central.inscricoes (cadencia_id, pessoa_id, chave_contato, fonte_ref)
@@ -459,6 +465,7 @@ call public.bloqueio('b14', 'guarda', $$update banco_central.pessoas set opt_out
                                       $$update banco_central.pessoas set opt_out = false where chave = 'linkedin:abr-dona-da-chave'$$);
 call public.bloqueio('b15', 'time', format($$insert into banco_central.respostas (inscricao_id, tipo, interesse, recebida_em) values (%1$s, 'registro_time', 'nao', '2026-12-01'), (%1$s, 'humana', 'interessado', '2026-12-09')$$, public.insc('n-time')),
                                     public.desdizer('n-time'));
+call public.bloqueio('b16', 'j3-fica', public.historico('j3-sai', 'descadastro'), $$update banco_central.historico_contatos set bloqueio = null where chave_linkedin = 'linkedin:abr-j3-sai'$$);
 
 do $$
 declare f text := ''; id bigint; t text; n int;
@@ -481,6 +488,7 @@ begin
   update banco_central.pessoas set opt_out = true where chave = 'linkedin:abr-solta';
   if (public.lista() #>> '{contagens,sem_pessoa}')::int <> n - 1 then f := f || ' segue na contagem;'; end if;
   update banco_central.pessoas set opt_out = false where chave = 'linkedin:abr-solta';
+  insert into banco_central.historico_contatos (fonte, id_na_fonte, emails, bloqueio) values ('apollo', 'abr-n3', array['abr-n3@exemplo.test'], 'descadastro');  -- sem perfil
   if exists (select 1 from cockpit.contatos_bloqueados() b where num_nonnulls(b.chave, b.pessoa_id) <> 1) then f := f || ' linha sem chave nem pessoa;'; end if;
   call public.caso('n3', f);
 
