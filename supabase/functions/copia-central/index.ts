@@ -27,12 +27,13 @@
 // tamanho diferente dos cabeçalhos, não recebe nada de volta (aviso).
 //
 // Data que não existe no calendário (MOT-580): entra como vazia, e a célula vai para os avisos da carga, que passa a
-// "com_aviso". O envio que já tinha data no banco continua com ela.
+// "com_aviso". O toque "enviado" que já tinha data no banco continua com ela: para saber de que toque é a célula, a carga
+// roda antes uma vez de ensaio, desfeito em seguida, só nos dias em que há um "enviado" com data errada.
 //
 // Não registra conteúdo das abas em log: só tamanhos, contagens e o código do erro.
 
 import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
-import { type Datas, montarPayload, type Grids } from "./parser.ts";
+import { type Datas, montarPayload, type Grids, type Payload } from "./parser.ts";
 import {
   type AbaCadastrada, type Aviso, camposDaCadencia, ehAbaFila, filtrarCampos, lerAba, type Linha, saidaDaAba, separarCadastradas, separarPorTipo,
 } from "./filas.ts";
@@ -166,6 +167,36 @@ function etapa(t0: number, texto: string): void {
   console.log(`copia-central: ${texto} (${Date.now() - t0} ms)`);
 }
 
+// A carga grava a data como vem: vazia, apagaria a do envio, e a pessoa voltaria a contar como nunca abordada. Quem sabe de
+// que toque é cada célula é só a carga (o perfil entra ou sai da linha, e a chave do contato muda). Por isso ela roda aqui
+// uma vez, desfeita em seguida, e a de verdade já leva a data que o banco tinha.
+async function devolverDatasDeEnvio(tx: ReturnType<typeof postgres>, payload: Payload, { envios }: Datas): Promise<void> {
+  // no ensaio, o nome do toque leva a célula: a carga grava a linha mesmo sem mais nada mudar, e dá para achá-la.
+  // As fotos das abas ficam fora, porque só pesam
+  const marcados = new Set<unknown>(envios.map((e) => e.toque));
+  const texto = JSON.stringify({ ...payload, fotos: [] }, (_, v) => (marcados.has(v) ? { ...v, nome: `ensaio ${v.ref}` } : v));
+  await tx`savepoint ensaio`;
+  await tx`select banco_central.carga_central_diaria((${texto}::text)::jsonb, 'ensaio'::text)`;
+  const achados: Array<{ ref: string; id: string; dia: string | null }> = await tx`
+    select fonte_ref as ref, id, (enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
+      from banco_central.toques where nome = 'ensaio ' || fonte_ref`;
+  await tx`rollback to savepoint ensaio`;
+  for (const { aviso, toque } of envios) {
+    const achado = achados.find((a) => a.ref === toque.ref);
+    // a carga não usou esta célula (cadência fechada, ou o mesmo contato em outra coluna): basta o aviso da data
+    if (!achado) continue;
+    const [antes] = await tx`
+      select (enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
+        from banco_central.toques where id = ${achado.id}::bigint and envio = 'enviado' and enviado_em is not null`;
+    if (!antes) aviso.tipo = "enviado_sem_data";
+    else {
+      aviso.enviado_em = antes.dia;
+      // a data que o próprio banco guardou (repositorio_21) não vai: chegaria como confirmação da Central
+      if (!achado.dia) toque.enviado_em = antes.dia;
+    }
+  }
+}
+
 async function lerCadastro(sql: ReturnType<typeof postgres>): Promise<Map<string, AbaCadastrada>> {
   // to_jsonb(a)->'cabecalhos': sem a coluna (função publicada antes da migração), vem nulo e vira aviso. O mesmo com o tipo
   const linhas = await sql`select a.aba, to_jsonb(a) ->> 'tipo' as tipo, to_jsonb(a) -> 'cabecalhos' as cabecalhos from banco_central.abas_fila a`;
@@ -286,20 +317,9 @@ Deno.serve(async (req: Request) => {
       const datas: Datas = { avisos: [], envios: [] };
       if (corpo.grids) {
         const payload = montarPayload(corpo.grids, corpo.lidaEm, datas);
-        // a carga grava a data como vem: vazia, apagaria a do envio, e a pessoa voltaria a contar como nunca abordada
-        for (const { aviso, toque, cadencia, slug, nome, empresa } of datas.envios) {
-          const [antes] = await tx`
-            select (t.enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
-              from banco_central.toques t
-              join banco_central.inscricoes i on i.id = t.inscricao_id and i.excluido_em is null
-              join banco_central.cadencias c on c.id = i.cadencia_id and c.excluido_em is null
-              join banco_central.estrategias s on s.id = c.estrategia_id and s.excluido_em is null
-             where s.codigo = ${aviso.estrategia}::text and c.nome = ${cadencia}::text
-               and i.chave_contato = case when ${slug}::text is not null then 'linkedin:' || banco_central.slug_pct(${slug}::text)
-                                          else 'nome:' || lower(${nome}::text) || '|' || lower(coalesce(${empresa}::text, '')) end
-               and t.toque_n = ${toque.toque_n}::smallint and t.excluido_em is null and t.envio = 'enviado' and t.enviado_em is not null`;
-          if (antes) aviso.enviado_em = toque.enviado_em = antes.dia;
-          else aviso.tipo = "enviado_sem_data";
+        if (datas.envios.length) {
+          await devolverDatasDeEnvio(tx, payload, datas);
+          etapa(t0, `ensaio desfeito: ${datas.envios.length} envios com data que não existe`);
         }
         const payloadTexto = JSON.stringify(payload);
         etapa(t0, `payload montado, ${payloadTexto.length} caracteres; gravando`);

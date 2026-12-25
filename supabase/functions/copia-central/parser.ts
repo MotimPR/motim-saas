@@ -24,10 +24,8 @@ function strip(s: unknown): string {
 // Data digitada que não existe no calendário (31/11, 29/02 fora de ano bissexto): entra como vazia, e a célula vira aviso
 // na carga (MOT-580). O aviso não leva nome de ninguém.
 export type AvisoDeData = { tipo: string; estrategia: string; ref: string; campo: "inicio" | "envio" | "resposta" | "conexao"; enviado_em?: string };
-// O toque "enviado" que ficou sem data, com o que acha ele no banco: sem a data, a pessoa contaria como nunca abordada.
-export type EnvioSemData = {
-  aviso: AvisoDeData; toque: { toque_n: number; enviado_em: string | null }; cadencia: string; slug: string | null; nome: string; empresa: string | null;
-};
+// O toque "enviado" que ficou sem data: sem ela, a pessoa contaria como nunca abordada.
+export type EnvioSemData = { aviso: AvisoDeData; toque: { ref: string; enviado_em: string | null } };
 export type Datas = { avisos: AvisoDeData[]; envios: EnvioSemData[] };
 
 function existe(dia: number, mes: number, ano: number): boolean {
@@ -299,9 +297,6 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
 
     // Coluna de contato: vira inscrição com os toques.
     const cad = L("Cadência") !== null ? c(L("Cadência"), j) : "";
-    const li = c(L("LinkedIn"), j);
-    const m = /^https?:\/\/(?:[a-z]+\.)?linkedin\.com\/in\/([^/?#]+)/.exec(li || "");
-    const contato = { cadencia: cad || cadPadrao, slug: m ? m[1] : null, nome: nomeCol, empresa: emp || null };
     // a data da linha i desta coluna; a que não existe vira aviso com a célula dela
     const data = (i: number | null, campo: AvisoDeData["campo"]): string | null =>
       dt(c(i, j), () => datas.avisos.push({ tipo: "data_que_nao_existe", estrategia: estCod, ref: `${nome}!${colL(j)}${i! + 1}`, campo }));
@@ -334,15 +329,17 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
         resposta: resp ? { texto: resp, data: dr, analise: an || null, interesse: interesse(an) } : null,
       };
       toques.push(toque);
-      if (envioInvalido && e === "enviado") datas.envios.push({ aviso: envioInvalido, toque, ...contato });
+      if (envioInvalido && e === "enviado") datas.envios.push({ aviso: envioInvalido, toque });
     });
+    const li = c(L("LinkedIn"), j);
+    const m = /^https?:\/\/(?:[a-z]+\.)?linkedin\.com\/in\/([^/?#]+)/.exec(li || "");
     insc.push({
-      cadencia: contato.cadencia,
+      cadencia: cad || cadPadrao,
       nome: nomeCol,
-      empresa: contato.empresa,
+      empresa: emp || null,
       cargo: c(L("Cargo"), j) || null,
       linkedin_url: li || null,
-      slug: contato.slug,
+      slug: m ? m[1] : null,
       andamento: c(L("Andamento"), j) || null,
       gerou_reuniao: c(L("Gerou reunião?"), j) || null,
       conexao_em: data(L("Conexão em"), "conexao"),
