@@ -175,6 +175,13 @@ bash banco_central/testes/saas_clipping/run_local.sh 4 8      # ensaio 8 (saas_c
 python -I banco_central/testes/saas_clipping/mutantes_8.py    # usa o motor do mutantes_6.py
 ```
 
+**As metas de cada cliente, por ciclo do contrato** (`saas_clipping_9_metas_por_ciclo`, MOT-515; `migracoes/a_aplicar/saas_clipping_9_metas_por_ciclo.sql`, ainda não aplicada). Um ciclo vai do dia 1 de um mês ao último dia de outro, de 1 a 24 meses, e o cliente nunca tem dois ciclos no mesmo mês: quem garante é a chave primária de `clipping.ciclo_meses` (uma linha por mês do ciclo, mantida por gatilho), por qualquer caminho de escrita. `clipping.metas` guarda um número por ciclo e indicador (`total`, `tier_1`, `tier_2`, `tier_2_especializado`, `tier_2_regional`, `tier_3`, `entrevistas`, `backlinks`). A escrita é só pelas rotas, como membro: `definir_ciclo`, `corrigir_ciclo`, `excluir_ciclo` e `definir_meta` (valor nulo tira a meta). Corrigir ou excluir ciclo e trocar ou tirar meta pedem motivo; toda mudança, por qualquer caminho, vira uma linha em `clipping.meta_historico`, que só cresce (nem o dono do banco altera, apaga ou trunca). `clipping.listar_metas(marca)` devolve cada meta com o `ritmo_mensal` (meta ÷ meses do ciclo, igual em todos os meses) e `em_contagem` (ritmo abaixo de 2: a tela mostra contagem, e não percentual); `clipping.listar_historico_de_metas(marca)` devolve as mudanças, sem quem mudou. O alcançado não se grava: a tela calcula das matérias. Cliente sem ciclo no mês, ou sem meta no indicador, não tem linha, e a tela diz "meta não cadastrada". A chave secreta não lê nem escreve nas 4 tabelas: meta real entra pelo app, como membro, ou por quem é dono do banco, e nunca por este repositório.
+
+```bash
+bash banco_central/testes/saas_clipping/run_local.sh 4 5 6 7 8 9   # ensaio 9 (saas_clipping_9), pede o 4 ao 8 na mesma chamada; roda também a corrida de dois ciclos ao mesmo tempo
+python -I banco_central/testes/saas_clipping/mutantes_9.py         # usa o motor do mutantes_6.py; MUTANTES_FATIA=a:b ou MUTANTES_SO=nome,nome rodam uma parte
+```
+
 **Com a migração aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
 
 ```bash

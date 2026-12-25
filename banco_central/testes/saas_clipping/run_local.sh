@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Ensaios das migrações saas_clipping_1 (MOT-430), saas_clipping_2 (MOT-479), saas_clipping_3 (MOT-490) e saas_clipping_4
-# (MOT-511), saas_clipping_5 (MOT-512), saas_clipping_6 (MOT-514), saas_clipping_7 (MOT-541) e saas_clipping_8 (MOT-519) num
+# (MOT-511), saas_clipping_5 (MOT-512), saas_clipping_6 (MOT-514), saas_clipping_7 (MOT-541), saas_clipping_8 (MOT-519) e saas_clipping_9 (MOT-515) num
 # Postgres 17 descartável (Docker), sem tocar o Supabase.
-# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [5] [6] [7] [8]   (sem argumento, todos)
-# As migrações entram na ordem em que produção as recebeu: 1, 2, 3, 6, 7, 4, 5, 8, qualquer que seja a ordem dos argumentos.
-# Cada ensaio roda logo depois da sua migração; o 2, o 4, o 5, o 6 e o 7 rodam de novo no fim quando outra migração veio depois. As listas fechadas de cada ensaio somam só o que cada migração presente cria.
+# Uso, da raiz do repositório: bash banco_central/testes/saas_clipping/run_local.sh [1] [2] [3] [4] [5] [6] [7] [8] [9]   (sem argumento, todos)
+# As migrações entram na ordem em que produção as recebeu: 1, 2, 3, 6, 7, 4, 5, 8, 9, qualquer que seja a ordem dos argumentos.
+# Cada ensaio roda logo depois da sua migração; o 2, o 4, o 5, o 6, o 7 e o 8 rodam de novo no fim quando outra migração veio depois. As listas fechadas de cada ensaio somam só o que cada migração presente cria.
 # Aplica o pedaço do auth do Supabase que o ensaio usa (saas_geo/0_auth_minimo_local.sql), a saas_geo_1 a saas_geo_4 (a
 # regra de saas.e_membro() que vale em produção desde 17/12/2026) e a saas_clipping_1, e roda o ensaio 1; depois aplica
 # a saas_clipping_2 e roda o ensaio 2, com a tabela casos_url_canonica.json (a mesma do teste do Python).
@@ -25,6 +25,8 @@
 # MIGRACAO7=<arquivo> troca a saas_clipping_7 ensaiada.
 # O 8 aplica a saas_clipping_8 (MOT-519) e roda o ensaio 8 (o tier de todas as matérias do cliente). Pede o 4: run_local.sh 4 8.
 # MIGRACAO8=<arquivo> troca a saas_clipping_8 ensaiada.
+# O 9 aplica a saas_clipping_9 (MOT-515) e roda o ensaio 9 (as metas por ciclo) e a corrida de dois ciclos no mesmo mês.
+# Pede todos os de depois da 3: run_local.sh 4 5 6 7 8 9. MIGRACAO9=<arquivo> troca a saas_clipping_9 ensaiada.
 # Sai 0 só se todos os casos dos ensaios pedidos derem "ok". O container sai sozinho (--rm) no fim, com ou sem erro.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -80,7 +82,7 @@ ensaio_2() {
       | rodar -v casos="$casos" 2>&1 || true; } | conferir 2
 }
 
-ensaios="${*:-1 2 3 4 5 6 7 8}"
+ensaios="${*:-1 2 3 4 5 6 7 8 9}"
 rc=0
 case " $ensaios " in *" 1 "*)
   { rodar < "$aqui/1_materias_e_checagens.sql" 2>&1 || true; } | conferir 1 || rc=1 ;;
@@ -250,12 +252,50 @@ case " $ensaios " in *" 8 "*)
   rodar -1 < "${MIGRACAO8:-$mig8}"
   { rodar < "$aqui/8_tier_em_lote.sql" 2>&1 || true; } | conferir 8 6 || rc=1 ;;
 esac
+case " $ensaios " in *" 9 "*)
+  # A saas_clipping_9 (MOT-515) vem depois da 8, e a lista fechada do c2 conta as rotas de todas as anteriores.
+  for n in 4 5 6 7 8; do
+    case " $ensaios " in *" $n "*) ;; *) echo "o ensaio 9 pede o 4, o 5, o 6, o 7 e o 8 na mesma chamada: run_local.sh 4 5 6 7 8 9"; exit 2 ;; esac
+  done
+  mig9="$(ls "$mig"/*_saas_clipping_9_metas_por_ciclo.sql 2>/dev/null || echo "$mig/a_aplicar/saas_clipping_9_metas_por_ciclo.sql")"
+  rodar -1 < "${MIGRACAO9:-$mig9}"
+  { rodar < "$aqui/9_metas_por_ciclo.sql" 2>&1 || true; } | conferir 9 14 || rc=1
+  # A corrida: A grava um ciclo e segura a transação 6 s; B grava, 2 s depois, outro ciclo do mesmo cliente que divide um
+  # mês com o de A. B tem de esperar por A (pelo menos 2 s, senão a corrida não aconteceu) e ser recusado: no fim há um
+  # ciclo só, com os 3 meses dele. Em read committed e em repeatable read, em que B não enxerga a linha de A: uma checagem
+  # "existe outro ciclo?" deixaria os dois entrarem; a chave de clipping.ciclo_meses não deixa.
+  corrida_9() {  # $1 = nível de isolamento de B
+    local pid_a inicio_b saida_b espera_b estado
+    rodar -c "insert into clipping.clientes (marca, nome) values ('teste-corrida9', 'Teste corrida 9')"
+    docker exec "$nome" psql -U postgres -v ON_ERROR_STOP=1 -qAt \
+      -c "begin" -c "insert into clipping.ciclos (marca, inicio, fim) values ('teste-corrida9', '2026-07-01', '2026-09-30')" \
+      -c "select pg_sleep(6)" -c "commit" >/dev/null 2>&1 &
+    pid_a=$!
+    sleep 2
+    inicio_b="$(date +%s%3N)"
+    saida_b="$(rodar -At -c "begin isolation level $1" \
+      -c "insert into clipping.ciclos (marca, inicio, fim) values ('teste-corrida9', '2026-09-01', '2026-11-30')" -c "commit" 2>&1 || true)"
+    espera_b=$(( $(date +%s%3N) - inicio_b ))
+    wait "$pid_a" || true
+    estado="$(rodar -At -c "select count(*) || ' ' || coalesce(min(inicio)::text, '-') || ' ' || (select count(*) from clipping.ciclo_meses where marca = 'teste-corrida9') from clipping.ciclos where marca = 'teste-corrida9'")"
+    rodar -c "delete from clipping.ciclos where marca = 'teste-corrida9'" -c "delete from clipping.clientes where marca = 'teste-corrida9'"
+    if [ "$estado" = "1 2026-07-01 3" ] && [ "$espera_b" -ge 2000 ] && printf '%s' "$saida_b" | grep -qE "tem ciclo em algum|could not serialize"; then
+      echo "CORRIDA saas_clipping_9 ($1): ok (B esperou $espera_b ms e foi recusado; um ciclo, 3 meses)"
+    else
+      echo "CORRIDA saas_clipping_9 ($1): FALHOU (estado=$estado; B esperou $espera_b ms; B=$(printf '%s' "$saida_b" | tr '\n' ' ' | cut -c1-200))"
+      return 1
+    fi
+  }
+  corrida_9 "read committed" || rc=1
+  corrida_9 "repeatable read" || rc=1 ;;
+esac
 # De novo, com tudo o que foi pedido já aplicado: uma migração posterior não pode mudar o que o ensaio de outra garante.
 # Só repete o ensaio que teve migração depois dele. O 1 e o 3 não repetem: contam o banco de quando só havia as deles.
 veio() { local n; for n in "$@"; do case " $ensaios " in *" $n "*) return 0 ;; esac; done; return 1; }
-if veio 5 || { veio 2 && veio 4 6 7 8; }; then echo "de novo, no fim: 2"; ensaio_2 || rc=1; fi
-if veio 6 && veio 7 4; then echo "de novo, no fim: 6"; { rodar < "$aqui/6_audiencia_dos_veiculos.sql" 2>&1 || true; } | conferir 6 10 || rc=1; fi
-if veio 7 && veio 4; then echo "de novo, no fim: 7"; { rodar < "$aqui/7_site_do_veiculo.sql" 2>&1 || true; } | conferir 7 14 || rc=1; fi
-if veio 4 && veio 5 8; then echo "de novo, no fim: 4"; { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1; fi
-if veio 5 && veio 8; then echo "de novo, no fim: 5"; { rodar < "$aqui/5_entrevista_porta_voz_pauta.sql" 2>&1 || true; } | conferir 5 12 || rc=1; fi
+if veio 5 || { veio 2 && veio 4 6 7 8 9; }; then echo "de novo, no fim: 2"; ensaio_2 || rc=1; fi
+if veio 6 && veio 7 4 9; then echo "de novo, no fim: 6"; { rodar < "$aqui/6_audiencia_dos_veiculos.sql" 2>&1 || true; } | conferir 6 10 || rc=1; fi
+if veio 7 && veio 4 9; then echo "de novo, no fim: 7"; { rodar < "$aqui/7_site_do_veiculo.sql" 2>&1 || true; } | conferir 7 14 || rc=1; fi
+if veio 4 && veio 5 8 9; then echo "de novo, no fim: 4"; { rodar < "$aqui/4_tier_em_camadas.sql" 2>&1 || true; } | conferir 4 12 || rc=1; fi
+if veio 5 && veio 8 9; then echo "de novo, no fim: 5"; { rodar < "$aqui/5_entrevista_porta_voz_pauta.sql" 2>&1 || true; } | conferir 5 12 || rc=1; fi
+if veio 8 && veio 9; then echo "de novo, no fim: 8"; { rodar < "$aqui/8_tier_em_lote.sql" 2>&1 || true; } | conferir 8 6 || rc=1; fi
 exit $rc
