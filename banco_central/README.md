@@ -253,6 +253,21 @@ python -I banco_central/testes/cockpit_chat/mutantes_function.py
 python -I banco_central/testes/cockpit_chat/ponta_a_ponta.py
 ```
 
+## Coleta de notícias (esquema `coleta`, MOT-533)
+
+A `saas_coleta_1_estudo_e_gasto` (em `a_aplicar/`) cria a base, o acesso e o ciclo do estudo: pedir, ver a estimativa e aprovar o gasto. Ela não busca nada e não paga nada: a fila, o registro de cada chamada e o robô vêm na parte 2, e a varredura por veículo, depois.
+
+- **Quem entra:** quem é membro (`saas.e_membro()`) e tem linha ativa em `coleta.acessos`. O leitor vê; o solicitante pede, planeja, inicia, para qualquer estudo e cancela o que pediu; o aprovador também aprova gasto e cancela qualquer estudo. A lista nasce vazia, e só o dono do banco inclui e tira, por SQL. Nenhum nome vai para o repositório.
+- **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas 10 funções do esquema `coleta`. As peças internas ficam em `coleta_interno`, que não vai para a API. As tabelas de `coleta` não ligam a auditoria de `banco_central` (`ligar_auditoria`), para a migração não tocar aquele esquema: quem fez o quê fica em `coleta.eventos`, que só cresce, e as mudanças do dono em `config`, `acessos`, `operacoes` e `gastos_fixos` não deixam histórico.
+- **O dinheiro:** a aprovação vale para um estudo, uma estimativa e um teto. Aprovar e iniciar conferem o limite do mês de `coleta.config` (mês de calendário em São Paulo): o gasto do mês, mais o que os outros estudos aprovados ainda podem gastar, mais este teto. Iniciar olha também o preço: se subiu depois da estimativa, recusa com `preco_mudou`, e a saída é planejar de novo (o estudo aprovado, parar antes) e aprovar. A recusa fica em `coleta.eventos`.
+- **Para usar:** preencher `coleta.acessos`, `coleta.operacoes` (os preços) e `coleta.config.fornecedor_de_busca`, e pôr o esquema `coleta` nos "Exposed schemas" da API. Nenhum desses passos está na migração.
+
+**Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações:
+
+```bash
+python -I banco_central/testes/coleta/ensaio.py mutantes
+```
+
 ## Rotinas (`rotinas/`)
 
 Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.
