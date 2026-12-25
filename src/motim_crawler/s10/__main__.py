@@ -5,7 +5,7 @@ Nada grava no banco central.
 
 Códigos de saída, como os da CLI do crawler:
   0 ok
-  1 falha (nenhuma fonte foi lida)
+  1 falha (nenhuma fonte foi lida, ou erro não previsto: o log traz só o tipo e o lugar)
   2 argumento ou configuração inválida
   5 rodada parcial (alguma fonte falhou; o relatório diz qual)
   7 não configurado (falta a página da Motim sobre o crawler): nada rodou
@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -128,5 +129,16 @@ def _gravar(caminho: str, conexao_pronta, saida, erro) -> int:
     return SAIDA_OK
 
 
+def executar(argv: list[str] | None = None) -> int:
+    """A entrada da linha de comando. O log do Actions é público, e a mensagem de um erro não previsto pode levar
+    texto de um feed (um número que não se lê, uma data fora da faixa): saem só o tipo e o lugar."""
+    try:
+        return main(argv)
+    except Exception as exc:  # noqa: BLE001
+        onde = traceback.extract_tb(exc.__traceback__)[-1]
+        print(f"erro: {type(exc).__name__} em {Path(onde.filename).name}, linha {onde.lineno}", file=sys.stderr)
+        return SAIDA_FALHA
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(executar())

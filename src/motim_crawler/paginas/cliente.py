@@ -35,6 +35,7 @@ from motim_crawler import __version__
 from motim_crawler.normalizacao import normalizar_regra
 from motim_crawler.paginas.config import validar_url_sobre
 from motim_crawler.paginas.extrator import ConteudoPagina, extrair
+from motim_crawler.paginas.robots import ler_robots
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 
 FONTE_PAGINA = "pagina_web"
@@ -228,7 +229,12 @@ class ClientePaginas:
             return "http 429 no robots.txt"
         parser = RobotFileParser()
         if resposta.status == 200:
-            parser.parse(_decodificar(resposta.corpo, resposta.cabecalhos).splitlines())
+            lido = ler_robots(resposta)
+            if lido is None:
+                # Cortado, ou escrito de um jeito que não se lê: ilegível, conta como proibido.
+                self._robots[host] = None
+                return None
+            parser = lido
         elif resposta.status in (401, 403):
             parser.disallow_all = True
         elif 400 <= resposta.status < 500:

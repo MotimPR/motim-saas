@@ -12,6 +12,7 @@ from motim_crawler.geo.config import (CAMINHO_PADRAO, MOTORES, PASTA_POOLS_PADRA
 from motim_crawler.geo.mencao import dominio_de, ler_mencoes, normalizar, posicoes
 from motim_crawler.geo.pool import (VERSOES_DO_ARQUIVO, ErroPool, Nome, carregar_pool, carregar_pools,
                                     versao_comparavel)
+from motim_crawler.geo.pool import posicoes as posicoes_dos_pools
 from motim_crawler.config import CHAVES_AMBIENTE
 
 
@@ -83,6 +84,17 @@ def test_pool_valido_e_filtro_por_marca(tmp_path: Path):
     (tmp_path / "vazia").mkdir()
     with pytest.raises(ErroPool, match="nenhum pool"):
         carregar_pools(tmp_path / "vazia")
+
+
+def test_o_dicionario_de_tipos_nao_ocupa_posicao_de_marca(tmp_path: Path):
+    # Uma marca antes e outra depois de tipos_de_fonte na ordem alfabética: se o dicionário contasse como pool, a
+    # segunda sairia no log como marca 3.
+    marcas = ["aroeira-lilas", "umbuzeiro-verde"]
+    for slug in marcas:
+        falso.escrever_pool(tmp_path, slug, falso.POOL_ACME.replace("acme", slug))
+    (tmp_path / "tipos_de_fonte.toml").write_text('versao = "1"\n[dominios]\n', encoding="utf-8")
+    assert posicoes_dos_pools(tmp_path) == {"aroeira-lilas": 1, "umbuzeiro-verde": 2}
+    assert [p.slug for p in carregar_pools(tmp_path)] == marcas
 
 
 # A versão do pool cobre só as perguntas ativas (MOT-423): mexer em marca, concorrente ou nos campos que não mudam o

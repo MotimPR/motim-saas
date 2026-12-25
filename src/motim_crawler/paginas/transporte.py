@@ -9,10 +9,13 @@
   crawler e o Accept de HTML.
 - Falha de rede vira ``FalhaRede`` só com o tipo do erro: a mensagem do
   sistema pode repetir a URL.
+- Resposta fora do padrão HTTP também vira ``FalhaRede`` só com o tipo: a
+  mensagem do erro repete um pedaço da resposta, e o log é público.
 """
 
 from __future__ import annotations
 
+import http.client
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -63,5 +66,7 @@ def transporte_urllib(requisicao: Requisicao) -> RespostaPagina:
     except urllib.error.HTTPError as exc:
         cabecalhos = dict(exc.headers.items()) if exc.headers else {}
         return RespostaPagina(exc.code, requisicao.url, cabecalhos, b"", False)
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError,
+            OverflowError) as exc:
+        # Sem o erro original encadeado: o do ``http.client`` e o ``ValueError`` da rede citam a resposta.
         raise FalhaRede(type(exc).__name__) from None

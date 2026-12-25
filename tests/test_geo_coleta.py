@@ -13,6 +13,7 @@ from motim_crawler.geo import coleta, leitura, rodadas
 from motim_crawler.geo.__main__ import (SAIDA_ARGUMENTO, SAIDA_FALHA, SAIDA_OK, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR,
                                         main)
 from motim_crawler.geo.pool import carregar_pool
+from motim_crawler.http import RespostaMalformada
 
 RODADA = "2026-11-13"  # o dia do relógio fixo dos testes, em Brasília
 
@@ -327,6 +328,28 @@ def test_erro_do_proprio_codigo_tambem_ganha_linha_de_falha(ambiente, monkeypatc
     assert codigo == SAIDA_FALHA and "1 perguntas sem resposta registradas" in saida
     falhas, _ = rodadas.ler_falhas(ambiente.dados, RODADA)
     assert [(l["desfecho"], l["detalhe"]) for l in falhas] == [(coleta.ERRO_INTERNO, "erro interno: KeyError")]
+
+
+def test_resposta_malformada_nao_repete_a_chamada_paga(ambiente):
+    """O servidor respondeu, fora do padrão HTTP, e pode ter cobrado: uma chamada só, sem espera e sem nova tentativa.
+    A fila traz três respostas porque a coleta tenta três vezes o que é passageiro: se esta falha virasse passageira,
+    as três chamadas sairiam."""
+    transporte = falso.TransporteGeoFalso(claude=[RespostaMalformada("BadStatusLine")] * 3)
+    codigo, _, _ = ambiente("rodada", "--apply", "--limite", "1", transporte=transporte)
+    assert transporte.chamadas("claude") == 1 and ambiente.esperas == [] and codigo == SAIDA_FALHA
+    falhas, _ = rodadas.ler_falhas(ambiente.dados, RODADA)
+    assert [(l["desfecho"], l["detalhe"]) for l in falhas] == [(coleta.ERRO_INTERNO, "erro interno: RespostaMalformada")]
+
+
+def test_resposta_malformada_depois_da_pausa_do_claude_tambem_nao_repete(ambiente):
+    """A retomada depois da pausa é a segunda chamada da mesma pergunta. As duas podem ter sido cobradas, e nenhuma
+    se repete: sem isso, as três tentativas dariam seis chamadas."""
+    pausa = falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=())
+    transporte = falso.TransporteGeoFalso(claude=[pausa, RespostaMalformada("IncompleteRead")] * 3)
+    codigo, _, _ = ambiente("rodada", "--apply", "--limite", "1", transporte=transporte)
+    assert transporte.chamadas("claude") == 2 and ambiente.esperas == [] and codigo == SAIDA_FALHA
+    falhas, _ = rodadas.ler_falhas(ambiente.dados, RODADA)
+    assert [(l["desfecho"], l["detalhe"]) for l in falhas] == [(coleta.ERRO_INTERNO, "erro interno: RespostaMalformada")]
 
 
 def test_linha_de_falha_que_nao_foi_escrita_deixa_a_rodada_em_falha(ambiente, monkeypatch):
