@@ -68,7 +68,7 @@ MUTANTES = [
     ("segunda_volta_guarda_a_vista_velha_copy", "v_vista := case when v_volta then c->>'aprovacao'\n", "v_vista := case when v_volta then coalesce(vc.aprovacao_vista, c->>'aprovacao')\n"),
     ("segunda_volta_guarda_a_vista_velha_toque", "v_vista := case when v_volta then coalesce(t->>'aprovacao', '')\n", "v_vista := case when v_volta then coalesce(vt.aprovacao_vista, t->>'aprovacao', '')\n"),
     ("dispara_pela_data_em_utc", "(vt.enviado_em at time zone 'America/Sao_Paulo')::date is distinct from (v_env_em at time zone 'America/Sao_Paulo')::date then\n$n$",
-     "(vt.enviado_em at time zone 'UTC')::date is distinct from (t->>'enviado_em')::date then\n$n$"),
+     "(vt.enviado_em at time zone 'UTC')::date is distinct from (v_env_em at time zone 'America/Sao_Paulo')::date then\n$n$"),
     ("texto_mudou_so_com_marca", "texto_mudou_em = case when vt.texto is", "texto_mudou_em = case when vt.aprovacao_cockpit_em is not null and vt.texto is"),
     ("texto_mudou_so_no_enviado", "texto_mudou_em = case when vt.texto is", "texto_mudou_em = case when v_env = 'enviado' and vt.texto is"),
     ("envio_planejado_nao_protege", "v_env := case when vt.envio_cockpit_em is not null or", "v_env := case when (vt.envio_cockpit_em is not null and vt.envio <> 'planejado') or"),
