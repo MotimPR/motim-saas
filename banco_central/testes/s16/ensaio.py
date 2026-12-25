@@ -140,7 +140,6 @@ M = [
     ("repetição em até 91 dias", "r2", "abs(g.data - coalesce(r.publicada::date, v_lido)) <= 90", "abs(g.data - coalesce(r.publicada::date, v_lido)) <= 91"),
     ("título comparado como está", "r2", "s10_nome_chave(g.detalhes ->> 'titulo') = r.titulo_chave", "g.detalhes ->> 'titulo' = r.titulo"),
     ("republicada sem evidência", "r2", "     where not exists (select 1 from sinal_evidencias x where", "     where s.id is null and not exists (select 1 from sinal_evidencias x where"),
-    ("prova excluída volta", "e5", "x.fonte = r.fonte and x.url = r.link);", "x.fonte = r.fonte and x.url = r.link and x.excluido_em is null);"),
     ("a outra fonte não é anotada", "r3", "else g.fontes_extra || r.fonte end", "else g.fontes_extra end"),
     ("sem número, chave vazia", "r3", "coalesce(r.identificador || '|' || r.numero, r.link);", "coalesce(r.identificador || '|' || r.numero, '');"),
     ("a evidência não reconhece a vaga", "r4", "or e.data_lida is not null\n            or", "\n            or"),

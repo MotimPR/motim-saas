@@ -570,6 +570,7 @@ begin
   perform pg_temp.quer(pg_temp.tela() = pg_temp.link('201') and pg_temp.todos() = 1, 'a antiga voltou: fica a que está na tela: ' || pg_temp.tela());
   -- três republicadas, a do sinal saiu e uma prova foi excluída: entra a mais nova das outras
   perform pg_temp.carga(pg_temp.lista(nova, pg_temp.vaga('{"numero": "301"}', 3), pg_temp.vaga('{"numero": "302"}', 2), pg_temp.vaga('{"numero": "303"}', 0)));
+  perform pg_temp.quer(pg_temp.tela() = pg_temp.link('201'), 'com a da tela no ar, uma mais nova não entra: ' || pg_temp.tela());
   delete from banco_central.sinal_evidencias where url = pg_temp.link('303');
   perform pg_temp.carga(pg_temp.lista(pg_temp.vaga('{"numero": "301"}', 3), pg_temp.vaga('{"numero": "302"}', 2), pg_temp.vaga('{"numero": "303"}', 0)));
   perform pg_temp.quer(pg_temp.tela() = pg_temp.link('302'), 'a mais nova: ' || pg_temp.tela());
