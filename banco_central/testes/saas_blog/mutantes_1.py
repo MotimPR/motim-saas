@@ -184,7 +184,11 @@ def parte(i, lista):
     e.subir()
     try:
         for nome, caso, trocas in lista[i::PARTES]:
-            erro, r = e.ensaiar(mutar(sql, trocas, nome), grupos=caso[0] if caso[0] in "xzd" else "")
+            try:
+                erro, r = e.ensaiar(mutar(sql, trocas, nome), grupos=caso[0] if caso[0] in "xzd" else "")
+            except RuntimeError as x:   # um passo de preparo do ensaio quebrou com o mutante: conta como erro do teste
+                erro, r = None, None
+                e.ultimo_erro[0] = " ".join(str(x).split())
             falhos = [k for k, v in (r or {}).items() if v != "ok"]
             if erro:
                 fim = f"INVÁLIDO, não aplicou: {erro[:200]}"

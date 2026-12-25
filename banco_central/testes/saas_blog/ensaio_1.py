@@ -178,7 +178,10 @@ def simultaneos():
     r["x1"] = "ok" if (sum("GRAVOU" in x for x in s), sum("MB020" in x for x in s), n) == (1, 1, f"{int(revisao) + 1} true") else f"FALHOU: {n} | {s}"
 
     # x2: os dois pedidos passam por todas as conferências; o que chega depois espera a trava e vê o pedido aberto
-    psql(f"update public.ensaio_ids set revisao = {int(revisao) + 1};" + CHECAR, checar=True)
+    # a revisão vem do banco, e não de "a de antes mais um": se o x1 falhar (as duas gravações entraram), os outros casos seguem
+    s = psql(f"update public.ensaio_ids set revisao = (select v.revisao from blog.versoes v where v.id = {versao});" + CHECAR)
+    if s.returncode != 0:
+        return r | {k: f"FALHOU: preparo do pedido: {' '.join(s.stderr.split())[:300]}" for k in ("x2", "x3", "x4", "x5")}
     pedir = "begin; {}select 'PEDIU ' || (blog.pedir_publicacao({}, {}, 'texto') ->> 'pedido'); select pg_sleep(0.5) \\g /dev/null\ncommit;"
     s = em_paralelo([pedir.format(como(U1), texto, versao), pedir.format(como(U2), texto, versao)])
     n = uma(f"select count(*) || ' ' || string_agg(situacao, ',') from blog.pedidos where texto_id = {texto}")
