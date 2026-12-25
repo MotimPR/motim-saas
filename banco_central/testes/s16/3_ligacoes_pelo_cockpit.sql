@@ -288,7 +288,10 @@ begin
   perform pg_temp.quer(v = 'true ' || pg_temp.l2() and (pg_temp.linha(pg_temp.l2())).decidida_por = 'caio.inventado@motim.cc', 'quem entrou na lista: ' || v);
   perform pg_temp.fora_da_lista('caio.inventado@motim.cc');
   v := pg_temp.pode(pg_temp.caio()) || ' ' || pg_temp.decidir(pg_temp.caio(), pg_temp.l2(), 'confirmada', 'recusada');
-  perform pg_temp.quer(v = 'false ' || recusa and (pg_temp.linha(pg_temp.l2())).situacao = 'recusada', 'quem saiu da lista: ' || v);
+  -- o que a pessoa decidiu antes de sair continua valendo, com o nome dela
+  perform pg_temp.quer(v = 'false ' || recusa and (pg_temp.linha(pg_temp.l2())).situacao = 'recusada'
+    and (pg_temp.linha(pg_temp.l2())).decidida_por = 'caio.inventado@motim.cc', 'quem saiu da lista: ' || v
+    || ' ' || (pg_temp.linha(pg_temp.l2())).decidida_por);
   perform pg_temp.na_lista('caio.inventado@motim.cc');
   v := pg_temp.pode(pg_temp.caio()) || ' ' || pg_temp.decidir(pg_temp.caio(), pg_temp.l2(), 'confirmada', 'recusada');
   perform pg_temp.quer(v = 'true ' || pg_temp.l2(), 'quem voltou para a lista: ' || v);
