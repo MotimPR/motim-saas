@@ -65,6 +65,32 @@ export interface TierDaMateria {
   camada: string | null; // materia, cliente, setor ou veiculo
 }
 
+// Quem participou de cada matéria e de que pauta ela veio (MOT-512), com os cadastros do cliente: as três leituras que o mês
+// pronto usa em Entrevistas, Por porta-voz e Por pauta.
+export interface ParticipacaoDaMateria {
+  materia_id: number;
+  participacao: string | null; // entrevista, citacao_de_material, mencao ou artigo_assinado; nulo = não classificada
+  pauta_id: number | null;
+  porta_vozes: Array<{ id: number; papel: string }>; // papel: entrevistado, citado_de_material, autor ou mencionado
+}
+export interface PortaVoz {
+  id: number;
+  nome: string;
+  cargo: string | null;
+  ativo: boolean;
+}
+export interface Pauta {
+  id: number;
+  nome: string;
+  origem: string; // proativa, reativa, oportunidade ou espontanea
+  ativa: boolean;
+}
+export interface CadastroDoCliente {
+  participacoes: ParticipacaoDaMateria[];
+  portaVozes: PortaVoz[];
+  pautas: Pauta[];
+}
+
 // Um cliente atendido (clipping.listar_clientes): o slug de clipping.materias.marca, o nome da tela e quantas matérias não
 // excluídas ele tem.
 export interface Cliente {
@@ -104,6 +130,9 @@ export interface Fonte {
   // O tier efetivo de cada matéria do cliente. Banco ainda sem a função é ErroDeLeitura, como qualquer outro erro: a tela
   // diz que não leu, em vez de calcular por conta própria um tier que pode divergir do banco.
   listarTiers(marca: string): Promise<TierDaMateria[]>;
+  // As participações, os porta-vozes e as pautas do cliente; uma leitura que falhe derruba as três, porque uma sem as outras
+  // mostraria número sem nome.
+  lerCadastro(marca: string): Promise<CadastroDoCliente>;
   // Os clientes, por nome; nenhum para quem não é membro.
   listarClientes(): Promise<Cliente[]>;
   // Lança uma matéria no cliente e devolve o id; erro do banco vira ErroDeGravacao, com o código.
@@ -263,6 +292,16 @@ export const fonteSupabase: Fonte = {
     return lerEmPaginas<TierDaMateria>("clipping.listar_tiers", (de, ate) =>
       supabase().schema("clipping").rpc("listar_tiers", { p_marca: marca }).range(de, ate),
     );
+  },
+  async lerCadastro(marca) {
+    const ler = <T>(funcao: string) =>
+      lerEmPaginas<T>("clipping." + funcao, (de, ate) => supabase().schema("clipping").rpc(funcao, { p_marca: marca }).range(de, ate));
+    const [participacoes, portaVozes, pautas] = await Promise.all([
+      ler<ParticipacaoDaMateria>("listar_participacoes"),
+      ler<PortaVoz>("listar_porta_vozes"),
+      ler<Pauta>("listar_pautas"),
+    ]);
+    return { participacoes, portaVozes, pautas };
   },
   async listarClientes() {
     const { data, error } = await supabase().schema("clipping").rpc("listar_clientes");

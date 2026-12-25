@@ -1,7 +1,7 @@
 // Peças comuns dos testes do app (App.test.tsx e Secoes.test.tsx). Só os testes importam este arquivo.
 import type { Acesso, Estado } from "./acesso";
 import type { DadosDaConversa, DadosDoRelacionamento } from "./cockpit/edicao";
-import type { Audiencia, Cliente, DadosDaMateria, Fonte, Materia, Painel, Rodada, TierDaMateria } from "./fonte";
+import type { Audiencia, CadastroDoCliente, Cliente, DadosDaMateria, Fonte, Materia, Painel, Rodada, TierDaMateria } from "./fonte";
 
 export function acessoFixo(estado: Estado): Acesso & { saidas: number } {
   const a = {
@@ -41,10 +41,12 @@ export function fonteCom(
   taxas: unknown = null,
   audiencias: Audiencia[] = [],
   tiers: TierDaMateria[] = [],
+  cadastro: CadastroDoCliente = { participacoes: [], portaVozes: [], pautas: [] },
 ): Fonte & {
   pedidos: string[];
   pedidosAudiencias: string[];
   pedidosTiers: string[];
+  pedidosCadastro: string[];
   pedidosFila: string[];
   pedidosRelacionamentos: string[];
   pedidosTaxas: string[];
@@ -58,6 +60,7 @@ export function fonteCom(
     pedidosAudiencias: [] as string[],
     // Os tiers (MOT-519) também.
     pedidosTiers: [] as string[],
+    pedidosCadastro: [] as string[],
     // A Fila de hoje (MOT-477) tem a lista dela, para os testes do Painel não mudarem com ela.
     pedidosFila: [] as string[],
     // Relacionamentos (MOT-496) também: os testes da Fila e do Painel não mudam com ela.
@@ -83,6 +86,10 @@ export function fonteCom(
     async listarTiers(marca: string): Promise<TierDaMateria[]> {
       f.pedidosTiers.push(marca);
       return tiers;
+    },
+    async lerCadastro(marca: string): Promise<CadastroDoCliente> {
+      f.pedidosCadastro.push(marca);
+      return cadastro;
     },
     async listarClientes(): Promise<Cliente[]> {
       return clientes;
