@@ -9,16 +9,22 @@
 --     1. prova excluída por uma pessoa: a vaga dela, vista no lote, não segura mais o sinal quando outra vaga do endereço vem
 --        ilegível. Se era a prova da tela e o lote não trouxe outra, a tela passa para outra que siga guardada e o sinal
 --        conta como não visto, mesmo que a carga anterior seja do mesmo dia. Sem outra, encerra nesta carga;
---     2. depois de juntar duas contas, a mesma vaga pode ter dois sinais: ela atualiza o que pode ser atualizado e está em
---        vigor, e não o mais antigo;
+--     2. depois de juntar duas contas, a mesma vaga pode ter dois sinais: ela atualiza o que pode ser atualizado e, desses,
+--        o que guarda a decisão de uma pessoa (enviado, em acompanhar, ou que estava em acompanhar ao sair de vigor). Sem
+--        decisão em nenhum, o que está em vigor. Não mais o mais antigo;
 --     3. o endereço guardado no sinal acompanha o endereço de onde a vaga da tela veio no lote, também quando o link é o
 --        mesmo: é por ele que a s16_decide_ligacao tira o sinal de vigor na hora da recusa;
 --     4. a vaga que volta num lote já vencido não apaga mais o dia em que o sinal encerrou: um lote antigo que chegue depois
 --        não o reabre;
 --     5. o sinal que já encerrou não encerra de novo. O enviado, que mantém a situação, encerrava outra vez num lote mais
---        antigo, com o dia do fim recuado, e a repetição desse lote o reabria.
+--        antigo, com o dia do fim recuado, e a repetição desse lote o reabria;
+--     6. o sinal que já tinha saído de vigor pela validade e que uma leitura completa não vê também guarda o dia dessa
+--        leitura: um lote antigo que chegue depois não o reabre.
 --   sinais_expira  quem estava em "acompanhar" guarda a marca ao vencer, como a s16_encerra já faz. Vale para todo sinal do
 --     motor. Hoje só a carga do S16 lê a marca: ela devolve o "acompanhar" quando a vaga volta.
+--     E a rotina passa a esperar a carga e a decisão de ligação do S16, pela mesma trava. Sem isso, ela vencia um sinal
+--     entre a leitura e a gravação da carga, que o reabria como novo sem olhar os rascunhos; e as duas travavam linhas de
+--     sinais sem ordem combinada.
 --
 -- Dono, permissões e opções das duas funções ficam como estão: "create or replace" não mexe neles.
 
@@ -55,6 +61,7 @@ declare
   v_sem_prova bigint[];     -- sinais em vigor que ficaram sem prova para a tela
   v_outra_prova bigint[];   -- e os que passaram a mostrar outra prova, que o lote não trouxe
   v_recusadas text[] := '{}';  -- fonte|endereço de cada vaga recusada pela validação
+  v_fim bigint[];           -- os sinais que saem nesta carga: sem prova para a tela, ou não vistos com os endereços deles lidos
   v_motivo text;
   v_evidencias integer := 0;
   v_ligacoes integer;
@@ -154,9 +161,13 @@ begin
             or (s10_nome_chave(g.detalhes ->> 'titulo') = r.titulo_chave and s10_nome_chave(g.detalhes ->> 'cidade') = r.cidade_chave
                 and (g.detalhes ->> 'uf' <> r.uf) is not true and abs(g.data - coalesce(r.publicada::date, v_lido)) <= 90))
      -- Depois de juntar duas contas, a mesma vaga pode ter dois sinais. Entre os que são dela, fica o que ela pode atualizar
-     -- (sem a prova excluída e sem o descarte de uma pessoa) e, desses, o que está em vigor.
+     -- (sem a prova excluída e sem o descarte de uma pessoa); desses, o que guarda a decisão de uma pessoa (enviado, em
+     -- acompanhar, ou que estava em acompanhar ao sair de vigor): o outro sai de vigor quando a leitura for completa, e o
+     -- que já foi tratado não reaparece como novo. Sem decisão em nenhum, o que está em vigor.
      order by g.excluido_em is null desc, (g.chave_dedup = v_chave or e.data_lida is not null) desc,
-              (e.prova_excluida is true or g.situacao = 'descartado'), (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id
+              (e.prova_excluida is true or g.situacao = 'descartado'),
+              (g.situacao in ('enviado', 'acompanhar') or g.detalhes ? 'acompanhava') desc,
+              (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id
      limit 1;
     v_id := s.id;
 
@@ -308,7 +319,7 @@ begin
   -- não segura. O sinal que passou a mostrar outra prova entra na conta mesmo visto no dia desta leitura; visto depois
   -- dela, não: lote antigo não encerra. O que ficou sem prova para a tela encerra sempre. O que já encerrou não encerra de
   -- novo: o enviado mantém a situação, e um lote antigo recuaria o dia em que ele encerrou.
-  v_encerrados := s16_encerra(array(
+  v_fim := array(
     with abertos as materialized (
       select i.empresa_id, i.fonte, i.identificador from s16_leitura_dos_enderecos(v_leituras, v_recusadas) i where not i.inteira)
     select g.id from sinais g
@@ -318,7 +329,12 @@ begin
                  or ((g.detalhes ->> 'ultima_vez_vista')::date = v_lido and g.id = any (v_outra_prova)))
                 and not exists (select 1 from sinal_evidencias e join abertos a on a.empresa_id = g.empresa_id and a.fonte = e.fonte
                                   and s16_link_valido(e.fonte, a.identificador, case when e.fonte = 'portal_solides' then regexp_replace(e.url, '^.*/', '') end, e.url)
-                                 where e.sinal_id = g.id and (e.excluido_em is null or not v_no_ar ? (g.empresa_id || '|' || e.url)))))), v_lido);
+                                 where e.sinal_id = g.id and (e.excluido_em is null or not v_no_ar ? (g.empresa_id || '|' || e.url))))));
+  v_encerrados := s16_encerra(v_fim, v_lido);
+  -- Quem já tinha saído de vigor pela validade guarda o dia desta leitura do mesmo jeito, sem mudar de situação nem de
+  -- validade: sem ele, um lote antigo que chegasse depois o reabriria, contra a leitura mais nova.
+  update sinais g set detalhes = g.detalhes || jsonb_build_object('encerrada_em', v_lido)
+   where g.id = any (v_fim) and g.excluido_em is null and g.situacao <> 'descartado' and not g.detalhes ? 'encerrada_em';
 
   -- 5e. Os pontos: 15 na vaga de nível mais alto de cada conta (empate: a mais nova) e 0 nas outras.
   update sinais g set pontos = a.pontos
@@ -339,14 +355,17 @@ $$;
 
 -- 2. O vencimento, de todo sinal do motor ---------------------------------------------------------------------------------
 
--- Igual à anterior, mais a marca: o sinal que estava em acompanhar e vence guarda isso. Se a prova voltar, quem reabre o
--- sinal devolve a decisão da pessoa e tira a marca (hoje, só a s16_carga reabre). Só a marca é escrita: o detalhes de quem
--- não estava em acompanhar fica como era, e o que não é objeto não é tocado.
+-- Igual à anterior, mais a marca e a trava. A marca: o sinal que estava em acompanhar e vence guarda isso. Se a prova voltar,
+-- quem reabre o sinal devolve a decisão da pessoa e tira a marca (hoje, só a s16_carga reabre). Só a marca é escrita: o
+-- detalhes de quem não estava em acompanhar fica como era, e o que não é objeto não é tocado.
+-- A trava é a da s16_carga e da s16_decide_ligacao, pega antes de tocar em qualquer sinal: a rotina roda inteira antes ou
+-- depois delas. Enquanto uma carga estiver aberta, a rotina espera.
 create or replace function banco_central.sinais_expira() returns integer
 language plpgsql set search_path = '' as $$
 declare n integer;
 begin
   perform set_config('app.usuario', 'rotina do motor de sinais', true);
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('s16_carga', 0));
   update banco_central.sinais
      set detalhes = case when situacao = 'acompanhar' and jsonb_typeof(detalhes) = 'object' then detalhes || '{"acompanhava": true}'::jsonb else detalhes end,
          situacao = 'expirado'
@@ -356,4 +375,4 @@ begin
   return n;
 end;
 $$;
-comment on function banco_central.sinais_expira() is 'Motor de sinais: tira de vigor o sinal que passou da validade, e devolve quantos. O enviado mantém a situação. O que estava em acompanhar guarda a marca detalhes.acompanhava, para quem reabrir o sinal devolver a decisão da pessoa.';
+comment on function banco_central.sinais_expira() is 'Motor de sinais: tira de vigor o sinal que passou da validade, e devolve quantos. O enviado mantém a situação. O que estava em acompanhar guarda a marca detalhes.acompanhava, para quem reabrir o sinal devolver a decisão da pessoa. Espera a carga e a decisão de ligação do S16, pela trava s16_carga.';

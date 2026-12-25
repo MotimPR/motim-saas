@@ -5,9 +5,12 @@ Uso, da raiz do repositório:
 Sobe o mesmo Postgres 17 descartável do ensaio.py (Docker, --rm), aplica a s16_1 e a s16_2 e, para cada sequência sorteada de
 cargas, exclusões de prova, decisões de ligação, junção de contas, vencimento, "acompanhar", "enviado", descarte e dias que
 passam, compara o banco com o modelo depois de cada passo. Só dado inventado.
+Uma em cada três sequências passa também, uma vez, pelo roteiro da junção, que o sorteio quase nunca acha sozinho: um sinal
+ganha a decisão de uma pessoa, o endereço dele passa para outra conta, essa conta ganha um sinal novo da mesma vaga, as duas
+contas são juntadas e a vaga volta.
 O modelo (classe Mundo) não lê a migração: segue as regras da nota do S16, sinal por sinal, e compara cada sinal e o que a
 carga devolve. Ficam de fora a tabela de leituras por conta e a comparação de nomes, que são dos casos do 1_carga.sql. Além
-da comparação, seis regras são conferidas direto no que o banco devolve (a I4 usa do modelo só a lista de quem ficou sem prova):
+da comparação, sete regras são conferidas direto no que o banco devolve (a I4 usa do modelo só a lista de quem ficou sem prova):
   I1  depois de uma carga, nenhum sinal em vigor mostra um link cuja prova uma pessoa excluiu;
   I2  o sinal em vigor com a prova viva de uma vaga que veio no lote de hoje não sai de vigor com ela no ar (se a conta
       tem dois sinais da mesma vaga, basta um seguir);
@@ -15,7 +18,10 @@ da comparação, seis regras são conferidas direto no que o banco devolve (a I4
   I4  um lote mais antigo que a última vez em que o sinal foi visto não o tira de vigor, a não ser que ele tenha ficado
       sem prova para a tela (é o modelo que diz quais ficaram);
   I5  a carga não muda a situação do enviado nem do descartado, e não desfaz a exclusão de um sinal;
-  I6  o sinal que volta a vigorar numa carga tem a prova viva de uma vaga que veio nesse lote.
+  I6  o sinal que volta a vigorar numa carga tem a prova viva de uma vaga que veio nesse lote;
+  I7  se a conta tem um sinal com decisão de pessoa (enviado, em acompanhar, ou que estava em acompanhar ao sair de vigor) e
+      a prova viva de uma vaga, e essa vaga vem no lote de hoje, depois da carga um sinal com decisão e com essa prova está
+      em vigor e foi visto nessa leitura: a vaga não vai para outro sinal sem decisão, que apareceria como novo.
 Sai 0 só sem nenhuma divergência. SORTEIO_NOME=<container> usa um Postgres que já está no ar, com a cadeia aplicada.
 """
 
@@ -87,6 +93,13 @@ class Mundo:
         if s["situ"] != "enviado":
             s["situ"] = "expirado"
         return 1
+
+    def fim(self, s, dia):
+        """A leitura completa do dia não viu o sinal. O que está em vigor encerra; o que já tinha saído guarda o dia da leitura."""
+        n = self.encerra(s, dia)
+        if not n and not s["excl"] and s["situ"] != "descartado":
+            s["encerrada"] = dia
+        return n
 
     # --- os passos
     def passa(self, n):
@@ -205,7 +218,7 @@ class Mundo:
             if s["encerrada"] is not None:
                 continue
             if any(s is x for x in sem_prova):
-                r["sinais_encerrados"] += self.encerra(s, d); continue
+                r["sinais_encerrados"] += self.fim(s, d); continue
             if s["visto"] > d or (s["visto"] == d and not any(s is x for x in outra_prova)):
                 continue                  # visto nesta leitura ou depois dela: um lote antigo não encerra
             segura = False
@@ -216,7 +229,7 @@ class Mundo:
                     if pertence(p["fonte"], l["ident"], p["url"]) and not leitura(l)[1]:
                         segura = True
             if not segura:
-                r["sinais_encerrados"] += self.encerra(s, d)
+                r["sinais_encerrados"] += self.fim(s, d)
 
         # os pontos: 15 na vaga de nível mais alto da conta
         for c in self.contas:
@@ -231,7 +244,7 @@ class Mundo:
 
     def acha(self, c, v, d):
         """O sinal desta vaga: o que já é dela (chave ou link) antes do que tem o mesmo título e cidade; entre iguais, o que
-        ela pode atualizar, o que está em vigor e o mais antigo."""
+        ela pode atualizar, o que guarda a decisão de uma pessoa, o que está em vigor e o mais antigo."""
         melhor = None
         for i, s in enumerate(self.sinais):
             if s["conta"] != c:
@@ -241,7 +254,8 @@ class Mundo:
             parecida = (s["tit"], s["cid"]) == (v["titulo"], v["cidade"]) and not (s["uf"] and v["uf"] and s["uf"] != v["uf"]) \
                 and abs(s["data"] - (v["pub"] if v["pub"] is not None else d)) <= 90
             if dela or parecida:
-                ordem = (s["excl"], not dela, bool(p and p["excl"]) or s["situ"] == "descartado",
+                decidido = s["situ"] in ("enviado", "acompanhar") or s["marca"]
+                ordem = (s["excl"], not dela, bool(p and p["excl"]) or s["situ"] == "descartado", not decidido,
                          s["situ"] == "expirado" or s["valido"] < self.hoje, i)
                 if melhor is None or ordem < melhor[0]:
                     melhor = (ordem, s, p)
@@ -290,8 +304,9 @@ def lote_sql(mundo, lote):
             f"'leituras', '{leituras}'::jsonb, 'vagas', jsonb_build_array({', '.join(vagas)}))) - 'carga_id')::text;\n")
 
 
-def sorteia(rnd, passos):
-    """Devolve os passos da sequência: (nome, sql, retrato esperado, resultado esperado da carga, o lote)."""
+def sorteia(rnd, passos, rot=None):
+    """Devolve os passos da sequência: (nome, sql, retrato esperado, resultado esperado da carga, o lote). Com rot (outro
+    gerador, para não mudar o que rnd sorteia), a sequência passa uma vez pelo roteiro da junção."""
     m, saida, anuncios = Mundo(), [], []
     for f, i in ENDERECOS:   # as vagas que existem: (fonte, endereço, número, link, título, cidade, uf, nível, publicada)
         for n in range(1, 4):
@@ -307,7 +322,70 @@ def sorteia(rnd, passos):
 
     saida.append(("preparo", "".join(liga(c, f, i) for c, (f, i) in zip(["Aurora Inventada", "Aurora Inventada", "Cintilante", "Grupo Boreal Metais",
                                                                           "Aurora Inventada", "Aurora Inventada", "Cintilante"], ENDERECOS) if rnd.random() < 0.8), m.retrato(), None, None))
+    def dias(n):
+        m.passa(n)
+        return PARADOS.format(
+                f"update banco_central.sinais set data = data - {n}, valido_ate = valido_ate - {n}, detalhes = detalhes || (select coalesce(jsonb_object_agg(k, ((detalhes ->> k)::date - {n})::text), '{{}}') "
+                f"from unnest(array['primeira_vez_vista', 'ultima_vez_vista', 'encerrada_em']) k where detalhes ? k) where codigo_sinal = 'S16';\n"
+                f"update banco_central.sinal_evidencias set data_lida = data_lida - {n};\nupdate banco_central.s16_leituras set lida_em = lida_em - {n}, ultima_lista_em = ultima_lista_em - {n};")
+
+    def anota(nome, sql, res=None, lote=None):
+        saida.append((nome, sql, copy.deepcopy(m.retrato()), res, None))
+        if lote:   # o que a conferência direta precisa saber do lote: as vagas boas, de que conta, e se ele é de hoje
+            boas = set()
+            for v in lote["vagas"]:
+                c = m.dona(v["fonte"], v["ident"])
+                base = v["pub"]
+                if v["tipo"] == "ok" and c and base is not None and 0 <= lote["dia"] - base <= 90 and min(lote["dia"] + 17, base + 90) >= m.hoje:
+                    boas.add((c, v["link"]))
+            saida[-1] = (*saida[-1][:4], dict(hoje=lote["dia"] == m.hoje, boas=sorted(boas), atras=m.hoje - lote["dia"], sem=list(m.sem),
+                                              no_ar=sorted([c, k] for c, k in m.no_ar)))
+
+    def so_o_endereco(f, i):
+        """Uma leitura completa de hoje, só com as vagas deste endereço."""
+        lote = dict(dia=m.hoje, leituras=[dict(fonte=f, situ="lida")],
+                    vagas=[dict(a, tipo="ok", n=n) for n, a in enumerate(a for a in anuncios if (a["fonte"], a["ident"]) == (f, i))])
+        sql = lote_sql(m, lote)
+        anota(f"roteiro: carga de hoje só com {i}", sql, m.carga(lote), lote)
+
+    def roteiro():
+        """Devolve False enquanto não houver um sinal que sirva. Só na Sólides, onde cada vaga tem um endereço só."""
+        if len(m.contas) < 3:
+            return True   # as contas já foram juntadas pelo sorteio
+        serve = [(k, s) for k, s in enumerate(m.sinais) if s["fonte"] == SOL and s["situ"] == "novo" and m.em_vigor(s)
+                 and m.dona(SOL, s["ident"]) == s["conta"] and any(not p["excl"] for p in s["provas"])]
+        if not serve:
+            return False
+        k, s = rot.choice(serve)
+        a, i = s["conta"], s["ident"]
+        outras = [c for c in m.contas if c != a and not any((l["conta"], l["fonte"], l["ident"]) == (c, SOL, i) and not l["excl"] for l in m.lig)]
+        if not outras:
+            return False
+        b, para = rot.choice(outras), rot.choice(["acompanhar", "acompanhar", "enviado"])
+        s["situ"] = para
+        anota(f"roteiro: sinal {k}: {para}", PARADOS.format(f"update banco_central.sinais set situacao = '{para}', motivo_descarte = null where id = {SINAL.format(k)};"))
+        n = next(n for n, l in enumerate(m.lig) if (l["conta"], l["fonte"], l["ident"]) == (a, SOL, i) and l["situ"] == "confirmada" and not l["excl"])
+        m.decide(n, "recusada")
+        anota(f"roteiro: ligação {n} ({i}): recusada",
+              f"select banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes order by id offset {n} limit 1), 'recusada', 'Pessoa Inventada') \\g /dev/null\n")
+        anota(f"roteiro: ligação nova de {b} com {i}: confirmada", liga(b, SOL, i))
+        so_o_endereco(SOL, i)   # a outra conta ganha o sinal novo da mesma vaga
+        if rot.random() < 0.6:
+            n = rot.choice([1, 1, 2])
+            anota(f"roteiro: passam {n} dia(s)", dias(n))
+        fica, sai = rot.sample([a, b], 2)
+        m.junta(fica, sai)
+        anota(f"roteiro: {sai} é juntada a {fica}",
+              f"select banco_central.juntar_empresas({CONTA.format(fica)}, {CONTA.format(sai)}, 'é a mesma', 'Pessoa Inventada') \\g /dev/null\n")
+        so_o_endereco(SOL, i)   # a vaga volta: é do sinal que guarda a decisão
+        return True
+
+    feito = rot is None
     while len(saida) <= passos:
+        if not feito and len(saida) > passos // 4:
+            feito = roteiro()
+            if feito:
+                continue
         x, sql, res, lote = rnd.random(), None, None, None
         if x < 0.48:
             dia = m.hoje - rnd.choice([0, 0, 0, 0, 0, 1, 2, 6])
@@ -341,11 +419,7 @@ def sorteia(rnd, passos):
             nome = f"carga de {m.hoje - dia} dia(s) atrás, {len(vagas)} vagas"
         elif x < 0.62:
             n = rnd.choice([1, 1, 2, 3, 7, 7, 7, 14, 20])
-            m.passa(n)
-            nome, sql = f"passam {n} dia(s)", PARADOS.format(
-                f"update banco_central.sinais set data = data - {n}, valido_ate = valido_ate - {n}, detalhes = detalhes || (select coalesce(jsonb_object_agg(k, ((detalhes ->> k)::date - {n})::text), '{{}}') "
-                f"from unnest(array['primeira_vez_vista', 'ultima_vez_vista', 'encerrada_em']) k where detalhes ? k) where codigo_sinal = 'S16';\n"
-                f"update banco_central.sinal_evidencias set data_lida = data_lida - {n};\nupdate banco_central.s16_leituras set lida_em = lida_em - {n}, ultima_lista_em = ultima_lista_em - {n};")
+            nome, sql = f"passam {n} dia(s)", dias(n)
         elif x < 0.70 and m.sinais:
             k = rnd.randrange(len(m.sinais)); s = m.sinais[k]; j = rnd.randrange(len(s["provas"]))
             if s["provas"][j]["excl"]:
@@ -393,19 +467,10 @@ def sorteia(rnd, passos):
             nome, sql = f"uma pessoa exclui a ligação {k}", f"delete from banco_central.s16_ligacoes where id = (select id from banco_central.s16_ligacoes order by id offset {k} limit 1);\n"
         else:
             continue
-        saida.append((nome, sql, copy.deepcopy(m.retrato()), res, copy.deepcopy(lote) if lote else None))
-        if lote:   # o que a conferência direta precisa saber do lote: as vagas boas, de que conta, e se ele é de hoje
-            boas = set()
-            for v in lote["vagas"]:
-                c = m.dona(v["fonte"], v["ident"])
-                base = v["pub"]
-                if v["tipo"] == "ok" and c and base is not None and 0 <= lote["dia"] - base <= 90 and min(lote["dia"] + 17, base + 90) >= m.hoje:
-                    boas.add((c, v["link"]))
-            saida[-1] = (*saida[-1][:4], dict(hoje=lote["dia"] == m.hoje, boas=sorted(boas), atras=m.hoje - lote["dia"], sem=list(m.sem),
-                                              no_ar=sorted([c, k] for c, k in m.no_ar)))
-            if rnd.random() < 0.15:   # o mesmo lote logo em seguida
-                res = m.carga(lote)
-                saida.append(("o mesmo lote de novo", sql, copy.deepcopy(m.retrato()), res, saida[-1][4]))
+        anota(nome, sql, res, lote)
+        if lote and rnd.random() < 0.15:   # o mesmo lote logo em seguida
+            res = m.carga(lote)
+            saida.append(("o mesmo lote de novo", sql, copy.deepcopy(m.retrato()), res, saida[-1][4]))
     return saida
 
 
@@ -434,6 +499,15 @@ def confere(seq, texto):
             for s in veio["s"]:   # I1
                 if vigor(s) and [s[7], True] in (s[12] or []) and [s[7], False] not in (s[12] or []):
                     return f"{nome}: I1, sinal em vigor com link de prova excluída na tela: {json.dumps(s, ensure_ascii=False)}"
+            if lote["hoje"] and antes is not None:   # I7
+                def decidido(s):
+                    return s[1] in ("enviado", "acompanhar") or s[6]
+                for c, link in lote["boas"]:
+                    tinha = any(s[0] == c and not s[2] and s[1] != "descartado" and decidido(s) and [link, False] in (s[12] or []) for s in antes["s"])
+                    tem = any(s[0] == c and decidido(s) and s[1] != "expirado" and s[3] >= 0 and s[4] == 0 and [link, False] in (s[12] or [])
+                              for s in veio["s"])
+                    if tinha and not tem:
+                        return f"{nome}: I7, a vaga {link} da conta {c} não foi para o sinal que guarda a decisão de uma pessoa"
             if lote["hoje"] and antes is not None:   # I2
                 for c, link in lote["boas"]:
                     tinha = any(vigor(s) and s[0] == c and [link, False] in (s[12] or []) for s in antes["s"])
@@ -469,7 +543,8 @@ def roda(k, seq, migracao):
 
 def main():
     n, passos, semente = (int(x) for x in (sys.argv[1:] + ["40", "30", "1"][len(sys.argv) - 1:])[:3])
-    seqs = [sorteia(random.Random(semente * 100003 + k), passos) for k in range(n)]
+    # uma em cada três passa pelo roteiro da junção; as outras são as mesmas de antes dele existir
+    seqs = [sorteia(random.Random(semente * 100003 + k), passos, random.Random(semente * 7919 + k) if k % 3 == 0 else None) for k in range(n)]
     ja_no_ar = os.environ.get("SORTEIO_NOME")
     try:
         if ja_no_ar:
