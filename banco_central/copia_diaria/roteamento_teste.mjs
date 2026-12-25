@@ -5,6 +5,7 @@
 // Uso, da raiz: node --experimental-transform-types banco_central/copia_diaria/roteamento_teste.mjs [index.ts de antes]
 // Com o segundo argumento (o index.ts de antes da mudança, numa pasta com o parser.ts e o filas.ts dele), os pedidos da
 // Direito USP rodam nas duas versões, e as consultas e a resposta têm de ser as mesmas.
+// Prova também que a data que não existe no calendário entra como vazia e vira aviso na carga do dia (MOT-580).
 import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -26,7 +27,7 @@ const cabUsp = ["Nome (rotina)", "Seleção do CEO", "ID no banco central", "Obs
 const IDS = [{ link: "https://www.linkedin.com/in/teste-a", id: 1001 }];
 const CHAVE = "a".repeat(64);
 const sha = (t) => createHash("sha256").update(t).digest("hex");
-let consultas, cadastro, ids, quebra;
+let consultas, cadastro, ids, quebra, noEnsaio = [], noBanco = {};
 let chaves = [{ nome: "copia_central", ativa: true, sha: sha(CHAVE) }];
 
 function responde(texto, v) {
@@ -37,8 +38,11 @@ function responde(texto, v) {
   }
   if (quebra && texto.includes(quebra)) throw Object.assign(new Error("erro de mentira"), { code: "P0001" });
   if (texto.startsWith("update banco_central.cargas")) return [];
+  if (/^(rollback to )?savepoint ensaio$/.test(texto)) return [];
+  if (texto.includes("from banco_central.toques where nome = 'ensaio ' || fonte_ref")) return noEnsaio;
+  if (texto.includes("from banco_central.toques where id = ")) return noBanco[v[0]] ? [{ dia: noBanco[v[0]] }] : [];
   if (texto.includes("banco_central.abas_fila")) return cadastro;
-  if (texto.includes("carga_central_diaria")) return [{ r: { carga_id: 77, contagens: {} } }];
+  if (texto.includes("carga_central_diaria")) return [{ r: { carga_id: 77, contagens: {}, avisos: 1 } }];
   if (texto.includes("fila_grava_time")) return [{ r: { aba: v[0], contagens: { iguais: 1 }, avisos: [] } }];
   if (texto.includes("fila_grava_cadencia")) return [{ r: { aba: v[0], ligada: true, conferir: !v[2], contagens: { linhas: 1 }, avisos: [], ids } }];
   if (texto.includes("fila_linhas")) return [{ r: [["A", "entra", "10", ""]] }];
@@ -112,7 +116,8 @@ if (process.argv[2]) {
     const n = await pedir(nova, corpo);
     igual(n.consultas, a.consultas, `pedido ${i + 1} da Direito USP: mesmas consultas nas duas versões`);
     const { ids_filas, ...resto } = n.json;
-    igual(resto, a.json, `pedido ${i + 1} da Direito USP: mesma resposta`);
+    const { ids_filas: _, ...antes } = a.json;   // só a versão de antes da MOT-560 não tem o campo
+    igual(resto, antes, `pedido ${i + 1} da Direito USP: mesma resposta`);
     ok(ids_filas === undefined || Object.keys(ids_filas).length === 0, `pedido ${i + 1}: nenhum ID a preencher`);
     igual(n.registro.length, a.registro.length, `pedido ${i + 1}: mesmo registro`);
   }
@@ -190,6 +195,77 @@ for (const [onde, antes] of [["carga_central_diaria", 1], ["fila_grava_cadencia"
   ok(r.consultas.every((c) => c.dentro), "erro em " + onde + ": tudo na transação, que é desfeita");
 }
 quebra = undefined;
+
+// 8. A data que não existe no calendário (MOT-580). Primeiro a leitura, célula a célula, pela data de início da estratégia
+const { montarPayload } = await import(pathToFileURL(resolve("supabase/functions/copia-central/parser.ts")).href);
+const le = (celula) => {
+  const datas = { avisos: [], envios: [] };
+  const p = montarPayload({ "Estratégias": [["Estratégia"], ["x"], ["[Teste] A", "Em andamento", "", "", "", "", "", celula]] }, undefined, datas);
+  return [p.estrategias[0].inicio, datas.avisos.length];
+};
+for (const [celula, dia] of [["30/11/2026", "2026-11-30"], ["31/12/2026", "2026-12-31"], ["28/02/2026", "2026-02-28"], ["29/02/2028", "2028-02-29"],
+  ["29/02/2000", "2000-02-29"], [" 01/01/2026 ", "2026-01-01"], ["00000", "1899-12-30"], ["46356", "2026-11-30"], ["99999", "2173-10-13"], ["", null], ["a combinar", null], ["1/2/2026", null]]) {
+  igual(le(celula), [dia, 0], `data "${celula}": lida como antes, sem aviso`);
+}
+for (const celula of ["31/11/2026", "31/04/2026", "31/06/2026", "31/09/2026", "32/01/2026", "30/02/2028", "29/02/2026", "29/02/2100", "00/11/2026", "10/00/2026",
+  "10/13/2026", "01/01/0000"]) {
+  igual(le(celula), [null, 1], `data "${celula}": não existe, entra vazia e vira aviso`);
+}
+
+// A aba inteira: um contato por caso, com a data errada em cada um dos lugares, ao lado do que está certo
+const ABA = "Aba de teste", EST = "aba_de_teste", ERRADA = "31/11/2026";
+const comDatas = (envio2) => ({
+  "Estratégias": [["Estratégia"], ["x"], ["[Teste] A", "Em andamento", "", "", "", "", "", "01/11/2026"], [], ["[Teste] B", "Em andamento", "", "", "", "", "", ERRADA]],
+  [ABA]: [["Aba"], ["Contato", "Fulana Um", "Fulano Dois", "Fulana Três", "Fulano Quatro"], ["Empresa", "Empresa Um", "", "Empresa Três"],
+    ["LinkedIn", "https://www.linkedin.com/in/fulana-um"], ["Conexão em", "02/11/2026", ERRADA],
+    ["Toque 1", "Convite", "Convite", "Convite", "Convite"], ["Copy", "Olá", "Olá", "", "Olá"], ["Envio", "Enviado", "Enviado", "Não enviado"],
+    ["Data de envio", "03/11/2026", envio2, ERRADA, ERRADA],
+    ["Resposta", "Oi", "Oi"], ["Data da resposta", ERRADA, "05/11/2026"]],
+});
+const aviso = (ref, campo, mais) => ({ tipo: "data_que_nao_existe", estrategia: EST, ref: `${ABA}!${ref}`, campo, ...mais });
+const OUTROS = [{ ...aviso("", "inicio"), estrategia: "teste_b", ref: "Estratégias!H5" }, aviso("B11", "resposta")];
+const cargas = (r) => r.consultas.filter((c) => c.texto.includes("carga_central_diaria")).map((c) => JSON.parse(c.v[0]));
+const daCarga = (r) => cargas(r).at(-1);   // a de verdade: a anterior, quando há, é o ensaio
+const passos = (r) => r.consultas.map((c) => (/savepoint/.test(c.texto) ? c.texto : nomeDa(c)));
+const TOQUE = `${ABA}!C6`;   // a célula do toque que o ensaio procura
+const doUpdate = (r) => r.consultas.filter((c) => c.texto.startsWith("update banco_central.cargas")).map((c) => [JSON.parse(c.v[0]), ...c.v.slice(1)]);
+
+const ENSAIO = ["savepoint ensaio", "carga_central_diaria", "toques", "rollback to savepoint ensaio"];
+noEnsaio = [{ ref: TOQUE, id: "501", dia: null }];
+r = await pedir(nova, { grids: comDatas(ERRADA) });
+igual([r.status, passos(r), r.consultas.every((c) => c.dentro)], [200, [...ENSAIO, "toques", "carga_central_diaria", "cargas"], true],
+  "datas erradas: ensaia e desfaz, procura a data do único envio que ficou sem ela, grava e avisa, na mesma transação");
+const [ensaiado, gravado] = cargas(r);
+igual([ensaiado.fotos, gravado.fotos.length], [[], 2], "datas erradas: o ensaio não leva as fotos das abas");
+igual(ensaiado.abas[0].inscricoes.map((i) => i.toques.map((t) => t.nome)), [["Convite"], [`ensaio ${TOQUE}`], [], ["Convite"]], "datas erradas: no ensaio, só o envio procurado leva a célula no nome");
+gravado.abas[0].inscricoes[1].toques[0].nome = `ensaio ${TOQUE}`;
+igual({ ...ensaiado, fotos: 0 }, { ...gravado, fotos: 0 }, "datas erradas: fora isso, o ensaio e a carga são iguais");
+igual(daCarga(r).estrategias.map((e) => e.inicio), ["2026-11-01", null, null], "datas erradas: só o início errado fica vazio");
+igual(daCarga(r).abas[0].inscricoes.map((i) => [i.conexao_em, i.toques.map((t) => [t.envio, t.enviado_em, t.resposta?.data ?? null])]),
+  [["2026-11-02", [["enviado", "2026-11-03", null]]], [null, [["enviado", null, "2026-11-05"]]], [null, []], [null, [["planejado", null, null]]]], "datas erradas: o resto do contato entra como sempre");
+igual(doUpdate(r), [[[...OUTROS, aviso("C9", "envio", { tipo: "enviado_sem_data" }), aviso("C5", "conexao"), aviso("D9", "envio"), aviso("E9", "envio")], 77]],
+  "datas erradas: um aviso por célula, com a aba e a célula da data, e o envio sem data com tipo próprio");
+ok(r.consultas.at(-1).texto.includes("case when situacao = 'ok' then 'com_aviso' else situacao end"), "datas erradas: a carga passa a com_aviso, sem esconder uma divergência");
+igual(r.json.resumo.avisos, 7, "datas erradas: a resposta conta os avisos do banco e os daqui");
+ok(!/Fulan|Empresa/.test(JSON.stringify([doUpdate(r), r.json, r.registro])), "datas erradas: nenhum nome no aviso, na resposta nem no registro");
+
+// O envio que o banco já tem com data: a data fica, e o aviso diz qual é
+noBanco = { 501: "2026-11-04" };
+r = await pedir(nova, { grids: comDatas(ERRADA) });
+igual(cargas(r)[0].abas[0].inscricoes[1].toques[0].enviado_em, null, "envio que já tinha data: o ensaio vai sem ela");
+igual(daCarga(r).abas[0].inscricoes[1].toques[0].enviado_em, "2026-11-04", "envio que já tinha data: a do banco continua");
+igual(doUpdate(r)[0][0][2], aviso("C9", "envio", { enviado_em: "2026-11-04" }), "envio que já tinha data: o aviso traz a data que ficou");
+// A data que ficou no banco mesmo no ensaio (o envio da fila, com a repositorio_21): só o aviso a leva
+noEnsaio = [{ ref: TOQUE, id: "501", dia: "2026-11-04" }];
+r = await pedir(nova, { grids: comDatas(ERRADA) });
+igual([passos(r), daCarga(r).abas[0].inscricoes[1].toques[0].enviado_em, doUpdate(r)[0][0][2]], [[...ENSAIO, "toques", "carga_central_diaria", "cargas"], null, aviso("C9", "envio", { enviado_em: "2026-11-04" })],
+  "envio que o banco guarda sozinho: a data vai no aviso, e não na carga");
+// A célula que a carga não usou (cadência fechada, ou o mesmo contato em outra coluna)
+noEnsaio = [];
+r = await pedir(nova, { grids: comDatas(ERRADA) });
+igual([passos(r), daCarga(r).abas[0].inscricoes[1].toques[0].enviado_em, doUpdate(r)[0][0][2]], [[...ENSAIO, "carga_central_diaria", "cargas"], null, aviso("C9", "envio")], "célula que a carga não usou: só o aviso da data");
+r = await pedir(nova, { grids: { [ABA]: comDatas("04/11/2026")[ABA].map((l) => l.map((x) => (x === ERRADA ? "" : x))) } });
+igual([r.status, r.consultas.map(nomeDa), r.json.resumo.avisos], [200, ["carga_central_diaria"], 1], "sem data errada: nenhuma consulta a mais");
 
 console.log(falhas ? `${falhas} falhas` : "roteamento: todos passaram");
 process.exit(falhas ? 1 : 0);

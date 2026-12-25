@@ -26,10 +26,14 @@
 // grava cada coluna (rotina) pelo nome do cabeçalho. Aba sem cabeçalhos cadastrados, ou com linhas de
 // tamanho diferente dos cabeçalhos, não recebe nada de volta (aviso).
 //
+// Data que não existe no calendário (MOT-580): entra como vazia, e a célula vai para os avisos da carga, que passa a
+// "com_aviso". O toque "enviado" que já tinha data no banco continua com ela: para saber de que toque é a célula, a carga
+// roda antes uma vez de ensaio, desfeito em seguida, só nos dias em que há um "enviado" com data errada.
+//
 // Não registra conteúdo das abas em log: só tamanhos, contagens e o código do erro.
 
 import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
-import { montarPayload, type Grids } from "./parser.ts";
+import { type Datas, montarPayload, type Grids, type Payload } from "./parser.ts";
 import {
   type AbaCadastrada, type Aviso, camposDaCadencia, ehAbaFila, filtrarCampos, lerAba, type Linha, saidaDaAba, separarCadastradas, separarPorTipo,
 } from "./filas.ts";
@@ -163,6 +167,36 @@ function etapa(t0: number, texto: string): void {
   console.log(`copia-central: ${texto} (${Date.now() - t0} ms)`);
 }
 
+// A carga grava a data como vem: vazia, apagaria a do envio, e a pessoa voltaria a contar como nunca abordada. Quem sabe de
+// que toque é cada célula é só a carga (o perfil entra ou sai da linha, e a chave do contato muda). Por isso ela roda aqui
+// uma vez, desfeita em seguida, e a de verdade já leva a data que o banco tinha.
+async function devolverDatasDeEnvio(tx: ReturnType<typeof postgres>, payload: Payload, { envios }: Datas): Promise<void> {
+  // no ensaio, o nome do toque leva a célula: a carga grava a linha mesmo sem mais nada mudar, e dá para achá-la.
+  // As fotos das abas ficam fora, porque só pesam
+  const marcados = new Set<unknown>(envios.map((e) => e.toque));
+  const texto = JSON.stringify({ ...payload, fotos: [] }, (_, v) => (marcados.has(v) ? { ...v, nome: `ensaio ${v.ref}` } : v));
+  await tx`savepoint ensaio`;
+  await tx`select banco_central.carga_central_diaria((${texto}::text)::jsonb, 'ensaio'::text)`;
+  const achados: Array<{ ref: string; id: string; dia: string | null }> = await tx`
+    select fonte_ref as ref, id, (enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
+      from banco_central.toques where nome = 'ensaio ' || fonte_ref`;
+  await tx`rollback to savepoint ensaio`;
+  for (const { aviso, toque } of envios) {
+    const achado = achados.find((a) => a.ref === toque.ref);
+    // a carga não usou esta célula (cadência fechada, ou o mesmo contato em outra coluna): basta o aviso da data
+    if (!achado) continue;
+    const [antes] = await tx`
+      select (enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
+        from banco_central.toques where id = ${achado.id}::bigint and envio = 'enviado' and enviado_em is not null`;
+    if (!antes) aviso.tipo = "enviado_sem_data";
+    else {
+      aviso.enviado_em = antes.dia;
+      // a data que o próprio banco guardou (repositorio_21) não vai: chegaria como confirmação da Central
+      if (!achado.dia) toque.enviado_em = antes.dia;
+    }
+  }
+}
+
 async function lerCadastro(sql: ReturnType<typeof postgres>): Promise<Map<string, AbaCadastrada>> {
   // to_jsonb(a)->'cabecalhos': sem a coluna (função publicada antes da migração), vem nulo e vira aviso. O mesmo com o tipo
   const linhas = await sql`select a.aba, to_jsonb(a) ->> 'tipo' as tipo, to_jsonb(a) -> 'cabecalhos' as cabecalhos from banco_central.abas_fila a`;
@@ -279,9 +313,14 @@ Deno.serve(async (req: Request) => {
     // 3b. Cópia: abas de cadência e colunas do time das abas [Fila], numa transação.
     // O JSON vai como texto e vira jsonb no SQL (passar o objeto direto como jsonb faz o driver codificar duas vezes).
     const resultado = await sql.begin(async (tx) => {
-      let resumo: { carga_id?: number } | null = null;
+      let resumo: { carga_id?: number; avisos?: number } | null = null;
+      const datas: Datas = { avisos: [], envios: [] };
       if (corpo.grids) {
-        const payload = montarPayload(corpo.grids, corpo.lidaEm);
+        const payload = montarPayload(corpo.grids, corpo.lidaEm, datas);
+        if (datas.envios.length) {
+          await devolverDatasDeEnvio(tx, payload, datas);
+          etapa(t0, `ensaio desfeito: ${datas.envios.length} envios com data que não existe`);
+        }
         const payloadTexto = JSON.stringify(payload);
         etapa(t0, `payload montado, ${payloadTexto.length} caracteres; gravando`);
         const observacao = `Cópia diária da Central (chave ${rotina})` + (corpo.lidaEm ? `, leitura de ${corpo.lidaEm}` : "") +
@@ -289,6 +328,15 @@ Deno.serve(async (req: Request) => {
         const [linha] = await tx`
           select banco_central.carga_central_diaria((${payloadTexto}::text)::jsonb, ${observacao}::text) as r`;
         resumo = linha.r;
+      }
+      if (resumo?.carga_id && datas.avisos.length) {
+        await tx`
+          update banco_central.cargas
+             set resumo = jsonb_set(resumo, '{avisos}', coalesce(resumo -> 'avisos', '[]'::jsonb) || (${JSON.stringify(datas.avisos)}::text)::jsonb),
+                 situacao = case when situacao = 'ok' then 'com_aviso' else situacao end
+           where id = ${resumo.carga_id}::bigint`;
+        resumo.avisos = (resumo.avisos ?? 0) + datas.avisos.length;
+        etapa(t0, `${datas.avisos.length} datas que não existem no calendário`);
       }
       const filas: Record<string, unknown> = {};
       for (const aba of abasTime) {
