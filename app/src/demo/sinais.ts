@@ -25,8 +25,8 @@ export function comContagens(empresas: EmpresaMonitorada[], dia = "2026-12-15"):
   };
 }
 
-const semSinal = (nome: string, grupo = "prospeccao"): EmpresaMonitorada => ({ nome, setor: "Setor de exemplo", porte: "51-200", grupo, sinais: [] });
-const comSinal = (nome: string, sinais: Sinal[], grupo = "prospeccao"): EmpresaMonitorada => ({ ...semSinal(nome, grupo), sinais });
+const semSinal = (nome: string, grupo = "prospeccao", setor = "Setor de exemplo"): EmpresaMonitorada => ({ nome, setor, porte: "51-200", grupo, sinais: [] });
+const comSinal = (nome: string, sinais: Sinal[], grupo?: string, setor?: string): EmpresaMonitorada => ({ ...semSinal(nome, grupo, setor), sinais });
 
 const perfil = (n: number) => `https://www.linkedin.com/in/perfil-de-exemplo-100${n}`;
 
@@ -47,7 +47,7 @@ export const SINAIS_DEMO: SinaisDoDia = comContagens([
       codigo: "S01",
       subtipo: "outro_setor",
       data: "2026-10-01",
-      valido_ate: "2026-12-30",
+      valido_ate: "2026-12-16", // vence amanhã e não é o último sinal: a linha avisa (MOT-578)
       evidencia: perfil(2),
       pessoa: { nome: "Pessoa Exemplo Dois", cargo: "CMO de exemplo", linkedin: perfil(2) },
     },
@@ -66,6 +66,7 @@ export const SINAIS_DEMO: SinaisDoDia = comContagens([
     "Empresa Exemplo Delta",
     [{ codigo: "S21", subtipo: null, data: "2026-10-20", valido_ate: "2026-12-15", evidencia: "https://premio.exemplo.test/2026", pessoa: null }],
     "negociacao",
+    "Varejo de exemplo",
   ),
   comSinal("Empresa Exemplo Épsilon", [
     {
@@ -80,6 +81,6 @@ export const SINAIS_DEMO: SinaisDoDia = comContagens([
   semSinal("Água Exemplo Saneamento"),
   semSinal("Empresa Exemplo Capa"),
   semSinal("Empresa Exemplo de Nome Comprido Indústria e Comércio", "negociacao"),
-  semSinal("Empresa Exemplo Lambda"),
+  semSinal("Empresa Exemplo Delta", "prospeccao", "Educação de exemplo"), // o mesmo nome da outra: as duas mostram o setor
   semSinal("Empresa Exemplo Zeta", "negociacao"),
 ]);

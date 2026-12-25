@@ -4,6 +4,7 @@
 .mostrando-sinais { margin: 14px 0 0; font: var(--t-pequeno); color: var(--grafite); }
 .tabela-sinais { margin-top: 8px; min-width: 900px; }
 .tabela-sinais td.empresa { width: 24%; }
+.tabela-sinais td.empresa .setor { display: block; }
 .tabela-sinais td.num { white-space: nowrap; }
 .tabela-sinais .vence-logo { color: var(--painel-queda); font-weight: 700; }
 .link-sinal { display: inline-block; padding: 3px 0; }

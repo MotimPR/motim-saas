@@ -3,12 +3,15 @@ import { ErroDeLeitura, type Fonte } from "../fonte";
 import { Rolagem, Tabela } from "../painel/comum";
 import { ddmmaaaa, preencher } from "../painel/numeros";
 import {
+  avisoDosOutros,
+  comNomeRepetido,
   detalheDoSinal,
   diasAteVencer,
   filtrar,
   lerSinaisDoDia,
   linkDoPerfil,
   linkHttps,
+  nomeDaEmpresa,
   nomeDoGrupo,
   nomeDoSinal,
   opcoes,
@@ -19,20 +22,20 @@ import {
   temFiltro,
   temPrecisaoDeMes,
   TEXTOS_PADRAO,
+  textoDoVencimento,
   venceLogo,
   type EmpresaMonitorada,
   type Filtros,
   type PessoaDoSinal,
-  type Sinal,
   type SinaisDoDia,
   type Textos,
 } from "./sinais";
 import "./sinais.css";
 
 // O módulo Sinais (MOT-558; decisões do Felipe em 24/12/2026): todas as empresas monitoradas, as com sinal válido no
-// topo, com o último sinal de cada uma. Só ver e filtrar. Lê só por cockpit.ler_sinais (migração saas_sinais_1,
-// MOT-556), que já tira quem está bloqueado pela LGPD ou respondeu "não quero". Os filtros e a busca ficam só na memória
-// da página: nada vai para o endereço, o console nem o armazenamento do navegador.
+// topo, com o último sinal de cada uma e o aviso dos outros (MOT-578). Só ver e filtrar. Lê só por cockpit.ler_sinais
+// (migração saas_sinais_1, MOT-556), que já tira quem está bloqueado pela LGPD ou respondeu "não quero". Os filtros e a
+// busca ficam só na memória da página: nada vai para o endereço, o console nem o armazenamento do navegador.
 
 type Carga =
   | { tipo: "carregando" }
@@ -79,7 +82,8 @@ export function Sinais({ fonte, textos: T = TEXTOS_PADRAO }: { fonte: Fonte; tex
         {pronto ? <p className="dado">{preencher(T.validos_em, { dia: ddmmaaaa(pronto.dia) })}</p> : null}
       </div>
       {carga.tipo !== "pronto" ? (
-        <p className="painel-estado" role={carga.tipo === "carregando" || carga.tipo === "sem_resposta" ? undefined : "alert"}>
+        // A key troca o elemento quando a leitura termina: o leitor de tela anuncia o alerta que entra na página.
+        <p key={carga.tipo} className="painel-estado" role={carga.tipo === "carregando" ? undefined : "alert"}>
           {T[carga.tipo]}
         </p>
       ) : carga.sinais.empresas.length ? (
@@ -98,6 +102,7 @@ function Lista({ T, d }: { T: Textos; d: SinaisDoDia }) {
   const grupos = useMemo(() => opcoes(d.empresas.map((e) => new Set([nomeDoGrupo(T, e.grupo)]))), [T, d]);
   const tipos = useMemo(() => opcoes(d.empresas.map((e) => new Set(e.sinais.map((s) => nomeDoSinal(T, s.codigo))))), [T, d]);
   const visiveis = useMemo(() => filtrar(T, d.empresas, filtros), [T, d, filtros]);
+  const repetidas = useMemo(() => comNomeRepetido(T, d.empresas), [T, d]);
   const total = resumo.monitoradas;
   const mudar = (parte: Partial<Filtros>) => setFiltros((f) => ({ ...f, ...parte }));
   const limpar = () => {
@@ -170,7 +175,7 @@ function Lista({ T, d }: { T: Textos; d: SinaisDoDia }) {
         <Rolagem rotulo={T.lista}>
           <Tabela cabecas={T.colunas} classe="tabela-sinais">
             {visiveis.map((e, i) => (
-              <LinhaDaEmpresa key={i} T={T} dia={d.dia} e={e} tipo={filtros.tipo} />
+              <LinhaDaEmpresa key={i} T={T} dia={d.dia} e={e} tipo={filtros.tipo} repetida={repetidas.has(e)} />
             ))}
           </Tabela>
         </Rolagem>
@@ -181,13 +186,15 @@ function Lista({ T, d }: { T: Textos; d: SinaisDoDia }) {
   );
 }
 
-function LinhaDaEmpresa({ T, dia, e, tipo }: { T: Textos; dia: string; e: EmpresaMonitorada; tipo: string }) {
+function LinhaDaEmpresa({ T, dia, e, tipo, repetida }: { T: Textos; dia: string; e: EmpresaMonitorada; tipo: string; repetida: boolean }) {
   // Com o filtro de tipo, a linha mostra o último sinal daquele tipo.
   const s = sinaisDoTipo(T, e, tipo)[0];
-  const nome = e.nome?.trim() || T.falta_empresa;
+  const nome = nomeDaEmpresa(T, e);
+  const setor = repetida ? e.setor?.trim() || T.falta_setor : null;
   const empresa = (
     <td className="empresa">
       <strong>{nome}</strong>
+      {setor ? <span className="setor">{setor}</span> : null}
       <span className="pequeno">{nomeDoGrupo(T, e.grupo)}</span>
     </td>
   );
@@ -201,7 +208,7 @@ function LinhaDaEmpresa({ T, dia, e, tipo }: { T: Textos; dia: string; e: Empres
       </tr>
     );
   }
-  const outros = e.sinais.length - 1;
+  const outros = avisoDosOutros(T, dia, e.sinais.filter((x) => x !== s));
   const detalhe = detalheDoSinal(T, s);
   return (
     <tr>
@@ -209,7 +216,7 @@ function LinhaDaEmpresa({ T, dia, e, tipo }: { T: Textos; dia: string; e: Empres
       <td>
         {nomeDoSinal(T, s.codigo)}
         {detalhe ? <span className="pequeno">{detalhe}</span> : null}
-        {outros ? <span className="pequeno">{outros === 1 ? T.mais_um : preencher(T.mais, { n: numero(outros) })}</span> : null}
+        {outros ? <span className={"pequeno" + (outros.venceLogo ? " vence-logo" : "")}>{outros.texto}</span> : null}
       </td>
       <td>{s.pessoa ? <Pessoa T={T} p={s.pessoa} /> : <span className="sem-dado-celula">{T.sinal_da_empresa}</span>}</td>
       <td className="num">
@@ -218,7 +225,7 @@ function LinhaDaEmpresa({ T, dia, e, tipo }: { T: Textos; dia: string; e: Empres
       </td>
       <td className="num">
         {ddmmaaaa(s.valido_ate)}
-        {venceLogo(dia, s) ? <span className="pequeno vence-logo">{textoDoVencimento(T, dia, s)}</span> : null}
+        {venceLogo(dia, s) ? <span className="pequeno vence-logo">{textoDoVencimento(T, diasAteVencer(dia, s))}</span> : null}
       </td>
       <td>
         <LinkExterno
@@ -226,17 +233,15 @@ function LinhaDaEmpresa({ T, dia, e, tipo }: { T: Textos; dia: string; e: Empres
           url={s.evidencia}
           abrir={linkHttps}
           texto={T.ver_prova}
-          rotulo={preencher(T.ver_prova_de, { sinal: nomeDoSinal(T, s.codigo), empresa: nome })}
+          rotulo={preencher(T.ver_prova_de, {
+            sinal: nomeDoSinal(T, s.codigo),
+            empresa: setor ? preencher(T.empresa_e_setor, { empresa: nome, setor }) : nome,
+          })}
           falta={T.falta_prova}
         />
       </td>
     </tr>
   );
-}
-
-function textoDoVencimento(T: Textos, dia: string, s: Sinal): string {
-  const n = diasAteVencer(dia, s);
-  return n === 0 ? T.vence_hoje : n === 1 ? T.vence_amanha : preencher(T.vence_em, { n: numero(n) });
 }
 
 function Pessoa({ T, p }: { T: Textos; p: PessoaDoSinal }) {
