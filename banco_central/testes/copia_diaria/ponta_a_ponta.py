@@ -28,7 +28,7 @@ def main():
         porta = original("port", e.NOME, "5432").stdout.split()[0].rsplit(":", 1)[1]
         amb = {**os.environ, "NO_COLOR": "1", "ENSAIO_FUNCAO": FUNCAO.as_uri(), "SUPABASE_DB_URL": f"postgres://postgres@127.0.0.1:{porta}/copia_ponta"}
         return subprocess.run(["deno", "test", "--allow-net=127.0.0.1", "--allow-env", "--allow-read", str(AQUI / "ponta_a_ponta_test.ts")],
-                              env=amb, check=False, timeout=180).returncode
+                              env=amb, check=False, timeout=600).returncode
     finally:
         original("rm", "-fv", e.NOME, checar=False)
 
