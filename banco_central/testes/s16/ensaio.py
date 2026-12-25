@@ -93,7 +93,12 @@ select id, 'portal_solides', 'aurora', 'Aurora', 'confirmada', 'x', now() from b
 CONTATO_TITULO = "regexp_replace(r.titulo, c_anos, '', 'g') ~* c_contato"
 CONTATO_CIDADE = "coalesce(r.cidade, '') ~* (c_contato || '|[0-9]')"
 CONTATO = CONTATO_TITULO + " or " + CONTATO_CIDADE
-INTEIRA = "l.fonte = e.fonte and l.inteira"
+LIDA = "coalesce(x.situacao, 'falhou') = 'lida' and not array"
+ABERTOS = "v_recusadas) i where not i.inteira)"
+FIM = "       and not exists (select 1 from sinal_evidencias e join abertos a on a.empresa_id = g.empresa_id and a.fonte = e.fonte\n"
+DO_ENDERECO = "                         and s16_link_valido(e.fonte, a.identificador, case when e.fonte = 'portal_solides' then regexp_replace(e.url, '^.*/', '') end, e.url)\n"
+NO_AR = "where v_no_ar ? (y.empresa_id || '|' || x.url) and x.excluido_em is null\n"
+TROCA = " and g.situacao <> 'descartado'\n     and (g.detalhes ->> 'ultima_vez_vista')::date = v_lido and e.url <> g.evidencia_url;"
 SEGURA = "(v_motivo = 'fora_do_brasil' and r.pais ~ '^[A-Z]{2}$' and r.pais <> 'BR') is not true"
 TRAVA = "  perform pg_advisory_xact_lock(hashtextextended('s16_carga', 0));"
 CONFIRMADA = "l.fonte = r.fonte and l.identificador = r.identificador and l.situacao = 'confirmada' and l.excluido_em is null"
@@ -172,11 +177,12 @@ M = [
     ("campo a mais fica guardado", "l2", "              r.link, v_trecho, jsonb_strip_nulls(jsonb_build_object(", "              r.link, v_trecho, coalesce((select jsonb_object_agg(k, w) from jsonb_each(v_vagas -> (r.o::int - 1)) z(k, w) where k in ('recrutador', 'email')), '{}') || jsonb_strip_nulls(jsonb_build_object("),
     ("nunca encerra", "e1", "where g.codigo_sinal = 'S16' and (g.detalhes ->> 'ultima_vez_vista')::date < v_lido", "where false"),
     ("encerra e deixa a validade", "e1", "set valido_ate = p_dia - 1, detalhes", "set detalhes"),
-    ("fonte recusada encerra", "e2", INTEIRA + ")", "l.fonte = e.fonte)"),
-    ("encerra sem olhar a leitura", "e2", "       and not exists (select 1 from sinal_evidencias e where e.sinal_id = g.id\n                         and not exists (select 1 from s16_leitura_das_contas(v_leituras, v_recusadas) l\n                                          where l.empresa_id = g.empresa_id and l.fonte = e.fonte and l.inteira))", ""),
-    ("a prova excluída não segura o sinal", "e6", "sinal_evidencias e where e.sinal_id = g.id\n", "sinal_evidencias e where e.sinal_id = g.id and e.excluido_em is null\n"),
+    ("fonte recusada encerra", "e2", LIDA, "x.situacao is not null and not array"),
+    ("endereço fora do lote encerra", "e2", LIDA, LIDA.replace("falhou", "lida")),
+    ("encerra sem olhar a leitura", "e2", FIM, FIM.replace("a.empresa_id = g.empresa_id", "false")),
+    ("a prova excluída não segura o sinal", "e6", "                        where e.sinal_id = g.id)), v_lido);", "                        where e.sinal_id = g.id and e.excluido_em is null)), v_lido);"),
     ("leitura de outra empresa vale", "e2", "and coalesce(e ->> 'identificador', l.identificador) = l.identificador", ""),
-    ("uma fonte lida basta", "e3", "l.empresa_id = g.empresa_id and " + INTEIRA, "l.empresa_id = g.empresa_id and l.inteira"),
+    ("uma fonte lida basta", "e3", ABERTOS, "v_recusadas) i where not i.inteira and i.fonte = 'portal_solides')"),
     ("a leitura da fonte vence a da lista", "e3", "order by e ->> 'identificador' nulls last limit 1", "order by e ->> 'identificador' nulls first limit 1"),
     ("a vaga que volta não reabre", "e4", "when g.detalhes ? 'acompanhava' then 'acompanhar' else 'novo' end", "else g.situacao end"),
     ("quem volta perde o acompanhar", "e7", "when g.detalhes ? 'acompanhava' then 'acompanhar' else 'novo' end", "else 'novo' end"),
@@ -191,7 +197,8 @@ M = [
     ("empate pela mais antiga", "p1", "x.data desc, x.id) = 1", "x.data, x.id) = 1"),
     ("um 15 para o pool inteiro", "p1", "row_number() over (partition by x.empresa_id", "row_number() over (partition by true"),
     ("encerrada segura os 15", "p1", "and x.excluido_em is null and x.situacao not in ('descartado', 'expirado')\n             and x.valido_ate >= v_hoje) a", "and x.excluido_em is null) a"),
-    ("falha vira zero vaga", "t1", "when 'falhou' then 'site_falhou'", "when 'falhou' then 'lista_zero_vaga'"),
+    ("falha vira zero vaga", "t1", "bool_and(i.inteira) inteira", "true inteira"),
+    ("quem recusou conta como falha", "t1", " when l.recusou then 'site_recusou'", ""),
     ("não achada conta como não tem vaga", "t1", "    when 'lista_zero_vaga' then 'nao_tem_vaga'", "    when 'lista_zero_vaga' then 'nao_tem_vaga' when 'pagina_nao_achada' then 'nao_tem_vaga'"),
     ("lote antigo escreve por cima", "t1", " and t.lida_em <= v_lido\n", "\n"),
     ("a última lista some na falha", "t1", "case when a.vagas is not null then v_lido else t.ultima_lista_em end", "case when a.vagas is not null then v_lido end"),
@@ -222,23 +229,43 @@ M = [
     ("recusada segura a fonte toda", "b2", "then r.identificador else '' end);", "then '' else '' end);"),
     ("sem endereço legível, encerra", "b2", "array['|', l.fonte || '|', l.fonte || '|' || l.identificador]", "array['|', l.fonte || '|' || l.identificador]"),
     ("sem a fonte, encerra", "b2", "array['|', l.fonte || '|', ", "array[l.fonte || '|', "),
-    ("recusada conta como não tem vaga", "b2", "when l.inteira then 'lista_zero_vaga' else 'site_falhou' end", "else 'lista_zero_vaga' end"),
-    ("recusada conta zero vaga", "b2", "l.situacao = 'lida' and (v.n > 0 or l.inteira) then", "l.situacao = 'lida' then"),
+    ("recusada conta como não tem vaga", "b2", "bool_and(i.inteira) inteira", "bool_and(coalesce(i.situacao, 'falhou') = 'lida') inteira"),
+    ("recusada conta zero vaga", "b2", "when v.n > 0 then v.n when l.inteira then 0 end::int vagas", "when true then coalesce(v.n, 0) end::int vagas"),
     ("data que não existe derruba o lote", "d4", "            and pg_input_is_valid(coalesce(r.publicada, '2000-01-01'), 'date')) is not true", "            ) is not true"),
     ("dia da leitura que não existe repete o texto", "d4", " or not pg_input_is_valid(p ->> 'lido_em', 'date') then", " then"),
-    ("a tela fica com o link antigo", "v1", "     and (g.detalhes ->> 'ultima_vez_vista')::date = v_lido and not v_no_ar ? g.evidencia_url;", "     and false;"),
-    ("o link vai e volta", "v1", " and not v_no_ar ? g.evidencia_url;", ";"),
-    ("lote antigo troca o link", "v1", "     and (g.detalhes ->> 'ultima_vez_vista')::date = v_lido and not", "     and not"),
-    ("entra a republicada mais velha", "v1", "order by x.sinal_id, x.data_lida desc, x.id) e", "order by x.sinal_id, x.data_lida, x.id) e"),
-    ("a prova excluída vai para a tela", "v1", "where v_no_ar ? x.url and x.excluido_em is null order by", "where v_no_ar ? x.url order by"),
+    ("a tela fica com o link antigo", "v1", TROCA, TROCA.replace("e.url <> g.evidencia_url", "false")),
+    ("o link vai e volta", "v1", "x.url = y.evidencia_url desc, ", ""),
+    ("regrava o link igual", "r1", TROCA, TROCA.replace(" and e.url <> g.evidencia_url", "")),
+    ("lote antigo troca o link", "v1", TROCA, " and g.situacao <> 'descartado' and e.url <> g.evidencia_url;"),
+    ("entra a republicada mais velha", "v1", "desc, x.data_lida desc, x.id) e", "desc, x.data_lida, x.id) e"),
+    ("a prova excluída vai para a tela", "v1", NO_AR, NO_AR.replace(" and x.excluido_em is null", "")),
     ("a fonte não acompanha o link", "v3", "set fonte = e.fonte, evidencia_url", "set evidencia_url"),
     ("o trecho não acompanha o link", "v1", "evidencia_url = e.url, evidencia_trecho = e.trecho,", "evidencia_url = e.url,"),
-    ("o endereço não acompanha o link", "v2", "detalhes = (g.detalhes - 'numero') || (v_no_ar -> e.url)", "detalhes = g.detalhes"),
+    ("o endereço não acompanha o link", "v2", "detalhes = (g.detalhes - 'numero') || (v_no_ar -> (g.empresa_id || '|' || e.url))", "detalhes = g.detalhes"),
     ("o número antigo fica", "v3", "(g.detalhes - 'numero') || (v_no_ar", "g.detalhes || (v_no_ar"),
     ("a fonte antiga some", "v3", "array_remove(g.fontes_extra || g.fonte, e.fonte)", "array_remove(g.fontes_extra, e.fonte)"),
     ("recusar tira o sinal de outra fonte", "k1", "              and s.fonte = l.fonte and s.detalhes", "              and s.detalhes"),
     ("recusar tira o sinal de outro endereço", "u1", " and s.detalhes ->> 'identificador' = l.identificador),", "),"),
     ("chave de outra conta derruba o lote", "j2", "      on conflict (chave_dedup) where excluido_em is null do nothing\n", ""),
+    ("a vaga de outra conta conta como no ar", "v4", NO_AR, "where exists (select 1 from jsonb_object_keys(v_no_ar) k where k like '%|' || x.url) and x.excluido_em is null\n"),
+    ("o endereço de outra conta segura o sinal", "v5", "a.empresa_id = g.empresa_id and a.fonte", "a.fonte"),
+    ("a prova excluída fica na tela", "v6", " and e.url <> g.evidencia_url;", " and not v_no_ar ? (g.empresa_id || '|' || g.evidencia_url);"),
+    ("a troca de link mexe no descartado", "v7", TROCA, TROCA.replace(" and g.situacao <> 'descartado'", "")),
+    ("a troca de link pula o enviado", "v7", TROCA, TROCA.replace("<> 'descartado'", "not in ('descartado', 'enviado')")),
+    ("a troca de link pula o aprovado", "v7", TROCA, TROCA.replace("<> 'descartado'", "not in ('descartado', 'aprovado')")),
+    ("a vaga da prova excluída segura e reabre", "v8", "elsif s.prova_excluida then", "elsif false then"),
+    ("toda prova conta como excluída", "r1", "v.excluido_em is not null prova_excluida", "true prova_excluida"),
+    ("a recusada de um endereço segura o outro", "e8", DO_ENDERECO, ""),
+    ("a prova de um endereço recusado segura", "e8", ABERTOS, ABERTOS[:-1] + " union all select l.empresa_id, l.fonte, l.identificador from s16_ligacoes l where l.situacao = 'recusada')"),
+    ("um endereço lido basta para dizer que não tem vaga", "e8", "bool_and(i.inteira) inteira", "bool_or(i.inteira) inteira"),
+    ("um endereço que falhou não conta", "t1", "bool_and(i.inteira) inteira", "bool_and(i.inteira) filter (where i.situacao = 'lida') inteira"),
+    ("a falha esconde a vaga vista", "t2", "case when v.n > 0 then 'lista_com_vagas'", "case when v.n > 0 and l.inteira then 'lista_com_vagas'"),
+    ("a recusa esconde a vaga vista", "t2", "case when v.n > 0 then 'lista_com_vagas' when l.recusou then 'site_recusou'", "case when l.recusou then 'site_recusou' when v.n > 0 then 'lista_com_vagas'"),
+    ("a leitura parcial perde a contagem", "t2", "case when v.n > 0 then v.n when l.inteira then 0 end", "case when l.inteira then coalesce(v.n, 0) end"),
+    ("o lote vencido reabre", "e9", " or v_ate < v_hoje then g.situacao", " then g.situacao"),
+    ("o lote vencido apaga o acompanhar", "e9", "case when g.situacao = 'expirado' and v_ate < v_hoje then '{encerrada_em}' else", "case when false then '{encerrada_em}' else"),
+    ("o lote vencido repetido regrava", "e9", "v_ate < v_hoje then '{encerrada_em}' else", "v_ate < v_hoje then '{}' else"),
+    ("contato no nome da empresa passa", "n2", " and c.nome_na_fonte !~* c_contato", ""),
 ]
 
 
