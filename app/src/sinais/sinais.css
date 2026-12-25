@@ -4,8 +4,13 @@
 .mostrando-sinais { margin: 14px 0 0; font: var(--t-pequeno); color: var(--grafite); }
 .tabela-sinais { margin-top: 8px; min-width: 900px; }
 .tabela-sinais td.empresa { width: 24%; }
-.tabela-sinais td.empresa .setor { display: block; }
+.tabela-sinais td.empresa .distincao { display: block; }
 .tabela-sinais td.num { white-space: nowrap; }
+/* O aviso dos outros sinais é o botão que abre todos; a seta é a mesma do .detalhe. */
+.abre-sinais { display: flex; gap: 8px; width: fit-content; margin: 3px 0 0; padding: 3px 0; border: 0; background: none; font: inherit; color: var(--grafite); text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.abre-sinais:focus-visible { outline-offset: 0; } /* o contorno não cobre o nome do sinal */
+.abre-sinais::after { content: ""; flex: none; width: 8px; height: 8px; margin: 3px 2px 0; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
+.abre-sinais[aria-expanded="true"]::after { transform: translateY(4px) rotate(-135deg); }
 .tabela-sinais .vence-logo { color: var(--painel-queda); font-weight: 700; }
 .link-sinal { display: inline-block; padding: 3px 0; }
 .link-sinal:only-child { margin-top: -3px; }
@@ -14,5 +19,6 @@
   /* No celular, a empresa e o último sinal cabem na tela; o resto rola para o lado, com a empresa parada. */
   .tabela-sinais { min-width: 800px; }
   .tabela-sinais th:first-child, .tabela-sinais td.empresa { position: sticky; left: 0; width: 132px; background: var(--branco); overflow-wrap: anywhere; }
-  .sinais .rolagem { scroll-padding-left: 140px; } /* o link com foco não fica atrás da empresa */
+  .sinais .rolagem { scroll-padding-left: 140px; container-type: inline-size; } /* o link com foco não fica atrás da empresa */
+  .abre-sinais { max-width: calc(100cqi - 132px); } /* o aviso comprido quebra linha no espaço ao lado da empresa */
 }
