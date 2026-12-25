@@ -37,4 +37,4 @@ it("nenhuma frase das telas está escrita no código", async () => {
   const tudo = vistas.join("\n");
   expect(tudo).toContain("⟦");
   expect(originais.filter((p) => tudo.includes(p))).toEqual([]);
-});
+}, 90000); // percorre todas as telas: 22 s com a máquina ocupada

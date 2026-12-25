@@ -45,7 +45,7 @@ describe("lista", () => {
     escrever(T.lista.busca, "jornalista le");
     expect(within(tabela).getAllByRole("link").map((l) => l.textContent)).toEqual([NO_AR]);
     fireEvent.click(screen.getByRole("tab", { name: /^Fichas/ }));
-    expect(screen.getByRole("table", { name: T.lista.abas.fichas }).textContent).toContain(T.ficha.faltas.prova);
+    expect(screen.getByRole("table", { name: T.lista.abas.fichas }).textContent).toContain("Prova");
   });
 
   it("banco sem o módulo: diz isso e deixa tentar de novo", async () => {

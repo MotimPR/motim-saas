@@ -26,18 +26,20 @@ export interface Contexto {
   hoje: string;
 }
 
+const pagos = (c: Campos) => links(c.corpo ?? "").some((l) => /(?:^|\s)sponsored(?:\s|$)/.test(l.rel));
+// Link marcado como pago pede a declaração ao leitor, mesmo que ninguém tenha descrito a relação.
+const comercial = (c: Campos) => Boolean(c.relacao_comercial?.trim()) || pagos(c);
+
 /** O que as provas, as imagens e os links registrados dizem à checagem. */
 export function fichaDaChecagem(c: Campos, x: Pick<Contexto, "aberto" | "links" | "numeros" | "enderecos">): FichaDaChecagem {
   const { aberto, numeros } = x;
-  const pagos = links(c.corpo ?? "").filter((l) => /(?:^|\s)sponsored(?:\s|$)/.test(l.rel)).map((l) => l.href);
   return {
     ...(aberto.ficha?.tipo_texto && { tipo: aberto.ficha.tipo_texto }),
     provas: numeros.filter((n) => !n.exemplo_de_conta && !n.falta.length).map((n) => ({ numero: n.valor, fonte: n.fonte_nome ?? "", case: n.fonte_tipo === "cliente", autorizada: true })),
     exemplos: numeros.filter((n) => n.exemplo_de_conta).map((n) => n.valor),
     imagens: Object.fromEntries(aberto.imagens.filter((i) => i.origem_tipo && (i.origem || i.origem_tipo === "propria")).map((i) => [i.caminho, i.origem || i.origem_tipo!])),
     entradas: x.links.filter((l) => l.vai_na_publicacao).map((l) => x.enderecos.get(l.de_texto) ?? l.de_endereco ?? "").filter(Boolean),
-    // Link marcado como pago pede a declaração ao leitor, mesmo que ninguém tenha descrito a relação.
-    relacaoComercial: Boolean(c.relacao_comercial?.trim()) || pagos.length > 0,
+    relacaoComercial: comercial(c),
     autorOk: Boolean(c.autor) && aberto.autorizacoes.some((a) => a.autor === c.autor),
   };
 }
@@ -50,10 +52,16 @@ export function checarTexto(c: Campos, modo: Modo, x: Contexto): Item[] {
   const post = postDoSite(c, novo ? { publicado: x.hoje, atualizado: x.hoje } : { ...texto, atualizado: modo === "texto" ? x.hoje : texto.atualizado });
   // A imagem que ainda está só aqui não está no índice do site: ela vai junto na publicação.
   const site = x.indice.arquivos ? { ...x.indice, arquivos: [...x.indice.arquivos, ...imagens.map((i) => i.caminho)] } : x.indice;
-  const itens = checar({
-    slug: texto.endereco ?? "", post, site, situacao, anterior, hoje: x.hoje, ficha: fichaDaChecagem(c, x),
+  const conferir = (como: "novo" | "correcao" | "atualizacao") => checar({
+    slug: texto.endereco ?? "", post, site, situacao: como, anterior, hoje: x.hoje, ficha: fichaDaChecagem(c, x),
     medidas: Object.fromEntries(imagens.filter((i) => i.largura && i.altura).map((i) => [i.caminho, { largura: i.largura!, altura: i.altura! }])),
   }).itens;
+  let itens = conferir(situacao);
+  // A correção pequena compara com o texto no ar usando a mesma ficha. Se a relação comercial nasceu nesta edição, a falta da
+  // declaração pareceria antiga e só avisaria: aqui ela barra, como na mudança de conteúdo.
+  if (situacao === "correcao" && comercial(c) && !(x.noAr && comercial(x.noAr))) {
+    itens = [...conferir("atualizacao").filter((i) => i.regra === "comercial"), ...itens.filter((i) => i.regra !== "comercial")];
+  }
   // Sem endereço, a frase da regra de formato confunde: a falta tem frase própria.
   return texto.endereco ? itens : [{ nivel: "barra", regra: "endereco", chave: "endereco:falta", mensagem: "Falta o endereço do texto, em Detalhes." }, ...itens.filter((i) => !i.mensagem.includes('o endereço ""'))];
 }

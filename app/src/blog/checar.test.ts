@@ -62,6 +62,11 @@ describe("a checagem dentro do SaaS", () => {
     const { x, campos } = await contexto("Como escolher um porta-voz");
     const pago = { ...campos, corpo: `${campos.corpo}\n<p>Veja a <a href="https://exemplo.test/" rel="sponsored">ferramenta</a>.</p>` };
     expect(barra(checarTexto(pago, "correcao", x))).toContain("comercial");
+    expect(barra(checarTexto(pago, "texto", x))).toContain("comercial");
+    expect(barra(checarTexto({ ...campos, relacao_comercial: "Troca de serviço" }, "correcao", x))).toContain("comercial");
+    // Dita ao leitor, passa. E a relação que já estava no texto no ar só avisa na correção.
+    expect(barra(checarTexto({ ...pago, corpo: `${pago.corpo}\n<p>Conteúdo patrocinado por Marca Exemplo.</p>` }, "correcao", x))).not.toContain("comercial");
+    expect(barra(checarTexto({ ...pago, titulo: "Outro" }, "correcao", { ...x, noAr: pago }))).not.toContain("comercial");
   });
 });
 

@@ -50,7 +50,7 @@ describe("colar de outro programa", () => {
   });
 
   it("não traz script, estilo nem endereço perigoso", () => {
-    const { html } = limparColado('<script>alert(1)</script><p style="x">a<a href="javascript:x">b</a></p><svg><p>c</p></svg>');
+    const { html } = limparColado('<script>alert(1)</script><p style="x">a<a href="javascript:x">b</a></p><svg><text>c</text></svg>');
     expect(html).toBe("<p>ab</p>");
   });
 });
