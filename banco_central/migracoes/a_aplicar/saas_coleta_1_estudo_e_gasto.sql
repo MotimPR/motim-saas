@@ -22,6 +22,7 @@
 -- As regras do dinheiro que já valem aqui:
 --   a. A aprovação é de um estudo, de uma estimativa e de um teto. Estimativa nova pede OK novo.
 --   b. Aprovar e iniciar conferem o mês: o gasto, mais o que os outros estudos aprovados ainda podem gastar, mais este teto.
+--      Iniciar confere também o preço: se a reserva de uma operação subiu depois da estimativa, pede estimativa nova.
 --   c. Uma conta de cada vez: a trava é a linha de coleta.config, então cada aprovação enxerga a anterior.
 --
 -- A tabela sai pronta para usar, mas vazia: sem linha em coleta.acessos ninguém entra, e sem fornecedor em coleta.config e
@@ -234,6 +235,9 @@ end $$;
 create trigger eventos_so_cresce before update or delete on coleta.eventos for each row execute function coleta_interno.so_cresce();
 create trigger estimativas_so_cresce before update or delete on coleta.estimativas for each row execute function coleta_interno.so_cresce();
 create trigger aprovacoes_so_cresce before update or delete on coleta.aprovacoes for each row execute function coleta_interno.so_cresce();
+create trigger eventos_sem_truncate before truncate on coleta.eventos for each statement execute function coleta_interno.so_cresce();
+create trigger estimativas_sem_truncate before truncate on coleta.estimativas for each statement execute function coleta_interno.so_cresce();
+create trigger aprovacoes_sem_truncate before truncate on coleta.aprovacoes for each statement execute function coleta_interno.so_cresce();
 
 -- 3. O plano: o que o estudo vai perguntar -----------------------------------------------------------------------------
 
@@ -376,7 +380,7 @@ declare cfg coleta.config; e coleta.estudos; v_est bigint; v_tarefas integer; v_
 begin
   perform coleta_interno.exigir(2);
   perform coleta_interno.exigir_isolamento();
-  select * into cfg from coleta.config for update;
+  select * into strict cfg from coleta.config for update;
   select * into e from coleta.estudos where id = p_estudo for update;
   if not found then raise exception 'coleta: estudo % inexistente', p_estudo using errcode = '22023'; end if;
   if e.situacao not in ('rascunho', 'estimado', 'parado') then
@@ -407,6 +411,9 @@ begin
     into v_tarefas, v_pagas, v_chamadas, v_esperado, v_maximo, v_precos
     from coleta.tarefas t join coleta.operacoes o on o.fornecedor = t.fornecedor and o.operacao = t.operacao
    where t.estudo_id = e.id and t.situacao <> 'encerrada';
+  -- para cima, nas 4 casas da tabela: o que se devolve é o que fica gravado, e custo pequeno não vira zero
+  v_esperado := round(ceil(v_esperado * 10000) / 10000, 4);
+  v_maximo := round(ceil(v_maximo * 10000) / 10000, 4);
 
   insert into coleta.estimativas (estudo_id, numero, tarefas, tarefas_pagas, chamadas_max, custo_esperado_usd, custo_maximo_usd, precos, criada_por)
   select e.id, coalesce(max(s.numero), 0) + 1, v_tarefas, v_pagas, v_chamadas, v_esperado, v_maximo, v_precos, auth.uid()
@@ -430,7 +437,7 @@ begin
   perform coleta_interno.exigir(3);
   perform coleta_interno.exigir_isolamento();
   -- a fila do dinheiro: uma conta de cada vez, para cada aprovação enxergar a anterior
-  select * into cfg from coleta.config for update;
+  select * into strict cfg from coleta.config for update;
   select * into e from coleta.estudos where id = p_estudo for update;
   if not found then raise exception 'coleta: estudo % inexistente', p_estudo using errcode = '22023'; end if;
   if e.situacao not in ('estimado', 'parado') then
@@ -440,6 +447,7 @@ begin
     raise exception 'coleta: a estimativa % não é a vigente do estudo %', p_estimativa, p_estudo using errcode = '22023';
   end if;
   select * into s from coleta.estimativas where id = p_estimativa;
+  p_teto_usd := trunc(p_teto_usd, 4);  -- as casas da tabela, para baixo: nunca se grava um teto maior que o OK dado
   if p_teto_usd is null or not (p_teto_usd > 0 and p_teto_usd <= s.custo_maximo_usd) then
     raise exception 'coleta: o teto tem de ser maior que zero e de no máximo %', s.custo_maximo_usd using errcode = '22023';
   end if;
@@ -473,7 +481,7 @@ declare cfg coleta.config; e coleta.estudos; s coleta.estimativas; a coleta.apro
 begin
   perform coleta_interno.exigir(2);
   perform coleta_interno.exigir_isolamento();
-  select * into cfg from coleta.config for update;
+  select * into strict cfg from coleta.config for update;
   select * into e from coleta.estudos where id = p_estudo for update;
   if not found then raise exception 'coleta: estudo % inexistente', p_estudo using errcode = '22023'; end if;
   if e.situacao not in ('estimado', 'aprovado', 'parado') then
@@ -489,6 +497,12 @@ begin
     -- o mês já passou do limite: nem o que custa zero volta a rodar sem alguém olhar
     v_motivo := 'limite_mensal';
     v_detalhe := jsonb_build_object('limite_usd', cfg.limite_mensal_usd, 'gasto_do_mes_usd', v_gasto);
+  elsif exists (select 1 from coleta.tarefas t join coleta.operacoes o on o.fornecedor = t.fornecedor and o.operacao = t.operacao
+                 where t.estudo_id = e.id and t.situacao <> 'encerrada'
+                   and o.reserva_usd > coalesce((s.precos ->> (t.fornecedor || '/' || t.operacao))::numeric, -1)) then
+    -- o preço subiu depois da conta: vale para o estudo de custo zero e para o aprovado. Preço que cai não atrapalha
+    v_motivo := 'preco_mudou';
+    v_detalhe := jsonb_build_object('estimativa', e.estimativa_id);
   elsif s.custo_maximo_usd > 0 then
     select * into a from coleta.aprovacoes x where x.estimativa_id = e.estimativa_id;
     if not found then
@@ -513,7 +527,7 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 comment on function coleta.iniciar(bigint) is
-  'Põe o estudo para rodar, ou retoma o que parou. Estudo com custo só roda com a aprovação da estimativa vigente e se ainda couber no mês; senão recusa, registra o motivo e devolve ok = false. Até a parte 2 existir, rodando só quer dizer liberado: ninguém busca nada.';
+  'Põe o estudo para rodar, ou retoma o que parou. Estudo com custo só roda com a aprovação da estimativa vigente e se ainda couber no mês, e nenhum roda se o preço subiu depois da estimativa (preco_mudou: planejar de novo; o aprovado, parar antes); senão recusa, registra o motivo e devolve ok = false. Até a parte 2 existir, rodando só quer dizer liberado: ninguém busca nada.';
 
 create function coleta.parar(p_estudo bigint) returns void
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$

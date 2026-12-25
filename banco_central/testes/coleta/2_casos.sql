@@ -5,13 +5,13 @@
 
 -- a1: ninguém tem privilégio em tabela nem em sequência; toda tabela com RLS ligada e forçada; nenhuma regra de RLS
 do $c$ declare f text := ''; n int; begin perform teste.zera();
-  select count(*) into n from pg_class c where c.relnamespace = 'coleta'::regnamespace and c.relkind = 'r';
-  f := f || teste.v(n = 11, 'esperava 11 tabelas em coleta, achei ' || n);
+  select count(*) into n from pg_class c where c.relnamespace = 'coleta'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f');
+  f := f || teste.v(n = 11, 'esperava só as 11 tabelas em coleta (e nenhuma view), achei ' || n);
   select count(*) into n from pg_class c where c.relnamespace = 'coleta_interno'::regnamespace and c.relkind in ('r', 'v', 'm', 'S');
   f := f || teste.v(n = 0, 'coleta_interno não devia ter tabela');
   select count(*) into n from pg_class c, unnest(array['public', 'anon', 'authenticated', 'service_role']) r(papel),
          unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) p(priv)
-   where c.relnamespace = 'coleta'::regnamespace and c.relkind = 'r' and has_table_privilege(r.papel, c.oid, p.priv);
+   where c.relnamespace = 'coleta'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f') and has_table_privilege(r.papel, c.oid, p.priv);
   f := f || teste.v(n = 0, n || ' privilégios de tabela sobrando');
   select count(*) into n from pg_class c, unnest(array['public', 'anon', 'authenticated', 'service_role']) r(papel),
          unnest(array['USAGE', 'SELECT', 'UPDATE']) p(priv)
@@ -159,8 +159,8 @@ do $c$ declare f text := ''; e bigint; s1 bigint; s2 bigint; begin perform teste
   perform teste.anota('b4', f);
 exception when others then perform teste.anota('b4', 'erro: ' || sqlerrm); end $c$;
 
--- b7: aprovação, estimativa e evento só crescem: nem o dono altera ou apaga
-do $c$ declare f text := ''; e bigint; begin perform teste.zera();
+-- b7: aprovação, estimativa e evento só crescem: nem o dono altera, apaga ou esvazia
+do $c$ declare f text := ''; e bigint; t text; m text; begin perform teste.zera();
   e := teste.estudo(1, 3);
   f := f || teste.v(teste.cod('postgres', 'update coleta.aprovacoes set teto_usd = 999') = '55000', 'mudou a aprovação');
   f := f || teste.v(teste.cod('postgres', 'delete from coleta.aprovacoes') = '55000', 'apagou a aprovação');
@@ -168,6 +168,12 @@ do $c$ declare f text := ''; e bigint; begin perform teste.zera();
   f := f || teste.v(teste.cod('postgres', 'delete from coleta.estimativas') = '55000', 'apagou a estimativa');
   f := f || teste.v(teste.cod('postgres', 'delete from coleta.eventos') = '55000', 'apagou evento');
   f := f || teste.v(teste.cod('postgres', $q$update coleta.eventos set tipo = 'aprovado'$q$) = '55000', 'mudou evento');
+  -- pela mensagem, e não só pelo código: o cascade também passa pelas tabelas que apontam para esta
+  foreach t in array array['aprovacoes', 'estimativas', 'eventos'] loop
+    m := null;
+    begin execute format('truncate coleta.%I cascade', t); exception when others then m := sqlerrm; end;
+    f := f || teste.v(m like 'coleta: ' || t || ' só cresce%', 'esvaziou ' || t || ': ' || coalesce(m, 'sem erro'));
+  end loop;
   perform teste.anota('b7', f);
 exception when others then perform teste.anota('b7', 'erro: ' || sqlerrm); end $c$;
 
@@ -261,7 +267,7 @@ do $c$ declare f text := ''; a bigint; b bigint; j jsonb; begin perform teste.ze
 exception when others then perform teste.anota('g1', 'erro: ' || sqlerrm); end $c$;
 
 -- h1: transições que não existem são recusadas; cancelar encerra as tarefas do plano
-do $c$ declare f text := ''; e bigint; begin perform teste.zera();
+do $c$ declare f text := ''; e bigint; s bigint; begin perform teste.zera();
   perform teste.sou('pede@motim.cc');
   e := coleta.pedir_estudo('por_nome', 'Rascunho', '2026-01-01', '2026-12-31', '["Marca Alfa"]',
                            '[{"marca": 0, "termo": "marca alfa", "tipo": "nome", "busca": "noticias", "janelas": "unica", "paginas": 1}]');
@@ -278,10 +284,16 @@ do $c$ declare f text := ''; e bigint; begin perform teste.zera();
   f := f || teste.v((select situacao from coleta.estudos where id = e) = 'cancelado' and (select desfecho = 'cancelada' and encerrada_em is not null from coleta.tarefas where estudo_id = e), 'o cancelamento');
   f := f || teste.v(teste.cod('pede@motim.cc', format('select coleta.cancelar(%s)', e)) = '55000', 'cancelou duas vezes');
   f := f || teste.v(teste.cod('pede@motim.cc', format('select coleta.iniciar(%s)', e)) = '55000', 'iniciou estudo cancelado');
+  e := teste.estudo(1, 3, null, 'aprovado');
+  f := f || teste.v(teste.cod('pede@motim.cc', format('select coleta.planejar(%s)', e)) = '55000', 'planejou estudo aprovado');
+  e := teste.estudo(1, 3, null, 'estimado');
+  select estimativa_id into s from coleta.estudos where id = e;
+  perform teste.sou('pede@motim.cc'); perform coleta.cancelar(e); perform teste.dono();
+  f := f || teste.v(teste.cod('aprova@motim.cc', format('select coleta.aprovar(%s, %s, 0.10)', e, s)) = '55000', 'aprovou estudo cancelado');
   perform teste.anota('h1', f);
 exception when others then perform teste.anota('h1', 'erro: ' || sqlerrm); end $c$;
 
--- h2: o pedido: a marca e até 10 comparadas, até 12 meses, sem marca repetida
+-- h2: o pedido: a marca e até 10 comparadas, até 12 meses, sem marca repetida, até 200 consultas, e os homônimos a excluir ficam guardados
 do $c$ declare f text := ''; s text; begin perform teste.zera();
   s := $q$select coleta.pedir_estudo(%L, 'Pedido', %L, %L, %L)$q$;
   f := f || teste.v(teste.cod('pede@motim.cc', format(s, 'por_nome', '2026-01-01', '2026-12-31', (select jsonb_agg('Marca ' || i) from generate_series(1, 11) i))) is null, 'recusou 11 marcas');
@@ -295,6 +307,12 @@ do $c$ declare f text := ''; s text; begin perform teste.zera();
                     'aceitou consulta de marca que não está no estudo');
   f := f || teste.v((select count(*) from coleta.estudos) = 1 and (select count(*) from coleta.estudo_marcas) = 11, 'sobrou pedido recusado');
   f := f || teste.v((select count(*) from coleta.eventos where tipo = 'pedido' and por_email = 'pede@motim.cc') = 1, 'o pedido não ficou registrado com quem pediu');
+  s := $q$select coleta.pedir_estudo('por_nome', 'Pedido', '2026-01-01', '2026-12-31', '["Marca Alfa"]', (select jsonb_agg(jsonb_build_object('marca', 0,
+         'termo', 'termo ' || i, 'tipo', 'nome', 'busca', 'noticias', 'janelas', 'unica', 'paginas', 1, 'excluir', '["homônimo um", "homônimo dois"]'::jsonb))
+         from generate_series(1, %s) i))$q$;
+  f := f || teste.v(teste.cod('pede@motim.cc', format(s, 201)) = '22023', 'aceitou 201 consultas');
+  f := f || teste.v(teste.cod('pede@motim.cc', format(s, 200)) is null, 'recusou 200 consultas');
+  f := f || teste.v((select count(*) from coleta.estudo_consultas where excluir = array['homônimo um', 'homônimo dois']) = 200, 'a lista de homônimos se perdeu');
   perform teste.anota('h2', f);
 exception when others then perform teste.anota('h2', 'erro: ' || sqlerrm); end $c$;
 
@@ -418,5 +436,79 @@ do $c$ declare f text := ''; a bigint; b bigint; j jsonb; s text; m date := cole
   perform teste.dono();
   perform teste.anota('j1', f);
 exception when others then perform teste.anota('j1', 'erro: ' || sqlerrm); end $c$;
+
+-- k1: iniciar olha o preço de novo: se a reserva subiu depois da estimativa, recusa, mesmo no estudo de custo zero e no aprovado
+do $c$ declare f text := ''; e bigint; j jsonb; begin perform teste.zera();
+  update coleta.operacoes set preco_usd = 0, reserva_usd = 0 where operacao = 'busca_noticias';
+  e := teste.estudo(1, 1, null, 'estimado');
+  update coleta.operacoes set reserva_usd = 9 where operacao = 'busca_noticias';
+  perform teste.sou('pede@motim.cc'); j := coleta.iniciar(e); perform teste.dono();
+  f := f || teste.v(not (j ->> 'ok')::boolean and j ->> 'motivo' = 'preco_mudou' and (select situacao from coleta.estudos where id = e) = 'estimado',
+                    'o estudo de custo zero iniciou com o preço novo: ' || j::text);
+  f := f || teste.v((select count(*) from coleta.eventos where estudo_id = e and tipo = 'recusado' and detalhe ->> 'motivo' = 'preco_mudou'
+                       and por_email = 'pede@motim.cc') = 1, 'a recusa não ficou registrada');
+  perform teste.sou('pede@motim.cc'); perform coleta.planejar(e); j := coleta.iniciar(e); perform teste.dono();
+  f := f || teste.v(j ->> 'motivo' = 'sem_aprovacao', 'com a estimativa nova, o estudo que passou a custar não pediu OK: ' || j::text);
+  -- aprovado: o preço sobe, e a saída é parar, planejar, aprovar e iniciar
+  perform teste.zera();
+  e := teste.estudo(1, 1, null, 'aprovado');
+  update coleta.operacoes set reserva_usd = 0.21 where fornecedor = 'alfa' and operacao = 'busca_noticias';
+  perform teste.sou('pede@motim.cc'); j := coleta.iniciar(e);
+  f := f || teste.v(not (j ->> 'ok')::boolean and j ->> 'motivo' = 'preco_mudou', 'o estudo aprovado iniciou com o preço novo: ' || j::text);
+  perform coleta.parar(e); j := coleta.planejar(e);
+  perform teste.sou('aprova@motim.cc'); j := coleta.aprovar(e, (j ->> 'estimativa')::bigint, (j ->> 'custo_maximo_usd')::numeric);
+  perform teste.sou('pede@motim.cc'); j := coleta.iniciar(e); perform teste.dono();
+  f := f || teste.v((j ->> 'ok')::boolean, 'parar, planejar e aprovar de novo não destravaram: ' || j::text);
+  -- não atrapalham: preço que cai, preço de operação que o estudo não usa, e preço de tarefa já encerrada
+  perform teste.zera();
+  perform teste.sou('pede@motim.cc');
+  e := coleta.pedir_estudo('por_nome', 'Duas buscas', '2026-01-01', '2026-12-31', '["Marca Alfa"]',
+    '[{"marca": 0, "termo": "marca alfa", "tipo": "nome", "busca": "noticias", "janelas": "unica", "paginas": 1},
+      {"marca": 0, "termo": "marca alfa", "tipo": "nome", "busca": "geral", "janelas": "unica", "paginas": 1}]');
+  j := coleta.planejar(e);
+  perform teste.sou('aprova@motim.cc'); j := coleta.aprovar(e, (j ->> 'estimativa')::bigint, (j ->> 'custo_maximo_usd')::numeric); perform teste.dono();
+  update coleta.tarefas set situacao = 'encerrada', desfecho = 'cancelada', encerrada_em = now() where estudo_id = e and operacao = 'busca_geral';
+  update coleta.operacoes set reserva_usd = 9 where operacao = 'busca_geral' or fornecedor = 'beta';
+  update coleta.operacoes set preco_usd = 0.05, reserva_usd = 0.10 where fornecedor = 'alfa' and operacao = 'busca_noticias';
+  perform teste.sou('pede@motim.cc'); j := coleta.iniciar(e); perform teste.dono();
+  f := f || teste.v((j ->> 'ok')::boolean, 'recusou sem que o preço do que falta tivesse subido: ' || j::text);
+  perform teste.anota('k1', f);
+exception when others then perform teste.anota('k1', 'erro: ' || sqlerrm); end $c$;
+
+-- k2: a conta sobe para as 4 casas da tabela: o que planejar devolve é o que fica gravado e o que aprovar aceita, e custo pequeno não vira zero
+do $c$ declare f text := ''; e bigint; j jsonb; a jsonb; begin perform teste.zera();
+  update coleta.operacoes set preco_usd = 0.00111, reserva_usd = 0.00123 where fornecedor = 'alfa';
+  e := teste.estudo(1, 1, null, 'estimado');
+  perform teste.sou('pede@motim.cc'); j := coleta.planejar(e); perform teste.dono();
+  f := f || teste.v((j ->> 'custo_maximo_usd')::numeric = 0.0050 and (j ->> 'custo_esperado_usd')::numeric = 0.0045, 'a conta não subiu para 4 casas: ' || j::text);
+  f := f || teste.v((select custo_maximo_usd = (j ->> 'custo_maximo_usd')::numeric and custo_esperado_usd = (j ->> 'custo_esperado_usd')::numeric
+                       from coleta.estimativas where id = (j ->> 'estimativa')::bigint), 'o que foi devolvido não é o que ficou gravado');
+  f := f || teste.v(teste.cod('aprova@motim.cc', format('select coleta.aprovar(%s, %s, 0.00005)', e, j ->> 'estimativa')) = '22023', 'aprovou teto que vira zero');
+  f := f || teste.v(teste.cod('aprova@motim.cc', format('select coleta.aprovar(%s, %s, %s)', e, j ->> 'estimativa', j ->> 'custo_maximo_usd')) is null,
+                    'recusou o custo máximo que planejar devolveu');
+  -- o teto dado com mais casas fica gravado para baixo, e é o que a resposta diz
+  e := teste.estudo(1, 1, null, 'estimado');
+  perform teste.sou('aprova@motim.cc');
+  a := coleta.aprovar(e, (select estimativa_id from coleta.listar_estudos() where id = e), 0.00399);
+  perform teste.dono();
+  f := f || teste.v((a ->> 'teto_usd')::numeric = 0.0039 and (select teto_usd from coleta.aprovacoes where estudo_id = e) = 0.0039, 'o teto gravado não é o devolvido: ' || a::text);
+  update coleta.operacoes set preco_usd = 0, reserva_usd = 0.00001 where fornecedor = 'alfa';
+  e := teste.estudo(1, 1, null, 'estimado');
+  perform teste.sou('pede@motim.cc'); j := coleta.iniciar(e); perform teste.dono();
+  f := f || teste.v(not (j ->> 'ok')::boolean and j ->> 'motivo' = 'sem_aprovacao', 'custo pequeno iniciou sem OK: ' || j::text);
+  perform teste.anota('k2', f);
+exception when others then perform teste.anota('k2', 'erro: ' || sqlerrm); end $c$;
+
+-- k3: sem a linha de coleta.config não há limite para conferir: planejar, aprovar e iniciar param
+do $c$ declare f text := ''; a bigint; b bigint; s bigint; begin perform teste.zera();
+  a := teste.estudo(1, 1, null, 'estimado');
+  b := teste.estudo(1, 1, null, 'aprovado');
+  select estimativa_id into s from coleta.estudos where id = a;
+  delete from coleta.config;
+  f := f || teste.v(teste.cod('pede@motim.cc', format('select coleta.planejar(%s)', a)) = 'P0002', 'planejou sem a config');
+  f := f || teste.v(teste.cod('aprova@motim.cc', format('select coleta.aprovar(%s, %s, 0.10)', a, s)) = 'P0002', 'aprovou sem a config');
+  f := f || teste.v(teste.cod('pede@motim.cc', format('select coleta.iniciar(%s)', b)) = 'P0002', 'iniciou sem a config');
+  perform teste.anota('k3', f);
+exception when others then perform teste.anota('k3', 'erro: ' || sqlerrm); end $c$;
 
 select 'ENSAIO coleta_1: ' || jsonb_object_agg(caso, resultado)::text from teste.r;

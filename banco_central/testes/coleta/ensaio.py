@@ -9,6 +9,8 @@ transação só, como o conector aplica. Além do 2_casos.sql, numa sessão:
   - x4: duas aprovações ao mesmo tempo que só cabem uma no mês: uma passa, a outra é recusada e fica registrada;
   - x9: planejar, aprovar e iniciar recusam isolamento acima de read committed (25001);
   - x15: parar não espera a fila do dinheiro;
+  - x16: planejar, aprovar e iniciar esperam o cancelamento em andamento, e recusam o estudo que ele encerrou;
+  - x17: dois inícios ao mesmo tempo que só cabem um no mês: um roda, o outro é recusado e fica registrado;
   - t1, t2 e t3: as travas da aplicação (já aplicada, sem a saas.e_membro(), sem bypassrls);
   - d1: os casos de uma sessão com a migração aplicada por um dono sem superusuário, como o postgres do Supabase.
 Um mutante só conta como morto se o caso dito rodou e falhou: banco que não subiu ou ensaio abortado aparece como vivo.
@@ -31,8 +33,8 @@ import ensaio_1 as e  # noqa: E402
 e.NOME = f"saas-coleta-ensaio-{os.getpid()}"
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("saas_coleta_1_estudo_e_gasto")).read_text(encoding="utf-8")
 APOIO, TESTE = ((AQUI / n).read_text(encoding="utf-8") for n in ("1_apoio.sql", "2_casos.sql"))
-UNICOS = "a0 a1 a2 a3 a4 a5 b1 b3 b4 b7 c1 c2 c5 e6 g1 h1 h2 h5 h6 i1 i4 i9 j1".split()
-SIMULTANEOS = "x4 x9 x15".split()
+UNICOS = "a0 a1 a2 a3 a4 a5 b1 b3 b4 b7 c1 c2 c5 e6 g1 h1 h2 h5 h6 i1 i4 i9 j1 k1 k2 k3".split()
+SIMULTANEOS = "x4 x9 x15 x16 x17".split()
 CASOS = [*UNICOS, *SIMULTANEOS, "t1", "t2", "t3", "d1"]
 APROVADOR, SOLICITANTE = ("00000000-0000-4000-8000-00000000000" + n for n in "12")
 
@@ -125,6 +127,29 @@ def simultaneos(sql, b, quais=SIMULTANEOS):
                    + f"select coleta.parar({i});\ncommit;\ninsert into teste.acabou values (1);")
         n = uma("select situacao from coleta.estudos")
         r["x15"] = "ok" if [x.returncode for x in s] == [0, 0] and n == "parado" else f"FALHOU: {n} {[x.stderr[-200:] for x in s]}"
+    if "x16" in quais:
+        r["x16"] = ""
+        for k, ate, quem in (("planejar({i})", "estimado", SOLICITANTE), ("aprovar({i}, {est}, 0.20)", "estimado", APROVADOR), ("iniciar({i})", "aprovado", SOLICITANTE)):
+            uma(f"select teste.zera(); truncate teste.acabou; select teste.estudo(1, 1, null, '{ate}');")
+            i, est = uma("select id || ',' || estimativa_id from coleta.estudos").split(",")
+            s = juntas(b, "begin;\n" + como(SOLICITANTE) + f"select coleta.cancelar({i});\nreset role;\n" + esperar(f"{PRESA} or {ACABOU}") + "commit;",
+                       esperar(SEGURANDO) + "\\set ON_ERROR_STOP 0\nbegin;\n" + como(quem) + f"select coleta.{k.format(i=i, est=est)};\ncommit;\ninsert into teste.acabou values (1);")
+            n = uma("select situacao from coleta.estudos")
+            if s[0].returncode != 0 or "55000" not in s[1].stderr or n != "cancelado":
+                r["x16"] += f"{k}: {n} {[x.stderr[-200:] for x in s]}; "
+        r["x16"] = "FALHOU: " + r["x16"] if r["x16"] else "ok"
+    if "x17" in quais:
+        uma("select teste.zera(); truncate teste.acabou; update coleta.config set limite_mensal_usd = 1.00;")
+        for _ in range(2):  # aprovado e parado: o teto de 0,80 só volta a contar quando o estudo inicia
+            uma("select teste.estudo(1, 1, null, 'aprovado');")
+            uma("begin;\n" + como(SOLICITANTE) + "select coleta.parar(x.id) from coleta.listar_estudos() x where x.situacao = 'aprovado';\ncommit;")
+        ids = uma("select string_agg(id::text, ' ' order by id) from coleta.estudos where situacao = 'parado'").split()
+        um, dois = ("begin;\n" + como(SOLICITANTE) + f"select 'A ' || (coleta.iniciar({i}) ->> 'ok');\nreset role;\n" for i in ids)
+        s = juntas(b, um + esperar(f"{PRESA} or {ACABOU}") + "commit;",
+                   esperar(SEGURANDO) + dois + "insert into teste.acabou values (1);\ncommit;")
+        ok = [re.findall(r"A (\w+)", x.stdout) for x in s]
+        n = uma("select (select count(*) from coleta.estudos where situacao = 'rodando') || ' ' || (select count(*) from coleta.eventos where tipo = 'recusado' and detalhe ->> 'motivo' = 'limite_mensal')")
+        r["x17"] = "ok" if ok == [["true"], ["false"]] and n == "1 1" else f"FALHOU: respostas {ok}, rodando e recusas gravadas {n} {[x.stderr[-200:] for x in s]}"
     apagar(b)
     return r
 
@@ -168,6 +193,8 @@ VIGENTE = "if p_estimativa is null or e.estimativa_id is distinct from p_estimat
 TETO = "if p_teto_usd is null or not (p_teto_usd > 0 and p_teto_usd <= s.custo_maximo_usd) then"
 RECUSA = ("    perform coleta_interno.registrar(e.id, 'recusado', jsonb_build_object('motivo', 'limite_mensal', 'limite_usd', cfg.limite_mensal_usd,\n"
           "      'gasto_do_mes_usd', v_gasto, 'comprometido_usd', v_comp, 'teto_pedido_usd', p_teto_usd));\n")
+TRAVA_ESTUDO = "  select * into e from coleta.estudos where id = p_estudo for update;\n"
+TRAVA_CONFIG = "from coleta.config for update;"
 DONO_DO_PEDIDO = "if e.pedido_por is distinct from auth.uid() and coleta.nivel_de_acesso() < 3 then"
 M = [
     ("config nasce com fornecedor", "a0", None, "insert into coleta.config default values;", "insert into coleta.config (fornecedor_de_busca) values ('alfa');"),
@@ -176,6 +203,7 @@ M = [
     ("sem ligar a RLS", "a1", None, "    execute format('alter table coleta.%I enable row level security', t);\n", ""),
     ("RLS sem force", "a1", None, "    execute format('alter table coleta.%I force row level security', t);\n", ""),
     ("sequências sem revoke", "a1", None, "    execute format('revoke all on sequence coleta.%I from public, anon, authenticated, service_role', t);\n", ""),
+    ("uma view aberta à conta logada", "a1", None, "-- 8. As leituras da conta logada", "create view coleta.v as select * from coleta.estudos;\ngrant select on coleta.v to authenticated;\n-- 8. As leituras da conta logada"),
     ("funções abertas ao anon", "a2", None, "revoke all on function %s from public, anon, authenticated, service_role", "revoke all on function %s from public, authenticated, service_role"),
     ("a conta logada executa as peças internas", "a2", None, "revoke all on function %s from public, anon, authenticated, service_role", "revoke all on function %s from public, anon, service_role"),
     ("leitura sem security definer", "a2", "coleta.listar_estudos", "security definer ", ""),
@@ -203,6 +231,9 @@ M = [
     ("a aprovação pode ser alterada", "b7", None, "create trigger aprovacoes_so_cresce before update or delete on coleta.aprovacoes for each row execute function coleta_interno.so_cresce();\n", ""),
     ("a estimativa pode ser apagada", "b7", None, "before update or delete on coleta.estimativas", "before update on coleta.estimativas"),
     ("o evento pode ser apagado", "b7", None, "before update or delete on coleta.eventos", "before update on coleta.eventos"),
+    ("a tabela de eventos pode ser esvaziada", "b7", None, "create trigger eventos_sem_truncate before truncate on coleta.eventos for each statement execute function coleta_interno.so_cresce();\n", ""),
+    ("a tabela de estimativas pode ser esvaziada", "b7", None, "create trigger estimativas_sem_truncate before truncate on coleta.estimativas for each statement execute function coleta_interno.so_cresce();\n", ""),
+    ("a tabela de aprovações pode ser esvaziada", "b7", None, "create trigger aprovacoes_sem_truncate before truncate on coleta.aprovacoes for each statement execute function coleta_interno.so_cresce();\n", ""),
     ("a aprovação ignora os outros estudos", "c1", "coleta.aprovar", "if v_gasto + v_comp + p_teto_usd > cfg", "if v_gasto + p_teto_usd > cfg"),
     ("a aprovação ignora o gasto do mês", "c1", "coleta.aprovar", "if v_gasto + v_comp + p_teto_usd > cfg", "if v_comp + p_teto_usd > cfg"),
     ("a aprovação ignora o próprio teto", "c1", "coleta.aprovar", "if v_gasto + v_comp + p_teto_usd > cfg", "if v_gasto + v_comp > cfg"),
@@ -224,10 +255,14 @@ M = [
     ("cancelar deixa as tarefas abertas", "h1", "coleta.cancelar", "where estudo_id = p_estudo and situacao <> 'encerrada'", "where false"),
     ("cancela duas vezes", "h1", "coleta.cancelar", "if not found or e.situacao in ('concluido', 'cancelado') then", "if not found then"),
     ("planeja estudo rodando", "h1", "coleta.planejar", "('rascunho', 'estimado', 'parado')", "('rascunho', 'estimado', 'parado', 'rodando')"),
+    ("planeja estudo aprovado", "h1", "coleta.planejar", "('rascunho', 'estimado', 'parado')", "('rascunho', 'estimado', 'parado', 'aprovado')"),
+    ("aprova estudo cancelado", "h1", "coleta.aprovar", "not in ('estimado', 'parado')", "not in ('estimado', 'parado', 'cancelado')"),
     ("parar mexe em rascunho", "h1", "coleta.parar", " and situacao in ('aprovado', 'rodando')", ""),
     ("mais de 12 meses", "h2", None, "janela_fim - janela_inicio <= 365)", "janela_fim - janela_inicio <= 3650)"),
     ("marca repetida", "h2", None, "create unique index estudo_marcas_nome_unico on coleta.estudo_marcas (estudo_id, lower(nome));\n", ""),
     ("12 marcas", "h2", "coleta.pedir_estudo", "not between 1 and 11 then", "not between 1 and 12 then"),
+    ("201 consultas", "h2", "coleta.pedir_estudo", "> 200 then", "> 201 then"),
+    ("a lista de homônimos se perde", "h2", "coleta.pedir_estudo", "coalesce(array(select jsonb_array_elements_text(q -> 'excluir')), '{}')", "'{}'"),
     ("janelas que se sobrepõem um dia", "h5", "coleta.planejar", "(g + interval '1 month' - interval '1 day')::date", "(g + interval '1 month')::date"),
     ("a última janela passa do fim", "h5", "coleta.planejar", "least((g + interval '1 month' - interval '1 day')::date, e.janela_fim)", "(g + interval '1 month' - interval '1 day')::date"),
     ("o custo máximo esquece a página vazia", "h5", "coleta.planejar", "coalesce(sum((t.paginas_max - t.pagina + 1) * (1 + cfg.vazias_max) * o.reserva_usd), 0)", "coalesce(sum((t.paginas_max - t.pagina + 1) * o.reserva_usd), 0)"),
@@ -246,7 +281,23 @@ M = [
     ("o leitor não vê os estudos dos outros", "j1", "coleta.listar_estudos", "from coleta.estudos e order", "from coleta.estudos e where e.pedido_por = auth.uid() order"),
     ("a história mistura os estudos", "j1", "coleta.listar_eventos", " where v.estudo_id = p_estudo", ""),
     ("o comprometido some da leitura", "j1", "coleta.gasto_do_mes", "coleta_interno.comprometido(null)", "0"),
-    ("a aprovação não passa pela fila do dinheiro", "x4", "coleta.aprovar", "from coleta.config for update;", "from coleta.config;"),
+    ("iniciar não olha o preço de novo", "k1", "coleta.iniciar", "elsif exists (select 1 from coleta.tarefas t", "elsif false and exists (select 1 from coleta.tarefas t"),
+    ("só o estudo com custo olha o preço", "k1", "coleta.iniciar", "elsif exists (select 1 from coleta.tarefas t", "elsif s.custo_maximo_usd > 0 and exists (select 1 from coleta.tarefas t"),
+    ("só o estudo de custo zero olha o preço", "k1", "coleta.iniciar", "elsif exists (select 1 from coleta.tarefas t", "elsif s.custo_maximo_usd = 0 and exists (select 1 from coleta.tarefas t"),
+    ("preço que cai também recusa", "k1", "coleta.iniciar", "and o.reserva_usd > coalesce(", "and o.reserva_usd <> coalesce("),
+    ("o preço da tarefa encerrada conta", "k1", "coleta.iniciar", " and t.situacao <> 'encerrada'", ""),
+    ("o preço de outro fornecedor conta", "k1", "coleta.iniciar", "on o.fornecedor = t.fornecedor and o.operacao = t.operacao", "on o.operacao = t.operacao"),
+    ("o custo máximo não sobe para 4 casas", "k2", "coleta.planejar", "  v_maximo := round(ceil(v_maximo * 10000) / 10000, 4);\n", ""),
+    ("o custo esperado não sobe para 4 casas", "k2", "coleta.planejar", "  v_esperado := round(ceil(v_esperado * 10000) / 10000, 4);\n", ""),
+    ("o teto fica gravado com arredondamento", "k2", "coleta.aprovar", "  p_teto_usd := trunc(p_teto_usd, 4);", ""),
+    ("planeja sem a config", "k3", "coleta.planejar", "into strict cfg", "into cfg"),
+    ("aprova sem a config", "k3", "coleta.aprovar", "into strict cfg", "into cfg"),
+    ("inicia sem a config", "k3", "coleta.iniciar", "into strict cfg", "into cfg"),
+    ("a aprovação não passa pela fila do dinheiro", "x4", "coleta.aprovar", TRAVA_CONFIG, "from coleta.config;"),
+    ("o início não passa pela fila do dinheiro", "x17", "coleta.iniciar", TRAVA_CONFIG, "from coleta.config;"),
+    ("planejar não trava o estudo", "x16", "coleta.planejar", TRAVA_ESTUDO, TRAVA_ESTUDO.replace(" for update", "")),
+    ("aprovar não trava o estudo", "x16", "coleta.aprovar", TRAVA_ESTUDO, TRAVA_ESTUDO.replace(" for update", "")),
+    ("iniciar não trava o estudo", "x16", "coleta.iniciar", TRAVA_ESTUDO, TRAVA_ESTUDO.replace(" for update", "")),
     ("planejar aceita qualquer isolamento", "x9", "coleta.planejar", ISOLA, ""),
     ("aprovar aceita qualquer isolamento", "x9", "coleta.aprovar", ISOLA, ""),
     ("iniciar aceita qualquer isolamento", "x9", "coleta.iniciar", ISOLA, ""),
