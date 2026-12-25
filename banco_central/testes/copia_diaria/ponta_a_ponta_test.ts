@@ -1,0 +1,119 @@
+// Quem chama é o ponta_a_ponta.py. Só dados INVENTADOS, em banco descartável.
+import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
+
+function igual(a: unknown, b: unknown, msg: string): void {
+  const x = JSON.stringify(a), y = JSON.stringify(b);
+  if (x !== y) throw new Error(`${msg}\n  veio:     ${x}\n  esperado: ${y}`);
+}
+const url = Deno.env.get("SUPABASE_DB_URL")!;
+if (new URL(url).hostname !== "127.0.0.1") throw new Error("só em banco local e descartável");
+
+// A function chama Deno.serve ao carregar: aqui, isso só guarda quem atende o pedido.
+let atende!: (r: Request) => Promise<Response>;
+Object.defineProperty(Deno, "serve", { configurable: true, value: (f: typeof atende) => { atende = f; } });
+await import(Deno.env.get("ENSAIO_FUNCAO")!);
+
+const TOKEN = "a".repeat(64);
+const ABA = "Sinais CMO - Copies";
+const ERRADA = "31/11/2026";
+const ha = (dias: number) => new Date(Date.now() - dias * 86400000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+const iso = (d: string) => d.split("/").reverse().join("-");
+type Pessoa = { nome: string; conexao?: string; envio?: string; data?: string; resposta?: string; dataResposta?: string };
+const planilha = (inicio: string, pessoas: Pessoa[]) => ({
+  "Estratégias": [["Estratégias"], ["Estratégia"], ["[Sinais] Teste", "Em andamento", "", "", "", "", "", inicio]],
+  [ABA]: [
+    ["Teste"], ["Contato", ...pessoas.map((p) => p.nome)], ["Empresa", ...pessoas.map((p) => `Inventada ${p.nome}`)],
+    ["LinkedIn", ...pessoas.map((p) => (p.nome === "Sem Perfil" ? "" : `https://www.linkedin.com/in/${p.nome.replace(" ", "-")}`))],
+    ["Conexão em", ...pessoas.map((p) => p.conexao ?? "")], ["Toque 1", ...pessoas.map(() => "Convite")], ["Copy", ...pessoas.map(() => "Olá")],
+    ["Envio", ...pessoas.map((p) => p.envio ?? "")], ["Data de envio", ...pessoas.map((p) => p.data ?? "")],
+    ["Resposta", ...pessoas.map((p) => p.resposta ?? "")], ["Data da resposta", ...pessoas.map((p) => p.dataResposta ?? "")],
+  ],
+});
+
+Deno.test({ name: "data que não existe na planilha: a cópia grava o resto do dia e avisa a célula", sanitizeResources: false, sanitizeOps: false }, async () => {
+  const dono = postgres(url, { max: 1, onnotice: () => {} });
+  await dono.unsafe(`
+    insert into banco_central.chaves_rotina (nome, token_sha256, ativa) values ('teste_copia_ponta', encode(sha256('${TOKEN}'::bytea), 'hex'), true);
+    insert into banco_central.empresas (chave, nome, icp, porte_faixa) select 'teste:' || n, 'Inventada ' || n, 'sim', '51-200' from unnest(array['Pessoa Um', 'Pessoa Dois', 'Pessoa Tres']) n;
+    insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url)
+      select 'linkedin:' || s, n, 'CMO', e.id, 'https://www.linkedin.com/in/' || s
+        from (values (1, 'pessoa-um', 'Pessoa Um'), (2, 'pessoa-dois', 'Pessoa Dois'), (3, 'pessoa-tres', 'Pessoa Tres')) x(k, s, n)
+        join banco_central.empresas e on e.chave = 'teste:' || n order by k;
+    select banco_central.s01_registra(p.id, p.empresa_id, p.cargo, current_date - 20, 'periodo_do_cargo', 'cowork_sales_navigator', 'Assumiu como CMO (texto de teste)',
+      null, null, null, 'externa', null, null) from banco_central.pessoas p where p.nome like 'Pessoa %';`);
+
+  const registro: string[] = [];
+  const copia = async (inicio: string, pessoas: Pessoa[]) => {
+    const [log, erro] = [console.log, console.error];
+    console.log = console.error = (t: unknown) => registro.push(String(t));
+    try {
+      const r = await atende(new Request("http://ensaio.invalid", { method: "POST", headers: { "x-rotina-token": TOKEN }, body: JSON.stringify({ grids: planilha(inicio, pessoas) }) }));
+      return [r.status, (await r.json()).erro ?? "gravou"];
+    } finally { [console.log, console.error] = [log, erro]; }
+  };
+  // por contato: envio, dia do envio, dia da resposta, conexão e se o S01 o chamaria hoje ("-" é sem pessoa no banco)
+  const banco = async () => (await dono`
+    select concat_ws(' | ', i.chave_contato, t.envio, coalesce((t.enviado_em at time zone 'America/Sao_Paulo')::date::text, 'sem data'),
+             coalesce((select (r.recebida_em at time zone 'America/Sao_Paulo')::date::text from banco_central.respostas r where r.toque_id = t.id), '-'),
+             coalesce(i.conexao_em::text, '-'), case when a.pessoa_id is null then '-' else coalesce(a.motivo_fora, 'elegivel') end) as linha
+      from banco_central.inscricoes i join banco_central.toques t on t.inscricao_id = i.id
+      left join banco_central.v_s01_avaliacao a on a.pessoa_id = i.pessoa_id order by i.id`).map((x: { linha: string }) => x.linha);
+  // o que a rotina das 8h e a tela do Cockpit leem: a situação e um texto por aviso
+  type Aviso = Record<string, string>;
+  const emTexto = (l: Aviso[]) => l.map((x) => ["ref", "tipo", "campo", "estrategia", "enviado_em"].filter((k) => k in x).map((k) => x[k]).join(" | ")).sort();
+  const carga = async () => {
+    const [x] = await dono`select situacao, avisos from banco_central.v_copia_diaria_ultima`;
+    return [x.situacao, ...emTexto(x.avisos)];
+  };
+  const inicioDaEstrategia = async () => (await dono`select inicio::text as d from banco_central.estrategias where codigo = 'sinais_novas_liderancas_marketing'`)[0].d;
+  const FORA = "abordado_nos_ultimos_180_dias";
+  const S = "sinais_novas_liderancas_marketing";
+
+  const [UM, DOIS, TRES, SEM] = ["linkedin:pessoa-um", "linkedin:pessoa-dois", "linkedin:pessoa-tres", "nome:sem perfil|inventada sem perfil"];
+
+  // dia 1: duas pessoas já foram abordadas; das outras duas, uma tem a data prevista do envio
+  igual(await copia(ha(30), [{ nome: "Pessoa Um", envio: "Enviado", data: ha(2) }, { nome: "Pessoa Dois", data: ha(0) }, { nome: "Pessoa Tres" }, { nome: "Sem Perfil", envio: "Enviado", data: ha(5) }]),
+    [200, "gravou"], "dia 1");
+  igual(await banco(), [`${UM} | enviado | ${iso(ha(2))} | - | - | ${FORA}`, `${DOIS} | planejado | ${iso(ha(0))} | - | - | elegivel`,
+    `${TRES} | planejado | sem data | - | - | elegivel`, `${SEM} | enviado | ${iso(ha(5))} | - | - | -`], "dia 1");
+  igual(await carga(), ["ok"], "dia 1, a carga");
+
+  // dia 2: a data errada nos quatro lugares. A terceira pessoa está toda certa, e é o resto do dia
+  igual(await copia(ERRADA, [
+    { nome: "Pessoa Um", envio: "Enviado", data: ERRADA, resposta: "Oi", dataResposta: ERRADA },
+    { nome: "Pessoa Dois", envio: "Enviado", data: ERRADA, conexao: ERRADA },
+    { nome: "Pessoa Tres", envio: "Enviado", data: ha(1), resposta: "Oi", dataResposta: ha(0), conexao: ha(1) },
+    { nome: "Sem Perfil", envio: "Enviado", data: ERRADA },
+  ]), [200, "gravou"], "dia 2, com a data errada");
+  igual(await banco(), [
+    `${UM} | enviado | ${iso(ha(2))} | - | - | ${FORA}`,
+    `${DOIS} | enviado | sem data | - | - | elegivel`,
+    `${TRES} | enviado | ${iso(ha(1))} | ${iso(ha(0))} | ${iso(ha(1))} | ${FORA}`,
+    `${SEM} | enviado | ${iso(ha(5))} | - | - | -`,
+  ], "dia 2: o resto do dia entra; quem já tinha data de envio continua com ela e fora do S01; a data prevista não vira data de envio");
+  igual(await inicioDaEstrategia(), null, "dia 2: o início errado fica vazio");
+  igual(await carga(), ["com_aviso",
+    `Estratégias!H3 | data_que_nao_existe | inicio | ${S}`,
+    `${ABA}!B11 | data_que_nao_existe | resposta | ${S}`,
+    `${ABA}!B9 | data_que_nao_existe | envio | ${S} | ${iso(ha(2))}`,
+    `${ABA}!C5 | data_que_nao_existe | conexao | ${S}`,
+    `${ABA}!C9 | enviado_sem_data | envio | ${S}`,
+    `${ABA}!E9 | data_que_nao_existe | envio | ${S} | ${iso(ha(5))}`,
+  ], "dia 2: um aviso por célula, e o envio sem data nenhuma com tipo próprio");
+
+  // dia 3: a planilha corrigida
+  igual(await copia(ha(30), [
+    { nome: "Pessoa Um", envio: "Enviado", data: ha(3), resposta: "Oi", dataResposta: ha(1) }, { nome: "Pessoa Dois", envio: "Enviado", data: ha(1), conexao: ha(2) },
+    { nome: "Pessoa Tres", envio: "Enviado", data: ha(1), resposta: "Oi", dataResposta: ha(0), conexao: ha(1) }, { nome: "Sem Perfil", envio: "Enviado", data: ha(5) },
+  ]), [200, "gravou"], "dia 3");
+  igual((await banco()).slice(0, 2), [`${UM} | enviado | ${iso(ha(3))} | ${iso(ha(1))} | - | ${FORA}`, `${DOIS} | enviado | ${iso(ha(1))} | - | ${iso(ha(2))} | ${FORA}`], "dia 3: vale a planilha corrigida");
+  igual([await carga(), await inicioDaEstrategia()], [["ok"], iso(ha(30))], "dia 3: sem aviso");
+
+  // dia 4: no mesmo dia, duas pessoas sumiram da aba. A divergência continua sendo a situação, e o aviso entra na lista
+  igual(await copia(ha(30), [{ nome: "Pessoa Um", envio: "Enviado", data: ha(3), resposta: "Oi", dataResposta: ha(1) }, { nome: "Pessoa Dois", envio: "Enviado", data: ha(1), conexao: ERRADA }]),
+    [200, "gravou"], "dia 4");
+  igual(await carga(), ["com_divergencia", `${ABA}!C5 | data_que_nao_existe | conexao | ${S}`], "dia 4, a carga");
+
+  igual(registro.filter((l) => /Pessoa|Inventada|linkedin/i.test(l)), [], "nenhum nome no registro da function");
+  await dono.end();
+});

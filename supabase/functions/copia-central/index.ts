@@ -26,10 +26,13 @@
 // grava cada coluna (rotina) pelo nome do cabeçalho. Aba sem cabeçalhos cadastrados, ou com linhas de
 // tamanho diferente dos cabeçalhos, não recebe nada de volta (aviso).
 //
+// Data que não existe no calendário (MOT-580): entra como vazia, e a célula vai para os avisos da carga, que passa a
+// "com_aviso". O envio que já tinha data no banco continua com ela.
+//
 // Não registra conteúdo das abas em log: só tamanhos, contagens e o código do erro.
 
 import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
-import { montarPayload, type Grids } from "./parser.ts";
+import { type Datas, montarPayload, type Grids } from "./parser.ts";
 import {
   type AbaCadastrada, type Aviso, camposDaCadencia, ehAbaFila, filtrarCampos, lerAba, type Linha, saidaDaAba, separarCadastradas, separarPorTipo,
 } from "./filas.ts";
@@ -279,9 +282,25 @@ Deno.serve(async (req: Request) => {
     // 3b. Cópia: abas de cadência e colunas do time das abas [Fila], numa transação.
     // O JSON vai como texto e vira jsonb no SQL (passar o objeto direto como jsonb faz o driver codificar duas vezes).
     const resultado = await sql.begin(async (tx) => {
-      let resumo: { carga_id?: number } | null = null;
+      let resumo: { carga_id?: number; avisos?: number } | null = null;
+      const datas: Datas = { avisos: [], envios: [] };
       if (corpo.grids) {
-        const payload = montarPayload(corpo.grids, corpo.lidaEm);
+        const payload = montarPayload(corpo.grids, corpo.lidaEm, datas);
+        // a carga grava a data como vem: vazia, apagaria a do envio, e a pessoa voltaria a contar como nunca abordada
+        for (const { aviso, toque, cadencia, slug, nome, empresa } of datas.envios) {
+          const [antes] = await tx`
+            select (t.enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
+              from banco_central.toques t
+              join banco_central.inscricoes i on i.id = t.inscricao_id and i.excluido_em is null
+              join banco_central.cadencias c on c.id = i.cadencia_id and c.excluido_em is null
+              join banco_central.estrategias s on s.id = c.estrategia_id and s.excluido_em is null
+             where s.codigo = ${aviso.estrategia}::text and c.nome = ${cadencia}::text
+               and i.chave_contato = case when ${slug}::text is not null then 'linkedin:' || banco_central.slug_pct(${slug}::text)
+                                          else 'nome:' || lower(${nome}::text) || '|' || lower(coalesce(${empresa}::text, '')) end
+               and t.toque_n = ${toque.toque_n}::smallint and t.excluido_em is null and t.envio = 'enviado' and t.enviado_em is not null`;
+          if (antes) aviso.enviado_em = toque.enviado_em = antes.dia;
+          else aviso.tipo = "enviado_sem_data";
+        }
         const payloadTexto = JSON.stringify(payload);
         etapa(t0, `payload montado, ${payloadTexto.length} caracteres; gravando`);
         const observacao = `Cópia diária da Central (chave ${rotina})` + (corpo.lidaEm ? `, leitura de ${corpo.lidaEm}` : "") +
@@ -289,6 +308,15 @@ Deno.serve(async (req: Request) => {
         const [linha] = await tx`
           select banco_central.carga_central_diaria((${payloadTexto}::text)::jsonb, ${observacao}::text) as r`;
         resumo = linha.r;
+      }
+      if (resumo?.carga_id && datas.avisos.length) {
+        await tx`
+          update banco_central.cargas
+             set resumo = jsonb_set(resumo, '{avisos}', coalesce(resumo -> 'avisos', '[]'::jsonb) || (${JSON.stringify(datas.avisos)}::text)::jsonb),
+                 situacao = case when situacao = 'ok' then 'com_aviso' else situacao end
+           where id = ${resumo.carga_id}::bigint`;
+        resumo.avisos = (resumo.avisos ?? 0) + datas.avisos.length;
+        etapa(t0, `${datas.avisos.length} datas que não existem no calendário`);
       }
       const filas: Record<string, unknown> = {};
       for (const aba of abasTime) {
