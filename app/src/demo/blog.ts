@@ -248,6 +248,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
       responder(() => {
         const f = ficha(id);
         if (f.texto) recusar("MB035");
+        if (f.natureza !== "novo") recusar("MB032");
         if (!fichaInteira(f).completa) recusar("MB008");
         const t = novoId();
         const v = criarVersao(t, { ...vazios, titulo: f.titulo_provisorio }, EU, "editor", null);
@@ -306,7 +307,6 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
     usarNumero: (id, t) => responder(() => void (numeros.find((x) => x.id === id) ?? recusar("P0002")).usos.push({ id: novoId(), texto: t, endereco: texto(t).endereco, onde: "" })),
     sugerirLink: (l) =>
       responder(() => {
-        if (corpoNoAr(l.de_texto).split(l.trecho_antes).length !== 2) recusar("MB051");
         const { frase_nova: _n, por_maquina: _m, ...dados } = l;
         links.push({ ...dados, id: novoId(), situacao: "sugerido", aplicado_em: null });
         return serie;
@@ -315,6 +315,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
       responder(() => {
         const l = links.find((x) => x.id === id) ?? recusar("P0002");
         if (l.aplicado_em) recusar("MB050");
+        if (aceita && l.trecho_antes && corpoNoAr(l.de_texto).split(l.trecho_antes).length !== 2) recusar("MB051");
         if (aceita && links.some((x) => x !== l && x.situacao === "aceito" && x.de_texto === l.de_texto && x.trecho_antes === l.trecho_antes)) recusar("MB052");
         l.situacao = aceita ? "aceito" : "recusado";
       }),
