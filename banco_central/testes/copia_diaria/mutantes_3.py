@@ -12,6 +12,7 @@ repetido na função da carga (o create or replace preserva os grants). O prazo 
 import io
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tarfile
@@ -23,8 +24,22 @@ MIG = RAIZ / "banco_central/migracoes"
 ARQ = next(iter(sorted(MIG.glob("*_repositorio_19_*.sql"))), None) or next(MIG.glob("a_aplicar/repositorio_19_*.sql"))
 NOME = f"copia3-mutantes-{os.getpid()}"
 PARALELO = 4
-# o que fica fora da cadeia: a migração mutada e as que se recusam a entrar sem ela
-FORA = {ARQ, *(f for f in MIG.rglob("*.sql") if "aplique antes a repositorio_19" in f.read_text(encoding="utf-8"))}
+
+
+def fora_da_cadeia(arq):
+    """A migração mutada e as que se recusam a entrar sem ela, direto ou por outra ("aplique antes a repositorio_N")."""
+    fora, fila = {arq}, [arq]
+    while fila:
+        nome = re.sub(r"^\d+_", "", fila.pop().stem)
+        numerada = re.match(r"[a-z_]+?_\d+_", nome)
+        pede = "aplique antes a " + (numerada.group() if numerada else nome)
+        novas = {f for f in MIG.rglob("*.sql") if pede in f.read_text(encoding="utf-8")} - fora
+        fora |= novas
+        fila += novas
+    return fora
+
+
+FORA = fora_da_cadeia(ARQ)
 
 ENTRADA = """          if v_tipo = 'humana' and v_int is null and nullif(btrim(t#>>'{resposta,analise}'), '') is null
              and texto_sem_conexao(t#>>'{resposta,texto}') then

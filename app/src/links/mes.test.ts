@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Audiencia, Materia, TierDaMateria } from "../fonte";
+import type { Audiencia, CadastroDoCliente, Materia, TierDaMateria } from "../fonte";
 import { audienciaDoMes, indicadoresDoMes, mesesComMateria, type MateriaDoMes } from "./mes";
 
 // O mês pronto (MOT-485). Dados inventados da "Marca Exemplo": veículos e endereços fictícios.
@@ -65,11 +65,11 @@ describe("o que dá hoje: contagens", () => {
 });
 
 describe("sem dado nunca vira zero", () => {
-  const ms = [m(1, {}), m(2, {}), m(3, { tier: null, backlink: null, porta_voz: "  ", pauta: "" })];
+  const ms = [m(1, {}), m(2, {}), m(3, { tier: null, backlink: null })];
   const i = indicadoresDoMes(ms, "2026-10");
 
   it("campo ausente, null ou texto em branco = sem dado (null), não 0", () => {
-    for (const c of [i.tiers.tier1, i.tiers.especializado, i.tiers.regional, i.tiers.semSubtipo, i.backlinks, i.porPortaVoz, i.porPauta]) {
+    for (const c of [i.tiers.tier1, i.tiers.especializado, i.tiers.regional, i.tiers.semSubtipo, i.backlinks, i.entrevistas, i.porPortaVoz, i.porPauta]) {
       expect(c.valor).toBeNull();
       expect(c.preenchidas).toBe(0);
       expect(c.total).toBe(3);
@@ -98,14 +98,81 @@ describe("sem dado nunca vira zero", () => {
   });
 });
 
-describe("o que acende quando o cadastro tiver o dado", () => {
-  it("porta-voz e pauta contam por nome, do maior para o menor", () => {
-    const i = indicadoresDoMes(
-      [m(1, { porta_voz: "Pessoa B", pauta: "Pauta 1" }), m(2, { porta_voz: "Pessoa A " }), m(3, { porta_voz: "Pessoa A" }), m(4, {})],
-      "2026-10",
-    );
-    expect(i.porPortaVoz).toEqual({ valor: [["Pessoa A", 2], ["Pessoa B", 1]], preenchidas: 3, total: 4 });
-    expect(i.porPauta).toEqual({ valor: [["Pauta 1", 1]], preenchidas: 1, total: 4 });
+describe("entrevistas, porta-voz e pauta pelo cadastro (MOT-519)", () => {
+  type P = CadastroDoCliente["participacoes"][number];
+  const p = (materia_id: number, participacao: string | null, porta_vozes: P["porta_vozes"] = [], pauta_id: number | null = null): P => ({ materia_id, participacao, porta_vozes, pauta_id });
+  const voz = (id: number, nome: string, ativo = true) => ({ id, nome, cargo: null, ativo });
+  const cad = (participacoes: P[]): CadastroDoCliente => ({
+    participacoes,
+    portaVozes: [voz(1, "Pessoa A"), voz(2, "Pessoa B", false)],
+    pautas: [
+      { id: 1, nome: "Pauta 1", origem: "proativa", ativa: true },
+      { id: 2, nome: "Pauta 2", origem: "reativa", ativa: false },
+    ],
+  });
+  const mes = (ms: MateriaDoMes[], ps: P[]) => indicadoresDoMes(ms, "2026-10", [], [], cad(ps));
+
+  it("entrevista: aspa de release, menção e artigo não contam; a não classificada só baixa a cobertura", () => {
+    const i = mes([1, 2, 3, 4, 5].map((id) => m(id, {})), [p(1, "entrevista"), p(2, "citacao_de_material"), p(3, "mencao"), p(4, "artigo_assinado"), p(5, null)]);
+    expect(i.entrevistas).toEqual({ valor: 1, preenchidas: 4, total: 5, outrosTipos: [] });
+  });
+
+  it("entrevista marcada em release ou em post do veículo fica fora da conta, com a quantidade", () => {
+    const i = mes([m(1, {}), m(2, { tipo_conteudo: "release" }), m(3, { tipo_conteudo: "post_do_veiculo" })], [p(1, "mencao"), p(2, "entrevista"), p(3, "entrevista")]);
+    expect(i.entrevistas).toEqual({ valor: 0, preenchidas: 1, total: 1, outrosTipos: [["post_do_veiculo", 1], ["release", 1]] });
+  });
+
+  it("nenhuma classificada: sem dado, não 0", () => {
+    const i = mes([m(1, {}), m(2, {})], [p(1, null)]);
+    expect(i.entrevistas).toEqual({ valor: null, preenchidas: 0, total: 2, outrosTipos: [] });
+    expect(i.porPortaVoz).toEqual({ valor: null, preenchidas: 0, total: 2, semPortaVoz: 0, mencionados: [], comVarios: false });
+    expect(i.porPauta.valor).toBeNull();
+  });
+
+  it("a matéria conta para cada porta-voz com fala; sem porta-voz é diferente de não preenchido", () => {
+    const i = mes([1, 2, 3, 4].map((id) => m(id, {})), [
+      p(1, "entrevista", [{ id: 1, papel: "entrevistado" }, { id: 2, papel: "citado_de_material" }]),
+      p(2, "artigo_assinado", [{ id: 2, papel: "autor" }]),
+      p(3, "mencao"),
+      p(4, null),
+    ]);
+    expect(i.porPortaVoz).toEqual({ valor: [["Pessoa B", 2], ["Pessoa A", 1]], preenchidas: 3, total: 4, semPortaVoz: 1, mencionados: [], comVarios: true });
+  });
+
+  it("mencionado sem fala sai à parte, e a matéria não vira sem porta-voz", () => {
+    const i = mes([m(1, {})], [p(1, "mencao", [{ id: 1, papel: "mencionado" }])]);
+    expect(i.porPortaVoz).toEqual({ valor: [], preenchidas: 1, total: 1, semPortaVoz: 0, mencionados: [["Pessoa A", 1]], comVarios: false });
+  });
+
+  it("porta-voz sem a participação classificada conta como preenchido", () => {
+    expect(mes([m(1, {})], [p(1, null, [{ id: 1, papel: "entrevistado" }])]).porPortaVoz).toMatchObject({ valor: [["Pessoa A", 1]], preenchidas: 1, semPortaVoz: 0 });
+  });
+
+  it("por pauta: matérias, entrevistas e backlinks, com a origem, da maior para a menor; falta de dado fica nula", () => {
+    const ms = [m(1, { backlink: true }), m(2, { backlink: false }), m(3, {}), m(4, {}), m(5, { tipo_conteudo: "release" })];
+    const i = mes(ms, [p(1, "entrevista", [], 2), p(2, "mencao", [], 2), p(3, null, [], 1), p(5, "entrevista", [], 2)]);
+    expect(i.porPauta).toEqual({
+      valor: [
+        { nome: "Pauta 2", origem: "reativa", materias: 3, entrevistas: { valor: 1, preenchidas: 2, total: 2 }, backlinks: { valor: 1, preenchidas: 2, total: 3 } },
+        { nome: "Pauta 1", origem: "proativa", materias: 1, entrevistas: { valor: null, preenchidas: 0, total: 1 }, backlinks: { valor: null, preenchidas: 0, total: 1 } },
+      ],
+      preenchidas: 4,
+      total: 5,
+    });
+  });
+
+  it("id que o cadastro lido não tem conta sem nome, em vez de sumir; participação de outro mês não entra", () => {
+    const i = mes([m(1, {}), m(2, { publicado_em: "2026-09-30" })], [p(1, "entrevista", [{ id: 9, papel: "entrevistado" }], 9), p(2, "entrevista", [{ id: 1, papel: "entrevistado" }], 1)]);
+    expect(i.entrevistas.valor).toBe(1);
+    expect(i.porPortaVoz.valor).toEqual([[null, 1]]);
+    expect(i.porPauta.valor).toEqual([{ nome: null, origem: null, materias: 1, entrevistas: { valor: 1, preenchidas: 1, total: 1 }, backlinks: { valor: null, preenchidas: 0, total: 1 } }]);
+  });
+
+  it("pauta preenchida em parte: o zero de entrevistas e de backlinks vem com a cobertura", () => {
+    const i = mes([m(1, { backlink: false }), ...[2, 3, 4, 5].map((id) => m(id, {}))], [p(1, "mencao", [], 1), ...[2, 3, 4, 5].map((id) => p(id, null, [], 1))]);
+    expect(i.porPauta.valor).toEqual([
+      { nome: "Pauta 1", origem: "proativa", materias: 5, entrevistas: { valor: 0, preenchidas: 1, total: 5 }, backlinks: { valor: 0, preenchidas: 1, total: 5 } },
+    ]);
   });
 });
 

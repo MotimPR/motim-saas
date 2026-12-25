@@ -750,7 +750,11 @@ end $t$;
 
 -- 8. A pessoa entra depois na Copies: a cópia acha a mesma inscrição, passa a mandar nela, e a fila para -------------------
 do $t$
-declare r jsonb; v_ins bigint := (pg_temp.insc('C')).id; v_resp int; v_antes text;
+declare
+  r jsonb; v_ins bigint := (pg_temp.insc('C')).id; v_resp int; v_antes text;
+  -- com a repositorio_21 (MOT-562), a Central que confirma o envio com a data passa a ser a origem do toque
+  v_toques constant text := format('0:14:%1$s:com 1:10:%1$s:com 2:1:central:sem', case when exists (select 1 from information_schema.columns
+    where table_schema = 'banco_central' and table_name = 'toques' and column_name = 'envio_cockpit_em') then 'central' else 'central_fila' end);
 begin
   r := pg_temp.carga(jsonb_build_array(
     pg_temp.contato('A', 'Em trabalho', jsonb_build_array(pg_temp.toque(0, pg_temp.dia(12)), pg_temp.toque(1, pg_temp.dia(8)))),
@@ -762,7 +766,7 @@ begin
                     pg_temp.toque(2, pg_temp.dia(1))))), 'dia 3');
   -- zero divergência: a inscrição criada pela fila não vira "sumiu_da_aba" nem contato novo
   if r->>'divergencias' is distinct from '0' or r#>>'{contagens,inscricoes_novas}' is not null then raise exception 'FALHOU a carga do dia 3: %', r; end if;
-  if (pg_temp.insc('C')).id is distinct from v_ins or pg_temp.toques('C') is distinct from '0:14:central_fila:com 1:10:central_fila:com 2:1:central:sem' then
+  if (pg_temp.insc('C')).id is distinct from v_ins or pg_temp.toques('C') is distinct from v_toques then
     raise exception 'FALHOU: a Copies não reaproveitou a inscrição de C: %', pg_temp.toques('C');
   end if;
   r := banco_central.fila_grava_cadencia('Fila | Sinais CMO', jsonb_build_array(
@@ -772,7 +776,7 @@ begin
     raise exception 'FALHOU: a fila ainda manda em C: %', pg_temp.cont(r);
   end if;
   if (pg_temp.insc('D')).andamento is distinct from 'Pausado' then raise exception 'FALHOU: a fila escreveu em D depois de a Copies assumir'; end if;
-  if (pg_temp.insc('C')).andamento is distinct from 'Em trabalho' or pg_temp.toques('C') is distinct from '0:14:central_fila:com 1:10:central_fila:com 2:1:central:sem' then
+  if (pg_temp.insc('C')).andamento is distinct from 'Em trabalho' or pg_temp.toques('C') is distinct from v_toques then
     raise exception 'FALHOU: a fila escreveu em C depois de a Copies assumir';
   end if;
   -- uma resposta só, a da Copies; a da fila fica marcada como excluída, não apagada

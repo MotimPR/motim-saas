@@ -27,6 +27,11 @@ MIGRACAO_20=$(ls "$AQUI"/../../migracoes/*_repositorio_20_*.sql "$AQUI"/../../mi
 [ -n "$MIGRACAO_20" ] || { echo "FALHOU: não achei a migração repositorio_20"; exit 1; }
 export MIGRACAO_20
 
+# o 5_marca_do_cockpit.sql executa o arquivo da repositorio_21, para provar as travas
+MIGRACAO_21=$(ls "$AQUI"/../../migracoes/*_repositorio_21_*.sql "$AQUI"/../../migracoes/a_aplicar/repositorio_21_*.sql 2> /dev/null | head -1 || true)
+[ -n "$MIGRACAO_21" ] || { echo "FALHOU: não achei a migração repositorio_21"; exit 1; }
+export MIGRACAO_21
+
 falhas=0
 for t in "$AQUI"/[1-9]_*.sql; do
   [ -f "$t" ] || continue
