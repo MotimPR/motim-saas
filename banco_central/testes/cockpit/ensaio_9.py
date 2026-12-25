@@ -387,6 +387,7 @@ def subir():
 # Cada pasta /b/<nome> tem o aplicar.sql; roda num banco próprio e deixa o que saiu em saida.txt
 UM = """d=$1; n=$(basename $d); export PGOPTIONS='-c statement_timeout=60s'
 p="psql -U postgres -v ON_ERROR_STOP=1 -q"
+psql -U postgres -q -c "drop database if exists $n (force)" > /dev/null 2>&1  # o que sobrou de uma rodada interrompida
 psql -U postgres -q -c "create database $n template s01_teste_base" > $d/saida.txt 2>&1
 if $p -d $n -1 -f $d/aplicar.sql > $d/aplicou.txt 2>&1; then
   echo APLICOU >> $d/saida.txt
@@ -427,13 +428,14 @@ def rodar(bancos, so_aplicar=(), casos_8=()):
 
 
 # O banco caiu, recusou a conexão ou estourou o tempo: não diz nada sobre o mutante, e não pode contar como morte
-INFRA = re.compile(r"[^\n]*(?:statement timeout|server closed the connection|connection to server|terminating connection|No space left)[^\n]*")
+INFRA = re.compile(r"statement timeout|server closed the connection|connection to server|terminating connection|No space left")
 
 
 def ler(texto, casos=CASOS):
     """(erro ao aplicar ou '', {caso: resultado})."""
-    if INFRA.search(texto):
-        return "o banco falhou: " + INFRA.search(texto).group(0)[:300], {}
+    caiu = next((x for x in texto.splitlines() if INFRA.search(x)), None)
+    if caiu:
+        return "o banco falhou: " + caiu[:300], {}
     if "APLICOU\n" not in texto:
         return " ".join(texto.split())[-300:] or "sem saída", {}
     r = {}

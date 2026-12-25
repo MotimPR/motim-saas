@@ -32,7 +32,8 @@
 --   n1  o "não quero" excluído e o de outra chave não bloqueiam ninguém
 --   n2  limite aceito (decisão do Felipe em 25/12/2026): o "não quero" gravado só com nome e empresa não bloqueia a pessoa
 --       de mesmo nome na mesma empresa, nem na lista, nem na criação, nem nas abas
---   n3  a inscrição sem pessoa, com a chave de quem pediu opt-out, sai da contagem sem_pessoa; o filtro não devolve linha vazia
+--   n3  a inscrição sem pessoa sai da contagem sem_pessoa pela chave de quem pediu opt-out e pelo "não quero" do b15, quando
+--       nenhuma pessoa tem a chave; o filtro não devolve linha vazia
 --   v1  relacionamento com a inscrição de outra pessoa, bloqueada: sai das abas; sem o bloqueio, volta
 --   v2  relacionamento sem inscrição, de pessoa bloqueada: sai das abas; sem o bloqueio, volta
 --   v3  relacionamento sem inscrição, e o "não quero" com a chave da pessoa numa inscrição de outra: sai das abas e recusa a escrita
@@ -471,6 +472,10 @@ begin
   call public.caso('n2', f);
 
   f := ''; n := (public.lista() #>> '{contagens,sem_pessoa}')::int;
+  insert into banco_central.inscricoes (cadencia_id, chave_contato, fonte_ref, excluido_em) select c.id, 'linkedin:abr-solta', 'n-solta', now() from banco_central.cadencias c where c.codigo = 'C-ABR-B';
+  insert into banco_central.respostas (inscricao_id, tipo, interesse, recebida_em) values (public.insc('n-solta'), 'registro_time', 'nao', '2026-12-01'), (public.insc('n-solta'), 'humana', 'interessado', '2026-12-09');
+  if (public.lista() #>> '{contagens,sem_pessoa}')::int <> n - 1 then f := f || ' o "não quero" sem pessoa não contou;'; end if;
+  execute public.desdizer('n-solta');
   insert into banco_central.pessoas (chave, nome) values ('linkedin:abr-solta', 'Pessoa Teste solta');
   if (public.lista() #>> '{contagens,sem_pessoa}')::int <> n then f := f || ' mudou sem bloqueio;'; end if;
   update banco_central.pessoas set opt_out = true where chave = 'linkedin:abr-solta';
