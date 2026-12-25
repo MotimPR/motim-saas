@@ -33,8 +33,8 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from motim_crawler.geo.config import ConfigGeo, ConfigMotor
 from motim_crawler.geo.mencao import dominio_de
-from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, Transporte, cabecalho, chave_bem_formada,
-                                ler_retry_after)
+from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, RespostaMalformada, Transporte, cabecalho,
+                                chave_bem_formada, ler_retry_after)
 
 RECEBIDA, TRUNCADA, RECUSADA = "recebida", "truncada", "recusada"
 TRANSITORIO, ERRO_CONTA, ERRO = "transitorio", "erro_conta", "erro"
@@ -228,6 +228,10 @@ def _enviar(transporte: Transporte, url: str, cabecalhos: Mapping[str, str], cor
     try:
         resposta = transporte(Requisicao("POST", url, {"content-type": "application/json", **cabecalhos}, dados,
                                          timeout))
+    except RespostaMalformada:
+        # O servidor respondeu, fora do padrão HTTP, e pode ter cobrado a chamada: não é falha passageira, para a
+        # mesma pergunta não ser paga de novo. Sobe como antes de o transporte lhe dar nome, e quem chamou decide.
+        raise
     except FalhaRede as exc:
         return None, Resposta(TRANSITORIO, detalhe=f"falha de rede: {exc}")
     if resposta.status != 200:
