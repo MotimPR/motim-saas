@@ -57,6 +57,19 @@ describe("a leitura dos tiers na página", () => {
     expect(nota()).not.toContain("Carregando");
   });
 
+  it("a releitura depois de gravar falha: não lido, sem o número antigo", async () => {
+    let falhar: (e: Error) => void = () => {};
+    const respostas = [Promise.resolve(TIERS_DEMO), new Promise<TierDaMateria[]>((_, r) => (falhar = r))];
+    let n = 0;
+    render(<LinksDePr fonte={{ ...base(), listarTiers: () => respostas[n++]! } satisfies Fonte} />);
+    await waitFor(() => expect(valor()).toBe("1"));
+    await lancar();
+    await screen.findByText(T.gravada);
+    falhar(new Error("caiu"));
+    await waitFor(() => expect(valor()).toBe(T.mes.nao_lido));
+    expect(screen.queryAllByText(T.mes.notas.tier_erro).length).toBe(3);
+  });
+
   it("a falha atrasada do cliente anterior não apaga a leitura do cliente aberto", async () => {
     let falhar: (e: Error) => void = () => {};
     const listarTiers: Fonte["listarTiers"] = (marca) => (marca === "motim" ? new Promise((_, r) => (falhar = r)) : Promise.resolve(TIERS_DEMO));

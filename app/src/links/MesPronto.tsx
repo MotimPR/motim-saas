@@ -87,15 +87,16 @@ export function MesPronto({
   const linhaDeTier = (chave: string, nome: string, c: ContagemDeTier, explica = ""): Linha => {
     const { outrosTipos: fora, naoLidas } = ind.tiers;
     const relendo = "relendo" in tiers && tiers.relendo;
-    const nenhumaLida = naoLidas > 0 && naoLidas === c.total;
+    // Com matéria por ler, vazio ou zero ainda podem mudar: a linha não afirma nenhum dos dois.
+    const incerta = naoLidas > 0 && !c.valor;
     const nota =
       tiers.tipo === "carregando"
         ? N.tier_carregando
         : tiers.tipo === "erro"
           ? N.tier_erro
           : juntar(
-              c.total === 0 ? N.sem_materia : c.valor === null && naoLidas < c.total ? N.tier_sem : "",
-              naoLidas ? preencher(relendo ? N.tier_relendo : N.tier_nao_lidas, { n: num(naoLidas), total: num(c.total) }) : "",
+              c.total === 0 ? N.sem_materia : c.valor === null && !naoLidas ? N.tier_sem : "",
+              naoLidas ? preencher(relendo ? N.tier_relendo : N.tier_nao_lidas, { n: num(naoLidas), total: num(c.total) }) : relendo && c.total ? N.tier_atualizando : "",
               c.camadas.length ? preencher(N.tier_camadas, { lista: c.camadas.map(([k, n]) => preencher(N.tipo_item, { tipo: doDicionario(N.camadas, k) ?? k, n: num(n) })).join(", ") }) : "",
               c.valor === null ? "" : explica,
               foraDaConta(fora),
@@ -104,9 +105,9 @@ export function MesPronto({
     return {
       chave,
       nome,
-      valor: tiers.tipo === "pronto" ? numero(c) : null,
-      semValor: tiers.tipo === "carregando" || (relendo && nenhumaLida) ? T.carregando : tiers.tipo === "erro" || nenhumaLida ? T.nao_lido : undefined,
-      nota: <span aria-live="polite">{nota}</span>,
+      valor: tiers.tipo === "pronto" && !incerta ? numero(c) : null,
+      semValor: tiers.tipo === "carregando" || (relendo && incerta) ? T.carregando : tiers.tipo === "erro" || incerta ? T.nao_lido : undefined,
+      nota: <span aria-live={chave === "tier1" ? "polite" : undefined}>{nota}</span>, // o aviso é o mesmo em todas: o leitor de tela o diz uma vez
     };
   };
 
@@ -115,7 +116,7 @@ export function MesPronto({
     nome,
     valor: cadastro.tipo === "pronto" ? valor : null,
     semValor: cadastro.tipo === "carregando" ? T.carregando : cadastro.tipo === "erro" ? T.nao_lido : undefined,
-    nota: <div aria-live="polite">{cadastro.tipo === "carregando" ? N.cadastro_carregando : cadastro.tipo === "erro" ? N.cadastro_erro : nota}</div>,
+    nota: <div aria-live={chave === "entrevistas" ? "polite" : undefined}>{cadastro.tipo === "carregando" ? N.cadastro_carregando : cadastro.tipo === "erro" ? N.cadastro_erro : nota}</div>,
   });
 
   const e = ind.entrevistas;

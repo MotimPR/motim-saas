@@ -136,6 +136,7 @@
       "tipo_item": "{tipo}: {n}",
       "links_vivos_sem": "A checagem de link vivo ainda não deu resposta para as matérias deste mês.",
       "tier_sem": "Falta o tier nas matérias e nos veículos.",
+      "tier_atualizando": "Atualizando o tier…",
       "tier_relendo": "Carregando o tier de {n} de {total} matérias…",
       "tier_nao_lidas": "Tier não lido em {n} de {total} matérias, porque a lista mudou durante a leitura. Recarregue a página.",
       "sem_materia": "Nenhuma inserção do mês é do tipo matéria, o único que conta aqui.",
@@ -146,7 +147,7 @@
         "setor": "exceção do setor",
         "veiculo": "padrão do veículo"
       },
-      "tier_sem_subtipo": "O tier foi marcado na matéria, e falta dizer se o veículo é especializado ou regional premium.",
+      "tier_sem_subtipo": "O tier veio da matéria, e falta o subtipo.",
       "fora_da_conta": "Fora da conta: {lista}.",
       "tier_carregando": "Carregando o tier das matérias…",
       "tier_erro": "Não deu para ler o tier das matérias agora. Recarregue a página em instantes.",

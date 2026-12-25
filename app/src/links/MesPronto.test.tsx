@@ -199,16 +199,37 @@ describe("Tier 1 e Tier 2 na tela (MOT-519)", () => {
     expect(valor("tier1")).toBe("1");
     expect(nota("tier1")).toContain("Tier não lido em 1 de 2 matérias");
     rerender(<MesPronto materias={MATERIAS_DEMO} tiers={pronto(semTier(doMes.slice(1)))} />);
-    expect(valor("tier1")).toBe(T.sem_dado);
-    expect(nota("tier1")).toContain(T.notas.tier_sem);
+    expect(valor("tier1")).toBe(T.nao_lido);
+    expect(nota("tier1")).not.toContain(T.notas.tier_sem);
     expect(nota("tier1")).toContain("Tier não lido em 1 de 2 matérias");
+  });
+
+  it("zero com matéria por ler não é afirmado; o que já foi contado é", () => {
+    const [a] = MATERIAS_DEMO.filter((x) => x.publicado_em.startsWith("2026-11"));
+    render(<MesPronto materias={MATERIAS_DEMO} tiers={pronto([{ materia_id: a!.id, tier: 2, subtipo_tier2: "especializado", camada: "veiculo" }])} />);
+    expect(valor("tier2_especializado")).toBe("1");
+    expect(valor("tier1")).toBe(T.nao_lido);
+    expect(valor("tier2_regional")).toBe(T.nao_lido);
+  });
+
+  it("em releitura: o mês inteiro sem linha é 'carregando', e o que já está na tela diz que está atualizando", () => {
+    const { rerender } = render(<MesPronto materias={MATERIAS_DEMO} tiers={{ ...pronto([]), relendo: true }} />);
+    for (const c of LINHAS) {
+      expect(valor(c)).toBe(T.carregando);
+      expect(nota(c)).toContain("Carregando o tier de 2 de 2 matérias");
+    }
+    rerender(<MesPronto materias={MATERIAS_DEMO} tiers={{ ...pronto(TIERS_DEMO), relendo: true }} />);
+    expect(valor("tier1")).toBe("1");
+    expect(nota("tier1")).toContain(T.notas.tier_atualizando);
+    rerender(<MesPronto materias={MATERIAS_DEMO} tiers={pronto(TIERS_DEMO)} />);
+    expect(nota("tier1")).not.toContain(T.notas.tier_atualizando);
   });
 
   it("a leitura dos tiers falha (a rota ainda não existe no banco): não lido, sem calcular por conta própria, e a página segue", async () => {
     const comTier: MateriaDoMes[] = MATERIAS_DEMO.map((x) => ({ ...x, tier: 1 }));
     const fonte: Fonte = { ...fonteCom(LEITURA_DEMO, undefined, comTier), listarTiers: () => Promise.reject(new Error("ausente")) };
     render(<LinksDePr fonte={fonte} />);
-    expect((await screen.findAllByText(T.notas.tier_erro)).map((e) => e.getAttribute("aria-live"))).toEqual(["polite", "polite", "polite"]);
+    expect((await screen.findAllByText(T.notas.tier_erro)).map((e) => e.getAttribute("aria-live"))).toEqual(["polite", null, null]);
     for (const c of LINHAS) expect(valor(c)).toBe(T.nao_lido);
     expect(valor("insercoes")).toBe("2");
   });
