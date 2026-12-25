@@ -237,14 +237,15 @@
       "criar": "Criar relacionamento",
       "criar_de": "Criar relacionamento com {nome}",
       "guardar": "Guardar no Histórico",
-      "guardar_de": "Guardar {nome} no Histórico",
+      "guardar_de": "Guardar no Histórico: {nome}",
       "titulo_criar": "Criar relacionamento: {nome}",
       "titulo_guardar": "Guardar no Histórico: {nome}",
       "motivo": "Motivo da abertura",
       "motivo_vazio": "Sem motivo",
       "motivo_ajuda": "Opcional. A análise do time vai para o contexto.",
       "criado": "Criado: {nome}, em {aba}.",
-      "ja_existia": "{nome} já tinha um relacionamento nesta estratégia, em {aba}. Nada foi criado.",
+      "ja_existia": "{nome} já está em {aba}. Esta gravação não mudou nada.",
+      "releitura_falhou": "As aberturas não recarregaram, e esta é a lista de antes. Atualize a página para ver a mudança e voltar a escolher.",
       "indisponivel": "Esta abertura não está mais disponível, e nada foi gravado. Recarregue a lista."
     },
     "edicao": {

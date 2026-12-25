@@ -6,12 +6,19 @@
 -- bloqueada nem sem pessoa ligada. Quem escolhe é o qualificador, uma a uma (decisão do Felipe); nada nasce sozinho.
 --
 -- O que cria ou troca (só no esquema cockpit; nada muda no banco_central):
---   1. cockpit.inscricoes_bloqueadas(): os ids de inscrição que o Cockpit não pode mostrar: a de pessoa de
---      cockpit.pessoas_bloqueadas(), e a de quem disse "não quero" com a mesma chave de contato, em qualquer cadência,
---      com ou sem pessoa ligada, inclusive em inscrição excluída (decisão do Felipe em 24/12/2026).
---   2. cockpit.relacionamentos_bloqueados(): mesma assinatura. O relacionamento passa a ser bloqueado também pela
---      inscrição dele estar no item 1; antes, só pelo "não quero" na própria inscrição. Fecha nas abas e nas duas escritas
---      da cockpit_8 o "não quero" pela chave em outra cadência e a inscrição de outra pessoa bloqueada (MOT-523).
+--   1. cockpit.contatos_bloqueados() e cockpit.inscricoes_bloqueadas(): quem o Cockpit não pode mostrar. Um "não quero" em
+--      qualquer cadência bloqueia o contato em todas (decisão do Felipe em 24/12/2026). O contato é reconhecido pela chave:
+--      a da pessoa e as de todas as inscrições dela. Depois da juntar_pessoas, a chave antiga só está na inscrição, e a
+--      planilha pode recriar a pessoa com ela: o bloqueio de um dos dois registros vale para o outro.
+--      Limites:
+--        - Por nome não bloqueia (decisão do Felipe em 25/12/2026). Sem o LinkedIn na planilha, a cópia diária grava a chave
+--          "nome:<nome>|<empresa>", sem pessoa ligada. Um "não quero" ali não tira da lista a pessoa de mesmo nome na mesma
+--          empresa. Em 25/12/2026 há 1 "não quero" assim, e nenhuma pessoa com o nome dele.
+--        - A pessoa que saiu numa junção sem ter inscrição leva a chave dela embora, e só a auditoria a guarda. Em
+--          25/12/2026 há 6 assim, todas com chave da CVM, que a planilha não usa.
+--   2. cockpit.relacionamentos_bloqueados(): mesma assinatura. O relacionamento passa a ser bloqueado também pelo contato e
+--      pela inscrição do item 1; antes, só por cockpit.pessoas_bloqueadas() e pelo "não quero" na própria inscrição. Vale nas
+--      abas e nas duas escritas da cockpit_8 (MOT-523).
 --   3. cockpit.aberturas(): as inscrições que podem virar relacionamento, com a resposta mais recente que abriu. A lista e
 --      a criação leem daqui: o que não aparece na lista não pode ser criado.
 --   4. cockpit.ler_aberturas(): a lista da tela, em JSON. Mostra a análise do time, e não o resumo, que traz o que a
@@ -21,13 +28,14 @@
 --      qualificador não quer retomar (decisão do Felipe em 24/12/2026: guardar, em vez de descartar). Pessoa, empresa,
 --      estratégia, canal e contexto (a análise do time) saem da inscrição e da resposta, nunca de parâmetro.
 --        - Trava a pessoa com for share, como a cockpit_8: a exclusão por LGPD e o opt-out esperam a criação, ou a
---          criação espera por eles e é recusada, porque confere tudo de novo depois da trava.
+--          criação espera por eles e é recusada, porque confere tudo de novo depois da trava. A empresa é travada antes,
+--          na mesma ordem da juntar_empresas.
 --        - Clique duplo ou duas pessoas ao mesmo tempo: o índice único relacionamentos_pessoa_estrategia_ativo deixa
 --          entrar um só. O segundo pedido espera o primeiro e devolve o que já existe, com criado = false.
 --        - Inscrição inexistente, excluída, sem pessoa, sem abertura e bloqueada dão a mesma recusa (P0002).
 --        - Um "não quero" gravado no mesmo instante não espera a criação, como na cockpit_8: o relacionamento sai das abas
 --          na leitura seguinte.
---   A cockpit.pessoas_bloqueadas() não muda: a Fila, o chat e a cópia diária a usam.
+--   A cockpit.pessoas_bloqueadas() não muda: a Fila, o chat e a cópia diária a usam, e seguem sem o que o item 1 acrescenta.
 --
 -- Erros, sempre com texto fixo: 42501 (não é membro), 22023 (valor fora da lista) e P0002 (não está disponível).
 
@@ -43,7 +51,7 @@ begin
     raise exception 'cockpit_9: aplique como o dono das funções do Cockpit, não como %', current_user;
   end if;
   if exists (select 1 from pg_proc f where f.pronamespace = 'cockpit'::regnamespace
-             and f.proname in ('inscricoes_bloqueadas', 'aberturas', 'ler_aberturas', 'criar_relacionamento')) then
+             and f.proname in ('contatos_bloqueados', 'inscricoes_bloqueadas', 'aberturas', 'ler_aberturas', 'criar_relacionamento')) then
     raise exception 'cockpit_9: já aplicada';
   end if;
   -- sem o gatilho, a criação não deixaria registro de quem criou
@@ -59,7 +67,40 @@ begin
 end;
 $$;
 
--- 1. O filtro único da inscrição ------------------------------------------------------------------------------------
+-- 1. Quem não pode aparecer: o contato e a inscrição dele ------------------------------------------------------------
+
+create function cockpit.contatos_bloqueados()
+returns table (chave text, pessoa_id bigint)
+language sql
+stable
+security invoker
+set search_path = ''
+as $f$
+  with b as materialized (select x.pessoa_id from cockpit.pessoas_bloqueadas() x),
+  k as materialized (
+    -- a chave em que foi dito "não quero", em qualquer cadência, com ou sem pessoa ligada, inclusive em inscrição excluída
+    select i.chave_contato chave from banco_central.inscricoes i
+    join banco_central.respostas x on x.inscricao_id = i.id
+    where x.excluido_em is null and x.interesse = 'nao'
+    union
+    -- e as de quem já está bloqueado: a da pessoa e as das inscrições dela
+    select p.chave from banco_central.pessoas p join b on b.pessoa_id = p.id
+    union
+    select i.chave_contato from banco_central.inscricoes i join b on b.pessoa_id = i.pessoa_id)
+  select k.chave, null::bigint from k
+  union all
+  select null, z.id from (
+    -- as pessoas com uma dessas chaves. A de quem está bloqueado está na lista acima, então ninguém de antes fica de fora
+    select p.id from banco_central.pessoas p join k on k.chave = p.chave
+    union
+    -- depois de uma junção, a chave antiga da pessoa só está nas inscrições dela
+    select i.pessoa_id from banco_central.inscricoes i join k on k.chave = i.chave_contato where i.pessoa_id is not null) z
+$f$;
+
+comment on function cockpit.contatos_bloqueados() is
+  'Filtro único do contato nos Relacionamentos (MOT-561): as chaves de contato e as pessoas que o Cockpit não pode mostrar, cada linha com uma das duas. Chaves: a de toda inscrição com "não quero" (interesse = nao, não excluída) e todas as de quem está em cockpit.pessoas_bloqueadas(). Pessoas: as que têm uma dessas chaves, a dela ou a de uma inscrição dela. Não casa por nome e empresa. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
+
+revoke all on function cockpit.contatos_bloqueados() from public, anon, authenticated, service_role;
 
 create function cockpit.inscricoes_bloqueadas()
 returns table (inscricao_id bigint)
@@ -68,24 +109,19 @@ stable
 security invoker
 set search_path = ''
 as $f$
-  -- a pessoa da inscrição está bloqueada: opt-out, exclusão, bloqueio no histórico ou "não quero"
-  select i.id from banco_central.inscricoes i
-  join cockpit.pessoas_bloqueadas() b on b.pessoa_id = i.pessoa_id
+  with b as materialized (select x.chave, x.pessoa_id from cockpit.contatos_bloqueados() x)
+  select i.id from banco_central.inscricoes i join b on b.pessoa_id = i.pessoa_id
   union
-  -- "não quero" com a mesma chave de contato, seja de quem for a inscrição em que foi dito, inclusive a própria
-  select i.id from banco_central.inscricoes i
-  left join banco_central.pessoas p on p.id = i.pessoa_id
-  join banco_central.inscricoes n on n.chave_contato in (i.chave_contato, p.chave)
-  join banco_central.respostas x on x.inscricao_id = n.id
-  where x.excluido_em is null and x.interesse = 'nao'
+  -- pela chave da própria inscrição, que vale também sem pessoa ligada
+  select i.id from banco_central.inscricoes i join b on b.chave = i.chave_contato
 $f$;
 
 comment on function cockpit.inscricoes_bloqueadas() is
-  'Filtro único da inscrição no Cockpit (MOT-561): os ids de inscrição de pessoa de cockpit.pessoas_bloqueadas(), ou com "não quero" (interesse = nao, não excluída) em qualquer inscrição com a mesma chave de contato, em qualquer cadência, com ou sem pessoa ligada. Não vira relacionamento nem aparece nas aberturas. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
+  'Filtro único da inscrição no Cockpit (MOT-561): os ids de inscrição de uma pessoa de cockpit.contatos_bloqueados(), ou com uma chave de lá, com ou sem pessoa ligada. Não vira relacionamento nem aparece nas aberturas. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
 
 revoke all on function cockpit.inscricoes_bloqueadas() from public, anon, authenticated, service_role;
 
--- 2. O filtro único do relacionamento, agora com o da inscrição -----------------------------------------------------
+-- 2. O filtro único do relacionamento, agora com o do contato e o da inscrição --------------------------------------
 
 create or replace function cockpit.relacionamentos_bloqueados()
 returns table (relacionamento_id bigint)
@@ -94,17 +130,17 @@ stable
 security invoker
 set search_path = ''
 as $f$
-  -- a pessoa do relacionamento está bloqueada: opt-out, exclusão, bloqueio no histórico ou "não quero"
+  -- a pessoa do relacionamento, mesmo quando ele não tem inscrição
   select r.id from banco_central.v_relacionamentos r
-  join cockpit.pessoas_bloqueadas() b on b.pessoa_id = r.pessoa_id
+  join cockpit.contatos_bloqueados() b on b.pessoa_id = r.pessoa_id
   union
-  -- a inscrição do relacionamento está bloqueada, mesmo sem pessoa ligada ou ligada a outra pessoa
+  -- a inscrição do relacionamento, mesmo sem pessoa ligada ou ligada a outra pessoa
   select r.id from banco_central.v_relacionamentos r
   join cockpit.inscricoes_bloqueadas() b on b.inscricao_id = r.inscricao_id
 $f$;
 
 comment on function cockpit.relacionamentos_bloqueados() is
-  'Filtro único do relacionamento no Cockpit (MOT-523, MOT-561): os ids de relacionamento de pessoa de cockpit.pessoas_bloqueadas() ou com a inscrição em cockpit.inscricoes_bloqueadas(). O Cockpit não mostra nem grava nesses relacionamentos. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
+  'Filtro único do relacionamento no Cockpit (MOT-523, MOT-561): os ids de relacionamento de pessoa em cockpit.contatos_bloqueados() ou com a inscrição em cockpit.inscricoes_bloqueadas(). O Cockpit não mostra nem grava nesses relacionamentos. Sem execute para papel de fora: só as funções do Cockpit a chamam.';
 
 revoke all on function cockpit.relacionamentos_bloqueados() from public, anon, authenticated, service_role;
 
@@ -119,8 +155,9 @@ security invoker
 set search_path = ''
 as $f$
   select distinct on (i.id) i.id, i.pessoa_id, coalesce(i.empresa_id, p.empresa_id), c.estrategia_id, x.recebida_em, x.interesse,
-         case x.canal when 'LinkedIn' then 'linkedin' when 'E-mail' then 'email' when 'WhatsApp' then 'whatsapp'
-                      when 'Telefone' then 'telefone' end,
+         -- sem olhar a caixa: a planilha escreve "WhatsApp" e "Whatsapp"
+         case lower(x.canal) when 'linkedin' then 'linkedin' when 'e-mail' then 'email' when 'whatsapp' then 'whatsapp'
+                             when 'telefone' then 'telefone' end,
          nullif(btrim(x.analise, E' \t\r\n'), '')
   from banco_central.inscricoes i
   join banco_central.cadencias c on c.id = i.cadencia_id
@@ -213,6 +250,10 @@ begin
   end if;
 
   select i.pessoa_id into v_pessoa from banco_central.inscricoes i where i.id = p_inscricao;
+  -- a empresa antes da pessoa, na ordem da juntar_empresas: ao contrário, as duas podem travar em círculo
+  perform 1 from banco_central.empresas e
+   where e.id = (select coalesce(i.empresa_id, p.empresa_id) from banco_central.inscricoes i
+                 left join banco_central.pessoas p on p.id = i.pessoa_id where i.id = p_inscricao) for key share;
   perform 1 from banco_central.pessoas p where p.id = v_pessoa for share;
 
   select lower(u.email) into strict v_email from auth.users u where u.id = (select auth.uid());
@@ -241,7 +282,8 @@ begin
     on r.inscricao_id = i.id or (r.pessoa_id = i.pessoa_id and r.estrategia_id = c.estrategia_id)
   where i.id = p_inscricao and r.excluido_em is null
     and not exists (select 1 from cockpit.relacionamentos_bloqueados() b where b.relacionamento_id = r.id)
-  order by r.id
+  -- o da mesma pessoa e estratégia primeiro: pela inscrição pode haver um de outra pessoa ou de outra estratégia
+  order by (r.pessoa_id = i.pessoa_id and r.estrategia_id = c.estrategia_id) is true desc, r.id
   limit 1;
   if v_id is null then
     raise exception 'cockpit: esta abertura não está mais disponível' using errcode = 'P0002';

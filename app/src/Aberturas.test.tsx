@@ -114,7 +114,7 @@ describe("criar o relacionamento", () => {
     fireEvent.click(botao(`Criar relacionamento com ${NOVE}`));
     expect(document.activeElement?.textContent).toBe(`Criar relacionamento: ${NOVE}`);
     expect(motivo().value).toBe("");
-    expect(botao(`Guardar ${DEZ} no Histórico`).disabled).toBe(true);
+    expect(botao(`Guardar no Histórico: ${DEZ}`).disabled).toBe(true);
     fireEvent.click(botao(E.gravar));
     const aviso = await secao().findByText(`Criado: ${NOVE}, em ${R.aba_retomar}.`);
     await waitFor(() => expect(document.activeElement).toBe(aviso));
@@ -134,7 +134,7 @@ describe("criar o relacionamento", () => {
       const criar = f.criarRelacionamento;
       f.criarRelacionamento = (i, d) => ((foi = [i, d]), criar(i, d));
     });
-    fireEvent.click(botao(`Guardar ${DEZ} no Histórico`));
+    fireEvent.click(botao(`Guardar no Histórico: ${DEZ}`));
     expect(document.activeElement?.textContent).toBe(`Guardar no Histórico: ${DEZ}`);
     expect(motivo().value).toBe("indicou");
     expect([...motivo().options].map((o) => o.value)).toEqual(["", ...R.motivos.map((m) => m[0])]);
@@ -146,14 +146,30 @@ describe("criar o relacionamento", () => {
     expect(secao().getByText(DEZ).closest("tr")!.textContent).toContain("mais para frente");
   });
 
-  it("cancelar não grava e devolve o foco ao botão", async () => {
+  it.each([`Criar relacionamento com ${NOVE}`, `Guardar no Histórico: ${NOVE}`])("cancelar não grava e devolve o foco ao botão que abriu: %s", async (nome) => {
     let foi = 0;
     await abrir((f) => (f.criarRelacionamento = async () => (foi++, { relacionamento: 1, situacao: "retomar", criado: true })));
-    fireEvent.click(botao(`Guardar ${NOVE} no Histórico`));
+    fireEvent.click(botao(nome));
     fireEvent.click(botao(E.cancelar));
     expect(secao().queryByRole("form")).toBeNull();
-    expect(document.activeElement).toBe(botao(`Guardar ${NOVE} no Histórico`));
+    expect(document.activeElement).toBe(botao(nome));
     expect(foi).toBe(0);
+  });
+
+  it("o nome de cada botão começa pelo texto que ele mostra, para o comando de voz", async () => {
+    await abrir();
+    const botoes = [...secao().getByRole("group", { name: A.aba }).querySelectorAll("button")];
+    expect(botoes).toHaveLength(6);
+    for (const b of botoes) expect(b.getAttribute("aria-label")!.startsWith(b.textContent!)).toBe(true);
+  });
+
+  it("abertura sem nome: os botões, o título e o aviso dizem pessoa sem nome", async () => {
+    await abrir();
+    expect(botao(`Guardar no Histórico: ${E.sem_nome}`)).toBeTruthy();
+    fireEvent.click(botao(`Criar relacionamento com ${E.sem_nome}`));
+    expect(document.activeElement?.textContent).toBe(`Criar relacionamento: ${E.sem_nome}`);
+    fireEvent.click(botao(E.gravar));
+    expect(await secao().findByText(`Criado: ${E.sem_nome}, em ${R.aba_retomar}.`)).toBeTruthy();
   });
 
   it("outra pessoa já tinha criado: diz que já existia e em qual aba, e a abertura sai da lista", async () => {
@@ -161,8 +177,67 @@ describe("criar o relacionamento", () => {
     fireEvent.click(botao(`Criar relacionamento com ${NOVE}`));
     await fonte.criarRelacionamento(7001, { situacao: "historico", motivo: null });
     fireEvent.click(botao(E.gravar));
-    await secao().findByText(`${NOVE} já tinha um relacionamento nesta estratégia, em ${R.aba_historico}. Nada foi criado.`);
+    await secao().findByText(`${NOVE} já está em ${R.aba_historico}. Esta gravação não mudou nada.`);
     await waitFor(() => expect(abas()).toEqual(["Retomar contato (3)", "Com Vendas (1)", "Histórico (1)", "Aberturas para escolher (2)"]));
+  });
+
+  it("a resposta se perdeu depois de gravar: tentar de novo diz onde a pessoa está, sem negar que foi criada", async () => {
+    let foi = 0;
+    await abrir((f) => {
+      const criar = f.criarRelacionamento;
+      f.criarRelacionamento = async (i, d) => {
+        const r = await criar(i, d);
+        if (foi++ === 0) throw new ErroDeGravacao("a rede caiu");
+        return r;
+      };
+    });
+    fireEvent.click(botao(`Criar relacionamento com ${NOVE}`));
+    fireEvent.click(botao(E.gravar));
+    expect((await secao().findByRole("alert")).textContent).toBe(E.erros.outro);
+    fireEvent.click(botao(E.gravar));
+    expect(await secao().findByText(`${NOVE} já está em ${R.aba_retomar}. Esta gravação não mudou nada.`)).toBeTruthy();
+    expect(foi).toBe(2);
+  });
+
+  it("a releitura das aberturas falha depois de criar: a lista de antes fica, com o aviso e os botões parados", async () => {
+    const falhar = async () => {
+      throw new ErroDeLeitura("MENSAGEM-DO-BANCO", "PGRST202");
+    };
+    const fonte = await abrir();
+    fonte.lerAberturas = falhar;
+    fireEvent.click(botao(`Criar relacionamento com ${NOVE}`));
+    fireEvent.click(botao(E.gravar));
+    expect((await secao().findByRole("alert")).textContent).toBe(A.releitura_falhou);
+    expect(linhas()).toHaveLength(3);
+    expect(botao(`Criar relacionamento com ${DEZ}`).disabled).toBe(true);
+    expect(abas()[0]).toBe("Retomar contato (4)");
+    fireEvent.click(secao().getByRole("tab", { name: "Retomar contato (4)" }));
+    expect(secao().queryByRole("alert")).toBeNull();
+    expect(botao("Editar Pessoa Exemplo Cinco").disabled).toBe(false);
+    cleanup();
+    const outra = await abrir(); // as duas leituras falham: um aviso só
+    outra.lerAberturas = outra.lerRelacionamentos = falhar;
+    fireEvent.click(botao(`Criar relacionamento com ${NOVE}`));
+    fireEvent.click(botao(E.gravar));
+    expect((await secao().findByRole("alert")).textContent).toBe(E.releitura_falhou);
+    expect(linhas()).toHaveLength(3);
+  });
+
+  it("a leitura velha que chega depois da nova não volta para a tela", async () => {
+    const fonte = await abrir();
+    const nova: Aberturas = { ...copia(), contagens: { aberturas: 1, sem_pessoa: 0 }, aberturas: copia().aberturas.slice(1, 2) };
+    let soltar = () => {};
+    const respostas = [async () => (await new Promise<void>((ok) => (soltar = ok)), copia()), async () => nova];
+    fonte.lerAberturas = () => respostas.shift()!();
+    fireEvent.click(secao().getByRole("tab", { name: "Retomar contato (3)" }));
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(botao("Editar Pessoa Exemplo Cinco"));
+      fireEvent.click(botao(E.gravar));
+      await waitFor(() => expect(botao("Editar Pessoa Exemplo Cinco").disabled).toBe(false));
+    }
+    await waitFor(() => expect(abas()[3]).toBe("Aberturas para escolher (1)"));
+    await act(async () => soltar());
+    expect(abas()[3]).toBe("Aberturas para escolher (1)");
   });
 
   it("clicar duas vezes em gravar manda uma vez só", async () => {

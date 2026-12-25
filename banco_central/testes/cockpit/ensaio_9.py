@@ -13,7 +13,9 @@ usa), põe o pior caso de privilégio padrão e, em cópias desse banco, 4 ao me
   - x3: a criação chega com a exclusão por LGPD em andamento: espera, é recusada e nada fica;
   - x4: a criação chega com o opt-out gravado e não confirmado: espera e é recusada;
   - x5: a inscrição muda de pessoa enquanto a criação espera: ela é recusada, e a tentativa seguinte cria para a pessoa nova;
-  - x6: duas inscrições da mesma pessoa e estratégia ao mesmo tempo viram um relacionamento só.
+  - x6: duas inscrições da mesma pessoa e estratégia ao mesmo tempo viram um relacionamento só;
+  - x7: a criação chega no meio da juntar_empresas: espera sem travar em círculo, e grava a empresa que ficou;
+  - x8: igual, com a junção já gravada e não confirmada, e só a inscrição apontando para a empresa que sai.
 Nas corridas, uma sessão espera pelo estado da outra (pg_stat_activity e uma trava consultiva), nunca pelo relógio.
 As travas da migração: já aplicada (t1), sem a cockpit_8 (t2), outro dono (t3), sem a auditoria (t4) e sem o índice único (t5).
 E r8: os casos do 8_escrever_nos_relacionamentos.sql, das escritas da cockpit_8, seguem passando com o filtro novo.
@@ -36,7 +38,8 @@ RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
 FIXO = os.environ.get("CONTAINER")
 NOME = FIXO or f"cockpit9-ensaio-{os.getpid()}"
-CASOS = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 c1 c2 c3 c4 c5 c6 c7 c8 l1 l2 l3 l4 l5 l6 n1 u1 v1 v2 x1 x2 x3 x4 x5 x6".split()
+CASOS = ("a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 "
+         "l1 l2 l3 l4 l5 l6 montagem n1 n2 n3 u1 u2 v1 v2 v3 x1 x2 x3 x4 x5 x6 x7 x8").split()
 CASOS_8 = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 b9 g1 g2 g3 g4 g5 g6 g7 g8 i1 i2 i3 i4 l1 u1".split()
 
 
@@ -46,7 +49,7 @@ def achar(nome):
 
 
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or achar("cockpit_9_escolher_aberturas")).read_text(encoding="utf-8")
-REGIOES = {"insc": "create function cockpit.inscricoes_bloqueadas(", "rel": "create or replace function cockpit.relacionamentos_bloqueados(",
+REGIOES = {"con": "create function cockpit.contatos_bloqueados(", "insc": "create function cockpit.inscricoes_bloqueadas(", "rel": "create or replace function cockpit.relacionamentos_bloqueados(",
            "abr": "create function cockpit.aberturas(", "ler": "create function cockpit.ler_aberturas(",
            "criar": "create function cockpit.criar_relacionamento(", None: None}
 
@@ -79,10 +82,11 @@ ATE_ESPERAR = ("call public.esperar($q$select exists (select 1 from pg_stat_acti
                "and wait_event_type = 'Lock')$q$);\n")
 
 
-def corrida(n, a, b):
-    """(sql da sessão A, sql da B): A faz a parte dela e só confirma quando a B está esperando."""
+def corrida(n, a, b, depois=()):
+    """(sql da sessão A, sql da B): A faz a parte dela, espera a B parar numa trava, faz o que vem depois e só então confirma."""
     guarda = "insert into public.saidas values ('x{}', '{}', {});\n"
-    return ("begin;\n" + "".join(guarda.format(n, "a", x) for x in a) + SEGUREI.format(n=n) + ATE_ESPERAR + "commit;\n",
+    return ("begin;\n" + "".join(guarda.format(n, "a", x) for x in a) + SEGUREI.format(n=n) + ATE_ESPERAR
+            + "".join(guarda.format(n, "a", x) for x in depois) + "commit;\n",
             QUANDO_SEGURAR.format(n=n) + "".join(guarda.format(n, "b", x) for x in b))
 
 
@@ -100,6 +104,9 @@ CORRIDAS = [
     corrida(4, ["(select public.marcar_opt_out('linkedin:abr-saiu'))"], [CRIAR.format("um", "saiu", "retomar")]),
     corrida(5, ["(select public.trocar_pessoa())"], [CRIAR.format("um", "trocada", "retomar")] * 2),
     corrida(6, [CRIAR.format("um", "corrida2", "retomar")], [CRIAR.format("dois", "corrida2-b", "historico")]),
+    # a primeira coisa que a juntar_empresas faz é travar as empresas; o resto dela vem quando a criação já está esperando
+    corrida(7, ["public.segurar_empresa('x7-sai')"], [CRIAR.format("um", "empresa7", "retomar")], ["public.juntar('x7')"]),
+    corrida(8, ["public.juntar('x8')"], [CRIAR.format("um", "empresa8", "retomar")]),
 ]
 PREPARO_X = APOIO + """
 create table public.alvo as select public.insc('apagada') i1, public.insc('apagada2') i2;
@@ -110,6 +117,16 @@ create function public.trocar_pessoa() returns text language plpgsql as $$ begin
   update banco_central.inscricoes set pessoa_id = (select id from banco_central.pessoas where chave = 'linkedin:abr-nova') where fonte_ref = 'trocada';
   return 'trocou';
 end $$;
+create function public.segurar_empresa(k text) returns text language plpgsql as $$ begin
+  perform 1 from banco_central.empresas where chave = 'nome:' || k for update; return 'segurou';
+end $$;
+create function public.juntar(k text) returns text language sql as $$
+  select case when banco_central.juntar_empresas((select id from banco_central.empresas where chave = 'nome:' || k || '-fica'), (select id from banco_central.empresas where chave = 'nome:' || k || '-sai'),
+                                                 'em dobro', 'teste') ? 'saiu' then 'juntou' end $$;
+insert into banco_central.empresas (chave, chave_fraca, nome) select 'nome:' || k, true, 'Empresa ' || k from unnest(array['x7-fica', 'x7-sai', 'x8-fica', 'x8-sai']) k;
+-- na x7 a empresa vem da pessoa; na x8, só da inscrição
+select public.nova('empresa7', 'C-ABR', 'interessado', null, 'Empresa x7-sai'), public.nova('empresa8', 'C-ABR', 'interessado') \\g /dev/null
+update banco_central.inscricoes set empresa_id = (select id from banco_central.empresas where chave = 'nome:x8-sai') where fonte_ref = 'empresa8';
 insert into banco_central.inscricoes (cadencia_id, pessoa_id, chave_contato, fonte_ref)
 select c.id, p.id, p.chave, 'corrida2-b' from banco_central.cadencias c, banco_central.pessoas p where c.codigo = 'C-ABR-B' and p.chave = 'linkedin:abr-corrida2';
 insert into banco_central.respostas (inscricao_id, tipo, interesse) values (public.insc('corrida2-b'), 'humana', 'indicou');
@@ -141,15 +158,28 @@ begin
   select string_agg(p.chave, ' ') into k from banco_central.relacionamentos q join banco_central.pessoas p on p.id = q.pessoa_id where q.inscricao_id = public.insc('trocada');
   r := r || jsonb_build_object('x5', case when s ->> 'x5a' = 'trocou' and s ->> 'x5b' ~ '^P0002.* // [{].*"criado": true' and k = 'linkedin:abr-nova'
          then 'ok' else 'FALHOU ' || coalesce(k, 'nenhum') || ' ' || coalesce(s ->> 'x5a', '-') || ' ' || coalesce(s ->> 'x5b', '-') end);
+  foreach k in array array['7', '8'] loop
+    r := r || jsonb_build_object('x' || k, case when s ->> ('x' || k || 'a') = case k when '7' then 'segurou // juntou' else 'juntou' end and s ->> ('x' || k || 'b') like '{%"criado": true%'
+           and (select e.chave from banco_central.relacionamentos q join banco_central.empresas e on e.id = q.empresa_id where q.id = public.rel('empresa' || k)) = 'nome:x' || k || '-fica'
+           then 'ok' else 'FALHOU ' || coalesce(s ->> ('x' || k || 'a'), '-') || ' ' || coalesce(s ->> ('x' || k || 'b'), '-') end);
+  end loop;
   raise notice 'ENSAIO corridas: %', r;
 end $$;
 """
 
 # (nome, região, trecho original, trecho mutado). O trecho original tem de aparecer exatamente uma vez na região.
-I, R, A, L, C = "insc", "rel", "abr", "ler", "criar"
+K, I, R, A, L, C = "con", "insc", "rel", "abr", "ler", "criar"
 MEMBRO = "  if not coalesce((select saas.e_membro()), false) then\n    raise exception 'cockpit: só para membro do SaaS' using errcode = '42501';\n  end if;\n"
 TRAVA = "  perform 1 from banco_central.pessoas p where p.id = v_pessoa for share;\n"
-CHAVES = "n.chave_contato in (i.chave_contato, p.chave)"
+TRAVA_E = """  perform 1 from banco_central.empresas e
+   where e.id = (select coalesce(i.empresa_id, p.empresa_id) from banco_central.inscricoes i
+                 left join banco_central.pessoas p on p.id = i.pessoa_id where i.id = p_inscricao) for key share;
+"""
+NAO = "x.excluido_em is null and x.interesse = 'nao'"
+POR_NOME = """
+    union
+    select p.id from banco_central.pessoas p join banco_central.empresas e on e.id = p.empresa_id
+    join k on k.chave = 'nome:' || lower(p.nome) || '|' || lower(e.nome)"""
 BLOQ_A = "    and not exists (select 1 from cockpit.inscricoes_bloqueadas() b where b.inscricao_id = i.id)\n"
 VIVO = "(r.inscricao_id = i.id or (r.pessoa_id = i.pessoa_id and r.estrategia_id = c.estrategia_id))"
 JA = "r.inscricao_id = i.id or (r.pessoa_id = i.pessoa_id and r.estrategia_id = c.estrategia_id)"
@@ -158,22 +188,30 @@ EMAIL = "  select lower(u.email) into strict v_email from auth.users u where u.i
 USUARIO = "set_config('app.usuario', v_email, true)"
 ORDEM = "order by i.id, x.recebida_em desc nulls last, x.id desc"
 ORDEM_L = "order by a.respondeu_em desc nulls last, a.inscricao_id desc"
-ASSIN = {I: "inscricoes_bloqueadas()", R: "relacionamentos_bloqueados()", A: "aberturas()", L: "ler_aberturas()", C: "criar_relacionamento(bigint, text, text)"}
+ASSIN = {K: "contatos_bloqueados()", I: "inscricoes_bloqueadas()", R: "relacionamentos_bloqueados()", A: "aberturas()", L: "ler_aberturas()", C: "criar_relacionamento(bigint, text, text)"}
 MUTANTES = [
+    ("k_sem_nao_quero", K, "x.interesse = 'nao'", "false"),
+    ("k_nao_quero_excluido", K, "x.excluido_em is null and ", ""),
+    ("k_qualquer_interesse", K, "x.interesse = 'nao'", "x.interesse is not null"),
+    ("k_neutro_bloqueia", K, "x.interesse = 'nao'", "x.interesse in ('nao', 'neutro')"),
+    ("k_nao_quero_so_de_resposta_humana", K, NAO, NAO + " and x.tipo = 'humana'"),
+    ("k_interessado_depois_desbloqueia", K, NAO, NAO + " and not exists (select 1 from banco_central.respostas y where y.inscricao_id = i.id and y.interesse = 'interessado' and y.id > x.id)"),
+    ("k_so_inscricao_ativa", K, NAO, NAO + " and i.excluido_em is null"),
+    ("k_so_a_mesma_cadencia", K, NAO, NAO + " and i.cadencia_id = (select min(c.id) from banco_central.cadencias c)"),
+    ("k_sem_a_chave_do_bloqueado", K, "join b on b.pessoa_id = p.id", "join b on false"),
+    ("k_sem_as_inscricoes_do_bloqueado", K, "join b on b.pessoa_id = i.pessoa_id", "join b on false"),
+    ("k_sem_pessoas_bloqueadas", K, "from cockpit.pessoas_bloqueadas() x", "from cockpit.pessoas_bloqueadas() x where false"),
+    ("k_sem_a_chave_da_pessoa", K, "join k on k.chave = p.chave", "join k on false"),
+    ("k_sem_as_chaves_das_inscricoes", K, "join k on k.chave = i.chave_contato", "join k on false"),
+    ("k_linha_vazia", K, " where i.pessoa_id is not null", ""),
+    ("k_bloqueia_todas", K, "join k on k.chave = p.chave", "join k on true"),
+    ("k_bloqueia_por_nome", K, " where i.pessoa_id is not null", " where i.pessoa_id is not null" + POR_NOME),
     ("i_sem_pessoa", I, "b.pessoa_id = i.pessoa_id", "false"),
-    ("i_sem_nao_quero", I, "x.interesse = 'nao'", "false"),
-    ("i_nao_quero_excluido", I, "x.excluido_em is null and ", ""),
-    ("i_qualquer_interesse", I, "x.interesse = 'nao'", "x.interesse is not null"),
-    ("i_neutro_bloqueia", I, "x.interesse = 'nao'", "x.interesse in ('nao', 'neutro')"),
-    ("i_so_a_propria", I, CHAVES, "n.id = i.id"),
-    ("i_sem_chave_da_inscricao", I, CHAVES, "n.chave_contato = p.chave"),
-    ("i_sem_chave_da_pessoa", I, CHAVES, "n.chave_contato = i.chave_contato"),
-    ("i_so_sem_pessoa_ligada", I, CHAVES, CHAVES + " and n.pessoa_id is null"),
-    ("i_so_inscricao_ativa", I, CHAVES, CHAVES + " and n.excluido_em is null"),
-    ("i_so_a_mesma_cadencia", I, CHAVES, CHAVES + " and n.cadencia_id = i.cadencia_id"),
-    ("i_perde_sem_pessoa", I, "  left join banco_central.pessoas p", "  join banco_central.pessoas p"),
-    ("i_bloqueia_todas", I, CHAVES, "true"),
+    ("i_sem_a_propria_chave", I, "b.chave = i.chave_contato", "false"),
+    ("i_bloqueia_todas", I, "b.chave = i.chave_contato", "true"),
+    ("i_so_pessoas_bloqueadas", I, "join b on b.pessoa_id = i.pessoa_id", "join cockpit.pessoas_bloqueadas() b on b.pessoa_id = i.pessoa_id"),
     ("r_sem_pessoa", R, "b.pessoa_id = r.pessoa_id", "false"),
+    ("r_so_pessoas_bloqueadas", R, "cockpit.contatos_bloqueados()", "cockpit.pessoas_bloqueadas()"),
     ("r_sem_inscricao", R, "b.inscricao_id = r.inscricao_id", "false"),
     ("r_como_a_cockpit_7", R, "join cockpit.inscricoes_bloqueadas() b on b.inscricao_id = r.inscricao_id",
      "join banco_central.v_respostas x on x.inscricao_id = r.inscricao_id where x.interesse = 'nao'"),
@@ -191,6 +229,7 @@ MUTANTES = [
     ("a_vivo_so_pela_pessoa", A, VIVO, "(r.pessoa_id = i.pessoa_id and r.estrategia_id = c.estrategia_id)"),
     ("a_vivo_em_qualquer_estrategia", A, " and r.estrategia_id = c.estrategia_id))", "))"),
     ("a_vivo_estrategia_nula_conta", A, "r.estrategia_id = c.estrategia_id", "coalesce(r.estrategia_id, c.estrategia_id) = c.estrategia_id"),
+    *((f"a_vivo_sem_{x}", A, "where r.excluido_em is null\n", f"where r.excluido_em is null and r.situacao <> '{x}'\n") for x in ("concluido", "com_vendas", "historico", "retomar")),
     ("a_excluido_conta", A, "r.excluido_em is null\n                      and ", ""),
     ("a_resposta_mais_velha", A, ORDEM, ORDEM.replace("recebida_em desc", "recebida_em")),
     ("a_sem_data_primeiro", A, ORDEM, ORDEM.replace(" nulls last", "")),
@@ -203,7 +242,8 @@ MUTANTES = [
     ("a_analise_apara_so_espaco", A, "btrim(x.analise, E' \\t\\r\\n')", "btrim(x.analise)"),
     ("a_resumo_no_lugar", A, "x.analise", "x.resumo"),
     *((f"a_canal_sem_{c}", A, f"when '{o}' then '{c}'", f"when '{o}' then null") for o, c in
-      (("LinkedIn", "linkedin"), ("E-mail", "email"), ("WhatsApp", "whatsapp"), ("Telefone", "telefone"))),
+      (("linkedin", "linkedin"), ("e-mail", "email"), ("whatsapp", "whatsapp"), ("telefone", "telefone"))),
+    ("a_canal_uma_grafia_so", A, "lower(x.canal)", "case x.canal when 'Whatsapp' then null else lower(x.canal) end"),
     ("l_sem_membro", L, "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n", ""),
     ("l_membro_sem_coalesce", L, "if not coalesce((select saas.e_membro()), false) then", "if not (select nullif(saas.e_membro(), false)) then"),
     ("l_conta_as_sem_pessoa", L, "'aberturas', (select count(*) from a where a.pessoa_id is not null)", "'aberturas', (select count(*) from a)"),
@@ -229,6 +269,9 @@ MUTANTES = [
     ("c_erro_com_a_situacao", C, "raise exception 'cockpit: situação fora da lista'", "raise exception 'cockpit: % fora da lista', p_situacao"),
     ("c_erro_com_o_motivo", C, "raise exception 'cockpit: motivo fora da lista'", "raise exception 'cockpit: % fora da lista', p_motivo"),
     ("c_pessoa_sem_trava", C, TRAVA, ""), ("c_pessoa_key_share", C, "for share", "for key share"),
+    ("c_empresa_sem_trava", C, TRAVA_E, ""), ("c_empresa_depois_da_pessoa", C, TRAVA_E, "", TRAVA, TRAVA + TRAVA_E),
+    ("c_trava_so_a_empresa_da_inscricao", C, "coalesce(i.empresa_id, p.empresa_id)", "i.empresa_id"),
+    ("c_trava_so_a_empresa_da_pessoa", C, "coalesce(i.empresa_id, p.empresa_id)", "p.empresa_id"),
     ("c_pessoa_trocada_passa", C, " and a.pessoa_id = v_pessoa", " and a.pessoa_id is not null"),
     ("c_sem_a_pessoa_na_guarda", C, " and a.pessoa_id = v_pessoa", ""),
     ("c_todas_as_aberturas", C, "a.inscricao_id = p_inscricao and ", ""),
@@ -236,6 +279,8 @@ MUTANTES = [
     ("c_email_como_esta", C, "lower(u.email)", "u.email"), ("c_email_do_jwt", C, EMAIL, "  v_email := lower(auth.jwt() ->> 'email');\n"),
     ("c_sem_app_usuario", C, USUARIO + ", ", ""),
     ("c_app_usuario_so_se_vazio", C, USUARIO, "set_config('app.usuario', coalesce(nullif(current_setting('app.usuario', true), ''), v_email), true)"),
+    ("c_app_usuario_na_conexao", C, USUARIO, "set_config('app.usuario', v_email, false)"),
+    ("c_app_origem_na_conexao", C, "set_config('app.origem', 'cockpit', true)", "set_config('app.origem', 'cockpit', false)"),
     ("c_sem_origem", C, ", set_config('app.origem', 'cockpit', true)", ""),
     ("c_sempre_retomar", C, "a.inscricao_id, p_situacao, p_motivo", "a.inscricao_id, 'retomar', p_motivo"),
     ("c_sem_motivo", C, "a.inscricao_id, p_situacao, p_motivo", "a.inscricao_id, p_situacao, null"),
@@ -247,18 +292,21 @@ MUTANTES = [
     ("c_situacao_do_pedido", C, "'situacao', v_situacao, 'criado', false)", "'situacao', p_situacao, 'criado', false)"),
     ("c_ja_so_pela_inscricao", C, JA, "r.inscricao_id = i.id"),
     ("c_ja_so_pela_pessoa", C, JA, "r.pessoa_id = i.pessoa_id and r.estrategia_id = c.estrategia_id"),
-    ("c_ja_em_qualquer_estrategia", C, " and r.estrategia_id = c.estrategia_id)", ")"),
+    ("c_ja_em_qualquer_estrategia", C, JA, "r.inscricao_id = i.id or r.pessoa_id = i.pessoa_id"),
+    ("c_ja_o_de_menor_id", C, "order by (r.pessoa_id = i.pessoa_id and r.estrategia_id = c.estrategia_id) is true desc, r.id", "order by r.id"),
+    ("c_ja_sem_estrategia_primeiro", C, " is true desc", " desc"),
+    *((f"c_ja_sem_{x}", C, "and r.excluido_em is null\n", f"and r.excluido_em is null and r.situacao <> '{x}'\n") for x in ("concluido", "com_vendas", "historico", "retomar")),
     ("c_ja_excluido", C, " and r.excluido_em is null", ""), ("c_ja_bloqueado", C, BLOQ_C, ""),
     ("c_indisponivel_calada", C, "  if v_id is null then\n    raise exception 'cockpit: esta abertura não está mais disponível' using errcode = 'P0002';\n  end if;\n", ""),
     ("c_erro_diz_o_motivo", C, "não está mais disponível' using", "não está mais disponível' using detail = case when v_pessoa is null then 'sem pessoa' else '' end,"),
-    *((f"{r}_definer", r, "security invoker", "security definer") for r in (I, R, A)),
+    *((f"{r}_definer", r, "security invoker", "security definer") for r in (K, I, R, A)),
     *((f"{r}_invoker", r, "security definer", "security invoker") for r in (L, C)),
-    *((f"{r}_volatil", r, "\nstable\n", "\nvolatile\n") for r in (I, R, A, L)), ("criar_estavel", C, "\nvolatile\n", "\nstable\n"),
-    *((f"{r}_sem_search_path", r, "\nset search_path = ''\n", "\n") for r in (I, R, A, L, C)),
-    *((f"{r}_{p}_executa", None, "FIM", f"\ngrant execute on function cockpit.{ASSIN[r]} to {p};\n") for r in (I, R, A, L, C) for p in ("anon", "service_role", "public")),
-    *((f"{r}_authenticated_executa", None, "FIM", f"\ngrant execute on function cockpit.{ASSIN[r]} to authenticated;\n") for r in (I, R, A)),
+    *((f"{r}_volatil", r, "\nstable\n", "\nvolatile\n") for r in (K, I, R, A, L)), ("criar_estavel", C, "\nvolatile\n", "\nstable\n"),
+    *((f"{r}_sem_search_path", r, "\nset search_path = ''\n", "\n") for r in (K, I, R, A, L, C)),
+    *((f"{r}_{p}_executa", None, "FIM", f"\ngrant execute on function cockpit.{ASSIN[r]} to {p};\n") for r in (K, I, R, A, L, C) for p in ("anon", "service_role", "public")),
+    *((f"{r}_authenticated_executa", None, "FIM", f"\ngrant execute on function cockpit.{ASSIN[r]} to authenticated;\n") for r in (K, I, R, A)),
     # sem o revoke, vale o privilégio padrão hostil que o ensaio põe no banco
-    *((f"{r}_sem_revoke", None, f"revoke all on function cockpit.{ASSIN[r]} from public, anon, authenticated, service_role;\n", "") for r in (I, R, A, L, C)),
+    *((f"{r}_sem_revoke", None, f"revoke all on function cockpit.{ASSIN[r]} from public, anon, authenticated, service_role;\n", "") for r in (K, I, R, A, L, C)),
 ]
 EQUIVALENTES = {}
 
@@ -346,7 +394,7 @@ if $p -d $n -1 -f $d/aplicar.sql > $d/aplicou.txt 2>&1; then
   elif [ ! -f $d/so_aplicar ]; then
     $p -d $n -f /e/casos.sql >> $d/saida.txt 2>&1
     $p -d $n -f /e/preparo_x.sql >> $d/saida.txt 2>&1
-    for c in 1 2 3 4 5 6; do
+    for c in 1 2 3 4 5 6 7 8; do
       $p -d $n -f /e/x$c.a.sql >> $d/saida.txt 2>&1 & a=$!
       $p -d $n -f /e/x$c.b.sql >> $d/saida.txt 2>&1
       wait $a

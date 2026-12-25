@@ -230,7 +230,8 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
             T={T}
             carga={aberturas.carga}
             base={base}
-            ocupado={ocupado || aberturas.relendo}
+            ocupado={ocupado || aberturas.relendo || aberturas.falhou}
+            falhou={aberturas.falhou && releitura !== "falhou"} // com as duas leituras em falha, basta o aviso de cima
             abrir={(situacao, abertura) => abrir({ tipo: "criar", situacao, abertura })}
           />
         )}

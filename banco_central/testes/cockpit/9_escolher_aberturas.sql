@@ -14,20 +14,32 @@
 --   c4  o segundo pedido (mesma pessoa, outra pessoa do time, outra situação, outra inscrição da mesma estratégia) devolve
 --       o que existe e não muda nada; se o existente foi excluído, cria outro
 --   c5  inexistente, nula, excluída, sem pessoa, sem abertura e bloqueada dão exatamente o mesmo erro, e nada é criado
---   c6  telefone vira canal vazio; análise em branco vira contexto vazio; a empresa vem da pessoa quando a inscrição não tem
+--   c6  telefone vira canal vazio, e "Whatsapp" vale como "WhatsApp"; análise em branco vira contexto vazio; a empresa vem da pessoa quando a inscrição não tem
 --   c7  duas aberturas da mesma pessoa em estratégias diferentes: cada criação cria a sua e não toca na outra; sem abertura
 --       na segunda, a criação é recusada, e não devolve o relacionamento da primeira
 --   c8  o relacionamento foi excluído e a abertura não existe mais: recusada, e não devolve o excluído
+--   c9  relacionamento de antes em qualquer situação, até concluído ou com Vendas, tira da lista e é o que volta no pedido
+--   c10 com três candidatos, volta o da mesma pessoa e estratégia, e não os de menor id, de outra pessoa ou sem estratégia
 --   b1 a b11  cada bloqueio tira da lista e da contagem, recusa a criação e, com o relacionamento já criado, tira das abas
 --       e recusa as escritas; sem o bloqueio, tudo volta (controle negativo). opt-out, exclusão marcada, descadastro,
 --       recusou, eliminação, e o "não quero": na própria inscrição, noutra da pessoa, pela chave sem pessoa, pela chave com
 --       outra pessoa, em inscrição excluída, e pela chave da pessoa quando a da inscrição é outra
+--   b12 a b15  os mesmos passos quando a chave do bloqueio é outra, com a juntar_pessoas e a cópia diária reais:
+--       b12 pessoas juntadas, e a planilha traz o "não quero" com a chave antiga, numa pessoa que a cópia recria
+--       b13 o contrário: o opt-out é de quem ficou, e a abertura é da pessoa recriada com a chave antiga
+--       b14 a inscrição da pessoa guarda a chave de outra, que pediu opt-out e não tem inscrição
+--       b15 "não quero" em registro do time, numa inscrição excluída e sem pessoa, com um "interessado" mais novo nela: bloqueia
 --   n1  o "não quero" excluído e o de outra chave não bloqueiam ninguém
+--   n2  limite aceito (decisão do Felipe em 25/12/2026): o "não quero" gravado só com nome e empresa não bloqueia a pessoa
+--       de mesmo nome na mesma empresa, nem na lista, nem na criação, nem nas abas
+--   n3  a inscrição sem pessoa, com a chave de quem pediu opt-out, sai da contagem sem_pessoa; o filtro não devolve linha vazia
 --   v1  relacionamento com a inscrição de outra pessoa, bloqueada: sai das abas; sem o bloqueio, volta
 --   v2  relacionamento sem inscrição, de pessoa bloqueada: sai das abas; sem o bloqueio, volta
+--   v3  relacionamento sem inscrição, e o "não quero" com a chave da pessoa numa inscrição de outra: sai das abas e recusa a escrita
 --   a1  anon e service_role são recusados; a2  logado que não é membro, e sem login: a lista vem sem linha e a criação é recusada
 --   a3  quem executa o quê, security definer/invoker, search_path e volatilidade; as tabelas seguem fechadas
 --   u1  a auditoria da criação traz o e-mail de quem criou e a origem; app.usuario de fora não vale
+--   u2  depois da criação, o e-mail e a origem não ficam na conexão, que o próximo pedido reaproveita
 
 create table public.casos (k text primary key, v text not null);
 
@@ -70,6 +82,30 @@ create function public.criar(p_sub text, p_rotulo text, p_situacao text default 
 create procedure public.caso(p_k text, p_falhas text) language sql as $$
   insert into public.casos values (p_k, coalesce(nullif(p_falhas, ''), 'ok')) $$;
 
+-- uma pessoa nova, com uma inscrição na cadência e, se vier o interesse, uma resposta; devolve a pessoa
+create function public.nova(p_rotulo text, p_cadencia text, p_interesse text, p_nome text default null, p_empresa text default null) returns bigint
+language plpgsql as $$
+declare v bigint;
+begin
+  insert into banco_central.pessoas (chave, nome, empresa_id) values ('linkedin:abr-' || p_rotulo, coalesce(p_nome, 'Pessoa Teste ' || p_rotulo),
+    (select id from banco_central.empresas where nome = p_empresa)) returning id into v;
+  insert into banco_central.inscricoes (cadencia_id, pessoa_id, chave_contato, fonte_ref)
+  select c.id, v, 'linkedin:abr-' || p_rotulo, p_rotulo from banco_central.cadencias c where c.codigo = p_cadencia;
+  if p_interesse is not null then
+    insert into banco_central.respostas (inscricao_id, tipo, interesse, analise) values (public.insc(p_rotulo), 'humana', p_interesse, 'Análise de ' || p_rotulo);
+  end if;
+  return v;
+end $$;
+-- a cópia diária real, com um contato numa cadência; o rótulo da inscrição que ela cria é o p_ref
+create function public.planilha(p_ref text, p_cadencia text, p_slug text, p_nome text, p_empresa text, p_interesse text) returns void language sql as $$
+  select banco_central.carga_central_diaria(jsonb_build_object('abas_lidas', jsonb_build_array(split_part(p_ref, '!', 1)), 'estrategias', '[]'::jsonb,
+    'abas', jsonb_build_array(jsonb_build_object('estrategia', case p_cadencia when 'C-ABR2' then 'E-ABR2' else 'E-ABR' end, 'cadencia_padrao', p_cadencia, 'copies', '[]'::jsonb,
+      'inscricoes', jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('cadencia', p_cadencia, 'slug', p_slug, 'nome', p_nome, 'empresa', p_empresa, 'ref', p_ref,
+        'linkedin_url', 'https://www.linkedin.com/in/' || p_slug, 'toques', jsonb_build_array(jsonb_build_object('toque_n', 1, 'nome', 'T1', 'canal', 'LinkedIn',
+          'texto', 'oi', 'aprovacao', 'aprovado', 'envio', 'enviado', 'enviado_em', '2026-12-10', 'ref', p_ref || '5',
+          'resposta', jsonb_build_object('data', '2026-12-11', 'texto', 'texto inventado', 'analise', 'ensaio', 'interesse', p_interesse))))))))));
+$$;
+
 -- Dados -------------------------------------------------------------------------------------------------------------
 insert into auth.users (id, email, email_confirmed_at) values
   (public.um()::uuid, 'Qualificadora.Um@motim.cc', now()), (public.dois()::uuid, 'qualificador.dois@motim.cc', now()),
@@ -103,7 +139,7 @@ insert into public.semente (rotulo, tipo, interesse, em, canal, analise) values
   ('comrel', 'humana', 'interessado', null, null, 'já tem'), ('relpessoa', 'humana', 'interessado', null, null, 'a pessoa já tem'),
   ('reldeoutra', 'humana', 'interessado', null, null, 'a inscrição já tem'), ('relexcluido', 'humana', 'interessado', null, null, 'o relacionamento foi excluído'),
   ('reloutra', 'humana', 'interessado', null, null, 'tem noutra estratégia'), ('relnula', 'humana', 'interessado', null, null, 'tem sem estratégia'),
-  ('duas', 'humana', 'interessado', null, null, 'a primeira das duas'), ('semempresa', 'humana', 'interessado', null, null, 'sem empresa na inscrição');
+  ('duas', 'humana', 'interessado', null, null, 'a primeira das duas'), ('semempresa', 'humana', 'interessado', null, 'Whatsapp', 'sem empresa na inscrição');
 insert into public.semente (rotulo, tipo, interesse, analise)
 select k, 'humana', 'interessado', 'Análise de ' || k
 from unnest(array['optout', 'marcada', 'descadastro', 'recusou', 'eliminacao', 'propria', 'outrainsc', 'chavesolta', 'chavedeoutra', 'chaveexcluida',
@@ -111,7 +147,7 @@ from unnest(array['optout', 'marcada', 'descadastro', 'recusou', 'eliminacao', '
 insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url)
 select 'linkedin:abr-' || k, ' Pessoa Teste ' || k || ' ', 'Cargo de teste ', (select id from banco_central.empresas where chave = 'linkedin:empresa-abr2'),
        'https://www.linkedin.com/in/abr-' || k
-from (select rotulo from public.semente union all select unnest(array['terceira', 'bloqueavel', 'nova'])) s(k);
+from (select rotulo from public.semente union all select unnest(array['terceira', 'terceira2', 'terceira3', 'bloqueavel', 'nova'])) s(k);
 insert into banco_central.inscricoes (cadencia_id, pessoa_id, empresa_id, chave_contato, fonte_ref)
 select (select id from banco_central.cadencias where codigo = 'C-ABR'), p.id,
        case s.rotulo when 'semempresa' then null else (select id from banco_central.empresas where chave = 'linkedin:empresa-abr') end,
@@ -137,8 +173,8 @@ from (values ('C-ABR-B', 'linkedin:abr-duas', 'linkedin:abr-duas', 'duas-b', nul
              ('C-ABR2', 'linkedin:abr-outrainsc', 'email:outra-da-pessoa@exemplo.test', 'n-outrainsc', null),
              ('C-ABR2', null, 'linkedin:abr-chavesolta', 'n-chavesolta', null),
              ('C-ABR2', 'linkedin:abr-terceira', 'linkedin:abr-chavedeoutra', 'n-chavedeoutra', null),
-             ('C-ABR2', 'linkedin:abr-terceira', 'linkedin:abr-chaveexcluida', 'n-chaveexcluida', now()),
-             ('C-ABR2', 'linkedin:abr-terceira', 'linkedin:abr-chavedapessoa', 'n-chavedapessoa', null),
+             ('C-ABR2', 'linkedin:abr-terceira2', 'linkedin:abr-chaveexcluida', 'n-chaveexcluida', now()),
+             ('C-ABR2', 'linkedin:abr-terceira3', 'linkedin:abr-chavedapessoa', 'n-chavedapessoa', null),
              ('C-ABR2', 'linkedin:abr-naoexcluido', 'linkedin:abr-naoexcluido', 'n-naoexcluido', null),
              ('C-ABR2', 'linkedin:abr-bloqueavel', 'linkedin:abr-bloqueavel', 'bloqueavel', null)) v(c, p, chave, rotulo, ex);
 insert into banco_central.respostas (inscricao_id, tipo, interesse, analise, excluido_em) values
@@ -296,7 +332,7 @@ begin
   select string_agg(i.fonte_ref || ':' || coalesce(q.canal, '-') || ':' || coalesce(q.contexto, '-') || ':' || m.chave, ' ' order by i.fonte_ref) into x
   from banco_central.relacionamentos q join banco_central.inscricoes i on i.id = q.inscricao_id left join banco_central.empresas m on m.id = q.empresa_id
   where i.fonte_ref in ('telefone', 'semempresa');
-  if x is distinct from 'semempresa:-:sem empresa na inscrição:linkedin:empresa-abr2 telefone:-:-:linkedin:empresa-abr' then f := t || ' ' || coalesce(x, 'nada'); end if;
+  if x is distinct from 'semempresa:whatsapp:sem empresa na inscrição:linkedin:empresa-abr2 telefone:-:-:linkedin:empresa-abr' then f := t || ' ' || coalesce(x, 'nada'); end if;
   call public.caso('c6', f);
 
   f := '';
@@ -321,6 +357,28 @@ begin
   update banco_central.respostas set excluido_em = now() where inscricao_id = public.insc('lado-C-ABR');
   foto := public.foto(); t := public.criar(public.um(), 'lado-C-ABR');
   call public.caso('c8', case when t not like 'P0002|%' or foto <> public.foto() then t end);
+
+  f := '';
+  foreach x in array array['retomar', 'com_vendas', 'historico', 'concluido'] loop
+    perform public.nova('sit-' || x, 'C-ABR', 'interessado');
+    if not public.na_lista('sit-' || x) then f := f || ' ' || x || ' não estava na lista;'; end if;
+    insert into banco_central.relacionamentos (pessoa_id, estrategia_id, situacao)
+    select p.id, e.id, x from banco_central.pessoas p, banco_central.estrategias e where p.chave = 'linkedin:abr-sit-' || x and e.codigo = 'E-ABR' returning id into n;
+    t := public.criar(public.um(), 'sit-' || x);
+    if public.na_lista('sit-' || x) or t::jsonb is distinct from jsonb_build_object('relacionamento', n, 'situacao', x, 'criado', false) then f := f || ' ' || x || ': ' || t; end if;
+  end loop;
+  call public.caso('c9', f);
+
+  -- os de menor id têm esta inscrição, mas um é de outra pessoa e o outro não tem estratégia
+  perform public.nova('dono', 'C-ABR', 'interessado');
+  insert into banco_central.relacionamentos (pessoa_id, estrategia_id, inscricao_id, situacao)
+  select p.id, e.id, public.insc('dono'), 'historico' from banco_central.pessoas p, banco_central.estrategias e where p.chave = 'linkedin:abr-nova' and e.codigo = 'E-ABR2';
+  insert into banco_central.relacionamentos (pessoa_id, inscricao_id, situacao)
+  select p.id, public.insc('dono'), 'historico' from banco_central.pessoas p where p.chave = 'linkedin:abr-dono';
+  insert into banco_central.relacionamentos (pessoa_id, estrategia_id, situacao)
+  select p.id, e.id, 'com_vendas' from banco_central.pessoas p, banco_central.estrategias e where p.chave = 'linkedin:abr-dono' and e.codigo = 'E-ABR' returning id into n;
+  t := public.criar(public.um(), 'dono');
+  call public.caso('c10', case when t::jsonb is distinct from jsonb_build_object('relacionamento', n, 'situacao', 'com_vendas', 'criado', false) then t end);
 end $$;
 
 -- b1 a b11: bloqueada, livre, criada, bloqueada de novo e livre de novo -------------------------------------------------
@@ -367,6 +425,74 @@ call public.bloqueio('b8', 'chavesolta', public.dizer('n-chavesolta'), public.de
 call public.bloqueio('b9', 'chavedeoutra', public.dizer('n-chavedeoutra'), public.desdizer('n-chavedeoutra'));
 call public.bloqueio('b10', 'chaveexcluida', public.dizer('n-chaveexcluida'), public.desdizer('n-chaveexcluida'));
 call public.bloqueio('b11', 'chavedapessoa', public.dizer('n-chavedapessoa'), public.desdizer('n-chavedapessoa'));
+
+-- b12 a b15: a chave do bloqueio é outra --------------------------------------------------------------------------------
+do $$
+declare fica bigint; f text := ''; r text;
+begin
+  foreach r in array array['j1', 'j2'] loop  -- j1: a abertura é de quem ficou; j2: é da pessoa que a planilha recria
+    fica := public.nova(r || '-fica', 'C-ABR', case r when 'j1' then 'interessado' end);
+    perform banco_central.juntar_pessoas(fica, public.nova(r || '-sai', 'C-ABR2', null), 'mesma pessoa em dois registros', 'ensaio');
+    perform public.planilha('ABR!' || r, 'C-ABR-B', 'abr-' || r || '-sai', 'Pessoa Teste ' || r || '-sai', null, case r when 'j1' then 'neutro' else 'interessado' end);
+    if (select i.pessoa_id from banco_central.inscricoes i where i.id = public.insc('ABR!' || r)) is not distinct from fica
+       or (select i.pessoa_id from banco_central.inscricoes i where i.id = public.insc(r || '-sai')) is distinct from fica then f := f || ' ' || r || ' não montou o caso;'; end if;
+  end loop;
+  perform public.nova('guarda', 'C-ABR', 'interessado');
+  insert into banco_central.pessoas (chave, nome) values ('linkedin:abr-dona-da-chave', 'Pessoa Teste dona');
+  insert into banco_central.inscricoes (cadencia_id, pessoa_id, chave_contato, fonte_ref)
+  select c.id, p.id, 'linkedin:abr-dona-da-chave', 'n-guarda' from banco_central.cadencias c, banco_central.pessoas p where c.codigo = 'C-ABR2' and p.chave = 'linkedin:abr-guarda';
+  -- sem o LinkedIn na planilha, a cópia diária grava só o nome e a empresa
+  insert into banco_central.empresas (chave, chave_fraca, nome) values ('nome:abr-n1', true, 'Empresa Nome Um');
+  perform public.nova('nome1', 'C-ABR', 'interessado', 'Carla Teste Nome', 'Empresa Nome Um');
+  perform public.planilha('ABR!nome1', 'C-ABR2', null, 'Carla Teste Nome', 'Empresa Nome Um', 'neutro');
+  perform public.nova('time', 'C-ABR', 'interessado');
+  insert into banco_central.inscricoes (cadencia_id, chave_contato, fonte_ref, excluido_em) select c.id, 'linkedin:abr-time', 'n-time', now() from banco_central.cadencias c where c.codigo = 'C-ABR2';
+  if not exists (select 1 from banco_central.inscricoes i where i.id = public.insc('ABR!nome1') and i.pessoa_id is null and i.chave_contato = 'nome:carla teste nome|empresa nome um') then
+    f := f || ' a cópia diária não gravou o contato só com nome e empresa;'; end if;
+  call public.caso('montagem', f);
+end $$;
+call public.bloqueio('b12', 'j1-fica', public.dizer('ABR!j1'), public.desdizer('ABR!j1'));
+call public.bloqueio('b13', 'ABR!j2', $$update banco_central.pessoas set opt_out = true where chave = 'linkedin:abr-j2-fica'$$,
+                                      $$update banco_central.pessoas set opt_out = false where chave = 'linkedin:abr-j2-fica'$$);
+call public.bloqueio('b14', 'guarda', $$update banco_central.pessoas set opt_out = true where chave = 'linkedin:abr-dona-da-chave'$$,
+                                      $$update banco_central.pessoas set opt_out = false where chave = 'linkedin:abr-dona-da-chave'$$);
+call public.bloqueio('b15', 'time', format($$insert into banco_central.respostas (inscricao_id, tipo, interesse, recebida_em) values (%1$s, 'registro_time', 'nao', '2026-12-01'), (%1$s, 'humana', 'interessado', '2026-12-09')$$, public.insc('n-time')),
+                                    public.desdizer('n-time'));
+
+do $$
+declare f text := ''; id bigint; t text; n int;
+begin
+  execute public.dizer('ABR!nome1');
+  if not public.na_lista('nome1') then f := f || ' saiu da lista;'; end if;
+  t := public.criar(public.um(), 'nome1');
+  if t not like '{%"criado": true%' then f := f || ' não criou: ' || t; end if;
+  if public.aba(public.rel('nome1')) <> 'retomar' then f := f || ' fora das abas: ' || public.aba(public.rel('nome1')); end if;
+  execute public.desdizer('ABR!nome1');
+  call public.caso('n2', f);
+
+  f := ''; n := (public.lista() #>> '{contagens,sem_pessoa}')::int;
+  insert into banco_central.pessoas (chave, nome) values ('linkedin:abr-solta', 'Pessoa Teste solta');
+  if (public.lista() #>> '{contagens,sem_pessoa}')::int <> n then f := f || ' mudou sem bloqueio;'; end if;
+  update banco_central.pessoas set opt_out = true where chave = 'linkedin:abr-solta';
+  if (public.lista() #>> '{contagens,sem_pessoa}')::int <> n - 1 then f := f || ' segue na contagem;'; end if;
+  update banco_central.pessoas set opt_out = false where chave = 'linkedin:abr-solta';
+  if exists (select 1 from cockpit.contatos_bloqueados() b where num_nonnulls(b.chave, b.pessoa_id) <> 1) then f := f || ' linha sem chave nem pessoa;'; end if;
+  call public.caso('n3', f);
+
+  -- a inscrição que tem a chave da "semrel" é da "terceira"
+  insert into banco_central.pessoas (chave, nome) values ('linkedin:abr-semrel', 'Pessoa Teste semrel');
+  insert into banco_central.relacionamentos (pessoa_id, estrategia_id, situacao) select p.id, e.id, 'retomar' from banco_central.pessoas p, banco_central.estrategias e
+  where p.chave = 'linkedin:abr-semrel' and e.codigo = 'E-ABR' returning relacionamentos.id into id;
+  insert into banco_central.inscricoes (cadencia_id, pessoa_id, chave_contato, fonte_ref)
+  select c.id, p.id, 'linkedin:abr-semrel', 'n-semrel' from banco_central.cadencias c, banco_central.pessoas p where c.codigo = 'C-ABR2' and p.chave = 'linkedin:abr-terceira';
+  f := public.aba(id);
+  execute public.dizer('n-semrel');
+  t := public.como(public.um(), format('select cockpit.gravar_relacionamento(%s, 0, ''retomar'', ''x'', null, null, null, null)', id));
+  f := f || ' ' || public.aba(id) || ' ' || split_part(t, '|', 1);
+  execute public.desdizer('n-semrel');
+  f := f || ' ' || public.aba(id);
+  call public.caso('v3', nullif(f, 'retomar nenhuma P0002 retomar'));
+end $$;
 
 do $$
 declare f text := ''; id bigint := (select r.id from banco_central.relacionamentos r where r.fonte_ref = 'antes-emprestada');
@@ -426,8 +552,8 @@ begin
                     || (select coalesce(string_agg(r, '' order by r), '-') from unnest(array['anon', 'authenticated', 'service_role']) r where has_function_privilege(r, p.oid, 'execute'))
                     || ':' || exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0), ' ' order by p.proname)
     into v from pg_proc p where p.pronamespace = 'cockpit'::regnamespace
-     and p.proname in ('inscricoes_bloqueadas', 'relacionamentos_bloqueados', 'aberturas', 'ler_aberturas', 'criar_relacionamento');
-  if v is distinct from 'aberturas:false:s:search_path="":-:false criar_relacionamento:true:v:search_path="":authenticated:false inscricoes_bloqueadas:false:s:search_path="":-:false '
+     and p.proname in ('contatos_bloqueados', 'inscricoes_bloqueadas', 'relacionamentos_bloqueados', 'aberturas', 'ler_aberturas', 'criar_relacionamento');
+  if v is distinct from 'aberturas:false:s:search_path="":-:false contatos_bloqueados:false:s:search_path="":-:false criar_relacionamento:true:v:search_path="":authenticated:false inscricoes_bloqueadas:false:s:search_path="":-:false '
        || 'ler_aberturas:true:s:search_path="":authenticated:false relacionamentos_bloqueados:false:s:search_path="":-:false' then f := f || ' ' || coalesce(v, 'nenhuma'); end if;
   foreach x in array array['select count(*) from banco_central.inscricoes', 'select count(*) from banco_central.respostas',
                            'insert into banco_central.relacionamentos (pessoa_id) values (1) returning 1'] loop
@@ -448,5 +574,10 @@ begin
   if (select criado_por from banco_central.relacionamentos where id = public.rel('auditada')) is distinct from 'qualificadora.um@motim.cc' then f := f || ' carimbo;'; end if;
   call public.caso('u1', f);
 end $$;
+
+-- a criação numa transação, e a leitura na seguinte, da mesma conexão
+create temp table criou as select public.criar(public.um(), 'motivos') v;
+insert into public.casos select 'u2', case when v like '{%"criado": true%' and coalesce(current_setting('app.usuario', true), '') = '' and coalesce(current_setting('app.origem', true), '') = '' then 'ok'
+  else concat_ws(' ', 'ficou na conexão:', current_setting('app.usuario', true), current_setting('app.origem', true), v) end from criou;
 
 do $$ begin raise notice 'ENSAIO cockpit_9: %', (select jsonb_object_agg(k, v) from public.casos); end $$;

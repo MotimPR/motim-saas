@@ -13,12 +13,13 @@ import { numero, type Textos } from "./painel";
 
 export type CargaDasAberturas = { tipo: "carregando" | "vazio" | "nao_liberado" | "formato_invalido" | "erro" } | { tipo: "pronto"; dados: Aberturas };
 
-// Lê de novo a cada releitura dos relacionamentos. Enquanto relê, a lista de antes fica na tela com os botões esperando.
-export function useAberturas(fonte: Fonte, leitura: number): { carga: CargaDasAberturas; relendo: boolean } {
-  const [lida, setLida] = useState<{ carga: CargaDasAberturas; leitura: number }>({ carga: { tipo: "carregando" }, leitura });
+// Lê de novo a cada releitura dos relacionamentos. Enquanto relê, e também se a releitura falhar, a lista de antes fica na
+// tela com os botões esperando.
+export function useAberturas(fonte: Fonte, leitura: number): { carga: CargaDasAberturas; relendo: boolean; falhou: boolean } {
+  const [lida, setLida] = useState<{ carga: CargaDasAberturas; leitura: number; falhou: boolean }>({ carga: { tipo: "carregando" }, leitura, falhou: false });
   useEffect(() => {
     let vivo = true;
-    const mostrar = (carga: CargaDasAberturas) => vivo && setLida({ carga, leitura });
+    const mostrar = (carga: CargaDasAberturas) => vivo && setLida({ carga, leitura, falhou: false });
     fonte.lerAberturas().then(
       (bruto) => {
         if (bruto === null) return mostrar({ tipo: "vazio" });
@@ -31,14 +32,15 @@ export function useAberturas(fonte: Fonte, leitura: number): { carga: CargaDasAb
       (e: unknown) => {
         // Função ainda não criada ou esquema fora da API: o app foi ao ar antes da migração cockpit_9.
         const codigo = e instanceof ErroDeLeitura ? e.codigo : undefined;
-        mostrar({ tipo: codigo === "PGRST106" || codigo === "PGRST202" ? "nao_liberado" : "erro" });
+        const tipo = codigo === "PGRST106" || codigo === "PGRST202" ? "nao_liberado" : "erro";
+        if (vivo) setLida((antes) => (antes.carga.tipo === "pronto" ? { ...antes, leitura, falhou: true } : { carga: { tipo }, leitura, falhou: false }));
       },
     );
     return () => {
       vivo = false;
     };
   }, [fonte, leitura]);
-  return { carga: lida.carga, relendo: lida.leitura !== leitura };
+  return { carga: lida.carga, relendo: lida.leitura !== leitura, falhou: lida.falhou };
 }
 
 export function idDaAbertura(base: string, situacao: DadosDaAbertura["situacao"], x: Abertura): string {
@@ -50,12 +52,14 @@ export function ListaDeAberturas({
   carga,
   base,
   ocupado,
+  falhou,
   abrir,
 }: {
   T: Textos;
   carga: CargaDasAberturas;
   base: string;
   ocupado: boolean;
+  falhou: boolean;
   abrir: (situacao: DadosDaAbertura["situacao"], abertura: Abertura) => void;
 }) {
   const R = T.relacionamentos;
@@ -83,6 +87,11 @@ export function ListaDeAberturas({
   ] as const;
   return (
     <>
+      {falhou ? (
+        <p className="erro-formulario" role="alert">
+          {A.releitura_falhou}
+        </p>
+      ) : null}
       <p className="sem-dado">{A.explica}</p>
       {contagens.sem_pessoa > 0 ? (
         <p className="sem-dado">{contagens.sem_pessoa === 1 ? A.sem_pessoa_uma : preencher(A.sem_pessoa, { n: numero(contagens.sem_pessoa) })}</p>
