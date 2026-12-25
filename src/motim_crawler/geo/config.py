@@ -26,12 +26,15 @@ from types import MappingProxyType
 from typing import Mapping
 
 from motim_crawler.config import RAIZ_REPOSITORIO
+from motim_crawler.geo.pool import ErroPool
 
 VARIAVEL_CONFIG = "MOTIM_GEO_CONFIG"
 VARIAVEL_DADOS = "MOTIM_GEO_DADOS"
 VARIAVEL_CADASTRO = "MOTIM_GEO_CADASTRO"
 CAMINHO_PADRAO = RAIZ_REPOSITORIO / "config" / "geo.toml"
 PASTA_POOLS_PADRAO = RAIZ_REPOSITORIO / "config" / "geo"
+# O alfinete do cadastro privado (MOT-538): o repositório e o commit que a produção lê. Lido em ``alfinete.py``.
+CAMINHO_ALFINETE = RAIZ_REPOSITORIO / "config" / "geo-cadastro.toml"
 PASTA_DADOS_PADRAO = RAIZ_REPOSITORIO / "data" / "geo"
 
 # Os motores que o monitor conhece e a variável de ambiente da chave de cada um.
@@ -146,8 +149,17 @@ def pastas_do_cadastro(pasta_pools: Path | str) -> tuple[Path, ...]:
     A pasta dos pools é a de ``--pools`` ou ``config/geo``, neste repositório, que é público. A pasta a mais guarda as
     marcas que não podem estar aqui e vem só do ambiente, para valer em toda chamada de uma execução sem depender de
     cada linha de comando lembrar dela. As regras da pasta a mais estão em ``pool.py``.
+
+    No GitHub Actions (``GITHUB_ACTIONS=true``) a variável é obrigatória e absoluta: sem ela, ``ErroPool``.
     """
     a_mais = os.environ.get(VARIAVEL_CADASTRO, "").strip()
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # No Actions a origem é explícita: um passo que esquecesse a pasta a mais rodaria só com as marcas daqui, com
+        # as posições trocadas e o cadastro pela metade. Quem a declara é o passo "cadastro" de cada job (``alfinete``).
+        if not a_mais:
+            raise ErroPool(f"origem do cadastro não declarada: no Actions, {VARIAVEL_CADASTRO} é obrigatória")
+        if not Path(a_mais).is_absolute():
+            raise ErroPool(f"origem do cadastro fora do formato: no Actions, {VARIAVEL_CADASTRO} é um caminho absoluto")
     return (Path(pasta_pools), Path(a_mais)) if a_mais else (Path(pasta_pools),)
 
 

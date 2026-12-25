@@ -267,7 +267,7 @@ def _marcas_da_lista(pasta: Path, onde: str) -> tuple[str, ...] | None:
 
 
 def conferir_cadastro(cadastro: Path | str | Sequence[Path | str]) -> None:
-    """Recusa o cadastro que não fecha: pasta a mais ausente ou sem lista, lista que não bate, marca em duas pastas.
+    """Recusa o cadastro que não fecha: pasta ausente, pasta a mais sem lista, lista que não bate, marca em duas pastas.
 
     Quem usa a posição das marcas para decidir alguma coisa (e não só para rotular o log) confere antes: com uma pasta
     faltando, cada marca teria outra posição. As mensagens dizem a pasta pelo número e as marcas pela quantidade: o log
@@ -276,7 +276,7 @@ def conferir_cadastro(cadastro: Path | str | Sequence[Path | str]) -> None:
     vistas: set[str] = set()
     for i, pasta in enumerate(_pastas(cadastro), 1):
         onde = f"pasta {i} do cadastro"
-        if i > 1 and not pasta.is_dir():
+        if not pasta.is_dir():
             raise ErroPool(f"{onde} não encontrada")
         slugs = {p.stem for p in _da_pasta(pasta)}
         lista = _marcas_da_lista(pasta, onde)

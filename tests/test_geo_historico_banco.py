@@ -249,3 +249,24 @@ def test_argumentos_e_ambiente(tmp_path):
     assert _ler(servidor, ocupada, "acme")[0] == SAIDA_ARGUMENTO
     assert _ler(servidor, tmp_path / "h", "acme", ambiente={})[0] == SAIDA_SEM_CONFIGURAR
     assert servidor.requisicoes == []
+
+
+def test_le_tambem_as_marcas_da_pasta_a_mais(tmp_path, monkeypatch):
+    # MOT-538: sem --marca o histórico é o de todas as marcas do cadastro, e o cadastro é a soma das duas pastas. Sem a
+    # pasta a mais, o painel da marca de fora sumiria sem erro nenhum.
+    dados, publica, de_fora = tmp_path / "dados", tmp_path / "pools", tmp_path / "pasta-de-fora"
+    gravar_arquivo(dados, "2026-12-16", linha(), linha(marca="outra", prompt="outra-01"))
+    servidor = PostgrestFalso()
+    _gravar_no_banco(servidor, dados)
+    falso.escrever_pool(publica)
+    falso.escrever_pool(de_fora, "outra", falso.POOL_ACME.replace('slug = "acme"', 'slug = "outra"')
+                        .replace('id = "acme-', 'id = "outra-'))
+    (de_fora / "cadastro.toml").write_text('marcas = ["outra"]\n', encoding="utf-8")
+    codigo, saida, _ = _ler(servidor, tmp_path / "h", pools=publica)
+    assert codigo == SAIDA_OK and saida.splitlines() == ["histórico da marca 1: 1 rodadas, 1 respostas"]
+    assert [l["marca"] for l in _linhas(tmp_path / "h", "2026-12-16")] == ["acme"]
+    monkeypatch.setenv("MOTIM_GEO_CADASTRO", str(de_fora))
+    codigo, saida, _ = _ler(servidor, tmp_path / "h2", pools=publica)
+    assert codigo == SAIDA_OK and saida.splitlines() == ["histórico da marca 1: 1 rodadas, 1 respostas",
+                                                         "histórico da marca 2: 1 rodadas, 1 respostas"]
+    assert sorted(l["marca"] for l in _linhas(tmp_path / "h2", "2026-12-16")) == ["acme", "outra"]

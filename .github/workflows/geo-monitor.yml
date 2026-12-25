@@ -18,6 +18,19 @@
 # environment criado sozinho pela primeira execução nasce sem regra de branch
 # (MOT-418, PR B: a ordem do merge confere as duas coisas no Settings).
 #
+# Cadastro das marcas (MOT-538). Este repositório é público, então só a marca da casa fica em config/geo. O cadastro
+# das outras (pool, texto do painel e links) fica num repositório privado, no commit que config/geo-cadastro.toml fixa
+# (o alfinete): um push lá não muda nada aqui até o alfinete ser mergeado. O passo "cadastro" de cada job
+# (motim_crawler.geo.alfinete) busca esse commit para a pasta temporária do runner, fora da área de trabalho, sem pôr no
+# log nada do que o git escreve, e confere que o cadastro inteiro fecha. Cada passo que lê o cadastro declara essa
+# pasta em MOTIM_GEO_CADASTRO; no Actions, sem ela, nenhuma CLI lê o cadastro. Qualquer falha deixa o job vermelho antes de todo passo pago, e nunca
+# cai para "só as marcas de config/geo". GEO_CADASTRO_CHAVE_LEITURA é a chave de implantação só de leitura desse
+# repositório. Mora só em environments com regra de branch só para a main: no geo-banco (conferir e gravar) e no
+# geo-cadastro (rodar, que não pode ter a chave do banco). Fora da main o rodar usa o environment geo-ensaio, sem
+# segredo, e coleta só as marcas de config/geo. Nunca no nível do repositório: qualquer branch a leria, e o passo
+# "cadastro" para vermelho se a vir fora da main. Os três environments são criados à mão antes da primeira execução,
+# pelo mesmo motivo do geo-banco.
+#
 # O que sai da máquina do Actions (o repositório é PÚBLICO desde 17/12/2026: o
 # log, o resumo da execução e os artefatos podem ser lidos por qualquer um):
 # - no log e no resumo da execução, só números de operação: chamadas, desfechos,
@@ -186,6 +199,8 @@ jobs:
       ja_coletadas: ${{ steps.conferir.outputs.ja_coletadas }}
       # "sim" só quando a leitura deu certo (MOT-456): a lista vazia e a leitura que falhou chegam iguais ao "dia".
       leu: ${{ steps.conferir.outputs.leu }}
+      # "failure" quando este job não conseguiu ler o cadastro das marcas (MOT-538): o "dia" do rodar para a execução.
+      cadastro: ${{ steps.cadastro.outcome }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -193,11 +208,19 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+      # O cadastro das marcas (MOT-538): a pasta a mais vem do commit do alfinete, para fora da área de trabalho. Todo
+      # passo que lê o cadastro declara essa pasta em MOTIM_GEO_CADASTRO; sem ela, a CLI para com erro.
+      - name: Buscar o cadastro das marcas
+        id: cadastro
+        env:
+          GEO_CADASTRO_CHAVE: ${{ secrets.GEO_CADASTRO_CHAVE_LEITURA }}
+        run: python -m motim_crawler.geo.alfinete --destino "$RUNNER_TEMP/geo-cadastro"
       - name: Ler as rodadas do dia que já estão no banco
         id: conferir
         env:
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOTIM_GEO_CADASTRO: ${{ runner.temp }}/geo-cadastro
         # Erro de leitura não deixa o job vermelho nem para o rodar: sem a lista, a rodada coleta, com aviso.
         run: |
           set +e
@@ -224,6 +247,9 @@ jobs:
     needs: conferir
     # Roda também com o conferir vermelho ou pulado (fora da main): sem a lista, coleta (decisão do Felipe, MOT-452).
     if: ${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}
+    # A chave de leitura do cadastro das marcas (MOT-538) mora no geo-cadastro, que só aceita a main (regra de branch
+    # dele). Fora da main o job cai no geo-ensaio, sem segredo nenhum, e roda só com as marcas de config/geo.
+    environment: ${{ github.ref == 'refs/heads/main' && 'geo-cadastro' || 'geo-ensaio' }}
     runs-on: ubuntu-latest
     outputs:
       # success quando o artefato cifrado geo-rodada-* desta execução foi guardado.
@@ -249,6 +275,14 @@ jobs:
           echo "Execução fora da main: a rodada é coletada e guardada como artefato, mas não vai ao banco." >> "$GITHUB_STEP_SUMMARY"
       - name: Instalar o crawler (só a biblioteca padrão)
         run: pip install -e .
+      # Depois do pip: o que a instalação roda nunca roda ao lado da chave de leitura nem do cadastro.
+      # O cadastro das marcas (MOT-538): a pasta a mais vem do commit do alfinete, para fora da área de trabalho. Todo
+      # passo que lê o cadastro declara essa pasta em MOTIM_GEO_CADASTRO; sem ela, a CLI para com erro.
+      - name: Buscar o cadastro das marcas
+        id: cadastro
+        env:
+          GEO_CADASTRO_CHAVE: ${{ secrets.GEO_CADASTRO_CHAVE_LEITURA }}
+        run: python -m motim_crawler.geo.alfinete --destino "$RUNNER_TEMP/geo-cadastro"
       # O dia já coletado é decidido AQUI, antes do passo pago e sem segredo nenhum (MOT-474, achado 35 da revisão da
       # #111): a mesma CLI, sem --apply, que nunca chama as IAs. Saída 3 = toda marca já tem a rodada do dia no banco:
       # "coletar=nao", verde, e os passos "chave" e "rodar" não rodam (o "chave" também não: com a chave pública
@@ -273,7 +307,19 @@ jobs:
           # Os dias (posição da marca:rodada, sem sufixo) que já têm resposta no banco (job conferir); vazio fora da main ou
           # sem leitura.
           JA_COLETADAS: ${{ needs.conferir.outputs.ja_coletadas }}
+          # "failure" quando o conferir não leu o cadastro das marcas (MOT-538).
+          CADASTRO_DO_CONFERIR: ${{ needs.conferir.outputs.cadastro }}
+          # A pasta a mais do cadastro, que o passo "cadastro" deixou (MOT-538).
+          MOTIM_GEO_CADASTRO: ${{ runner.temp }}/geo-cadastro
         run: |
+          # O conferir que não leu o cadastro das marcas (MOT-538) para a execução, em todo disparo: a lista de dias já
+          # coletados vai por posição, e sem ela este job pagaria de novo um dia que já está no banco. Não é a leitura
+          # do banco que falhou (essa segue a regra de 17/12/2026): é o cadastro, e o gravar pararia no mesmo ponto.
+          if [ "$CADASTRO_DO_CONFERIR" = "failure" ]; then
+            echo "::error::O job conferir não leu o cadastro das marcas: nada foi coletado."
+            echo "O job conferir não leu o cadastro das marcas: nada foi coletado." >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
           # A entrada "marca" (vazia no schedule, que não tem entradas): lida do arquivo do evento, nunca impressa.
           MARCA="$(python -c 'import json, os, sys; sys.stdout.write((json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8")).get("inputs") or {}).get("marca") or "")')"
           # O disparo do agendador externo (MOT-456) vale como a execução agendada: só no disparo manual e sem nenhuma
@@ -362,6 +408,7 @@ jobs:
           MOTIM_GEMINI_TOKEN: ${{ secrets.GEMINI_API_KEY }}
           # O interruptor do classificador (MOT-437): só "true" liga.
           GEO_CLASSIFICAR: ${{ vars.GEO_CLASSIFICAR }}
+          MOTIM_GEO_CADASTRO: ${{ runner.temp }}/geo-cadastro
         run: |
           set +e
           # Valor quase certo no interruptor ("True", " true", "1") deixa a classificação desligada: avisa (MOT-492, achado
@@ -484,6 +531,13 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+      # O cadastro das marcas (MOT-538): a pasta a mais vem do commit do alfinete, para fora da área de trabalho. Todo
+      # passo que lê o cadastro declara essa pasta em MOTIM_GEO_CADASTRO; sem ela, a CLI para com erro.
+      - name: Buscar o cadastro das marcas
+        id: cadastro
+        env:
+          GEO_CADASTRO_CHAVE: ${{ secrets.GEO_CADASTRO_CHAVE_LEITURA }}
+        run: python -m motim_crawler.geo.alfinete --destino "$RUNNER_TEMP/geo-cadastro"
       - name: Baixar as respostas cifradas desta execução
         if: ${{ github.event.inputs.so_gravar != 'true' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -505,6 +559,7 @@ jobs:
           # O endereço do projeto motim-editor não é segredo; a chave é.
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOTIM_GEO_CADASTRO: ${{ runner.temp }}/geo-cadastro
         # Qualquer saída diferente de zero deixa a execução vermelha, inclusive 5 (gravou o resto, mas ficaram linhas
         # fora do banco). O código vai no output, para os rótulos rodarem também com o 5 (MOT-492).
         run: |
@@ -525,6 +580,7 @@ jobs:
         env:
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOTIM_GEO_CADASTRO: ${{ runner.temp }}/geo-cadastro
         run: python -m motim_crawler.geo.classificar_rodada gravar --dados saida_geo
       # O painel vai depois das respostas, e só com a gravação delas verde (ou no "so_gravar", que não grava respostas):
       # o gravador grava em lotes, e uma gravação que caiu no meio deixaria no banco metade da rodada do dia, e um
@@ -538,6 +594,7 @@ jobs:
         env:
           SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOTIM_GEO_CADASTRO: ${{ runner.temp }}/geo-cadastro
         run: |
           set -euo pipefail
           # Todas as marcas de config/geo: nenhum nome passa pelo bash.
@@ -545,6 +602,8 @@ jobs:
       - name: Montar os painéis
         id: paineis
         if: ${{ !cancelled() && steps.historico.outcome == 'success' }}
+        env:
+          MOTIM_GEO_CADASTRO: ${{ runner.temp }}/geo-cadastro
         run: |
           set -euo pipefail
           total="$(python -m motim_crawler.geo contar)"
@@ -561,8 +620,8 @@ jobs:
       # Só grava painel o cálculo do topo da main: o "Re-run" de uma execução antiga calcula com o código velho sobre o
       # histórico de agora, e o painel dele passaria a ser o que o app lê. Comparar só o commit pularia o painel quando
       # outro merge, que não mexe no cálculo, entra durante a execução (revisão da #72, achado 1; o mesmo do
-      # publicar-saas.yml). Por isso compara o que entra no cálculo: as árvores src/motim_crawler e config/geo e este
-      # workflow. Cálculo diferente: o gravador não grava o painel e fica vermelho, pedindo o "só gravar" na main. O topo
+      # publicar-saas.yml). Por isso compara o que entra no cálculo: as árvores src/motim_crawler e config/geo, este
+      # workflow e o alfinete do cadastro das marcas (MOT-538: o cadastro privado é função dele). Cálculo diferente: o gravador não grava o painel e fica vermelho, pedindo o "só gravar" na main. O topo
       # é lido aqui, num passo sem a chave do banco.
       - name: Ler o topo da main e comparar o cálculo
         id: topo
@@ -579,12 +638,15 @@ jobs:
             # O sha de cada pasta (árvore git) e do arquivo do workflow (blob), no commit $1.
             pasta() { gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" --jq ".[] | select(.name == \"$3\" and .type == \"dir\") | .sha"; }
             workflow() { gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/geo-monitor.yml?ref=$1" --jq .sha; }
+            alfinete() { gh api "repos/$GITHUB_REPOSITORY/contents/config/geo-cadastro.toml?ref=$1" --jq .sha; }
             # Uma atribuição por leitura: se uma leitura falhar, o set -e para o passo, vermelho e com a mensagem do gh.
             # Dentro de um "echo $(...) $(...)" a falha passaria calada e viraria "o cálculo mudou", uma causa falsa.
             e1="$(pasta "$GITHUB_SHA" src motim_crawler)"; e2="$(pasta "$GITHUB_SHA" config geo)"; e3="$(workflow "$GITHUB_SHA")"
+            e4="$(alfinete "$GITHUB_SHA")"
             t1="$(pasta "$topo" src motim_crawler)"; t2="$(pasta "$topo" config geo)"; t3="$(workflow "$topo")"
-            este="$e1 $e2 $e3"; do_topo="$t1 $t2 $t3"
-            [[ "$este" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}\ [0-9a-f]{40}$ ]] || { echo "::error::não achei o cálculo em $GITHUB_SHA"; exit 1; }
+            t4="$(alfinete "$topo")"
+            este="$e1 $e2 $e3 $e4"; do_topo="$t1 $t2 $t3 $t4"
+            [[ "$este" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}\ [0-9a-f]{40}\ [0-9a-f]{40}$ ]] || { echo "::error::não achei o cálculo em $GITHUB_SHA"; exit 1; }
             if [ "$este" = "$do_topo" ]; then
               echo "calculo=igual" >> "$GITHUB_OUTPUT"
               echo "O topo da main ($topo) é outro commit, com o mesmo cálculo do painel: grava."
@@ -602,5 +664,6 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           MAIN_SHA: ${{ steps.topo.outputs.sha }}
           CALCULO_DO_TOPO: ${{ steps.topo.outputs.calculo }}
+          MOTIM_GEO_CADASTRO: ${{ runner.temp }}/geo-cadastro
         # O GITHUB_SHA (o commit que calculou o painel) vai no versao_calculo.
         run: python -m motim_crawler.geo.banco --paineis paineis_geo

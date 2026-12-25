@@ -176,13 +176,13 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     if destino.exists() and (not destino.is_dir() or any(destino.iterdir())):
         print(f"erro: {destino} já existe e não está vazia", file=erro)
         return SAIDA_ARGUMENTO
-    cadastro = pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO)
-    if not marcas:
-        try:
+    try:
+        cadastro = pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO)
+        if not marcas:
             marcas = [p.slug for p in carregar_pools(cadastro)]
-        except ErroPool as exc:
-            print(f"erro: {exc}. Nada foi escrito.", file=erro)
-            return SAIDA_FALHA
+    except ErroPool as exc:
+        print(f"erro: {exc}. Nada foi escrito.", file=erro)
+        return SAIDA_FALHA
     posicoes = posicoes_dos_pools(cadastro)
     cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
     if cliente is None:

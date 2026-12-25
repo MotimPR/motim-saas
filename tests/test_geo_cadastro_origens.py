@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import re
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -343,6 +344,46 @@ def test_banco_lista_os_dias_ja_coletados_pela_posicao_da_soma_e_recusa_cadastro
         assert "beta" not in erro and str(privada) not in erro and privada.name not in erro
 
 
+def test_a_primeira_pasta_ausente_tambem_e_erro(tmp_path: Path, privada: Path, monkeypatch):
+    # Com a pasta dos pools errada e a pasta a mais boa, a lista de dias sairia só com as posições da pasta a mais.
+    ausente = tmp_path / "nao-existe"
+    with pytest.raises(ErroPool, match="^pasta 1 do cadastro não encontrada$"):
+        conferir_cadastro((ausente, privada))
+    monkeypatch.setenv(VARIAVEL_CADASTRO, str(privada))
+    servidor, saida, erro = _servidor(), io.StringIO(), io.StringIO()
+    codigo = banco.main(["--ja-coletadas", "--pools", str(ausente)], transporte=servidor, ambiente=AMBIENTE, saida=saida,
+                        erro=erro, dormir=lambda _: None, relogio=relogio_fixo(AGORA + timedelta(hours=15)))
+    assert (codigo, saida.getvalue()) == (banco.SAIDA_FALHA, "") and servidor.requisicoes == []
+    assert "pasta 1 do cadastro não encontrada" in erro.getvalue()
+    _sem_nome(erro.getvalue(), privada, ausente)
+
+
+def test_lista_que_o_sistema_nao_deixa_ler_e_erro_so_com_o_tipo(publica: Path, privada: Path):
+    # A mensagem do sistema traz o caminho inteiro da pasta a mais: ao log vai só o tipo do erro.
+    (privada / LISTA_DE_MARCAS).unlink()
+    (privada / LISTA_DE_MARCAS).mkdir()
+    with pytest.raises(ErroPool) as erro:
+        conferir_cadastro((publica, privada))
+    assert re.fullmatch(r"pasta 2 do cadastro: lista de marcas ilegível: [A-Za-z]+Error", str(erro.value))
+    _sem_nome(str(erro.value), privada)
+
+
+def test_a_amostra_acha_a_marca_da_pasta_a_mais(publica: Path, privada: Path, tmp_path: Path, monkeypatch):
+    # Comportamento, e não a forma da chamada: a guarda por AST abaixo não vê o leitor chamado de outro jeito.
+    def sortear() -> tuple[int, str]:
+        erro = io.StringIO()
+        codigo = amostra.main(["sortear", "--marca", "cajarana", "--pools", str(publica), "--dados",
+                               str(tmp_path / "dados"), "--saida", str(tmp_path / "amostra")], saida=io.StringIO(),
+                              erro=erro)
+        return codigo, erro.getvalue()
+
+    assert "1 de 1 marcas pedidas não têm pool" in sortear()[1]
+    monkeypatch.setenv(VARIAVEL_CADASTRO, str(privada))
+    codigo, erro = sortear()
+    # Passou do cadastro e parou na falta de respostas.
+    assert codigo == amostra.SAIDA_FALHA and "candidatas para uma amostra" in erro and "pool" not in erro
+
+
 # --- nenhuma chamada esquece a pasta a mais ------------------------------------------------------------------------
 
 LEITORES = {"carregar_pools", "posicoes_dos_pools", "pasta_da_marca", "conferir_cadastro"}
@@ -397,5 +438,7 @@ def test_todo_modulo_que_le_o_cadastro_esta_na_guarda():
         if any(isinstance(no, ast.Call) and isinstance(no.func, ast.Name) and no.func.id in LEITORES
                for no in ast.walk(arvore)):
             com_leitor.add(arquivo.name)
-    # pool.py define os leitores e os chama entre si, com as pastas já resolvidas.
-    assert com_leitor - {"pool.py"} == {Path(m.__file__).name for m in MODULOS}
+    # pool.py define os leitores e os chama entre si, com as pastas já resolvidas. alfinete.py é o passo que cria a
+    # pasta a mais e confere o cadastro antes de qualquer outro declarar a origem: ele monta as duas pastas à mão, e
+    # nenhuma marca é lida por ele.
+    assert com_leitor - {"pool.py", "alfinete.py"} == {Path(m.__file__).name for m in MODULOS}
