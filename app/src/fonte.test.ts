@@ -58,6 +58,26 @@ describe("audiências dos veículos (MOT-514)", () => {
   });
 });
 
+describe("Links de PR: o tier efetivo das matérias (MOT-519)", () => {
+  it("lê clipping.listar_tiers do cliente, em páginas", async () => {
+    resposta.linhas = materias(1001);
+    resposta.chamadas = [];
+    expect(await fonteSupabase.listarTiers("motim")).toHaveLength(1001);
+    expect(resposta.chamadas[0]).toEqual(["clipping", "listar_tiers", { p_marca: "motim" }]);
+  });
+
+  it("função que ainda não existe também é erro: a tela diz que não leu, em vez de mostrar sem dado", async () => {
+    try {
+      for (const code of ["PGRST202", "42501"]) {
+        resposta.erroDaPagina = { message: "ausente", code };
+        expect(await fonteSupabase.listarTiers("motim").catch((e: unknown) => e), code).toBeInstanceOf(ErroDeLeitura);
+      }
+    } finally {
+      resposta.erroDaPagina = null;
+    }
+  });
+});
+
 describe("Links de PR: a leitura não para no teto de linhas da API (MOT-468)", () => {
   it("com 2500 matérias e teto de 1000, chegam as 2500, na ordem, sem repetir", async () => {
     resposta.linhas = materias(2500);
@@ -178,6 +198,35 @@ describe("fonteSupabase.lerRelacionamentos", () => {
   });
 });
 
+// A escrita (MOT-510): cada argumento com o nome da função do banco, e nada além deles.
+describe("fonteSupabase, escrita nos Relacionamentos", () => {
+  const dados = { situacao: "retomar", proximo_passo: "Passo", prometido: null, responsavel: "Dono", retomar_em: null, retomar_mes: "2027-01-01" };
+  const conversa = { dia: "2026-12-15", canal: "email", resumo: "Resumo" };
+
+  it("chama as duas funções do esquema cockpit e devolve o número", async () => {
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: 4, error: null };
+    expect(await fonteSupabase.gravarRelacionamento(12, 3, dados)).toBe(4);
+    expect(await fonteSupabase.registrarInteracao(12, conversa)).toBe(4);
+    expect(resposta.chamadas).toEqual([
+      ["cockpit", "gravar_relacionamento", { p_id: 12, p_versao: 3, p_situacao: "retomar", p_proximo_passo: "Passo", p_prometido: null, p_responsavel: "Dono", p_retomar_em: null, p_retomar_mes: "2027-01-01" }],
+      ["cockpit", "registrar_interacao", { p_id: 12, p_dia: "2026-12-15", p_canal: "email", p_resumo: "Resumo" }],
+    ]);
+  });
+
+  it("a recusa do banco vira ErroDeGravacao com o código; resposta sem número também é erro", async () => {
+    const { ErroDeGravacao } = await import("./fonte");
+    for (const gravar of [() => fonteSupabase.gravarRelacionamento(12, 3, dados), () => fonteSupabase.registrarInteracao(12, conversa)]) {
+      resposta.atual = { data: null, error: { message: "recusado", code: "PT409" } };
+      const e = await gravar().catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(ErroDeGravacao);
+      expect((e as InstanceType<typeof ErroDeGravacao>).codigo).toBe("PT409");
+      resposta.atual = { data: null, error: null };
+      await expect(gravar()).rejects.toBeInstanceOf(ErroDeGravacao);
+    }
+  });
+});
+
 // As taxas (MOT-522) seguem o mesmo caminho: o código do PostgREST chega à tela, que mostra "não liberado".
 describe("fonteSupabase.lerTaxas", () => {
   it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {
@@ -199,6 +248,30 @@ describe("fonteSupabase.lerTaxas", () => {
   it("resposta que não é lista vira erro de leitura", async () => {
     resposta.atual = { data: { taxas: {} }, error: null };
     expect(await fonteSupabase.lerTaxas(null).catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
+  });
+});
+
+// Os Sinais (MOT-558) também: o código do PostgREST chega à tela, que mostra "ainda não liberado".
+describe("fonteSupabase.lerSinais", () => {
+  it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {
+    resposta.atual = { data: null, error: { message: "ausente", code: codigo } };
+    const erro = await fonteSupabase.lerSinais().catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroDeLeitura);
+    expect((erro as InstanceType<typeof ErroDeLeitura>).codigo).toBe(codigo);
+  });
+
+  it("chama cockpit.ler_sinais sem argumento; a linha vem como o JSON; sem linha, null", async () => {
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: [{ sinais: { versao: "sinais_1" } }], error: null };
+    expect(await fonteSupabase.lerSinais()).toEqual({ versao: "sinais_1" });
+    expect(resposta.chamadas).toEqual([["cockpit", "ler_sinais", undefined]]);
+    resposta.atual = { data: [], error: null };
+    expect(await fonteSupabase.lerSinais()).toBeNull();
+  });
+
+  it("resposta que não é lista vira erro de leitura", async () => {
+    resposta.atual = { data: { sinais: {} }, error: null };
+    expect(await fonteSupabase.lerSinais().catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
   });
 });
 

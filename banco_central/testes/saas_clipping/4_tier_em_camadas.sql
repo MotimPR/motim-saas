@@ -1,17 +1,17 @@
 -- Ensaio da migração saas_clipping_4_tier_em_camadas (MOT-511): o tier em camadas (matéria, cliente, setor, veículo),
 -- o subtipo do Tier 2, os curadores, o histórico da régua e quem lê e quem escreve.
--- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_4, numa chamada só (o run_local.sh
--- faz isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
+-- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_4, com ou sem a 5, a 6, a 7 e a 8 (o c2 e
+-- o c4 somam só o que cada uma cria), numa chamada só (o run_local.sh faz isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
 -- teste-clip4*@motim.cc e de um domínio inventado, ids 00000000-0000-4000-8000-0000000e...., clientes "teste-clip4-*",
 -- setores "Setor de teste 4 ..." e veículos "Veículo de teste 4 ...".
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping (as novas incluídas)
---   c2 authenticated executa exatamente as 4 rotas de antes, tier_efetivo e as 5 definir_*; anon e public nenhuma
+--   c2 authenticated executa exatamente as 4 rotas de antes, tier_efetivo e as 5 definir_* (e as da 5, da 6, da 7 e da 8, se aplicadas); anon e public nenhuma
 --      função de clipping; service_role nenhuma das novas
 --   c3 tier_efetivo e e_curador security definer stable; definir_* security definer volatile; todas com search_path
 --      vazio e dono com bypassrls; tier_calculado security invoker stable com search_path vazio
---   c4 RLS ligada e forçada nas 9 tabelas; as 4 políticas novas só de select, só para authenticated, por
+--   c4 RLS ligada e forçada nas 9 tabelas (mais 3 da 5 e 1 da 6); as 4 políticas novas só de select, só para authenticated, por
 --      saas.e_membro(); curadores sem política; service_role com select, insert e update (e só isso) em setores; nas
 --      exceções, select, insert sem definido_por e update só de tier, subtipo, motivo e definido_em; só select no
 --      histórico e nada em curadores
@@ -155,7 +155,7 @@ begin
 
   -- c2: a lista de funções
   declare
-    v_funcoes text[]; n_anon int; n_public int; n_servico int;
+    v_funcoes text[]; v_esperadas text[]; n_anon int; n_public int; n_servico int;
   begin
     select coalesce(array_agg(p.proname::text order by p.proname collate "C"), '{}') into v_funcoes
       from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
@@ -170,10 +170,15 @@ begin
                           'definir_tier_veiculo', 'definir_tier_setor', 'definir_tier_cliente', 'gravar_tier_historico',
                           'historico_so_cresce')
         and has_function_privilege('service_role', p.oid, 'execute');
-    r := r || jsonb_build_object('c2', case
-      when v_funcoes = array['corrigir_materia', 'definir_setor', 'definir_setor_do_cliente', 'definir_tier_cliente',
+    select array_agg(f order by f collate "C") into v_esperadas from unnest(array['corrigir_materia', 'definir_setor', 'definir_setor_do_cliente', 'definir_tier_cliente',
                              'definir_tier_setor', 'definir_tier_veiculo', 'incluir_materia', 'listar_clientes',
                              'listar_materias', 'tier_efetivo']
+        || case when to_regclass('clipping.porta_vozes') is not null then array['corrigir_pauta', 'corrigir_porta_voz', 'incluir_pauta', 'incluir_porta_voz', 'listar_participacoes', 'listar_pautas', 'listar_porta_vozes'] else '{}' end
+        || case when to_regclass('clipping.veiculo_audiencia') is not null then array['listar_audiencias'] else '{}' end
+        || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end
+        || case when to_regprocedure('clipping.listar_tiers(text)') is not null then array['listar_tiers'] else '{}' end) f;
+    r := r || jsonb_build_object('c2', case
+      when v_funcoes = v_esperadas
            and n_anon = 0 and n_public = 0 and n_servico = 0 then 'ok'
       else format('FALHOU: authenticated=%s anon=%s public=%s service_role=%s', array_to_string(v_funcoes, ', '),
                   n_anon, n_public, n_servico) end);
@@ -197,6 +202,8 @@ begin
   -- c4: RLS, políticas, privilégios da service_role
   declare
     tem text; tab text; priv text; esperado text; falhou text := '';
+    n_tabelas int := 9 + 3 * (to_regclass('clipping.porta_vozes') is not null)::int
+                       + (to_regclass('clipping.veiculo_audiencia') is not null)::int;
   begin
     foreach tab in array array['setores', 'tier_por_setor', 'tier_por_cliente', 'tier_historico', 'curadores'] loop
       tem := '';
@@ -212,9 +219,9 @@ begin
       end if;
     end loop;
     if (select count(*) from pg_class c join pg_namespace ns on ns.oid = c.relnamespace
-        where ns.nspname = 'clipping' and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity) <> 9
+        where ns.nspname = 'clipping' and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity) <> n_tabelas
        or (select count(*) from pg_class c join pg_namespace ns on ns.oid = c.relnamespace
-           where ns.nspname = 'clipping' and c.relkind = 'r') <> 9 then
+           where ns.nspname = 'clipping' and c.relkind = 'r') <> n_tabelas then
       falhou := falhou || ' rls;';
     end if;
     if (select count(*) from pg_policies

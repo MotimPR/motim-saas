@@ -36,6 +36,9 @@ MODELO_LUNA_DEVOLVIDO = "gpt-6-luna-2026-11-17"
 class IasFalsas:
     """O Haiku e o Luna falsos: leem o pedido e devolvem uma saída válida, inválida ou uma falha, por host.
 
+    A saída inválida tem dois modos: ``invalida`` não é JSON; ``fora`` é JSON com nomes fora da lista, e aí o erro cita
+    o nome.
+
     Seguro entre threads: o ``classificar`` chama em paralelo, e a resposta depende só do pedido, não da ordem.
     """
 
@@ -53,9 +56,10 @@ class IasFalsas:
         modo = self.modo[host]
         if modo == "falha":
             return RespostaHttp(400, {}, json.dumps({"error": {"message": DETALHE_SECRETO}}).encode())
-        marcas = [{"nome": n, "recomendacao": "recomendada" if n == "Acme" else "mencionada",
+        sufixo = " Filial" if modo == "fora" else ""
+        marcas = [{"nome": n + sufixo, "recomendacao": "recomendada" if n == "Acme" else "mencionada",
                    "tom": "positivo" if n == "Acme" else "neutro", "trecho": TRECHO} for n in pedido["marcas"]]
-        texto = json.dumps({"marcas": marcas}, ensure_ascii=False) if modo == "valida" else "isto não é JSON"
+        texto = json.dumps({"marcas": marcas}, ensure_ascii=False) if modo != "invalida" else "isto não é JSON"
         if host == "api.anthropic.com":
             dados = {"model": classificadores.MODELO_HAIKU, "stop_reason": "end_turn",
                      "content": [{"type": "text", "text": texto}], "usage": {"input_tokens": 900, "output_tokens": 300}}

@@ -69,12 +69,13 @@ def psql(sql, banco="ensaio", *extra, checar=False):
 
 
 def arvore():
-    """A pasta banco_central em tar, com LF, sem as saas_chat_* e sem os casos do S01 (só o preparo da cadeia)."""
+    """A pasta banco_central em tar, com LF, sem as saas_chat_*, sem a lgpd_2 (que vem depois delas e confere a versão que
+    a saas_chat_2 deixa) e sem os casos do S01 (só o preparo da cadeia)."""
     saida = io.BytesIO()
     with tarfile.open(fileobj=saida, mode="w") as t:
         for f in sorted((RAIZ / "banco_central").rglob("*")):
             rel = f.relative_to(RAIZ).as_posix()
-            if not f.is_file() or "saas_chat" in rel or re.search(r"testes/s01/[1-9]\d*_", rel):
+            if not f.is_file() or "saas_chat" in rel or "migracoes/" in rel and "lgpd_2_" in rel or re.search(r"testes/s01/[1-9]\d*_", rel):
                 continue
             dado = f.read_bytes()
             if f.suffix in (".sql", ".sh"):

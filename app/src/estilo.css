@@ -399,8 +399,9 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
 .campos-materia { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px 16px; }
 .campos-materia .campo { display: flex; flex-direction: column; gap: 4px; font: var(--t-pequeno); color: var(--grafite); min-width: 0; }
 .campos-materia .campo.largo { grid-column: 1 / -1; }
-.campos-materia input, .campos-materia select { font: inherit; font-size: 15px; color: var(--tinta); min-height: 40px; width: 100%; box-sizing: border-box; }
-.campos-materia input[aria-invalid="true"] { outline: 2px solid var(--painel-queda); outline-offset: 0; }
+.campos-materia textarea { resize: vertical; padding: 8px; }
+.campos-materia input, .campos-materia select, .campos-materia textarea { font: inherit; font-size: 15px; color: var(--tinta); min-height: 40px; width: 100%; box-sizing: border-box; }
+.campos-materia input[aria-invalid="true"], .campos-materia select[aria-invalid="true"], .campos-materia textarea[aria-invalid="true"] { outline: 2px solid var(--painel-queda); outline-offset: 0; }
 .campos-materia .ajuda { color: var(--grafite); }
 .campos-materia .problema { color: var(--painel-queda); font-weight: 700; }
 .erro-formulario { margin: 14px 0 0; padding: 10px 12px; border-left: 4px solid var(--painel-queda); background: var(--fundo-cinza); color: var(--tinta); font-weight: 700; }
@@ -428,6 +429,13 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
 .abas-cockpit [role="tab"]:focus-visible { outline: 3px solid var(--roxo-motim); outline-offset: 2px; }
 .relacionamentos-cockpit [role="tabpanel"] > h3 { font: 700 16px/24px var(--fonte-lato); margin: 24px 0 0; }
 .tabela-relacionamentos td > span, .tabela-relacionamentos td > details { display: block; }
+.tabela-relacionamentos td > .acoes-relacionamento { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.acoes-relacionamento .botao { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.acoes-relacionamento .botao:disabled { cursor: not-allowed; }
+.formulario-relacionamento { margin-top: 16px; max-width: 760px; }
+.formulario-relacionamento h3 { font: 900 18px/24px var(--fonte-lato); margin: 0 0 12px; overflow-wrap: anywhere; }
+.formulario-relacionamento h3:focus, .formulario-relacionamento .erro-formulario:focus, .relacionamentos-cockpit h2:focus, .relacionamentos-cockpit .aviso-gravado:focus { outline: none; }
+.relacionamentos-cockpit .aviso-gravado { margin-top: 12px; }
 .tabela-relacionamentos details ul { margin: 4px 0 0; padding-left: 16px; }
 .bloco-cockpit { padding-top: 32px; font: var(--t-corpo); }
 .bloco-cockpit + .bloco-cockpit { margin-top: 24px; border-top: 2px solid var(--tinta); }

@@ -1,0 +1,77 @@
+{
+  "titulo": "Sinais",
+  "validos_em": "Sinais válidos em {dia}",
+  "carregando": "Carregando as empresas monitoradas…",
+  "erro": "Não deu para ler os sinais agora. Tente de novo em instantes.",
+  "nao_liberado": "O módulo Sinais ainda não está liberado no banco. Avise o growth.",
+  "formato_invalido": "O banco devolveu os sinais num formato que esta tela não conhece. Avise o growth.",
+  "sem_resposta": "O banco não devolveu os sinais para a sua conta.",
+  "sem_empresas": "Nenhuma empresa monitorada.",
+  "resumo": {
+    "monitoradas": "empresas monitoradas",
+    "monitorada": "empresa monitorada",
+    "com_sinal": "com sinal válido",
+    "vencem": "sinais vencem nos próximos 7 dias",
+    "vence": "sinal vence nos próximos 7 dias"
+  },
+  "filtros": {
+    "rotulo": "Filtros",
+    "busca": "Buscar empresa",
+    "grupo": "Grupo",
+    "tipo": "Tipo de sinal",
+    "sinal": "Sinal",
+    "todos": "Todos",
+    "todas": "Todas",
+    "com": "Com sinal válido ({n})",
+    "sem": "Sem sinal válido ({n})",
+    "opcao": "{nome} ({n})",
+    "limpar": "Limpar filtros"
+  },
+  "mostrando": "{n} de {total} empresas",
+  "mostrando_todas": "Todas as {total} empresas",
+  "mostrando_unica": "1 empresa",
+  "sem_resultado": "Nenhuma empresa com esses filtros.",
+  "lista": "Empresas monitoradas",
+  "colunas": ["Empresa", "Último sinal", "Pessoa", "Quando", "Vale até", "Prova"],
+  "sem_sinal": "sem sinal válido",
+  "sinal_da_empresa": "sinal da empresa",
+  "mais_um": "e mais 1 sinal válido",
+  "mais": "e mais {n} sinais válidos",
+  "inicio_no_cargo": "início no cargo",
+  "vence_hoje": "vence hoje",
+  "vence_amanha": "vence amanhã",
+  "vence_em": "vence em {n} dias",
+  "ver_prova": "Ver prova",
+  "ver_prova_de": "Ver prova: {sinal}, {empresa} (abre em outra aba)",
+  "linkedin": "LinkedIn",
+  "linkedin_de": "LinkedIn de {nome} (abre em outra aba)",
+  "linkedin_sem_nome": "LinkedIn da pessoa (abre em outra aba)",
+  "link_recusado": "link fora do padrão seguro",
+  "falta_empresa": "falta: nome da empresa",
+  "falta_nome": "falta: nome",
+  "falta_cargo": "falta: cargo",
+  "falta_linkedin": "falta: LinkedIn",
+  "falta_prova": "falta: link da prova",
+  "grupos": {
+    "prospeccao": "Prospecção",
+    "negociacao": "Negociação aberta"
+  },
+  "outro_grupo": "Outro grupo",
+  "sinais": {
+    "S01": "Nova liderança de marketing",
+    "S10": "Investimento, fusão ou aquisição",
+    "S16": "Vaga de marketing ou comunicação",
+    "S21": "Prêmio ou ranking"
+  },
+  "outro_sinal": "Outro sinal",
+  "subtipos": {
+    "S01": {
+      "mesmo_setor": "veio do mesmo setor",
+      "outro_setor": "veio de outro setor",
+      "primeira_lideranca": "primeira liderança da área",
+      "promovida_de_dentro": "promoção interna",
+      "mudanca_lateral": "mudança lateral"
+    }
+  },
+  "meses": ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+}

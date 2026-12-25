@@ -19,7 +19,8 @@
 --       anterior sim, e o corte é a meia-noite de São Paulo; outra fonte entra sem site; outro site, outra base, outra métrica ou outra fonte entra; repetida dá 23505, também com site nulo
 --   c13 a leitura devolve site e base, só do site atual do veículo; corrigido o site, a medição do antigo sai; a do mesmo
 --       site gravada por outro veículo entra, uma linha por veículo, e o mês do site não se grava duas vezes; matéria excluída e outra marca não contam; de fora, zero
---   c14 depois da 7, service_role não atualiza coluna nenhuma da medição, não apaga e não escolhe criado_em; a RLS segue ligada e forçada
+--   c14 depois da 7, service_role não atualiza coluna nenhuma da medição (cada coluna conferida pelo privilégio), não
+--       apaga e não escolhe id nem criado_em; a RLS segue ligada e forçada
 create function pg_temp.um(p_sql text, p_papel text, p_sub uuid) returns text
 language plpgsql
 as $$
@@ -326,6 +327,15 @@ begin
     t := pg_temp.um(x, 'service_role', null);
     if t <> 'ERRO 42501' then falhas := falhas || format(' [%s] deu %s;', x, t); end if;
   end loop;
+  -- as tentativas acima cobrem quatro colunas; o privilégio de cada coluna cobre todas, também as que uma migração criar
+  select string_agg(a.attname, ', ' order by a.attnum) into t from pg_attribute a
+   where a.attrelid = 'clipping.veiculo_audiencia'::regclass and a.attnum > 0 and not a.attisdropped
+     and has_column_privilege('service_role', a.attrelid, a.attnum, 'update');
+  if t is not null then falhas := falhas || ' update em ' || t || ';'; end if;
+  select string_agg(a.attname, ', ' order by a.attname collate "C") into t from pg_attribute a
+   where a.attrelid = 'clipping.veiculo_audiencia'::regclass and a.attnum > 0 and not a.attisdropped
+     and has_column_privilege('service_role', a.attrelid, a.attnum, 'insert');
+  if t is distinct from 'base, fonte, mes_referencia, metrica, site, valor, veiculo_id' then falhas := falhas || ' insert em ' || coalesce(t, 'nada') || ';'; end if;
   select c.relrowsecurity::text || c.relforcerowsecurity::text into t from pg_class c where c.oid = 'clipping.veiculo_audiencia'::regclass;
   if t <> 'truetrue' then falhas := falhas || ' rls ' || t || ';'; end if;
   r := r || jsonb_build_object('c14', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
