@@ -201,6 +201,13 @@ def test_claude_busca_que_nao_termina_nao_vira_resposta_e_leva_o_que_foi_cobrado
         claude=[falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=()), falso.erro(529, "overloaded_error")]))
     assert meio.desfecho == motores.TRANSITORIO and (meio.tokens_entrada, meio.tokens_saida) == (9000, 600)
 
+    # Resposta fora do padrão HTTP no meio da retomada: sobe, e quem chamou não repete as duas chamadas.
+    torta = falso.TransporteGeoFalso(
+        claude=[falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=()), RespostaMalformada("IncompleteRead")])
+    with pytest.raises(RespostaMalformada):
+        perguntar("claude", torta)
+    assert torta.chamadas("claude") == 2
+
 
 def test_fonte_com_endereco_malformado_e_campo_de_texto_nulo_nao_derrubam_nem_viram_texto():
     resposta = perguntar("claude", falso.TransporteGeoFalso(claude=[falso.claude(
