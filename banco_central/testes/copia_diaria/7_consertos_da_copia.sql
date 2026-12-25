@@ -142,13 +142,14 @@ insert into da_fila values
   (107, 'Interessado, sim', null, null, 'nao', true),                                -- "neutro"
   (108, 'Interessado mesmo', null, null, 'interessado', false),                      -- na fila ninguém marcou "não quero"
   (109, 'Interessado na proposta', null, null, 'interessado', true),                 -- a linha dá erro no meio: nada muda, nem avisa
+  (114, 'Disponível na sexta', 'interessado', 'possivel_interesse', 'nao', true),    -- ninguém mexe: no dia seguinte, a regra de sete dias
   (113, 'Interessado, talvez', null, null, 'nao', true),                             -- apagou o interesse
   (110, 'Recusou', null, null, 'nao', true);                                         -- muda para interesse no mesmo dia da passagem
 insert into banco_central.pessoas (chave, nome, cargo, linkedin_url, fontes)
 select 'linkedin:teste-585-' || n, 'Pessoa ' || n, 'CMO', 'https://www.linkedin.com/in/teste-585-' || n, array['teste'] from da_fila;
 do $t$ begin
   -- a fila grava as respostas, e só depois elas entram na Copies
-  perform pg_temp.confere('a fila grava as respostas', banco_central.fila_grava_cadencia('Fila | Teste 585', pg_temp.linhas_da_fila(), null, false)#>>'{contagens,respostas_novas}', '12');
+  perform pg_temp.confere('a fila grava as respostas', banco_central.fila_grava_cadencia('Fila | Teste 585', pg_temp.linhas_da_fila(), null, false)#>>'{contagens,respostas_novas}', '13');
   update banco_central.respostas r set interesse = 'nao' from banco_central.inscricoes i
    where i.id = r.inscricao_id and r.fonte = 'central_fila' and i.chave_contato <> 'linkedin:teste-585-108';
 end $t$;
@@ -181,10 +182,10 @@ do $t$
 declare v record; f jsonb; v_carga bigint := (select max(id) from banco_central.cargas); v_antes text := (select md5(c::text) from banco_central.cargas c where id = v_carga);
 begin
   -- a conferência conta as mesmas trocas, e não grava nem avisa
-  perform pg_temp.confere('a conferência', banco_central.fila_grava_cadencia('Fila | Teste 585', pg_temp.linhas_da_fila(), v_carga, true)#>>'{contagens,respostas_trocadas}', '11');
+  perform pg_temp.confere('a conferência', banco_central.fila_grava_cadencia('Fila | Teste 585', pg_temp.linhas_da_fila(), v_carga, true)#>>'{contagens,respostas_trocadas}', '12');
   perform pg_temp.confere('a conferência não muda a carga', (select md5(c::text) from banco_central.cargas c where id = v_carga), v_antes);
   f := pg_temp.dia('a fila passa', true);
-  perform pg_temp.confere('a fila passa, trocadas e com erro', concat_ws(' ', f->>'respostas_trocadas', f->>'erro_na_linha', f->>'nao_quero_mantido'), '10 1 0');
+  perform pg_temp.confere('a fila passa, trocadas e com erro', concat_ws(' ', f->>'respostas_trocadas', f->>'erro_na_linha', f->>'nao_quero_mantido'), '11 1 0');
   for v in select * from da_fila where n > 100 loop
     perform pg_temp.confere('a fila passa, linha ' || v.n || ', "' || v.analise || '"', pg_temp.le(v.n) || ' ' || pg_temp.bloqueada(v.n), v.fica || ' ' || v.bloqueada);
   end loop;
@@ -197,8 +198,9 @@ do $t$ begin
   perform pg_temp.confere('a segunda cópia, trocadas', pg_temp.dia('a segunda cópia do dia, com a fila', true)->>'respostas_trocadas', '1');
   perform pg_temp.confere('a 109, depois', pg_temp.le(109) || ' ' || pg_temp.bloqueada(109), 'interessado false');
 end $t$;
--- no dia seguinte só a 101 avisa: a análise dela fala em interesse, e esse aviso é o de sete dias. A 101 escreve Interessado, e sai
-update aba set avisa = null;
+-- no dia seguinte, o que a fila avisou não volta. A 114 avisa pela regra de sete dias da carga: está bloqueada, e o leitor da
+-- Central chama a análise de interesse. A 101 e a 103 escrevem Interessado, e saem
+update aba set avisa = null where n <> 114;
 update aba set analise = 'Interessado', avisa = 'nao_quero_retirado' where n in (101, 103);   -- passou pela fila: não é marca à mão
 do $t$ begin
   perform pg_temp.cargas_de(-1);
@@ -208,7 +210,7 @@ do $t$ begin
 end $t$;
 
 -- 4. A cópia --------------------------------------------------------------------------------------------------------------------
-update aba set avisa = null;
+update aba set avisa = null where n <> 114;   -- nela, os sete dias ainda correm
 insert into aba (n, analise, avisa) values
   -- "agora" e "hoje" encerram a negação. A 12 é o efeito aceito; antes da negação, os dois não mudam nada
   (10, 'Não tinha verba agora tem interesse', 'possivel_interesse'), (11, 'Não podia falar hoje tem interesse', 'possivel_interesse'),
