@@ -26,6 +26,7 @@ const GRADE = { margin: "16px 0 0", padding: 0 } as const;
 const LINHA = { display: "grid", gridTemplateColumns: "minmax(180px, 1fr) minmax(90px, auto) 2fr", gap: "4px 16px", padding: "8px 0", borderBottom: "1px solid var(--fundo-cinza)" } as const;
 const VALOR = { margin: 0, fontWeight: 900 } as const;
 const NOTA = { margin: 0, color: "var(--grafite)" } as const;
+const NOTA_LARGA = { ...NOTA, gridColumn: "1 / -1" } as const; // a lista das pautas não cabe na coluna da nota no celular
 const LISTA = { margin: 0, padding: 0, listStyle: "none" } as const;
 
 // semValor: o que o lugar do número diz quando não é "sem dado" (a leitura ainda não veio ou falhou)
@@ -211,7 +212,7 @@ export function MesPronto({
             <dd style={VALOR} className={l.valor === null ? "sem-dado-celula" : "num"}>
               {l.valor ?? l.semValor ?? T.sem_dado}
             </dd>
-            <dd style={NOTA}>{l.nota}</dd>
+            <dd style={l.chave === "pauta" && l.valor !== null ? NOTA_LARGA : NOTA}>{l.nota}</dd>
           </div>
         ))}
       </dl>
