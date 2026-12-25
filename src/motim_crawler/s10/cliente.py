@@ -25,6 +25,7 @@ from urllib.robotparser import RobotFileParser
 
 from motim_crawler import __version__
 from motim_crawler.paginas.cliente import NOME_ROBO
+from motim_crawler.paginas.robots import ler_robots
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 
 TIMEOUT_SEGUNDOS = 20.0
@@ -112,7 +113,7 @@ class ClienteFeeds:
                 self.desligados[host] = "http 429 no robots.txt"
                 parser = None
             elif resposta.status == 200:
-                parser.parse(resposta.corpo.decode("utf-8", errors="replace").splitlines())
+                parser = ler_robots(resposta)  # None: cortado ou escrito de um jeito que não se lê
             elif resposta.status in (401, 403):
                 parser.disallow_all = True
             elif 400 <= resposta.status < 500:

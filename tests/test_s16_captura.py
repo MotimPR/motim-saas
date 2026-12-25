@@ -265,6 +265,12 @@ def test_robots_com_curinga(regra):
     assert roda(s) == 1 and s.pedidos == 0
 
 
+@pytest.mark.parametrize("robots", [b"\xef\xbb\xbfUser-agent: *\nDisallow: /", b"User agent: *\nDisallow: /", b"User-agent: *\n\x00Disallow: /"])
+def test_robots_que_o_leitor_padrao_leria_como_permissao(robots):
+    s = Servico({}, robots=(200, robots))
+    assert roda(s) == 1 and s.pedidos == 0
+
+
 def test_workflow_usa_o_python_que_entende_curinga():
     assert 'python-version: "3.14"' in (CONFIG.parents[1] / ".github/workflows/s16-simulacao.yml").read_text(encoding="utf-8")
 
