@@ -7,6 +7,7 @@ valores com dígito que não é número) e proíbe em 1, a do endereço, que só
 
 from __future__ import annotations
 
+import gzip
 import sys
 from pathlib import Path
 
@@ -62,6 +63,19 @@ PROIBIDAS = {
 @pytest.mark.parametrize("forma", PROIBIDAS)
 def test_proibicao_que_o_leitor_padrao_nao_veria_continua_valendo(forma):
     assert not pode(PROIBIDAS[forma])
+
+
+# Corpo em que nenhuma linha parece regra: só o byte nulo o denuncia.
+SEM_LINHA_LEGIVEL = {
+    "comprimido, sem aviso no cabeçalho": gzip.compress(PROIBE, mtime=0),
+    "binário": b"\x00\x01\x02\x03\n\xff\xfe\x00\n",
+}
+
+
+@pytest.mark.parametrize("forma", SEM_LINHA_LEGIVEL)
+def test_corpo_com_byte_nulo_e_sem_linha_legivel_nao_vale_como_arquivo_sem_regra(forma):
+    """O leitor padrão leria este corpo como arquivo sem regra, que libera tudo. O site pode ter proibido."""
+    assert ler_robots(resposta(SEM_LINHA_LEGIVEL[forma])) is None
 
 
 def test_arquivo_bem_escrito_continua_lido():
