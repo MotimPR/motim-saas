@@ -9,7 +9,8 @@
 --   6 enviado no Cockpit, com hora                  7 não enviado no Cockpit, e a Central diz enviado
 --   8 aprovado e enviado no Cockpit, e o texto muda: a aprovação e o envio ficam, porque a mensagem já saiu
 -- Depois: a marca feita durante a cópia (duas sessões), a aba de fila, a Copies que assume quem a fila gravou, a
--- mensagem já enviada, a cadência fechada e as travas da migração, que o roda.sh passa em MIGRACAO_21. Mutantes: mutantes_5.py.
+-- mensagem já enviada, os casos que faltavam (MOT-585), a cadência fechada e as travas da migração, que o roda.sh passa em
+-- MIGRACAO_21. Mutantes: mutantes_5.py.
 \set ON_ERROR_STOP on
 \set mig `cat "$MIGRACAO_21"`
 select set_config('teste.mig', :'mig', false) is not null as migracao_lida \gset
@@ -458,6 +459,93 @@ begin
   perform pg_temp.confere('enviadas, dia 6, voltaram', pg_temp.carga_enviadas(), '0');
   perform pg_temp.confere('enviadas, dia 6, nada muda', pg_temp.retrato(), v_antes);
   raise notice 'a mensagem já enviada não volta a aguardar, a não ser que o envio seja desfeito';
+end $t$;
+
+-- O que os casos acima não provam (MOT-585, da revisão da #190) -----------------------------------------------------------
+-- 21 suspenso e 22 não enviado na Central, 23 planejado (e a copy 23): aprovados no Cockpit, e o texto muda: voltam
+-- 24 enviado no Cockpit às 22h30: em UTC já é outro dia, e a linha não pode ser regravada todo dia
+-- 25 o Cockpit diz planejado, e a Central, enviado     26 aprovado e não enviado no Cockpit, e o texto muda: a marca do envio fica
+-- 27 a decisão que esperou a cópia (a hora dela é de antes da troca do texto): volta na cópia seguinte
+insert into aba (tipo, n, aprovacao, envio) values ('copy', 23, 'aprovado', null), ('toque', 21, 'Aprovado', 'suspenso'), ('toque', 22, 'Aprovado', 'nao_enviado'),
+  ('toque', 23, 'Aprovado', 'planejado'), ('toque', 24, 'Aprovado', 'planejado'), ('toque', 25, 'Aprovado', 'enviado'), ('toque', 26, 'Aprovado', 'enviado'), ('toque', 27, 'Aprovado', 'planejado');
+do $t$ begin perform pg_temp.carga(); end $t$;
+do $t$
+declare v_antes text; v_cont jsonb;
+begin
+  perform pg_temp.aprova('copy', 23, 'aprovado');
+  for k in 21 .. 26 loop perform pg_temp.aprova('toque', k, 'Aprovado'); end loop;
+  update banco_central.toques t set envio = v.envio, enviado_em = v.quando, envio_cockpit_por = 'time@teste', envio_cockpit_em = now()
+    from (values (24, 'enviado', timestamptz '2026-12-12 22:30-03'), (25, 'planejado', '2026-12-15 00:00-03'), (26, 'nao_enviado', null)) v(n, envio, quando)
+   where t.toque_n = v.n and t.fonte = 'central';
+  update aba set texto = 'Texto 2' where n in (21, 22, 23, 26, 27);
+  perform pg_temp.carga();
+  perform pg_temp.confere_dia('extra, dia 1', array[
+    ['copy', '23', 'Texto 2|LinkedIn|aguardando|aprovado|-'],
+    ['toque', '21', 'Texto 2|LinkedIn|Aguardando aprovação|Aprovado|-|suspenso|10/12 00:00|-'],
+    ['toque', '22', 'Texto 2|LinkedIn|Aguardando aprovação|Aprovado|-|nao_enviado|10/12 00:00|-'],
+    ['toque', '24', 'Texto 1|LinkedIn|Aprovado|-|time@teste|enviado|12/12 22:30|time@teste'],
+    ['toque', '25', 'Texto 1|LinkedIn|Aprovado|-|time@teste|planejado|15/12 00:00|time@teste'],
+    ['toque', '26', 'Texto 2|LinkedIn|Aguardando aprovação|Aprovado|-|nao_enviado|-|time@teste']]);
+  -- a tela que decidiu o 27 esperou a cópia: a hora dela, now(), é de antes da troca do texto
+  perform pg_temp.aprova('toque', 27, 'Aprovado');
+  v_cont := pg_temp.carga();
+  perform pg_temp.confere('extra, dia 2, só o 27 muda', concat_ws(' ', v_cont->>'copies_alteradas', v_cont->>'toques_alterados', v_cont->>'toques_voltaram_a_aguardar'), '1 1');
+  perform pg_temp.confere_dia('extra, dia 2', array[['toque', '27', 'Texto 2|LinkedIn|Aguardando aprovação|Aprovado|-|planejado|10/12 00:00|-']]);
+  -- a célula passa por "aguardando" e volta a "aprovado": é a decisão nova da Central, para o texto novo
+  update aba set aprovacao = case tipo when 'copy' then 'aguardando' else 'Aguardando aprovação' end where n = 23;
+  perform pg_temp.carga();
+  update aba set aprovacao = case tipo when 'copy' then 'aprovado' else 'Aprovado' end where n = 23;
+  perform pg_temp.carga();
+  perform pg_temp.confere_dia('extra, dia 4', array[['copy', '23', 'Texto 2|LinkedIn|aprovado|-|-'], ['toque', '23', 'Texto 2|LinkedIn|Aprovado|-|-|planejado|10/12 00:00|-']]);
+  raise notice 'a volta fora do planejado, a célula que passa por aguardando, a hora da noite e a decisão que esperou';
+end $t$;
+delete from aba where n >= 21;
+
+-- A volta da aprovação, em cinco dias (MOT-585, da revisão da #190) --------------------------------------------------------
+-- Em cadência e contato só destes casos. Cada linha atravessa os dias, e a decisão do Cockpit é gravada como as telas farão
+--   toque 1 não enviado e 2 suspenso, aprovados, e o texto muda: voltam           3 aprovado sem texto, e o texto chega: volta
+--   4 aprovado, e o texto some: volta     5 enviado sem texto, o texto chega, e o envio é desfeito: volta
+--   6 e copy 1: voltou; a célula vira "Aguardando" e depois "Aprovado": vale a aprovação da Central
+--   7 e copy 2: voltou, foi aprovado de novo, a célula vira "Aprovado" com a marca, e o texto muda outra vez: aguarda, também no dia seguinte
+create temp table volta (tipo text, k smallint, texto text, apr text, envio text default 'planejado', dia date, primary key (tipo, k));
+insert into volta values ('toque', 1, 'T1', null, 'nao_enviado', '2026-12-10'), ('toque', 2, 'T1', null, 'suspenso', '2026-12-10'), ('toque', 3, null, null, 'planejado', '2026-12-10'),
+  ('toque', 4, 'T1', null, 'planejado', '2026-12-10'), ('toque', 5, null, null, 'enviado', '2026-12-10'), ('toque', 6, 'T1', 'Aprovado', 'planejado', '2026-12-10'),
+  ('toque', 7, 'T1', null, 'planejado', '2026-12-10'), ('copy', 1, 'T1', 'aprovado', 'planejado', null), ('copy', 2, 'T1', 'pendente', 'planejado', null);
+create function pg_temp.volta_dia() returns void language sql as $$ select banco_central.carga_central_diaria(jsonb_build_object(
+  'estrategias', '[{"codigo": "sinais_novas_liderancas_marketing", "nome": "E", "situacao": "em_andamento", "aba_central": "Aba"}]'::jsonb, 'abas_lidas', '["Aba"]'::jsonb, 'fotos', '[]'::jsonb,
+  'abas', jsonb_build_array(jsonb_build_object('estrategia', 'sinais_novas_liderancas_marketing', 'cadencia_padrao', 'Cadência de teste',
+    'copies', (select jsonb_agg(jsonb_build_object('cadencia', 'Cadência da volta', 'toque_n', k, 'texto', texto, 'canal', 'LinkedIn', 'aprovacao', apr, 'ref', 'Aba!C' || k)) from volta where tipo = 'copy'),
+    'inscricoes', jsonb_build_array(jsonb_build_object('cadencia', 'Cadência da volta', 'nome', 'Pessoa Nova', 'empresa', 'E', 'andamento', 'Em trabalho', 'slug', 'pessoa-nova', 'ref', 'Aba!P',
+      'toques', (select jsonb_agg(jsonb_build_object('nome', 'Toque', 'toque_n', k, 'texto', texto, 'canal', 'LinkedIn', 'aprovacao', apr, 'envio', envio, 'enviado_em', dia, 'ref', 'Aba!T' || k)) from volta where tipo = 'toque')))))), 'teste MOT-585') $$;
+create function pg_temp.volta_aprova(p_tipo text, p_k int[]) returns void language sql as $$
+  update banco_central.toques set aprovacao = 'Aprovado', aprovacao_cockpit_por = 'time@teste', aprovacao_cockpit_em = clock_timestamp()
+   where p_tipo = 'toque' and toque_n = any (p_k) and inscricao_id = (select id from banco_central.inscricoes where chave_contato = 'linkedin:pessoa-nova');
+  update banco_central.copies set aprovacao = 'aprovado', aprovacao_cockpit_por = 'time@teste', aprovacao_cockpit_em = clock_timestamp()
+   where p_tipo = 'copy' and toque_n = any (p_k) and cadencia_id = (select id from banco_central.cadencias where nome = 'Cadência da volta') $$;
+create function pg_temp.volta_le() returns text language sql as $$
+  select (select string_agg('c' || toque_n || '=' || aprovacao, ' ' order by toque_n) from banco_central.copies
+           where cadencia_id = (select id from banco_central.cadencias where nome = 'Cadência da volta')) || ' ' || (select string_agg(toque_n || '=' || coalesce(aprovacao, '-'), ' ' order by toque_n) from banco_central.toques
+           where inscricao_id = (select id from banco_central.inscricoes where chave_contato = 'linkedin:pessoa-nova')) $$;
+create function pg_temp.volta_confere(p_nome text, p_esperado text) returns void language plpgsql as $$ begin
+  if pg_temp.volta_le() is distinct from p_esperado then raise exception 'FALHOU %: veio %, esperado %', p_nome, pg_temp.volta_le(), p_esperado; end if; end $$;
+do $t$ declare a constant text := '=Aguardando aprovação'; begin
+  perform pg_temp.volta_dia(); perform pg_temp.volta_aprova('toque', '{1,2,3,4,5,6,7}'), pg_temp.volta_aprova('copy', '{1,2}');
+  update volta set texto = case when k = 4 and tipo = 'toque' then null else 'T2' end; perform pg_temp.volta_dia();
+  perform pg_temp.volta_confere('dia 2', format('c1=aguardando c2=aguardando 1%1$s 2%1$s 3%1$s 4%1$s 5=Aprovado 6%1$s 7%1$s', a));
+  -- 5: o envio é desfeito. 6 e copy 1: a célula muda. 7 e copy 2: aprovados de novo, e a célula muda com a marca
+  perform pg_temp.volta_aprova('toque', '{7}'), pg_temp.volta_aprova('copy', '{2}');
+  update volta set envio = 'planejado' where tipo = 'toque' and k = 5;
+  update volta set apr = case tipo when 'copy' then 'aguardando' else 'Aguardando aprovação' end where (tipo, k) in (('toque', 6), ('copy', 1));
+  update volta set apr = case tipo when 'copy' then 'aprovado' else 'Aprovado' end where (tipo, k) in (('toque', 7), ('copy', 2));
+  perform pg_temp.volta_dia();
+  perform pg_temp.volta_confere('dia 3', format('c1=aguardando c2=aprovado 1%1$s 2%1$s 3%1$s 4%1$s 5%1$s 6%1$s 7=Aprovado', a));
+  update volta set apr = case tipo when 'copy' then 'aprovado' else 'Aprovado' end where (tipo, k) in (('toque', 6), ('copy', 1));
+  update volta set texto = 'T3' where (tipo, k) in (('toque', 7), ('copy', 2));
+  perform pg_temp.volta_dia();
+  perform pg_temp.volta_confere('dia 4', format('c1=aprovado c2=aguardando 1%1$s 2%1$s 3%1$s 4%1$s 5%1$s 6=Aprovado 7%1$s', a));
+  perform pg_temp.volta_dia();
+  perform pg_temp.volta_confere('dia 5', format('c1=aprovado c2=aguardando 1%1$s 2%1$s 3%1$s 4%1$s 5%1$s 6=Aprovado 7%1$s', a));
+  raise notice 'a volta da aprovação, em cinco dias: sem texto, suspenso, não enviado e na segunda volta';
 end $t$;
 
 -- A cadência fechada ------------------------------------------------------------------------------------------------------

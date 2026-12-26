@@ -216,6 +216,38 @@
         "telefone"
       ]
     ],
+    "aberturas": {
+      "aba": "Aberturas para escolher",
+      "carregando": "Carregando as aberturas…",
+      "erro": "Não deu para ler as aberturas agora. Tente de novo em instantes.",
+      "nao_liberado": "Escolher aberturas ainda não está liberado no banco. Avise o growth.",
+      "formato_invalido": "O banco devolveu as aberturas num formato que esta tela não conhece. Avise o growth.",
+      "sem_resposta": "O banco não devolveu as aberturas.",
+      "explica": "Quem respondeu com interesse ou indicou alguém e ainda não tem relacionamento nesta estratégia. Escolha quem retomar; quem não for para retomar pode ir direto para o Histórico.",
+      "ninguem": "Nenhuma abertura para escolher.",
+      "sem_pessoa_uma": "1 abertura está sem pessoa ligada no banco e não entra na lista. Avise o growth.",
+      "sem_pessoa": "{n} aberturas estão sem pessoa ligada no banco e não entram na lista. Avise o growth.",
+      "colunas": ["Pessoa", "Empresa", "Resposta", "Análise do time"],
+      "interesses": [
+        ["interessado", "Interessado"],
+        ["indicou", "Indicou alguém"]
+      ],
+      "falta_dia": "falta: dia da resposta",
+      "falta_analise": "falta: análise",
+      "criar": "Criar relacionamento",
+      "criar_de": "Criar relacionamento com {nome}",
+      "guardar": "Guardar no Histórico",
+      "guardar_de": "Guardar no Histórico: {nome}",
+      "titulo_criar": "Criar relacionamento: {nome}",
+      "titulo_guardar": "Guardar no Histórico: {nome}",
+      "motivo": "Motivo da abertura",
+      "motivo_vazio": "Sem motivo",
+      "motivo_ajuda": "Opcional. A análise do time vai para o contexto.",
+      "criado": "Criado: {nome}, em {aba}.",
+      "ja_existia": "{nome} já está em {aba}. Esta gravação não mudou nada.",
+      "releitura_falhou": "As aberturas não recarregaram, e esta é a lista de antes. Atualize a página para ver a mudança e voltar a escolher.",
+      "indisponivel": "Esta abertura não está mais disponível, e nada foi gravado. Recarregue a lista."
+    },
     "edicao": {
       "nao_liberado": "Editar e registrar conversa ainda não está liberado no banco. Avise o growth.",
       "editar": "Editar",

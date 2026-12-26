@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 from datetime import date
 
 import pytest
@@ -142,12 +143,43 @@ def test_bloqueio_desliga_o_host_na_rodada(status):
     assert len(t.urls) == 2  # o segundo pedido nem saiu
 
 
-def test_redirecionamento_nao_e_seguido_e_o_destino_aparece():
+def test_redirecionamento_nao_e_seguido_e_o_relatorio_leva_so_o_codigo():
+    """O destino é texto do portal, e o relatório vai para o log público: fica só o código HTTP."""
     t = TransporteFalso()
     t.robots("gazeta.example")
-    t.respostas["https://gazeta.example/feed"] = resposta("https://gazeta.example/feed", b"", 301, {"Location": "https://gazeta.example/feed/"})
+    t.respostas["https://gazeta.example/feed"] = resposta("https://gazeta.example/feed", b"", 301,
+                                                          {"Location": "https://gazeta.example/SENTINELA\n::error::x"})
     r = _cliente(t).ler("https://gazeta.example/feed")
-    assert r.desfecho == cli.REDIRECIONADA and "https://gazeta.example/feed/" in r.detalhe
+    assert (r.desfecho, r.detalhe) == (cli.REDIRECIONADA, "http 301") and len(t.urls) == 2
+
+
+TORTOS = {
+    "codificação que o Python não conhece": b'<?xml version="1.0" encoding="SENTINELA-8"?><rss><channel/></rss>',
+    "codificação de vários bytes": b'<?xml version="1.0" encoding="shift_jis"?><rss><channel/></rss>',
+    "entidade que não existe": b"<rss><channel><item><title>&SENTINELA;</title></item></channel></rss>",
+    "raiz estranha, com quebra de linha no namespace": b'<SENTINELA xmlns="urn:SENTINELA&#10;::error::x"/>',
+    "cortado no meio": b"<rss><channel><SENTINELA",
+    "não é XML": b"SENTINELA",
+}
+
+
+@pytest.mark.parametrize("torto", TORTOS)
+@pytest.mark.parametrize("ler", [lambda c: ler_feed(c, fonte="f", veiculo="v"), lambda c: ler_google_news(c, consulta="c")],
+                         ids=["feed", "busca"])
+def test_feed_ilegivel_nao_repete_nada_do_documento(torto, ler):
+    """A mensagem vai para o relatório, que vai para o log público: nome de tag, de entidade e de codificação ficam
+    de fora, e ela cabe numa linha."""
+    with pytest.raises(FeedIlegivel) as erro:
+        ler(TORTOS[torto])
+    assert "SENTINELA" not in str(erro.value) and "\n" not in str(erro.value)
+    # Nem pelo erro original, que iria encadeado no traceback.
+    assert "SENTINELA" not in "".join(traceback.format_exception(erro.value))
+
+
+@pytest.mark.parametrize("quando", ["0001-01-01T00:00:00+00:00", "9999-12-31T23:59:59-12:00"])
+def test_data_na_beira_do_calendario_vale_como_ausente_e_nao_derruba_a_leitura(quando):
+    [materia] = ler_feed(rss([("Acme capta Série A", "https://gazeta.example/a", "", quando)]), fonte="f", veiculo="v")
+    assert (materia.publicado_em, materia.publicado_em_origem) == (None, "sem_data")
 
 
 def test_arquivo_cortado_no_teto_e_erro_e_http_puro_e_recusado():

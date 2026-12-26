@@ -63,6 +63,7 @@ from motim_crawler import __version__
 from motim_crawler.clipping.api import ClienteApi
 from motim_crawler.geo.painel import chave_de_url
 from motim_crawler.paginas.cliente import NOME_ROBO
+from motim_crawler.paginas.robots import ler_robots
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 from motim_crawler.relogio import Relogio
 
@@ -474,7 +475,10 @@ class ClienteLinks:
                 return None, f"http {status}"
             parser = RobotFileParser()
             if status == 200:
-                parser.parse(resposta.corpo.decode("utf-8", errors="replace").splitlines())
+                lido = ler_robots(resposta)
+                if lido is None:
+                    return None, "arquivo cortado ou que não se lê"
+                parser = lido
             elif status == 401:
                 parser.disallow_all = True
                 return parser, "http 401 no robots.txt"

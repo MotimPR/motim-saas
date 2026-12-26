@@ -47,6 +47,7 @@ const linhas = () => [...document.querySelectorAll("tbody tr")].map((tr) => [...
 const nomes = () => [...document.querySelectorAll("tbody td.empresa strong")].map((x) => x.textContent);
 const mostrando = () => document.querySelector(".mostrando-sinais")!.textContent;
 const cifras = () => [...document.querySelectorAll(".cifra")].map((x) => x.textContent);
+const botoes = () => [...document.querySelectorAll<HTMLButtonElement>("tbody button")];
 const opcoesDe = (rotulo: string) => [...screen.getByLabelText<HTMLSelectElement>(rotulo).options].map((o) => o.textContent);
 
 // Vigia as saídas do navegador por onde um dado de pessoa poderia escapar.
@@ -114,7 +115,7 @@ describe("Sinais na casca", () => {
 describe("o que a tela mostra", () => {
   it("no topo: monitoradas, com sinal e os sinais que vencem em 7 dias", async () => {
     await abrir();
-    expect(cifras()).toEqual(["10 empresas monitoradas", "5 com sinal válido", "2 sinais vencem nos próximos 7 dias"]);
+    expect(cifras()).toEqual(["10 empresas monitoradas", "5 com sinal válido", "3 sinais vencem nos próximos 7 dias"]);
     expect(screen.getByText("Sinais válidos em 15/12/2026")).toBeTruthy();
     expect(mostrando()).toBe("Todas as 10 empresas");
   });
@@ -132,7 +133,7 @@ describe("o que a tela mostra", () => {
       ],
       [
         "Empresa Exemplo BetaProspecção",
-        "Vaga de marketing ou comunicaçãoe mais 1 sinal válido",
+        "Vaga de marketing ou comunicaçãoe mais 2 sinais válidos: 1 vence amanhã",
         "sinal da empresa",
         "28/11/2026",
         "27/01/2027",
@@ -146,7 +147,14 @@ describe("o que a tela mostra", () => {
         "20/12/2026vence em 5 dias",
         "Ver prova",
       ],
-      ["Empresa Exemplo DeltaNegociação aberta", "Prêmio ou ranking", "sinal da empresa", "20/10/2026", "15/12/2026vence hoje", "Ver prova"],
+      [
+        "Empresa Exemplo DeltaVarejo de exemploNegociação aberta",
+        "Prêmio ou ranking",
+        "sinal da empresa",
+        "20/10/2026",
+        "15/12/2026vence hoje",
+        "Ver prova",
+      ],
       [
         "Empresa Exemplo ÉpsilonProspecção",
         "Nova liderança de marketing",
@@ -158,7 +166,7 @@ describe("o que a tela mostra", () => {
       ["Água Exemplo SaneamentoProspecção", "sem sinal válido"],
       ["Empresa Exemplo CapaProspecção", "sem sinal válido"],
       ["Empresa Exemplo de Nome Comprido Indústria e ComércioNegociação aberta", "sem sinal válido"],
-      ["Empresa Exemplo LambdaProspecção", "sem sinal válido"],
+      ["Empresa Exemplo DeltaEducação de exemploProspecção", "sem sinal válido"],
       ["Empresa Exemplo ZetaNegociação aberta", "sem sinal válido"],
     ]);
   });
@@ -197,15 +205,226 @@ describe("o que a tela mostra", () => {
     expect(com("2026-12-15", "2026-12-22")).toBe(2);
   });
 
+  it("mais de um sinal: a linha mostra o último e avisa os outros, com cada vencimento próximo", async () => {
+    // O último sinal vale até fevereiro; cada caso diz a validade dos outros.
+    const com = (...validades: string[]) => empresa({ sinais: [sinal(), ...validades.map((valido_ate) => sinal({ codigo: "S01", valido_ate }))] });
+    const casos: Array<[EmpresaMonitorada, string]> = [
+      [com("2026-12-15"), "e mais 1 sinal válido, vence hoje"],
+      [com("2026-12-16"), "e mais 1 sinal válido, vence amanhã"],
+      [com("2026-12-22"), "e mais 1 sinal válido, vence em 7 dias"],
+      [com("2026-12-23"), "e mais 1 sinal válido"],
+      [com("2026-12-20", "2026-12-16"), "e mais 2 sinais válidos: 1 vence amanhã, 1 vence em 5 dias"],
+      [com("2027-01-10", "2026-12-15"), "e mais 2 sinais válidos: 1 vence hoje"],
+      [com("2027-01-10", "2027-01-11"), "e mais 2 sinais válidos"],
+      [com("2026-12-15", "2026-12-15"), "e mais 2 sinais válidos: 2 vencem hoje"],
+      [com("2026-12-18", "2026-12-16", "2026-12-18", "2026-12-16"), "e mais 4 sinais válidos: 2 vencem amanhã, 2 vencem em 3 dias"],
+      [
+        com("2026-12-15", "2026-12-16", "2026-12-17", "2026-12-17", "2026-12-17"),
+        "e mais 5 sinais válidos: 1 vence hoje, 1 vence amanhã, 3 vencem em 2 dias",
+      ],
+    ];
+    await abrir(comContagens(casos.map(([e], i) => ({ ...e, nome: `Empresa Exemplo ${i}` }))));
+    expect(linhas().map((l) => l[1])).toEqual(casos.map(([, aviso]) => "Vaga de marketing ou comunicação" + aviso));
+    // O aviso com vencimento próximo tem o mesmo destaque do vencimento do sinal da linha.
+    expect(document.querySelectorAll("td:nth-child(2) .vence-logo")).toHaveLength(casos.filter(([, aviso]) => /vencem? /.test(aviso)).length);
+  });
+
+  it("todo vencimento contado no topo aparece em alguma linha", async () => {
+    const validades = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-19", "2026-12-22", "2026-12-23"];
+    // Todas as combinações de três sinais, em qualquer ordem: o que vence pode ser o da linha ou qualquer um dos outros.
+    const e = validades.flatMap((a) =>
+      validades.flatMap((b) =>
+        validades.map((c) => empresa({ nome: `Empresa Exemplo ${a} ${b} ${c}`, sinais: [a, b, c].map((valido_ate) => sinal({ valido_ate })) })),
+      ),
+    );
+    await abrir(comContagens(e));
+    const naLinha = linhas().map(([, sinais, , , vale]) => {
+      const outros = [...sinais!.matchAll(/(\d+) vencem? /g)].map((m) => Number(m[1]));
+      return outros.reduce((x, y) => x + y, 0) + (vale!.includes("vence") ? 1 : 0);
+    });
+    const total = naLinha.reduce((x, y) => x + y, 0);
+    expect(total).toBe(6 * 6 * 4 * 3); // 4 das 6 validades caem de hoje até daqui a 7 dias
+    expect(cifras()[2]).toBe(`${total} sinais vencem nos próximos 7 dias`);
+  });
+
+  it("empresas de mesmo nome mostram o setor, na linha e no nome do link; as outras, não", async () => {
+    const s = [sinal()];
+    await abrir(
+      comContagens([
+        empresa({ nome: "Empresa Exemplo Ômega", setor: "Varejo de exemplo", sinais: s }),
+        empresa({ nome: " empresa  exemplo OMEGA ", setor: "Educação de exemplo", grupo: "negociacao", sinais: s }),
+        empresa({ nome: "Empresa Exemplo Sigma", setor: "Setor que não aparece", sinais: s }),
+        empresa({ nome: "Empresa Exemplo Teto", setor: null }),
+        empresa({ nome: "Empresa Exemplo Teto", setor: "Saúde de exemplo" }),
+        empresa({ nome: "Empresa Exemplo Teto", setor: "Indústria de exemplo" }), // três com o mesmo nome
+      ]),
+    );
+    expect(linhas().map((l) => l[0])).toEqual([
+      "Empresa Exemplo ÔmegaVarejo de exemploProspecção",
+      "empresa  exemplo OMEGAEducação de exemploNegociação aberta",
+      "Empresa Exemplo SigmaProspecção",
+      "Empresa Exemplo Tetofalta: setorProspecção",
+      "Empresa Exemplo TetoSaúde de exemploProspecção",
+      "Empresa Exemplo TetoIndústria de exemploProspecção",
+    ]);
+    // O que falta sai no cinza dos outros "falta" da tela; o setor, na cor do texto.
+    const distincoes = [...document.querySelectorAll("td.empresa .distincao")];
+    expect(distincoes.filter((x) => x.classList.contains("sem-dado-celula")).map((x) => x.textContent)).toEqual([T.falta_setor]);
+    expect([...document.querySelectorAll("tbody a")].map((a) => a.getAttribute("aria-label"))).toEqual([
+      "Ver prova: Vaga de marketing ou comunicação, Empresa Exemplo Ômega, Varejo de exemplo (abre em outra aba)",
+      "Ver prova: Vaga de marketing ou comunicação, empresa  exemplo OMEGA, Educação de exemplo (abre em outra aba)",
+      "Ver prova: Vaga de marketing ou comunicação, Empresa Exemplo Sigma (abre em outra aba)",
+    ]);
+  });
+
+  it("mesmo nome e mesmo setor: a linha e o link mostram também o porte", async () => {
+    const mesma = (x: Partial<EmpresaMonitorada>) => empresa({ nome: "Empresa Exemplo Ômega", setor: "Varejo de exemplo", sinais: [sinal()], ...x });
+    await abrir(
+      comContagens([
+        mesma({ porte: "51-200", sinais: [sinal(), sinal()] }),
+        mesma({ porte: " 201-500 ", setor: " VAREJO  de exemplo" }),
+        mesma({ porte: null }),
+        mesma({ porte: "51-200", setor: "Educação de exemplo" }), // o setor já separa
+        mesma({ porte: "51-200", setor: null, sinais: [] }),
+        mesma({ porte: "201-500", setor: " ", sinais: [] }),
+        mesma({ porte: "51-200", setor: "Educação de exemplo", nome: "Empresa Exemplo Sigma" }), // o mesmo setor, em outro nome
+      ]),
+    );
+    expect([...document.querySelectorAll("td.empresa")].map((td) => [...td.querySelectorAll(".distincao")].map((x) => x.textContent))).toEqual([
+      ["Varejo de exemplo", "porte 51-200"],
+      ["VAREJO  de exemplo", "porte 201-500"],
+      ["Varejo de exemplo", T.falta_porte],
+      ["Educação de exemplo"],
+      [T.falta_setor, "porte 51-200"],
+      [T.falta_setor, "porte 201-500"],
+      [],
+    ]);
+    expect([...document.querySelectorAll(".distincao.sem-dado-celula")].map((x) => x.textContent)).toEqual([T.falta_porte, T.falta_setor, T.falta_setor]);
+    const nomesDosLinks = [...document.querySelectorAll("tbody a")].map((a) => a.getAttribute("aria-label"));
+    expect(nomesDosLinks[2]).toBe("Ver prova: Vaga de marketing ou comunicação, Empresa Exemplo Ômega, Varejo de exemplo, falta: porte (abre em outra aba)");
+    expect(botoes().map((b) => b.getAttribute("aria-label"))).toEqual(["e mais 1 sinal válido, Empresa Exemplo Ômega, Varejo de exemplo, porte 51-200"]);
+    expect(new Set(nomesDosLinks).size).toBe(5);
+  });
+
   it("nenhum texto da tela está escrito no código: com os textos marcados, só aparecem as marcas", async () => {
     const marcados = structuredClone(T);
     const originais = marcarTodos(marcados);
     render(<Sinais fonte={fonteDe(async () => copia())} textos={marcados} />);
     await screen.findByRole("group", { name: marcados.lista });
+    for (const b of botoes()) await userEvent.click(b);
+    expect(linhas()).toHaveLength(12); // a Beta aberta, com os três sinais
     // Os nomes da demonstração ("Empresa Exemplo", "Pessoa Exemplo") são dado, não texto da tela.
     const tela = document.body.textContent!.replaceAll(/(Empresa|Pessoa) Exemplo/g, "");
     expect(tela).toContain("⟦sem_sinal⟧");
     expect(originais.filter((p) => tela.includes(p))).toEqual([]);
+  });
+});
+
+describe("a linha abre todos os sinais da empresa (MOT-578)", () => {
+  const beta = () => screen.getByRole("button", { name: /Empresa Exemplo Beta$/ });
+
+  it("mostra os outros logo abaixo, do mais novo para o mais antigo, com tipo, data, validade e prova; e fecha", async () => {
+    await abrir();
+    const fechada = linhas();
+    expect(beta().textContent).toBe("e mais 2 sinais válidos: 1 vence amanhã");
+    expect(beta().getAttribute("aria-label")).toBe("e mais 2 sinais válidos: 1 vence amanhã, Empresa Exemplo Beta");
+    expect(beta().getAttribute("aria-expanded")).toBe("false");
+
+    await userEvent.click(beta());
+    expect(beta().getAttribute("aria-expanded")).toBe("true");
+    expect(linhas()).toEqual([
+      ...fechada.slice(0, 2),
+      ["Vaga de marketing ou comunicação", "sinal da empresa", "20/11/2026", "19/01/2027", "Ver prova"],
+      [
+        "Nova liderança de marketingveio de outro setor",
+        "Pessoa Exemplo DoisCMO de exemploLinkedIn",
+        "out/2026início no cargo",
+        "16/12/2026vence amanhã",
+        "Ver prova",
+      ],
+      ...fechada.slice(2),
+    ]);
+    // A célula da empresa vale para as três linhas: o leitor de tela diz de quem é cada sinal.
+    expect(beta().closest("tr")!.querySelector<HTMLTableCellElement>("td.empresa")!.rowSpan).toBe(3);
+    // Cada link leva à prova do sinal da sua linha, com nome próprio.
+    const doTipo = "Ver prova: Vaga de marketing ou comunicação, sinal";
+    const provas = [...document.querySelectorAll<HTMLAnchorElement>("tbody a")].filter((a) => a.getAttribute("aria-label")!.includes("Beta"));
+    expect(provas.map((a) => [a.getAttribute("aria-label"), a.href])).toEqual([
+      [`${doTipo} 1 de 3, Empresa Exemplo Beta (abre em outra aba)`, "https://vagas.exemplo.test/vaga/1"],
+      [`${doTipo} 2 de 3, Empresa Exemplo Beta (abre em outra aba)`, "https://vagas.exemplo.test/vaga/2"],
+      [
+        "Ver prova: Nova liderança de marketing, sinal 3 de 3, Empresa Exemplo Beta (abre em outra aba)",
+        "https://www.linkedin.com/in/perfil-de-exemplo-1002",
+      ],
+    ]);
+
+    await userEvent.click(beta());
+    expect(beta().getAttribute("aria-expanded")).toBe("false");
+    expect(linhas()).toEqual(fechada);
+  });
+
+  it("com um sinal só, ou nenhum, nada abre", async () => {
+    await abrir();
+    expect(botoes()).toEqual([beta()]);
+    expect(screen.getByRole("link", { name: "Ver prova: Prêmio ou ranking, Empresa Exemplo Delta, Varejo de exemplo (abre em outra aba)" })).toBeTruthy();
+  });
+
+  it("pelo teclado: o Tab chega ao aviso, Enter e espaço abrem e fecham, e o foco fica nele", async () => {
+    await abrir();
+    screen.getByRole("link", { name: /^Ver prova: .*Empresa Exemplo Alfa/ }).focus();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(beta());
+    for (const [tecla, aberta] of [["{Enter}", "true"], [" ", "false"], [" ", "true"]]) {
+      await userEvent.keyboard(tecla!);
+      expect(beta().getAttribute("aria-expanded")).toBe(aberta);
+      expect(document.activeElement).toBe(beta());
+    }
+    // Aberta, o Tab passa pela prova da linha e segue para a dos outros sinais.
+    await userEvent.tab();
+    await userEvent.tab();
+    expect((document.activeElement as HTMLAnchorElement).href).toBe("https://vagas.exemplo.test/vaga/2");
+  });
+
+  it("a linha aberta é da empresa, e não do lugar na lista: a busca não abre outra", async () => {
+    const dois = (nome: string) => empresa({ nome, sinais: [sinal(), sinal()] });
+    await abrir(comContagens([dois("Empresa Exemplo Um"), dois("Empresa Exemplo Dois"), dois("Empresa Exemplo Três")]));
+    const abertas = () => botoes().map((b) => [b.closest("tr")!.querySelector("strong")!.textContent, b.getAttribute("aria-expanded")]);
+    await userEvent.click(botoes()[0]!);
+    const busca = screen.getByLabelText(T.filtros.busca);
+    await userEvent.type(busca, "dois");
+    expect(abertas()).toEqual([["Empresa Exemplo Dois", "false"]]);
+    await userEvent.click(botoes()[0]!);
+    await userEvent.clear(busca);
+    expect(abertas()).toEqual([
+      ["Empresa Exemplo Um", "false"],
+      ["Empresa Exemplo Dois", "true"], // seguiu na tela o tempo todo: continua aberta, agora no segundo lugar
+      ["Empresa Exemplo Três", "false"],
+    ]);
+  });
+
+  it("com o filtro de tipo, abre também os de outro tipo, mesmo os mais novos", async () => {
+    await abrir();
+    await userEvent.selectOptions(screen.getByLabelText(T.filtros.tipo), T.sinais.S01);
+    await userEvent.click(beta());
+    const quandos = linhas().slice(1, 4).map((l) => l.at(-3));
+    expect(quandos).toEqual(["out/2026início no cargo", "28/11/2026", "20/11/2026"]);
+  });
+
+  it("todas abertas, a tela mostra cada sinal do banco uma vez, e os vencimentos somam o número do topo", async () => {
+    const validades = ["2026-12-15", "2026-12-16", "2026-12-22", "2026-12-23"];
+    const lista = [1, 2, 3, 4, 5, 6].map((n) =>
+      empresa({
+        nome: `Empresa Exemplo ${n}`,
+        sinais: Array.from({ length: n }, (_, i) => sinal({ valido_ate: validades[(n + i) % 4]!, evidencia: `https://prova.exemplo.test/${n}/${i}` })),
+      }),
+    );
+    await abrir(comContagens(lista));
+    for (const b of botoes()) await userEvent.click(b);
+    const provas = [...document.querySelectorAll<HTMLAnchorElement>("tbody a")];
+    expect(provas.map((a) => a.href)).toEqual(lista.flatMap((e) => e.sinais.map((s) => s.evidencia)));
+    expect(new Set(provas.map((a) => a.getAttribute("aria-label"))).size).toBe(21);
+    const vencem = linhas().filter((l) => l.at(-2)!.includes("vence")).length;
+    expect(cifras()[2]).toBe(`${vencem} sinais vencem nos próximos 7 dias`);
   });
 });
 
@@ -232,12 +451,31 @@ describe("filtros e busca", () => {
     expect(nomes()).toEqual(["Empresa Exemplo de Nome Comprido Indústria e Comércio", "Empresa Exemplo Zeta"]);
   });
 
+  it("o setor do nome repetido fica, mesmo quando o filtro esconde a outra empresa", async () => {
+    await abrir();
+    await userEvent.type(screen.getByLabelText(T.filtros.busca), "delta");
+    expect(linhas().map((l) => l[0])).toEqual([
+      "Empresa Exemplo DeltaVarejo de exemploNegociação aberta",
+      "Empresa Exemplo DeltaEducação de exemploProspecção",
+    ]);
+    await userEvent.selectOptions(screen.getByLabelText(T.filtros.sinal), "com");
+    expect(linhas().map((l) => l[0])).toEqual(["Empresa Exemplo DeltaVarejo de exemploNegociação aberta"]);
+  });
+
+  it("com o filtro de tipo, o aviso fala do sinal que a linha deixou de mostrar", async () => {
+    await abrir(comContagens([empresa({ sinais: [sinal({ valido_ate: "2026-12-17" }), sinal({ codigo: "S01", valido_ate: "2027-01-10" })] })]));
+    const linha = () => [linhas()[0]![1], linhas()[0]![4]];
+    expect(linha()).toEqual(["Vaga de marketing ou comunicaçãoe mais 1 sinal válido", "17/12/2026vence em 2 dias"]);
+    await userEvent.selectOptions(screen.getByLabelText(T.filtros.tipo), T.sinais.S01);
+    expect(linha()).toEqual(["Nova liderança de marketinge mais 1 sinal válido, vence em 2 dias", "10/01/2027"]);
+  });
+
   it("pelo tipo, a linha mostra o último sinal daquele tipo, mesmo que haja um mais novo de outro", async () => {
     await abrir();
     await userEvent.selectOptions(screen.getByLabelText(T.filtros.tipo), T.sinais.S01);
     expect(nomes()).toEqual(["Empresa Exemplo Alfa", "Empresa Exemplo Beta", "Empresa Exemplo Gama", "Empresa Exemplo Épsilon"]);
     expect(linhas()[1]!.slice(1, 4)).toEqual([
-      "Nova liderança de marketingveio de outro setore mais 1 sinal válido",
+      "Nova liderança de marketingveio de outro setore mais 2 sinais válidos",
       "Pessoa Exemplo DoisCMO de exemploLinkedIn",
       "out/2026início no cargo",
     ]);
@@ -278,6 +516,9 @@ describe("dado de pessoa não sai da tela", () => {
     await userEvent.type(screen.getByLabelText(T.filtros.busca), "gama");
     await userEvent.selectOptions(screen.getByLabelText(T.filtros.tipo), T.sinais.S01);
     expect(nomes()).toEqual(["Empresa Exemplo Gama"]);
+    await userEvent.click(screen.getByRole("button", { name: T.filtros.limpar }));
+    await userEvent.click(botoes()[0]!);
+    expect(linhas()).toHaveLength(12);
     nadaSaiu();
     const busca = screen.getByLabelText(T.filtros.busca);
     expect([busca.getAttribute("autocomplete"), busca.getAttribute("spellcheck"), busca.getAttribute("name")]).toEqual(["off", "false", null]);
@@ -385,9 +626,16 @@ describe("quando não há o que mostrar", () => {
     nadaSaiu();
   });
 
-  it("sem linha (quem não é membro): avisa, sem número nenhum", async () => {
-    abrirCom(async () => null);
-    expect(await screen.findByText(T.sem_resposta)).toBeTruthy();
+  it("sem linha (quem não é membro): avisa, sem número nenhum, e o leitor de tela anuncia", async () => {
+    let responder!: (v: unknown) => void;
+    abrirCom(() => new Promise((ok) => (responder = ok)));
+    const carregando = screen.getByText(T.carregando);
+    expect(carregando.getAttribute("role")).toBeNull();
+    responder(null);
+    const aviso = await screen.findByRole("alert");
+    expect(aviso.textContent).toBe(T.sem_resposta);
+    // O alerta entra na página como elemento novo: é isso que faz o leitor de tela falar.
+    expect(aviso).not.toBe(carregando);
     expect(document.querySelector(".cifras")).toBeNull();
   });
 
@@ -402,9 +650,9 @@ describe("quando não há o que mostrar", () => {
   });
 
   // Cada campo do contrato, faltando e com o tipo trocado: no primeiro item de cada lista e num que não é o primeiro (a
-  // última empresa, o segundo sinal da Beta), para a conferência não poder olhar só o começo.
+  // última empresa, o último sinal da Beta), para a conferência não poder olhar só o começo.
   type Dono = (j: any) => any;
-  const beta: Dono = (j) => j.empresas[1].sinais[1];
+  const beta: Dono = (j) => j.empresas[1].sinais.at(-1);
   const donos: Array<[string, Dono, string[]]> = [
     ["raiz", (j) => j, ["versao", "dia", "contagens", "empresas"]],
     ["contagens", (j) => j.contagens, ["por_grupo", "por_sinal"]],
@@ -413,7 +661,7 @@ describe("quando não há o que mostrar", () => {
       [`por_sinal.at(${n})`, (j) => j.contagens.por_sinal.at(n), ["codigo", "sinais", "empresas"]],
       [`empresas.at(${n})`, (j) => j.empresas.at(n), ["nome", "setor", "porte", "grupo", "sinais"]],
     ]),
-    ...([["Alfa, 1º sinal", (j) => j.empresas[0].sinais[0]], ["Beta, 2º sinal", beta]] as Array<[string, Dono]>).flatMap(
+    ...([["Alfa, 1º sinal", (j) => j.empresas[0].sinais[0]], ["Beta, último sinal", beta]] as Array<[string, Dono]>).flatMap(
       ([nome, dono]): Array<[string, Dono, string[]]> => [
         [nome, dono, ["codigo", "subtipo", "data", "valido_ate", "evidencia", "pessoa"]],
         [`${nome}, pessoa`, (j) => dono(j).pessoa, ["nome", "cargo", "linkedin"]],

@@ -9,8 +9,8 @@ crawler), aplicadas a RSS, Atom e ao zip de dados abertos:
   robots.txt ilegível conta como proibido;
 - 403 ou 429 desliga o host na rodada inteira, sem nova tentativa e sem troca
   de User-Agent;
-- redirecionamento não é seguido: o destino aparece no relatório, para o
-  endereço da fonte ser corrigido na configuração;
+- redirecionamento não é seguido: o relatório traz só o código HTTP, sem o
+  destino, que é texto do portal e iria para o log público;
 - timeout explícito, intervalo mínimo por host, teto de bytes por pedido e teto
   de pedidos e de bytes por rodada. Batido o teto da rodada, nenhum pedido sai.
 """
@@ -25,6 +25,7 @@ from urllib.robotparser import RobotFileParser
 
 from motim_crawler import __version__
 from motim_crawler.paginas.cliente import NOME_ROBO
+from motim_crawler.paginas.robots import ler_robots
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 
 TIMEOUT_SEGUNDOS = 20.0
@@ -112,7 +113,7 @@ class ClienteFeeds:
                 self.desligados[host] = "http 429 no robots.txt"
                 parser = None
             elif resposta.status == 200:
-                parser.parse(resposta.corpo.decode("utf-8", errors="replace").splitlines())
+                parser = ler_robots(resposta)  # None: cortado ou escrito de um jeito que não se lê
             elif resposta.status in (401, 403):
                 parser.disallow_all = True
             elif 400 <= resposta.status < 500:
@@ -153,8 +154,8 @@ class ClienteFeeds:
             self.desligados[host] = f"http {resposta.status}"
             return ResultadoFeed(BLOQUEADA, url, resposta.status, detalhe=self.desligados[host])
         if 300 <= resposta.status < 400:
-            destino = next((v for k, v in resposta.cabecalhos.items() if k.lower() == "location"), "")
-            return ResultadoFeed(REDIRECIONADA, url, resposta.status, detalhe=f"redirecionada para {destino or 'destino não informado'}")
+            # Só o código: o endereço de destino é texto do portal, e o relatório vai para o log público.
+            return ResultadoFeed(REDIRECIONADA, url, resposta.status, detalhe=f"http {resposta.status}")
         if resposta.status != 200:
             return ResultadoFeed(ERRO, url, resposta.status, detalhe=f"http {resposta.status}")
         if resposta.truncada:

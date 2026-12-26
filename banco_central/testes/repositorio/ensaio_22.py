@@ -4,8 +4,8 @@
 Uso, da raiz do repositório:
   python -I banco_central/testes/repositorio/ensaio_22.py             # os casos do 22_ordem_dos_canais.sql
   python -I banco_central/testes/repositorio/ensaio_22.py mutantes    # e cada mutante, que tem de morrer em algum caso
-Monta a cadeia inteira de migrações com o testes/s01/roda.sh, sem a repositorio_22 e sem as saas_clipping_* (que a Fila
-não usa), e roda o ensaio em cópias desse banco, 4 ao mesmo tempo. Queda do banco e tempo estourado contam como erro, e
+Monta a cadeia inteira de migrações com o testes/s01/roda.sh, sem a repositorio_22 e sem as saas_clipping_* e as
+saas_eventos_* (que a Fila não usa), e roda o ensaio em cópias desse banco, 4 ao mesmo tempo. Queda do banco e tempo estourado contam como erro, e
 não como mutante morto. MIGRACAO=<arquivo> troca a migração ensaiada. CONTAINER=<nome> deixa o banco de pé
 com a cadeia montada (a parte lenta) para a rodada seguinte; no fim, docker rm -fv <nome>. Sai 0 só com tudo certo.
 Fora da lista: o lock_timeout, que não é medido.
@@ -97,10 +97,10 @@ def lf(f):
 
 
 def arvore():
-    """A pasta banco_central com LF, sem os casos do S01, sem a repositorio_22 e sem as saas_clipping_*."""
+    """A pasta banco_central com LF, sem os casos do S01, sem a repositorio_22 e sem as saas_clipping_* nem as saas_eventos_*, que precisam delas."""
     return {"w/" + rel: lf(f) for f in sorted((RAIZ / "banco_central").rglob("*")) if f.suffix in (".sql", ".sh")
             for rel in [f.relative_to(RAIZ).as_posix()]
-            if not re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|repositorio_22_)", rel)}
+            if not re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|saas_eventos_|repositorio_22_)", rel)}
 
 
 def subir():

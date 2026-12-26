@@ -54,6 +54,17 @@ def sem_credencial_nem_rede(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(smtplib, "SMTP_SSL", _sem_smtp)
 
 
+@pytest.fixture(autouse=True)
+def fora_do_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A suíte roda como na máquina de quem desenvolve, também no CI.
+
+    No GitHub Actions a origem do cadastro do GEO é obrigatória (``MOTIM_GEO_CADASTRO``, MOT-538), e o CI roda com
+    ``GITHUB_ACTIONS=true``. O teste que confere essa regra liga a variável ele mesmo.
+    """
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("MOTIM_GEO_CADASTRO", raising=False)
+
+
 @pytest.fixture
 def relogio():
     return relogio_fixo(MOMENTO)

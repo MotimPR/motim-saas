@@ -12,11 +12,12 @@ import {
   type ErroDaEdicao,
   type RascunhoDaEdicao,
 } from "./edicao";
+import type { Abertura, DadosDaAbertura, RelacionamentoCriado } from "./aberturas";
 import type { Textos } from "./painel";
 import type { ItemDeRelacionamento } from "./relacionamentos";
 
-// Os dois formulários dos Relacionamentos (MOT-510): editar próximo passo, promessa, dono, retomada e situação, e registrar
-// uma conversa. Conflito de versão e relacionamento indisponível oferecem recarregar a lista; o que a pessoa escreveu fica
+// Os formulários dos Relacionamentos: editar próximo passo, promessa, dono, retomada e situação, registrar uma conversa
+// (MOT-510) e criar o relacionamento de uma abertura (MOT-561). Conflito de versão e relacionamento indisponível oferecem recarregar a lista; o que a pessoa escreveu fica
 // no formulário até ela decidir.
 
 type E = Textos["relacionamentos"]["edicao"];
@@ -24,19 +25,21 @@ type Problemas = Record<string, keyof E["problemas"] | undefined>;
 
 interface Comum {
   T: Textos;
-  item: ItemDeRelacionamento;
   fonte: Fonte;
   aoCancelar: () => void;
   aoRecarregar: () => void;
 }
 
-export function FormularioDeEdicao({ aoGravar, ...p }: Comum & { aoGravar: (situacao: string) => void }) {
+type DoItem = Comum & { item: ItemDeRelacionamento };
+
+export function FormularioDeEdicao({ aoGravar, ...p }: DoItem & { aoGravar: (situacao: string) => void }) {
   const E = p.T.relacionamentos.edicao;
   const [r, setR] = useState<RascunhoDaEdicao>(() => rascunhoDoItem(p.item));
   const mudar = (campo: keyof RascunhoDaEdicao) => (valor: string) => setR((atual) => ({ ...atual, [campo]: valor }));
   return (
     <Moldura
       {...p}
+      nome={p.item.nome}
       titulo={E.titulo_editar}
       enviar={() => {
         const c = conferirEdicao(r);
@@ -62,7 +65,7 @@ export function FormularioDeEdicao({ aoGravar, ...p }: Comum & { aoGravar: (situ
   );
 }
 
-export function FormularioDeConversa({ aoGravar, ...p }: Comum & { aoGravar: () => void }) {
+export function FormularioDeConversa({ aoGravar, ...p }: DoItem & { aoGravar: () => void }) {
   const R = p.T.relacionamentos;
   const E = R.edicao;
   const [c, setC] = useState<DadosDaConversa>(() => ({ dia: hojeEmSaoPaulo(), canal: "", resumo: "" }));
@@ -70,6 +73,7 @@ export function FormularioDeConversa({ aoGravar, ...p }: Comum & { aoGravar: () 
   return (
     <Moldura
       {...p}
+      nome={p.item.nome}
       titulo={E.titulo_registrar}
       enviar={() => {
         const conferida = conferirConversa(c, hojeEmSaoPaulo());
@@ -91,16 +95,40 @@ export function FormularioDeConversa({ aoGravar, ...p }: Comum & { aoGravar: () 
   );
 }
 
-// O que os dois têm em comum: conferir, gravar uma vez só, mostrar a recusa e levar o foco ao formulário quando ele abre.
+// O motivo é opcional e já vem em "indicou" quando a resposta foi uma indicação (decisão do Felipe, 24/12/2026).
+export function FormularioDaAbertura({
+  aoGravar,
+  abertura,
+  situacao,
+  ...p
+}: Comum & { abertura: Abertura; situacao: DadosDaAbertura["situacao"]; aoGravar: (r: RelacionamentoCriado) => void }) {
+  const R = p.T.relacionamentos;
+  const A = R.aberturas;
+  const [motivo, setMotivo] = useState(abertura.interesse === "indicou" ? "indicou" : "");
+  return (
+    <Moldura
+      {...p}
+      nome={abertura.nome}
+      titulo={situacao === "retomar" ? A.titulo_criar : A.titulo_guardar}
+      indisponivel={A.indisponivel}
+      enviar={() => async () => aoGravar(await p.fonte.criarRelacionamento(abertura.inscricao, { situacao, motivo: motivo || null }))}
+    >
+      {() => <Escolha E={R.edicao} rotulo={A.motivo} ajuda={A.motivo_ajuda} opcoes={[["", A.motivo_vazio], ...R.motivos]} valor={motivo} mudar={setMotivo} />}
+    </Moldura>
+  );
+}
+
+// O que os três têm em comum: conferir, gravar uma vez só, mostrar a recusa e levar o foco ao formulário quando ele abre.
 function Moldura({
   T,
-  item,
+  nome: pessoa,
   titulo,
+  indisponivel,
   enviar,
   aoCancelar,
   aoRecarregar,
   children,
-}: Comum & { titulo: string; enviar: () => Problemas | (() => Promise<void>); children: (problemas: Problemas) => ReactNode }) {
+}: Omit<Comum, "fonte"> & { nome: string | null; titulo: string; indisponivel?: string; enviar: () => Problemas | (() => Promise<void>); children: (problemas: Problemas) => ReactNode }) {
   const E = T.relacionamentos.edicao;
   const [problemas, setProblemas] = useState<Problemas>({});
   const [erro, setErro] = useState<ErroDaEdicao | null>(null);
@@ -129,7 +157,7 @@ function Moldura({
     }
   }
 
-  const nome = preencher(titulo, { nome: item.nome ?? E.sem_nome });
+  const nome = preencher(titulo, { nome: pessoa ?? E.sem_nome });
   // Depois destas duas recusas, gravar de novo daria o mesmo erro: só recarregar resolve.
   const precisaRecarregar = erro === "conflito" || erro === "indisponivel";
   return (
@@ -140,7 +168,7 @@ function Moldura({
       <div className="campos-materia">{children(problemas)}</div>
       {erro ? (
         <p className="erro-formulario" role="alert" tabIndex={-1} ref={refErro}>
-          {E.erros[erro]}
+          {(erro === "indisponivel" && indisponivel) || E.erros[erro]}
         </p>
       ) : null}
       <div className="acoes-formulario">

@@ -1,7 +1,7 @@
 -- Ensaio da migração saas_clipping_2_gravar_por_cliente (MOT-479): clientes, a escrita do app por funções security
 -- definer só para membro, quem lançou e a URL canônica igual à da carga.
 -- Roda num banco com a saas_geo_1 a saas_geo_4, a saas_clipping_1 e a saas_clipping_2, com ou sem as seguintes (a 3 a
--- 8): o c2 e o c4 somam à lista esperada só o que cada migração presente cria. Numa chamada só, depois de
+-- 9): o c2 e o c4 somam à lista esperada só o que cada migração presente cria. Numa chamada só, depois de
 -- "select set_config('ensaio.casos_url', <json de casos_url_canonica.json>, false)" na mesma sessão (o run_local.sh faz
 -- isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
 -- teste-clip2*@motim.cc e de um domínio inventado, ids 00000000-0000-4000-8000-0000000d...., clientes "teste-clip2-a" e
@@ -109,7 +109,8 @@ begin
         || case when to_regclass('clipping.porta_vozes') is not null then array['corrigir_pauta', 'corrigir_porta_voz', 'incluir_pauta', 'incluir_porta_voz', 'listar_participacoes', 'listar_pautas', 'listar_porta_vozes'] else '{}' end
         || case when to_regclass('clipping.veiculo_audiencia') is not null then array['listar_audiencias'] else '{}' end
         || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end
-        || case when to_regprocedure('clipping.listar_tiers(text)') is not null then array['listar_tiers'] else '{}' end) f;
+        || case when to_regprocedure('clipping.listar_tiers(text)') is not null then array['listar_tiers'] else '{}' end
+        || case when to_regclass('clipping.metas') is not null then array['corrigir_ciclo', 'definir_ciclo', 'definir_meta', 'excluir_ciclo', 'listar_historico_de_metas', 'listar_metas'] else '{}' end) f;
     r := r || jsonb_build_object('c2', case
       when v_funcoes = v_esperadas
            and n_anon = 0 and n_public = 0 and n_servico = 0 then 'ok'
@@ -137,6 +138,7 @@ begin
     com4 int := (to_regclass('clipping.curadores') is not null)::int;
     com5 int := (to_regclass('clipping.porta_vozes') is not null)::int;
     com6 int := (to_regclass('clipping.veiculo_audiencia') is not null)::int;
+    com9 int := (to_regclass('clipping.metas') is not null)::int;
   begin
     foreach priv in array array['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger'] loop
       if has_table_privilege('service_role', 'clipping.clientes', priv) then
@@ -145,13 +147,13 @@ begin
     end loop;
     r := r || jsonb_build_object('c4', case when
         (select count(*) from pg_class c join pg_namespace ns on ns.oid = c.relnamespace
-         where ns.nspname = 'clipping' and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity) = 4 + 5 * com4 + 3 * com5 + com6
+         where ns.nspname = 'clipping' and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity) = 4 + 5 * com4 + 3 * com5 + com6 + 4 * com9
         and not exists (select 1 from pg_class c join pg_namespace ns on ns.oid = c.relnamespace
                         where ns.nspname = 'clipping' and c.relkind in ('r', 'p') and not (c.relrowsecurity and c.relforcerowsecurity))
         and (select count(*) from pg_policies
              where schemaname = 'clipping' and cmd = 'SELECT' and roles = array['authenticated']::name[]
-               and permissive = 'PERMISSIVE' and qual like '%saas.e_membro()%') = 4 + 4 * com4 + 3 * com5
-        and (select count(*) from pg_policies where schemaname = 'clipping') = 4 + 4 * com4 + 3 * com5
+               and permissive = 'PERMISSIVE' and qual like '%saas.e_membro()%') = 4 + 4 * com4 + 3 * com5 + 4 * com9
+        and (select count(*) from pg_policies where schemaname = 'clipping') = 4 + 4 * com4 + 3 * com5 + 4 * com9
         and tem = 'select,insert,update'
         and exists (select 1 from clipping.clientes where marca = 'motim')
         and exists (select 1 from pg_constraint where conname = 'materias_cliente' and contype = 'f'
