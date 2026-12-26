@@ -2,9 +2,10 @@ import { useMemo, useState } from "react";
 import type { Ficha, TextoDaLista } from "./fonteBlog";
 import { Entrada, Escolha, nomesDe, preencher } from "./pecas";
 import T from "./textos.json";
-import { dia, diaEHora } from "./uteis";
+import { dia, diaEHora, trocarComSetas } from "./uteis";
 
 const L = T.lista;
+const ABAS = ["textos", "fichas"] as const;
 type Filtro = keyof typeof L.filtros;
 const POR_VEZ = 50;
 
@@ -43,9 +44,9 @@ export function Lista({ textos, fichas, ir }: { textos: TextoDaLista[]; fichas: 
         </button>
       </div>
       <div className="blog-lista">
-        <div className="abas-cockpit" role="tablist" aria-label={T.titulo}>
-          {(["textos", "fichas"] as const).map((a) => (
-            <button key={a} type="button" role="tab" aria-selected={aba === a} onClick={() => setAba(a)}>
+        <div className="abas-cockpit" role="tablist" aria-label={T.titulo} onKeyDown={(e) => trocarComSetas(e, ABAS, aba, setAba)}>
+          {ABAS.map((a) => (
+            <button key={a} type="button" role="tab" aria-selected={aba === a} tabIndex={aba === a ? 0 : -1} onClick={() => setAba(a)}>
               {L.abas[a]} ({a === "textos" ? textos.length : fichas.length})
             </button>
           ))}

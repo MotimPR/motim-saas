@@ -71,6 +71,9 @@ export const semFonte = (itens: Item[]) => itens.filter((i) => i.regra === "nume
 export const codigoDaRegra = (regra: string) => regra.replace(/[^a-z0-9]+/g, "_").slice(0, 60);
 const ORDEM = { barra: 0, leitura: 1, avisa: 2, informa: 3 };
 
+// Cortar no meio de um emoji deixa meio caractere, que o banco não aceita.
+const cortar = (s: string, n: number) => s.slice(0, n).replace(/\p{Surrogate}/gu, "");
+
 /** Os itens como o banco os guarda. O que barra e a lista de leitura vêm primeiro: o banco aceita até 500. */
 export function itensParaGravar(itens: Item[]): ItemGravado[] {
   return [...itens]
@@ -80,8 +83,8 @@ export function itensParaGravar(itens: Item[]): ItemGravado[] {
       tipo: i.nivel === "leitura" ? "leitura" : "maquina",
       nivel: i.nivel === "leitura" ? null : i.nivel,
       codigo: codigoDaRegra(i.regra),
-      onde: i.chave.slice(0, 300),
-      detalhe: (i.trecho ? `${i.mensagem} | ${i.trecho}` : i.mensagem).slice(0, 1000),
+      onde: cortar(i.chave, 300),
+      detalhe: cortar(i.trecho ? `${i.mensagem} | ${i.trecho}` : i.mensagem, 1000),
     }));
 }
 

@@ -15,7 +15,7 @@ import { oQueFalta, Publicar, type Falta } from "./Publicar";
 import { useRascunho } from "./rascunho";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
-import { contarPalavras, emDados, fraseDoErro, hojeEmSaoPaulo, hora, mostrar, soCampos } from "./uteis";
+import { contarPalavras, emDados, fraseDoErro, hojeEmSaoPaulo, hora, mostrar, soCampos, trocarComSetas } from "./uteis";
 
 const E = T.escrever;
 export const PRESENCA = 45_000;
@@ -218,9 +218,9 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
         </div>
         <aside className="blog-lado">
           {publicando ? <Publicar tela={tela} contexto={contexto} lerCampos={() => atuais.current} faltas={faltas} ir={irAFalta} salvar={rascunho.salvar} /> : null}
-          <div className="blog-abas" id="blog-abas" role="tablist" aria-label={T.abas.rotulo}>
+          <div className="blog-abas" id="blog-abas" role="tablist" aria-label={T.abas.rotulo} onKeyDown={(e) => trocarComSetas(e, ABAS, aba, setAba)}>
             {ABAS.map((a) => (
-              <button key={a} type="button" role="tab" id={`blog-aba-${a}`} aria-selected={aba === a} aria-controls="blog-painel" onClick={() => setAba(a)}>
+              <button key={a} type="button" role="tab" id={`blog-aba-${a}`} aria-selected={aba === a} tabIndex={aba === a ? 0 : -1} aria-controls="blog-painel" onClick={() => setAba(a)}>
                 {T.abas[a]}
                 {a === "checagem" && itens?.some((i) => i.nivel === "barra") ? <b className="num"> {itens.filter((i) => i.nivel === "barra").length}</b> : null}
               </button>

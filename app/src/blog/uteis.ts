@@ -7,6 +7,15 @@ export const soCampos = (v: Campos): Campos => Object.fromEntries(CAMPOS.map((k)
 /** O que o banco exige de toda imagem guardada no texto, esteja ela em uso ou não. */
 export const imagemIncompleta = (i: { descricao: string | null; origem_tipo: string | null; origem: string | null }) =>
   !i.descricao || !i.origem_tipo || (!i.origem && i.origem_tipo !== "propria");
+/** Setas trocam de aba e levam o foco, como pede o padrão de abas (WAI-ARIA). */
+export function trocarComSetas<A extends string>(e: { key: string; currentTarget: HTMLElement; preventDefault(): void }, abas: readonly A[], atual: A, mudar: (a: A) => void): void {
+  const passo = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+  if (!passo) return;
+  e.preventDefault();
+  const n = (abas.indexOf(atual) + passo + abas.length) % abas.length;
+  mudar(abas[n]!);
+  e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[n]?.focus();
+}
 /** Põe o foco no que acabou de abrir e, se ele estiver fora da vista, rola até ele: em janela estreita os painéis ficam abaixo do texto. */
 export function mostrar(foco: string, topo = foco): void {
   document.getElementById(foco)?.focus({ preventScroll: true });

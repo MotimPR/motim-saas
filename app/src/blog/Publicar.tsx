@@ -27,6 +27,8 @@ export function oQueFalta(t: Pick<Tela, "aberto" | "campos" | "itens" | "modo" |
     else if (!ficha.completa) faltas.push({ frase: preencher(T.ficha.falta, { itens: ficha.falta.map((f) => (T.ficha.faltas as Record<string, string>)[f] ?? f).join(", ") }), ir: "ficha" });
   }
   if (texto.situacao === "rascunho" && ficha?.tipo_texto !== "noticia_da_casa" && !levaLink && !faltas.some((f) => f.ir === "links")) faltas.push({ frase: E.MB009, ir: "links" });
+  // A regra do site dispensa o OK quando quem assina já assinava no ar; o banco pede o registro em toda publicação.
+  if (campos.autor && !aberto.autorizacoes.some((a) => a.autor === campos.autor) && !itens.some((i) => i.nivel === "barra" && i.regra === "autor")) faltas.push({ frase: E.MB010, ir: "detalhes" });
   // O banco olha todas as imagens guardadas, e não só as que estão em uso; a capa que muda precisa da descrição e do registro.
   const capaSemRegistro = campos.imagem !== null && campos.imagem !== (noAr?.imagem ?? null) && (!campos.imagem_descricao || !aberto.imagens.some((i) => i.caminho === campos.imagem));
   if ((capaSemRegistro || aberto.imagens.some(imagemIncompleta)) && !faltas.some((f) => f.ir === "imagens")) faltas.push({ frase: E.MB015, ir: "imagens" });

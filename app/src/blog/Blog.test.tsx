@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bancoDoBlog } from "../demo/blog";
+import { bancoDoBlog, INDICE_DEMO } from "../demo/blog";
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 import { moduloDoCaminho } from "../modulos";
 import Blog, { rotaDo } from "./Blog";
 import { TIPOS_DE_IMAGEM } from "./fonteBlog";
+import { checarTexto, itensParaGravar } from "./checar";
+import { oQueFalta } from "./Publicar";
 import { ESPERA } from "./rascunho";
 import T from "./textos.json";
 import { datasVisiveis, fraseDoErro } from "./uteis";
@@ -333,6 +335,22 @@ describe("da checagem à publicação", () => {
     expect(screen.queryByRole("button", { name: T.erros.MB015 })).toBeNull();
   });
 
+  it("quem já assinava no ar também precisa do OK registrado, como no banco", async () => {
+    const banco = bancoDoBlog();
+    const id = (await banco.listarTextos()).find((t) => t.titulo === NO_AR)!.id;
+    const lido = await banco.lerTexto(id);
+    const autor = INDICE_DEMO.autores![0]!;
+    const noAr = { ...lido.versao, autor };
+    const campos = { ...noAr, titulo: "Outro título para o release" };
+    const falta = (autorizacoes: typeof lido.autorizacoes) => {
+      const aberto = { ...lido, autorizacoes };
+      const itens = checarTexto(campos, "correcao", { aberto, noAr, links: [], numeros: [], indice: INDICE_DEMO, enderecos: new Map(), hoje: "2026-12-25" });
+      return oQueFalta({ aberto, noAr, links: [], campos, itens, modo: "correcao" }).filter((f) => f.ir === "detalhes");
+    };
+    expect(falta([])).toEqual([{ frase: T.erros.MB010, ir: "detalhes" }]);
+    expect(falta([{ id: 1, autor, ok_de: "Pessoa Exemplo", ok_em: "2026-12-20" }])).toEqual([]);
+  });
+
   it("mudança de conteúdo pede a ficha, e o que falta leva até ela", async () => {
     const { id } = await abrir(NO_AR);
     escrever(T.escrever.titulo, "Outro");
@@ -342,6 +360,22 @@ describe("da checagem à publicação", () => {
     await screen.findByRole("heading", { name: T.ficha.nova });
     expect(window.location.pathname).toBe(`/blog/ficha/nova/${id}`);
   });
+});
+
+it("setas trocam de aba e levam o foco", async () => {
+  await abrir(RASCUNHO);
+  const abas = screen.getAllByRole("tab");
+  fireEvent.keyDown(abas[0]!, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(abas.at(-1));
+  expect(abas.at(-1)!.getAttribute("aria-selected")).toBe("true");
+  expect(abas.filter((a) => a.tabIndex === 0)).toEqual([abas.at(-1)]);
+  fireEvent.keyDown(abas.at(-1)!, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(abas[0]);
+});
+
+it("o corte do detalhe não deixa meio emoji", () => {
+  const [i] = itensParaGravar([{ nivel: "avisa", regra: "x", chave: "x", mensagem: `${"a".repeat(999)}😀` }]);
+  expect(i!.detalhe).toBe("a".repeat(999));
 });
 
 it("datas da prévia: as mesmas que o site mostra", () => {
