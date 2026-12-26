@@ -15,8 +15,10 @@
 --   "Qualquer membro, com histórico": todo membro cadastra e corrige; a correção guarda antes, depois, quem, quando e o
 --     motivo, e a meta nova vale para o ciclo inteiro;
 --   "Mostrar na tela": a leitura devolve quem cadastrou e quem corrigiu, pelo e-mail de trabalho da conta. Quem corrigiu
---     é quem gravou por último, por qualquer caminho: um gatilho põe a conta da vez em atualizado_por (nulo sem conta),
---     e nem a rota nem o dono escolhem esse valor.
+--     é quem gravou a última correção, por qualquer caminho: um gatilho de update põe a conta da vez em atualizado_por
+--     (nulo sem conta), e nem a rota nem o dono escolhem esse valor numa correção. O insert direto do dono não passa
+--     pelo gatilho: vale o que ele gravar. E um update direto que não muda nada também passa: sem conta, ele apaga da
+--     leitura quem corrigiu (o histórico continua certo).
 --
 -- O que muda (só entra coisa nova; nenhuma tabela, coluna, dado ou função existente muda):
 --   - clipping.ciclos          um ciclo de um cliente: início, fim e meses (calculado);
@@ -43,8 +45,8 @@
 -- O motivo: a correção de ciclo, a exclusão de ciclo e a troca ou retirada de uma meta pedem motivo (23514 sem ele). Ele
 -- vai para o histórico por uma variável da transação (clipping.motivo), que as rotas gravam e o gatilho lê. Escrita direta
 -- nas tabelas, como dono do banco, entra no histórico com origem "direto" e o motivo que a variável tiver (nulo, em geral).
--- Motivo só de espaço em branco (espaço, tab, quebra de linha, espaço duro, os outros brancos do Unicode e as marcas invisíveis) conta como
--- sem motivo. O motivo é texto livre: não escrever nele nome de pessoa.
+-- Motivo só de espaço em branco (espaço, tab, quebra de linha, espaço duro, os outros brancos do Unicode e as marcas invisíveis
+-- mais comuns) conta como sem motivo. O motivo é texto livre: não escrever nele nome de pessoa.
 --
 -- Quem lê e quem escreve, como no resto do esquema:
 --   - anon: nada;
@@ -114,13 +116,15 @@ comment on table clipping.ciclo_meses is
 create function clipping.manter_ciclo_meses() returns trigger
 language plpgsql
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_outro bigint;
 begin
   -- uma escrita de ciclo por cliente de cada vez: sem esta trava, duas correções de ciclos do mesmo cliente, quase juntas,
-  -- podem travar uma à outra (40P01) ao trocar os meses
+  -- podem travar uma à outra (40P01) ao trocar os meses. O modo importa: "for no key update" convive com a trava que as
+  -- chaves estrangeiras põem no cliente ("for key share"); com "for update", que não convive, a rajada da revisão da
+  -- #217 deu 149 travamentos 40P01
   perform 1 from clipping.clientes c where c.marca = new.marca for no key update;
   if tg_op = 'UPDATE' then
     -- a marca não muda: as chaves estrangeiras de ciclo_meses e de metas recusam (23503) antes de chegar aqui
@@ -149,7 +153,7 @@ revoke all on function clipping.manter_ciclo_meses() from public, anon, authenti
 -- quem corrigiu: a conta de quem grava a mudança, por qualquer caminho (nulo sem conta logada)
 create function clipping.marcar_quem_mudou() returns trigger
 language plpgsql
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 begin
   new.atualizado_por := auth.uid();
@@ -226,7 +230,7 @@ comment on table clipping.meta_historico is
 create function clipping.gravar_meta_historico() returns trigger
 language plpgsql
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_por uuid := auth.uid();
@@ -272,7 +276,7 @@ create trigger metas_historico after insert or update or delete on clipping.meta
 
 create function clipping.guardar_historico_das_metas() returns trigger
 language plpgsql
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 begin
   if tg_table_name = 'meta_historico' then
@@ -329,7 +333,7 @@ create function clipping.motivo_da_mudanca(p_motivo text, p_obrigatorio boolean)
 language plpgsql
 volatile
 security invoker
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_motivo text := coalesce(btrim(p_motivo, E' \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u200B\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF\u00AD\u180E\u200C\u200D\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2061\u2062\u2063\u2064\u2066\u2067\u2068\u2069'), '');
@@ -353,7 +357,7 @@ create function clipping.definir_ciclo(p_marca text, p_inicio date, p_fim date) 
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_id bigint;
@@ -378,7 +382,7 @@ create function clipping.corrigir_ciclo(p_id bigint, p_inicio date, p_fim date, 
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_ciclo clipping.ciclos;
@@ -407,7 +411,7 @@ create function clipping.excluir_ciclo(p_id bigint, p_motivo text) returns void
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 begin
   if not (select saas.e_membro()) then
@@ -433,7 +437,7 @@ returns void
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_marca text;
@@ -484,7 +488,7 @@ returns table (ciclo_id bigint, inicio date, fim date, meses integer, indicador 
 language sql
 stable
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
   select c.id, c.inicio, c.fim, c.meses, m.indicador, m.valor,
          round(m.valor::numeric / c.meses, 4), m.valor < 2 * c.meses, m.criado_em, m.atualizado_em,
@@ -507,7 +511,7 @@ returns table (mudado_em timestamptz, origem text, objeto text, ciclo_id bigint,
 language sql
 stable
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $$
   select h.mudado_em, h.origem, h.objeto, h.ciclo_id, h.indicador, h.valor_antes, h.valor_depois, h.inicio_antes,
          h.fim_antes, h.inicio_depois, h.fim_depois, h.motivo,

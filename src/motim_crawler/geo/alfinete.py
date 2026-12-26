@@ -17,10 +17,14 @@ passos seguintes declaram essa pasta em ``MOTIM_GEO_CADASTRO``:
   aparecer fora da ``main``, o passo para vermelho, porque o segredo está visível a qualquer branch;
 - na ``main``, com alfinete: busca o commit com a chave de leitura (``GEO_CADASTRO_CHAVE``) e apaga o ``.git``.
 
-Qualquer falha sai com 1, antes de qualquer passo pago, e nunca cai para "só a pasta pública". O que o git escreve não
-vai ao log, que é público: o assunto de um commit ou um nome de arquivo diria quem é cliente. A mensagem daqui é fixa e
-diz só a causa. O commit do alfinete precisa estar numa branch do repositório privado: o GitHub não garante a busca de
-um commit que ficou sem branch.
+Qualquer falha sai com 1 e nunca cai para "só a pasta pública". No ``conferir`` e no ``rodar`` isso é antes de qualquer
+passo pago. No ``gravar`` a coleta já foi paga: se a busca falhar ali, nada vai ao banco, e o conserto é o "Re-run" do
+job ``gravar`` antes da próxima execução. Por isso a busca tenta de novo quando a falha é de rede
+(``TENTATIVAS_DA_BUSCA``), e só nesse caso: chave recusada, commit ausente ou identidade errada não mudam na segunda vez.
+
+O que o git escreve não vai ao log, que é público: o assunto de um commit ou um nome de arquivo diria quem é cliente. A
+mensagem daqui é fixa e diz só a causa. O commit do alfinete precisa estar numa branch do repositório privado: o GitHub
+não garante a busca de um commit que ficou sem branch.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -47,6 +52,9 @@ VARIAVEL_CHAVE = "GEO_CADASTRO_CHAVE"
 RAMO_DA_PRODUCAO = "refs/heads/main"
 LISTA_VAZIA = "marcas = []\n"
 PRAZO_GIT = 120
+# A busca na rede (o fetch) é tentada até este número de vezes, com estas esperas, em segundos, entre uma e outra.
+TENTATIVAS_DA_BUSCA = 3
+ESPERAS_DA_BUSCA = (5, 20)
 
 _CHAVES = {"repositorio", "commit"}
 _REPOSITORIO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}")
@@ -72,7 +80,15 @@ _CAUSAS = (
     ("could not resolve hostname", "o github.com não respondeu"),
     ("connection timed out", "o github.com não respondeu"),
     ("connection refused", "o github.com não respondeu"),
+    ("network is unreachable", "o github.com não respondeu"),
+    ("no route to host", "o github.com não respondeu"),
+    ("connection reset", "a conexão com o github.com caiu"),
+    ("connection closed by", "a conexão com o github.com caiu"),
+    ("remote end hung up", "a conexão com o github.com caiu"),
 )
+# As causas de rede, as únicas que valem outra tentativa. Ficam no fim de _CAUSAS: uma recusa do GitHub que também
+# derruba a conexão ("not our ref" seguido de "remote end hung up") casa antes com a causa dela.
+_DE_REDE = frozenset({"o github.com não respondeu", "a conexão com o github.com caiu"})
 
 Git = Callable[[Sequence[str], Mapping[str, str]], tuple[int, str, str]]
 
@@ -138,11 +154,12 @@ def _apagar(pasta: Path) -> None:
 
 
 def buscar(alfinete: Alfinete, chave: str, destino: Path, *, git: Git = _git_do_sistema,
-           ambiente: Mapping[str, str] | None = None) -> None:
+           ambiente: Mapping[str, str] | None = None) -> int:
     """Deixa em ``destino`` os arquivos do commit do alfinete, sem o ``.git``. Falhou: ``destino`` não fica.
 
     A chave vai para um arquivo de uma pasta só do dono, ao lado de ``destino``, e some no fim, com erro ou sem. O git
     roda sem a configuração da máquina nem a do usuário, com a identidade do github.com fixada e sem perguntar nada.
+    Devolve em que tentativa o fetch deu certo: só ele fala com a rede, e só a falha de rede é tentada de novo.
     """
     ambiente = os.environ if ambiente is None else ambiente
     destino = Path(destino)
@@ -173,16 +190,25 @@ def buscar(alfinete: Alfinete, chave: str, destino: Path, *, git: Git = _git_do_
             ("-C", onde, "-c", "advice.detachedHead=false", "-c", "core.symlinks=false", "checkout", "--quiet",
              "--detach", "FETCH_HEAD"),
         )
+        tentativa = 1
         for passo in passos:
-            codigo, saida, avisos = git(passo, do_git)
-            if codigo != 0:
-                raise ErroAlfinete(f"o cadastro das marcas não foi buscado: {_causa(codigo, saida + avisos)}")
+            while True:
+                codigo, saida, avisos = git(passo, do_git)
+                if codigo == 0:
+                    break
+                causa = _causa(codigo, saida + avisos)
+                if "fetch" not in passo or causa not in _DE_REDE or tentativa >= TENTATIVAS_DA_BUSCA:
+                    raise ErroAlfinete(f"o cadastro das marcas não foi buscado: {causa}")
+                time.sleep(ESPERAS_DA_BUSCA[tentativa - 1])
+                tentativa += 1
         # Só a saída: um aviso do git vai ao erro, e junto do commit reprovaria uma busca certa.
         codigo, saida, _ = git(("-C", onde, "rev-parse", "--verify", "HEAD"), do_git)
         if codigo != 0 or saida.strip() != alfinete.commit:
             raise ErroAlfinete("o cadastro das marcas não foi buscado: o commit lido não é o do alfinete")
         _apagar(destino / ".git")
+        return tentativa
     except BaseException:
+        # BaseException: a interrupção (cancelar o job) também não deixa o cadastro no disco.
         if destino.exists():
             _apagar(destino)
         raise
@@ -218,8 +244,10 @@ def preparar(destino: Path, ambiente: Mapping[str, str], erro: TextIO, *, git: G
     if alfinete is not None and na_producao:
         if not chave:
             raise ErroAlfinete(f"falta a chave de leitura do cadastro ({VARIAVEL_CHAVE})")
-        buscar(alfinete, chave, destino, git=git, ambiente=ambiente)
+        tentativa = buscar(alfinete, chave, destino, git=git, ambiente=ambiente)
         origem = f"commit {alfinete.commit[:12]} do alfinete"
+        if tentativa > 1:
+            origem += f", na tentativa {tentativa} da busca"
     else:
         if destino.exists():
             raise ErroAlfinete("a pasta de destino do cadastro já existe")
@@ -234,8 +262,9 @@ def preparar(destino: Path, ambiente: Mapping[str, str], erro: TextIO, *, git: G
     cadastro = (config.PASTA_POOLS_PADRAO, destino)
     try:
         conferir_cadastro(cadastro)
-    except ErroPool:
+    except BaseException:
         # Cadastro que não fecha não fica no runner: um passo seguinte que rodasse mesmo assim não acha pasta nenhuma.
+        # BaseException: vale também para o erro que ninguém previu e para a interrupção.
         _apagar(destino)
         raise
     daqui = len(posicoes((config.PASTA_POOLS_PADRAO,)))
