@@ -6,9 +6,10 @@
 -- REGRA PARA QUEM CORRIGE UM ENVIO DIRETO NO BANCO: preencha também envio_cockpit_por e envio_cockpit_em. Sem essa marca, a
 -- cópia do dia seguinte regrava o que a Central ou a fila dizem, e um envio desmarcado volta a "enviado".
 --
--- REGRA PARA QUEM GRAVA TOQUE E RESPOSTA NA MESMA TRANSAÇÃO: o toque antes da resposta, a ordem da cópia. Ela agora trava toda
--- resposta que está na planilha, e não só a que mudou. Na ordem inversa, as duas podem se esperar, e o banco derruba uma com erro,
--- sem gravação parcial. A apagar_pessoa_lgpd usa a ordem inversa: não rodar enquanto a cópia roda.
+-- REGRA PARA QUEM GRAVA TOQUE E RESPOSTA: numa transação, só um toque e a resposta dele, nessa ordem. A cópia agora trava toda
+-- resposta que está na planilha, e não só a que mudou, e segura as travas até o fim. Quem gravar mais de um toque ou mais de uma
+-- pessoa na mesma transação pode cruzar com ela: o banco derruba uma das duas com erro (40P01), sem gravação parcial, e quem caiu
+-- tenta de novo. A apagar_pessoa_lgpd grava vários e apaga a resposta antes do toque: não rodar enquanto a cópia roda.
 --
 -- O que muda:
 --   1. toques: envio marcado no Cockpit como "enviado" exige a data (toques_envio_cockpit_data_check). Sem ela, a regra dos 180
@@ -26,8 +27,10 @@
 --      - "agora" e "hoje" encerram a negação, como "mas" e "porém" (Felipe, 25/12/2026: "Sim, passa a avisar"): "Não tinha
 --        verba agora tem interesse" avisa possível interesse, e não possível recusa. Só o aviso muda. O que solta o "não
 --        quero" continua com a regra de antes (padrao_da_analise('recusa_que_segura')). "Não tem hoje interesse" também passa
---        a avisar possível interesse, efeito aceito por ele. O possível interesse só sai em resposta sem interesse lido. Na que
---        já tem ("Reunião marcada, mas não tem agora interesse"), a frase continua a avisar possível recusa, como antes.
+--        a avisar possível interesse, efeito aceito por ele. Esse aviso só sai quando a resposta está sem interesse no banco ou
+--        com "não quero". Na que tem interesse lido ("Reunião marcada, mas não tem agora interesse"), a frase continua a avisar
+--        possível recusa, como antes. Com "não quero" marcado à mão em "Não tem hoje interesse", a pessoa segue bloqueada e o
+--        possível interesse sai a cada cópia, por até sete dias; antes não saía nada.
 --   3. fila_grava_cadencia: o "não quero" marcado na resposta da fila só cai quando a análise da resposta da Copies é interesse
 --      claro, a mesma regra da cópia. "Interessado" marcado à mão, "Disponível…", "Indicou…" e "Interessado? Não" não o
 --      derrubam: ele passa para a resposta da Copies, a pessoa continua bloqueada (Felipe, 25/12/2026: "Continua bloqueada")

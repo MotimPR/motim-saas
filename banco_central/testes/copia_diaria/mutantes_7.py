@@ -99,6 +99,8 @@ MUTANTES = [
     ("recusa_cortada_so_no_interessado", CORTADA, CORTADA.replace("v_int is not null", "v_int = 'interessado'")),
     ("recusa_cortada_so_no_comeco_claro", CORTADA, CORTADA.replace("v_int is not null", "t#>>'{resposta,analise}' ~* c_claro")),
     ("recusa_cortada_no_que_alguem_ja_leu", CORTADA, CORTADA.replace("v_int is not null", "coalesce(v_int, vr.interesse) is not null")),
+    ("recusa_cortada_so_em_analise_igual", CORTADA,
+     CORTADA.replace("v_int is not null", "v_int is not null and (vr.id is null or vr.analise is not distinct from t#>>'{resposta,analise}')")),
     ("recusa_inteira_so_com_interesse_lido", "and (t#>>'{resposta,analise}' ~* c_recusa\n", "and (false\n"),
     # o aviso de que a cópia tirou
     ("retirada_sem_aviso", "if vr.interesse = 'nao' and v_ficou is distinct from 'nao' then", "if false then"),
