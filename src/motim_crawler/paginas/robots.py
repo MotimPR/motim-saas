@@ -22,6 +22,11 @@ if TYPE_CHECKING:
 _BOM = "\ufeff"
 # As grafias de ``Disallow`` que os buscadores aceitam e o leitor padrão não. O site que escreveu assim quis proibir.
 _DISALLOW = frozenset({"disallow", "disallows", "dissallow", "dissalow", "disalow", "diasllow", "disallaw"})
+# O que não se vê e o ``str.isprintable`` deixa passar: os pontos que a Unicode manda ignorar na tela (junção de
+# grafema, preenchimento de hangul, seletor de variação). Largura zero, marca de direção e espaço sem quebra já não
+# são imprimíveis.
+_IGNORAVEIS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0") | frozenset(
+    map(chr, (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0))))
 
 
 def _tamanho_declarado(resposta: RespostaPagina) -> int | None:
@@ -43,20 +48,36 @@ def _passaria_batido(linha: str) -> bool:
     return not (dois_pontos and chave in ("user-agent", "disallow"))
 
 
-def _como_o_site_quis(linha: str) -> str:
-    """O ``User-agent`` e o ``Disallow`` sem o que o leitor padrão leria diferente do que o site quis escrever.
+def _se_ve(c: str) -> bool:
+    return c.isprintable() and c not in _IGNORAVEIS
 
-    No valor ficam só letra, número e ASCII visível: com uma letra que não se vê ao lado, o ``*`` não é mais o
-    ``*`` e a ``/`` vira outro caminho. E o nome do robô perde a versão: o leitor padrão compara o nome inteiro, e
-    ``MotimNews/0.1.0`` não valeria para robô nenhum.
+
+def _do_windows(c: str) -> str:
+    """O byte que não é UTF-8, lido como Windows-1252: o byte A0 vira espaço sem quebra, e o E9, ``é``."""
+    return bytes([ord(c) - 0xDC00]).decode("cp1252", "replace") if "\udc80" <= c <= "\udcff" else c
+
+
+def _como_o_site_quis(linha: str) -> str:
+    """O ``User-agent``, o ``Disallow`` e o ``Allow`` sem o que o leitor padrão leria diferente do que o site quis.
+
+    Do caminho sai só o que não se vê: com uma letra invisível ao lado, a ``/`` vira outro caminho. Símbolo, emoji e
+    acento ficam, porque fazem parte do caminho, e tirá-los poderia deixar só a ``/``. O byte que não é UTF-8 é lido
+    como Windows-1252. O ``Allow`` é limpo junto: sem isso, a proibição passaria a valer e a exceção que o site
+    escreveu ao lado dela, não.
+
+    No nome do robô, só o ``*`` e o nome deste robô são reescritos, sem a letra invisível e sem a versão: o leitor
+    padrão compara o nome inteiro, e ``MotimNews/0.1.0`` não valeria para robô nenhum. O nome de outro robô fica
+    como veio: limpo, ``N/A`` viraria um trecho do nosso nome, e o grupo dele passaria a valer para nós.
     """
     chave, dois_pontos, valor = linha.split("#", 1)[0].strip().partition(":")
     chave, valor = chave.strip().lower(), valor.strip()
-    if not dois_pontos or chave not in ("user-agent", "disallow"):
+    if not dois_pontos or chave not in ("user-agent", "disallow", "allow"):
         return linha
-    limpo = "".join(c for c in valor if c.isalnum() or (c.isascii() and c.isprintable()))
     if chave == "user-agent":
-        limpo = limpo.split("/", 1)[0].strip() or limpo
+        nome = "".join(c for c in valor if _se_ve(c) and (c.isalnum() or c.isascii())).split("/", 1)[0].strip()
+        limpo = nome if nome == "*" or nome.lower().startswith("motim") else valor
+    else:
+        limpo = "".join(c for c in map(_do_windows, valor) if _se_ve(c)).strip()
     return linha if limpo == valor else f"{chave}: {limpo}"
 
 
@@ -101,9 +122,10 @@ def ler_robots(resposta: RespostaPagina) -> RobotFileParser | None:
     são ignoradas. No arquivo maior que o teto de bytes, o ``Allow`` que parou pela metade na última linha fica de
     fora: cortado, ele liberaria mais do que o arquivo libera.
 
-    O arquivo com letra que não se vê no valor de um ``User-agent`` ou de um ``Disallow``, ou com a versão no nome
-    do robô, é lido duas vezes: como veio e como o site quis escrever. Vale a leitura mais dura. Assim a proibição
-    que o leitor padrão não veria passa a valer, e a segunda leitura nunca libera o que a primeira proíbe.
+    O arquivo com letra que não se vê no valor de um ``User-agent``, de um ``Disallow`` ou de um ``Allow``, com byte
+    que não é UTF-8 num caminho, ou com a versão no nome deste robô, é lido duas vezes: como veio e como o site quis
+    escrever. Vale a leitura mais dura. Assim a proibição que o leitor padrão não veria passa a valer, e a segunda
+    leitura nunca libera o que a primeira proíbe.
     """
     corpo = resposta.corpo
     declarado = _tamanho_declarado(resposta)
@@ -112,13 +134,18 @@ def ler_robots(resposta: RespostaPagina) -> RobotFileParser | None:
     if b"\x00" in corpo:
         return None
     linhas = [linha.lstrip(_BOM) for linha in corpo.decode("utf-8", errors="replace").splitlines()]
+    # As mesmas linhas, com cada byte que não é UTF-8 guardado como veio, para a segunda leitura saber qual era.
+    cruas = [linha.lstrip(_BOM) for linha in corpo.decode("utf-8", errors="surrogateescape").splitlines()]
     if (resposta.truncada and linhas and not corpo.endswith((b"\n", b"\r"))
             and linhas[-1].strip().lower().startswith("allow")):
         linhas.pop()
+        cruas.pop()
     if any(_passaria_batido(linha) for linha in linhas):
         return None
-    limpas = [_como_o_site_quis(linha) for linha in linhas]
     try:
+        # A linha que a limpeza não muda entra como veio: sem diferença, o arquivo é lido uma vez só.
+        limpas = [linha if (limpa := _como_o_site_quis(crua)) == crua else limpa
+                  for linha, crua in zip(linhas, cruas, strict=True)]
         como_veio = _regras(linhas)
         return como_veio if limpas == linhas else _MaisDura(como_veio, _regras(limpas))
     except ValueError:

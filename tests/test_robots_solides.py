@@ -35,8 +35,8 @@ class Servico:
 
 def le(robots: bytes, esperas: list[float]):
     servico = Servico(robots)
-    solides = Solides(BUSCA, contato="contato@motim.example", por_pagina=50, teto_paginas=5, get=servico.get,
-                      post=servico.post, dormir=esperas.append, agora=lambda: 0.0)
+    solides = Solides(BUSCA, contato="contato@motim.example", por_pagina=50, teto_paginas=5, falta_maxima=0.1,
+                      get=servico.get, post=servico.post, dormir=esperas.append, agora=lambda: 0.0)
     return servico, solides.ler(["marketing"], hoje=date(2026, 12, 25), dias=90)
 
 
