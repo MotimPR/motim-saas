@@ -78,7 +78,7 @@ jobs:
           EOF
       # No Windows, a pasta temporária padrão fica no C:, o disco do sistema, e os testes criam banco, arquivo e
       # processo nela o tempo todo: a suíte levava de 12 a mais de 20 min, conforme a máquina do GitHub (26/12/2026).
-      # A do runner fica no disco de trabalho, o mesmo do checkout, e a suíte leva o que leva no Linux.
+      # A do runner fica no disco de trabalho, o mesmo do checkout, e nele a suíte levou de 5 a 9 min.
       - name: Pasta temporária no disco de trabalho
         if: runner.os == 'Windows'
         shell: bash
