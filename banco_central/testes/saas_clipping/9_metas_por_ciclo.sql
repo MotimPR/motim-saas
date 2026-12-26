@@ -10,7 +10,7 @@
 --   c2 authenticated executa exatamente as 20 rotas de antes e as 6 novas; anon e public nenhuma; service_role nenhuma
 --      das 11 funções novas
 --   c3 as rotas e os gatilhos que escrevem são security definer (leitura stable, escrita volatile), as três internas restantes são
---      security invoker, todas com search_path vazio e dono com bypassrls; as colunas das duas leituras
+--      security invoker, todas com search_path pg_catalog, pg_temp e dono com bypassrls; as colunas das duas leituras
 --   c4 as 4 tabelas novas com RLS ligada e forçada e uma política de select só para membro; service_role sem nada nelas
 --      nem nas sequências
 --   c5 o critério do card: um cliente com meta de ciclo mostra o ritmo do mês (meta ÷ meses), um ciclo sem meta vem com
@@ -29,7 +29,7 @@
 --   c12 quem não é membro (sem conta, outro domínio, conta por senha) recebe 42501 em toda escrita e 0 linhas em toda
 --      leitura; anon e service_role não executam nada; ninguém lê nem grava direto nas tabelas; nada foi gravado
 --   c13 a correção vale para o ciclo inteiro: meta trocada e período corrigido mudam o ritmo de todos os meses, com autor;
---      a leitura traz só o cliente pedido
+--      a leitura traz só o cliente pedido; a data do cadastro (criado_em) não muda numa correção
 --   c14 clipping.ciclo_meses espelha os ciclos depois de tudo; o ciclo não muda de cliente; cliente com ciclo não é apagado
 --   c15 a leitura devolve quem cadastrou e quem corrigiu pelo e-mail da conta, em minúsculas, a membro; conta apagada e
 --      linha gravada sem conta saem sem e-mail; quem não é membro não recebe linha
@@ -193,7 +193,7 @@ begin
   -- c3
   falhas := '';
   if (select count(*) from pg_proc p join pg_roles o on o.oid = p.proowner
-       where p.pronamespace = 'clipping'::regnamespace and p.proconfig = array['search_path=""'] and o.rolbypassrls
+       where p.pronamespace = 'clipping'::regnamespace and p.proconfig = array['search_path=pg_catalog, pg_temp'] and o.rolbypassrls
          and ((p.prosecdef and p.provolatile = 's' and p.proname in ('listar_metas', 'listar_historico_de_metas'))
               or (p.prosecdef and p.provolatile = 'v' and p.proname in ('definir_ciclo', 'corrigir_ciclo', 'excluir_ciclo', 'definir_meta',
                   'manter_ciclo_meses', 'gravar_meta_historico'))
@@ -648,6 +648,16 @@ begin
   t := pg_temp.mb(format('select clipping.corrigir_ciclo(%s, ''2026-02-01'', ''2026-12-31'', ''só o início'')::text', cr));
   if t <> cr::text or (select h.inicio_antes || ' ' || h.inicio_depois || ' ' || h.motivo from clipping.meta_historico h where h.ciclo_id = cr order by h.id desc limit 1)
      is distinct from '2026-01-01 2026-02-01 só o início' then falhas := falhas || ' correção só do início;'; end if;
+  -- a correção não mexe na data do cadastro, nem do ciclo nem da meta
+  t := pg_temp.dono(format('update clipping.ciclos set criado_em = ''2002-02-02'' where id = %s returning ''''', cr))
+    || pg_temp.dono(format('update clipping.metas set criado_em = ''2001-01-01'' where ciclo_id = %s and indicador = ''total'' returning ''''', cr))
+    || pg_temp.mb(format('select clipping.corrigir_ciclo(%s, ''2026-03-01'', ''2026-12-31'', ''ensaio'')::text', cr))
+    || pg_temp.mb(format('select clipping.definir_meta(%s, ''total'', 47, ''ensaio'')::text', cr));
+  if t <> cr::text
+     or (select c.criado_em from clipping.ciclos c where c.id = cr and c.inicio = '2026-03-01') is distinct from '2002-02-02'::timestamptz
+     or (select m.criado_em from clipping.metas m where m.ciclo_id = cr and m.indicador = 'total' and m.valor = 47) is distinct from '2001-01-01'::timestamptz then
+    falhas := falhas || ' a correção mexeu na data do cadastro=' || t || ';';
+  end if;
   -- trocar e tirar mexem só no ciclo pedido, mesmo com o indicador em outro ciclo do mesmo cliente
   antes := pg_temp.metas('teste-clip9-b');
   t := pg_temp.mb(format('select clipping.definir_meta(%s, ''total'', 3, ''ensaio'')::text', c1m));

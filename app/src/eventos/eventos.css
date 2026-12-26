@@ -1,0 +1,69 @@
+/* Módulo Porta-vozes: agenda de eventos (P-MOT-28). Os filtros, os campos e a rolagem usam as classes de estilo.css. */
+.eventos-corpo { padding: 20px 24px 96px; max-width: 1180px; }
+.eventos-corpo h2 { font-size: 24px; line-height: 30px; font-weight: 900; margin: 0; overflow-wrap: anywhere; }
+.eventos-corpo h3 { font-size: 18px; line-height: 24px; font-weight: 900; margin: 32px 0 8px; }
+.so-leitor { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); }
+.eventos-espera { margin: 24px 0; color: var(--grafite); }
+.eventos-voltar { margin: 0 0 16px; }
+.eventos-aviso { margin: 0 0 20px; padding: 10px 16px; background: var(--lilas-faixa); border-radius: var(--raio-medio); font-weight: 700; }
+.eventos-falha { margin: 16px 0; padding: 12px 16px; border-left: 4px solid var(--painel-queda); background: var(--fundo-cinza); }
+.eventos-falha p { margin: 0 0 8px; font-weight: 700; }
+.eventos-falha p:last-child { margin-bottom: 0; }
+.eventos-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 0; }
+.eventos-acoes .botao, .eventos-falha .botao, .eventos-mais { min-height: 40px; padding: 0 16px; font-size: 15px; }
+.eventos-endereco { overflow-wrap: anywhere; }
+.eventos-corpo .pequeno { font: var(--t-pequeno); margin: 4px 0 0; }
+
+/* Agenda */
+.eventos-topo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 24px; }
+.eventos-cifras { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0; }
+.eventos-caixa { display: flex; align-items: center; gap: 8px; min-height: 36px; font: var(--t-pequeno); color: var(--tinta); }
+.eventos-caixa input, .eventos-data input, .eventos-segmentos input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--roxo-motim); }
+.eventos-mostrando { margin: 14px 0 0; font: var(--t-pequeno); font-weight: 700; }
+.eventos-tabela { margin-top: 8px; min-width: 900px; }
+.eventos-tabela .grupo th { padding-top: 24px; font: 900 15px/20px var(--fonte-lato); color: var(--tinta); border-bottom: 2px solid var(--tinta); }
+.eventos-tabela .grupo th span { position: sticky; left: 0; }
+.eventos-tabela td.col-data { width: 124px; }
+.eventos-tabela td.col-evento { width: 34%; }
+.eventos-tabela td.col-evento a { font-weight: 700; overflow-wrap: anywhere; }
+.eventos-tabela td.col-evento .selo { margin-left: 8px; }
+.eventos-tabela td.col-prazo { white-space: nowrap; }
+.eventos-tabela td.col-acompanhar { padding-right: 0; width: 116px; }
+.eventos-tabela td button { width: 108px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--grafite); border-radius: var(--raio-medio); background: var(--branco); color: var(--tinta); font: 700 13px/18px var(--fonte-lato); cursor: pointer; }
+.eventos-tabela td button[aria-pressed="true"] { background: var(--roxo-motim); border-color: var(--roxo-motim); color: var(--branco); }
+.eventos-tabela td button[aria-busy="true"] { opacity: 0.6; cursor: progress; }
+.eventos-mais { margin-top: 20px; }
+
+/* Ficha */
+.eventos-quando { margin: 4px 0 16px; font: var(--t-apoio); }
+.eventos-excluido { margin: 0 0 16px; padding: 10px 16px; background: var(--fundo-cinza); border-left: 4px solid var(--tinta); font-weight: 700; }
+.eventos-dados { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px 24px; margin: 0; }
+.eventos-dados dt { font: var(--t-pequeno); color: var(--grafite); }
+.eventos-dados dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.eventos-historico { list-style: none; margin: 0; padding: 0; max-width: 760px; }
+.eventos-historico li { padding: 10px 0; border-bottom: 1px solid var(--cinza-claro); overflow-wrap: anywhere; }
+.eventos-historico p { margin: 2px 0 0; }
+
+/* Incluir e corrigir */
+.eventos-formulario { max-width: 900px; }
+.eventos-formulario > .ajuda { margin: 4px 0 0; color: var(--grafite); }
+.eventos-formulario h3 { margin: 24px 0 12px; }
+.eventos-formulario .campos-materia > .largo { grid-column: 1 / -1; }
+.eventos-data, .eventos-segmentos { border: 0; margin: 0; padding: 0; min-width: 0; }
+.eventos-data { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.eventos-data legend { padding: 0 0 6px; font: var(--t-pequeno); color: var(--grafite); }
+.eventos-data label, .eventos-segmentos label { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 15px; }
+.eventos-segmentos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
+.eventos-segmentos legend { padding: 0 0 6px; font: var(--t-pequeno); }
+.eventos-formulario .detalhe { margin: 0; }
+.eventos-parecidos { padding: 10px 14px; background: var(--lilas-faixa); border-radius: var(--raio-medio); font-size: 14px; }
+.eventos-parecidos p { margin: 0; font-weight: 700; }
+.eventos-parecidos ul { margin: 4px 0 0; padding-left: 20px; }
+
+@media (max-width: 767px) {
+  .eventos-corpo { padding: 16px 16px 64px; }
+  /* No celular a data e o evento cabem na tela; o resto rola para o lado, com o evento parado. */
+  .eventos-tabela { min-width: 820px; }
+  .eventos-tabela td.col-data { width: 92px; }
+  .eventos-tabela th.col-evento, .eventos-tabela td.col-evento { position: sticky; left: 0; width: 210px; background: var(--branco); }
+}

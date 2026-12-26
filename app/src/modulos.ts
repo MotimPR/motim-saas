@@ -1,6 +1,6 @@
 // Os módulos do SaaS (front_saas.md, no vault-motim, seção 1.3). O Presença em IA, o Cockpit de pré-vendas (MOT-455), os
-// Links de PR (MOT-465), os Sinais (MOT-558) e o Blog (MOT-584) têm tela; o outro abre a tela do módulo sem tela (seção 1.5), com o texto do
-// desenho.
+// Links de PR (MOT-465), os Porta-vozes (P-MOT-28), os Sinais (MOT-558) e o Blog (MOT-584) têm tela; o outro abre a tela do módulo sem tela
+// (seção 1.5), com o texto do desenho.
 export interface Modulo {
   caminho: string;
   nome: string;
@@ -13,6 +13,7 @@ export const MODULOS: Modulo[] = [
   { caminho: "/cockpit", nome: "Cockpit de pré-vendas" },
   { caminho: "/links-de-pr", nome: "Links de PR" },
   { caminho: "/sinais", nome: "Sinais" },
+  { caminho: "/porta-vozes", nome: "Porta-vozes", subenderecos: true },
   { caminho: "/blog", nome: "Blog", subenderecos: true },
   {
     caminho: "/radar-de-pautas",

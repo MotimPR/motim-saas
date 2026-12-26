@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 25/12/2026, módulo Blog (MOT-584): seção "Blog" e a linha dele em "Segurança".
+> Última atualização: 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
+> 25/12/2026, módulo Blog (MOT-584): seção "Blog" e a linha dele em "Segurança".
 > 24/12/2026, módulo Sinais (MOT-558): a tela lê `cockpit.ler_sinais`; seção "Segurança".
 > 24/12/2026, a lista completa do que a conta logada executa no banco (MOT-512); seção "Segurança".
 > 24/12/2026, chat do Cockpit (MOT-552): o histórico é lido das tabelas `saas.chat_*`; seção "Segurança".
@@ -21,6 +22,7 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
   - **Links de PR, escrita do membro:** `clipping.incluir_materia()` e `corrigir_materia()` (`saas_clipping_2`, recriadas na `saas_clipping_5`) e, ainda sem tela, `corrigir_site_do_veiculo()` (`saas_clipping_7`, MOT-541), `incluir_porta_voz()`, `corrigir_porta_voz()`, `incluir_pauta()` e `corrigir_pauta()` (`saas_clipping_5`).
   - **Links de PR, escrita só do curador**, ainda sem tela: `clipping.definir_setor()`, `definir_setor_do_cliente()`, `definir_tier_veiculo()`, `definir_tier_setor()` e `definir_tier_cliente()` (`saas_clipping_4`).
   - **Blog**, leitura e escrita do membro: só as funções do esquema `blog` (`saas_blog_1` e `saas_blog_2`, MOT-584) e o balde privado `blog-imagens`, em que o membro lê e inclui. Nenhuma delas publica: a tela deixa um pedido na fila.
+  - **Porta-vozes**, leitura e escrita do membro: as sete funções do esquema `eventos` (`saas_eventos_1`, P-MOT-28). Quem não é membro recebe 42501 também na leitura, e não uma lista vazia.
   - Para quem não é membro, as leituras de `geo` e `clipping` e a `cockpit.ler_sinais()` (`saas_sinais_1`, MOT-556) devolvem zero linhas e as escritas recusam com 42501.
 - A exceção é o chat do Cockpit (MOT-552): a pergunta vai para a Edge Function `cockpit-chat` com o login do membro, e o histórico é lido direto de `saas.chat_conversas`, `saas.chat_mensagens` e `saas.chat_uso`, que o membro só pode ler (migração `saas_chat_1`, MOT-539). A resposta do modelo aparece como texto puro, sem link nem imagem, e nada do chat vai para o console, o endereço ou o armazenamento do navegador.
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
@@ -92,6 +94,19 @@ O time escreve, confere e pede a publicação dos textos do blog. Código em `sr
 - **Abrir um texto não muda nada.** Só vai ao banco o campo que a pessoa mexeu. Num texto antigo, a primeira edição do corpo também acerta o formato do HTML (espaço dobrado, ordem das etiquetas), sem mudar palavra.
 - **Duas pessoas no mesmo texto:** a segunda gravação não passa por cima da primeira. A tela para, mostra o conflito e a pessoa escolhe.
 - **Endereços:** `/blog`, `/blog/12` (texto), `/blog/ficha/nova` e `/blog/ficha/7`.
+
+## Porta-vozes: agenda de eventos (P-MOT-28)
+
+O atendimento procura eventos no Brasil em que os executivos dos clientes possam palestrar e vê por onde se entra em cada um. Código em `src/eventos/`; frases em `src/eventos/textos.json`; as regras, sem React, em `regras.ts`.
+
+- **Precisa do banco.** O módulo só funciona com a `saas_eventos_1` aplicada e o esquema `eventos` em "Exposed schemas" no Supabase. Antes disso, a tela diz que a agenda ainda não está ligada, e o resto do app segue igual. Os eventos entram pela carga, que não fica neste repositório.
+- **Nulo é "não encontrado".** Nunca aparece como zero nem como campo em branco. Coluna que não veio, ou veio com outro tipo, é erro de formato: a tela avisa e não mostra nada.
+- **Erro de leitura é erro.** A agenda vazia só aparece quando o banco respondeu com nenhuma linha.
+- **A correção manda só o campo que mudou.** Duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu.
+- **Repetido.** O banco recusa o mesmo nome na mesma data e cidade, e a tela leva até o que já existe. Antes disso, ao escrever o nome, a tela mostra os eventos de nome parecido, sem impedir de gravar.
+- **Acompanhados.** Até 30, o teto do banco. A releitura semanal deles é outra parte do projeto e ainda não está ligada.
+- **Tamanho.** A base tem perto de 1.850 eventos: a leitura vai em páginas, e a tabela mostra 100 por vez.
+- **Endereços:** `/porta-vozes`, `/porta-vozes/novo`, `/porta-vozes/excluidos`, `/porta-vozes/12` (ficha) e `/porta-vozes/12/corrigir`.
 
 ## Publicação (MOT-421)
 

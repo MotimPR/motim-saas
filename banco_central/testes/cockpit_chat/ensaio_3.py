@@ -33,6 +33,18 @@ INSC = """    from banco_central.{} i
     where {}
 """
 FUNCOES = ["ler_atividades_por_estrategia(date, date, text)", "ler_fila_do_chat(date)", "ler_historico_do_chat(bigint)"]
+DA_FILA = "from jsonb_array_elements((v_fila -> 'vence_hoje') || (v_fila -> 'atrasadas')) x"
+
+
+def so_uma(lista):
+    """As pessoas e a conta dos itens só com uma das duas listas da fila: a guarda da conta (f2) não vê, e só a lista de
+    pessoas exata do f1 pega."""
+    de = SQL[SQL.index(DA_FILA):SQL.index("    raise exception 'fila do chat: há item sem pessoa ligada'")]
+    conta = "jsonb_array_length(v_fila -> 'vence_hoje') + jsonb_array_length(v_fila -> 'atrasadas')"
+    assert de.count(conta) == 1
+    return de, de.replace(DA_FILA, f"from jsonb_array_elements(v_fila -> '{lista}') x").replace(conta, f"jsonb_array_length(v_fila -> '{lista}')")
+
+
 # (nome, caso que tem de falhar, de, para)
 M = [(f"privilégio padrão fica na {f.split('(')[0]}", "g1", f"revoke all on function cockpit.{f} from public, anon, authenticated, service_role;", "") for f in FUNCOES] + [
     ("atividades sem conferir o membro", "g2", "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n  if p_de", "  if p_de"),
@@ -54,6 +66,11 @@ M = [(f"privilégio padrão fica na {f.split('(')[0]}", "g1", f"revoke all on fu
     ("sem pessoa entra na conta", "a1", "where b.pes is not null and b.d between p_de and v_ate),", "where b.d between p_de and v_ate),"),
     ("sem pessoa não aparece à parte", "a5", "where b.pes is null and b.tipo = 'toque'", "where b.pes is not null and b.tipo = 'toque'"),
     ("a fila com o id da inscrição no lugar da pessoa", "f1", "array_agg(distinct i.pessoa_id)", "array_agg(distinct i.id)"),
+    ("a fila sem as pessoas que vencem no dia", "f1", DA_FILA, "from jsonb_array_elements(v_fila -> 'atrasadas') x"),
+    ("a fila sem as pessoas atrasadas", "f1", DA_FILA, "from jsonb_array_elements(v_fila -> 'vence_hoje') x"),
+    ("a fila sem as pessoas que vencem no dia, e a conta dos itens também", "f1", *so_uma("atrasadas")),
+    ("a fila sem as pessoas atrasadas, e a conta dos itens também", "f1", *so_uma("vence_hoje")),
+    ("a fila ignora o dia pedido", "f1", "from cockpit.ler_fila_do_dia(p_dia) f;", "from cockpit.ler_fila_do_dia() f;"),
     ("a fila com pessoa faltando", "f2", "    raise exception 'fila do chat: há item sem pessoa ligada' using errcode = '55000';", "    null;"),
     ("histórico fora de ordem", "h1", "                                                   order by c.id)", "                                                   order by c.id desc)"),
     ("histórico de todas as conversas", "h1", "where q.conversa_id = v_conversa and q.id < p_pergunta", "where q.id < p_pergunta"),
