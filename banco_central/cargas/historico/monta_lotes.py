@@ -75,6 +75,20 @@ def emails_de(*campos):
     return achados
 
 
+def perfil_linkedin(texto):
+    """O endereço do perfil, no formato https://www.linkedin.com/in/<nome>, ou nulo.
+
+    Só o endereço /in/ vale: no antigo /pub/ o nome sozinho pode ser de outra pessoa.
+    Alguns cadastros trazem o endereço repetido (/in/https://www.linkedin.com/in/<nome>):
+    vale o último /in/. O que vem depois de ? ou # não conta."""
+    endereco = re.split(r'[?#]', (texto or '').strip(), maxsplit=1)[0]
+    nomes = re.findall(r'/in/([^/\s]+)', endereco)
+    # endereço repetido e cortado no meio: sobra "https:" ou o site no lugar do nome
+    if not nomes or re.fullmatch(r'https?:|.*linkedin\.com', nomes[-1], re.IGNORECASE):
+        return None
+    return 'https://www.linkedin.com/in/' + nomes[-1]
+
+
 def primeiro(*valores):
     for v in valores:
         if v and v.strip():
@@ -177,12 +191,10 @@ def pipedrive(pasta, saida):
             fora['pessoa que não está na tabela de pessoas'] += 1
             continue
         o = org.get(p['ID da organização'].strip(), {})
-        li = p['👤 Linkedin'].strip()
         emp_li = primeiro(o.get('Perfil do LinkedIn'), o.get('🏢 Linkedin'))
         contatos.append({
             'id': pid,
-            # só o endereço /in/: no antigo /pub/ o nome sozinho pode ser de outra pessoa
-            'linkedin': li if re.search(r'/in/', li) else None,
+            'linkedin': perfil_linkedin(p['👤 Linkedin']),
             'emails': emails_de(p['E-mail - Trabalho'], p['E-mail - Residencial'], p['E-mail - Outros']),
             'empresa': primeiro(o.get('Nome'), p['Organização']),
             'dominio': primeiro(o.get('Site'), o.get('🏢 Site')),
@@ -242,11 +254,9 @@ def rd(csv_leads, csv_envios, saida, pasta_destinatarios=None):
         ab = ac.de(e)
         if not ab and not recusou:
             continue
-        li = l['Linkedin'].strip()
         contatos.append({
             'id': e, 'emails': emails_de(e),
-            # só o endereço /in/: no antigo /pub/ o nome sozinho pode ser de outra pessoa
-            'linkedin': li if re.search(r'/in/', li) else None,
+            'linkedin': perfil_linkedin(l['Linkedin']),
             'empresa': primeiro(l['Empresa']), 'dominio': primeiro(l['Website'], l['site da empresa']),
             'bloqueio': 'recusou_comunicacao' if recusou else None,
             'abordagens': ab,
@@ -306,7 +316,8 @@ def apollo(pasta, saida):
         emp_li = next((x for x in c.get('org_linkedin') or [] if x), None)
         saida_contatos.append({
             'id': cid, 'apollo_id': cid, 'hubspot_id': primeiro(str(c.get('hubspot_vid') or '')),
-            'linkedin': primeiro(c.get('linkedin_url')), 'emails': emails_de(c.get('email'), *(c.get('emails') or [])),
+            'linkedin': perfil_linkedin(c.get('linkedin_url')) or primeiro(c.get('linkedin_url')),
+            'emails': emails_de(c.get('email'), *(c.get('emails') or [])),
             'empresa': primeiro(c.get('org_nome'), c.get('conta_nome')),
             'dominio': primeiro(c.get('dominio'), *(c.get('dominios') or [])), 'empresa_linkedin': emp_li,
             'bloqueio': 'descadastro' if cid in descadastrados else None,
@@ -324,11 +335,10 @@ def hubspot(pasta, saida):
     linhas = [json.loads(x) for x in open(caminho, encoding='utf-8') if x.strip()]
     contatos = []
     for c in linhas:
-        li = (c.get('linkedin') or '').strip()
         contatos.append({
             'id': str(c['id']), 'hubspot_id': str(c['id']),
             'emails': emails_de(c.get('email'), *(c.get('emails_extra') or [])),
-            'linkedin': li if re.search(r'/in/', li) else None,
+            'linkedin': perfil_linkedin(c.get('linkedin')),
             'empresa': primeiro(c.get('empresa')), 'dominio': primeiro(c.get('site')),
             'bloqueio': 'descadastro', 'abordagens': [],
         })
