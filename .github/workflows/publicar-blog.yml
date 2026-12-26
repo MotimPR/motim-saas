@@ -9,7 +9,7 @@
 #     BLOG_PUBLICADOR_DB_URL   a conexão do papel blog_publicador, que só executa as funções do esquema blog_publicacao
 #     BLOG_APP_CHAVE           a chave do GitHub App instalado só no motim-site; aqui ela vira um token de uma hora, que só
 #                              escreve arquivos naquele repositório
-# - O código de terceiros do site (npm ci e o build) roda dentro de um container, sem segredo e sem este repositório.
+# - Todo código do site (o índice, o npm ci e o build) roda dentro de um container, sem segredo e sem este repositório.
 # - Este log é público: o robô só escreve números de texto e de pedido, etapas e códigos.
 
 name: Publicar o blog

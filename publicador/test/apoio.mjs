@@ -24,6 +24,25 @@ export function indiceDoSite() {
 }
 `;
 
+// O build de mentira: grava o ambiente que recebeu, para o teste do container.
+const GERAR = {
+  gerar: `import { mkdirSync, writeFileSync } from "node:fs";
+mkdirSync("dist", { recursive: true });
+writeFileSync("dist/index.html", JSON.stringify(process.env));
+writeFileSync("dist/.htaccess", 'Header set X-Robots-Tag "noindex, nofollow"');
+writeFileSync("dist/robots.txt", "User-agent: *\\nDisallow: /\\n");
+`,
+  conferir: `import { readdirSync } from "node:fs";
+if (readdirSync("src/data/posts").includes("com-defeito.json")) { console.error("erros:\\n  /blog/com-defeito/: sem canonical"); process.exit(1); }
+if (readdirSync("src/data/posts").includes("sem-memoria.json")) process.exit(137);
+`,
+  "gravar-indice": `import { mkdirSync, writeFileSync } from "node:fs";
+import { indiceDoSite } from "./checagem/indice.mjs";
+mkdirSync(".indice", { recursive: true });
+writeFileSync(process.argv[2], JSON.stringify(indiceDoSite()));
+`,
+};
+
 const modelos = new Map(); // o repositório de cada conjunto de posts é criado uma vez e copiado: quase todo o tempo é do git
 process.on("exit", () => modelos.forEach((p) => rmSync(p, { recursive: true, force: true })));
 function modelo(posts) {
@@ -37,7 +56,9 @@ function modelo(posts) {
   for (const [slug, p] of Object.entries(posts)) por(`src/data/posts/${slug}.json`, arquivo(p));
   por("scripts/checagem/indice.mjs", INDICE);
   por("scripts/enderecos.mjs", 'export const enderecos = { previa: "https://previa.test" };\n');
-  por("package.json", '{ "type": "module" }\n');
+  por("package.json", JSON.stringify({ name: "s", version: "1.0.0", type: "module", scripts: { build: "node scripts/gerar.mjs", conferir: "node scripts/conferir.mjs", indice: "node scripts/gravar-indice.mjs" } }));
+  por("package-lock.json", JSON.stringify({ name: "s", version: "1.0.0", lockfileVersion: 3, requires: true, packages: { "": { name: "s", version: "1.0.0" } } }));
+  for (const [nome, codigo] of Object.entries(GERAR)) por(`scripts/${nome}.mjs`, codigo);
   git(semente, "add", "--all");
   git(semente, "commit", "--quiet", "-m", "site");
   git(semente, "push", "--quiet", "origin", "main", "main:publicar-previa");
@@ -85,7 +106,7 @@ export const pedidoDe = (m, slug, mudar = {}, post = {}) => {
   };
 };
 
-export async function executar(m, { fila = [], publicando = [], conferir = [], textos, indiceEm = "x", semConfirmar = [], trocarPagina = (h) => h, aoConstruir = () => {}, noAr = {}, baixar } = {}) {
+export async function executar(m, { fila = [], publicando = [], conferir = [], textos, indiceEm = "x", semConfirmar = [], trocarPagina = (h) => h, aoConstruir = () => {}, noAr = {}, baixar, aoAcertar = () => ({ acao: "sha" }) } = {}) {
   const chamadas = [], log = [], construidos = [];
   const abertos = [...fila], confirmar = [...semConfirmar];
   const anotar = (nome, resposta) => (...a) => (chamadas.push([nome, ...a]), typeof resposta === "function" ? resposta(...a) : resposta);
@@ -98,11 +119,11 @@ export async function executar(m, { fila = [], publicando = [], conferir = [], t
     pegarProximo: anotar("pegarProximo", () => { const p = abertos.shift(); return typeof p === "function" ? p() : p ?? null; }),
     concluir: anotar("concluir", (id) => { const p = pedidos.get(id); if (p) confirmar.push({ pedido: id, endereco: p.endereco, origens: p.links_de_entrada.map((l) => l.de_endereco) }); }),
     falhar: anotar("falhar"),
-    acertar: anotar("acertar", () => ({ acao: "sha" })),
+    acertar: anotar("acertar", aoAcertar),
     confirmar: anotar("confirmar", true),
     gravarIndice: anotar("gravarIndice"),
   };
-  const real = abrirSite({ origem: m.origem, trabalho: mkdtempSync(join(m.trabalho, "e-")), dizer: (l) => log.push(l) });
+  const real = abrirSite({ origem: m.origem, trabalho: mkdtempSync(join(m.trabalho, "e-")), construtor: "local", dizer: (l) => log.push(l) });
   const site = {
     ...real,
     construir() {

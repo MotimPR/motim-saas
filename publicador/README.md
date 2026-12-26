@@ -34,6 +34,7 @@ No Supabase, o segredo `BLOG_TOKEN_DISPARO` da function `blog-publicar`: token d
 - **O pedido fica na fila.** O robô não foi chamado. A tela mostra "Chamar o robô de novo"; também dá para rodar o workflow à mão, sem escolher nada.
 - **A execução ficou vermelha.** O resumo traz só a etapa e o código, porque o log é público. O motivo de cada texto está na tela.
 - **O pedido ficou em "publicando".** A próxima execução confere a `main` do site e conclui o pedido, ou o fecha como falha.
+- **"O site tem outro arquivo no endereço deste rascunho".** O texto nunca foi ao ar pelo banco, mas há um arquivo com o endereço dele no repositório, diferente de tudo o que foi publicado. O robô não escolhe, e o texto não publica enquanto isso durar. Uma pessoa decide no `motim-site`: apagar o arquivo, e o rascunho fica livre; ou deixar o arquivo igual ao que o robô gravou, rodar o robô e só então mudar o texto.
 - **Desligar.** Desative o workflow `Publicar o blog` no GitHub. Os pedidos esperam na fila.
 
 ## Testes

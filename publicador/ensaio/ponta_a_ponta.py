@@ -151,6 +151,8 @@ update blog.textos set arquivo_sha = repeat('0', 40) where endereco = {lit(velho
 
         saiu, log = robo(1)
         conferir("o robô termina verde", saiu, 0)
+        for motivo in uma("select concat_ws(' ', 'pedido', id, etapa_falha || ':', motivo_falha) from blog.pedidos where situacao = 'falhou' order by id").splitlines():
+            print("    " + motivo, flush=True)  # só aqui: no GitHub o motivo não vai ao log
         conferir("log sem título nem endereço", [x for x in (NOVO, de, corrigido, barrado, velho, campos["titulo"]) if x in log], [])
         ver = lambda e: json.loads(git(origem, "show", f"main:src/data/posts/{e}.json", checar=False) or "{}")  # noqa: E731
         conferir("dois commits na main", git(origem, "rev-list", "--count", f"{antes}..main").strip(), "2")

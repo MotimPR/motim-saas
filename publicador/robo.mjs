@@ -52,7 +52,8 @@ export async function rodar({ banco, site, execucao, storage, buscar = fetch, di
     if (t && t.arquivo_sha === sha && !t.conferir) continue;
     try {
       const r = banco.acertar(endereco, camposDoArquivo(site.ler(caminhoDoPost(endereco))), sha);
-      if (r.acao === "endereco_ocupado") problemas++; else acertados++;
+      if (r.acao !== "endereco_ocupado") acertados++;
+      else { problemas++; dizer(`  texto ${t?.texto ?? "novo"}: o site tem outro arquivo no endereço deste rascunho`); }
     } catch (e) {
       if (e.code === "sem_conexao") throw e;
       problemas++;
