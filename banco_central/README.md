@@ -298,8 +298,8 @@ python -m motim_crawler.eventos carregar --base ... --sem-data ... --gravar     
 
 - **Tudo ou nada:** a carga é uma chamada só. Uma linha recusada pelo banco, e nada fica gravado; a saída diz o arquivo, a linha e a regra.
 - **Não duplica:** a chave é o nome, o link e o ano, como estão no arquivo, e não muda quando alguém corrige o evento. Sem chave conhecida, mesmo nome, data e cidade é o mesmo evento, e a carga só preenche o que ele tem vazio.
-- **Não apaga correção:** a carga só muda o campo que ainda está como ela deixou e em que nenhuma pessoa mexeu, pela história. Data, lugar, segmento e porta são grupos: corrigido um campo, a carga não mexe nos outros do grupo. Vazio no arquivo não apaga nada.
-- **Excluído não volta**, e a mudança que deixaria um evento igual a outro não entra. Nos dois casos a saída dá o id.
+- **Não apaga correção:** a carga só muda o campo que ainda está como ela deixou e em que nenhuma pessoa mexeu, pela história. Data, lugar, segmento e porta são grupos: corrigido um campo, a carga não mexe nos outros do grupo. Vazio no arquivo não apaga nada, e a previsão não tira o dia que já está no banco.
+- **Excluído não volta**, e a mudança que deixaria um evento repetido de outro, pela mesma regra da correção, não entra. Nos dois casos a saída dá o id.
 - **A saída** traz contagens, ids e números de linha, nunca o nome de um evento.
 - **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
 

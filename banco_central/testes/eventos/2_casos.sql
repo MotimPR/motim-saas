@@ -154,14 +154,25 @@ do $c$ declare f text := ''; s text; begin perform teste.zera();
   perform teste.anota('c4', f);
 end $c$;
 
--- c5: vazio no arquivo não apaga; o dia publicado aposenta a previsão, e a data segue sendo da carga
+-- c5: vazio no arquivo não apaga; o dia publicado aposenta a previsão, e não o contrário; a data segue sendo da carga
 do $c$ declare f text := ''; s text; begin perform teste.zera();
   perform teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": null, "fim": null, "previsto": "2027-05"}')));
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": null, "fim": null, "previsto": "2027-04"}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.campo('Evento 1', 'previsto') = '2027-04', 'a previsão nova não entrou: ' || s);
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"organizador": null, "local": null}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.campo('Evento 1', 'organizador') = 'Entidade A' and teste.campo('Evento 1', 'local') = 'Centro A', 'o vazio apagou: ' || s);
   f := f || teste.v(teste.campo('Evento 1', 'inicio') = '2027-04-10' and teste.campo('Evento 1', 'previsto') = 'nulo', 'o dia não entrou no lugar da previsão');
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": "2027-05-21"}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.campo('Evento 1', 'inicio') = '2027-05-20', 'a data nova não entrou: ' || s);
+  -- o arquivo volta a ter só o mês: o dia fica, com aviso, e o resto da linha entra
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": null, "fim": null, "previsto": "2027-06"}')));
+  f := f || teste.v(teste.conta(s) = 'mantido 1' and teste.campo('Evento 1', 'inicio') = '2027-05-20' and teste.campo('Evento 1', 'fim') = '2027-05-21', 'só com o mês: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": null, "fim": null, "previsto": "2027-06", "local": "Centro B"}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.campo('Evento 1', 'local') = 'Centro B' and teste.campo('Evento 1', 'inicio') = '2027-05-20', 'só com o mês e outro local: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"previsto": "2027-06"}')));
+  f := f || teste.v(s::jsonb -> 'recusado' = '[{"linha": 1, "erro": "eventos_dia_ou_previsto"}]', 'o dia e a previsão na mesma linha: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-07-01", "fim": "2027-07-02"}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.campo('Evento 1', 'inicio') = '2027-07-01', 'a data deixou de ser da carga: ' || s);
   perform teste.anota('c5', f);
 end $c$;
 
@@ -197,9 +208,8 @@ do $c$ declare f text := ''; s text; begin perform teste.zera();
   perform teste.inclui('{"nome": "Evento 5", "inicio": "2027-04-10"}');
   s := teste.carrega(jsonb_build_array(teste.linha(5)));
   f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.campo('Evento 5', 'cidade') = 'Recife', 'sem cidade: ' || s);
-  -- com um sem cidade e outro na mesma cidade, vale o da mesma cidade
-  perform teste.inclui(jsonb_build_object('nome', 'Evento 6', 'inicio', '2027-04-10', 'cidade', c)) from unnest(array['Natal', 'Recife']) c;
-  perform teste.corrige(teste.id('Evento 6'), '{"cidade": null}');
+  -- com um sem cidade e outro na mesma cidade, vale o da mesma cidade, e o par que já estava lá não trava os outros campos
+  insert into eventos.eventos (nome, inicio, cidade, link) values ('Evento 6', '2027-04-10', null, 'https://exemplo.com/evento'), ('Evento 6', '2027-04-10', 'Recife', 'https://exemplo.com/evento');
   s := teste.carrega(jsonb_build_array(teste.linha(6)));
   f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.campo('Evento 6', 'organizador') = 'nulo|Entidade A', 'ligou ao que não tem cidade: ' || s);
   perform teste.anota('d2', f);
@@ -212,6 +222,12 @@ do $c$ declare f text := ''; s text; begin perform teste.zera();
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": "2027-05-21"}'), teste.linha(2)));
   f := f || teste.v(teste.conta(s) = 'novo 1, repetido 1' and s::jsonb -> 'repetido' ->> 0 = teste.id('Evento 1') and (s::jsonb ->> 'gravado')::boolean, 'a carga: ' || s);
   f := f || teste.v(teste.campo('Evento 1', 'inicio') = '2027-04-10|2027-05-20' and teste.id('Evento 2') is not null, 'o banco não ficou como devia');
+  -- sem cidade de um dos lados também é repetido, como na correção de uma pessoa
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1)));
+  perform teste.inclui('{"nome": "Evento 1", "inicio": "2027-05-20"}');
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": "2027-05-21"}')));
+  f := f || teste.v(teste.conta(s) = 'repetido 1' and teste.campo('Evento 1', 'inicio') = '2027-04-10|2027-05-20', 'ficou igual ao que não tem cidade: ' || s);
   perform teste.anota('d3', f);
 end $c$;
 

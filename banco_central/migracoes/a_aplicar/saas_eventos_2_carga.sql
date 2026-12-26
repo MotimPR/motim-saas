@@ -13,7 +13,8 @@
 --
 -- Rodar de novo não apaga correção: a carga só muda o campo que ainda está como ela deixou e em que nenhuma pessoa mexeu, pelo
 -- histórico. Vale também para o que o robô ou o dono do banco escreveu. Campos que só fazem sentido juntos (data, lugar, segmento e
--- porta) ficam ou mudam juntos. Vazio no arquivo não apaga o que está no banco. Evento excluído por uma pessoa não volta.
+-- porta) ficam ou mudam juntos. Vazio no arquivo não apaga o que está no banco, e a previsão não tira o dia que já está nele.
+-- Evento excluído por uma pessoa não volta.
 --
 -- É tudo ou nada: uma linha recusada, e nada é gravado. Duas linhas com a mesma chave na mesma carga também são recusa. A resposta
 -- traz só ids, números de linha e o nome da regra que recusou.
@@ -32,7 +33,7 @@ begin
   if not (select r.rolbypassrls or r.rolsuper from pg_catalog.pg_roles r where r.rolname = current_user) then
     raise exception 'saas_eventos_2: aplique com um papel que tenha bypassrls, não como %', current_user;
   end if;
-  if to_regprocedure('eventos.com_dados(eventos.eventos, jsonb)') is null then
+  if to_regprocedure('eventos.recusar_repetido(eventos.eventos)') is null then
     raise exception 'saas_eventos_2: aplique antes a saas_eventos_1_base_porta_e_historico';
   end if;
   if to_regclass('eventos.cargas') is not null then
@@ -122,6 +123,9 @@ begin
            ) c(campo, grupo))
   select coalesce(array_agg(c.campo), '{}') into v_livres from campos c
    where not exists (select 1 from campos x where x.grupo = c.grupo and not x.livre);
+  if v.inicio is not null and not p_dados ? 'inicio' then
+    v_livres := array_remove(v_livres, 'previsto');  -- o arquivo voltou a ter só a previsão: fica o dia do banco
+  end if;
 
   v_novo := eventos.com_carga(v, (select coalesce(jsonb_object_agg(d.key, d.value), '{}') from jsonb_each(p_dados) d where d.key = any (v_livres)));
   if v_novo is not distinct from v then
@@ -129,6 +133,11 @@ begin
     return;
   end if;
   begin
+    -- a regra da corrigir_evento: um par que já estava na base não trava os outros campos
+    if (lower(v_novo.nome), v_novo.inicio, v_novo.previsto, lower(v_novo.cidade))
+       is distinct from (lower(v.nome), v.inicio, v.previsto, lower(v.cidade)) then
+      perform eventos.recusar_repetido(v_novo);
+    end if;
     update eventos.eventos
        set (nome, inicio, fim, previsto, cidade, uf, local, modalidade, segmento, outros_segmentos, formato,
             perfil, organizador, link, data_origem, fontes, observacao, porta, porta_situacao, porta_link, prazo, porta_conferida_em)
