@@ -7,12 +7,14 @@ import { quantosMeses } from "../coleta/regras";
 const EU = "voce@exemplo.test";
 const OUTRA = "colega@exemplo.test";
 const PRECO = 0.002;
+const RESERVA = 0.003;
 const MES = "2026-12-01";
 
 export interface OpcoesDaColeta {
   nivel?: Nivel;
   prontidao?: Partial<Prontidao>;
   gasto?: Partial<GastoDoMes>;
+  estudos?: Record<number, Partial<Estudo>>; // muda um estudo de exemplo, para os estados que a demonstração não tem
 }
 
 const pedido = (marcas: string[], inicio = "2025-12-01", fim = "2026-11-30"): Pedido => ({
@@ -30,7 +32,7 @@ const contaDe = (p: Pedido, estimativa: number) => {
   const meses = quantosMeses(p.inicio.slice(0, 7), p.fim.slice(0, 7));
   const buscas = p.consultas.reduce((s, c) => s + (c.janelas === "mensal" ? meses : 1), 0);
   const chamadas_max = p.consultas.reduce((s, c) => s + (c.janelas === "mensal" ? meses : 1) * c.paginas * 2, 0);
-  return { estimativa, buscas, chamadas_max, esperado_usd: Math.round(buscas * 2.4 * PRECO * 1e4) / 1e4, maximo_usd: Math.round(chamadas_max * PRECO * 1.5 * 1e4) / 1e4 };
+  return { estimativa, buscas, chamadas_max, esperado_usd: Math.round(buscas * 2.4 * PRECO * 1e4) / 1e4, maximo_usd: Math.round(chamadas_max * RESERVA * 1e4) / 1e4 };
 };
 
 interface Guardado {
@@ -63,6 +65,7 @@ function estudo(id: number, p: Pedido, parte: Partial<Estudo>): Guardado {
     materias: null,
     materias_parciais: 0,
     precisa_de_ok: parte.conta !== null && !parte.conta_aprovada,
+    proxima_reserva_usd: parte.conta === null || parte.situacao === "concluido" || parte.situacao === "cancelado" ? null : RESERVA,
     ...parte,
   };
   const evento = (tipo: string, detalhe: Record<string, unknown> = {}): Evento => ({ quando: e.pedido_em, tipo, detalhe, por_email: e.pedido_por_email });
@@ -130,8 +133,9 @@ const TAREFAS = [
   tarefa(4, "2026-05-01", "2026-05-31", "lido"),
 ];
 
-export function bancoDaColeta({ nivel = 3, prontidao, gasto }: OpcoesDaColeta = {}): FonteDaColeta {
+export function bancoDaColeta({ nivel = 3, prontidao, gasto, estudos = {} }: OpcoesDaColeta = {}): FonteDaColeta {
   const guardados = estudosDeExemplo();
+  for (const g of guardados) Object.assign(g.e, estudos[g.e.id]);
   const mes: GastoDoMes = { mes: MES, limite_usd: 150, gasto_usd: 21.4, fixos_usd: 20, comprometido_usd: 0.89, ...gasto };
   const exigir = (n: Nivel) => {
     if (nivel < n) throw new ErroDeGravacao("coleta: sem acesso", "42501");
@@ -177,7 +181,7 @@ export function bancoDaColeta({ nivel = 3, prontidao, gasto }: OpcoesDaColeta = 
       const g = achar(id);
       if (!["rascunho", "estimado", "parado"].includes(g.e.situacao)) throw estado();
       const conta = contaDe(g.p, (g.e.conta?.estimativa ?? id * 10) + 1);
-      Object.assign(g.e, { conta, conta_aprovada: false, precisa_de_conta_nova: false, precisa_de_ok: conta.maximo_usd > 0, buscas: conta.buscas });
+      Object.assign(g.e, { conta, conta_aprovada: false, precisa_de_conta_nova: false, precisa_de_ok: conta.maximo_usd > 0, buscas: conta.buscas, proxima_reserva_usd: RESERVA });
       if (g.e.situacao === "rascunho") g.e.situacao = "estimado";
       registrar(g, "estimado", { custo_esperado_usd: conta.esperado_usd, custo_maximo_usd: conta.maximo_usd });
     },
@@ -219,6 +223,7 @@ export function bancoDaColeta({ nivel = 3, prontidao, gasto }: OpcoesDaColeta = 
       if (nivel < 3 && !g.e.meu) throw new ErroDeGravacao("coleta: só quem pediu ou o aprovador", "42501");
       if (g.e.situacao === "concluido" || g.e.situacao === "cancelado") throw estado();
       reservar(g, "cancelado");
+      g.e.proxima_reserva_usd = null;
       g.e.parada_motivo = null;
       registrar(g, "cancelado");
     },

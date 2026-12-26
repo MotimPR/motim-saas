@@ -52,6 +52,18 @@ export const podeCancelar = (n: Nivel, e: Estudo): boolean => faseDo(e) !== "enc
 
 /** O teto que já vem no campo: o dobro do provável, para cima no centavo, sem passar do pior caso (regra do PRD). */
 export const tetoSugerido = (esperado: number, maximo: number): number => Math.min(Math.ceil(esperado * 200 - 1e-7) / 100, maximo);
+// O limite do mês barra o estudo parado ou autorizado: as contas das duas saídas, esperar ou refazer a conta com um valor menor
+// (decisão do Felipe, 26/12/2026). O banco guarda o teto com 4 casas: o que resta arredonda para baixo, e a reserva, para cima.
+export const cabeNoTeto = (livre: number): number => Math.floor(livre * 1e4 + 1e-6) / 1e4;
+export const reservaDaProxima = (e: Estudo): number => Math.ceil((e.proxima_reserva_usd ?? 0) * 1e4 - 1e-6) / 1e4;
+/** O que falta gastar do OK que vale agora: é isso que o banco exige que caiba no mês ao retomar. */
+export const faltaGastar = (e: Estudo): number => Math.max((e.autorizado_usd ?? 0) - e.gasto_usd, 0);
+/** O maior valor que ainda cabe no mês, ou nulo se ele não paga nem uma página da próxima busca: o estudo pararia de novo na hora.
+ * É um piso: com mais páginas de uma vez a reserva é maior. Com reserva zero, basta sobrar algum valor, porque o OK não pode ser zero. */
+export function valorMenor(e: Estudo, livre: number): number | null {
+  const v = cabeNoTeto(livre);
+  return e.conta && e.conta.maximo_usd > 0 && e.proxima_reserva_usd !== null && v > 0 && v >= reservaDaProxima(e) ? v : null;
+}
 export const escreverTeto = (v: number): string => v.toFixed(4).replace(/0{1,2}$/, "").replace(".", ",");
 /** O valor digitado, ou nulo se não for um teto que o banco aceita para esta conta. */
 export function lerTeto(digitado: string, maximo: number): number | null {

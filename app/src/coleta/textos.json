@@ -80,11 +80,17 @@
     "outro": { "titulo": "O estudo está parado", "texto": "O banco parou o estudo por um motivo que esta tela ainda não conhece. O que já foi achado está guardado. Avise o growth." }
   },
   "restam": "Restam {livre} no mês agora.",
+  "saidas": {
+    "esperar": "Esperar {virada}, quando o mês recomeça, e tentar de novo.",
+    "ok_fica": "O OK de agora continua valendo.",
+    "menor": "Refazer a conta com um valor menor, de até US$ {livre}, que é o que resta em {mes}. O OK de agora deixa de valer, e é preciso um OK novo do aprovador. Com valor menor, o estudo pode parar antes do fim, e o que já foi achado fica guardado.",
+    "so_esperar": "Um valor menor não resolve agora: a próxima busca precisa de pelo menos US$ {proxima}, e restam US$ {livre} em {mes}. O estudo pararia de novo na hora."
+  },
   "passos": ["Refazer a conta do que falta buscar", "Autorizar o novo valor", "Retomar o estudo"],
   "passo_feito": "feito",
   "avisos": {
     "sem_conta": { "titulo": "O pedido está guardado, sem o custo", "texto": "Falta calcular quanto custa. Calcular é grátis, e nada é buscado antes do OK." },
-    "conta_vencida": { "titulo": "A conta deste estudo venceu", "texto": "O preço da busca subiu depois da conta. Refaça a conta para ver o valor de agora. Nada foi buscado com o preço novo." },
+    "conta_vencida": { "titulo": "A conta deste estudo venceu", "texto": "Pode ser por um destes motivos: o preço da busca subiu, uma busca custou mais do que o previsto, ou o que resta do valor autorizado não paga a próxima busca. Refaça a conta para ver o valor de agora." },
     "aprovado": { "titulo": "Autorizado: até {teto}", "texto": "O valor está reservado no mês, mas a busca não começou." },
     "sem_custo": { "titulo": "Este estudo não tem custo", "texto": "Não precisa de OK para começar." },
     "espera_aprovador": { "titulo": "Esperando o OK do aprovador", "texto": "Só o aprovador autoriza gasto. Nada é buscado antes disso." },
@@ -95,6 +101,7 @@
   "acoes": {
     "calcular": "Calcular o custo",
     "refazer": "Refazer a conta",
+    "refazer_menor": "Refazer com valor menor",
     "comecar": "Começar a busca",
     "retomar": "Retomar o estudo",
     "parar": "Parar",
@@ -118,7 +125,10 @@
     "moeda": "US$",
     "dobro": "Dobro do provável: {valor}",
     "pior": "Pior caso: {valor}",
+    "resta": "O que resta no mês: US$ {valor}",
     "ajuda": "Se a conta chegar nesse valor, o estudo para e avisa. O que não for gasto volta para o mês.",
+    "menor": "O dobro do provável não cabe no mês, e por isso o valor sugerido é o que resta em {mes}. Com ele, o estudo pode parar antes do fim, e o que já foi achado fica guardado.",
+    "nao_paga": "Este valor não paga a próxima busca, que precisa de pelo menos US$ {proxima}: o estudo pararia na hora.",
     "invalido": "Escreva um valor maior que zero e de até {maximo}, que é o pior caso.",
     "antes": "Livre em {mes} agora",
     "reserva": "Este OK reserva",
@@ -128,11 +138,12 @@
     "e_retomar": "Autorizar até {teto} e retomar",
     "sem_valor": "Autorizar",
     "so_autorizar": "Só autorizar, sem começar",
-    "limite": { "titulo": "Limite do mês: este valor não cabe", "texto": "Restam {livre} em {mes}, e o teto pedido é {teto}. Baixe o teto ou espere {virada}, quando o mês recomeça." },
+    "limite": { "titulo": "Limite do mês: este valor não cabe", "texto": "Restam {livre} em {mes}, e o teto pedido é {teto}. Baixe o teto ou espere {virada}, quando o mês recomeça.", "so_esperar": "Restam US$ {livre} em {mes}, e a próxima busca precisa de pelo menos US$ {proxima}. Baixar o teto não resolve: espere {virada}, quando o mês recomeça." },
     "reler": "Ler o gasto de novo"
   },
   "recusas": {
     "limite_mensal": { "titulo": "O banco recusou: não cabe no mês", "texto": "O gasto do mês mudou enquanto você olhava esta tela. Nada foi buscado nem cobrado por este pedido." },
+    "limite_ao_comecar": { "titulo": "O banco recusou: não cabe no mês", "texto": "O estudo não cabe no que resta do mês. Nada foi buscado nem cobrado por este pedido." },
     "limite_numeros": "Agora restam {livre} no mês, e este estudo pede {teto}.",
     "preco_mudou": { "titulo": "O banco recusou: o preço da busca subiu", "texto": "A conta foi feita com o preço antigo. Refaça a conta e autorize o valor novo. Nada foi cobrado." },
     "estimativa_antiga": { "titulo": "O banco recusou: a conta é antiga", "texto": "Uma busca custou mais do que o previsto depois desta conta. Refaça a conta e autorize o valor novo." },

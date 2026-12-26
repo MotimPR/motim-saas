@@ -3,14 +3,14 @@ import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 import { bancoDaColeta } from "../demo/coleta";
 import { lerAchado, lerEstudo, lerGasto, lerPedido, lerResposta, lerResultado } from "./fonteColeta";
 import {
-  contar, escreverTeto, faseDo, formularioDe, formularioVazio, fraseDoErro, lerTeto, linkSeguro, livreNoMes, marcaVazia, montarPedido, naoLigado, podeCancelar, quantosMeses, rotaDo, separar, somarMeses, tetoSugerido, usd, viradaDoMes, type Formulario,
+  cabeNoTeto, contar, escreverTeto, faltaGastar, faseDo, formularioDe, formularioVazio, fraseDoErro, lerTeto, linkSeguro, livreNoMes, marcaVazia, montarPedido, naoLigado, podeCancelar, quantosMeses, rotaDo, separar, somarMeses, tetoSugerido, usd, valorMenor, viradaDoMes, type Formulario,
 } from "./regras";
 import T from "./textos.json";
 
 const LINHA = {
   id: 7, titulo: "Marca Exemplo", situacao: "estimado", parada_motivo: null, pedido_por_email: "voce@exemplo.test", pedido_em: "2026-12-20T10:00:00Z", meu: true,
   inicio: "2025-12-01", fim: "2026-11-30", marcas: ["Marca Exemplo"], estimativa_id: 3, custo_esperado_usd: "0.1200", custo_maximo_usd: 1.5, tarefas_da_conta: 24, chamadas_max: 300,
-  estimativa_aprovada: false, precisa_de_conta_nova: false, precisa_de_ok: true, autorizado_usd: null, gasto_usd: 0, buscas: 24, buscas_encerradas: 0, buscas_com_problema: 0, materias: null, materias_parciais: 0,
+  estimativa_aprovada: false, precisa_de_conta_nova: false, precisa_de_ok: true, autorizado_usd: null, gasto_usd: 0, buscas: 24, buscas_encerradas: 0, buscas_com_problema: 0, materias: null, materias_parciais: 0, proxima_reserva_usd: "0.003000",
 };
 
 describe("leitura do banco: o que falta é erro, nunca zero", () => {
@@ -19,6 +19,10 @@ describe("leitura do banco: o que falta é erro, nunca zero", () => {
     expect(e.conta).toEqual({ estimativa: 3, esperado_usd: 0.12, maximo_usd: 1.5, buscas: 24, chamadas_max: 300 });
     expect(e.materias).toBeNull();
     expect(e.autorizado_usd).toBeNull();
+    expect(e.proxima_reserva_usd).toBe(0.003);
+    const { proxima_reserva_usd: _p, ...semCampo } = LINHA; // o banco sem a coluna: a lista abre, e o valor menor não é oferecido
+    expect([lerEstudo(semCampo), lerEstudo({ ...LINHA, proxima_reserva_usd: null })].map((x) => x.proxima_reserva_usd)).toEqual([null, null]);
+    expect(() => lerEstudo({ ...LINHA, proxima_reserva_usd: "x" })).toThrow(ErroDeLeitura);
     expect(lerEstudo({ ...LINHA, estimativa_id: null, custo_esperado_usd: null }).conta).toBeNull();
   });
   it.each(["materias", "autorizado_usd", "gasto_usd", "meu", "marcas", "precisa_de_conta_nova", "precisa_de_ok", "estimativa_id"])("estudo sem %s é erro", (campo) => {
@@ -42,6 +46,10 @@ describe("leitura do banco: o que falta é erro, nunca zero", () => {
   it("resposta de aprovar e iniciar: só ok verdadeiro é ok", () => {
     expect(lerResposta({ ok: true })).toEqual({ ok: true });
     expect(lerResposta({ ok: false, motivo: "limite_mensal", limite_usd: 150, gasto_do_mes_usd: 149, comprometido_usd: 0.5, teto_pedido_usd: 2 })).toEqual({ ok: false, motivo: "limite_mensal", livre_usd: 0.5, teto_usd: 2 });
+    // Ao retomar, o banco manda o que falta gastar do OK, e não um teto pedido; com o mês acima do limite, nem o comprometido.
+    expect(lerResposta({ ok: false, motivo: "limite_mensal", limite_usd: 5, gasto_do_mes_usd: 2, comprometido_usd: 0, falta_gastar_usd: 4.8 })).toEqual({ ok: false, motivo: "limite_mensal", livre_usd: 3, teto_usd: 4.8 });
+    expect(lerResposta({ ok: false, motivo: "limite_mensal", limite_usd: 5, gasto_do_mes_usd: 5.2 })).toEqual({ ok: false, motivo: "limite_mensal", livre_usd: 0, teto_usd: null });
+    expect(lerResposta({ ok: false, motivo: "limite_mensal", limite_usd: 5, gasto_do_mes_usd: 2 })).toMatchObject({ livre_usd: null });
     expect(lerResposta({ ok: false, motivo: "preco_mudou" })).toEqual({ ok: false, motivo: "preco_mudou", livre_usd: null, teto_usd: null });
     for (const r of [null, {}, { ok: "true" }, { ok: false }, []]) expect(() => lerResposta(r)).toThrow(ErroDeLeitura);
   });
@@ -71,6 +79,17 @@ describe("dinheiro", () => {
     expect(usd(0.0012)).toBe(T.menos_de_um_centavo);
     expect(usd(1234.5)).toBe("US$ 1.234,50");
     expect(contar(1, ["um", "muitos"])).toBe("1 um");
+  });
+  it("valor menor: o que resta no mês, para baixo, e só se paga a próxima busca", () => {
+    const e = lerEstudo(LINHA); // a próxima busca reserva 0,003
+    expect([0.45, 0.45678, 0.003, 0.0029, 0].map((livre) => valorMenor(e, livre))).toEqual([0.45, 0.4567, 0.003, null, null]);
+    expect(cabeNoTeto(150 - 149.9 - 0.05)).toBe(0.05); // a sobra da conta em ponto flutuante não come uma casa
+    expect(valorMenor({ ...e, proxima_reserva_usd: 0.00301 }, 0.00305)).toBeNull(); // o banco corta o teto em 0,0030
+    expect(valorMenor({ ...e, proxima_reserva_usd: 0 }, 0.001)).toBe(0.001);
+    expect(valorMenor({ ...e, proxima_reserva_usd: 0 }, 0)).toBeNull();
+    expect(valorMenor({ ...e, proxima_reserva_usd: null }, 1)).toBeNull();
+    expect(valorMenor({ ...e, conta: { ...e.conta!, maximo_usd: 0 } }, 1)).toBeNull();
+    expect([faltaGastar(e), faltaGastar({ ...e, autorizado_usd: 2, gasto_usd: 0.5 }), faltaGastar({ ...e, autorizado_usd: 1, gasto_usd: 1.2 })]).toEqual([0, 1.5, 0]);
   });
   it("a virada do mês atravessa o ano", () => expect([viradaDoMes("2026-12-01"), viradaDoMes("2026-03-01")]).toEqual(["01/01/2027", "01/04/2026"]));
 });

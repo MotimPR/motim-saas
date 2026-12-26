@@ -203,7 +203,7 @@ it("sem o gasto do mês não se autoriza", async () => {
 it("conta sem custo que ainda pede OK: autoriza com teto zero", async () => {
   const aprovar = vi.fn(async () => ({ ok: true as const }));
   const conta = { estimativa: 9, esperado_usd: 0, maximo_usd: 0, buscas: 1, chamadas_max: 0 };
-  abrir({}, { ...comEstudo(30, { parada_motivo: "custo_acima_da_reserva", conta, conta_aprovada: false, precisa_de_ok: true }), aprovar }, "/coleta/30");
+  abrir({}, { ...comEstudo(30, { parada_motivo: "custo_acima_da_reserva", conta, conta_aprovada: false, precisa_de_ok: true, proxima_reserva_usd: 0 }), aprovar }, "/coleta/30");
   await screen.findByText(T.ok.titulo);
   semBotao(T.acoes.retomar);
   await clicar(/e retomar$/);
@@ -247,6 +247,159 @@ it("preço subiu: refaz a conta, autoriza e retoma, sem oferecer OK solto", asyn
   semBotao(T.ok.so_autorizar);
   await clicar(/e retomar$/);
   expect(await screen.findByRole("button", { name: T.acoes.parar })).toBeTruthy();
+});
+
+it.each([
+  ["aprovado", { situacao: "aprovado" as const, parada_motivo: null }],
+  ["parado a pedido", { parada_motivo: "pedido" }],
+  ["parado pelo mês", { parada_motivo: "limite_mensal" }],
+])("conta vencida em estudo %s: diz os três motivos e só oferece refazer", async (_, parte) => {
+  abrir({}, comEstudo(30, { ...parte, precisa_de_conta_nova: true }), "/coleta/30");
+  expect(await screen.findByText(T.avisos.conta_vencida.texto, { exact: false })).toBeTruthy();
+  for (const m of ["o preço da busca subiu", "custou mais do que o previsto", "não paga a próxima busca"]) expect(T.avisos.conta_vencida.texto).toContain(m);
+  expect(botao(T.acoes.refazer)).toBeTruthy();
+  semBotao(T.acoes.retomar);
+});
+
+// O mês chegou ao limite: esperar ou refazer a conta com valor menor ---------------------------------------------------
+// O estudo 30 tem OK de 0,90 e gastou 0,20: faltam 0,70. A próxima busca reserva 0,003.
+
+const mesCom = (livre: number) => ({ gasto_usd: 150 - livre, fixos_usd: 20, comprometido_usd: 0 });
+const PAROU_PELO_MES = { 30: { parada_motivo: "limite_mensal" } };
+const MENOR = /Refazer a conta com um valor menor, de até US\$ 0,4567, que é o que resta em dezembro\. O OK de agora deixa de valer/;
+
+it.each([
+  ["parou sozinho pelo limite", PAROU_PELO_MES, false],
+  ["parado a pedido, com a retomada recusada", {}, true],
+])("mês no limite, %s: oferece as duas saídas, e o valor menor cabe", async (_, estudos, retomar) => {
+  const banco = bancoDaColeta({ gasto: mesCom(0.45678), estudos });
+  const aprovar = vi.fn(banco.aprovar);
+  const planejar = vi.fn(banco.planejar);
+  abrir({}, { ...banco, aprovar, planejar }, "/coleta/30");
+  await screen.findByText(retomar ? T.paradas.pedido.titulo : T.paradas.limite_mensal.titulo);
+  if (retomar) {
+    semBotao(T.acoes.refazer_menor);
+    await clicar(T.acoes.retomar);
+    expect(await screen.findByText(T.recusas.limite_ao_comecar.titulo)).toBeTruthy();
+    expect(screen.getByText(/Agora restam US\$ 0,46 no mês, e este estudo pede US\$ 0,70\./)).toBeTruthy();
+  }
+  expect(screen.getByText(/Esperar 01\/01\/2027.*O OK de agora continua valendo\./)).toBeTruthy();
+  expect(screen.getByText(MENOR).textContent).toMatch(/OK novo do aprovador.*pode parar antes do fim, e o que já foi achado fica guardado/);
+  expect(botao(T.acoes.retomar)).toBeTruthy();
+  expect(planejar).not.toHaveBeenCalled();
+  await clicar(T.acoes.refazer_menor);
+  await screen.findByText(T.ok.titulo);
+  expect((screen.getByLabelText(T.ok.campo) as HTMLInputElement).value).toBe("0,4567");
+  expect(screen.getByText(/o valor sugerido é o que resta em dezembro/)).toBeTruthy();
+  expect(aprovar).not.toHaveBeenCalled();
+  await clicar(/e retomar$/);
+  expect(aprovar).toHaveBeenCalledExactlyOnceWith(30, 301, 0.4567);
+  expect(await screen.findByRole("button", { name: T.acoes.parar })).toBeTruthy();
+});
+
+it("a retomada recusada de quem já tinha parado pelo limite não repete as saídas", async () => {
+  abrir({ gasto: mesCom(0.45), estudos: PAROU_PELO_MES }, {}, "/coleta/30");
+  await screen.findByText(T.paradas.limite_mensal.titulo);
+  await clicar(T.acoes.retomar);
+  await screen.findByText(T.recusas.limite_ao_comecar.titulo);
+  expect(screen.getAllByRole("button", { name: T.acoes.refazer_menor })).toHaveLength(1);
+});
+
+it.each([
+  ["não paga a próxima busca", 0.0029, /a próxima busca precisa de pelo menos US\$ 0,003, e restam US\$ 0,0029 em dezembro/],
+  ["acabou", 0, /restam US\$ 0,00 em dezembro/],
+])("mês no limite, e o resto %s: só esperar", async (_, livre, frase) => {
+  for (const estudos of [PAROU_PELO_MES, {}]) {
+    abrir({ gasto: mesCom(livre), estudos }, {}, "/coleta/30");
+    await screen.findByRole("button", { name: T.acoes.retomar });
+    await clicar(T.acoes.retomar);
+    expect(await screen.findByText(frase)).toBeTruthy();
+    expect(screen.getByText(/Esperar 01\/01\/2027/)).toBeTruthy();
+    semBotao(T.acoes.refazer_menor);
+    cleanup();
+  }
+});
+
+it("outro estudo com parte do mês reservada: o valor menor desconta a reserva dele", async () => {
+  // Do limite de 150: 148,66 gastos e 0,89 reservados pelo estudo 32, que está rodando. Restam 0,45, e não 1,34.
+  const banco = bancoDaColeta({ gasto: { gasto_usd: 148.66, comprometido_usd: 0.89 }, estudos: PAROU_PELO_MES });
+  const iniciar = vi.fn(banco.iniciar);
+  abrir({}, { ...banco, iniciar }, "/coleta/30");
+  expect(await screen.findByText(/de até US\$ 0,45, que é o que resta/)).toBeTruthy();
+  await clicar(T.acoes.refazer_menor);
+  await screen.findByText(T.ok.titulo);
+  expect((screen.getByLabelText(T.ok.campo) as HTMLInputElement).value).toBe("0,45");
+  await clicar(/e retomar$/);
+  expect(await iniciar.mock.results[0]!.value).toEqual({ ok: true });
+});
+
+it.each([
+  ["não veio ou é nula", { proxima_reserva_usd: null }, 0.45, false],
+  ["é zero e resta valor", { proxima_reserva_usd: 0 }, 0.45, true],
+  ["é zero e não resta nada", { proxima_reserva_usd: 0 }, 0, false],
+])("mês no limite, e a reserva da próxima busca %s", async (_, parte, livre, oferece) => {
+  abrir({ gasto: mesCom(livre), estudos: { 30: { parada_motivo: "limite_mensal", ...parte } } }, {}, "/coleta/30");
+  expect(await screen.findByText(/Esperar 01\/01\/2027/)).toBeTruthy();
+  expect(screen.queryAllByRole("button", { name: T.acoes.refazer_menor })).toHaveLength(oferece ? 1 : 0);
+  expect(screen.queryByText(/Um valor menor não resolve/)).toBeNull(); // sem o número, ou com zero, a frase não teria o que dizer
+});
+
+it("parado pelo limite sem nada por buscar: retomar só conclui, e não há o que esperar", async () => {
+  abrir({ gasto: mesCom(0), estudos: { 30: { parada_motivo: "limite_mensal", buscas_encerradas: 49, proxima_reserva_usd: null } } }, {}, "/coleta/30");
+  await screen.findByRole("button", { name: T.acoes.retomar });
+  expect(screen.queryByText(/Esperar 01/)).toBeNull();
+});
+
+it("o mês abriu espaço, ou não deu para ler o gasto: só retomar", async () => {
+  abrir({ gasto: mesCom(0.7), estudos: PAROU_PELO_MES }, {}, "/coleta/30");
+  await screen.findByText(T.paradas.limite_mensal.titulo);
+  semBotao(T.acoes.refazer_menor);
+  expect(screen.queryByText(/Esperar 01/)).toBeNull();
+  await clicar(T.acoes.retomar);
+  expect(await screen.findByText(T.recibos.comecou)).toBeTruthy();
+  cleanup();
+  abrir({ estudos: PAROU_PELO_MES }, { gastoDoMes: falha() }, "/coleta/30");
+  await screen.findByText(T.paradas.limite_mensal.titulo);
+  semBotao(T.acoes.refazer_menor);
+});
+
+it("quem só lê não vê as saídas; o solicitante refaz a conta e espera o OK", async () => {
+  abrir({ nivel: 1, gasto: mesCom(0.45), estudos: PAROU_PELO_MES }, {}, "/coleta/30");
+  await screen.findByText(T.paradas.limite_mensal.titulo);
+  semBotao(T.acoes.refazer_menor);
+  cleanup();
+  abrir({ nivel: 2, gasto: mesCom(0.45), estudos: PAROU_PELO_MES }, {}, "/coleta/30");
+  await screen.findByText(T.paradas.limite_mensal.titulo);
+  await clicar(T.acoes.refazer_menor);
+  expect(await screen.findByText(T.avisos.espera_aprovador.titulo)).toBeTruthy();
+  semBotao(/^Autorizar/);
+});
+
+it("estudo autorizado que o mês barra ao começar: usa o que resta sem a reserva dele", async () => {
+  // Autorizado com 0,70 reservados; um custo fixo lançado depois deixou 0,45 para ele.
+  const iniciar = async () => ({ ok: false as const, motivo: "limite_mensal", livre_usd: 0.45, teto_usd: 0.7 });
+  const banco = bancoDaColeta({ gasto: { gasto_usd: 149.55, comprometido_usd: 0.7 }, estudos: { 30: { situacao: "aprovado", parada_motivo: null } } });
+  abrir({}, { ...banco, iniciar }, "/coleta/30");
+  await screen.findByRole("button", { name: T.acoes.comecar });
+  await clicar(T.acoes.comecar);
+  expect(await screen.findByText(/de até US\$ 0,45, que é o que resta/)).toBeTruthy();
+  await clicar(T.acoes.refazer_menor);
+  await screen.findByText(T.ok.titulo);
+  expect((screen.getByLabelText(T.ok.campo) as HTMLInputElement).value).toBe("0,45");
+});
+
+it("não autoriza valor que não paga a próxima busca", async () => {
+  abrir({}, {}, "/coleta/33");
+  await screen.findByText(T.ok.titulo);
+  fireEvent.change(screen.getByLabelText(T.ok.campo), { target: { value: "0,0029" } });
+  expect(screen.getByText(/não paga a próxima busca, que precisa de pelo menos US\$ 0,003:/)).toBeTruthy();
+  expect(botao(/^Autorizar/).hasAttribute("disabled")).toBe(true);
+  fireEvent.change(screen.getByLabelText(T.ok.campo), { target: { value: "0,003" } });
+  expect(botao(/^Autorizar/).hasAttribute("disabled")).toBe(false);
+  cleanup();
+  abrir({ gasto: mesCom(0.0029) }, {}, "/coleta/33");
+  await screen.findByText(T.ok.titulo);
+  expect(screen.getByText(/Baixar o teto não resolve: espere 01\/01\/2027/)).toBeTruthy();
 });
 
 it("para e retoma", async () => {

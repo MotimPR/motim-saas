@@ -51,6 +51,7 @@ export interface Estudo {
   buscas_com_problema: number;
   materias: number | null; // nulo se alguma busca não terminou lida: falha nunca vira zero
   materias_parciais: number;
+  proxima_reserva_usd: number | null; // o que a próxima busca da fila reserva, por uma página; zero se segue sem reserva nova; nulo se não se sabe ou não há
 }
 
 export interface Consulta {
@@ -200,6 +201,7 @@ export function lerEstudo(v: unknown): Estudo {
     buscas_com_problema: numero(l, "buscas_com_problema"),
     materias: numeroOuNulo(l, "materias"),
     materias_parciais: numero(l, "materias_parciais"),
+    proxima_reserva_usd: l.proxima_reserva_usd === undefined ? null : numeroOuNulo(l, "proxima_reserva_usd"), // sem ele, a tela só deixa de oferecer o valor menor
   };
 }
 
@@ -274,7 +276,8 @@ function lerEvento(v: unknown): Evento {
   return { quando: texto(l, "quando"), tipo: texto(l, "tipo"), detalhe: objeto(l.detalhe ?? {}, "detalhe"), por_email: textoOuNulo(l, "por_email") };
 }
 
-/** A recusa do banco, com quanto resta no mês pelos números que ele mandou. Resposta fora do formato é erro, nunca "ok". */
+/** A recusa do banco, com os números que ele mandou: quanto resta no mês e quanto o estudo pede (em aprovar, o teto pedido; em
+ * iniciar, o que falta gastar do OK). Com o mês já acima do limite ele não manda o comprometido. Fora do formato é erro, nunca "ok". */
 export function lerResposta(v: unknown): Resposta {
   const l = objeto(v, "resposta");
   if (l.ok === true) return { ok: true };
@@ -284,8 +287,8 @@ export function lerResposta(v: unknown): Resposta {
   return {
     ok: false,
     motivo: texto(l, "motivo"),
-    livre_usd: limite === null || gasto === null || comprometido === null ? null : Math.max(limite - gasto - comprometido, 0),
-    teto_usd: n("teto_pedido_usd"),
+    livre_usd: limite === null || gasto === null || (comprometido === null && gasto <= limite) ? null : Math.max(limite - gasto - (comprometido ?? 0), 0),
+    teto_usd: n("teto_pedido_usd") ?? n("falta_gastar_usd"),
   };
 }
 

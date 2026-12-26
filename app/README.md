@@ -103,6 +103,7 @@ O time pede um estudo de marca, vê o custo, autoriza o gasto, acompanha a busca
 - **Quem decide é o banco.** O nível de acesso, o limite do mês, o teto e o preço são conferidos lá. A tela esconde o que ele recusaria e mostra o motivo quando ele recusa.
 - **Falha nunca vira zero.** Campo que falta ou veio com outro tipo é erro de leitura. Marca com busca que não foi lida aparece como "Incompleto", e "zero confirmado" só quando todas as buscas foram lidas. Sem o gasto do mês lido, a tela não deixa autorizar.
 - **Autorizar e começar são duas chamadas.** Se a segunda falhar, a tela diz que o gasto foi autorizado e que o começo não foi confirmado.
+- **Mês no limite, duas saídas:** esperar o mês virar ou refazer a conta com um valor que caiba no que resta, já sem o reservado para outros estudos. O valor menor só aparece se pagar ao menos uma página da próxima busca (`proxima_reserva_usd`, em `resumo_dos_estudos()`). Refazer a conta cancela o OK, e a tela avisa antes do clique.
 - **Corrigir um pedido** cria um estudo novo e cancela o antigo, só se ele ainda não começou.
 - **Nome de marca é sigilo:** não vai para o endereço, o título da aba, o console nem o armazenamento do navegador.
 - **Endereços:** `/coleta`, `/coleta/31` (estudo), `/coleta/novo`, `/coleta/novo/31` (um igual) e `/coleta/corrigir/31`.
