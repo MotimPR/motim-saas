@@ -183,8 +183,9 @@ Deno.test({ name: "a data do envio que o banco tinha não se perde com a data er
 
   await copia(casos({}));
   await copia(casos({ saiu: true }));   // o perfil saiu da linha num dia em que a data estava certa
-  // o envio que a fila do dia gravou, antes de a Central confirmar
-  await dono`update banco_central.toques t set fonte = 'central_fila' from banco_central.inscricoes i where i.id = t.inscricao_id and i.chave_contato = 'linkedin:da-fila'`;
+  // o envio que a fila do dia gravou, antes de a Central confirmar. Às 22h de Brasília já é o dia seguinte em UTC, e aqui quem
+  // guarda a data é o próprio banco: o aviso sai da data com que o toque terminou o ensaio
+  await dono`update banco_central.toques t set fonte = 'central_fila', enviado_em = t.enviado_em + interval '22 hours' from banco_central.inscricoes i where i.id = t.inscricao_id and i.chave_contato = 'linkedin:da-fila'`;
   igual((await avisos())[0], "ok", "antes da data errada, nenhum aviso");
   for (const dia of ["dia 3", "dia 4, a mesma planilha"]) {
     await copia(casos({ saiu: true, entrou: true, errada: true }));   // o perfil entrou no mesmo dia da data errada
@@ -253,7 +254,7 @@ Deno.test({ name: "uma célula errada, de qualquer tipo, não derruba o dia", sa
         { nome: "Certa Antes", data: ha(22) }, { nome: "Certa Antes", data: ERRADA }, { nome: "Nao Vale", data: ERRADA }, { nome: "Nao Vale", envio: "Não enviado" }, { nome: "Resto Do Dia", data: ha(0) }]),
       [200, "gravou"], `${dia}: a cópia grava`);
     igual(await situacoes(), ["Com Pausa: em_pausa", "Com Andamento: em_andamento", "Criada Agora: planejada"], `${dia}: a situação que não está na lista não muda nada, e a nova entra planejada`);
-    igual(await toquesDe(dono, "aba_de_erros"), [...noBanco, "linkedin:nao-vale | planejado | sem data", `linkedin:resto-do-dia | enviado | ${iso(ha(0))} 00:00`], `${dia}: as datas de envio ficam, e o resto do dia entra`);
+    igual(await toquesDe(dono, "aba_de_erros"), [...noBanco, "linkedin:nao-vale | nao_enviado | sem data", `linkedin:resto-do-dia | enviado | ${iso(ha(0))} 00:00`], `${dia}: as datas de envio ficam, e o resto do dia entra`);
     igual(await ultimaCarga(dono), ["com_aviso", `${ABA_ERROS}!B9 | data_que_nao_existe | envio | ${iso(ha(3))}`, `${ABA_ERROS}!C11 | data_em_outro_formato | resposta`,
       `${ABA_ERROS}!C5 | data_em_outro_formato | conexao`, `${ABA_ERROS}!C9 | data_em_outro_formato | envio | ${iso(ha(4))}`, `${ABA_ERROS}!D9 | data_que_nao_existe | envio | ${iso(ha(20))}`,
       `${ABA_ERROS}!F9 | data_que_nao_existe | envio | ${iso(ha(21))}`, `${ABA_ERROS}!G9 | data_em_outro_formato | envio | ${iso(ha(21))}`,
@@ -295,7 +296,7 @@ Deno.test({ name: "duas cópias ao mesmo tempo: a segunda espera, e vale a plani
     const respostas = await semRegistro(async () => {
       const primeira = copia([{ nome: "Ja Estava", data: ERRADA }, { nome: "Chegou Hoje", data: ERRADA }]);
       for (let i = 0; ; i++) {
-        const [{ n }] = await dono`select count(*)::int as n from pg_stat_activity where application_name = 'copia-central' and state = 'active' and query like '%carga_central_diaria%'`;
+        const [{ n }] = await dono`select count(*)::int as n from pg_stat_activity where datname = current_database() and application_name = 'copia-central' and state = 'active' and query like '%carga_central_diaria%'`;
         if (n) break;
         if (i > 200) throw new Error("a primeira cópia não começou");
         await new Promise((r) => setTimeout(r, 25));
