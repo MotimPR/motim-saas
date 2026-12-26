@@ -106,6 +106,16 @@ class ClienteApi:
         self._chamar("PATCH", tabela, filtros, corpo,
                      {"content-type": "application/json", "content-profile": ESQUEMA, "prefer": "return=minimal"}, onde)
 
+    def executar(self, funcao: str, argumentos: dict, onde: str, *, esquema: str = ESQUEMA) -> object:
+        """POST numa função do esquema; devolve o JSON da resposta. A nova tentativa chama de novo: só para função que aguenta."""
+        corpo = json.dumps(argumentos, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        resposta = self._chamar("POST", f"rpc/{funcao}", [], corpo,
+                                {"content-type": "application/json", "content-profile": esquema}, onde)
+        try:
+            return json.loads(resposta.corpo.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise ErroApi(f"{onde}: resposta que não é JSON") from None
+
     def ler(self, tabela: str, colunas: str, filtros: Sequence[tuple[str, str]], onde: str, *,
             ordem: str = "id") -> list[dict]:
         """Todas as linhas do filtro, página por página, na ordem da coluna ``ordem`` (única, para a paginação não
