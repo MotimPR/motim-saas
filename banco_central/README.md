@@ -275,6 +275,25 @@ A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedi
 python -I banco_central/testes/coleta/ensaio.py mutantes
 ```
 
+## Porta-vozes: eventos corporativos (esquema `eventos`, P-MOT-28)
+
+A `saas_eventos_1_base_porta_e_historico` (em `a_aplicar/`) cria a base de eventos no Brasil do módulo Porta-vozes: o evento, por onde se entra nele, até quando, e a história de cada mudança. Ela não traz nenhum evento: a carga e a releitura semanal vêm em partes próprias. Não tem relação com `coleta.eventos`, que é o histórico da coleta de notícias.
+
+- **Quem entra:** todo membro (`saas.e_membro()`) lê, inclui, corrige, exclui e escolhe os acompanhados. Quem não é membro recebe 42501, e não uma lista vazia.
+- **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas 7 rotas: `listar_eventos`, `listar_mudancas`, `incluir_evento`, `corrigir_evento`, `acompanhar_evento`, `excluir_evento` e `restaurar_evento`.
+- **Nulo é "não encontrado":** evento sem dia certo, sem porta ou sem prazo é aceito. `previsto` guarda o mês ou o ano enquanto o dia não sai. Porta nula com `porta_conferida_em` quer dizer que alguém procurou nesse dia e não achou.
+- **Corrigir manda só o que mudou:** chave ausente em `p_dados` não muda nada, e chave com `null` limpa. Duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu. O que depende do campo limpo sai junto: sem porta não há situação, link nem prazo, e sem início não há fim. O dia publicado aposenta a previsão; o contrário é recusado (23514), e evento adiado sem data nova vai com `inicio` nulo e `previsto` na mesma chamada.
+- **Repetido (23505):** mesmo nome, data e cidade, ou sem cidade em um dos dois. Vale ao incluir, ao corrigir um desses campos e ao restaurar, com o id do outro no detalhe. Quem escreve direto na tabela só tem o índice, que compara a igualdade exata.
+- **Acompanhados:** até 30 ao mesmo tempo. A lista revela a estratégia dos clientes: fica só no banco, nunca no repositório nem no log do GitHub Actions.
+- **História:** `eventos.mudancas` é gravada por gatilho, com o valor de antes e o de depois. Sem nome de quem mudou, a mudança veio de carga, de robô ou de SQL do dono.
+- **Para usar:** pôr o esquema `eventos` nos "Exposed schemas" da API. A migração não faz isso.
+
+**Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações. O ensaio de outro módulo que monta a cadeia sem as `saas_clipping_*` tem de deixar as `saas_eventos_*` de fora também: elas usam a `clipping.nome_limpo`.
+
+```bash
+python -I banco_central/testes/eventos/ensaio.py mutantes
+```
+
 ## Rotinas (`rotinas/`)
 
 Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.
