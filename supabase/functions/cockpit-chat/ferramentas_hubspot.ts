@@ -148,14 +148,18 @@ function instante(v: unknown): number | null {
 
 type Registro = { id: string; propriedades: Record<string, unknown> };
 
+function registro(x: unknown): Registro | null {
+  const o = objeto(x);
+  const id = idDe(o?.id);
+  const propriedades = objeto(o?.properties);
+  return id && propriedades ? { id, propriedades } : null;
+}
 function registros(corpo: Record<string, unknown>): Registro[] {
   if (!Array.isArray(corpo.results)) throw invalida();
   return corpo.results.map((x) => {
-    const o = objeto(x);
-    const id = idDe(o?.id);
-    const propriedades = objeto(o?.properties);
-    if (!id || !propriedades) throw invalida();
-    return { id, propriedades };
+    const r = registro(x);
+    if (!r) throw invalida();
+    return r;
   });
 }
 
@@ -264,18 +268,25 @@ export function bloqueadoNoHubspot(p: Record<string, unknown>): boolean {
 
 // Os contatos, com o que serve para casar e para bloquear. Contato pedido que não voltou fica fora do mapa, e quem usa
 // o mapa trata a falta como bloqueio. A normalização do e-mail e do perfil é do banco: aqui o valor vai como veio.
-export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal): Promise<Map<string, Contato>> {
+// lidos = os contatos que a pergunta já leu, guardados até o fim dela. Cada contato entra ali assim que é lido, e não no
+// fim: se o lote seguinte falha, ou se outro contato do mesmo lote veio fora do formato, a leitura cai, mas o bloqueio
+// que já chegou vale na leitura seguinte. O que já veio com o sinal continua com ele, mesmo que agora venha limpo.
+export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal, lidos: Map<string, Contato>): Promise<Map<string, Contato>> {
   const saida = new Map<string, Contato>();
   for (let i = 0; i < ids.length; i += LOTE_CONTATOS) {
     const lote = ids.slice(i, i + LOTE_CONTATOS);
     const pedidos = new Set(lote);
     const { corpo } = await h("lerContatos", { properties: PROPRIEDADES.contatos, propertiesWithHistory: [], inputs: lote.map((id) => ({ id })) }, sinal);
-    for (const r of registros(corpo)) {
-      if (!pedidos.has(r.id)) continue; // contato que ninguém pediu não entra
+    if (!Array.isArray(corpo.results)) throw invalida();
+    let serve = true;
+    for (const x of corpo.results) {
+      const r = registro(x);
+      if (!r) serve = false;
+      if (!r || !pedidos.has(r.id)) continue; // contato que ninguém pediu não entra
       const p = r.propriedades;
       // Os três sinais têm de vir na resposta, nem que vazios. Propriedade que sumiu do HubSpot (renomeada, arquivada)
-      // não é "sem bloqueio": é resposta que não serve, e a ferramenta não lê.
-      if (!SINAIS_DE_BLOQUEIO.every((s) => s in p)) throw invalida();
+      // não é "sem bloqueio": é resposta que não serve, e a ferramenta não lê. O contato fica guardado como bloqueado.
+      if (!SINAIS_DE_BLOQUEIO.every((s) => s in p)) serve = false;
       // Valor que não dá para conferir no banco (não é texto, é longo demais, ou são e-mails demais) não é ignorado:
       // o contato sai, como bloqueado.
       let semConferencia = false;
@@ -289,10 +300,11 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal)
       const emails = unicos([p.email, ...(typeof p.hs_additional_emails === "string" ? p.hs_additional_emails.split(";") : [p.hs_additional_emails])], 254);
       const linkedin = unicos([p.hs_linkedin_url, p.heyreachliurl, p.lemlistlinkedinurl, p.linkedin_profile_link], 400);
       if (emails.length > EMAILS_POR_CONTATO) semConferencia = true;
-      saida.set(r.id, {
-        id: r.id, emails: emails.slice(0, EMAILS_POR_CONTATO), linkedin, bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia,
-      });
+      const k: Contato = { id: r.id, emails: emails.slice(0, EMAILS_POR_CONTATO), linkedin, bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia };
+      saida.set(r.id, k);
+      lidos.set(r.id, lidos.get(r.id)?.bloqueadoNoHubspot ? { ...k, bloqueadoNoHubspot: true } : k);
     }
+    if (!serve) throw invalida();
   }
   return saida;
 }
@@ -499,10 +511,7 @@ export async function tarefasDoHubspot(dia: string | null, c: Contexto, teto: nu
     console.error(JSON.stringify({ ferramenta: "hubspot_tarefas", erro: "contatos_demais", contatos: aConferir, teto: TETO_DE_CONTATOS }));
     throw contatosDemais();
   }
-  const contatos = await lerContatos(c.hubspot, idsDeContato, sinal);
-  // Os contatos lidos ficam guardados até o fim da pergunta, antes de qualquer coisa que possa falhar. O que já veio com
-  // o sinal continua com ele, mesmo que a leitura de agora venha limpa.
-  for (const [id, k] of contatos) c.lidos.set(id, c.lidos.get(id)?.bloqueadoNoHubspot ? { ...k, bloqueadoNoHubspot: true } : k);
+  const contatos = await lerContatos(c.hubspot, idsDeContato, sinal, c.lidos);
   // Todos vão ao banco numa chamada só, também os que o HubSpot bloqueou, e com o sinal: é o banco que tira o outro
   // cadastro da mesma pessoa no HubSpot (a mesma pessoa duas vezes lá, uma com o opt-out e outra sem). Os que a pergunta
   // já leu vão junto: "as tarefas de hoje e as de amanhã" são duas leituras, e o cadastro bloqueado pode estar na outra.

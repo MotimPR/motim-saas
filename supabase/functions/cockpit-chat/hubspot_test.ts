@@ -52,7 +52,7 @@ const AGORA = Date.parse("2026-12-23T02:30:00Z"); // em São Paulo ainda é 22/1
 const CHAVE_HS = "chave-canario-0000-inventada";
 const NAO_LEU = "não deu para ler o HubSpot agora; diga que não conseguiu ler o HubSpot";
 const PARCIAL = "leitura parcial não vale como total";
-const DEMAIS = ["o HubSpot respondeu", "tarefas abertas demais", "diga que o HubSpot está no ar"];
+const DEMAIS = ["o HubSpot respondeu", "tarefas abertas demais", "esta leitura não foi feita", "diga que o HubSpot está no ar", "responda com o que as leituras anteriores trouxeram, se houve alguma"];
 const LEITURAS_DEMAIS = ["o HubSpot está no ar, mas são leituras demais para uma pergunta só", "diga o que ficou sem ler", "não diga que o HubSpot falhou"];
 const SEM_CHAVE = "o HubSpot não está ligado ao chat; diga que não conseguiu ler o HubSpot";
 const COM_O_BANCO = "responda com o que as outras ferramentas trazem do banco";
@@ -547,6 +547,54 @@ teste("hubspot filtro, duas leituras: o sinal lido antes não se perde, nem quan
   const guardados = new Map<string, Contato>();
   igual((await rodar("hubspot_tarefas", {}, m, BANCO, { lidos: guardados, conferencia: new Error("caiu") })).r.ok, false);
   igual([...guardados].map(([id, c]) => [id, c.bloqueadoNoHubspot]), [[C1, true], [C2, false], [C3, false], [C4, false]]);
+});
+
+teste("hubspot filtro, a leitura que cai: o opt-out que já tinha chegado vale na leitura seguinte da pergunta", async () => {
+  // o CB tem o opt-out e vem no 1º lote de hoje, com mais 120 contatos; o C1, limpo e com o mesmo e-mail, só amanhã
+  const muitos = Array.from({ length: 120 }, (_, i) => String(880040000 + i));
+  const m = (optout: string): Mundo => ({
+    ...mundo(),
+    tarefas: [
+      { id: T1, vence: "2026-12-22T12:00:00Z", tipo: "CALL", contatos: [CB] }, { id: T2, vence: "2026-12-23T12:00:00Z", tipo: "CALL", contatos: [C1] },
+      { id: T3, vence: "2026-12-23T13:00:00Z", tipo: "CALL", contatos: [C4] },
+      ...muitos.map((id, i): T => ({ id: String(770040000 + i), vence: "2026-12-22T13:00:00Z", tipo: "CALL", contatos: [id] })),
+    ],
+    contatos: [{ id: CB, email: "um@exemplo.test", optout }, { id: C1, email: "um@exemplo.test" }, { id: C4, email: "quatro@exemplo.test" }, ...muitos.map((id) => ({ id, email: `c${id}@exemplo.test` }))],
+  });
+  const banco: Banco = { ...BANCO, [CB]: BANCO[C1] };
+  const hoje: [string, unknown] = ["hubspot_tarefas", { dia: "2026-12-22" }], amanha: [string, unknown] = ["hubspot_tarefas", { dia: "2026-12-23" }];
+  const FALHAS: Record<string, () => Response | Error> = {
+    "429": () => json(429, {}), "502": () => json(502, {}), "rede": () => new Error("caiu"), "sem a lista": () => json(200, { status: "COMPLETE" }), "contato sem id": () => json(200, { results: [{ properties: {} }] }),
+  };
+  for (const passos of [[chama(hoje, amanha)], [chama(hoje), chama(amanha)]]) {
+    const ver = async (optout: string, falha?: () => Response | Error) => {
+      let lotes = 0;
+      const x = await conversa([...passos, texto("Pronto.")], m(optout), banco, { ...queLiga(banco), falha: (rota) => rota === "lerContatos" && ++lotes === 2 ? falha?.() : undefined });
+      const rs = passos.length === 1 ? x.resultados(1) : [x.resultados(1)[0], x.resultados(2)[0]];
+      return { erros: rs.map((r) => r.is_error), nome: x.pedidos.some((p) => JSON.stringify(p.mensagens).includes(UM.nome)), pessoas: x.gravados[0].conta.pessoas };
+    };
+    for (const [nome, falha] of Object.entries(FALHAS)) {
+      const onde = `${nome}, em ${passos.length} rodada(s)`;
+      // a leitura de hoje cai no 2º lote; a de amanhã dá certo, sem a pessoa que pediu para não ser abordada
+      igual(await ver("true", falha), { erros: [true, false], nome: false, pessoas: [12] }, onde);
+      // o controle: sem o opt-out, com a mesma falha, a pessoa aparece
+      igual(await ver("false", falha), { erros: [true, false], nome: true, pessoas: [11, 12] }, onde + ", sem o opt-out");
+    }
+    igual(await ver("true"), { erros: [false, false], nome: false, pessoas: [12] }, "sem falha nenhuma");
+  }
+
+  // num lote só: um contato fora do formato derruba a leitura, venha antes ou depois do que tem o opt-out, e os outros ficam guardados
+  const props = (p: Record<string, unknown>) => ({ email: null, hs_additional_emails: null, hs_linkedin_url: null, heyreachliurl: null, lemlistlinkedinurl: null, linkedin_profile_link: null, hs_email_optout: null, quer_conversar_com_a_motim: null, rd_base_legal: null, ...p });
+  const comOptout = { id: C1, properties: props({ email: "um@exemplo.test", hs_email_optout: "true" }) }, limpo = { id: C2, properties: props({ email: "dois@exemplo.test" }) };
+  const { rd_base_legal: _, ...semBase } = props({ email: "tres@exemplo.test" });
+  for (const [torto, guardado] of [[{ id: C3 }, []], [{ properties: props({}) }, []], [{ id: C3, properties: semBase }, [[C3, true]]]] as [J, [string, boolean][]][]) {
+    for (const results of [[torto, comOptout, limpo], [comOptout, limpo, torto]]) {
+      const lidos = new Map<string, Contato>();
+      const x = await rodar("hubspot_tarefas", {}, mundo(), BANCO, { lidos, falha: (rota) => rota === "lerContatos" ? json(200, { results }) : undefined });
+      igual([x.r.ok, x.r.texto.includes(NAO_LEU), x.b.chamadas.length], [false, true, 0]);
+      igual([...lidos].map(([id, c]) => [id, c.bloqueadoNoHubspot]).sort(), [[C1, true], [C2, false], ...guardado], JSON.stringify(torto).slice(0, 60));
+    }
+  }
 });
 
 teste("hubspot filtro, o sinal: o contato com o sinal do HubSpot tira a tarefa, diga o banco o que disser", () => {
