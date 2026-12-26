@@ -50,8 +50,8 @@ def simultaneos(sql, b, quais=SIMULTANEOS):
     def corrida(preparo, um, dois, conta, espera):
         """A segunda só começa com a primeira segurando a transação, que só fecha com a segunda presa ou acabada."""
         e.psql(f"truncate teste.acabou; select teste.zera(); {preparo}", b, checar=True)
-        sessoes = (f"begin;\nselect 'R ' || {um};\n" + t.esperar(f"{t.PRESA} or exists (select 1 from teste.acabou)") + "commit;",
-                   t.esperar(t.SEGURANDO) + f"begin;\nselect 'R ' || {dois};\ninsert into teste.acabou values (1);\ncommit;")
+        sessoes = (f"begin;\nselect 'R ' || ({um})::text;\n" + t.esperar(f"{t.PRESA} or exists (select 1 from teste.acabou)") + "commit;",
+                   t.esperar(t.SEGURANDO) + f"begin;\nselect 'R ' || ({dois})::text;\ninsert into teste.acabou values (1);\ncommit;")
         with ThreadPoolExecutor(2) as fila:
             saidas = list(fila.map(lambda q: e.psql(q, b, "-At"), sessoes))
         achado = " / ".join([m for x in saidas for m in re.findall(r"R (.+)", x.stdout)] + [e.psql(conta, b, "-At").stdout.strip()])
