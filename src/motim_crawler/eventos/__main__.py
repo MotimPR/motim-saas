@@ -76,19 +76,23 @@ def _relatar_banco(resposta: dict, leitura: carga.Leitura, saida: TextIO) -> Non
         if resposta[resultado]:
             lista = f": ids {_faixas(int(i['id']) for i in resposta[resultado])}" if resultado in ("excluido", "repetido") else ""
             print(f"  {len(resposta[resultado])} {texto}{lista}", file=saida)
-    novos: dict[str, list[int]] = {}
-    for item in resposta["novo"]:
-        arquivo, linha = leitura.origens[item["linha"] - 1]
-        novos.setdefault(arquivo, []).append(linha)
-    for arquivo, linhas in novos.items():
-        print(f"  novos em {arquivo}: linhas {_faixas(linhas)}", file=saida)
+    continua = [item for resultado in RESULTADOS for item in resposta[resultado] if item.get("continua")]
+    for texto, itens in (("novos", resposta["novo"]), ("com outro link ou data nova, no evento que já estava,", continua)):
+        por_arquivo: dict[str, list[tuple[int, int]]] = {}
+        for item in itens:
+            arquivo, linha = leitura.origens[item["linha"] - 1]
+            por_arquivo.setdefault(arquivo, []).append((linha, int(item["id"])))
+        for arquivo, achados in por_arquivo.items():
+            ids = f" (ids {_faixas(i for _, i in achados)})" if itens is continua else ""
+            print(f"  {texto} em {arquivo}: linhas {_faixas(n for n, _ in achados)}{ids}", file=saida)
     for item in resposta["atualizado"] + resposta["mantido"]:
         if item.get("ficou"):
             campos = ", ".join(item["ficou"])
             print(f"  o arquivo traz outro valor, e ficou o do banco: id {int(item['id'])}, {origem(item)}: {campos}", file=saida)
     if resposta["fora_do_arquivo"] and not resposta["recusado"]:
         fora = [int(i) for i in resposta["fora_do_arquivo"]]
-        print(f"  {len(fora)} de cargas anteriores fora do arquivo, sem mudança: ids {_faixas(fora)}", file=saida)
+        print(f"  {len(fora)} de cargas anteriores fora do arquivo, sem mudança: ids {_faixas(fora)}\n"
+              "    se um deles é o mesmo evento de outro, refaça no outro o que alguém corrigiu e exclua o que saiu do arquivo", file=saida)
     for item in resposta["recusado"]:
         print(f"  recusado: {origem(item)} ({item['erro']})", file=saida)
 
@@ -121,6 +125,9 @@ def _carregar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte:
         gravado = resposta.get("gravado") is True
         print("no banco, gravado:" if gravado else "no banco, sem gravar:", file=saida)
         _relatar_banco(resposta, leitura, saida)
+        if gravado and api.sem_resposta:
+            print("  aviso: uma tentativa anterior ficou sem resposta e pode ter gravado; se gravou, os números acima são os da carga de novo, "
+                  "e a lista dos novos é a do --no-banco de antes", file=saida)
         if resposta["recusado"]:
             print("erro: o banco recusou linhas, e nada foi gravado", file=erro)
             return SAIDA_FALHA

@@ -317,7 +317,7 @@ python -I banco_central/testes/eventos/ensaio.py mutantes
 
 ### A carga da base (`eventos.carregar_eventos` e `python -m motim_crawler.eventos`)
 
-A `saas_eventos_2_carga` (em `a_aplicar/`) cria a rota da carga, só para a `service_role`, e a `eventos.cargas`, que diz de que linha do arquivo veio cada evento. A `service_role` não ganha mais nada: não lê os eventos nem as tabelas. Os dois arquivos da base ficam **fora do repositório** (ele é público).
+A `saas_eventos_2_carga` (em `a_aplicar/`) cria a rota da carga, só para a `service_role`; a `eventos.cargas`, que diz de que linha do arquivo veio cada evento; e a `eventos.marcas`, que diz que valores são da carga. A `service_role` não ganha mais nada: não lê os eventos nem as tabelas. Os dois arquivos da base ficam **fora do repositório** (ele é público).
 
 ```bash
 python -m motim_crawler.eventos carregar --base <fora-do-repo>/eventos_brasil.csv --sem-data <fora-do-repo>/semdata.txt               # simulação, sem conexão
@@ -327,13 +327,18 @@ python -m motim_crawler.eventos carregar --base ... --sem-data ... --gravar     
 
 - **Tudo ou nada:** a carga é uma chamada só. Uma linha recusada pelo banco, e nada fica gravado; a saída diz o arquivo, a linha e a regra.
 - **Não duplica:** a chave é o nome, o link e o ano, como estão no arquivo, e não muda quando alguém corrige o evento. Quando a chave muda, a linha continua o mesmo evento em dois casos: só o link mudou, ou a data ficou mais exata (o evento sem data ganhou uma, ou o mês virou dia), no mesmo ano. O que não veio por carga é o mesmo evento se tiver o mesmo nome, data e cidade, e nele a carga só preenche o que está vazio.
-- **O que entra como novo sem ser:** o evento que mudou de nome na origem, ou de link e de dia ao mesmo tempo. A linha que perde a data também: ela passa a ser a edição que falta. O antigo fica no banco. A saída diz a linha de cada novo e os ids dos eventos que saíram do arquivo: é por aí que se acha o duplicado, para excluir um dos dois.
+- **O que entra como novo sem ser:** o evento que mudou de nome na origem, ou de link e, junto, de dia ou de grafia da cidade. A linha que perde a data também: ela passa a ser a edição que falta. O antigo fica no banco. A saída diz a linha de cada novo e os ids dos eventos que saíram do arquivo: é por aí que se acha o duplicado.
+- **Dos dois duplicados, exclua o que saiu do arquivo**, depois de refazer no outro o que alguém tinha corrigido. Se o excluído for o outro, a linha do arquivo fica excluída com ele, e o que sobrou não recebe mais nada da carga. `eventos.restaurar_evento` desfaz.
+- **Duas linhas do mesmo evento:** muda o evento a que está ligada a ele há mais tempo; a outra só preenche o que está vazio. Se a primeira sai do arquivo, a outra passa a mudar o evento. Se as duas passam a dizer outra data ou outra cidade, viram dois eventos.
 - **Sair do arquivo não tira do banco.** A carga nunca exclui: só avisa.
 - **Não apaga correção:** a carga só muda o campo que ainda está como ela deixou e em que nenhuma pessoa mexeu, pela história. Data, lugar, segmento e porta são grupos: corrigido um campo, a carga não mexe nos outros do grupo. A saída diz os campos em que ficou o valor do banco.
 - **Vazio no arquivo não apaga**, com uma exceção: se o dia, a cidade, o segmento ou a porta mudou, o resto do grupo que a linha não traz é do valor antigo, e sai (dia novo sem fim, cidade nova sem local). A linha que perdeu o dia, a cidade, o segmento ou a porta não mexe no grupo.
-- **Excluído não volta**, e a mudança que deixaria um evento repetido de outro, pela mesma regra da correção, não entra. Nos dois casos a saída dá o id. Dois eventos de mesmo nome que trocam de data entre si ficam como estão, e a troca é à mão.
-- **A saída** traz contagens, ids, números de linha e nomes de campo, nunca o nome de um evento. Código 1 é falha sem nada gravado. Código 3 é falha depois de gravar, ou sem resposta que diga se gravou: confira com `--no-banco`.
-- **Tempo:** a base inteira levou de 5 a 20 s numa máquina ocupada, e a API corta em 8 s o comando sem limite próprio. A rota tem o dela, de 30 s. Se passar disso, a saída diz `57014` e nada fica gravado. Enquanto a carga roda, quem lê não espera. Quem corrige um evento espera, e depois de 8 s recebe erro e precisa repetir.
+- **Excluído não volta**, e a mudança que deixaria um evento repetido de outro, pela mesma regra da correção, não entra. Nos dois casos a saída dá o id. Dois eventos de mesmo nome que trocam de data entre si ficam como estão, e a troca é à mão. A linha de um evento excluído, ou que ficaria repetido, passa para o outro igual a ela que estiver em uso.
+- **A ordem das linhas no arquivo não muda o resultado.**
+- **Edição seguinte de um evento sem data:** a linha sem data não diz o ano. Se uma pessoa pôs o dia no evento, no ano seguinte a linha continua ligada a ele, e a edição que falta tem de ser incluída à mão.
+- **Pedido de uma pessoa para apagar um texto:** além do roteiro da `saas_eventos_1`, sempre tire o texto do arquivo e marque o campo, para nenhuma carga escrever nele. O comando está no cabeçalho da migração.
+- **A saída** traz contagens, ids, números de linha e nomes de campo, nunca o nome de um evento. Código 1 é falha sem nada gravado. Código 3 é falha depois de gravar, ou em que alguma tentativa ficou sem resposta que diga se gravou: confira com `--no-banco`. Se uma tentativa ficou sem resposta e a seguinte deu certo, a saída avisa: os números são os da segunda, e a lista dos novos é a do `--no-banco` de antes.
+- **Tempo:** a base inteira levou de 5 a 25 s numa máquina ocupada, e a API corta em 8 s o comando sem limite próprio. A rota tem o dela, de 45 s. Se passar disso, a saída diz `57014` e nada fica gravado. Enquanto a carga roda, quem lê não espera. Quem corrige um evento espera, e depois de 8 s recebe erro e precisa repetir.
 - **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
 
 ```bash

@@ -5,6 +5,7 @@ create or replace function teste.zera() returns void language plpgsql as $$
 begin
   perform teste.dono();
   delete from eventos.cargas;
+  delete from eventos.marcas;
   delete from eventos.mudancas;
   delete from eventos.eventos;
 end $$;
@@ -29,16 +30,43 @@ create function teste.id(p_nome text) returns text language sql as $$ select min
 create function teste.campo(p_nome text, p_campo text) returns text language sql as $$
   select string_agg(coalesce(to_jsonb(e) ->> p_campo, 'nulo'), '|' order by e.id) from eventos.eventos e where e.nome = p_nome;
 $$;
+-- Tudo o que está gravado, para saber se uma carga mudou alguma coisa
+create function teste.foto() returns text language sql as $$
+  select md5(string_agg(x::text, '|' order by x::text)) from (select e::text from eventos.eventos e union all select m::text from eventos.mudancas m
+    union all select c::text from eventos.cargas c union all select m::text from eventos.marcas m) x;
+$$;
+-- O roteiro do pedido de uma pessoa: o dono do banco apaga o campo e a história dele
+create function teste.apaga(p_nome text, p_campo text) returns void language plpgsql as $$
+begin
+  execute format('update eventos.eventos set %I = null where nome = %L', p_campo, p_nome);
+  delete from eventos.mudancas where campos ? p_campo;
+end $$;
+
+-- Carrega a base, corrige o evento e carrega o arquivo na ordem dita: "data cidade organizador /link" de cada evento, na ordem dos ids da base e depois das datas
+create function teste.na_ordem(p_x jsonb, p_ordem text) returns text language plpgsql as $$
+declare v bigint;
+begin
+  perform teste.zera();
+  perform teste.carrega(p_x -> 'base');
+  v := coalesce((select max(e.id) from eventos.eventos e), 0);
+  if p_x ? 'corrige' then
+    perform teste.corrige(v::text, p_x -> 'corrige');
+  end if;
+  perform teste.carrega((select jsonb_agg(p_x -> 'arquivo' -> (o.i::int - 1) order by o.n) from string_to_table(p_ordem, ' ') with ordinality o(i, n) where p_x -> 'arquivo' -> (o.i::int - 1) is not null));
+  return (select string_agg(concat_ws(' ', coalesce(e.inicio::text, 'sem data'), e.cidade, e.organizador, substring(e.link from '/[^/]*$')), ' + ' order by e.id > v, e.inicio, e.cidade) from eventos.eventos e);
+end $$;
 
 -- a1: a migração não traz evento; a tabela nova não dá privilégio a ninguém, com RLS ligada e forçada
 do $c$ declare f text := ''; n int; begin
-  f := f || teste.v(not exists (select 1 from eventos.eventos) and not exists (select 1 from eventos.cargas), 'a base não nasceu vazia');
+  f := f || teste.v(not exists (select 1 from eventos.eventos) and not exists (select 1 from eventos.cargas) and not exists (select 1 from eventos.marcas), 'a base não nasceu vazia');
   select count(*) into n from pg_class c, unnest(array['public', 'anon', 'authenticated', 'service_role']) r(papel),
          unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) p(priv)
    where c.relnamespace = 'eventos'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f') and has_table_privilege(r.papel, c.oid, p.priv);
   f := f || teste.v(n = 0, n || ' privilégios de tabela sobrando');
   select count(*) into n from pg_class c where c.relnamespace = 'eventos'::regnamespace and c.relkind = 'r' and c.relrowsecurity and c.relforcerowsecurity;
-  f := f || teste.v(n = 3, n || ' de 3 tabelas com RLS ligada e forçada');
+  f := f || teste.v(n = 4, n || ' de 4 tabelas com RLS ligada e forçada');
+  select count(*) into n from unnest(array['public', 'anon', 'authenticated', 'service_role']) r(papel), unnest(array['USAGE', 'SELECT', 'UPDATE']) p(priv) where has_sequence_privilege(r.papel, 'eventos.cargas_vez_seq', p.priv);
+  f := f || teste.v(n = 0, n || ' privilégios de sequência sobrando');
   f := f || teste.v(not exists (select 1 from pg_policies where schemaname = 'eventos'), 'há regra de RLS');
   perform teste.anota('a1', f);
 end $c$;
@@ -56,11 +84,11 @@ do $c$ declare f text := ''; n int; s text; begin
           or p.prosecdef <> (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute')));
   f := f || teste.v(n = 0, n || ' funções sem o search_path fixo, rota sem security definer ou peça interna com ele');
   -- sem limite próprio, a carga da base inteira fica com o da API, de 8 s
-  f := f || teste.v((select 'statement_timeout=30s' = any (p.proconfig) from pg_proc p where p.oid = 'eventos.carregar_eventos(jsonb, boolean)'::regprocedure), 'a rota ficou sem o limite de tempo dela');
+  f := f || teste.v((select 'statement_timeout=45s' = any (p.proconfig) from pg_proc p where p.oid = 'eventos.carregar_eventos(jsonb, boolean)'::regprocedure), 'a rota ficou sem o limite de tempo dela');
   f := f || teste.v(has_schema_privilege('service_role', 'eventos', 'USAGE') and not has_schema_privilege('service_role', 'eventos', 'CREATE'), 'a service_role não entra, ou cria, no esquema');
   f := f || teste.v(not (has_schema_privilege('anon', 'eventos', 'USAGE') or has_schema_privilege('public', 'eventos', 'USAGE')), 'anon ou public entra no esquema');
   f := f || teste.v(teste.carrega('[]', true, 'ana@motim.cc') = '42501' and teste.carrega('[]', true, 'anon') = '42501', 'a conta logada ou o anon carrega');
-  f := f || teste.v(teste.faz('service_role', 'select count(*) from eventos.listar_eventos()') = '42501' and teste.faz('service_role', 'select count(*) from eventos.cargas') = '42501', 'a service_role lê os eventos');
+  f := f || teste.v(teste.faz('service_role', 'select count(*) from eventos.listar_eventos()') = '42501' and teste.faz('service_role', 'select count(*) from eventos.cargas') = '42501' and teste.faz('service_role', 'select count(*) from eventos.marcas') = '42501', 'a service_role lê os eventos');
   perform teste.anota('a2', f);
 end $c$;
 
@@ -72,14 +100,14 @@ do $c$ declare f text := ''; j jsonb; g jsonb; s text; begin perform teste.zera(
          "porta_situacao": "aberta", "porta_link": "https://alfa.exemplo.com/palestre", "prazo": "2027-01-15", "porta_conferida_em": "2026-12-20"}';
   s := teste.carrega(jsonb_build_array(j, '{"nome": "Evento Beta", "link": "https://beta.exemplo.com"}'::jsonb, '{"nome": "Evento Gama", "link": "https://gama.exemplo.com", "previsto": "2027-05"}'::jsonb));
   f := f || teste.v(teste.conta(s) = 'novo 3' and (s::jsonb ->> 'gravado')::boolean, 'a carga devolveu: ' || s);
-  f := f || teste.v(s::jsonb -> 'novo' = (select jsonb_agg(jsonb_build_object('linha', n, 'id', e.id) order by n) from (select e.id, row_number() over (order by e.id) n from eventos.eventos e) e), 'as linhas e os ids não são os dos eventos: ' || s);
+  f := f || teste.v(s::jsonb -> 'novo' = (select jsonb_agg(jsonb_build_object('linha', n, 'id', teste.id(x)::bigint) order by n) from unnest(array['Evento Alfa', 'Evento Beta', 'Evento Gama']) with ordinality o(x, n)), 'as linhas e os ids não são os dos eventos: ' || s);
   select to_jsonb(e) into g from eventos.eventos e where e.nome = 'Evento Alfa';
   f := f || teste.v(g @> j and g -> 'fontes' = j -> 'fontes' and g -> 'outros_segmentos' = j -> 'outros_segmentos', 'gravou: ' || g::text);
   select jsonb_strip_nulls(to_jsonb(e)) - 'id' into g from eventos.eventos e where e.nome = 'Evento Beta';
   f := f || teste.v(g = '{"nome": "Evento Beta", "link": "https://beta.exemplo.com", "perfil": "mercado", "fontes": [], "outros_segmentos": [], "acompanhado": false}', 'inventou valor: ' || g::text);
   f := f || teste.v(teste.campo('Evento Gama', 'previsto') = '2027-05', 'a previsão não ficou');
   f := f || teste.v((select count(*) = 3 and bool_and(m.tipo = 'inclusao' and m.por is null and m.por_email is null) from eventos.mudancas m), 'a história da inclusão está errada');
-  f := f || teste.v(not exists (select 1 from eventos.cargas c where c::text ~* 'alfa|beta|gama|paulo'), 'a tabela da carga guarda texto do evento');
+  f := f || teste.v(not exists (select 1 from eventos.cargas c where c::text ~* 'alfa|beta|gama|paulo') and not exists (select 1 from eventos.marcas m where m::text ~* 'alfa|beta|gama|paulo'), 'as tabelas da carga guardam texto do evento');
   perform teste.anota('b1', f);
 end $c$;
 
@@ -89,7 +117,7 @@ do $c$ declare f text := ''; j jsonb; s text; begin perform teste.zera();
   foreach s in array array[teste.carrega(j, false), teste.carrega(j, null), teste.faz('service_role', format('select eventos.carregar_eventos(%L)', j))] loop
     f := f || teste.v(teste.conta(s) = 'novo 2' and not (s::jsonb ->> 'gravado')::boolean, 'a simulação devolveu: ' || s);
   end loop;
-  f := f || teste.v(not exists (select 1 from eventos.eventos) and not exists (select 1 from eventos.cargas) and not exists (select 1 from eventos.mudancas), 'a simulação gravou');
+  f := f || teste.v(not exists (select 1 from eventos.eventos) and not exists (select 1 from eventos.cargas) and not exists (select 1 from eventos.marcas) and not exists (select 1 from eventos.mudancas), 'a simulação gravou');
   perform teste.carrega(j);
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"local": "Centro B"}'), teste.linha(3)), false);
   f := f || teste.v(teste.conta(s) = 'atualizado 1, novo 1' and teste.campo('Evento 1', 'local') = 'Centro A' and teste.id('Evento 3') is null, 'a segunda simulação: ' || s);
@@ -101,10 +129,10 @@ do $c$ declare f text := ''; j jsonb; s text; antes text; begin perform teste.ze
   j := jsonb_build_array(teste.linha(1), teste.linha(2, '{"outros_segmentos": ["Saúde"], "segmento": "Educação"}'), teste.linha(3, '{"inicio": null, "fim": null, "previsto": "2027-05"}'),
                          teste.linha(4, '{"inicio": null, "fim": null, "cidade": null}'));
   perform teste.carrega(j);
-  select md5(string_agg(x::text, '|' order by x::text)) into antes from (select e::text from eventos.eventos e union all select m::text from eventos.mudancas m union all select c::text from eventos.cargas c) x;
+  antes := teste.foto();
   s := teste.carrega(j);
   f := f || teste.v(teste.conta(s) = 'igual 4', 'a segunda carga: ' || s);
-  f := f || teste.v(antes = (select md5(string_agg(x::text, '|' order by x::text)) from (select e::text from eventos.eventos e union all select m::text from eventos.mudancas m union all select c::text from eventos.cargas c) x), 'a segunda carga mudou o banco');
+  f := f || teste.v(antes = teste.foto(), 'a segunda carga mudou o banco');
   perform teste.anota('b3', f);
 end $c$;
 
@@ -214,7 +242,126 @@ do $c$ declare f text := ''; s text; j jsonb; begin perform teste.zera();
   perform teste.carrega(jsonb_build_array(teste.linha(5, '{"inicio": "2027-05-20", "fim": null}'), teste.linha(6)));
   f := f || teste.v(teste.campo('Evento 5', 'inicio') = '2027-05-20' and teste.campo('Evento 5', 'data_origem') = 'nulo', 'ficou a origem da previsão');
   f := f || teste.v(teste.campo('Evento 6', 'inicio') = '2027-04-10' and teste.campo('Evento 6', 'data_origem') = 'nulo', 'ficou a origem de quem não tinha data');
+  -- uma pessoa corrigiu só a UF: a cidade é a mesma, e o local novo entra. Tirou a cidade: o local novo é de outra, e não entra
+  perform teste.carrega(jsonb_build_array(teste.linha(7), teste.linha(8)));
+  perform teste.corrige(teste.id('Evento 7'), '{"uf": "PB"}');
+  perform teste.corrige(teste.id('Evento 8'), '{"cidade": null}');
+  s := teste.carrega(jsonb_build_array(teste.linha(7, '{"local": "Centro B"}'), teste.linha(8, '{"local": "Centro B"}')));
+  f := f || teste.v(concat_ws(' ', teste.campo('Evento 7', 'cidade'), teste.campo('Evento 7', 'uf'), teste.campo('Evento 7', 'local')) = 'Recife PB Centro B', 'a UF corrigida prendeu o local: ' || s);
+  f := f || teste.v(concat_ws(' ', teste.campo('Evento 8', 'cidade'), teste.campo('Evento 8', 'local')) = 'nulo Centro A', 'o local entrou sem a cidade: ' || s);
   perform teste.anota('c6', f);
+end $c$;
+
+-- c7: o texto apagado a pedido de uma pessoa não volta com a mesma carga, seja quem for que o escreveu
+do $c$ declare f text := ''; s text; j jsonb; begin
+  -- incluído à mão com a observação; escrito por uma pessoa onde a carga não trazia nada; e da outra linha do mesmo evento
+  perform teste.zera();
+  perform teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife", "observacao": "Fala de Fulana"}');
+  perform teste.carrega(jsonb_build_array(teste.linha(2)));
+  perform teste.corrige(teste.id('Evento 2'), '{"observacao": "Fala de Fulana"}');
+  j := jsonb_build_array(teste.linha(1, '{"observacao": "Palestra de Fulana"}'), teste.linha(2, '{"observacao": "Palestra de Fulana"}'), teste.linha(3), teste.linha(3, '{"link": "https://exemplo.com/b", "observacao": "Palestra de Fulana"}'));
+  perform teste.carrega(j);
+  f := f || teste.v(concat_ws('|', teste.campo('Evento 1', 'observacao'), teste.campo('Evento 2', 'observacao'), teste.campo('Evento 3', 'observacao')) = 'Fala de Fulana|Fala de Fulana|Palestra de Fulana', 'não estava escrito antes do pedido');
+  perform teste.apaga('Evento ' || n, 'observacao') from generate_series(1, 3) n;
+  s := teste.carrega(j);
+  f := f || teste.v(concat_ws('|', teste.campo('Evento 1', 'observacao'), teste.campo('Evento 2', 'observacao'), teste.campo('Evento 3', 'observacao')) = 'nulo|nulo|nulo', 'trouxe de volta o texto: ' || s);
+  f := f || teste.v(not exists (select 1 from eventos.mudancas m where m::text like '%Fulana%'), 'a história voltou a ter o texto');
+  -- também se a carga só viu o evento excluído, ou parado por ser igual a outro
+  perform teste.zera();
+  perform teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife", "observacao": "Fala de Fulana"}');
+  perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''cancelado'')', teste.id('Evento 1')));
+  perform teste.carrega(jsonb_build_array(teste.linha(2)));
+  perform teste.corrige(teste.id('Evento 2'), '{"observacao": "Fala de Fulana"}');
+  perform teste.inclui('{"nome": "Evento 2", "inicio": "2027-05-20"}');
+  j := jsonb_build_array(teste.linha(1, '{"observacao": "Palestra de Fulana"}'), teste.linha(2, '{"observacao": "Palestra de Fulana", "inicio": "2027-05-20", "fim": null}'));
+  s := teste.carrega(j);
+  f := f || teste.v(teste.conta(s) = 'excluido 1, repetido 1', 'o excluído e o parado: ' || s);
+  perform teste.apaga('Evento ' || n, 'observacao') from generate_series(1, 2) n;
+  perform teste.faz('ana@motim.cc', format('select eventos.restaurar_evento(%s)', teste.id('Evento 1')));
+  perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', (select max(e.id) from eventos.eventos e where e.nome = 'Evento 2')));
+  s := teste.carrega(j);
+  f := f || teste.v(teste.conta(s) = 'atualizado 2' and teste.campo('Evento 1', 'observacao') = 'nulo' and teste.campo('Evento 2', 'observacao') = 'nulo|nulo', 'depois de restaurado, o texto voltou: ' || s);
+  -- escrito e apagado entre duas cargas, a carga não viu: é o que o passo da marca, no roteiro, resolve
+  perform teste.zera();
+  perform teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife", "observacao": "Fala de Fulana"}');
+  perform teste.carrega(jsonb_build_array(teste.linha(2)));
+  perform teste.apaga('Evento ' || n, 'observacao') from generate_series(1, 2) n;
+  insert into eventos.marcas select teste.id('Evento ' || n)::bigint, '{"observacao": ""}' from generate_series(1, 2) n
+    on conflict (evento_id) do update set marcas = marcas.marcas || excluded.marcas;
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"observacao": "Palestra de Fulana"}'), teste.linha(2, '{"observacao": "Palestra de Fulana", "local": "Centro B"}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 2' and teste.campo('Evento 1', 'observacao') = 'nulo' and teste.campo('Evento 2', 'observacao') = 'nulo' and teste.campo('Evento 2', 'local') = 'Centro B', 'o passo da marca não segurou, ou soltou os outros campos: ' || s);
+  perform teste.anota('c7', f);
+end $c$;
+
+-- c8: duas linhas do mesmo evento. Muda o evento a que está ligada há mais tempo; a que fica sozinha passa a mudar; as que se separam
+-- viram dois eventos
+do $c$ declare f text := ''; s text; a jsonb; b jsonb; j jsonb; antes text; begin
+  a := teste.linha(1); b := teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B", "modalidade": "online"}');
+  -- a segunda só preenche o que está vazio, e de novo não muda nada, em qualquer ordem
+  foreach j in array array[jsonb_build_array(a, b), jsonb_build_array(b, a)] loop
+    perform teste.zera();
+    perform teste.carrega(jsonb_build_array(a));
+    s := teste.carrega(j);
+    f := f || teste.v(teste.conta(s) = 'atualizado 1, igual 1' and teste.disse(s, 'atualizado') = 'id ' || teste.id('Evento 1') || ': link, organizador' and teste.campo('Evento 1', 'modalidade') = 'online' and teste.campo('Evento 1', 'organizador') = 'Entidade A', 'a segunda linha: ' || s);
+    antes := teste.foto();
+    s := teste.carrega(j);
+    f := f || teste.v(teste.conta(s) = 'igual 1, mantido 1' and antes = teste.foto(), 'as duas de novo: ' || s);
+    -- a primeira segue mudando o evento, e a segunda não: nem o que ela mesma preencheu
+    s := teste.carrega(jsonb_build_array(b || '{"modalidade": "hibrido", "organizador": "Entidade C"}', a || '{"organizador": "Entidade D"}'));
+    f := f || teste.v(teste.campo('Evento 1', 'organizador') = 'Entidade D' and teste.campo('Evento 1', 'modalidade') = 'online', 'quem muda o evento: ' || s);
+  end loop;
+  -- a linha de outro evento, ligada há mais tempo, não tira a vez de quem muda este
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(3)));
+  perform teste.carrega(jsonb_build_array(a));
+  s := teste.carrega(jsonb_build_array(teste.linha(3), a || '{"organizador": "Entidade D"}'));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1, igual 1' and teste.campo('Evento 1', 'organizador') = 'Entidade D', 'a linha de outro evento tirou a vez: ' || s);
+  -- a primeira saiu do arquivo: a que ficou traz a data nova, o link e o resto
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(a));
+  perform teste.carrega(jsonb_build_array(a, b));
+  s := teste.carrega(jsonb_build_array(b || '{"inicio": "2027-05-20", "fim": null, "local": "Centro B"}'));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and concat_ws(' ', teste.campo('Evento 1', 'inicio'), teste.campo('Evento 1', 'link'), teste.campo('Evento 1', 'organizador'), teste.campo('Evento 1', 'local')) = '2027-05-20 https://exemplo.com/b Entidade B Centro B', 'congelou com a linha que ficou: ' || s);
+  -- uma das duas mudou de data, ou de cidade: são dois eventos, e o corrigido fica no da primeira
+  foreach j in array array['{"inicio": "2027-05-20", "fim": null}'::jsonb, '{"cidade": "Natal", "uf": "RN"}'] loop
+    perform teste.zera();
+    perform teste.carrega(jsonb_build_array(a, b));
+    perform teste.corrige(teste.id('Evento 1'), '{"organizador": "Entidade Certa"}');
+    s := teste.carrega(jsonb_build_array(b || j, a));
+    antes := teste.foto();
+    f := f || teste.v((select count(*) = 2 and count(*) filter (where e.organizador = 'Entidade Certa' and e.inicio = '2027-04-10' and e.cidade = 'Recife') = 1 from eventos.eventos e) and jsonb_array_length(s::jsonb -> 'novo') = 1 and s::jsonb -> 'fora_do_arquivo' = '[]', 'não separou ' || j::text || ': ' || s);
+    s := teste.carrega(jsonb_build_array(a, b || j));
+    f := f || teste.v(antes = teste.foto(), 'separados, mudou de novo: ' || s);
+  end loop;
+  -- as duas concordam, e foi uma pessoa que mudou a data, ou a cidade: segue um evento só. Excluído, também não volta por uma delas
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(a, b));
+  perform teste.corrige(teste.id('Evento 1'), '{"inicio": "2027-06-01", "fim": null, "cidade": "Olinda"}');
+  s := teste.carrega(jsonb_build_array(a, b));
+  f := f || teste.v((select count(*) = 1 from eventos.eventos) and s::jsonb -> 'novo' = '[]', 'separou o que uma pessoa corrigiu: ' || s);
+  perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''cancelado'')', teste.id('Evento 1')));
+  s := teste.carrega(jsonb_build_array(a, b || '{"inicio": "2027-05-20", "fim": null}'));
+  f := f || teste.v(teste.conta(s) = 'excluido 2', 'o excluído voltou pela segunda linha: ' || s);
+  -- a linha que veio com a data e a cidade que uma pessoa pôs é do evento dela, e continua sendo
+  foreach j in array array['{"cidade": "Olinda"}'::jsonb, '{"inicio": "2027-04-11"}'] loop
+    perform teste.zera();
+    perform teste.carrega(jsonb_build_array(a));
+    perform teste.corrige(teste.id('Evento 1'), j);
+    perform teste.carrega(jsonb_build_array(a, b || j));
+    antes := teste.foto();
+    s := teste.carrega(jsonb_build_array(a, b || j));
+    f := f || teste.v((select count(*) = 1 from eventos.eventos) and antes = teste.foto(), 'a linha do que uma pessoa pôs ' || j::text || ': ' || s);
+  end loop;
+  -- e, se só ela ficar no arquivo, o que ninguém corrigiu ainda muda
+  s := teste.carrega(jsonb_build_array(b || '{"inicio": "2027-04-11", "organizador": "Entidade C"}'));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.campo('Evento 1', 'organizador') = 'Entidade C' and teste.campo('Evento 1', 'inicio') = '2027-04-11', 'congelou depois da data corrigida: ' || s);
+  -- duas sem data, com o mesmo nome: cada uma fica com a data dela
+  perform teste.zera();
+  j := '{"inicio": null, "fim": null, "cidade": null, "uf": null, "local": null}';
+  perform teste.carrega(jsonb_build_array(teste.linha(1, j), teste.linha(1, j || '{"link": "https://exemplo.com/b"}')));
+  s := teste.carrega(jsonb_build_array(a, b || '{"inicio": "2027-09-10", "fim": null}'));
+  f := f || teste.v((select string_agg(e.inicio::text, ' ' order by e.inicio) = '2027-04-10 2027-09-10' from eventos.eventos e), 'a data de uma das duas se perdeu: ' || s);
+  perform teste.anota('c8', f);
 end $c$;
 
 -- d1: o evento que uma pessoa excluiu não volta, venha ele da carga ou da inclusão à mão
@@ -238,8 +385,10 @@ end $c$;
 do $c$ declare f text := ''; s text; begin perform teste.zera();
   perform teste.inclui('{"nome": "EVENTO 1", "inicio": "2027-04-10", "cidade": "Natal"}');
   perform teste.inclui('{"nome": "EVENTO 1", "inicio": "2027-04-10", "cidade": "recife", "organizador": "Entidade Certa"}');
-  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"modalidade": "presencial"}')));
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"modalidade": "presencial", "data_origem": "site oficial"}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 1' and (select count(*) = 2 from eventos.eventos), 'a primeira carga: ' || s);
+  f := f || teste.v(concat_ws(' ', teste.campo('EVENTO 1', 'fim'), teste.campo('EVENTO 1', 'data_origem'), teste.campo('EVENTO 1', 'uf'), teste.campo('EVENTO 1', 'local'))
+    = 'nulo|2027-04-12 nulo|site oficial nulo|PE nulo|Centro A', 'o fim, a origem, a UF ou o local não entrou: ' || s);
   f := f || teste.v(concat_ws(' ', teste.campo('EVENTO 1', 'modalidade'), teste.campo('EVENTO 1', 'organizador'), teste.campo('EVENTO 1', 'cidade'), teste.campo('EVENTO 1', 'link'))
     = 'nulo|presencial nulo|Entidade Certa Natal|recife https://exemplo.com/evento|https://exemplo.com/evento', 'preencheu errado');
   perform teste.corrige((select max(e.id)::text from eventos.eventos e), '{"inicio": "2027-08-01"}');
@@ -323,7 +472,7 @@ do $c$ declare f text := ''; s text; sd jsonb := '{"inicio": null, "fim": null, 
 end $c$;
 
 -- d6: o que não é continuação entra como novo, e a resposta diz que linhas são e que eventos ficaram fora do arquivo
-do $c$ declare f text := ''; s text; j jsonb; sd jsonb := '{"inicio": null, "fim": null, "cidade": null, "uf": null, "local": null}'; begin perform teste.zera();
+do $c$ declare f text := ''; s text; v bigint; j jsonb; sd jsonb := '{"inicio": null, "fim": null, "cidade": null, "uf": null, "local": null}'; begin perform teste.zera();
   -- a linha sem data segue no arquivo: a outra, com data, é outro evento
   perform teste.carrega(jsonb_build_array(teste.linha(1, sd)));
   s := teste.carrega(jsonb_build_array(teste.linha(1, sd), teste.linha(1, '{"link": "https://exemplo.com/b"}')));
@@ -352,9 +501,10 @@ do $c$ declare f text := ''; s text; j jsonb; sd jsonb := '{"inicio": null, "fim
   -- duas datas para uma linha sem data: fica com ela a do mesmo link, e a outra é nova. A que só mudou de link acha a dela primeiro
   perform teste.zera();
   perform teste.carrega(jsonb_build_array(teste.linha(1, sd), teste.linha(2, sd), teste.linha(2, '{"link": "https://exemplo.com/2a", "cidade": null}')));
+  v := (select e.id from eventos.eventos e where e.nome = 'Evento 2' and e.inicio is null);
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-09-10", "fim": null}'), teste.linha(1), teste.linha(2, '{"link": "https://exemplo.com/2b", "cidade": null}'), teste.linha(2, '{"link": "https://exemplo.com/2c", "inicio": "2027-09-10", "fim": null, "cidade": null}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 3, novo 1' and s::jsonb -> 'novo' -> 0 ->> 'linha' = '1' and teste.campo('Evento 1', 'inicio') = '2027-04-10|2027-09-10', 'a linha errada ficou com o sem data: ' || s);
-  f := f || teste.v(teste.campo('Evento 2', 'inicio') = '2027-09-10|2027-04-10' and teste.campo('Evento 2', 'link') = 'https://exemplo.com/2c|https://exemplo.com/2b', 'trocou o sem data pelo de link novo');
+  f := f || teste.v((select string_agg(e.inicio || ' ' || e.link || ' ' || (e.id = v)::text, ' ' order by e.inicio) = '2027-04-10 https://exemplo.com/2b false 2027-09-10 https://exemplo.com/2c true' from eventos.eventos e where e.nome = 'Evento 2'), 'trocou o sem data pelo de link novo');
   -- entre dois do mesmo mês, o da mesma cidade; e o do mês antes do que só tem o ano
   perform teste.zera();
   j := teste.linha(1, '{"inicio": null, "fim": null, "previsto": "2027-04", "cidade": null, "uf": null, "local": null}');
@@ -363,7 +513,7 @@ do $c$ declare f text := ''; s text; j jsonb; sd jsonb := '{"inicio": null, "fim
   perform teste.carrega(jsonb_build_array(j, teste.linha(1, '{"link": "https://exemplo.com/r", "inicio": null, "fim": null, "previsto": "2027-04", "cidade": "Natal"}'),
                                           teste.linha(1, '{"link": "https://exemplo.com/s", "inicio": null, "fim": null, "previsto": "2027-05", "cidade": "Natal"}'), teste.linha(1, '{"link": "https://exemplo.com/t", "inicio": null, "fim": null, "previsto": "2027", "cidade": "Natal"}')));
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/novo", "cidade": "Natal"}')));
-  f := f || teste.v(teste.conta(s) = 'atualizado 1' and (select string_agg(coalesce(e.inicio::text, e.previsto), ' ' order by e.id) = '2027-06 2027-04-10 2027-05 2027' from eventos.eventos e), 'não achou o da mesma cidade e do mesmo mês: ' || s);
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and (select string_agg(coalesce(e.inicio::text, e.previsto) || substring(e.link from '/[^/]*$'), ' ' order by e.link) = '2027-06/1 2027-04-10/novo 2027-05/s 2027/t' from eventos.eventos e), 'não achou o da mesma cidade e do mesmo mês: ' || s);
   perform teste.anota('d6', f);
 end $c$;
 
@@ -398,6 +548,100 @@ do $c$ declare f text := ''; s text; a jsonb; b jsonb; j jsonb; begin
   s := teste.carrega(jsonb_build_array(a || '{"inicio": "2027-08-01", "fim": "2027-08-02"}', b || '{"inicio": "2027-04-10", "fim": "2027-04-12"}', teste.linha(2)));
   f := f || teste.v(teste.conta(s) = 'novo 1, repetido 2' and (s::jsonb ->> 'gravado')::boolean, 'a troca entre os dois: ' || s);
   perform teste.anota('d7', f);
+end $c$;
+
+-- d8: a linha que ficaria com um evento repetido, ou com um excluído, passa para o igual a ela que está em uso, se ele não vai mudar
+do $c$ declare f text := ''; s text; antes text; v bigint; w bigint; sd jsonb := '{"inicio": null, "fim": null, "cidade": null, "uf": null, "local": null}'; begin
+  -- em vigia; uma pessoa viu a data e incluiu à mão; o arquivo traz a data
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1, sd)));
+  v := teste.id('Evento 1'); w := teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife", "organizador": "Entidade Certa"}');
+  s := teste.carrega(jsonb_build_array(teste.linha(1)));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.disse(s, 'atualizado') = 'id ' || w || ': link, organizador' and s::jsonb -> 'fora_do_arquivo' = to_jsonb(array[v]), 'o incluído à mão não recebeu a linha: ' || s);
+  f := f || teste.v(teste.campo('Evento 1', 'inicio') = 'nulo|2027-04-10' and teste.campo('Evento 1', 'uf') = 'nulo|PE' and not s::jsonb -> 'atualizado' -> 0 ? 'continua', 'mexeu no que não devia: ' || s);
+  antes := teste.foto();
+  s := teste.carrega(jsonb_build_array(teste.linha(1)));
+  f := f || teste.v(teste.conta(s) = 'mantido 1' and antes = teste.foto() and s::jsonb -> 'fora_do_arquivo' = to_jsonb(array[v]), 'de novo: ' || s);
+  -- o mesmo, com o em vigia excluído pela pessoa, antes da carga
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1, sd)));
+  perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', teste.id('Evento 1')));
+  w := teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife"}');
+  s := teste.carrega(jsonb_build_array(teste.linha(1)));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.disse(s, 'atualizado') = 'id ' || w || ': link' and s::jsonb -> 'fora_do_arquivo' = '[]', 'ficou com o excluído: ' || s);
+  antes := teste.foto();
+  s := teste.carrega(jsonb_build_array(teste.linha(1)));
+  f := f || teste.v(teste.conta(s) = 'mantido 1' and antes = teste.foto(), 'o excluído, de novo: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"local": "Centro B"}')));
+  f := f || teste.v(teste.campo('Evento 1', 'local') = 'Centro A|Centro B' or teste.campo('Evento 1', 'local') = 'nulo|Centro B', 'não segue mais o em uso: ' || s);
+  -- excluído um de dois iguais, depois de a linha já ser dele: passa para o que ficou
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1)));
+  w := teste.inclui('{"nome": "Evento 1", "inicio": "2027-05-20", "cidade": "Recife"}');
+  perform teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": null}')));
+  perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', teste.id('Evento 1')));
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": null}')));
+  f := f || teste.v(teste.disse(s, 'atualizado') = 'id ' || w || ': link', 'a linha ficou com o excluído: ' || s);
+  -- quem ocupa a data vai sair dela nesta carga: a linha espera, e fica com o evento que já era o dela
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1, sd), teste.linha(1, '{"link": "https://exemplo.com/b"}')));
+  v := (select e.id from eventos.eventos e where e.inicio is null);
+  s := teste.carrega(jsonb_build_array(teste.linha(1), teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-08-01", "fim": null}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 2' and (select e.inicio = '2027-04-10' and e.link = 'https://exemplo.com/1' from eventos.eventos e where e.id = v), 'tomou o evento que ia mudar: ' || s);
+  -- quem ocupa a data quer sair e não pode: o excluído não toma o lugar dele, nem depois que ele sai
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1), teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-03-01", "fim": null}')));
+  perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''não interessa'')', (select e.id from eventos.eventos e where e.link = 'https://exemplo.com/1')));
+  perform teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b"}')));
+  w := teste.inclui('{"nome": "Evento 1", "inicio": "2027-05-20", "cidade": "Recife"}');
+  s := teste.carrega(jsonb_build_array(teste.linha(1), teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-05-20", "fim": null}')));
+  f := f || teste.v(teste.conta(s) = 'excluido 1, repetido 1', 'o excluído tomou o lugar de quem quer sair: ' || s);
+  perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', w));
+  s := teste.carrega(jsonb_build_array(teste.linha(1), teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-05-20", "fim": null}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1, excluido 1', 'o excluído voltou: ' || s);
+  -- a linha nova na data de quem quer sair espera: se ele sai, ela entra; se não sai, ela fica de fora, com aviso
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1)));
+  perform teste.inclui('{"nome": "Evento 1", "inicio": "2027-05-20"}');
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": null}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}')));
+  antes := teste.foto();
+  f := f || teste.v(teste.conta(s) = 'repetido 2' and (select count(*) = 2 from eventos.eventos), 'a linha nova ficou com o evento que quer sair: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": null}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}')));
+  f := f || teste.v(teste.conta(s) = 'repetido 2' and antes = teste.foto(), 'as duas à espera, de novo: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": null}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}'),
+                                       teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-05-20", "fim": null, "cidade": "Natal", "uf": "RN"}')));
+  antes := teste.foto();
+  f := f || teste.v(teste.conta(s) = 'atualizado 2, novo 1' and (select string_agg(concat_ws(' ', e.inicio, e.cidade, e.organizador), ' + ' order by e.id) = '2027-05-20 Recife Entidade A + 2027-05-20 Natal Entidade A + 2027-04-10 Recife Entidade C' from eventos.eventos e), 'as três linhas: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}'), teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-05-20", "fim": null, "cidade": "Natal", "uf": "RN"}'),
+                                       teste.linha(1, '{"inicio": "2027-05-20", "fim": null}')));
+  f := f || teste.v(antes = teste.foto(), 'as três linhas, de novo: ' || s);
+  perform teste.anota('d8', f);
+end $c$;
+
+-- d9: a ordem das linhas do arquivo não muda o resultado, também quando mais de uma serve ao mesmo evento
+do $c$ declare f text := ''; r text[]; x jsonb; sd jsonb := '{"inicio": null, "fim": null, "cidade": null, "uf": null, "local": null}'; begin
+  for x in select * from jsonb_array_elements(jsonb_build_array(
+    -- o sem data vira a edição de 2027 e a de 2028, do mesmo link: a mais próxima fica com o corrigido
+    jsonb_build_object('base', jsonb_build_array(teste.linha(1, sd)), 'corrige', '{"organizador": "Entidade Certa"}'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"inicio": "2028-03-01", "fim": null}'), teste.linha(1, '{"inicio": "2027-03-01", "fim": null}')),
+      'fica', '2027-03-01 Recife Entidade Certa /1 + 2028-03-01 Recife Entidade A /1'),
+    -- uma pessoa pôs a cidade no sem data: fica com ele a linha da mesma cidade, e a data que ela pôs vale do mesmo jeito
+    jsonb_build_object('base', jsonb_build_array(teste.linha(1, sd)), 'corrige', '{"cidade": "Recife"}'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/n", "cidade": "Natal", "uf": "RN"}'), teste.linha(1, '{"link": "https://exemplo.com/r", "inicio": "2027-09-10", "fim": null}')),
+      'fica', '2027-09-10 Recife Entidade A /r + 2027-04-10 Natal Entidade A /n'),
+    jsonb_build_object('base', jsonb_build_array(teste.linha(1, sd)), 'corrige', '{"inicio": "2027-09-10"}'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/n"}'), teste.linha(1, '{"link": "https://exemplo.com/r", "inicio": "2027-09-10", "fim": null}')),
+      'fica', '2027-09-10 Recife Entidade A /r + 2027-04-10 Recife Entidade A /n'),
+    -- a cidade de uma pessoa com uma linha só, de outra cidade: não é a continuação
+    jsonb_build_object('base', jsonb_build_array(teste.linha(1, sd)), 'corrige', '{"cidade": "Natal"}'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/r"}')),
+      'fica', 'sem data Natal Entidade A /1 + 2027-04-10 Recife Entidade A /r'),
+    -- três do mesmo nome e dia, uma sem cidade: ela é de uma das outras duas
+    jsonb_build_object('base', '[]'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"cidade": null, "uf": null, "organizador": "Entidade X"}'), teste.linha(1, '{"link": "https://exemplo.com/r"}'), teste.linha(1, '{"link": "https://exemplo.com/n", "cidade": "Natal", "uf": "RN"}')),
+      'conta', 2),
+    -- duas novas para a que saiu, e duas novas do mesmo evento
+    jsonb_build_object('base', jsonb_build_array(teste.linha(1)), 'arquivo', jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B"}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}')), 'conta', 1),
+    jsonb_build_object('base', '[]'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"organizador": "Entidade B"}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}')), 'conta', 1))) loop
+    r := array(select distinct teste.na_ordem(x, o) from unnest(array['1 2 3', '3 2 1', '2 3 1', '2 1 3']) o);
+    f := f || teste.v(cardinality(r) = 1 and (r[1] = x ->> 'fica' or cardinality(string_to_array(r[1], ' + ')) = (x ->> 'conta')::int), 'a ordem mudou, ou não ficou como devia: ' || array_to_string(r, ' // '));
+  end loop;
+  perform teste.anota('d9', f);
 end $c$;
 
 -- e1: uma linha recusada e nada entra; a resposta diz a linha e a regra, sem o texto do evento

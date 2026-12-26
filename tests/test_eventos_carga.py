@@ -16,7 +16,7 @@ import pytest
 from clipping_falso import AMBIENTE, CHAVE, URL
 from motim_crawler.eventos import carga
 from motim_crawler.eventos.__main__ import main
-from motim_crawler.http import RespostaHttp
+from motim_crawler.http import FalhaRede, RespostaHttp
 
 RAIZ = Path(__file__).resolve().parents[1]
 COLUNAS = ["Evento", "Início", "Fim", "Mês", "Cidade", "UF", "Local", "Modalidade", "Segmento", "Outros segmentos", "Formato", "Perfil",
@@ -146,6 +146,16 @@ def test_so_a_edicao_seguinte_responde_pela_lista_sem_data(tmp_path, data, junto
     assert (len(leitura.eventos), leitura.ja_na_base) == ((1, 1) if juntos else (2, 0))
 
 
+@pytest.mark.parametrize("edicao, conhecida", [
+    ("3 e 4/05/26, Recife", 2026), ("05/26", 2026), ("maio de 2026", 2026), ("Rua A, 9000, 1/05/2026", 2026), ("1/05/2026, sala 2719", 2026),
+    ("30/12/25 a 2/01/26", 2026), ("1/12/2025 e 05/26", 2026), ("26/05/2025", 2025),
+])
+def test_o_ano_da_ultima_edicao_sai_de_qualquer_formato(tmp_path, edicao, conhecida):
+    for ano, juntos in ((conhecida, 0), (conhecida + 1, 1)):
+        base = _arquivos(tmp_path, {"Início": f"{ano}-04-10", "Fim": ""}, sem_data=f"Evento Alfa|{edicao}|Sem data|https://oficial.exemplo.test/\n")
+        assert carga.ler(*base).ja_na_base == juntos, (edicao, ano)
+
+
 def test_entre_duas_edicoes_a_lista_vai_para_a_seguinte(tmp_path):
     lista = "Evento Alfa|1/05/2026, Recife|Sem data|https://oficial.exemplo.test/\n"
     leitura = carga.ler(*_arquivos(tmp_path, {"Início": "2026-05-01", "Fim": ""}, {}, sem_data=lista))
@@ -235,17 +245,19 @@ def test_gravar_grava_uma_vez_e_confere(tmp_path):
 
 def test_a_saida_diz_onde_olhar_e_nunca_o_evento(tmp_path):
     fora = [{"linha": n, "id": i} for n, i in ((1, 7), (2, 8), (3, 11), (4, 5), (5, 6), (6, 9), (8, 10))]
-    banco = BancoFalso(novo=[], igual=[], atualizado=[fora[0] | {"ficou": ["fim", "inicio"]}, fora[1]], mantido=[fora[2] | {"ficou": ["organizador"]}],
-                       excluido=fora[3:5], repetido=[fora[5]], fora_do_arquivo=[40, 2, 41, 42])
+    banco = BancoFalso(novo=[], igual=[], atualizado=[fora[0] | {"ficou": ["fim", "inicio"]}, fora[1] | {"continua": True}], mantido=[fora[2] | {"ficou": ["organizador"], "continua": True}],
+                       excluido=fora[3:5], repetido=[fora[5]], fora_do_arquivo=[40, 2, 41, 44, 42])
     banco.troca["novo"] = [{"linha": 7, "id": 12}, fora[6], {"linha": 10, "id": 13}, {"linha": 9, "id": 14}]
     codigo, saida, erro = _rodar(_arquivos(tmp_path, *({"Evento": f"Evento Alfa {n}"} for n in range(9))), "--no-banco", banco=banco)
     assert (codigo, erro) == (0, "") and saida.split("sem gravar:\n")[1] == (
         "  4 novos\n  2 atualizados\n  1 com o valor do banco mantido\n  2 excluídos por uma pessoa, que não voltam: ids 5 a 6\n"
         "  1 que ficariam iguais a outro evento, sem mudança: ids 9\n"
         "  novos em base.csv: linhas 8 a 10\n  novos em semdata.txt: linhas 1\n"
+        "  com outro link ou data nova, no evento que já estava, em base.csv: linhas 3 a 4 (ids 8, 11)\n"
         "  o arquivo traz outro valor, e ficou o do banco: id 7, base.csv, linha 2: fim, inicio\n"
         "  o arquivo traz outro valor, e ficou o do banco: id 11, base.csv, linha 4: organizador\n"
-        "  4 de cargas anteriores fora do arquivo, sem mudança: ids 2, 40 a 42\n")
+        "  5 de cargas anteriores fora do arquivo, sem mudança: ids 2, 40 a 42, 44\n"
+        "    se um deles é o mesmo evento de outro, refaça no outro o que alguém corrigiu e exclua o que saiu do arquivo\n")
     assert not re.search(r"Alfa|Vigia|Recife|exemplo\.test", saida + erro)
 
 
@@ -302,6 +314,46 @@ def test_falha_da_api_diz_se_gravou(tmp_path, opcao, antes, status, codigo_api, 
         return RespostaHttp(status, {}, json.dumps({"code": codigo_api}).encode())
     codigo, _, erro = _rodar(_arquivos(tmp_path, {}), opcao, banco=api)
     assert (codigo, erro.splitlines()[1].split(". Confira")[0]) == fim and codigo_api in erro and len(falhas) == pedidos
+
+
+@pytest.mark.parametrize("respostas, fim", [
+    # a primeira pode ter gravado sem conseguir responder: a recusa da segunda não diz que nada foi gravado
+    ([504, (500, "57014")], NAO_SE_SABE), ([504, 401], NAO_SE_SABE), ([None, 404], NAO_SE_SABE), ([429, None, (500, "57014")], NAO_SE_SABE),
+    ([None, None, None], NAO_SE_SABE), ([429, 504, 429], NAO_SE_SABE), ([504, 429, 429], NAO_SE_SABE),
+    # recusado a cada tentativa
+    ([429, 401], NAO_GRAVOU), ([429, 429, 429], NAO_GRAVOU), ([429, (500, "57014")], NAO_GRAVOU),
+])
+def test_falhas_diferentes_a_cada_tentativa(tmp_path, respostas, fim):
+    faltam = list(respostas)
+
+    def api(req):
+        falha = faltam.pop(0)
+        if falha is None:
+            raise FalhaRede("tempo esgotado")
+        status, codigo_api = falha if isinstance(falha, tuple) else (falha, "X")
+        return RespostaHttp(status, {}, json.dumps({"code": codigo_api}).encode())
+    codigo, _, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=api)
+    assert (codigo, erro.splitlines()[1].split(". Confira")[0]) == fim and not faltam
+    faltam = list(respostas)
+    assert _rodar(_arquivos(tmp_path, {}), "--no-banco", banco=api)[0] == 1  # simular nunca grava
+
+
+@pytest.mark.parametrize("primeira, avisa", [(504, True), (None, True), (429, False)])
+def test_gravou_so_na_segunda_resposta_avisa_que_os_numeros_podem_ser_da_repeticao(tmp_path, primeira, avisa):
+    banco, falhou = BancoFalso(), []
+
+    def api(req):
+        if falhou:
+            return banco(req)
+        falhou.append(req)
+        if primeira != 429:
+            banco(req)  # gravou, e a resposta se perdeu
+        if primeira is None:
+            raise FalhaRede("tempo esgotado")
+        return RespostaHttp(primeira, {}, b"{}")
+    codigo, saida, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=api)
+    assert (codigo, erro) == (0, "") and ("uma tentativa anterior ficou sem resposta" in saida) is avisa
+    assert ("2 iguais" if avisa else "2 novos") in saida and saida.endswith("conferido: a mesma carga de novo não muda nada\n")
 
 
 def test_erro_da_api_sai_so_com_o_codigo(tmp_path):

@@ -104,10 +104,13 @@ def evento_da_base(linha: dict[str, str]) -> dict:
     return {campo: valor for campo, valor in evento.items() if valor}
 
 
+_ANO = re.compile(r"\b20([0-9]{2})\b|/([0-9]{2})\b(?!/)")  # 3/05/2026, maio de 2026 e 05/26
+
+
 def _edicao_seguinte(evento: dict, edicao: str) -> bool:
     """Se o evento da base é de um ano depois da última edição conhecida, ou sem data: a edição passada não responde pela que falta."""
     ano = (evento.get("inicio") or evento.get("previsto") or "")[:4]
-    return not ano or ano > max(re.findall(r"\b20[0-9]{2}\b", edicao), default="")
+    return not ano or ano > max((f"20{longo or curto}" for longo, curto in _ANO.findall(edicao)), default="")
 
 
 def _linhas_da_base(caminho: Path) -> list[tuple[int, dict[str, str]]]:
