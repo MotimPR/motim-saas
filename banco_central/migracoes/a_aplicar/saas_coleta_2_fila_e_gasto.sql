@@ -285,7 +285,7 @@ begin
 exception when others then return null;
 end $$;
 
--- A forma canônica do endereço; o que a clipping.url_canonica recusa (host com acento, espaço no meio) vira nulo, e a matéria
+-- A forma canônica do endereço; o que a clipping.url_canonica recusa (site que começa com acento, espaço no meio) vira nulo, e a matéria
 -- entra como link a completar: um endereço torto não pode impedir de gravar uma resposta que já foi paga.
 create function coleta_interno.canonica_ou_nula(p text) returns text language plpgsql immutable set search_path = pg_catalog, pg_temp as $$
 begin
@@ -438,7 +438,8 @@ begin
        where q.janelas = 'mensal' and e.janela_inicio + n * interval '1 month' <= e.janela_fim
       union all
       select e.janela_inicio, e.janela_fim where q.janelas = 'unica') j
-   where q.estudo_id = e.id and not exists (select 1 from coleta.tarefas t where t.consulta_id = q.id);
+   where q.estudo_id = e.id and not exists (select 1 from coleta.tarefas t where t.consulta_id = q.id)
+   order by q.id, j.de;  -- a fila anda pelo id: na ordem em que o estudo foi pedido, e não na que o banco escolher
   if not exists (select 1 from coleta.tarefas t where t.estudo_id = e.id) then
     raise exception 'coleta: o estudo % não tem o que buscar (sem consulta)', p_estudo using errcode = '22023';
   end if;
@@ -1004,7 +1005,9 @@ begin
                 coalesce(v_data not between e.janela_inicio and e.janela_fim, false))
         returning id into v_achado;
       else
-        update coleta.achados h set publicado_em = coalesce(h.publicado_em, v_data) where h.id = v_achado and h.publicado_em is null and v_data is not null;
+        -- a data que faltava chega agora, e com ela se sabe se a matéria é do período
+        update coleta.achados h set publicado_em = v_data, fora_da_janela = v_data not between e.janela_inicio and e.janela_fim
+         where h.id = v_achado and h.publicado_em is null and v_data is not null;
       end if;
       insert into coleta.achado_ocorrencias (achado_id, chamada_id, posicao) values (v_achado, c.id, i.pos) on conflict do nothing;
       v_n := v_n + 1;

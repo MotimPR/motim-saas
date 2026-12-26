@@ -198,6 +198,9 @@ M = [
     # as travas da aplicação
     ("aplica duas vezes", "t1", None, ("if to_regclass('coleta.chamadas') is not null then", "if false then")),
     ("aplica sem a parte 1", "t2", None, ("if to_regclass('coleta.tarefas') is null or to_regprocedure('coleta.iniciar(bigint)') is null then", "if false then")),
+    ("a fila não segue a ordem do pedido", "g4", "coleta.planejar", ("order by q.id, j.de;", "order by q.id desc, j.de;")),
+    ("a data que chega depois não tira a matéria de fora do período", "n12", FECHAR, ("set publicado_em = v_data, fora_da_janela = v_data not between e.janela_inicio and e.janela_fim", "set publicado_em = v_data")),
+    ("a data que volta troca a que já estava", "n12", FECHAR, ("where h.id = v_achado and h.publicado_em is null and v_data is not null;", "where h.id = v_achado and v_data is not null;")),
     ("aplica com papel que a RLS barra", "t3", None, ("if not (select r.rolbypassrls or r.rolsuper from pg_catalog.pg_roles r where r.rolname = current_user) then", "if false then")),
     ("aproveita um papel que já existia", "t4", None, ("if exists (select 1 from pg_catalog.pg_roles where rolname = 'coleta_robo') then", "if false then")),
     ("aplica sem a função do clipping", "t5", None, ("if to_regnamespace('clipping') is not null and to_regprocedure('clipping.url_canonica(text)') is null then", "if false then")),

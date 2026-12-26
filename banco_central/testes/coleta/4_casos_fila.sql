@@ -293,7 +293,7 @@ do $c$ declare f text := ''; e bigint; j jsonb; p jsonb; c1 jsonb; c2 jsonb; t b
   f := f || teste.v((select count(*) from coleta.tarefas) = 2, 'planejar de novo duplicou tarefa');
   f := f || teste.v((j ->> 'chamadas_max')::int = 24 and (j ->> 'custo_maximo_usd')::numeric = 4.80 and (j ->> 'custo_esperado_usd')::numeric = 1.00,
                     'a conta da estimativa: ' || j::text);
-  f := f || teste.v(teste.cod('postgres', format($q$insert into coleta.tarefas (estudo_id, chave, fornecedor, operacao, consulta_id) select estudo_id, chave, fornecedor, operacao, consulta_id from coleta.tarefas where estudo_id = %s limit 1$q$, e)) = '23505',
+  f := f || teste.v(teste.cod('postgres', format($q$insert into coleta.tarefas (estudo_id, chave, fornecedor, operacao, consulta_id, paginas_max) select estudo_id, chave, fornecedor, operacao, consulta_id, paginas_max from coleta.tarefas where estudo_id = %s limit 1$q$, e)) = '23505',
                     'a tabela aceitou tarefa de chave repetida');
   perform teste.sou('aprova@motim.cc'); perform coleta.aprovar(e, (j ->> 'estimativa')::bigint, 4.80);
   perform teste.sou('pede@motim.cc'); perform coleta.iniciar(e); perform teste.dono();
@@ -660,7 +660,7 @@ do $c$ declare f text := ''; e bigint; j jsonb; r0 record; r1 record; m smallint
   select * into r1 from coleta.resultado(e) where marca_ordem = 1;
   select marcas into m from coleta.listar_achados(e) where titulo = 'As duas marcas juntas';
   perform teste.dono();
-  f := f || teste.v(r0.materias = 2 and r0.completo and r1.materias = 1 and r1.completo, 'as contagens por marca');
+  f := f || teste.v(r0.materias = 2 and r0.completo and r1.materias = 1 and r1.completo, 'as contagens por marca: ' || to_jsonb(r0)::text || to_jsonb(r1)::text);
   f := f || teste.v(m = '{0,1}', 'a matéria comum não ficou ligada às duas marcas: ' || coalesce(m::text, 'nulo'));
   f := f || teste.v((select situacao from coleta.estudos where id = e) = 'concluido', 'o estudo não concluiu');
   perform teste.anota('g4', f);
@@ -1042,7 +1042,7 @@ exception when others then perform teste.anota('n4', 'erro: ' || sqlerrm); end $
 
 -- n5: 12 meses são no máximo 12 buscas por consulta, comece no dia que começar, sem buraco, sem sobreposição e sem sobra; um dia a
 --     mais que 12 meses não entra
-do $c$ declare f text := ''; e bigint; d date; ate date; q text := '[{"marca": 0, "termo": "marca alfa", "tipo": "nome", "busca": "noticias", "janelas": "mensal", "paginas": 1}]'; r record; begin
+do $c$ declare f text := ''; e bigint; d date; ate date; q jsonb := '[{"marca": 0, "termo": "marca alfa", "tipo": "nome", "busca": "noticias", "janelas": "mensal", "paginas": 1}]'; r record; begin
   perform teste.zera();
   foreach d in array array['2026-01-01', '2026-01-21', '2026-01-29', '2026-01-30', '2026-01-31', '2025-08-31', '2026-12-31', '2024-02-29', '2023-03-01']::date[] loop
     ate := (d + interval '1 year')::date - 1;
@@ -1130,18 +1130,31 @@ do $c$ declare f text := ''; a bigint; b bigint; e bigint; s bigint; p jsonb; c 
       ('coleta_robo', format('select coleta_interno.fechar_chamada(%s, %L, %L, 0.10)', c ->> 'chamada', p ->> 'token', 'ok'))) v(quem, q) loop
     f := f || teste.v(teste.msg(x.quem, x.q) like 'P0002 coleta: falta a linha de coleta.config%', x.q || ': ' || coalesce(teste.msg(x.quem, x.q), 'passou'));
   end loop;
-  f := f || teste.v(teste.cod('pede@motim.cc', format('select coleta.parar(%s)', e)) is null and (select situacao from coleta.estudos where id = e) = 'parado', 'parar não funcionou sem a config');
+  f := f || teste.v(teste.cod('pede@motim.cc', format('select coleta.parar(%s)', e)) is null, 'parar deu erro sem a config');
+  f := f || teste.v((select situacao from coleta.estudos where id = e) = 'parado', 'parar não parou o estudo sem a config');
   perform teste.anota('n9', f);
 exception when others then perform teste.anota('n9', 'erro: ' || sqlerrm); end $c$;
 
--- n10: endereço que a forma canônica recusa (acento no nome do site, espaço no meio) não derruba a resposta paga: a matéria entra sem link
+-- n10: endereço que a forma canônica recusa (site que começa com acento, espaço no meio) não derruba a resposta paga: a matéria entra sem link
 do $c$ declare f text := ''; e bigint; j jsonb; begin perform teste.zera();
   e := teste.estudo(1, 1);
-  j := teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Site com acento", "url": "https://jornalágua.example/m"},
+  j := teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Site com acento", "url": "https://água.example/m"},
     {"veiculo": "Jornal B", "titulo": "Espaço no meio", "url": "https://jornalb.example :80/m"}, {"veiculo": "Jornal C", "titulo": "Com link", "url": "https://jornalc.example/m"}]');
   f := f || teste.v(j ->> 'desfecho' = 'lido' and (select count(*) = 3 and count(url) = 1 from coleta.achados), 'a resposta com endereço torto: ' || j::text);
   perform teste.anota('n10', f);
 exception when others then perform teste.anota('n10', 'erro: ' || sqlerrm); end $c$;
+
+-- n12: a matéria chegou sem data, e a data veio numa busca seguinte: se for de fora do período, ela sai da contagem
+do $c$ declare f text := ''; e bigint; j jsonb; r record; begin perform teste.zera();
+  e := teste.estudo(3, 1);
+  j := teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Sem data", "url": "https://jornala.example/v"}, {"veiculo": "Jornal B", "titulo": "Sem data também", "url": "https://jornalb.example/d"}]');
+  j := teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Sem data", "url": "https://jornala.example/v", "publicado_em": "2019-05-10"}, {"veiculo": "Jornal B", "titulo": "Sem data também", "url": "https://jornalb.example/d", "publicado_em": "2026-05-10"}]');
+  j := teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Sem data", "url": "https://jornala.example/v", "publicado_em": "2026-05-10"}]');
+  perform teste.sou('le@motim.cc'); select * into r from coleta.resultado(e) x where x.marca_ordem = 0; perform teste.dono();
+  f := f || teste.v(r.materias = 1 and r.fora_da_janela = 1 and r.completo, 'a matéria antiga entrou na contagem: ' || to_jsonb(r)::text);
+  f := f || teste.v((select min(publicado_em) = '2019-05-10' and max(publicado_em) = '2026-05-10' from coleta.achados), 'a data gravada');
+  perform teste.anota('n12', f);
+exception when others then perform teste.anota('n12', 'erro: ' || sqlerrm); end $c$;
 
 -- n11: o custo dito no envio já parou o estudo uma vez: com estimativa e OK novos, o fechamento com o mesmo custo não o para de
 --      novo; com custo ainda maior, para
