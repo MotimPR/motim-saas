@@ -16,7 +16,7 @@
 --   cockpit.decidir_ligacao_de_vagas(p_id, p_decisao, p_situacao_lida, p_observacao)
 --                                             grava a decisão e devolve o id da ligação.
 -- As três funções ficam no esquema cockpit, que já está exposto na API (o padrão é o da cockpit.ler_sinais() e das
--- escritas da cockpit_8). Nenhuma visão, política ou grant de tabela. Nada do que já existe no banco_central muda.
+-- escritas da cockpit_8). As três têm a configuração igual à das funções mais novas. Nenhuma visão, política ou grant de tabela. Nada do que já existe no banco_central muda.
 --
 -- Quem lê: todo membro do SaaS (saas.e_membro()).
 -- Quem decide: quem é membro e está na lista (decisão do growth de 25/12/2026, no MOT-581: são pessoas escolhidas, e o
@@ -148,7 +148,7 @@ returns boolean
 language sql
 stable
 security invoker
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 as $f$
   select coalesce((select saas.e_membro()), false)
      and exists (select 1 from auth.users u join banco_central.s16_quem_decide_ligacao q on q.email = lower(u.email)
@@ -167,7 +167,7 @@ returns table (ligacoes jsonb)
 language plpgsql
 stable
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 set timezone = 'America/Sao_Paulo'  -- os dias que saem são os de São Paulo
 as $f$
 declare
@@ -240,7 +240,7 @@ returns bigint
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = pg_catalog, pg_temp
 set lock_timeout = '3s'  -- a espera pela carga, ou por outra gravação, acaba antes dos 8 s do papel authenticated
 as $f$
 declare

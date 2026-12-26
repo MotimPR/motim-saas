@@ -264,6 +264,9 @@ def outro_dono(sql, b):
 
 LER, DECIDIR, PODE = "cockpit.ler_ligacoes_de_vagas(text)", "cockpit.decidir_ligacao_de_vagas(bigint, text, text, text)", "cockpit.pode_decidir_ligacao_de_vagas()"
 TODOS = "from public, anon, authenticated, service_role;"
+CAMINHO_DA_LEITURA = "security definer\nset search_path = pg_catalog, pg_temp\nset timezone"
+CAMINHO_DA_ESCRITA = "security definer\nset search_path = pg_catalog, pg_temp\nset lock_timeout"
+CAMINHO_DA_REGRA = "security invoker\nset search_path = pg_catalog, pg_temp\nas $f$"
 LISTA = "banco_central.s16_quem_decide_ligacao"
 QUEM_LE = "  if not coalesce((select saas.e_membro()), false) then\n    return;\n  end if;\n"
 AVISO = "    'pode_decidir', coalesce((select cockpit.pode_decidir_ligacao_de_vagas()), false),\n"
@@ -328,8 +331,16 @@ M = [
     ("leitura security invoker", "g1", "stable\nsecurity definer\n", "stable\nsecurity invoker\n"),
     ("escrita security invoker", "g1", "volatile\nsecurity definer\n", "volatile\nsecurity invoker\n"),
     ("regra de quem pode security definer", "g1", "stable\nsecurity invoker\n", "stable\nsecurity definer\n"),
-    ("leitura sem search_path", "g1", "security definer\nset search_path = ''\nset timezone", "security definer\nset timezone"),
-    ("escrita sem search_path", "g1", "security definer\nset search_path = ''\nset lock_timeout", "security definer\nset lock_timeout"),
+    ("leitura sem search_path", "g1", CAMINHO_DA_LEITURA, "security definer\nset timezone"),
+    ("escrita sem search_path", "g1", CAMINHO_DA_ESCRITA, "security definer\nset lock_timeout"),
+    ("regra de quem pode sem search_path", "g1", CAMINHO_DA_REGRA, "security invoker\nas $f$"),
+    # a configuração igual à das funções mais novas, em toda função do S16
+    ("leitura com a configuração de antes", "g6", CAMINHO_DA_LEITURA, CAMINHO_DA_LEITURA.replace("pg_catalog, pg_temp", "''")),
+    ("leitura com outra configuração", "g6", CAMINHO_DA_LEITURA, CAMINHO_DA_LEITURA.replace("pg_catalog, pg_temp", "pg_catalog")),
+    ("escrita com a configuração de antes", "g6", CAMINHO_DA_ESCRITA, CAMINHO_DA_ESCRITA.replace("pg_catalog, pg_temp", "''")),
+    ("escrita com a configuração em outra ordem", "g6", CAMINHO_DA_ESCRITA, CAMINHO_DA_ESCRITA.replace("pg_catalog, pg_temp", "pg_temp, pg_catalog")),
+    ("regra de quem pode com a configuração de antes", "g6", CAMINHO_DA_REGRA, CAMINHO_DA_REGRA.replace("pg_catalog, pg_temp", "''")),
+    ("regra de quem pode com outra configuração", "g6", CAMINHO_DA_REGRA, CAMINHO_DA_REGRA.replace("pg_catalog, pg_temp", "cockpit, pg_catalog")),
     ("escrita sem prazo para a trava", "g1", "set lock_timeout = '3s'  -- a espera pela carga, ou por outra gravação, acaba antes dos 8 s do papel authenticated\n", ""),
     ("prazo da trava acima do prazo da consulta", "g1", "set lock_timeout = '3s'", "set lock_timeout = '30s'"),
     # a lista de quem decide

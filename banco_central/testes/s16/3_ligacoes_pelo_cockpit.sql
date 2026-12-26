@@ -16,6 +16,7 @@
 --   g5  a lista: e-mail só em minúsculas e sem espaço, um vigente por pessoa, apagar vira marcação, cada entrada e saída
 --       fica na auditoria com quem fez; os papéis do app não leem nem escrevem: o esquema barra, a tabela barra e, para
 --       anon e authenticated, a RLS sem política barra
+--   g6  toda função do S16, as três daqui e as da s16_1 e da s16_2, tem a configuração igual à das funções mais novas
 --   l1  a leitura padrão: cada chave do JSON (com pode_decidir) e cada campo de uma ligação de cada fonte; situação
 --       nula é a padrão
 --   l2  frase-sentinela em toda outra coluna de texto: nenhuma sai, em nenhuma das três listas
@@ -170,9 +171,9 @@ begin
                       from aclexplode(p.proacl) a where a.privilege_type = 'EXECUTE') x)), E'\n' order by p.proname) into v
   from pg_proc p where p.pronamespace = 'cockpit'::regnamespace and p.proname like '%ligac%';
   perform pg_temp.quer(v = concat_ws(E'\n',
-    'decidir_ligacao_de_vagas(p_id bigint, p_decisao text, p_situacao_lida text, p_observacao text) definer=t vol=v conf=search_path="";lock_timeout=3s exec=authenticated,dono',
-    'ler_ligacoes_de_vagas(p_situacao text) definer=t vol=s conf=search_path="";TimeZone=America/Sao_Paulo exec=authenticated,dono',
-    'pode_decidir_ligacao_de_vagas() definer=f vol=s conf=search_path="" exec=dono'), 'as funções: ' || v);
+    'decidir_ligacao_de_vagas(p_id bigint, p_decisao text, p_situacao_lida text, p_observacao text) definer=t vol=v conf=search_path=pg_catalog, pg_temp;lock_timeout=3s exec=authenticated,dono',
+    'ler_ligacoes_de_vagas(p_situacao text) definer=t vol=s conf=search_path=pg_catalog, pg_temp;TimeZone=America/Sao_Paulo exec=authenticated,dono',
+    'pode_decidir_ligacao_de_vagas() definer=f vol=s conf=search_path=pg_catalog, pg_temp exec=dono'), 'as funções: ' || v);
   select string_agg(r || ':' || o, ' ' order by r, o) into v
   from unnest(array['anon', 'authenticated', 'service_role']) r
   cross join lateral (
@@ -370,6 +371,20 @@ begin
 end $$;
 
 -- l1 ------------------------------------------------------------------------------------------------------------------
+create function pg_temp.caso_g6() returns void language plpgsql as $$
+declare n int; v text;
+begin  -- as três do cockpit, as do esquema s16_coletor, as banco_central.s16_* e a rotina que vence os sinais
+  select count(*), string_agg(p.oid::regprocedure || ' [' || coalesce(array_to_string(p.proconfig, ';'), 'sem opções') || ']', ', ' order by p.oid::regprocedure::text)
+           filter (where not exists (select 1 from unnest(p.proconfig) c cross join lateral string_to_array(substr(c, 13), ', ') a
+                                      where c like 'search\_path=%' and array_position(a, 'pg_temp') = cardinality(a)))
+    into n, v
+    from pg_proc p
+   where p.pronamespace = 's16_coletor'::regnamespace
+      or (p.pronamespace = 'cockpit'::regnamespace and p.proname like '%ligac%')
+      or (p.pronamespace = 'banco_central'::regnamespace and (p.proname like 's16\_%' or p.proname = 'sinais_expira'));
+  perform pg_temp.quer(v is null, 'configuração diferente da das funções mais novas: ' || v);
+  perform pg_temp.quer(n = 13, 'funções do S16 conferidas: ' || n);
+end $$;
 create function pg_temp.caso_l1() returns void language plpgsql as $$
 declare j jsonb := pg_temp.ler(); e jsonb; a bigint := pg_temp.l1(); b bigint := pg_temp.l2(); c bigint := pg_temp.l3();
 begin
