@@ -83,9 +83,10 @@ const empresa = (x: Partial<EmpresaMonitorada> = {}): EmpresaMonitorada => ({
 });
 
 describe("Sinais na casca", () => {
-  it("o menu tem Sinais logo depois de Links de PR, e /sinais abre a tela", async () => {
+  it("o menu tem Links de PR, Coleta de notícias e Sinais, nessa ordem, e /sinais abre a tela", async () => {
     const caminhos = MODULOS.map((m) => m.caminho);
-    expect(caminhos.indexOf("/sinais")).toBe(caminhos.indexOf("/links-de-pr") + 1);
+    const links = caminhos.indexOf("/links-de-pr");
+    expect(caminhos.slice(links, links + 3)).toEqual(["/links-de-pr", "/coleta", "/sinais"]);
     render(<App acesso={acessoFixo(membro)} fonte={fonteDe(async () => copia())} />);
     expect(await screen.findByRole("heading", { name: "Sinais", level: 1 })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Sinais" }).getAttribute("aria-current")).toBe("page");
