@@ -193,14 +193,35 @@ const semAcento = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLow
 
 export const nomeDaEmpresa = (T: Textos, e: EmpresaMonitorada) => e.nome?.trim() || T.falta_empresa;
 
-// Os nomes que se repetem na lista inteira, sem ligar para acento, caixa ou espaço a mais. Nessas empresas a linha mostra
-// o setor (MOT-578); conta a lista inteira, e não só a filtrada, para o setor não sumir quando o filtro esconde a outra.
-const chaveDoNome = (T: Textos, e: EmpresaMonitorada) => semAcento(nomeDaEmpresa(T, e)).replace(/\s+/g, " ");
+// O que separa as empresas de mesmo nome (MOT-578): o setor e, se ele também se repete entre elas, o porte. Não liga para
+// acento, caixa ou espaço a mais, e conta a lista inteira, e não só a filtrada: o setor não some quando o filtro esconde a
+// outra. Empresa de nome único fica fora.
+export interface Distincao {
+  texto: string;
+  falta: boolean; // o banco não tem o dado
+}
 
-export function comNomeRepetido(T: Textos, empresas: EmpresaMonitorada[]): Set<EmpresaMonitorada> {
+const chave = (t: string | null) => semAcento(t?.trim() ?? "").replace(/\s+/g, " ");
+
+function seRepete(empresas: EmpresaMonitorada[], de: (e: EmpresaMonitorada) => string): (e: EmpresaMonitorada) => boolean {
   const vezes = new Map<string, number>();
-  for (const e of empresas) vezes.set(chaveDoNome(T, e), (vezes.get(chaveDoNome(T, e)) ?? 0) + 1);
-  return new Set(empresas.filter((e) => vezes.get(chaveDoNome(T, e))! > 1));
+  for (const e of empresas) vezes.set(de(e), (vezes.get(de(e)) ?? 0) + 1);
+  return (e) => vezes.get(de(e))! > 1;
+}
+
+export function distinguir(T: Textos, empresas: EmpresaMonitorada[]): Map<EmpresaMonitorada, Distincao[]> {
+  const nome = (e: EmpresaMonitorada) => chave(nomeDaEmpresa(T, e));
+  const mesmoNome = seRepete(empresas, nome);
+  const mesmoSetor = seRepete(empresas, (e) => nome(e) + "\n" + chave(e.setor));
+  return new Map(
+    empresas.filter(mesmoNome).map((e) => {
+      const setor = e.setor?.trim();
+      const porte = e.porte?.trim();
+      const doSetor = { texto: setor || T.falta_setor, falta: !setor };
+      const doPorte = { texto: porte ? preencher(T.porte, { porte }) : T.falta_porte, falta: !porte };
+      return [e, mesmoSetor(e) ? [doSetor, doPorte] : [doSetor]];
+    }),
+  );
 }
 
 // Os sinais da empresa que passam no filtro de tipo, na ordem do banco (o primeiro é o último sinal).

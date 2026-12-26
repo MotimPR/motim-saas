@@ -4,9 +4,9 @@ import { Rolagem, Tabela } from "../painel/comum";
 import { ddmmaaaa, preencher } from "../painel/numeros";
 import {
   avisoDosOutros,
-  comNomeRepetido,
   detalheDoSinal,
   diasAteVencer,
+  distinguir,
   filtrar,
   lerSinaisDoDia,
   linkDoPerfil,
@@ -24,18 +24,21 @@ import {
   TEXTOS_PADRAO,
   textoDoVencimento,
   venceLogo,
+  type Distincao,
   type EmpresaMonitorada,
   type Filtros,
   type PessoaDoSinal,
+  type Sinal,
   type SinaisDoDia,
   type Textos,
 } from "./sinais";
 import "./sinais.css";
 
 // O módulo Sinais (MOT-558; decisões do Felipe em 24/12/2026): todas as empresas monitoradas, as com sinal válido no
-// topo, com o último sinal de cada uma e o aviso dos outros (MOT-578). Só ver e filtrar. Lê só por cockpit.ler_sinais
-// (migração saas_sinais_1, MOT-556), que já tira quem está bloqueado pela LGPD ou respondeu "não quero". Os filtros e a
-// busca ficam só na memória da página: nada vai para o endereço, o console nem o armazenamento do navegador.
+// topo, com o último sinal de cada uma. O aviso dos outros sinais é o botão que abre todos, com data e prova (MOT-578;
+// decisão de 25/12/2026). Só ver e filtrar. Lê só por cockpit.ler_sinais (migração saas_sinais_1, MOT-556), que já tira
+// quem está bloqueado pela LGPD ou respondeu "não quero". Os filtros, a busca e o que está aberto ficam só na memória da
+// página: nada vai para o endereço, o console nem o armazenamento do navegador.
 
 type Carga =
   | { tipo: "carregando" }
@@ -102,7 +105,9 @@ function Lista({ T, d }: { T: Textos; d: SinaisDoDia }) {
   const grupos = useMemo(() => opcoes(d.empresas.map((e) => new Set([nomeDoGrupo(T, e.grupo)]))), [T, d]);
   const tipos = useMemo(() => opcoes(d.empresas.map((e) => new Set(e.sinais.map((s) => nomeDoSinal(T, s.codigo))))), [T, d]);
   const visiveis = useMemo(() => filtrar(T, d.empresas, filtros), [T, d, filtros]);
-  const repetidas = useMemo(() => comNomeRepetido(T, d.empresas), [T, d]);
+  const distincoes = useMemo(() => distinguir(T, d.empresas), [T, d]);
+  // A posição na lista inteira é a chave da linha: com a posição na filtrada, a linha aberta passaria para outra empresa.
+  const posicao = useMemo(() => new Map(d.empresas.map((e, i) => [e, i])), [d]);
   const total = resumo.monitoradas;
   const mudar = (parte: Partial<Filtros>) => setFiltros((f) => ({ ...f, ...parte }));
   const limpar = () => {
@@ -174,8 +179,8 @@ function Lista({ T, d }: { T: Textos; d: SinaisDoDia }) {
       {visiveis.length ? (
         <Rolagem rotulo={T.lista}>
           <Tabela cabecas={T.colunas} classe="tabela-sinais">
-            {visiveis.map((e, i) => (
-              <LinhaDaEmpresa key={i} T={T} dia={d.dia} e={e} tipo={filtros.tipo} repetida={repetidas.has(e)} />
+            {visiveis.map((e) => (
+              <LinhaDaEmpresa key={posicao.get(e)} T={T} dia={d.dia} e={e} tipo={filtros.tipo} distincao={distincoes.get(e) ?? []} />
             ))}
           </Tabela>
         </Rolagem>
@@ -186,15 +191,21 @@ function Lista({ T, d }: { T: Textos; d: SinaisDoDia }) {
   );
 }
 
-function LinhaDaEmpresa({ T, dia, e, tipo, repetida }: { T: Textos; dia: string; e: EmpresaMonitorada; tipo: string; repetida: boolean }) {
+function LinhaDaEmpresa({ T, dia, e, tipo, distincao }: { T: Textos; dia: string; e: EmpresaMonitorada; tipo: string; distincao: Distincao[] }) {
+  const [aberta, setAberta] = useState(false);
   // Com o filtro de tipo, a linha mostra o último sinal daquele tipo.
   const s = sinaisDoTipo(T, e, tipo)[0];
+  const outros = e.sinais.filter((x) => x !== s);
+  const abaixo = aberta ? outros : [];
   const nome = nomeDaEmpresa(T, e);
-  const setor = repetida ? e.setor?.trim() || T.falta_setor : null;
   const empresa = (
-    <td className="empresa">
+    <td className="empresa" rowSpan={1 + abaixo.length}>
       <strong>{nome}</strong>
-      {setor ? <span className="setor">{setor}</span> : null}
+      {distincao.map((x, i) => (
+        <span key={i} className={"distincao" + (x.falta ? " sem-dado-celula" : "")}>
+          {x.texto}
+        </span>
+      ))}
       <span className="pequeno">{nomeDoGrupo(T, e.grupo)}</span>
     </td>
   );
@@ -208,15 +219,62 @@ function LinhaDaEmpresa({ T, dia, e, tipo, repetida }: { T: Textos; dia: string;
       </tr>
     );
   }
-  const outros = avisoDosOutros(T, dia, e.sinais.filter((x) => x !== s));
+  const quem = [nome, ...distincao.map((x) => x.texto)].join(", ");
+  const aviso = avisoDosOutros(T, dia, outros);
+  const total = e.sinais.length;
+  return (
+    <>
+      <tr>
+        {empresa}
+        <CelulasDoSinal T={T} dia={dia} s={s} quem={quem} i={1} total={total}>
+          {aviso ? (
+            <button
+              type="button"
+              className={"abre-sinais" + (aviso.venceLogo ? " vence-logo" : "")}
+              aria-expanded={aberta}
+              aria-label={preencher(T.abrir_outros, { aviso: aviso.texto, empresa: quem })}
+              onClick={() => setAberta(!aberta)}
+            >
+              {aviso.texto}
+            </button>
+          ) : null}
+        </CelulasDoSinal>
+      </tr>
+      {abaixo.map((x, k) => (
+        <tr key={k}>
+          <CelulasDoSinal T={T} dia={dia} s={x} quem={quem} i={k + 2} total={total} />
+        </tr>
+      ))}
+    </>
+  );
+}
+
+// Um sinal, da segunda coluna em diante: o da linha e, com ela aberta, cada um dos outros, do mais novo para o mais antigo.
+function CelulasDoSinal({
+  T,
+  dia,
+  s,
+  quem,
+  i,
+  total,
+  children,
+}: {
+  T: Textos;
+  dia: string;
+  s: Sinal;
+  quem: string;
+  i: number;
+  total: number;
+  children?: ReactNode;
+}) {
+  const sinal = nomeDoSinal(T, s.codigo);
   const detalhe = detalheDoSinal(T, s);
   return (
-    <tr>
-      {empresa}
+    <>
       <td>
-        {nomeDoSinal(T, s.codigo)}
+        {sinal}
         {detalhe ? <span className="pequeno">{detalhe}</span> : null}
-        {outros ? <span className={"pequeno" + (outros.venceLogo ? " vence-logo" : "")}>{outros.texto}</span> : null}
+        {children}
       </td>
       <td>{s.pessoa ? <Pessoa T={T} p={s.pessoa} /> : <span className="sem-dado-celula">{T.sinal_da_empresa}</span>}</td>
       <td className="num">
@@ -233,14 +291,12 @@ function LinhaDaEmpresa({ T, dia, e, tipo, repetida }: { T: Textos; dia: string;
           url={s.evidencia}
           abrir={linkHttps}
           texto={T.ver_prova}
-          rotulo={preencher(T.ver_prova_de, {
-            sinal: nomeDoSinal(T, s.codigo),
-            empresa: setor ? preencher(T.empresa_e_setor, { empresa: nome, setor }) : nome,
-          })}
+          // Com mais de um sinal, a posição separa os links: duas vagas da mesma empresa teriam o mesmo nome.
+          rotulo={preencher(total > 1 ? T.ver_prova_de_varios : T.ver_prova_de, { sinal, empresa: quem, i: String(i), n: String(total) })}
           falta={T.falta_prova}
         />
       </td>
-    </tr>
+    </>
   );
 }
 
