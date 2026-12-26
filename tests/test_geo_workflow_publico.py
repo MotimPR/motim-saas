@@ -40,6 +40,11 @@ O que elas provam:
   "coletar == sim" (tirar o ``if`` de um deles quebra a guarda), e o passo pago não lê nenhuma entrada do disparo, só
   o arquivo de argumentos do ``dia``. Os bash do ``dia`` e do pago rodam em cadeia, com um ``python`` falso; o
   ``conferir`` escreve no resumo só a contagem, com a janela do ``banco.py``.
+- (MOT-538) o cadastro privado das marcas: o passo ``cadastro`` é o mesmo nos três jobs que leem o cadastro, sem ``if``,
+  antes de qualquer passo que rode o projeto e, no ``rodar``, depois do ``pip``; a chave de leitura só aparece nele, e
+  só em job com environment (o do ``rodar`` muda com o ramo, comparado inteiro); todo passo que lê o cadastro declara a
+  origem dele, e mais nenhum; o ``conferir`` que não leu o cadastro para o ``dia`` em qualquer disparo, antes de
+  qualquer python; e o alfinete entra na comparação do cálculo com o topo da ``main``.
 """
 
 from __future__ import annotations
@@ -106,6 +111,20 @@ CHAVES_DE_PASSO = frozenset({"name", "id", "if", "uses", "with", "env", "run"})
 # o banco, só a chave do banco, nunca a privada do artefato.
 SEGREDOS_DO_BANCO = ("SUPABASE_SECRET_KEY", "GEO_ARTEFATO_CHAVE_PRIVADA")
 SEGREDOS_DO_BANCO_POR_JOB = {"gravar": set(SEGREDOS_DO_BANCO), "conferir": {"SUPABASE_SECRET_KEY"}}
+# O cadastro privado das marcas (MOT-538). A chave de leitura do repositório privado só no passo "cadastro", que é o
+# mesmo nos três jobs; a pasta que ele deixa, fora da área de trabalho, é a origem que os outros passos declaram.
+SEGREDO_DO_CADASTRO = "GEO_CADASTRO_CHAVE_LEITURA"
+JOBS_COM_CADASTRO = ("conferir", "rodar", "gravar")
+PASSO_DO_CADASTRO = {"name": "Buscar o cadastro das marcas", "id": "cadastro",
+                     "env": {"GEO_CADASTRO_CHAVE": "${{ secrets.GEO_CADASTRO_CHAVE_LEITURA }}"},
+                     "run": 'python -m motim_crawler.geo.alfinete --destino "$RUNNER_TEMP/geo-cadastro"'}
+ORIGEM_DO_CADASTRO = "${{ runner.temp }}/geo-cadastro"
+# O environment do rodar, comparado inteiro: o que tem a chave de leitura só na main; fora dela, um sem segredo nenhum.
+ENVIRONMENT_DO_RODAR = "${{ github.ref == 'refs/heads/main' && 'geo-cadastro' || 'geo-ensaio' }}"
+ENVIRONMENTS = {"conferir": "geo-banco", "rodar": ENVIRONMENT_DO_RODAR, "gravar": "geo-banco"}
+# Os passos que leem o cadastro: cada um declara a origem, e nenhum outro a declara.
+LEEM_O_CADASTRO = {("conferir", "conferir"), ("rodar", "dia"), ("rodar", "rodar"), ("gravar", "gravar"),
+                   ("gravar", "rotulos"), ("gravar", "historico"), ("gravar", "paineis"), ("gravar", "Gravar os painéis")}
 IF_DO_CONFERIR = "${{ github.ref == 'refs/heads/main' && github.event.inputs.so_gravar != 'true' }}"
 IF_DO_RODAR = "${{ !cancelled() && github.event.inputs.so_gravar != 'true' }}"
 # O "if" do passo que confere a chave e do passo pago (MOT-474): só com o passo "dia" dizendo que o dia não foi coletado.
@@ -117,11 +136,14 @@ ENV_DO_DIA = {"MOTORES": "${{ github.event.inputs.motores }}",
               "LIMITE": "${{ github.event.inputs.limite }}", "RODADA": "${{ github.event.inputs.rodada }}",
               "EVENTO": "${{ github.event_name }}", "AGENDA": "${{ github.event.schedule }}",
               "AGENDADA": "${{ github.event.inputs.agendada }}", "AGENDA_DO_ARQUIVO": "17 15 * * *",
-              "LEU": "${{ needs.conferir.outputs.leu }}", "JA_COLETADAS": "${{ needs.conferir.outputs.ja_coletadas }}"}
+              "LEU": "${{ needs.conferir.outputs.leu }}", "JA_COLETADAS": "${{ needs.conferir.outputs.ja_coletadas }}",
+              "CADASTRO_DO_CONFERIR": "${{ needs.conferir.outputs.cadastro }}",
+              "MOTIM_GEO_CADASTRO": ORIGEM_DO_CADASTRO}
 ENV_DO_PAGO = {"MOTIM_ANTHROPIC_TOKEN": "${{ secrets.CLAUDE_API_KEY }}",
                "MOTIM_OPENAI_TOKEN": "${{ secrets.CHATGPT_API_KEY }}",
                "MOTIM_PERPLEXITY_TOKEN": "${{ secrets.PERPLEXITY_API_KEY }}",
-               "MOTIM_GEMINI_TOKEN": "${{ secrets.GEMINI_API_KEY }}", "GEO_CLASSIFICAR": "${{ vars.GEO_CLASSIFICAR }}"}
+               "MOTIM_GEMINI_TOKEN": "${{ secrets.GEMINI_API_KEY }}", "GEO_CLASSIFICAR": "${{ vars.GEO_CLASSIFICAR }}",
+               "MOTIM_GEO_CADASTRO": ORIGEM_DO_CADASTRO}
 # O passo que grava as respostas: o código do banco.py vai no output, para os rótulos rodarem também com o 5 (MOT-492).
 GRAVAR_RUN = ["set +e", "python -m motim_crawler.geo.banco --dados saida_geo", "codigo=$?",
               'echo "codigo=$codigo" >> "$GITHUB_OUTPUT"', 'exit "$codigo"']
@@ -317,12 +339,14 @@ def test_o_conferir_so_le_o_banco_e_fica_preso_ao_environment_da_main(jobs):
     assert _uma_linha(conferir["if"]) == IF_DO_CONFERIR
     assert "needs" not in conferir
     assert conferir["outputs"] == {"ja_coletadas": "${{ steps.conferir.outputs.ja_coletadas }}",
-                                   "leu": "${{ steps.conferir.outputs.leu }}"}
+                                   "leu": "${{ steps.conferir.outputs.leu }}",
+                                   "cadastro": "${{ steps.cadastro.outcome }}"}
     usados = {str(p["uses"]).split("@")[0] for p in _passos(conferir) if "uses" in p}
     assert usados == {"actions/checkout", "actions/setup-python"}
     passo = _passo(conferir, "conferir")
     assert passo["env"] == {"SUPABASE_URL": "https://ouljcwujlcbjfbcguesa.supabase.co",
-                            "SUPABASE_SECRET_KEY": "${{ secrets.SUPABASE_SECRET_KEY }}"}
+                            "SUPABASE_SECRET_KEY": "${{ secrets.SUPABASE_SECRET_KEY }}",
+                            "MOTIM_GEO_CADASTRO": ORIGEM_DO_CADASTRO}
     pythons = [l.strip() for l in passo["run"].splitlines() if "python" in l]
     assert pythons == ['lista="$(python -m motim_crawler.geo.banco --ja-coletadas)"']
     # Sem a lista no formato, nada vai ao output: o rodar coleta (decisão do Felipe), e linha nova não entra no output.
@@ -496,8 +520,9 @@ def test_segredos_so_no_env_de_passo_e_environment_so_no_gravar_e_no_conferir(fl
     for caminho, valor in _strings(fluxo):
         if re.search(r"secrets", valor, re.IGNORECASE):
             assert len(caminho) == 6 and caminho[0] == "jobs" and caminho[2] == "steps" and caminho[4] == "env", caminho
-    # O environment (e com ele a chave do banco) só nos dois jobs presos à main: o gravar e o conferir (MOT-452).
-    assert [n for n, j in jobs.items() if "environment" in j] == ["conferir", "gravar"]
+    # O environment (e com ele a chave do banco) só nos dois jobs presos à main: o gravar e o conferir (MOT-452). O
+    # do rodar (MOT-538) não tem a chave do banco: guarda a chave de leitura do cadastro, e só na main.
+    assert {n: j["environment"] for n, j in jobs.items() if "environment" in j} == ENVIRONMENTS
     for nome in ("conferir", "gravar"):
         for passo in _passos(jobs[nome]):
             assert not re.search(r"\b(pip|pip3|uv|poetry|npm|apt-get)\b", passo.get("run", "")), (nome, passo.get("name"))
@@ -519,8 +544,9 @@ def test_segredos_por_nome_e_os_do_banco_so_no_gravar_e_no_conferir(fluxo, jobs)
         # Todo job que lê segredo de banco está no environment preso à main.
         if do_banco:
             assert job.get("environment") == "geo-banco", nome
-    # Os segredos que o workflow lê, em qualquer job: as 4 chaves das IAs e as 2 do banco. Segredo novo pede PR revisada.
-    assert _segredos_citados(texto) == set(CHAVES_IA) | set(SEGREDOS_DO_BANCO)
+    # Os segredos que o workflow lê, em qualquer job: as 4 chaves das IAs, as 2 do banco e a de leitura do cadastro
+    # (MOT-538). Segredo novo pede PR revisada.
+    assert _segredos_citados(texto) == set(CHAVES_IA) | set(SEGREDOS_DO_BANCO) | {SEGREDO_DO_CADASTRO}
 
 
 def test_nada_lista_artefatos_nem_baixa_de_outra_execucao(jobs):
@@ -589,7 +615,8 @@ def test_os_rotulos_vao_ao_banco_depois_das_respostas(jobs):
     # Com a gravação verde ou com o 5 dela (MOT-492, achado 50): comparado inteiro.
     assert _uma_linha(rotulos["if"]) == IF_DOS_ROTULOS
     assert rotulos["env"] == {"SUPABASE_URL": "https://ouljcwujlcbjfbcguesa.supabase.co",
-                              "SUPABASE_SECRET_KEY": "${{ secrets.SUPABASE_SECRET_KEY }}"}
+                              "SUPABASE_SECRET_KEY": "${{ secrets.SUPABASE_SECRET_KEY }}",
+                              "MOTIM_GEO_CADASTRO": ORIGEM_DO_CADASTRO}
     assert rotulos["run"].strip() == "python -m motim_crawler.geo.classificar_rodada gravar --dados saida_geo"
     # O painel não espera os rótulos: o "if" do histórico continua só com a gravação das respostas.
     assert "rotulos" not in _passo(gravar, "historico")["if"]
@@ -676,7 +703,7 @@ def rodar_o_dia(jobs, rodar_bash, temporaria, tmp_path):
                           {"CODIGO_PYTHON": str(codigo_simulacao), "GITHUB_EVENT_PATH": evento.as_posix(), "MOTORES": "", "LIMITE": "",
                            "RODADA": "", "EVENTO": "workflow_dispatch", "AGENDA": "", "AGENDADA": "", "LEU": "sim",
                            "AGENDA_DO_ARQUIVO": _passo(jobs["rodar"], "dia")["env"]["AGENDA_DO_ARQUIVO"],
-                           "JA_COLETADAS": "",
+                           "JA_COLETADAS": "", "CADASTRO_DO_CONFERIR": "success",
                            "RUNNER_TEMP": temporaria.as_posix(), **entradas})
 
     return rodar
@@ -897,8 +924,9 @@ _JA_NO_BANCO_DIA = [_JA_NO_BANCO_LOG]
 
 
 def test_o_dia_nao_tem_segredo_nem_variavel_e_o_pago_nao_le_entrada_do_disparo(jobs):
-    # Achado 35: o pulo sai do passo pago. O "dia" recebe só as entradas do disparo e a lista do conferir, comparado
-    # inteiro; o pago, só as 4 chaves e o interruptor. Nenhum "if" no dia: ele roda sempre que o job roda.
+    # Achado 35: o pulo sai do passo pago. O "dia" recebe só as entradas do disparo, o que o conferir devolve e a origem
+    # do cadastro, comparado inteiro; o pago, só as 4 chaves, o interruptor e a origem do cadastro. Nenhum "if" no dia:
+    # ele roda sempre que o job roda.
     dia, pago = _passo(jobs["rodar"], "dia"), _passo(jobs["rodar"], "rodar")
     assert dia["env"] == ENV_DO_DIA
     assert pago["env"] == ENV_DO_PAGO
@@ -1040,16 +1068,32 @@ def test_o_arquivo_de_argumentos_so_e_escrito_pelo_dia_e_lido_pelo_pago(fluxo, j
     # passaria, porque o pago confere só os 2 primeiros itens. A pasta temporária do runner (por qualquer nome:
     # RUNNER_TEMP, runner.temp ou o caminho _temp) só aparece nos dois passos, e cada um tem uma linha só com o arquivo,
     # comparada inteira: o "dia" o cria do zero (">", nunca ">>"), e o pago só o lê.
+    # (MOT-538) A pasta temporária guarda também o cadastro privado. Os dois únicos outros usos dela, comparados
+    # inteiros: a linha do passo "cadastro" e a origem declarada no env de quem lê o cadastro. O arquivo de argumentos
+    # continua só no "dia" e no pago.
     padrao = re.compile(r"runner_temp|runner\s*\.\s*temp|_temp\b|geo-argumentos", re.IGNORECASE)
     for nome, job in jobs.items():
         for passo in _passos(job):
-            if padrao.search(yaml.safe_dump(passo, allow_unicode=True)):
-                assert (nome, passo.get("id")) in (("rodar", "dia"), ("rodar", "rodar")), (nome, passo.get("name"))
+            aqui = (nome, passo.get("id"))
+            if "geo-argumentos" in yaml.safe_dump(passo, allow_unicode=True):
+                assert aqui in (("rodar", "dia"), ("rodar", "rodar")), (nome, passo.get("name"))
+            for chave, valor in passo.items():
+                if chave == "env":
+                    for variavel, texto in valor.items():
+                        if padrao.search(str(texto)) or padrao.search(variavel):
+                            assert (variavel, texto) == ("MOTIM_GEO_CADASTRO", ORIGEM_DO_CADASTRO), (nome, variavel)
+                elif chave == "run":
+                    for linha in _linhas_de_run(valor):
+                        if padrao.search(linha) and aqui not in (("rodar", "dia"), ("rodar", "rodar")):
+                            assert (passo.get("id"), linha) == ("cadastro", PASSO_DO_CADASTRO["run"]), (nome, linha)
+                else:
+                    assert not padrao.search(yaml.safe_dump(valor, allow_unicode=True)), (nome, passo.get("name"), chave)
     for chave in ("env", "outputs"):
         for nome, job in jobs.items():
             assert not padrao.search(yaml.safe_dump(job.get(chave) or {}, allow_unicode=True)), (nome, chave)
     dia = [l for l in _linhas_de_run(_passo(jobs["rodar"], "dia")["run"]) if padrao.search(l)]
     assert dia == ["printf '%s\\0' \"${argumentos[@]}\" > \"$RUNNER_TEMP/geo-argumentos\""]
+    assert not padrao.search(str(jobs["rodar"]["environment"]))
     pago = [l for l in _linhas_de_run(_passo(jobs["rodar"], "rodar")["run"]) if padrao.search(l)]
     assert len(pago) == 1 and pago[0].startswith("mapfile -d '' -t argumentos < \"$RUNNER_TEMP/geo-argumentos\" || {")
 
@@ -1171,3 +1215,107 @@ def test_o_rodar_recebe_o_leu_do_conferir(jobs):
     assert _passo(jobs["rodar"], "dia")["env"]["LEU"] == "${{ needs.conferir.outputs.leu }}"
     linhas = _linhas_de_run(_passo(jobs["rodar"], "dia")["run"])
     assert [l for l in linhas if "LEU" in l] == ['if [ "$EVENTO" = "schedule" ] && [ "$LEU" != "sim" ]; then']
+
+
+# --- o cadastro privado das marcas (MOT-538) ---
+
+def _nome_do_passo(passo: dict) -> str:
+    return passo.get("id") or passo.get("name") or str(passo["uses"]).split("@")[0]
+
+
+def test_o_passo_do_cadastro_e_o_mesmo_nos_tres_jobs_e_vem_antes_de_quem_le(jobs):
+    for nome, job in jobs.items():
+        passos = _passos(job)
+        do_cadastro = [p for p in passos if p.get("id") == "cadastro" or "geo.alfinete" in yaml.safe_dump(p, allow_unicode=True)]
+        if nome not in JOBS_COM_CADASTRO:
+            assert do_cadastro == [], nome
+            continue
+        # Inteiro, e sem "if": o passo roda sempre, e a falha dele deixa o job vermelho ali.
+        assert do_cadastro == [PASSO_DO_CADASTRO], nome
+        onde = passos.index(PASSO_DO_CADASTRO)
+        # Antes dele só o checkout, o setup-python e, no rodar, o aviso e o pip: nada que rode o projeto.
+        antes = [_nome_do_passo(p) for p in passos[:onde]]
+        esperado = ["actions/checkout", "actions/setup-python"]
+        if nome == "rodar":
+            esperado += ["Avisar que esta execução não grava no banco", "Instalar o crawler (só a biblioteca padrão)"]
+        assert antes == esperado, (nome, antes)
+        for passo in passos[:onde]:
+            assert "motim_crawler" not in passo.get("run", ""), (nome, passo.get("name"))
+        # Depois dele nada instala: o que o pip baixa nunca roda ao lado do cadastro nem da chave de leitura.
+        for passo in passos[onde:]:
+            assert not re.search(r"\b(pip|pip3|uv|poetry|npm|apt-get)\b", passo.get("run", "")), (nome, passo.get("name"))
+
+
+def test_a_chave_de_leitura_do_cadastro_so_no_passo_do_cadastro_e_so_em_job_com_environment(fluxo, jobs):
+    com_a_chave = [(caminho[1], fluxo["jobs"][caminho[1]]["steps"][caminho[3]].get("id"), caminho[4:])
+                   for caminho, valor in _strings(fluxo) if SEGREDO_DO_CADASTRO in _segredos_citados(valor)]
+    assert com_a_chave == [(nome, "cadastro", ("env", "GEO_CADASTRO_CHAVE")) for nome in JOBS_COM_CADASTRO]
+    # A variável do passo não aparece em mais nenhum lugar, com a chave ou sem ela.
+    assert sum("GEO_CADASTRO_CHAVE" in str(c[-1]) + v for c, v in _strings(fluxo)) == len(JOBS_COM_CADASTRO)
+    # Nenhum job lê a chave sem environment: no nível do repositório, qualquer branch a leria.
+    for nome in JOBS_COM_CADASTRO:
+        assert jobs[nome]["environment"] == ENVIRONMENTS[nome], nome
+    # O rodar tem as chaves das IAs e não a do banco: o environment dele não é o geo-banco, em ramo nenhum.
+    assert "geo-banco" not in jobs["rodar"]["environment"]
+    # E os jobs sem segredo seguem sem environment.
+    assert "environment" not in jobs["classificacao"] and "environment" not in jobs["so_gravar_fora_da_main"]
+
+
+def test_todo_passo_que_le_o_cadastro_declara_a_origem_e_so_eles(jobs):
+    declaram, leem = set(), set()
+    for nome, job in jobs.items():
+        assert "MOTIM_GEO_CADASTRO" not in (job.get("env") or {}), nome
+        for passo in _passos(job):
+            aqui = (nome, _nome_do_passo(passo))
+            if "MOTIM_GEO_CADASTRO" in (passo.get("env") or {}):
+                assert passo["env"]["MOTIM_GEO_CADASTRO"] == ORIGEM_DO_CADASTRO, aqui
+                declaram.add(aqui)
+            # Lê o cadastro todo comando do GEO, menos o que cifra e decifra o artefato e o próprio passo do cadastro.
+            comandos = re.findall(r"-m motim_crawler\.geo(\.\w+)?", passo.get("run", ""))
+            if any(c not in (".artefato", ".alfinete") for c in comandos):
+                leem.add(aqui)
+            # Ninguém escreve a origem por outro caminho.
+            assert "GITHUB_ENV" not in yaml.safe_dump(passo, allow_unicode=True), aqui
+    assert leem == LEEM_O_CADASTRO
+    assert declaram == LEEM_O_CADASTRO
+    assert "GITHUB_ENV" not in _sem_comentarios(_texto())
+
+
+_SEM_CADASTRO = "O job conferir não leu o cadastro das marcas: nada foi coletado."
+
+
+@pytest.mark.parametrize("entradas", [
+    {"EVENTO": "schedule", "AGENDA": "17 15 * * *"}, {"EVENTO": "schedule", "AGENDA": "17 15 * * *", "LEU": ""},
+    {"AGENDADA": "true"}, {}, {"RODADA": "2026-12-21"}, {"MARCA": "acme"}, {"LEU": "", "JA_COLETADAS": ""},
+], ids=["reserva", "reserva-sem-leitura", "externo", "manual", "manual-com-rodada", "manual-com-marca", "sem-lista"])
+def test_o_conferir_que_nao_leu_o_cadastro_para_o_dia_em_todo_disparo(rodar_o_dia, temporaria, entradas):
+    # A lista de dias já coletados vai por posição: sem o cadastro no conferir ela não existe, e a regra de 17/12
+    # (sem a lista, o disparo manual coleta) pagaria de novo um dia que o banco já tem.
+    feito = rodar_o_dia(0, CADASTRO_DO_CONFERIR="failure", **entradas)
+    assert feito.codigo == 2
+    assert feito.chamadas == []
+    assert feito.log.splitlines() == [f"::error::{_SEM_CADASTRO}"]
+    assert feito.resumo.splitlines() == [_SEM_CADASTRO]
+    assert feito.saida == "" and list(temporaria.iterdir()) == []
+
+
+@pytest.mark.parametrize("cadastro", ["success", "", "skipped", "cancelled", "FAILURE", "failure "])
+def test_so_a_falha_do_cadastro_no_conferir_para_o_dia(jobs, rodar_o_dia, cadastro):
+    # Fora da main o conferir é pulado e não devolve nada: a coleta segue, só com as marcas de config/geo.
+    feito = rodar_o_dia(0, CADASTRO_DO_CONFERIR=cadastro)
+    assert (feito.codigo, feito.saida) == (0, "coletar=sim\n"), feito.log
+    assert _SEM_CADASTRO not in feito.log + feito.resumo
+    # A conferência é a primeira coisa do passo: antes de ler o evento e de qualquer python.
+    assert _linhas_de_run(_passo(jobs["rodar"], "dia")["run"])[0] == 'if [ "$CADASTRO_DO_CONFERIR" = "failure" ]; then'
+
+
+def test_o_alfinete_entra_na_comparacao_do_calculo_com_o_topo(jobs):
+    # O cadastro privado é função do alfinete: painel gravado com um alfinete e topo da main com outro são cálculos
+    # diferentes, como com outro config/geo.
+    linhas = _linhas_de_run(_passo(jobs["gravar"], "topo")["run"])
+    assert ('alfinete() { gh api "repos/$GITHUB_REPOSITORY/contents/config/geo-cadastro.toml?ref=$1" --jq .sha; }'
+            in linhas)
+    assert 'e4="$(alfinete "$GITHUB_SHA")"' in linhas and 't4="$(alfinete "$topo")"' in linhas
+    assert 'este="$e1 $e2 $e3 $e4"; do_topo="$t1 $t2 $t3 $t4"' in linhas
+    formato = next(l for l in linhas if l.startswith('[[ "$este" =~ '))
+    assert formato.count("[0-9a-f]{40}") == 4

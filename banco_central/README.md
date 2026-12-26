@@ -272,7 +272,7 @@ python -I banco_central/testes/cockpit_chat/mutantes_function.py
 
 ## Coleta de notícias (esquema `coleta`, MOT-533)
 
-A `saas_coleta_1_estudo_e_gasto` (em `a_aplicar/`) cria a base, o acesso e o ciclo do estudo: pedir, ver a estimativa e aprovar o gasto. Ela não busca nada e não paga nada: a fila, o registro de cada chamada e o robô vêm na parte 2, e a varredura por veículo, depois.
+A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedir, ver a estimativa e aprovar o gasto. Ela não busca nada e não paga nada: a fila, o registro de cada chamada e o robô vêm na parte 2, e a varredura por veículo, depois.
 
 - **Quem entra:** quem é membro (`saas.e_membro()`) e tem linha ativa em `coleta.acessos`. O leitor vê; o solicitante pede, planeja, inicia, para qualquer estudo e cancela o que pediu; o aprovador também aprova gasto e cancela qualquer estudo. A lista nasce vazia, e só o dono do banco inclui e tira, por SQL. Nenhum nome vai para o repositório.
 - **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas 10 funções do esquema `coleta`. As peças internas ficam em `coleta_interno`, que não vai para a API. As tabelas de `coleta` não ligam a auditoria de `banco_central` (`ligar_auditoria`), para a migração não tocar aquele esquema: quem fez o quê fica em `coleta.eventos`, que só cresce, e as mudanças do dono em `config`, `acessos`, `operacoes` e `gastos_fixos` não deixam histórico.

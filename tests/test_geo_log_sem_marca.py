@@ -4,7 +4,9 @@ O repositório é público, e qualquer um lê o log das execuções. A lista de 
 o log diz a posição da marca na pasta dos pools ("marca 2"), e não o nome (``log_publico``).
 
 Aqui os passos do ``geo-monitor.yml`` rodam de verdade: o bash de cada ``run`` tirado do YAML, com as CLIs reais e só as
-IAs, o banco, o ``gpg``, o relógio e a pasta dos pools trocados (``geo_python_falso.py``). ``Execucao`` junta tudo o que
+IAs, o banco, o ``gpg``, o ``git`` do cadastro privado, o relógio e a pasta dos pools trocados
+(``geo_python_falso.py``). A execução roda como no Actions (``GITHUB_ACTIONS=true``), então todo passo que lê o cadastro
+precisa declarar a origem dele (MOT-538): um que esquecesse falharia aqui. ``Execucao`` junta tudo o que
 o Actions publica: o nome dos jobs e dos passos, o bloco ``env`` e o ``with`` que o runner imprime sozinho, o texto e a
 saída do ``run``, o resumo e, como no modo debug, as saídas de passo e os arquivos que o ``hashFiles`` acha. Um nome, ou o
 texto de uma pergunta, em qualquer um deles reprova. As marcas e as perguntas são inventadas, com palavras que não
@@ -51,6 +53,7 @@ import yaml
 from motim_crawler.geo import banco, classificar_rodada, historico_banco, log_publico
 from motim_crawler.geo.__main__ import main as geo
 from motim_crawler.geo.config import PASTA_POOLS_PADRAO
+from motim_crawler.geo.pool import LISTA_DE_MARCAS
 from motim_crawler.http import RespostaHttp
 
 TESTES = Path(__file__).resolve().parent
@@ -62,10 +65,23 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 
 # A 1 e a 2 da pasta dos pools, e uma que está no banco e não tem mais pool.
 PRIMEIRA, SEGUNDA, SEM_POOL = "aroeira-lilas", "quindim-zarolho", "mandacaru-azul"
-_NOMES = {PRIMEIRA: "Aroeira Lilás", SEGUNDA: "Quindim Zarolho"}
+# A 3, que só existe nos cenários com cadastro privado (MOT-538): lá a 2 é a marca pública, e a 1 e a 3 vêm de fora.
+TERCEIRA = "xiquexique-roxo"
+_NOMES = {PRIMEIRA: "Aroeira Lilás", SEGUNDA: "Quindim Zarolho", TERCEIRA: "Xiquexique Roxo"}
+# O alfinete, o repositório e a chave de leitura dos cenários com cadastro privado: tudo inventado.
+COMMIT_DO_CADASTRO = "89abcdef0123456789abcdef0123456789abcdef"
+REPOSITORIO_DO_CADASTRO = "dono-inventado/cadastro-de-teste"
+ALFINETE_VAZIO = 'repositorio = ""\ncommit = ""\n'
+ALFINETE = f'repositorio = "{REPOSITORIO_DO_CADASTRO}"\ncommit = "{COMMIT_DO_CADASTRO}"\n'
+CHAVE_DE_LEITURA = "chave-de-leitura-falsa-so-para-teste-0005"
+ORIGEM = "${{ runner.temp }}/geo-cadastro"
+AMBIENTE_DO_RODAR = "${{ github.ref == 'refs/heads/main' && 'geo-cadastro' || 'geo-ensaio' }}"
+# Onde a chave de leitura do cadastro mora: só nestes environments, os dois presos à main.
+COM_A_CHAVE_DE_LEITURA = {"geo-banco", "geo-cadastro"}
 # Pedaços de tudo o que diz quem é a marca: slug, nome, apelido, domínio e id de pergunta. E o concorrente do pool, e uma
 # palavra que está em toda pergunta dele.
-PEDACOS = ("aroeira", "lilas", "quindim", "zarolho", "mandacaru", "doceria", "tamarineira", "jabuticabeira")
+PEDACOS = ("aroeira", "lilas", "quindim", "zarolho", "mandacaru", "doceria", "tamarineira", "jabuticabeira",
+           "xiquexique", "roxo")
 # O passo do job gravar sem id. Sem rodada coletada, os cenários do histórico e dos painéis pulam os três primeiros,
 # como no disparo "só gravar".
 DECIFRAR = "Decifrar as respostas"
@@ -75,7 +91,7 @@ SEM_COLETA = (DECIFRAR, "gravar", "rotulos")
 def _codificados() -> set[str]:
     """O slug e o nome em hash ou base64: um hash simples se reverte testando nomes conhecidos."""
     saida = set()
-    for texto in (PRIMEIRA, SEGUNDA, SEM_POOL, *_NOMES.values()):
+    for texto in (PRIMEIRA, SEGUNDA, TERCEIRA, SEM_POOL, *_NOMES.values()):
         bruto = texto.encode("utf-8")
         saida |= {getattr(hashlib, h)(bruto).hexdigest()[:8] for h in ("md5", "sha1", "sha256")}
         saida.add(base64.b64encode(bruto).decode()[:12].casefold())
@@ -95,10 +111,9 @@ def _pool(slug: str) -> str:
             .replace("rival.example", "tamarineira.example").replace("agência sintética", "jabuticabeira sintética"))
 
 
-@pytest.fixture
-def pools(tmp_path: Path) -> Path:
-    pasta = tmp_path / "pools"
-    for slug in (SEGUNDA, PRIMEIRA):
+def _cadastrar(pasta: Path, *slugs: str) -> Path:
+    """O cadastro inteiro de cada marca (pool, links e texto do painel) em ``pasta``."""
+    for slug in slugs:
         falso.escrever_pool(pasta, slug, _pool(slug))
         for sub in ("links", "painel"):
             (pasta / sub).mkdir(exist_ok=True)
@@ -108,7 +123,29 @@ def pools(tmp_path: Path) -> Path:
         (pasta / "painel" / f"{slug}.toml").write_text(
             'artigo = "a"\ncategoria = "agência"\ncategoria_plural = "agências"\nartigo_categoria = "a"\n',
             encoding="utf-8")
+    return pasta
+
+
+@pytest.fixture
+def pools(tmp_path: Path) -> Path:
+    pasta = _cadastrar(tmp_path / "pools", SEGUNDA, PRIMEIRA)
     shutil.copy(PASTA_POOLS_PADRAO / "tipos_de_fonte.toml", pasta / "tipos_de_fonte.toml")
+    return pasta
+
+
+@pytest.fixture
+def so_a_publica(tmp_path: Path) -> Path:
+    """``config/geo`` como no repositório público: só a marca da casa, que é a 2 na soma das pastas."""
+    pasta = _cadastrar(tmp_path / "pools-publicos", SEGUNDA)
+    shutil.copy(PASTA_POOLS_PADRAO / "tipos_de_fonte.toml", pasta / "tipos_de_fonte.toml")
+    return pasta
+
+
+@pytest.fixture
+def privada(tmp_path: Path) -> Path:
+    """O que o commit do alfinete entrega: a 1 e a 3, com a lista de marcas. Fica fora de toda área de trabalho."""
+    pasta = _cadastrar(tmp_path / "repositorio-privado", TERCEIRA, PRIMEIRA)
+    (pasta / LISTA_DE_MARCAS).write_text(f"marcas = {json.dumps([PRIMEIRA, TERCEIRA])}\n", encoding="utf-8")
     return pasta
 
 
@@ -116,9 +153,11 @@ class Execucao:
     """Uma execução do workflow, passo a passo, e tudo o que ela publica (``log``)."""
 
     def __init__(self, tmp_path: Path, pools: Path, servidor, *, evento: str = "schedule", inputs: dict | None = None,
-                 **ambiente: str) -> None:
+                 ramo: str = "refs/heads/main", alfinete: str = ALFINETE_VAZIO, privada: Path | None = None,
+                 chave_de_leitura: str = "", **ambiente: str) -> None:
         self.fluxo = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.raiz, self.pools, self.jobs_feitos = tmp_path, pools, 0
+        self.alfinete, self.chave_de_leitura, self.git = alfinete, chave_de_leitura, tmp_path / "git-chamadas.jsonl"
         self.temp, self.artefatos = tmp_path / "runner-temp", tmp_path / "artefatos"
         for pasta in (self.temp, self.artefatos, tmp_path / "bin"):
             pasta.mkdir()
@@ -129,9 +168,9 @@ class Execucao:
         self.evento = tmp_path / "evento.json"
         self.evento.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
         self.contexto: dict = {
-            "github": {"event": dados, "event_name": evento, "ref": "refs/heads/main", "sha": SHA, "run_id": "4242",
+            "github": {"event": dados, "event_name": evento, "ref": ramo, "sha": SHA, "run_id": "4242",
                        "run_attempt": "1", "token": "token"},
-            "inputs": inputs or {}, "needs": {}, "steps": {},
+            "inputs": inputs or {}, "needs": {}, "steps": {}, "runner": {"temp": self.temp.as_posix()},
             "vars": {"geo_classificar": "true", "geo_artefato_chave_publica": "publica"},
             "secrets": {"supabase_secret_key": tb.CHAVE, "claude_api_key": "sk-ant-falsa-so-para-teste-0001",
                         "chatgpt_api_key": "sk-falsa-so-para-teste-0002", "perplexity_api_key": "pplx-falsa-teste-03",
@@ -145,8 +184,23 @@ class Execucao:
                          "BANCO_FALSO": str(self.arquivo_do_banco), "AGORA": AGORA, "NOME_NA_EXCECAO": SEGUNDA,
                          "GITHUB_SHA": SHA, "GITHUB_RUN_ID": "4242", "GITHUB_RUN_ATTEMPT": "1",
                          "GITHUB_REPOSITORY": "dono/repositorio", "GITHUB_EVENT_PATH": self.evento.as_posix(),
-                         "RUNNER_TEMP": self.temp.as_posix(), **ambiente}
+                         "RUNNER_TEMP": self.temp.as_posix(), "GITHUB_ACTIONS": "true", "GITHUB_REF": ramo,
+                         "GIT_CHAMADAS": str(self.git), "CADASTRO_PRIVADO": str(privada or ""), **ambiente}
         self._publicar(self.fluxo["name"], self._resolver(self.fluxo.get("run-name", "")))
+
+    @property
+    def chamadas_do_git(self) -> list[dict]:
+        if not self.git.is_file():
+            return []
+        return [json.loads(l) for l in self.git.read_text(encoding="utf-8").splitlines()]
+
+    def _environment(self, job: dict) -> str | None:
+        """O environment do job. A única expressão aceita é a do ``rodar``, resolvida pelo ramo da execução."""
+        declarado = job.get("environment")
+        if declarado == AMBIENTE_DO_RODAR:
+            return "geo-cadastro" if self.contexto["github"]["ref"] == "refs/heads/main" else "geo-ensaio"
+        assert declarado is None or "${{" not in declarado, f"environment que o simulador não conhece: {declarado}"
+        return declarado
 
     @property
     def servidor(self):
@@ -177,14 +231,22 @@ class Execucao:
     def job(self, nome: str, *, pular: tuple[str, ...] = (), ja_no_arquivo: tuple[dict, ...] = ()) -> None:
         """Os passos do job, em ordem, menos os de ``pular``. Um passo vermelho não para os seguintes: vê mais log.
 
-        Cada job começa numa pasta nova, com ``config/geo``, como depois do checkout: de um para o outro, só o artefato
-        passa. ``ja_no_arquivo``: as linhas que o arquivo da rodada do dia já tem quando o job começa.
+        Cada job começa numa pasta nova, com ``config/geo`` e o alfinete do cadastro, como depois do checkout, e num
+        runner novo, sem a pasta do cadastro que o job anterior buscou: de um para o outro, só o artefato passa. A chave
+        de leitura do cadastro só existe para o job cujo environment a guarda. ``ja_no_arquivo``: as linhas que o
+        arquivo da rodada do dia já tem quando o job começa.
         """
         job = self.fluxo["jobs"][nome]
         self.jobs_feitos += 1
         self.pasta = self.raiz / f"trabalho-{self.jobs_feitos}"
         shutil.copytree(self.pools, self.pasta / "config" / "geo")
+        (self.pasta / "config" / "geo-cadastro.toml").write_text(self.alfinete, encoding="utf-8")
+        shutil.rmtree(self.temp / "geo-cadastro", ignore_errors=True)
         self.ambiente["POOLS"] = str(self.pasta / "config" / "geo")
+        self.ambiente["GITHUB_WORKSPACE"] = self.pasta.as_posix()
+        self.environment = self._environment(job)
+        self.contexto["secrets"]["geo_cadastro_chave_leitura"] = (
+            self.chave_de_leitura if self.environment in COM_A_CHAVE_DE_LEITURA else "")
         if ja_no_arquivo:
             tb.gravar_arquivo(self.pasta / "saida_geo", DIA, *ja_no_arquivo)
         self.contexto["steps"] = {}
@@ -261,7 +323,7 @@ def servidor(tmp_path: Path, monkeypatch):
 def executar(tmp_path, pools, servidor):
     if _BASH is None:
         pytest.skip("sem bash")
-    return lambda **opcoes: Execucao(tmp_path, pools, servidor, **opcoes)
+    return lambda pools=pools, **opcoes: Execucao(tmp_path, pools, servidor, **opcoes)
 
 
 def _conferir_log(execucao: Execucao, *trechos: str) -> None:
@@ -311,6 +373,106 @@ def test_a_execucao_agendada_inteira_nao_diz_o_nome_de_nenhuma_marca(executar):
     e.job("gravar", pular=("gravar", "historico", "paineis", "topo", "Gravar os painéis"))
     _conferir_log(e, f"aviso: marca 2 {DIA}: 1 chamadas já estão no banco com erro")
     assert e.codigos["rotulos"] == 5
+
+
+# --- o cadastro privado (MOT-538): só a marca da casa em config/geo, as outras no commit do alfinete ---------------
+
+_LINHA_DO_CADASTRO = f"cadastro das marcas: 1 em config/geo e 2 no cadastro privado (commit {COMMIT_DO_CADASTRO[:12]} do alfinete)"
+
+
+def _tomls_na_area_de_trabalho(execucao: Execucao) -> set[str]:
+    return {p.name for p in execucao.raiz.glob("trabalho-*/**/*.toml")}
+
+
+def test_a_execucao_com_cadastro_privado_nao_diz_o_nome_de_nenhuma_marca(executar, so_a_publica, privada):
+    # A 1 (já coletada hoje) e a 3 vêm do cadastro privado; a 2 é a pública. A posição é a da soma das duas pastas.
+    e = executar(pools=so_a_publica, privada=privada, alfinete=ALFINETE, chave_de_leitura=CHAVE_DE_LEITURA)
+    e.job("conferir")
+    assert e.contexto["needs"]["conferir"]["outputs"]["cadastro"] == "success", e.log
+    e.job("rodar")
+    assert e.environment == "geo-cadastro"
+    assert e.contexto["steps"]["dia"]["outputs"] == {"coletar": "sim"}
+    e.job("classificacao")
+    e.job("gravar")
+    assert {k: v for k, v in e.codigos.items() if v} == {"rodar": 1, "Deixar a execução vermelha": 1}, e.log
+    _conferir_log(
+        e, "JA_COLETADAS: 1:2026-12-22 1:2026-12-23 2:2026-12-22\n", "não é coletada de novo: 1 de 3 marcas (marca 1)",
+        "gravada marca 2, pergunta 1, claude: recebida", "gravada marca 3, pergunta 1, claude: recebida",
+        "falhou marca 3, pergunta 1, gemini: HTTP 503", f"marca 3 {DIA}: 8 coletas no banco",
+        "histórico da marca 1: 2 rodadas", "histórico da marca 3: 1 rodada", "painel da marca 1 gravado",
+        "painel da marca 2 gravado", "painel da marca 3 gravado", "paineis_geo/3.json", f"marca 3 {DIA}: painel: ")
+    # Cada um dos três jobs buscou o cadastro, e o log diz só quantas marcas há em cada pasta.
+    assert e.log.count(_LINHA_DO_CADASTRO) == 3, e.log
+    assert e.log.count("GEO_CADASTRO_CHAVE: ***\n") == 3 and CHAVE_DE_LEITURA not in e.log
+    # O git recebeu só o repositório e o commit do alfinete, com a chave do environment, e nada do que ele escreveu
+    # (o dublê escreve o nome de uma marca, como o assunto de um commit) foi ao log.
+    chamadas = e.chamadas_do_git
+    assert [c["passo"] for c in chamadas] == ["init", "fetch", "checkout", "rev-parse"] * 3
+    for chamada in chamadas:
+        assert chamada["chave_certa"] and chamada["hosts"]
+        assert not {v for v in chamada["variaveis"] if "KEY" in v or "SECRET" in v or "CHAVE" in v or "TOKEN" in v}
+        if chamada["passo"] == "fetch":
+            assert chamada["argumentos"][-2:] == [f"git@github.com:{REPOSITORIO_DO_CADASTRO}.git", COMMIT_DO_CADASTRO]
+    # O cadastro privado nunca entra na área de trabalho, onde o hashFiles, o upload de artefato e o pip o alcançam.
+    assert _tomls_na_area_de_trabalho(e) == {f"{SEGUNDA}.toml", "tipos_de_fonte.toml", "geo-cadastro.toml"}
+    # O nome fica onde tem que ficar: no banco e no painel que o app lê.
+    assert {p["leitura"]["marca"]["slug"] for p in e.servidor.tabelas["paineis"]} == {PRIMEIRA, SEGUNDA, TERCEIRA}
+    assert sum(1 for r in e.servidor.tabelas["rodadas"] if (r["marca"], r["rodada"]) == (TERCEIRA, DIA)) == 1
+
+
+def test_cadastro_privado_que_nao_e_buscado_para_tudo_antes_de_pagar(executar, so_a_publica, privada):
+    # A busca falha nos três jobs. O simulador roda todo passo, mesmo os que o Actions pularia depois do vermelho: nem
+    # assim alguma CLI roda só com a marca pública.
+    e = executar(pools=so_a_publica, privada=privada, alfinete=ALFINETE, chave_de_leitura=CHAVE_DE_LEITURA,
+                 GIT_FALHA="fetch")
+    antes = {tabela: len(linhas) for tabela, linhas in e.servidor.tabelas.items()}
+    e.job("conferir")
+    assert e.codigos["cadastro"] == 1
+    assert e.contexto["needs"]["conferir"]["outputs"] == {"ja_coletadas": "", "leu": "", "cadastro": "failure"}
+    e.job("rodar")
+    assert (e.codigos["cadastro"], e.codigos["dia"]) == (1, 2) and e.codigos["rodar"] != 0, e.log
+    assert e.contexto["steps"]["dia"]["outputs"] == {}
+    assert not (e.temp / "geo-argumentos").exists() and not (e.temp / "geo-cadastro").exists()
+    assert not list(e.pasta.glob("saida_geo/**/*.jsonl"))
+    e.job("gravar", pular=(DECIFRAR,))
+    assert e.codigos["cadastro"] == 1
+    # Os passos que leem o cadastro param sem ele (o dos rótulos sai antes, sem arquivo de classificação para gravar).
+    assert all(e.codigos[p] != 0 for p in ("gravar", "historico", "paineis", "Gravar os painéis")), e.codigos
+    assert {tabela: len(linhas) for tabela, linhas in e.servidor.tabelas.items()} == antes
+    _conferir_log(e, "erro: o cadastro das marcas não foi buscado: a chave de leitura foi recusada",
+                  "::error::O job conferir não leu o cadastro das marcas: nada foi coletado.")
+    assert "Permission denied" not in e.log and "HEAD is now at" not in e.log
+    assert e.log.count("erro: o cadastro das marcas não foi buscado") == 3
+    assert _tomls_na_area_de_trabalho(e) == {f"{SEGUNDA}.toml", "tipos_de_fonte.toml", "geo-cadastro.toml"}
+
+
+def test_fora_da_main_so_a_marca_publica_roda_e_o_cadastro_privado_nao_e_lido(executar, so_a_publica, privada):
+    # O environment geo-ensaio não tem a chave. O conferir é pulado fora da main (o "if" do job), então o rodar começa
+    # sem a lista de dias, como desde 17/12/2026.
+    e = executar(pools=so_a_publica, privada=privada, alfinete=ALFINETE, chave_de_leitura=CHAVE_DE_LEITURA,
+                 ramo="refs/heads/ensaio", evento="workflow_dispatch",
+                 inputs={"marca": "", "motores": "claude", "limite": "", "rodada": ""})
+    e.job("rodar", pular=("chave", "rodar", "cifrar", "guardar"))
+    assert e.environment == "geo-ensaio"
+    assert (e.codigos["cadastro"], e.codigos["dia"]) == (0, 0), e.log
+    _conferir_log(e, "::warning::Execução fora da main: o cadastro privado não é lido",
+                  "cadastro das marcas: 1 em config/geo e 0 no cadastro privado (fora da main o cadastro privado não é lido)",
+                  "coletar=sim", "rodada 2026-12-23 em saida_geo: 2 chamadas a fazer")
+    assert e.chamadas_do_git == []
+    assert [p.name for p in (e.temp / "geo-cadastro").iterdir()] == [LISTA_DE_MARCAS]
+
+
+def test_a_chave_de_leitura_visivel_fora_da_main_para_o_job(executar, so_a_publica, privada, monkeypatch):
+    # O segredo no nível do repositório (ou num environment sem regra de branch) chegaria a qualquer branch.
+    monkeypatch.setitem(globals(), "COM_A_CHAVE_DE_LEITURA", {"geo-banco", "geo-cadastro", "geo-ensaio"})
+    e = executar(pools=so_a_publica, privada=privada, alfinete=ALFINETE, chave_de_leitura=CHAVE_DE_LEITURA,
+                 ramo="refs/heads/ensaio", evento="workflow_dispatch",
+                 inputs={"marca": "", "motores": "claude", "limite": "", "rodada": ""})
+    e.job("rodar", pular=("chave", "rodar", "cifrar", "guardar"))
+    assert (e.codigos["cadastro"], e.codigos["dia"]) == (1, 1), e.log
+    _conferir_log(e, "erro: a chave de leitura do cadastro está visível fora da main",
+                  "::error::A conferência do dia terminou com o código 1")
+    assert e.chamadas_do_git == [] and not (e.temp / "geo-cadastro").exists()
 
 
 @pytest.mark.parametrize(("marca", "codigo", "trecho"), [
@@ -504,7 +666,7 @@ def test_o_workflow_so_chama_comando_que_nao_diz_o_nome():
     texto = "\n".join(l for l in WORKFLOW.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#"))
     assert set(re.findall(r"-m motim_crawler\.geo (\S+)", texto)) == {"rodada", "contar)\"", "painel"}
     assert set(re.findall(r"-m motim_crawler\.(geo\.\w+)", texto)) == {
-        "geo.artefato", "geo.banco", "geo.classificar_rodada", "geo.historico_banco"}
+        "geo.alfinete", "geo.artefato", "geo.banco", "geo.classificar_rodada", "geo.historico_banco"}
     assert len(re.findall(r"\bpython -c\b", texto)) == 1
 
 
