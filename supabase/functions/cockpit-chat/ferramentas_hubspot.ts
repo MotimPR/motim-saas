@@ -10,8 +10,9 @@
 //      cockpit.pessoas_bloqueadas(), chave com lápide, contato
 //      que não deu para ler e tarefa com contatos demais. Na dúvida, sai. O modelo recebe o mesmo que receberia se a
 //      tarefa não existisse. O contato que o HubSpot bloqueia também vai ao banco, com o sinal: é o banco que
-//      tira os outros cadastros da mesma pessoa no HubSpot, e para isso todos os contatos vão numa chamada só (se
-//      não cabem, a ferramenta não lê). E se um dos três sinais nem vem na resposta do HubSpot (propriedade renomeada
+//      tira os outros cadastros da mesma pessoa no HubSpot, e para isso todos os contatos vão numa chamada só, com os
+//      que esta mesma pergunta já leu antes (se não cabem, a ferramenta não lê). O que isso não alcança: o cadastro
+//      limpo que foi lido antes do bloqueado, porque o nome já foi ao modelo. E se um dos três sinais nem vem na resposta do HubSpot (propriedade renomeada
 //      ou arquivada), a ferramenta não lê.
 //   4. Tarefa sem contato nenhum só soma em sem_contato. Tarefa com contato em que não achamos a pessoa no banco (ela não
 //      está lá, ou o contato casa com mais de uma) só soma em sem_pessoa_no_banco. Nenhum dado do contato vai ao modelo.
@@ -57,7 +58,7 @@ export const TETO_CONTATOS_POR_TAREFA = 5;
 export const LOTE_ASSOCIACOES = 1000;
 export const LOTE_CONTATOS = 100;
 export const TETO_DE_CONTATOS = 1000; // o teto da função do banco: todos os contatos vão numa chamada só
-export const EMAILS_POR_CONTATO = 10; // também o teto da função do banco; contato com mais que isso sai
+export const EMAILS_POR_CONTATO = 50; // também o teto da função do banco; contato com mais que isso sai
 
 const DIA = { type: "string", description: "Dia no formato AAAA-MM-DD, no horário de São Paulo." };
 
@@ -84,7 +85,8 @@ export const FERRAMENTAS_HUBSPOT = [
   },
 ] as const;
 
-export type Contexto = { hubspot: Hubspot; rpc: Rpc; pergunta: number; agora: () => number };
+// lidos = os contatos que esta pergunta já leu no HubSpot, com o sinal de bloqueio de quando foram lidos
+export type Contexto = { hubspot: Hubspot; rpc: Rpc; pergunta: number; agora: () => number; lidos: Map<string, Contato> };
 export type Saida = { texto: string; pessoas: number[] };
 
 // Datas no horário de São Paulo ---------------------------------------------------------------------------------------
@@ -490,15 +492,21 @@ export async function tarefasDoHubspot(dia: string | null, c: Contexto, teto: nu
   const tarefasAtrasadas = atrasadas.itens.map(tarefaDe);
   const ligados = await contatosDasTarefas(c.hubspot, [...new Set([...tarefasDoDia, ...tarefasAtrasadas].map((t) => t.id))], sinal);
   const idsDeContato = [...new Set([...ligados.values()].flatMap((v) => (v === "demais" ? [] : v)))];
-  // Mais contatos do que cabem numa conferência: a ferramenta não lê, e nem pede esses contatos ao HubSpot.
-  if (idsDeContato.length > TETO_DE_CONTATOS) {
-    console.error(JSON.stringify({ ferramenta: "hubspot_tarefas", erro: "contatos_demais", contatos: idsDeContato.length, teto: TETO_DE_CONTATOS }));
+  // Mais contatos do que cabem numa conferência, contando os que a pergunta já leu: a ferramenta não lê, e nem pede
+  // esses contatos ao HubSpot.
+  const aConferir = new Set([...c.lidos.keys(), ...idsDeContato]).size;
+  if (aConferir > TETO_DE_CONTATOS) {
+    console.error(JSON.stringify({ ferramenta: "hubspot_tarefas", erro: "contatos_demais", contatos: aConferir, teto: TETO_DE_CONTATOS }));
     throw contatosDemais();
   }
   const contatos = await lerContatos(c.hubspot, idsDeContato, sinal);
+  // Os contatos lidos ficam guardados até o fim da pergunta, antes de qualquer coisa que possa falhar. O que já veio com
+  // o sinal continua com ele, mesmo que a leitura de agora venha limpa.
+  for (const [id, k] of contatos) c.lidos.set(id, c.lidos.get(id)?.bloqueadoNoHubspot ? { ...k, bloqueadoNoHubspot: true } : k);
   // Todos vão ao banco numa chamada só, também os que o HubSpot bloqueou, e com o sinal: é o banco que tira o outro
-  // cadastro da mesma pessoa no HubSpot (a mesma pessoa duas vezes lá, uma com o opt-out e outra sem).
-  const { por, casamento } = await conferir(c.rpc, c.pergunta, [...contatos.values()], sinal);
+  // cadastro da mesma pessoa no HubSpot (a mesma pessoa duas vezes lá, uma com o opt-out e outra sem). Os que a pergunta
+  // já leu vão junto: "as tarefas de hoje e as de amanhã" são duas leituras, e o cadastro bloqueado pode estar na outra.
+  const { por, casamento } = await conferir(c.rpc, c.pergunta, [...c.lidos.values()], sinal);
 
   const a = filtrar(tarefasDoDia, ligados, contatos, por);
   const b = filtrar(tarefasAtrasadas, ligados, contatos, por);
@@ -509,7 +517,7 @@ export async function tarefasDoHubspot(dia: string | null, c: Contexto, teto: nu
   const mostradas = b.ficam.slice(0, ATRASADAS_MOSTRADAS);
   console.log(JSON.stringify({
     ferramenta: "hubspot_tarefas", lidas: tarefasDoDia.length + tarefasAtrasadas.length, fora: a.fora + b.fora,
-    atrasadas_completa: cabem, contatos: idsDeContato.length, casamento,
+    atrasadas_completa: cabem, contatos: idsDeContato.length, conferidos: c.lidos.size, casamento,
   }));
 
   const saida = {

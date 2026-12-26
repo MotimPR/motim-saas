@@ -484,8 +484,8 @@ teste("custo estimado: conta o histórico, o uso anterior e o resultado das ferr
   await eventos(await curta.pedir());
   igual(curta.pedidos[0].maxTokens, 8000);
   // 40 mil caracteres = 20 mil tokens = US$ 0,05 a menos. A faixa acompanha o texto fixo (instruções e ferramentas), que
-  // também entra na conta: com as duas ferramentas do HubSpot (MOT-563) ele foi de 4.767 para 8.188 caracteres, e a sobra
-  // aqui, de 7.373 para 6.946. O teto de custo da pergunta não mudou.
+  // também entra na conta: com as duas ferramentas do HubSpot (MOT-563) ele foi de 4.767 para 8.207 caracteres, e a sobra
+  // aqui, de 7.373 para 6.943. O teto de custo da pergunta não mudou.
   const longa = cenario([texto("ok")], { rpc: { ler_historico_do_chat: [{ historico: { mensagens: [{ pergunta: "p", resposta: "r".repeat(40_000) }], omitidas: 0 }, pessoas: [] }] } });
   await eventos(await longa.pedir());
   assert(longa.pedidos[0].maxTokens > 6600 && longa.pedidos[0].maxTokens < 7500, `histórico: ${longa.pedidos[0].maxTokens}`);

@@ -4,7 +4,7 @@
 // função. Os esquemas não levam dado pessoal (regra de retenção do MOT-497).
 
 import { ErroRpc, type Rpc } from "./banco.ts";
-import { diaEmSP, FERRAMENTAS_HUBSPOT, reunioesDoHubspot, tarefasDoHubspot } from "./ferramentas_hubspot.ts";
+import { type Contato, diaEmSP, FERRAMENTAS_HUBSPOT, reunioesDoHubspot, tarefasDoHubspot } from "./ferramentas_hubspot.ts";
 import { FalhaHubspot, type Hubspot } from "./hubspot.ts";
 
 // Teto do que volta ao modelo por rodada, somando as ferramentas dela.
@@ -43,12 +43,15 @@ export const FERRAMENTAS = [
   ...FERRAMENTAS_HUBSPOT,
 ] as const;
 
-// O que as ferramentas do HubSpot precisam além do banco. hubspot nulo = a chave não está configurada.
-export type Extra = { hubspot: Hubspot | null; pergunta: number; agora: () => number };
+// O que as ferramentas do HubSpot precisam além do banco. hubspot nulo = a chave não está configurada. lidos = os
+// contatos do HubSpot que esta pergunta já leu, para a conferência seguinte; um mapa novo a cada pergunta.
+export type Extra = { hubspot: Hubspot | null; pergunta: number; agora: () => number; lidos: Map<string, Contato> };
 
 const SEM_HUBSPOT = "o HubSpot não está ligado ao chat; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
 const HUBSPOT_FALHOU = "não deu para ler o HubSpot agora; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
 const HUBSPOT_CONTATOS_DEMAIS = "o HubSpot respondeu, mas há tarefas abertas demais para conferir numa pergunta só, e por isso nenhuma foi lida; diga que o HubSpot está no ar, que não deu para ler as tarefas porque são muitas para uma pergunta só e que a lista completa está no HubSpot; não diga que o HubSpot falhou nem que está fora do ar";
+const HUBSPOT_CHAMADAS_DEMAIS = "o HubSpot está no ar, mas são leituras demais para uma pergunta só, e esta não foi feita; diga que o HubSpot está no ar, responda com o que as leituras anteriores trouxeram, diga o que ficou sem ler e peça para perguntar essa parte em outra mensagem; não diga que o HubSpot falhou nem que está fora do ar";
+const HUBSPOT_NAO_COUBE = "resultado grande demais para caber junto com o das outras ferramentas; chame esta ferramenta de novo, sozinha";
 const HUBSPOT_PARCIAL = "o HubSpot tem mais itens do que dá para ler de uma vez, e leitura parcial não vale como total; diga que não conseguiu ler o HubSpot para esse pedido e, se fizer sentido, sugira um dia ou um período menor";
 
 export type Resultado = { texto: string; ok: boolean; pessoas: number[] };
@@ -133,7 +136,7 @@ export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: n
         const c = campos(entrada, ["dia"]);
         const d = c.dia === undefined ? null : dia(c.dia, "dia");
         if (!extra?.hubspot) return falhou(SEM_HUBSPOT);
-        ({ texto, pessoas } = await tarefasDoHubspot(d, { hubspot: extra.hubspot, rpc, pergunta: extra.pergunta, agora: extra.agora }, teto, sinal));
+        ({ texto, pessoas } = await tarefasDoHubspot(d, { ...extra, hubspot: extra.hubspot, rpc }, teto, sinal));
         break;
       }
       case "hubspot_reunioes": {
@@ -143,14 +146,14 @@ export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: n
         // o fim no futuro vira hoje; o começo no futuro deixaria o período de trás para frente
         if (extra && de > diaEmSP(extra.agora())) throw new EntradaInvalida("o período não pode começar no futuro");
         if (!extra?.hubspot) return falhou(SEM_HUBSPOT);
-        ({ texto, pessoas } = await reunioesDoHubspot(de, ate, { hubspot: extra.hubspot, rpc, pergunta: extra.pergunta, agora: extra.agora }, sinal));
+        ({ texto, pessoas } = await reunioesDoHubspot(de, ate, { ...extra, hubspot: extra.hubspot, rpc }, sinal));
         break;
       }
       default:
         return falhou("ferramenta que não existe");
     }
     if (typeof texto !== "string") throw new ErroRpc(200, "sem_dado");
-    if (texto.length > teto) return falhou("resultado grande demais; peça um período menor ou uma estratégia só");
+    if (texto.length > teto) return falhou(nome.startsWith("hubspot_") ? HUBSPOT_NAO_COUBE : "resultado grande demais; peça um período menor ou uma estratégia só");
     return { texto, ok: true, pessoas };
   } catch (e) {
     sinal.throwIfAborted();
@@ -161,6 +164,7 @@ export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: n
       const motivo = e instanceof FalhaHubspot ? `hubspot ${e.motivo}` : e instanceof ErroRpc ? `${e.status} ${e.codigo}` : "rede";
       console.error(JSON.stringify({ ferramenta: nomeParaRegistro(nome), erro: motivo }));
       if (e instanceof FalhaHubspot && e.motivo === "contatos_demais") return falhou(HUBSPOT_CONTATOS_DEMAIS);
+      if (e instanceof FalhaHubspot && e.motivo === "chamadas_demais") return falhou(HUBSPOT_CHAMADAS_DEMAIS);
       return falhou(e instanceof FalhaHubspot && e.motivo === "leitura_parcial" ? HUBSPOT_PARCIAL : HUBSPOT_FALHOU);
     }
     if (e instanceof ErroRpc && e.codigo === "22023") return falhou("período inválido: de 1 a 31 dias, sem começar no futuro");
