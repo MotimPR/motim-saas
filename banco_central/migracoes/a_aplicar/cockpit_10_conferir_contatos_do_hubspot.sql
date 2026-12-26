@@ -10,8 +10,9 @@
 --   pode        o contato é uma pessoa do banco e não está bloqueado: volta a pessoa (id, nome, cargo e empresa DO BANCO)
 --   bloqueada   o contato não pode aparecer, nem em contagem. Sem dizer o motivo
 --   sem_par     o contato não é ninguém do banco (ou casa com mais de uma pessoa): só conta, sem dado nenhum
--- A function manda só o id do contato no HubSpot, os e-mails e os endereços de LinkedIn dele. A normalização e o hash
--- da lápide são feitos aqui, no banco: o segredo da lápide não sai daqui, e o nome nunca vem do HubSpot.
+-- A function manda só o id do contato no HubSpot, os e-mails e os endereços de LinkedIn dele, e se o HubSpot o bloqueia
+-- (bloqueado: verdadeiro ou falso, sempre presente). A normalização e o hash da lápide são feitos aqui, no banco: o
+-- segredo da lápide não sai daqui, e o nome nunca vem do HubSpot.
 --
 -- Quando o contato é BLOQUEADO (qualquer um destes; na dúvida, bloqueia):
 --   1. casa com uma pessoa de cockpit.pessoas_bloqueadas() (opt-out, exclusão marcada, bloqueio no histórico, "não
@@ -21,7 +22,12 @@
 --   3. uma chave dele está no histórico de abordagens com bloqueio (banco_central.historico_contatos), mesmo sem pessoa
 --      no banco;
 --   4. uma chave dele é a chave de contato de uma inscrição com resposta "não quero", mesmo sem pessoa ligada;
---   5. veio um endereço de LinkedIn que não é um perfil (/in/<slug>): não dá para conferir a lápide por ele.
+--   5. veio um endereço de LinkedIn que não é um perfil (/in/<slug>): não dá para conferir a lápide por ele;
+--   6. a function o mandou como bloqueado no HubSpot;
+--   7. casa com uma pessoa com que OUTRO contato da mesma chamada, bloqueado por um dos motivos acima, também casa: é o
+--      outro cadastro da mesma pessoa no HubSpot. Basta UMA pessoa em comum. Vale um nível só: o contato bloqueado
+--      por este motivo não bloqueia um terceiro. Só enxerga os contatos da mesma chamada: por isso a function manda
+--      todos de uma vez, e não lê quando eles não cabem numa chamada.
 --
 -- Como casa com a pessoa do banco, só por chave forte (as mesmas da banco_central.v_historico_pessoa): o id do HubSpot
 -- (gravado na pessoa, ou na chave hubspot:<id>), um e-mail (de contatos ou da chave da pessoa) e o perfil do LinkedIn (a
@@ -37,10 +43,14 @@
 -- faltar, a chamada inteira dá erro (e a ferramenta do chat diz que não leu): nunca responde "sem lápide" por engano.
 -- A banco_central.lapide_contem continua sem execute para papel de fora.
 --
+-- O tempo com muitos contatos: cada passo é calculado UMA vez, para todos os contatos juntos (as CTE são materialized, e a
+-- "par" agrega por contato). Sem isso o Postgres embute a conta dos bloqueados na leitura de cada contato e a refaz a cada
+-- um deles. O ensaio confere no plano da consulta, com massa do tamanho da produção, que nada roda uma vez por contato.
+--
 -- Acesso: só a conta logada (authenticated), e só quem é membro (saas.e_membro()). E só com uma pergunta do chat aberta
 -- há menos de 3 minutos, de quem chama e não mascarada: fora de uma pergunta em andamento a função devolve zero linhas.
 -- A pergunta dura até 125 s na function (110 s de prazo e 15 s da gravação); sem os 3 minutos, a pergunta que ninguém
--- fechou serviria para sempre. Até 300 contatos por chamada. O que sobra de risco: um membro, com o próprio login e uma
+-- fechou serviria para sempre. Até 1.000 contatos por chamada. O que sobra de risco: um membro, com o próprio login e uma
 -- pergunta aberta, consegue perguntar se um e-mail está bloqueado (sem o motivo), por 3 minutos a cada pergunta. Cada
 -- pergunta aberta gasta a reserva do limite diário dele e fica no registro.
 
@@ -92,13 +102,15 @@ begin
     return;
   end if;
 
-  -- o formato: [{"id": "<só dígitos>", "emails": [texto, ...], "linkedin": [texto, ...]}], sem id repetido
-  if p_contatos is null or jsonb_typeof(p_contatos) <> 'array' or jsonb_array_length(p_contatos) > 300 then
-    raise exception 'contatos do HubSpot: mande uma lista de até 300 contatos' using errcode = '22023';
+  -- o formato: [{"id": "<só dígitos>", "emails": [texto, ...], "linkedin": [texto, ...], "bloqueado": true|false}],
+  -- sem id repetido. O "bloqueado" é obrigatório: pedido sem ele não é lido como "não bloqueado"
+  if p_contatos is null or jsonb_typeof(p_contatos) <> 'array' or jsonb_array_length(p_contatos) > 1000 then
+    raise exception 'contatos do HubSpot: mande uma lista de até 1000 contatos' using errcode = '22023';
   end if;
   if exists (select 1 from jsonb_array_elements(p_contatos) c
               where case when jsonb_typeof(c) <> 'object' then true
-                         when (c - array['id', 'emails', 'linkedin']) <> '{}'::jsonb then true
+                         when (c - array['id', 'emails', 'linkedin', 'bloqueado']) <> '{}'::jsonb then true
+                         when jsonb_typeof(c -> 'bloqueado') is distinct from 'boolean' then true
                          when jsonb_typeof(c -> 'id') is distinct from 'string' or (c ->> 'id') !~ '^[0-9]{1,20}$' then true
                          when jsonb_typeof(c -> 'emails') is distinct from 'array'
                            or jsonb_typeof(c -> 'linkedin') is distinct from 'array' then true
@@ -107,13 +119,13 @@ begin
                                        where jsonb_typeof(v) <> 'string' or length(v #>> '{}') > 500)
                     end)
      or (select count(distinct c ->> 'id') from jsonb_array_elements(p_contatos) c) <> jsonb_array_length(p_contatos) then
-    raise exception 'contatos do HubSpot: fora do formato [{id, emails, linkedin}]' using errcode = '22023';
+    raise exception 'contatos do HubSpot: fora do formato [{id, emails, linkedin, bloqueado}]' using errcode = '22023';
   end if;
 
   -- uma consulta só: tudo é lido na mesma foto do banco
   return query
   with c as materialized (  -- cada contato, já com as chaves no formato do banco
-    select o.n, o.c ->> 'id' id, x.emails, y.slugs, y.sem_perfil,
+    select o.n, o.c ->> 'id' id, (o.c -> 'bloqueado')::boolean bloqueado, x.emails, y.slugs, y.sem_perfil,
            banco_central.chaves_lapide(null, x.emails, null, o.c ->> 'id',
                                        array(select 'linkedin:' || s from unnest(y.slugs) s)) chaves
     from jsonb_array_elements(p_contatos) with ordinality o(c, n)
@@ -161,7 +173,9 @@ begin
            array(select encode(sha256(convert_to(k, 'UTF8')), 'hex') from unnest(c.chaves) k) v0
     from c
     where exists (select 1 from banco_central.lapides)),
-  fora as (  -- os contatos que não podem aparecer
+  direto as materialized (  -- os contatos bloqueados por um motivo deles mesmos (1 a 6)
+    select c.n from c where c.bloqueado
+    union
     select c.n from c where c.sem_perfil
     union
     select k.n from casou k where exists (select 1 from bloqueadas b where b.pessoa_id = k.pessoa_id)
@@ -184,14 +198,17 @@ begin
       join banco_central.inscricoes i on i.chave_contato = k.chave
       join banco_central.v_respostas r on r.inscricao_id = i.id
      where r.excluido_em is null and r.interesse = 'nao'),
-  visto as (  -- por contato: bloqueado ou não, quantas pessoas e por quais chaves casou
-    select c.n, c.id, exists (select 1 from fora f where f.n = c.n) bloqueado,
-           (select count(distinct k.pessoa_id) from casou k where k.n = c.n) pessoas,
-           (select min(k.pessoa_id) from casou k where k.n = c.n) pessoa_id,
-           exists (select 1 from casou k where k.n = c.n and k.por = 'hubspot_id') por_hubspot,
-           exists (select 1 from casou k where k.n = c.n and k.por = 'email') por_email,
-           exists (select 1 from casou k where k.n = c.n and k.por = 'linkedin') por_linkedin
-    from c)
+  fora as materialized (  -- os contatos que não podem aparecer: os diretos e o outro cadastro da mesma pessoa (motivo 7)
+    select d.n from direto d
+    union
+    select k.n from casou k where k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)),
+  par as materialized (  -- por contato, uma vez: quantas pessoas e por quais chaves casou
+    select k.n, count(distinct k.pessoa_id) pessoas, min(k.pessoa_id) pessoa_id, bool_or(k.por = 'hubspot_id') por_hubspot,
+           bool_or(k.por = 'email') por_email, bool_or(k.por = 'linkedin') por_linkedin
+      from casou k group by k.n),
+  visto as materialized (  -- cada contato: bloqueado ou não, e com quem casou
+    select c.n, c.id, f.n is not null bloqueado, coalesce(q.pessoas, 0) pessoas, q.pessoa_id, q.por_hubspot, q.por_email, q.por_linkedin
+      from c left join par q on q.n = c.n left join fora f on f.n = c.n)
   select jsonb_build_object(
     'contatos', coalesce(jsonb_agg(
       case when v.bloqueado then jsonb_build_object('id', v.id, 'situacao', 'bloqueada')
@@ -218,7 +235,7 @@ end;
 $f$;
 
 comment on function cockpit.conferir_contatos_do_hubspot(bigint, jsonb) is
-  'Filtro de LGPD das ferramentas do chat do Cockpit que leem o HubSpot (MOT-563). Recebe o id de uma pergunta aberta de quem chama e até 300 contatos do HubSpot ([{id, emails, linkedin}]) e devolve, de cada um: pode (com a pessoa do banco: id, nome, cargo e empresa), bloqueada (sem o motivo) ou sem_par; e as contagens do casamento. Bloqueia o contato que casa com alguém de cockpit.pessoas_bloqueadas(), o que tem lápide (as duas versões do hash), o que está no histórico com bloqueio, o da inscrição com "não quero" e o que traz endereço de LinkedIn que não é um perfil. Casa só por chave forte: id do HubSpot, e-mail e perfil. Zero linhas para quem não é membro e fora de uma pergunta de quem chama, aberta há menos de 3 minutos. Não escreve nada.';
+  'Filtro de LGPD das ferramentas do chat do Cockpit que leem o HubSpot (MOT-563). Recebe o id de uma pergunta aberta de quem chama e até 1.000 contatos do HubSpot ([{id, emails, linkedin, bloqueado}]) e devolve, de cada um: pode (com a pessoa do banco: id, nome, cargo e empresa), bloqueada (sem o motivo) ou sem_par; e as contagens do casamento. Bloqueia o contato que casa com alguém de cockpit.pessoas_bloqueadas(), o que tem lápide (as duas versões do hash), o que está no histórico com bloqueio, o da inscrição com "não quero", o que traz endereço de LinkedIn que não é um perfil, o que a function manda como bloqueado no HubSpot e o que casa com uma pessoa com que outro contato bloqueado da mesma chamada casa (o outro cadastro da mesma pessoa). Casa só por chave forte: id do HubSpot, e-mail e perfil. Zero linhas para quem não é membro e fora de uma pergunta de quem chama, aberta há menos de 3 minutos. Não escreve nada.';
 
 -- Acesso: só a conta logada, e a função confere o membro e a pergunta. A service_role fica de fora, como na cockpit_1.
 revoke all on function cockpit.conferir_contatos_do_hubspot(bigint, jsonb) from public, anon, authenticated, service_role;

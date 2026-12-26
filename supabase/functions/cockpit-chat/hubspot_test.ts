@@ -8,7 +8,9 @@ import { atender, type Deps } from "./atender.ts";
 import { ErroRpc, type Rpc } from "./banco.ts";
 import { MODELO } from "./custo.ts";
 import { executar, FERRAMENTAS, type Resultado, TETO_RESULTADO } from "./ferramentas.ts";
-import { bloqueadoNoHubspot, DATA_DA_ETAPA, diaEmSP, ETAPAS, inicioDoDiaSP, PROPRIEDADES, SINAIS_DE_BLOQUEIO } from "./ferramentas_hubspot.ts";
+import {
+  bloqueadoNoHubspot, conferir, type Contato, DATA_DA_ETAPA, diaEmSP, ETAPAS, filtrar, inicioDoDiaSP, PROPRIEDADES, SINAIS_DE_BLOQUEIO, TETO_DE_CONTATOS,
+} from "./ferramentas_hubspot.ts";
 import { BASE_HUBSPOT, comCota, FalhaHubspot, type Hubspot, hubspotComChave, ROTAS, TETO_CHAMADAS, TETO_RESPOSTA } from "./hubspot.ts";
 import { INSTRUCOES } from "./instrucoes.ts";
 import type { Modelo, Pedido, Volta } from "./laco.ts";
@@ -23,9 +25,13 @@ function igual(a: unknown, b: unknown, msg = ""): void {
   const x = JSON.stringify(a), y = JSON.stringify(b);
   if (x !== y) throw new Error(`diferente ${msg}\n  veio:     ${x}\n  esperado: ${y}`);
 }
+// o aviso no stderr é para o mutantes_function.py: teste que parou no teto não conta como mutante morto
 function emTempo<T>(p: Promise<T>, ms = 5000): Promise<T> {
   let teto: ReturnType<typeof setTimeout> | undefined;
-  const demais = new Promise<never>((_, nao) => teto = setTimeout(() => nao(new Error(`não terminou em ${ms} ms`)), ms));
+  const demais = new Promise<never>((_, nao) => teto = setTimeout(() => {
+    Deno.stderr.writeSync(new TextEncoder().encode(`\nTETO DO TESTE: não terminou em ${ms} ms\n`));
+    nao(new Error(`não terminou em ${ms} ms`));
+  }, ms));
   return Promise.race([p, demais]).finally(() => clearTimeout(teto));
 }
 async function comLog(f: () => Promise<void>): Promise<string> {
@@ -46,6 +52,7 @@ const AGORA = Date.parse("2026-12-23T02:30:00Z"); // em São Paulo ainda é 22/1
 const CHAVE_HS = "chave-canario-0000-inventada";
 const NAO_LEU = "não deu para ler o HubSpot agora; diga que não conseguiu ler o HubSpot";
 const PARCIAL = "leitura parcial não vale como total";
+const DEMAIS = ["o HubSpot respondeu", "tarefas abertas demais", "diga que o HubSpot está no ar"];
 const SEM_CHAVE = "o HubSpot não está ligado ao chat; diga que não conseguiu ler o HubSpot";
 const COM_O_BANCO = "responda com o que as outras ferramentas trazem do banco";
 
@@ -118,7 +125,7 @@ const ESPERADO = {
       { tipo: "ligação", vence: "09:00", dono: "Dona Inventada", de_sequencia: false, pessoas: [UM] },
       { tipo: "LinkedIn", vence: "23:00", dono: "sem dono", de_sequencia: false, pessoas: [UM], outros_contatos_fora_do_banco: 1 },
     ],
-    sem_pessoa_no_banco: 2,
+    sem_pessoa_no_banco: 1, sem_contato: 1, // a T2, de um contato sem par, e a T4, sem contato nenhum
   },
   atrasadas: {
     venceram_de: "2026-11-22", venceram_antes_de: "2026-12-22", janela: "só as atrasadas dos últimos 30 dias; as mais antigas não foram lidas e não entram em número nenhum", leitura: "completa", total: 2,
@@ -126,7 +133,7 @@ const ESPERADO = {
     por_dono: [{ dono: "Dona Inventada", tarefas: 2 }],
     de_sequencia: 0,
     com_pessoa: [{ tipo: "a fazer", vence: "2026-12-21", dono: "Dona Inventada", de_sequencia: false, pessoas: [{ nome: "Pessoa Inventada Dois", cargo: null, empresa: null }] }],
-    sem_pessoa_no_banco: 1,
+    sem_pessoa_no_banco: 1, sem_contato: 0,
   },
 };
 
@@ -231,12 +238,18 @@ function hubspotSimulado(m: Mundo, op: Op = {}) {
 }
 
 // O banco simulado: a conferência dos contatos, e as leituras que o caminho inteiro do chat faz antes dela.
-function conferenciaDe(banco: Banco, contatos: { id: string }[]): J {
+// Como no banco real, o contato mandado com o sinal do HubSpot volta bloqueado, e o pedido fora do formato é recusado.
+// O que ele NÃO faz é passar o bloqueio para o outro cadastro da pessoa: isso é do banco real, e está no ensaio dele.
+type Mandado = { id: string; bloqueado: boolean };
+function conferenciaDe(banco: Banco, contatos: Mandado[]): J {
   // uma cópia a cada chamada: o teste que estraga a resposta não estraga o banco simulado dos outros
-  const cs = contatos.map((c) => ({ id: c.id, ...structuredClone(banco[c.id] ?? { situacao: "sem_par" }) }));
+  const cs = contatos.map((c) => ({ id: c.id, ...structuredClone(c.bloqueado ? { situacao: "bloqueada" } : banco[c.id] ?? { situacao: "sem_par" }) }));
   const n = (s: string) => cs.filter((c) => c.situacao === s).length;
   return { contatos: cs, casamento: { por_hubspot_id: 0, por_email: n("pode"), por_linkedin: 0, por_email_e_linkedin: 0, sem_par: n("sem_par"), mais_de_uma_pessoa: 0 } };
 }
+const pedidoCerto = (contatos: J): boolean =>
+  Array.isArray(contatos) && contatos.length <= 1000 && contatos.every((c: J) =>
+    Object.keys(c).sort().join() === "bloqueado,emails,id,linkedin" && typeof c.id === "string" && Array.isArray(c.emails) && Array.isArray(c.linkedin) && typeof c.bloqueado === "boolean");
 function bancoSimulado(banco: Banco, op: Op = {}) {
   const chamadas: [string, J][] = [];
   const fixas: Record<string, unknown> = {
@@ -248,7 +261,8 @@ function bancoSimulado(banco: Banco, op: Op = {}) {
   const rpc: Rpc = (_e, f, args) => {
     chamadas.push([f, structuredClone(args)]);
     if (f !== "conferir_contatos_do_hubspot") return f in fixas ? Promise.resolve(structuredClone(fixas[f])) : Promise.reject(new Error("chamada ao banco que o teste não esperava: " + f));
-    const v = op.conferencia === undefined ? [{ conferencia: conferenciaDe(banco, args.p_contatos as { id: string }[]) }] : typeof op.conferencia === "function" ? op.conferencia(args) : op.conferencia;
+    if (!pedidoCerto(args.p_contatos)) return Promise.reject(new ErroRpc(400, "22023", "contatos do HubSpot: pedido fora do formato"));
+    const v = op.conferencia === undefined ? [{ conferencia: conferenciaDe(banco, args.p_contatos as Mandado[]) }] : typeof op.conferencia === "function" ? op.conferencia(args) : op.conferencia;
     return v instanceof Error ? Promise.reject(v) : Promise.resolve(v);
   };
   return { rpc, chamadas, conferidos: () => chamadas.filter(([f]) => f === "conferir_contatos_do_hubspot").map(([, a]) => a) };
@@ -309,14 +323,14 @@ teste("hubspot tarefas: o dia e as atrasadas, com a pessoa do banco, as contagen
   const x = await rodar("hubspot_tarefas", {}, mundo());
   igual([x.r.ok, x.r.pessoas], [true, [11, 12]]);
   igual(x.saida, ESPERADO);
-  // ao banco vão só o id, os e-mails e os endereços de LinkedIn de cada contato, dentro da pergunta aberta
+  // ao banco vão só o id, os e-mails, os endereços de LinkedIn e o sinal de bloqueio de cada contato, dentro da pergunta aberta
   igual(x.b.chamadas, [["conferir_contatos_do_hubspot", {
     p_pergunta: 7,
     p_contatos: [
-      { id: C1, emails: ["Um@Exemplo.test", "um.b@exemplo.test", "um.c@exemplo.test"], linkedin: ["https://www.linkedin.com/in/inventada-um"] },
-      { id: C2, emails: ["dois@exemplo.test"], linkedin: [] },
-      { id: C3, emails: [], linkedin: ["https://www.linkedin.com/in/inventada-tres"] },
-      { id: C4, emails: ["quatro@exemplo.test"], linkedin: [] },
+      { id: C1, emails: ["Um@Exemplo.test", "um.b@exemplo.test", "um.c@exemplo.test"], linkedin: ["https://www.linkedin.com/in/inventada-um"], bloqueado: false },
+      { id: C2, emails: ["dois@exemplo.test"], linkedin: [], bloqueado: false },
+      { id: C3, emails: [], linkedin: ["https://www.linkedin.com/in/inventada-tres"], bloqueado: false },
+      { id: C4, emails: ["quatro@exemplo.test"], linkedin: [], bloqueado: false },
     ],
   }]]);
   igual(x.hs.pedidos.map((p) => p.rota), ["donos", "buscarTarefas", "buscarTarefas", "contatosDasTarefas", "lerContatos"]);
@@ -357,7 +371,7 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
   const seis = [C1, "880000601", "880000602", "880000603", "880000604", "880000605"];
   const onze = Array.from({ length: 11 }, (_, i) => `e${i}@exemplo.test`).join(";");
   // [o caso, o mundo, o banco, se o contato chega a ir ao banco]. O contato lido vai ao banco mesmo bloqueado no
-  // HubSpot, para o banco dizer com que pessoa ele casa; o que não foi lido não vai.
+  // HubSpot, para o banco tirar também o outro cadastro da mesma pessoa; o que não foi lido não vai.
   const bloqueios: [string, Mundo, Banco, boolean][] = [
     ["opt-out do HubSpot", com({ optout: "true" }), BANCO, true],
     ["opt-out como booleano", com({ optout: true }), BANCO, true],
@@ -399,22 +413,6 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
     igual([x.saida?.vencem_no_dia.total, x.saida?.atrasadas.total], [5, 3], caso);
     assert(x.log.includes('"lidas":8,"fora":0,'), `${caso}: ${x.log}`);
   }
-  // a mesma pessoa duas vezes no HubSpot: o cadastro com o opt-out casa, no banco, com a pessoa do C1. As tarefas do C1,
-  // que não tem sinal nenhum, saem junto: a saída é a de um HubSpot sem elas
-  const semOC1 = mundo();
-  semOC1.tarefas = semOC1.tarefas.filter((t) => !t.contatos?.includes(C1));
-  const semAsDoC1 = await rodar("hubspot_tarefas", {}, semOC1);
-  igual([semAsDoC1.saida.vencem_no_dia.total, semAsDoC1.r.pessoas], [2, [12]]);
-  const repetida = await rodar("hubspot_tarefas", {}, com({ optout: "true" }), { ...BANCO, [CB]: BANCO[C1] });
-  assert(repetida.r.ok && repetida.r.texto === semAsDoC1.r.texto, `a mesma pessoa duas vezes no HubSpot\n  veio:     ${repetida.r.texto}\n  esperado: ${semAsDoC1.r.texto}`);
-  igual(repetida.r.pessoas, semAsDoC1.r.pessoas);
-  // o mesmo com a base legal recusada: o cadastro recusado casa com a pessoa do C1, e as tarefas do C1 saem junto
-  const recusada = await rodar("hubspot_tarefas", {}, com({ base: "recusado" }), { ...BANCO, [CB]: BANCO[C1] });
-  igual([recusada.r.ok, recusada.r.texto, recusada.r.pessoas], [true, semAsDoC1.r.texto, semAsDoC1.r.pessoas]);
-  // o controle: os dois cadastros sem bloqueio nenhum aparecem
-  const semBloqueio = await rodar("hubspot_tarefas", {}, com({}), { ...BANCO, [CB]: BANCO[C1] });
-  igual([semBloqueio.saida?.vencem_no_dia.total, semBloqueio.saida?.atrasadas.total, semBloqueio.r.pessoas], [5, 3, [11, 12]]);
-
   // o sinal de bloqueio que nem veio na resposta (propriedade renomeada ou arquivada no HubSpot): a ferramenta não lê,
   // em vez de tratar todo mundo como livre
   const sinais = ["hs_email_optout", "quer_conversar_com_a_motim", "rd_base_legal"];
@@ -450,6 +448,47 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
   const liberando: Record<string, unknown> = { hs_email_optout: "false", quer_conversar_com_a_motim: "sim", rd_base_legal: "consentimento" };
   igual(bloqueadoNoHubspot(liberando), false);
   for (const sinal of sinais) igual(bloqueadoNoHubspot(Object.fromEntries(Object.entries(liberando).filter(([k]) => k !== sinal))), true, `sem ${sinal}`);
+});
+
+teste("hubspot filtro, dois cadastros: o cadastro que o banco devolve bloqueado sai, mesmo sem sinal nenhum no HubSpot", async () => {
+  // A mesma pessoa duas vezes no HubSpot: o CB tem o sinal, o C1 não. Quem garante o "bloqueada" do C1 é o banco, e quem
+  // prova isso é o ensaio do banco (ensaio_10.py). Aqui o banco simulado já responde "bloqueada" aos dois, e o teste
+  // prova só que a function respeita a resposta.
+  const com = (c: Partial<C>): Mundo => {
+    const m = mundo();
+    m.tarefas.push({ id: "770000150", vence: "2026-12-22T16:00:00Z", tipo: "CALL", dono: "501", contatos: [CB] });
+    m.contatos.push({ id: CB, email: "um.b@exemplo.test", ...c });
+    return m;
+  };
+  const semOC1 = mundo();
+  semOC1.tarefas = semOC1.tarefas.filter((t) => !t.contatos?.includes(C1));
+  const esperado = await rodar("hubspot_tarefas", {}, semOC1);
+  igual([esperado.saida.vencem_no_dia.total, esperado.r.pessoas], [2, [12]]);
+  for (const [caso, sinal] of [["opt-out", { optout: "true" }], ["base legal recusada", { base: "recusado" }]] as [string, Partial<C>][]) {
+    const x = await conversa([chama(["hubspot_tarefas", {}]), texto("São 2 tarefas para hoje.")], com(sinal), { ...BANCO, [C1]: { situacao: "bloqueada" } });
+    const [r] = x.resultados(1);
+    igual([r.is_error, r.content], [false, esperado.r.texto], caso);
+    igual(x.b.conferidos().map((a) => a.p_contatos.map((c: J) => [c.id, c.bloqueado])), [[[C1, false], [C2, false], [CB, true], [C3, false], [C4, false]]], caso);
+    igual(x.gravados.map((g) => [g.tipo, g.conta.pessoas]), [["resposta", [12]]], caso);
+    const lugares = { modelo: JSON.stringify(x.pedidos), tela: x.tela, log: x.log, registro: JSON.stringify(x.gravados) };
+    for (const [onde, s] of Object.entries(lugares)) for (const p of [UM.nome, C1, CB]) assert(!s.includes(p), `${caso}: ${p} chegou a: ${onde}\n${s.slice(0, 3000)}`);
+  }
+  // o controle: os dois cadastros sem bloqueio nenhum aparecem, como uma pessoa só
+  const livre = await rodar("hubspot_tarefas", {}, com({}), { ...BANCO, [CB]: BANCO[C1] });
+  igual([livre.saida?.vencem_no_dia.total, livre.r.pessoas, livre.r.texto.includes(UM.nome)], [5, [11, 12], true]);
+});
+
+teste("hubspot filtro, o sinal: o contato com o sinal do HubSpot tira a tarefa, diga o banco o que disser", () => {
+  // direto no filtro: pela ferramenta inteira, a conferência já recusa o banco que responde "pode" a um contato com sinal
+  const tarefa = { id: T1, tipo: "ligação", vence: null, dono: null, deSequencia: false };
+  const pode = { situacao: "pode" as const, pessoa: { id: 11, ...UM } };
+  const passa = (bloqueadoNoHubspot: boolean, conferido: typeof pode | { situacao: "bloqueada" | "sem_par" }) => {
+    const x = filtrar([tarefa], new Map([[T1, [C1]]]), new Map([[C1, { id: C1, emails: [], linkedin: [], bloqueadoNoHubspot }]]), new Map([[C1, conferido]]));
+    return [x.ficam.length, x.fora];
+  };
+  igual([passa(true, pode), passa(true, { situacao: "sem_par" }), passa(true, { situacao: "bloqueada" }), passa(false, { situacao: "bloqueada" })], [[0, 1], [0, 1], [0, 1], [0, 1]]);
+  igual([passa(false, pode), passa(false, { situacao: "sem_par" })], [[1, 0], [1, 0]]);
+  return Promise.resolve();
 });
 
 teste("hubspot canário: título, corpo, assunto de e-mail, nome e contato do HubSpot não chegam ao modelo, à tela, ao log nem ao registro", async () => {
@@ -584,8 +623,8 @@ teste("hubspot parcial: a leitura que não veio inteira não vira total", async 
   const x = await rodar("hubspot_tarefas", {}, m, comAAntiga);
   igual([x.r.pessoas, x.r.texto.includes("Antiga")], [[11, 12], false]);
   igual(x.saida.vencem_no_dia, ESPERADO.vencem_no_dia);
-  igual([x.saida.atrasadas.leitura, x.saida.atrasadas.lidas, "total" in x.saida.atrasadas, x.saida.atrasadas.sem_pessoa_no_banco, x.saida.atrasadas.com_pessoa.length],
-    ["parcial", 200, false, 199, 1]);
+  igual([x.saida.atrasadas.leitura, x.saida.atrasadas.lidas, "total" in x.saida.atrasadas, x.saida.atrasadas.sem_pessoa_no_banco, x.saida.atrasadas.sem_contato, x.saida.atrasadas.com_pessoa.length],
+    ["parcial", 200, false, 1, 198, 1]);
   assert(x.saida.atrasadas.aviso.includes("Não é o total") && !JSON.stringify(x.saida).includes("232") && x.log.includes('"atrasadas_completa":false'), x.r.texto.slice(0, 600));
   // as atrasadas vêm da mais recente para a mais antiga, em até duas páginas
   igual(x.hs.pedidos.filter((p) => p.rota === "buscarTarefas").map((p) => [p.corpo.sorts[0].propertyName, p.corpo.sorts[0].direction, p.corpo.limit, p.corpo.after ?? null]),
@@ -706,6 +745,61 @@ teste("hubspot conferência: sem a resposta certa do banco, nada do HubSpot sai"
   igual(x.saida.vencem_no_dia.com_pessoa[0].pessoas, [{ nome: "Pessoa Inventada Um", cargo: null, empresa: null }]);
 });
 
+// A conferência chamada direto, sem a ferramenta em volta: o que voltou (ou o erro) e o que foi mandado ao banco.
+const contatoDe = (id: string, bloqueadoNoHubspot = false): Contato => ({ id, emails: [`c${id}@exemplo.test`], linkedin: [], bloqueadoNoHubspot });
+const contatosDe = (n: number): Contato[] => Array.from({ length: n }, (_, i) => contatoDe(String(880040000 + i)));
+async function conferirDireto(contatos: Contato[], banco: Banco = BANCO, op: Op = {}) {
+  const b = bancoSimulado(banco, op);
+  let erro: unknown = null, por: J = null;
+  try {
+    por = Object.fromEntries((await conferir(b.rpc, 7, contatos, new AbortController().signal)).por);
+  } catch (e) {
+    erro = e;
+  }
+  return { por, erro, mandados: b.conferidos() };
+}
+
+teste("hubspot conferência, o pedido: cada contato vai ao banco com o sinal dele, e só com as 4 chaves", async () => {
+  const x = await conferirDireto([contatoDe(CB, true), contatoDe(C1)]);
+  igual(x.mandados, [{
+    p_pergunta: 7,
+    p_contatos: [{ id: CB, emails: [`c${CB}@exemplo.test`], linkedin: [], bloqueado: true }, { id: C1, emails: [`c${C1}@exemplo.test`], linkedin: [], bloqueado: false }],
+  }]);
+  igual([x.erro, x.por], [null, { [CB]: { situacao: "bloqueada" }, [C1]: BANCO[C1] }]);
+});
+
+teste("hubspot conferência, o teto: 1.000 contatos vão numa chamada só, e com 1.001 o banco nem é chamado", async () => {
+  igual(TETO_DE_CONTATOS, 1000); // o mesmo teto da função do banco
+  const cabe = await conferirDireto(contatosDe(1000));
+  igual([cabe.erro, Object.keys(cabe.por ?? {}).length, cabe.mandados.map((a) => a.p_contatos.length)], [null, 1000, [1000]]);
+  const demais = await conferirDireto(contatosDe(1001));
+  igual([demais.erro instanceof FalhaHubspot && demais.erro.motivo, demais.mandados.length], ["contatos_demais", 0]);
+  // sem contato nenhum não há o que conferir
+  const nenhum = await conferirDireto([]);
+  igual([nenhum.erro, nenhum.por, nenhum.mandados.length], [null, {}, 0]);
+});
+
+teste("hubspot conferência, o sinal: o contato mandado com o sinal tem de voltar bloqueado", async () => {
+  // o banco que responde certo em tudo, menos na situação do contato em teste
+  const responde = (situacao: Banco[string] | { situacao: "sem_par" }): Op => ({
+    conferencia: (a: J) => {
+      const c = conferenciaDe(BANCO, a.p_contatos);
+      c.contatos[0] = { id: c.contatos[0].id, ...situacao };
+      return [{ conferencia: c }];
+    },
+  });
+  for (const situacao of [BANCO[C1], { situacao: "sem_par" as const }]) {
+    const x = await conferirDireto([contatoDe(CB, true), contatoDe(C4)], BANCO, responde(situacao));
+    igual([x.erro instanceof ErroRpc && [x.erro.status, x.erro.codigo], x.por, x.mandados.length], [[200, "conferencia_fora_do_formato"], null, 1], situacao.situacao);
+    // o controle: a mesma resposta serve para o contato mandado sem o sinal
+    const semSinal = await conferirDireto([contatoDe(CB), contatoDe(C4)], BANCO, responde(situacao));
+    igual([semSinal.erro, semSinal.por?.[CB]], [null, situacao], `${situacao.situacao}, sem o sinal`);
+  }
+  // o contato sem o sinal pode voltar bloqueado: é o banco que sabe dos outros motivos
+  const doBanco = await conferirDireto([contatoDe(CB), contatoDe(C4)], BANCO, responde({ situacao: "bloqueada" }));
+  igual([doBanco.erro, doBanco.por], [null, { [CB]: { situacao: "bloqueada" }, [C4]: BANCO[C4] }]);
+});
+
 teste("hubspot associações: 207 só vale quando o erro é tarefa sem contato", async () => {
   // a tarefa sem contato que o HubSpot só deixa de fora (200) dá o mesmo que a citada no erro (207)
   igual((await rodar("hubspot_tarefas", {}, mundo(), BANCO, { sem207: true })).saida, ESPERADO);
@@ -805,21 +899,41 @@ teste("hubspot entrada: o dia e o período são conferidos antes de qualquer cha
   igual([ateAmanha.r.ok, ateAmanha.saida.de, ateAmanha.saida.ate], [true, "2026-12-22", "2026-12-22"]);
 });
 
-teste("hubspot teto: a lista longa é cortada, as contagens ficam, e as leituras vão em lotes", async () => {
-  const n = 301, m = mundo(), banco: Banco = {};
+teste("hubspot teto: a lista longa é cortada, as contagens ficam, e os contatos são lidos em lotes e conferidos numa chamada só", async () => {
+  const n = 300, m = mundo(), banco: Banco = {};
   m.tarefas = Array.from({ length: n }, (_, i) => ({ id: String(770040000 + i), vence: "2026-12-22T12:00:00Z", tipo: "CALL", dono: "501", contatos: [String(880040000 + i)] }));
   m.contatos = Array.from({ length: n }, (_, i) => ({ id: String(880040000 + i), email: `p${i}@exemplo.test` }));
   for (let i = 0; i < n; i++) banco[String(880040000 + i)] = { situacao: "pode", pessoa: { id: 1000 + i, nome: `Pessoa Inventada ${i}`, cargo: "Cargo Inventado", empresa: "Empresa Inventada" } };
   const x = await rodar("hubspot_tarefas", {}, m, banco);
   const s = x.saida.vencem_no_dia, mostradas = s.com_pessoa.length;
   assert(x.r.ok && x.r.texto.length <= TETO_RESULTADO && mostradas > 0 && mostradas < n, `${x.r.texto.length} caracteres, ${mostradas} linhas`);
-  igual([s.total, s.por_tipo, s.por_dono, s.sem_pessoa_no_banco, s.lista_cortada], [n, [{ tipo: "ligação", tarefas: n }], [{ dono: "Dona Inventada", tarefas: n }], 0, `mostrando ${mostradas} de ${n} com pessoa; as contagens não mudam`]);
+  igual([s.total, s.por_tipo, s.por_dono, s.sem_pessoa_no_banco, s.sem_contato, s.lista_cortada], [n, [{ tipo: "ligação", tarefas: n }], [{ dono: "Dona Inventada", tarefas: n }], 0, 0, `mostrando ${mostradas} de ${n} com pessoa; as contagens não mudam`]);
   // toda pessoa lida entra na lista do registro, mesmo a que o corte tirou da resposta
   igual([x.r.pessoas.length, new Set(x.r.pessoas).size, x.r.pessoas[n - 1]], [n, n, 1000 + n - 1]);
-  igual([x.hs.pedidos.filter((p) => p.rota === "lerContatos").map((p) => p.corpo.inputs.length), x.b.conferidos().map((a) => a.p_contatos.length)], [[100, 100, 100, 1], [300, 1]]);
+  igual([x.hs.pedidos.filter((p) => p.rota === "lerContatos").map((p) => p.corpo.inputs.length), x.b.conferidos().map((a) => a.p_contatos.length)], [[100, 100, 100], [300]]);
   // sem espaço nenhum, a ferramenta diz que não coube, em vez de mandar pela metade
   const apertado = await rodar("hubspot_tarefas", {}, m, banco, { teto: 300 });
   igual([apertado.r.ok, apertado.r.texto.includes("resultado grande demais")], [false, true]);
+});
+
+teste("hubspot contatos demais: com 1.001 contatos a ferramenta não lê e diz que o HubSpot está no ar; com 1.000, lê", async () => {
+  // três contatos por tarefa, e uma tarefa a mais que repete o primeiro: o que conta são os contatos distintos
+  const com = (n: number): Mundo => {
+    const m = mundo(), ids = Array.from({ length: n }, (_, i) => String(880040000 + i));
+    const grupos = [...Array.from({ length: Math.ceil(n / 3) }, (_, i) => ids.slice(i * 3, i * 3 + 3)), [ids[0]]];
+    m.tarefas = grupos.map((contatos, i) => ({ id: String(770040000 + i), vence: "2026-12-22T12:00:00Z", tipo: "CALL", dono: "501", contatos }));
+    m.contatos = ids.map((id) => ({ id, email: `c${id}@exemplo.test` }));
+    return m;
+  };
+  const x = await rodar("hubspot_tarefas", {}, com(1001));
+  igual([x.r.ok, x.r.pessoas, DEMAIS.filter((t) => !x.r.texto.includes(t)), x.r.texto.includes(NAO_LEU), x.r.texto.includes(PARCIAL)], [false, [], [], false, false]);
+  // lê as 335 tarefas do dia (duas páginas) e as atrasadas, e para antes de pedir os contatos; o banco nem é chamado
+  igual([x.hs.pedidos.map((p) => p.rota), x.b.chamadas.length], [["donos", "buscarTarefas", "buscarTarefas", "buscarTarefas", "contatosDasTarefas"], 0]);
+  igual(x.log.split("\n"), ['{"ferramenta":"hubspot_tarefas","erro":"contatos_demais","contatos":1001,"teto":1000}', '{"ferramenta":"hubspot_tarefas","erro":"hubspot contatos_demais"}']);
+
+  const cabe = await rodar("hubspot_tarefas", {}, com(1000));
+  igual([cabe.r.ok, cabe.saida?.vencem_no_dia.total, cabe.saida?.vencem_no_dia.leitura, cabe.b.conferidos().map((a) => a.p_contatos.length)], [true, 335, "completa", [1000]]);
+  assert(cabe.log.includes('"contatos":1000,') && !cabe.log.includes("erro"), cabe.log);
 });
 
 const descricao = (nome: string) => FERRAMENTAS.find((f) => f.name === nome)!.description;
@@ -827,7 +941,8 @@ const temTudo = (t: string, trechos: string[]) => igual(trechos.filter((x) => !t
 
 teste("hubspot textos: a ferramenta e as instruções dizem o que cada número é", () => {
   igual(FERRAMENTAS.map((f) => f.name), ["painel_do_dia", "fila_do_dia", "atividades_por_estrategia", "hubspot_tarefas", "hubspot_reunioes"]);
-  temTudo(descricao("hubspot_tarefas"), ["tarefas abertas (não concluídas)", "do time inteiro", "só entra em sem_pessoa_no_banco", "as atrasadas dos 30 dias anteriores",
+  temTudo(descricao("hubspot_tarefas"), ["tarefas abertas (não concluídas)", "do time inteiro", "Tarefa sem nenhum contato ligado só entra em sem_contato, e tarefa com contato em que não achamos a pessoa no banco, só em sem_pessoa_no_banco",
+    "as atrasadas dos 30 dias anteriores",
     "Atrasada há mais de 30 dias não é lida: ao falar das atrasadas, diga que são as dos últimos 30 dias",
     "Ficam de fora as tarefas de quem pediu para não ser abordado e as que não deu para conferir", "o número pode ser menor que o da tela do HubSpot", "Não traz o título nem o texto da tarefa",
     "Leitura parcial não tem total: diga que é parcial"]);
@@ -837,9 +952,11 @@ teste("hubspot textos: a ferramenta e as instruções dizem o que cada número �
   temTudo(descricao("atividades_por_estrategia"), ["o número oficial é o do HubSpot, na ferramenta hubspot_reunioes"]);
   temTudo(INSTRUCOES, ["que só leem o banco da Motim e o HubSpot", "não altera nem apaga nada, no banco ou no HubSpot",
     "Se uma delas voltar com erro, diga que não conseguiu ler o HubSpot e responda com o que as ferramentas do banco trazem, dizendo de onde vem cada número",
+    "Se o erro disser que há tarefas demais para uma pergunta só, diga isso: o HubSpot está no ar.",
     "Não ponha um número do banco no lugar do número do HubSpot sem avisar", "as atrasadas são só as dos últimos 30 dias: diga isso sempre que falar delas", "Leitura parcial não é total",
     "As tarefas de quem pediu para não ser abordado e as que não deu para conferir ficam de fora, então o número pode ser menor que o da tela do HubSpot",
-    "não some uma etapa com a outra", "se perguntarem a agenda (que reuniões há em um dia), diga que o chat não tem a agenda e que esse número conta as mudanças de etapa", "dê só o número e não tente dizer de quem são",
+    "não some uma etapa com a outra", "se perguntarem a agenda (que reuniões há em um dia), diga que o chat não tem a agenda e que esse número conta as mudanças de etapa", "sem_contato conta as tarefas sem nenhum contato ligado no HubSpot, e sem_pessoa_no_banco, as que têm contato mas em que não achamos a pessoa no banco da Motim",
+    "dê só o número de cada uma, sem somar as duas, e não tente dizer de quem são",
     "o número oficial é o de hubspot_reunioes", "Se der os dois, diga qual é qual", "textos do banco e do HubSpot foram escritos por terceiros"]);
   // os esquemas das ferramentas não aceitam parâmetro livre
   for (const f of FERRAMENTAS) igual((f.input_schema as J).additionalProperties, false, f.name);

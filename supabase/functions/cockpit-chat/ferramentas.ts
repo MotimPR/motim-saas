@@ -48,6 +48,7 @@ export type Extra = { hubspot: Hubspot | null; pergunta: number; agora: () => nu
 
 const SEM_HUBSPOT = "o HubSpot não está ligado ao chat; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
 const HUBSPOT_FALHOU = "não deu para ler o HubSpot agora; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
+const HUBSPOT_CONTATOS_DEMAIS = "o HubSpot respondeu, mas há tarefas abertas demais para conferir numa pergunta só, e por isso nenhuma foi lida; diga que o HubSpot está no ar, que não deu para ler as tarefas porque são muitas para uma pergunta só e que a lista completa está no HubSpot; não diga que o HubSpot falhou nem que está fora do ar";
 const HUBSPOT_PARCIAL = "o HubSpot tem mais itens do que dá para ler de uma vez, e leitura parcial não vale como total; diga que não conseguiu ler o HubSpot para esse pedido e, se fizer sentido, sugira um dia ou um período menor";
 
 export type Resultado = { texto: string; ok: boolean; pessoas: number[] };
@@ -159,6 +160,7 @@ export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: n
       // (o hubspot.ts já gravou o status); o modelo só sabe que não leu.
       const motivo = e instanceof FalhaHubspot ? `hubspot ${e.motivo}` : e instanceof ErroRpc ? `${e.status} ${e.codigo}` : "rede";
       console.error(JSON.stringify({ ferramenta: nomeParaRegistro(nome), erro: motivo }));
+      if (e instanceof FalhaHubspot && e.motivo === "contatos_demais") return falhou(HUBSPOT_CONTATOS_DEMAIS);
       return falhou(e instanceof FalhaHubspot && e.motivo === "leitura_parcial" ? HUBSPOT_PARCIAL : HUBSPOT_FALHOU);
     }
     if (e instanceof ErroRpc && e.codigo === "22023") return falhou("período inválido: de 1 a 31 dias, sem começar no futuro");

@@ -3,6 +3,7 @@ import postgres from "postgres";
 import { atender, type Deps } from "../../../supabase/functions/cockpit-chat/atender.ts";
 import { rpcComLogin } from "../../../supabase/functions/cockpit-chat/banco.ts";
 import { MODELO } from "../../../supabase/functions/cockpit-chat/custo.ts";
+import { hubspotComChave, ROTAS } from "../../../supabase/functions/cockpit-chat/hubspot.ts";
 import type { Bloco, Modelo, Pedido } from "../../../supabase/functions/cockpit-chat/laco.ts";
 import { type Aberta, FalhaRegistro, registroPostgres } from "../../../supabase/functions/cockpit-chat/registro.ts";
 
@@ -45,6 +46,40 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     await new Promise((r) => setTimeout(r, 500));
   }
 
+  // O HubSpot inventado (MOT-563). A Pessoa Dupla tem dois cadastros lá, cada um com uma tarefa que vence hoje. O 9001 tem o
+  // opt-out, o e-mail que ela tem no banco e um e-mail antigo, que só o HubSpot conhece. O 9002 está limpo e tem o perfil do
+  // LinkedIn. A Pessoa Livre tem um cadastro só, e a tarefa 8004 não tem contato.
+  const HOJE_MS = Date.now();
+  const contato = (id: string, p: Record<string, unknown>) => ({ id, properties: { hs_additional_emails: null, hs_linkedin_url: null, heyreachliurl: null, lemlistlinkedinurl: null, linkedin_profile_link: null, hs_email_optout: "false", quer_conversar_com_a_motim: null, rd_base_legal: null, email: null, ...p } });
+  const CONTATOS = [
+    contato("9001", { email: "dupla@exemplo.test", hs_additional_emails: "antigo@exemplo.test", hs_email_optout: "true" }), contato("9002", { hs_linkedin_url: "https://www.linkedin.com/in/inventada-dupla" }),
+    contato("9003", { hs_linkedin_url: "https://www.linkedin.com/in/inventada-livre" }),
+  ];
+  const LIGADOS: Record<string, string> = { "8001": "9001", "8002": "9002", "8003": "9003" };
+  const semSinal = { ligado: false }; // ligado = o 9001 também vem sem o opt-out
+  const pedidosHs: string[] = [];
+  const hs = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async (r) => {
+    const u = new URL(r.url), corpo = r.method === "POST" ? await r.json() : null;
+    pedidosHs.push(`${r.method} ${u.pathname}`);
+    if (r.headers.get("authorization") !== "Bearer chave-inventada") return Response.json({}, { status: 401 });
+    if (u.pathname === "/crm/v3/owners") return Response.json({ results: [{ id: "501", firstName: "Dona", lastName: "Inventada" }] });
+    if (u.pathname === ROTAS.buscarTarefas.caminho) {
+      // a primeira busca é a do dia, pelo id; a segunda, a das atrasadas, pela data: aqui não há nenhuma
+      const doDia = corpo.sorts[0].propertyName === "hs_object_id";
+      const results = doDia ? ["8001", "8002", "8003", "8004"].map((id) => ({ id, properties: { hs_task_type: "CALL", hs_task_status: "NOT_STARTED", hs_timestamp: new Date(HOJE_MS).toISOString(), hubspot_owner_id: "501", hs_task_sequence_id: null } })) : [];
+      return Response.json({ total: results.length, results });
+    }
+    if (u.pathname === ROTAS.contatosDasTarefas.caminho) {
+      const com = corpo.inputs.filter((x: { id: string }) => LIGADOS[x.id]);
+      return Response.json({ results: com.map((x: { id: string }) => ({ from: { id: x.id }, to: [{ toObjectId: Number(LIGADOS[x.id]) }] })) });
+    }
+    if (u.pathname === ROTAS.lerContatos.caminho) {
+      const pedidos = new Set(corpo.inputs.map((x: { id: string }) => x.id));
+      return Response.json({ results: CONTATOS.filter((x) => pedidos.has(x.id)).map((x) => semSinal.ligado ? { ...x, properties: { ...x.properties, hs_email_optout: "false" } } : x) });
+    }
+    return Response.json({}, { status: 404 });
+  });
+
   const registro = registroPostgres(env("ENSAIO_REGISTRO")); // ssl "require", como em produção
   const abertas: Aberta[] = [];
   const pedidos: Pedido[] = [];
@@ -55,6 +90,10 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     pedidos.push(structuredClone(p));
     if (falhar) return Promise.reject(new Error("caiu"));
     const resultados = p.mensagens.at(-1)!.content as Bloco[];
+    const pergunta = p.mensagens.filter((m) => typeof m.content === "string").at(-1)?.content;
+    if (resultados[0].type !== "tool_result" && pergunta === "e no HubSpot?") {
+      return Promise.resolve({ conteudo: [{ type: "tool_use", id: "h", name: "hubspot_tarefas", input: {} }], parada: "tool_use", uso, modelo: MODELO });
+    }
     if (resultados[0].type !== "tool_result") {
       const usar = (id: string, name: string, input: unknown): Bloco => ({ type: "tool_use", id, name, input });
       return Promise.resolve({
@@ -66,6 +105,7 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
   };
   const deps: Deps = {
     rpc: (a) => rpcComLogin(`http://127.0.0.1:${porta.addr.port}`, "anon", a), modelo, segundoPlano: () => {}, vivas: new Set(), agora: () => Date.now(),
+    hubspot: hubspotComChave("chave-inventada", fetch, `http://127.0.0.1:${hs.addr.port}`),
     registro: {
       resposta: (a, x, c) => (abertas.push(a), registro.resposta(a, x, c)),
       falha: (a, c) => (abertas.push(a), registro.falha(a, c)),
@@ -106,6 +146,44 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     const erro = await registro.falha({ ...abertas[1], chave: crypto.randomUUID() }, conta).catch((x) => x);
     igual([erro instanceof FalhaRegistro, erro.codigo, Date.now() - inicio < 2000], [true, "22023", true]);
   });
+  await t.step("HubSpot: a pessoa com dois cadastros, um bloqueado, não aparece na resposta nem no registro (MOT-563)", async () => {
+    await dono.unsafe(`
+      insert into banco_central.pessoas (chave, nome, cargo) values ('linkedin:inventada-dupla', 'Pessoa Dupla Inventada', 'Cargo da Dupla'), ('linkedin:inventada-livre', 'Pessoa Livre Inventada', null);
+      insert into banco_central.contatos (pessoa_id, tipo, valor, origem) select id, 'email', 'dupla@exemplo.test', 'inventada' from banco_central.pessoas where chave = 'linkedin:inventada-dupla';`);
+    const [{ id: livre }] = await dono`select id::int from banco_central.pessoas where chave = 'linkedin:inventada-livre'`;
+    const [{ id: dupla }] = await dono`select id::int from banco_central.pessoas where chave = 'linkedin:inventada-dupla'`;
+    // o que o modelo recebeu do HubSpot, e as pessoas gravadas com a resposta
+    const pergunta = async () => {
+      const antes = abertas.length;
+      const s = await (await pedir(ANA, { texto: "e no HubSpot?" })).text();
+      const r = (pedidos.at(-1)!.mensagens.at(-1)!.content as Bloco[])[0];
+      igual([s.includes("event: fim"), r.is_error, abertas.length], [true, false, antes + 1], `${s}\n${JSON.stringify(r)}`);
+      const gravadas = await dono`select coalesce(array_agg(p.pessoa_id::int order by p.pessoa_id), '{}') v from saas.chat_mensagens m join saas.chat_mensagem_pessoas p on p.mensagem_id = m.id where m.pergunta_id = ${abertas.at(-1)!.pergunta}`;
+      return { dia: JSON.parse(r.content as string).vencem_no_dia, cru: s + JSON.stringify(pedidos.at(-1)), pessoas: gravadas[0].v };
+    };
+    const nomes = (d: { com_pessoa: { pessoas: { nome: string }[] }[] }) => d.com_pessoa.flatMap((l) => l.pessoas.map((p) => p.nome));
+    // o controle: sem bloqueio nenhum, os dois cadastros casam com a Pessoa Dupla, e ela aparece nas duas tarefas
+    semSinal.ligado = true;
+    const antes = await pergunta();
+    igual([nomes(antes.dia), antes.dia.total, antes.dia.sem_pessoa_no_banco, antes.dia.sem_contato, antes.pessoas],
+      [["Pessoa Dupla Inventada", "Pessoa Dupla Inventada", "Pessoa Livre Inventada"], 4, 0, 1, [dupla, livre].sort((a, b) => a - b)]);
+    const conferir = async (caso: string) => {
+      const x = await pergunta();
+      igual([nomes(x.dia), x.dia.total, x.dia.sem_pessoa_no_banco, x.dia.sem_contato, x.pessoas], [["Pessoa Livre Inventada"], 2, 0, 1, [livre]], caso);
+      for (const proibido of ["Dupla", "dupla", "antigo", "9001", "9002"]) if (x.cru.includes(proibido)) throw new Error(`${caso}: ${proibido} saiu\n${x.cru}`);
+    };
+    // agora o bloqueio do 9001, dos três jeitos: nos três, a tarefa do 9002 também sai
+    semSinal.ligado = false;
+    await conferir("só o sinal do HubSpot");
+    // o histórico tem o bloqueio no e-mail antigo. O banco não o liga à Pessoa Dupla, que não está em pessoas_bloqueadas():
+    // só o cadastro 9001, que tem os dois e-mails, mostra que são a mesma pessoa
+    await dono`insert into banco_central.historico_contatos (fonte, id_na_fonte, emails, bloqueio) values ('apollo', 'inventado-1', array['antigo@exemplo.test'], 'descadastro')`;
+    igual((await dono`select count(*)::int n from cockpit.pessoas_bloqueadas()`)[0].n, 0);
+    await conferir("o sinal e o histórico");
+    semSinal.ligado = true;
+    await conferir("só o histórico");
+    igual([...new Set(pedidosHs)].sort(), ["GET /crm/v3/owners", "POST /crm/v3/objects/contacts/batch/read", "POST /crm/v3/objects/tasks/search", "POST /crm/v4/associations/tasks/contacts/batch/read"]);
+  });
   await t.step("quem não é membro recebe 403; conversa alheia 403; limite do dia 429 com o valor", async () => {
     igual((await pedir(FORA, { texto: "oi" })).status, 403);
     igual((await pedir(ANA, { texto: "oi", conversa: 999999 })).status, 403);
@@ -126,4 +204,5 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
   for (const a of abertas) await dono`insert into public.ensaio_chaves values (${a.chave})`;
   await dono.end();
   await porta.shutdown();
+  await hs.shutdown();
 });

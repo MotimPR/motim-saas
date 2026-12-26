@@ -6,15 +6,18 @@ Uso, da raiz do repositório:
 Monta a cadeia inteira com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele), aplica a
 saas_chat_1, a saas_chat_2 e a saas_chat_3, como em produção, e ensaia a cockpit_10 em cópias desse banco, PARTES ao mesmo
 tempo no mesmo container (padrão 3).
-Os casos estão no 10_conferir_contatos_do_hubspot.sql. Aqui entram mais três tipos:
+Os casos estão no 10_conferir_contatos_do_hubspot.sql. Aqui entram mais quatro tipos:
   j1  a pergunta vale no banco (os 3 minutos da função) por mais tempo do que a function leva para respondê-la (o
       PRAZO_MS do atender.ts mais o TETO_GRAVACAO_MS do registro.ts), com 30 s de folga
   x1  a migração não muda nada que já existia: funções (corpo, dono e acesso), tabelas, visões, colunas, políticas e
       esquemas de cockpit, banco_central, saas e saas_chat são os mesmos antes e depois
+  l5  o plano da consulta, com 1.000 contatos e massa do tamanho da produção: cada passo roda uma vez, e nenhum roda por
+      contato. É o plano da função de verdade, que o auto_explain escreve; o tempo não é prova
   t   as travas: já aplicada (t1), sem a saas_chat_1 (t2), sem a cockpit_4 (t3), outro dono (t4), sem bypassrls (t5) e sem
       as funções da lápide (t6)
 Um mutante só conta como morto se a migração trocada aplicou, o ensaio rodou até o fim e o caso dito falhou. O que não
-aplicou ou abortou aparece à parte e faz o ensaio sair 1.
+aplicou ou abortou aparece à parte e faz o ensaio sair 1. A massa grande só entra no ensaio original e nos mutantes do l4 e
+do l5.
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
 """
 
@@ -31,8 +34,9 @@ import ensaio_1 as e  # noqa: E402
 
 e.NOME = f"cockpit-10-ensaio-{os.getpid()}"
 PARTES = int(os.environ.get("PARTES", "3"))
-CASOS = "g1 g2 p1 j1 f1 c1 c2 c3 b1 b2 b3 b4 b5 b6 b7 b8 b9 n1 l1 l2 l3 x1".split()
+CASOS = "g1 g2 p1 j1 f1 c1 c2 c3 b1 b2 b3 b4 b5 b6 b7 b8 b9 d1 d2 d3 d4 n1 l1 l2 l3 l4 l5 x1".split()
 TRAVAS = "t1 t2 t3 t4 t5 t6".split()
+ESCALA = ("l4", "l5")
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("cockpit_10_conferir_contatos_do_hubspot")).read_text(encoding="utf-8")
 TESTE = (AQUI / "10_conferir_contatos_do_hubspot.sql").read_text(encoding="utf-8")
 
@@ -69,6 +73,22 @@ CHAVES = "banco_central.chaves_lapide(null, x.emails, null, o.c ->> 'id',"
 V1 = "    select h.n from hashes h cross join lateral unnest(h.v1) x(hash)\n      join banco_central.lapides l on l.versao_hash = 1 and l.chave_hash = x.hash\n"
 NAO = "where r.excluido_em is null and r.interesse = 'nao'),"
 CONTA = "count(*) filter (where not v.bloqueado and "
+# o motivo 7: o outro cadastro da mesma pessoa
+DIVIDE = "where k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)),"
+PROPAGA = "    select d.n from direto d\n    union\n    select k.n from casou k " + DIVIDE
+JUNTA = "from c left join par q on q.n = c.n left join fora f on f.n = c.n)"
+VISTO = SQL.replace("\r\n", "\n")
+VISTO = VISTO[VISTO.index("  visto as materialized ("):VISTO.index("  select jsonb_build_object(\n    'contatos'")]
+# a forma do head 9e85746: a conta de cada contato refeita na leitura dele
+VISTO_POR_CONTATO = """  visto as (
+    select c.n, c.id, exists (select 1 from fora f where f.n = c.n) bloqueado,
+           (select count(distinct k.pessoa_id) from casou k where k.n = c.n) pessoas,
+           (select min(k.pessoa_id) from casou k where k.n = c.n) pessoa_id,
+           exists (select 1 from casou k where k.n = c.n and k.por = 'hubspot_id') por_hubspot,
+           exists (select 1 from casou k where k.n = c.n and k.por = 'email') por_email,
+           exists (select 1 from casou k where k.n = c.n and k.por = 'linkedin') por_linkedin
+    from c)
+"""
 # (nome, caso que tem de falhar, de, para)
 M = [
     # acesso
@@ -89,8 +109,9 @@ M = [
     ("pergunta vale menos que o prazo da function", "j1", "interval '3 minutes'", "interval '2 minutes'"),
     ("sem conferir a pergunta", "p1", "  if not found then\n    return;\n  end if;\n", ""),
     # formato
-    ("301 contatos", "f1", "jsonb_array_length(p_contatos) > 300", "jsonb_array_length(p_contatos) > 301"),
-    ("campo a mais", "f1", "                         when (c - array['id', 'emails', 'linkedin']) <> '{}'::jsonb then true\n", ""),
+    ("1.001 contatos", "f1", "jsonb_array_length(p_contatos) > 1000", "jsonb_array_length(p_contatos) > 1001"),
+    ("só 999 contatos", "f1", "jsonb_array_length(p_contatos) > 1000", "jsonb_array_length(p_contatos) > 999"),
+    ("campo a mais", "f1", "                         when (c - array['id', 'emails', 'linkedin', 'bloqueado']) <> '{}'::jsonb then true\n", ""),
     ("id com letra", "f1", "'^[0-9]{1,20}$'", "'^[0-9a-z]{1,20}$'"),
     ("id com 21 dígitos", "f1", "'^[0-9]{1,20}$'", "'^[0-9]{1,21}$'"),
     ("id com espaço", "f1", "'^[0-9]{1,20}$'", "'^[0-9 ]{1,20}$'"),
@@ -100,6 +121,8 @@ M = [
     ("11 perfis", "f1", "jsonb_array_length(c -> 'linkedin') > 10", "jsonb_array_length(c -> 'linkedin') > 11"),
     ("texto de 501 caracteres", "f1", "length(v #>> '{}') > 500", "length(v #>> '{}') > 501"),
     ("item que não é texto", "f1", "where jsonb_typeof(v) <> 'string' or length", "where length"),
+    # sem a conferência, o texto, o número e o nulo ainda dão 22023 na conversão para boolean: quem mata é a chave que falta
+    ("bloqueado deixa de ser obrigatório", "f1", "                         when jsonb_typeof(c -> 'bloqueado') is distinct from 'boolean' then true\n", ""),
     # casamento
     ("sem casar pelo id do HubSpot", "c1", "on btrim(p.hubspot_id) = c.id", "on false"),
     ("id do HubSpot gravado com espaço não casa", "c1", "on btrim(p.hubspot_id) = c.id", "on p.hubspot_id = c.id"),
@@ -160,6 +183,36 @@ M = [
     ("qualquer resposta bloqueia", "b8", NAO, "where r.excluido_em is null),"),
     ("endereço que não é perfil passa", "b9", "    select c.n from c where c.sem_perfil\n    union\n", ""),
     ("endereço em branco bloqueia", "b9", "from jsonb_array_elements(o.c -> 'linkedin') v where btrim(v #>> '{}') <> '') z) y),", "from jsonb_array_elements(o.c -> 'linkedin') v) z) y),"),
+    # o sinal do HubSpot e o outro cadastro da mesma pessoa
+    ("sem o sinal do HubSpot", "d1", "    select c.n from c where c.bloqueado\n    union\n", ""),
+    ("sinal lido sempre como falso", "d1", "(o.c -> 'bloqueado')::boolean bloqueado,", "false bloqueado,"),
+    ("o outro cadastro da pessoa passa", "d2", PROPAGA, "    select d.n from direto d),"),
+    ("só o sinal do HubSpot tira o outro cadastro", "d2", DIVIDE, "where k.pessoa_id in (select k1.pessoa_id from c d1 join casou k1 on k1.n = d1.n where d1.bloqueado)),"),
+    ("o outro cadastro só sai se o bloqueado casa com uma pessoa", "d3", DIVIDE,
+     "where k.pessoa_id in (select min(k1.pessoa_id) from direto d1 join casou k1 on k1.n = d1.n group by k1.n having count(distinct k1.pessoa_id) = 1)),"),
+    ("o outro cadastro só sai pela primeira pessoa do bloqueado", "d3", DIVIDE,
+     "where k.pessoa_id in (select min(k1.pessoa_id) from direto d1 join casou k1 on k1.n = d1.n group by k1.n)),"),
+    ("o cadastro que casa com duas pessoas não sai", "d4", DIVIDE,
+     "where (select count(distinct k2.pessoa_id) from casou k2 where k2.n = k.n) = 1 and k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)),"),
+    ("dois níveis: quem saiu tira um terceiro", "d4", DIVIDE,
+     "where k.pessoa_id in (select q2.pessoa_id from direto d1 join casou k1 on k1.n = d1.n join casou q1 on q1.pessoa_id = k1.pessoa_id join casou q2 on q2.n = q1.n)),"),
+    ("um bloqueado tira todo mundo que casa", "d4", DIVIDE, "where exists (select 1 from direto)),"),
+    # a conta por contato
+    ("a mesma pessoa por duas chaves conta como duas", "c1", "count(distinct k.pessoa_id) pessoas,", "count(*) pessoas,"),
+    ("a pessoa mostrada não é a que casou", "c1", "min(k.pessoa_id) pessoa_id,", "min(k.pessoa_id) + 1 pessoa_id,"),
+    ("quem casa pelo id e por outra chave não conta no id", "c2", "bool_or(k.por = 'hubspot_id') por_hubspot,", "bool_and(k.por = 'hubspot_id') por_hubspot,"),
+    ("quem casa pelo e-mail e pelo perfil não conta no e-mail", "c2", "bool_or(k.por = 'email') por_email,", "bool_and(k.por = 'email') por_email,"),
+    ("quem casa pelo e-mail e pelo perfil não conta no perfil", "c2", "bool_or(k.por = 'linkedin') por_linkedin\n", "bool_and(k.por = 'linkedin') por_linkedin\n"),
+    ("quem não casa com ninguém some da contagem", "c2", "coalesce(q.pessoas, 0) pessoas,", "q.pessoas,"),
+    ("quem não casa com ninguém some da resposta", "c2", JUNTA, JUNTA.replace("left join par", "join par")),
+    ("a leitura ignora a lista de bloqueados", "b1", "f.n is not null bloqueado,", "false bloqueado,"),
+    ("a leitura só olha os bloqueados diretos", "d2", JUNTA, JUNTA.replace("left join fora f", "left join direto f")),
+    # a escala: o plano. A direto e a casou são usadas mais de uma vez, e o Postgres já as calcula uma vez só sem o
+    # "materialized": tirá-lo delas não muda nada (mutante equivalente)
+    ("a conta refeita a cada contato", "l5", VISTO, VISTO_POR_CONTATO),
+    ("a lista de bloqueados sem conta própria", "l5", "  fora as materialized (", "  fora as ("),
+    ("a conta por contato sem passo próprio", "l5", "  par as materialized (", "  par as ("),
+    ("a leitura dos contatos sem passo próprio", "l5", "  visto as materialized (", "  visto as ("),
     # não interferência
     ("o bloqueado conta como sem par", "n1", "'sem_par', " + CONTA, "'sem_par', count(*) filter (where "),
     ("o bloqueado conta nas duas pessoas", "n1", "'mais_de_uma_pessoa', " + CONTA, "'mais_de_uma_pessoa', count(*) filter (where "),
@@ -191,6 +244,30 @@ def janela_cabe(sql):
     return bool(m) and int(m.group(1)) * 60_000 >= ms("atender.ts", "PRAZO_MS") + ms("registro.ts", "TETO_GRAVACAO_MS") + 30_000
 
 
+def nos(no):
+    yield no
+    for filho in no.get("Plans", []):
+        yield from nos(filho)
+
+
+def uma_vez(saida):
+    """l5: no plano da consulta da função, com 1.000 contatos, cada passo é calculado uma vez e nenhum é lido por contato."""
+    planos = []
+    for i in re.finditer(r"plan:\s*(?=\{)", saida):
+        plano, _ = json.JSONDecoder().raw_decode(saida, i.end())
+        if "conferir_contatos" not in plano["Query Text"] and "casou as materialized" in plano["Query Text"]:
+            planos.append(plano["Plan"])
+    if len(planos) != 1:
+        return f"FALHOU: {len(planos)} planos da consulta, esperava 1"
+    todos = list(nos(planos[0]))
+    for passo in ("c", "casou", "direto", "fora", "par", "visto"):
+        voltas = [n["Actual Loops"] for n in todos if n.get("Subplan Name") == f"CTE {passo}"]
+        if voltas != [1]:
+            return f"FALHOU: o passo {passo} foi calculado {voltas or 'dentro de outro passo'}, esperava [1]"
+    lidos = sorted({(n["Actual Loops"], n["CTE Name"]) for n in todos if n.get("CTE Name") and n["Actual Loops"] > 1}, reverse=True)
+    return "ok" if not lidos else f"FALHOU: passos lidos mais de uma vez (vezes, passo): {lidos}"
+
+
 def mutar(nome, de, para):
     assert SQL.count(de) == 1, f"{nome}: o trecho aparece {SQL.count(de)} vez(es): {de[:80]!r}"
     return SQL.replace(de, para)
@@ -201,20 +278,22 @@ def banco(nome, base="chat_base"):
     e.psql(f"create database {nome} template {base}", "postgres", checar=True)
 
 
-def casos(sql, b):
+def casos(sql, b, escala=True):
     """Um banco novo, a migração numa transação e os casos. Devolve os casos e as medidas."""
     banco(b)
     s = e.psql(sql, b, "-1")
     if s.returncode != 0:
         return {"aplicar": s.stderr[:400]}, {}
     foto = e.psql(FOTO, b, "-At", checar=True).stdout.strip()
-    s = e.psql(TESTE, b, "-At")
+    s = e.psql(TESTE, b, "-At", "-v", f"escala={int(escala)}")
     m = re.search(r"ENSAIO cockpit_10: (\{.*\})", s.stdout)
     if not m:
         return {"abortou": (s.stderr or s.stdout)[-600:]}, {}
     r = json.loads(m.group(1))
     r["x1"] = "ok" if foto == foto_antes[0] else "FALHOU: a migração mudou algo que já existia"
     r["j1"] = "ok" if janela_cabe(sql) else "FALHOU: a pergunta vale no banco menos tempo do que a function leva"
+    if escala:
+        r["l5"] = uma_vez(s.stderr)
     n = re.search(r"NOTAS cockpit_10: (\{.*\})", s.stdout)
     return r, json.loads(n.group(1)) if n else {}
 
@@ -236,7 +315,7 @@ def trava(k, sql, b):
 
 def tudo(sql, b, k=None):
     """k nulo: os casos e as travas. k = uma trava: só ela. k = um caso: só os casos."""
-    r, notas = ({}, {}) if k in TRAVAS else casos(sql, b)
+    r, notas = ({}, {}) if k in TRAVAS else casos(sql, b, k is None or k in ESCALA)
     for t in TRAVAS if k is None else [k] if k in TRAVAS else []:
         r[t] = trava(t, sql, b)
     return r, notas

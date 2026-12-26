@@ -76,10 +76,14 @@ function cenario(passos: Passo[], op: { rpc?: Record<string, unknown>; registro?
 }
 
 type Evento = [string, Record<string, unknown>];
-// com teto: sem ele, a guarda de prazo retirada deixaria o teste parado em vez de falhar
+// com teto: sem ele, a guarda de prazo retirada deixaria o teste parado em vez de falhar. O aviso vai direto ao stderr
+// (há teste que pega o erro e confere outra coisa): o mutantes_function.py não conta como morto o teste que parou no teto
 function emTempo<T>(p: Promise<T>, ms = 5000): Promise<T> {
   let teto: ReturnType<typeof setTimeout> | undefined;
-  const demais = new Promise<never>((_, nao) => teto = setTimeout(() => nao(new Error(`não terminou em ${ms} ms`)), ms));
+  const demais = new Promise<never>((_, nao) => teto = setTimeout(() => {
+    Deno.stderr.writeSync(new TextEncoder().encode(`\nTETO DO TESTE: não terminou em ${ms} ms\n`));
+    nao(new Error(`não terminou em ${ms} ms`));
+  }, ms));
   return Promise.race([p, demais]).finally(() => clearTimeout(teto));
 }
 async function eventos(r: Response, ms?: number): Promise<Evento[]> {

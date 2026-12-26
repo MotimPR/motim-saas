@@ -31,7 +31,8 @@ export type Motivo =
   | "prazo"
   | "resposta_invalida" // outro 4xx, JSON quebrado ou resposta grande demais
   | "chamadas_demais" // passou do teto da pergunta
-  | "leitura_parcial"; // o HubSpot respondeu, mas não deu para ler tudo o que a conta precisa
+  | "leitura_parcial" // o HubSpot respondeu, mas não deu para ler tudo o que a conta precisa
+  | "contatos_demais"; // o HubSpot respondeu, mas os contatos das tarefas não cabem numa conferência só no banco
 
 export class FalhaHubspot extends Error {
   constructor(readonly motivo: Motivo, readonly status: number | null = null) {

@@ -11,7 +11,8 @@
 --   a4  filtro pela estratégia, sem diferenciar maiúscula; código que não existe diz isso
 --   a5  inscrição sem pessoa não conta e aparece à parte, só no período; toque, resposta e reunião sem data também
 --   a6  nenhum nome, texto, resumo, chave de contato ou responsável na saída
---   f1  a fila é a mesma da ler_fila_do_dia, e as pessoas são exatamente as dos itens; fila vazia traz lista vazia, não nulo
+--   f1  a fila é a mesma da ler_fila_do_dia, e as pessoas são exatamente as dos itens, as que vencem no dia e as atrasadas;
+--       fila vazia traz lista vazia, não nulo
 --   f2  item sem pessoa ligada dá erro 55000 em vez de fila com pessoa faltando
 --   h1  o histórico: pares na ordem, com as pessoas; sem a pergunta atual, a de outra conversa e a que ficou sem resposta;
 --       a primeira pergunta traz as duas listas vazias, não nulas
@@ -175,24 +176,32 @@ begin
   perform pg_temp.ok('a6', j::text !~* 'sentinela', j::text);
 end $$;
 
--- f: a fila de hoje; os planejados são de 7 e de 10 dias atrás. Planejado para hoje, o toque só entra na fila se hoje
--- for dia útil: em feriado e fim de semana ele vence no dia útil seguinte, e o caso falhava por causa do calendário
+-- f: a fila de um dia útil fixo, a quarta 16/12/2026, com um toque nesse dia (p2) e outros antes, na segunda 14/12 (p1, com
+-- dois itens). Com o dia fixo o caso não depende do calendário: planejado para "hoje", o toque só vence hoje se hoje for útil.
+-- p3 e p4 são de pessoas bloqueadas, um em cada dia
 insert into banco_central.toques (inscricao_id, toque_n, canal, envio, enviado_em)
-select pg_temp.ins(k), 50, 'LinkedIn', 'planejado', now() - d * interval '1 day' from (values ('p1', 7), ('p1b', 7), ('p2', 10), ('p3', 7), ('p4', 7)) v(k, d);
+select pg_temp.ins(k), 50, 'LinkedIn', 'planejado', d::timestamptz from (values ('p2', '2026-12-16 15:00+00'), ('p3', '2026-12-16 15:00+00'),
+  ('p1', '2026-12-14 15:00+00'), ('p1b', '2026-12-14 15:00+00'), ('p4', '2026-12-14 15:00+00')) v(k, d);
 do $$
-declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; f jsonb; g jsonb; p bigint[]; n int;
+declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; f jsonb; g jsonb; p bigint[]; n int; d date;
 begin
   perform pg_temp.sou('00000000-0000-4000-8000-0000000000f1'); select count(*) into n from cockpit.ler_fila_do_chat(); perform pg_temp.dono();
   perform pg_temp.ok('g2', n = 0, 'não membro leu a fila');
-  begin
-    perform pg_temp.sou(ana);
-    select x.fila, x.pessoas into f, p from cockpit.ler_fila_do_chat() x; select x.fila into g from cockpit.ler_fila_do_dia() x;
-    perform pg_temp.dono();
-  exception when others then
-    perform pg_temp.dono(); perform pg_temp.ok('f1', false, sqlerrm);
-  end;
-  perform pg_temp.ok('f1', f = g and jsonb_array_length(f -> 'atrasadas') + jsonb_array_length(f -> 'vence_hoje') = 3
-    and array(select unnest(p) order by 1) = array(select unnest(array[pg_temp.pes('p1'), pg_temp.pes('p2')]) order by 1), coalesce(p::text || f::text, 'nulo'));
+  -- no dia fixo e no padrão, que é hoje: lá os três itens já estão atrasados
+  foreach d in array array['2026-12-16', null]::date[] loop
+    begin
+      perform pg_temp.sou(ana);
+      select x.fila, x.pessoas into f, p from cockpit.ler_fila_do_chat(d) x; select x.fila into g from cockpit.ler_fila_do_dia(d) x;
+      perform pg_temp.dono();
+    exception when others then
+      perform pg_temp.dono(); f := null; perform pg_temp.ok('f1', false, sqlerrm);
+    end;
+    perform pg_temp.ok('f1', f = g and array(select (x ->> 'inscricao')::bigint from jsonb_array_elements(f -> 'vence_hoje') x)
+        = case when d is not null then array[pg_temp.ins('p2')] else '{}' end
+      and array(select (x ->> 'inscricao')::bigint from jsonb_array_elements(f -> 'atrasadas') x order by 1)
+        = array(select pg_temp.ins(k) from unnest(case when d is not null then array['p1', 'p1b'] else array['p1', 'p1b', 'p2'] end) k order by 1)
+      and array(select unnest(p) order by 1) = array(select unnest(array[pg_temp.pes('p1'), pg_temp.pes('p2')]) order by 1), coalesce(p::text || f::text, 'nulo'));
+  end loop;
   perform pg_temp.sou(ana); select x.fila, x.pessoas into f, p from cockpit.ler_fila_do_chat('2020-01-01') x; perform pg_temp.dono();
   perform pg_temp.ok('f1', jsonb_array_length(f -> 'atrasadas') + jsonb_array_length(f -> 'vence_hoje') = 0 and p = '{}', coalesce(p::text, 'pessoas nulo'));
 end $$;
