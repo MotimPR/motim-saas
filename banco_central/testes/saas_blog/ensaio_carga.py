@@ -5,8 +5,8 @@ Aplica a saas_blog_1 com um dono sem superusuário, como o postgres do Supabase,
 inventado (um repositório git de três posts, criado na hora):
   - k1: os três entram no ar, sem ficha, com cada campo igual ao do arquivo e o sha do git; campo vazio vira nulo;
   - k2: a mesma carga de novo não muda nada;
-  - k3: a conta do time abre e salva o texto sem mexer: o conteúdo fica o mesmo e a lista não acusa mudança. Salvo com
-    mudança, a carga de novo não toca no rascunho;
+  - k3: a conta do time abre e salva o texto sem mexer: o banco vê o mesmo conteúdo do que está no ar. Com uma mudança,
+    vê outro. A carga de novo não toca no rascunho;
   - k4: um dos endereços já é de um rascunho do editor: a carga para, e nenhum dos outros textos entra;
   - k5: o arquivo mudou no site depois da carga: o texto fica como está, e a saída diz "diferente do site";
   - k6: o banco grava um texto diferente do que veio (gatilho posto só para o caso): a carga para, e nada entra;
@@ -123,13 +123,15 @@ def casos(site, sqls):
 
     abrir = "select t.id as t, v.id as v, v.revisao as rev from blog.textos t join blog.versoes v on v.id = t.versao_atual_id where t.endereco = 'antigo-um' \\gset\n"
     como = f"\\set ON_ERROR_STOP 1\n{abrir}set role authenticated; select set_config('request.jwt.claims', '{{\"sub\":\"{CONTA}\",\"role\":\"authenticated\"}}', false) \\g /dev/null\n"
-    salvar = "select blog.salvar_rascunho(:t, :v, :rev, (select jsonb_build_object({}) from (select blog.ler_texto(:t) j) y)) \\g /dev/null\n"
-    muda = "select x ->> 'tem_mudanca_a_publicar' from jsonb_array_elements(blog.listar_textos()) x where x ->> 'endereco' = 'antigo-um';"
-    igual = psql(como + salvar.format("'corpo', j #>> '{versao,corpo}', 'titulo', j #>> '{versao,titulo}'") + muda, "postgres")
-    outro = psql(como + salvar.format("'corpo', '<p>Outro.</p>'") + muda, "postgres")
+    salvar = ("select blog.salvar_rascunho(:t, :v, :rev, (select {} from (select blog.ler_texto(:t) -> 'versao' j) y)) \\g /dev/null\nreset role;\n"
+              "select a.id <> n.id, a.conteudo_sha256 = n.conteudo_sha256 from blog.textos t join blog.versoes a on a.id = t.versao_atual_id "
+              "join blog.versoes n on n.id = t.versao_no_ar_id where t.id = :t;")
+    tela = ", ".join(f"'{k}', j -> '{k}'" for k in monta.CAMPOS.values() if k not in ("publicado", "atualizado", "hora"))
+    igual = psql(como + salvar.format(f"jsonb_build_object({tela})"), "postgres")
+    outro = psql(como + salvar.format("jsonb_build_object('corpo', '<p>Outro.</p>')"), "postgres")
     antes = uma(TUDO)
     s = psql(sql)
-    r["k3"] = "ok" if (igual.stdout.strip(), outro.stdout.strip()) == ("false", "true") and s.returncode == 0 and uma(TUDO) == antes \
+    r["k3"] = "ok" if (igual.stdout.strip(), outro.stdout.strip()) == ("t|t", "t|f") and s.returncode == 0 and uma(TUDO) == antes \
         else f"FALHOU: {igual.stdout!r} {igual.stderr[:300]} {outro.stdout!r} {outro.stderr[:300]} {s.stderr[:200]}"
 
     banco()

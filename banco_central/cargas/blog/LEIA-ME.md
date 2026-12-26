@@ -25,10 +25,11 @@ Rodar de novo não duplica e não mexe em texto que já está no banco, nem no r
 
 - **O texto carregado se muda pelo SaaS.** Mudança feita direto no arquivo do site não chega ao banco. Rodar a carga de novo mostra esses casos como `diferente do site`, e não conserta.
 - **Vazio no arquivo vira nulo no banco** (`imagem`, `atualizado`, `faq`). Quem escrever o arquivo de volta põe `""` em `imagem` e `atualizado`, como o site tem hoje, para o arquivo não mudar sem motivo.
+- **A primeira mudança regrava o texto inteiro.** Abrir não muda nada. Depois da primeira letra, o editor também tira espaço sobrando e bloco vazio, e padroniza a escrita do HTML. A página fica igual, menos em dois textos, com diferenças pequenas que o teste do editor lista.
 - O texto entra sem ficha. Correção pequena não pede ficha; atualização pede.
 
 ## Provas
 
 - `tests/test_blog_carga.py`: o montador, no CI.
 - `python -I -X utf8 banco_central/testes/saas_blog/ensaio_carga.py`: o SQL num Postgres descartável. Com `SITE=<clone do motim-site>`, com todos os textos de verdade.
-- `app/src/blog/idaEVolta.test.ts`: abrir e salvar no editor sem mexer devolve o mesmo HTML. Com `POSTS_DO_SITE=<pasta src/data/posts>`, com todos os textos de verdade.
+- `app/src/blog/idaEVolta.test.ts`: passar pelo editor não muda a página do texto. Com `POSTS_DO_SITE=<pasta src/data/posts>`, com todos os textos de verdade.
