@@ -113,7 +113,7 @@ begin
     jsonb_build_object('id', 'r7', 'linkedin', 'https://www.linkedin.com/pub/nome-sete/1/2/3', 'emails', jsonb_build_array('r7@empresa-r.com')))), null, 'teste');
   assert (select jsonb_object_agg(id_na_fonte, chave_linkedin) from banco_central.historico_contatos where id_na_fonte ~ '^r[1-7]$')
     = '{"r1": "linkedin:nome-um", "r2": "linkedin:nome-dois", "r3": "linkedin:jo%c3%a3o-tr%c3%aas", "r4": "linkedin:nome-quatro", "r5": null, "r6": null, "r7": null}'::jsonb,
-    'endereço repetido: ' || (select jsonb_object_agg(id_na_fonte, chave_linkedin) from banco_central.historico_contatos where id_na_fonte ~ '^r[1-7]$');
+    'endereço repetido: ' || (select jsonb_object_agg(id_na_fonte, chave_linkedin) from banco_central.historico_contatos where id_na_fonte ~ '^r[1-7]$')::text;
   delete from banco_central.historico_contatos where id_na_fonte ~ '^r[1-7]$';
 
   -- entradas inválidas param a carga inteira
