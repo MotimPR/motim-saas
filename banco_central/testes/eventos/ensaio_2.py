@@ -8,7 +8,8 @@ Aplica a saas_eventos_1 e a 2, cada uma na sua transação, e roda o 2_casos.sql
   - x2: a carga chega com a correção de uma pessoa ainda aberta: espera, e a correção fica;
   - t1 a t3: as travas da aplicação (sem a saas_eventos_1, já aplicada, sem bypassrls);
   - o1: os casos de uma sessão com as migrações aplicadas por um dono sem superusuário, como o postgres do Supabase.
-Um mutante só conta como morto se o caso dito rodou e falhou. Sai 0 só com tudo certo.
+Um mutante só conta como morto se o caso dito rodou e falhou, ou se foi ele que passou de LIMITE: há mutante que põe a rota em laço.
+Sai 0 só com tudo certo.
 """
 
 import json
@@ -29,6 +30,7 @@ APOIO = t.APOIO + TESTE[:TESTE.index("-- a1:")]
 UNICOS = "a1 a2 b1 b2 b3 c1 c2 c3 c4 c5 c6 c7 c8 d1 d2 d3 d4 d5 d6 d7 d8 d9 e1".split()
 SIMULTANEOS = "x1 x2".split()
 CASOS = [*UNICOS, *SIMULTANEOS, "t1", "t2", "t3", "o1"]
+LIMITE = "120s"  # por caso
 
 
 def transacao(sql):
@@ -36,8 +38,11 @@ def transacao(sql):
 
 
 def unicos(sql, b, dono="postgres"):
-    s = t.novo(b, transacao(SQL_1), transacao(sql), f"\\c {b} postgres", t.APOIO, TESTE, dono=dono)
+    s = t.novo(b, transacao(SQL_1), transacao(sql), f"\\c {b} postgres", t.APOIO, f"set statement_timeout = '{LIMITE}';", TESTE, dono=dono)
     m = re.search(r"ENSAIO eventos_2: (\{.*\})", s.stdout)
+    if not m and "due to statement timeout" in s.stderr:  # os casos rodam na ordem de UNICOS: parou no primeiro sem resultado
+        feitos = dict(x.split("|", 1) for x in e.psql("select caso, resultado from teste.r", b, "-At").stdout.splitlines())
+        return {**feitos, next(k for k in UNICOS if k not in feitos): f"PASSOU DO LIMITE de {LIMITE}"}
     return json.loads(m.group(1)) if m else {"abortou": (s.stderr or s.stdout)[-900:]}
 
 
@@ -284,6 +289,8 @@ def main():
         for nome, caso, falhos in saida:
             if caso not in falhos:
                 print(f"  MUTANTE VIVO no {caso}: {nome} ({falhos or 'nada falhou'})")
+            elif "PASSOU" in falhos[caso]:
+                print(f"  morto pelo limite no {caso}: {nome}")
         mortos = sum(caso in falhos for _, caso, falhos in saida)
         if trocas:
             print(f"mutantes da saas_eventos_2: {mortos} de {len(trocas)} mortos, cada um no caso esperado")
