@@ -96,6 +96,7 @@ begin
 
   -- i1
   f := pg_temp.eh('nada a fazer', pg_temp.m1('select blog.preparar_publicacao()'), '{"chamar": false, "imagens": []}');
+  -- cada leitura de tabela vem num comando depois da função que a muda: dentro do mesmo comando ela veria a linha de antes
   n1 := pg_temp.novo('texto-com-imagem', 'noticia_da_casa');
   im := pg_temp.n(pg_temp.m1(format('select blog.registrar_imagem(%s, %L)', n1, jsonb_build_object('caminho', '/wp-content/uploads/2026/12/foto-55555555.jpg',
         'descricao', 'Foto de teste', 'origem_tipo', 'propria', 'largura', 1200, 'altura', 630, 'bytes', 1000, 'sha256', repeat('5', 64), 'tipo_mime', 'image/jpeg')::text)));
@@ -164,12 +165,12 @@ begin
                        'texto-com-imagem [], segundo-da-fila []');
 
   -- n1
-  x := pg_temp.eh('com aviso', pg_temp.robo(format($q$select blog_publicacao.confirmar_no_ar(%s, 'A página ainda não apareceu.')$q$, p1)), 'true')
-    || pg_temp.eh('aviso gravado', (select aviso || ' ' || (confirmado_em is null) from blog.pedidos where id = p1), 'A página ainda não apareceu. true')
+  x := pg_temp.eh('com aviso', pg_temp.robo(format($q$select blog_publicacao.confirmar_no_ar(%s, 'A página ainda não apareceu.')$q$, p1)), 'true');
+  x := x || pg_temp.eh('aviso gravado', (select aviso || ' ' || (confirmado_em is null) from blog.pedidos where id = p1), 'A página ainda não apareceu. true')
     || pg_temp.eh('a tela vê', pg_temp.js(pg_temp.m1(format('select blog.ler_texto(%s)', n1))) -> 'pedido' ->> 'aviso', 'A página ainda não apareceu.')
     || pg_temp.eh('ainda há o que fazer', pg_temp.js(pg_temp.m1('select blog.preparar_publicacao()')) ->> 'chamar', 'true')
-    || pg_temp.eh('confirma', pg_temp.robo(format('select blog_publicacao.confirmar_no_ar(%s)', p1)), 'true')
-    || pg_temp.eh('confirmado', (select coalesce(aviso, 'sem aviso') || ' ' || (confirmado_em is null) from blog.pedidos where id = p1), 'sem aviso false')
+    || pg_temp.eh('confirma', pg_temp.robo(format('select blog_publicacao.confirmar_no_ar(%s)', p1)), 'true');
+  x := x || pg_temp.eh('confirmado', (select coalesce(aviso, 'sem aviso') || ' ' || (confirmado_em is null) from blog.pedidos where id = p1), 'sem aviso false')
     || pg_temp.eh('uma vez só', pg_temp.robo(format($q$select blog_publicacao.confirmar_no_ar(%s, 'De novo.')$q$, p1)), 'false')
     || pg_temp.eh('mudar depois de confirmado', pg_temp.dono(format('update blog.pedidos set confirmado_em = null where id = %s', p1)), 'ERRO MB092')
     || pg_temp.eh('mudar outra coisa', pg_temp.dono(format($q$update blog.pedidos set commit_sha = repeat('0', 40) where id = %s$q$, p2)), 'ERRO MB092')
@@ -205,15 +206,16 @@ begin
 
   -- c1, com esse pedido em andamento
   update blog.pedidos set iniciado_em = clock_timestamp() - interval '31 minutes' where id = p1;
-  f := pg_temp.eh('cancela', pg_temp.m2(format('select blog.cancelar_pedido(%s)', p1)), '')
-    || pg_temp.eh('marca o texto e a origem', (select string_agg(id::text, ' ' order by id) from blog.textos where conferir_com_o_site), n1 || ' ' || o1)
+  f := pg_temp.eh('cancela', pg_temp.m2(format('select blog.cancelar_pedido(%s)', p1)), '');
+  f := f || pg_temp.eh('marca o texto e a origem', (select string_agg(id::text, ' ' order by id) from blog.textos where conferir_com_o_site), n1 || ' ' || o1)
     || pg_temp.eh('a tela chama o robô', pg_temp.js(pg_temp.m1('select blog.preparar_publicacao()')) ->> 'chamar', 'true');
 
   -- s1
+  select count(*) into nu from blog.versoes where texto_id = n1;
   x := pg_temp.eh('o mesmo texto', pg_temp.js(pg_temp.robo(format($q$select blog_publicacao.acertar_texto('texto-com-imagem', %L, %L)$q$,
-         jsonb_build_object('titulo', 'Texto com imagem', 'corpo', '<p>Corpo um.</p>', 'publicado', '2020-01-01', 'atualizado', '2026-01-01', 'faq', '[]'::jsonb)::text, sha_b))) ->> 'acao', 'sha')
-    || pg_temp.eh('sem versão nova, sem marca, sha novo, data do banco', (select concat_ws(' ', (select count(*) from blog.versoes where texto_id = n1), conferir_com_o_site::text, arquivo_sha, (publicado > date '2020-01-01')::text)
-                                                         from blog.textos where id = n1), '1 false ' || sha_b || ' true');
+         jsonb_build_object('titulo', 'Texto com imagem', 'corpo', '<p>Corpo um.</p>', 'publicado', '2020-01-01', 'atualizado', '2026-01-01', 'faq', '[]'::jsonb)::text, sha_b))) ->> 'acao', 'sha');
+  x := x || pg_temp.eh('sem versão nova, sem marca, sha novo, data do banco', (select concat_ws(' ', (select count(*) from blog.versoes where texto_id = n1) - nu, conferir_com_o_site::text, arquivo_sha, (publicado > date '2020-01-01')::text)
+                                                         from blog.textos where id = n1), '0 false ' || sha_b || ' true');
   r := r || jsonb_build_object('s1', pg_temp.fim(x));
 
   -- p4: a origem segue marcada

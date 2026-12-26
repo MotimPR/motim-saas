@@ -4,7 +4,7 @@ Uso, da raiz do repositório: python -I -X utf8 banco_central/testes/saas_blog/e
 Monta o banco modelo do ensaio_2.py (saas_blog_1 aplicada e o Storage mínimo), aplica a saas_blog_2 e a saas_blog_3, e roda:
   - 3_publicar.sql, numa sessão só (o que cada caso prova está no topo daquele arquivo);
   - v1: os casos do 1_textos_fichas_e_publicacao.sql por cima da saas_blog_3. Todos seguem passando, menos o a2, o a3 e o
-    a4, que contam as funções e as tabelas da saas_blog_1;
+    a4, que contam as funções e as tabelas da saas_blog_1. No r4 e no c5, a marca de conferência sai antes (ver CASOS_1);
   - x1: duas execuções pegam o próximo da fila ao mesmo tempo: uma leva, a outra recebe MB072;
   - z1 e z2: aplicar de novo e aplicar sem a saas_blog_2 são recusados.
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só se todos os casos derem "ok". Todo dado do ensaio é inventado.
@@ -26,6 +26,12 @@ DE_UMA_SESSAO = CASOS[:CASOS.index("v1")]
 SQL_2 = e1.ler(e1.achar("saas_blog_2_imagens_e_indice"))
 ARQ = pathlib.Path(os.environ.get("MIGRACAO") or e1.achar("saas_blog_3_publicar"))
 CASOS_1 = e1.ler(AQUI / "1_textos_fichas_e_publicacao.sql")
+# r4 e c5 publicam de novo um texto cancelado no meio. Agora quem tira a marca é o robô, ao acertar o banco com o site, e não
+# a publicação seguinte: aqui a marca sai à mão antes de pegar o pedido, e o resto dos dois casos fica igual.
+for texto, pega in (("sx", "  x := pg_temp.robo(format($q$select blog_publicacao.pegar_pedido(%s, 'execucao-6')$q$, sx));"),
+                    ("ca", "  j := pg_temp.pegar(ca, 'execucao-c5b');")):
+    assert CASOS_1.count(pega) == 1, pega
+    CASOS_1 = CASOS_1.replace(pega, f"  update blog.textos set conferir_com_o_site = false where id = {texto};\n{pega}")
 APOIO = CASOS_1[:CASOS_1.index("do $t$")]
 psql = e1.psql
 

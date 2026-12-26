@@ -98,7 +98,7 @@ create table blog.imagem_links (
   imagem_id   bigint primary key references blog.imagens (id),
   caminho     text not null,
   expira_em   timestamptz not null,
-  constraint imagem_links_caminho check (caminho ~ '^/object/sign/blog-imagens/[0-9]+/[0-9a-f]{64}\.(jpg|png|webp|avif|gif)\?token=[A-Za-z0-9._-]{20,3000}$')
+  constraint imagem_links_caminho check (caminho ~ '^/object/sign/blog-imagens/[0-9]+/[0-9a-f]{64}\.(jpg|png|webp|avif|gif)\?token=[A-Za-z0-9._-]{20,}$' and length(caminho) <= 3000)
 );
 comment on table blog.imagem_links is
   'O link assinado de cada imagem que espera a publicação, só o caminho dentro da API do Storage, sem o servidor. Vale 24 horas. Só o robô o recebe, em pegar_pedido.';
