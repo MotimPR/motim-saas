@@ -37,21 +37,24 @@ create function pg_temp.confere(p_nome text, p_veio text, p_esperado text) retur
 begin
   if p_veio is distinct from p_esperado then raise exception 'FALHOU %: veio %, esperado %', p_nome, p_veio, p_esperado; end if;
 end $$;
--- roda a cópia do dia, compara os avisos de cada linha com a coluna avisa e devolve as contagens
+-- roda a cópia do dia, compara os avisos de cada linha com a coluna avisa e devolve as contagens. O aviso de que a cópia tirou
+-- um "não quero" (nao_quero_retirado) é da repositorio_24, e fica para o ensaio 7
 create function pg_temp.dia(p_dia text, p_prazo int default 7) returns jsonb language plpgsql as $$
-declare r jsonb; v_carga banco_central.cargas%rowtype; v record; v_esperado int := 0;
+declare r jsonb; v_carga banco_central.cargas%rowtype; v record; v_esperado int := 0; v_avisos jsonb; v_retirados int;
 begin
   r := banco_central.carga_central_diaria(pg_temp.payload(), 'teste MOT-545', p_prazo);
   select * into v_carga from banco_central.cargas where id = (r->>'carga_id')::bigint;
-  for v in select b.*, (select string_agg(x->>'tipo', ' ' order by o) from jsonb_array_elements(v_carga.resumo->'avisos') with ordinality y(x, o)
+  select coalesce(jsonb_agg(x order by o) filter (where x->>'tipo' <> 'nao_quero_retirado'), '[]'), count(*) filter (where x->>'tipo' = 'nao_quero_retirado')
+    into v_avisos, v_retirados from jsonb_array_elements(v_carga.resumo->'avisos') with ordinality y(x, o);
+  for v in select b.*, (select string_agg(x->>'tipo', ' ' order by o) from jsonb_array_elements(v_avisos) with ordinality y(x, o)
                          where x->>'ref' = 'Aba de teste!' || b.celula || b.n) veio from aba b order by b.n loop
     if v.veio is distinct from v.avisa then
       raise exception 'FALHOU % (linha %, "%"): avisou %, esperado %', p_dia, v.n, v.analise, coalesce(v.veio, 'nada'), coalesce(v.avisa, 'nada');
     end if;
     v_esperado := v_esperado + coalesce(array_length(string_to_array(v.avisa, ' '), 1), 0);
   end loop;
-  perform pg_temp.confere(p_dia || ', total de avisos', r->>'avisos', v_esperado::text);
-  perform pg_temp.confere(p_dia || ', situação da carga', v_carga.situacao, case when v_esperado > 0 then 'com_aviso' else 'ok' end);
+  perform pg_temp.confere(p_dia || ', total de avisos', r->>'avisos', (v_esperado + v_retirados)::text);
+  perform pg_temp.confere(p_dia || ', situação da carga', v_carga.situacao, case when v_esperado + v_retirados > 0 then 'com_aviso' else 'ok' end);
   -- só o tipo e a célula: nem nome, nem texto, nem id
   if exists (select 1 from jsonb_array_elements(v_carga.resumo->'avisos') x where x->>'tipo' like 'possivel%' and (select string_agg(k, ' ' order by k) from jsonb_object_keys(x) k) <> 'ref tipo') then
     raise exception 'FALHOU %: aviso com outro campo: %', p_dia, v_carga.resumo->'avisos'->0;
@@ -117,7 +120,7 @@ insert into aba (n, analise, avisa) values
   (114, 'Interesse zero', 'possivel_recusa'),
   -- as que alguém lê e marca à mão antes do dia 2
   (122, 'Interessado', null),                                    (123, 'Achei que recusou, mas era engano', 'possivel_recusa'),
-  (127, 'Interesse claro', null),                                (174, 'Interesse claro', null), (175, null, null);
+  (127, 'Interesse claro', null),                                (129, 'Interessado, mas não pode essa semana', null), (174, 'Interesse claro', null), (175, null, null);
 -- a recusa dita de outro jeito: só avisa, não bloqueia. A 164 é um limite conhecido: recusou o canal, e não o contato
 insert into aba (n, analise, avisa) values
   (140, 'Pediu para sair da lista', 'possivel_recusa'), (141, 'Pediu para remover o contato', 'possivel_recusa'),
@@ -183,6 +186,10 @@ insert into aba (n, analise, avisa) select 319 + o, frase, 'possivel_interesse' 
   E'Não atendeu\nTem interesse, ligar amanhã', E'Não atendeu\ninteresse em 2027', 'Aceitou a conexão no LinkedIn',
   'Aceitou conexão', 'Aceitou o convite de conexão', 'Aceitou o convite no LinkedIn',
   'Aceitou o convite do LinkedIn', 'Não atendeu. Tem interesse', 'Não atendeu; tem interesse', 'Não atendeu: tem interesse']) with ordinality x(frase, o);
+-- o leitor chama de interesse tudo o que começa por "aceitou": a resposta nova entra como interessado, e não avisa
+update aba set lido = 'interessado', avisa = null where n between 320 and 345 and analise like 'Aceitou %';
+-- o "não" que nega é uma palavra inteira: o fim de um nome não nega
+insert into aba (n, analise, avisa) values (346, 'Nelson tem interesse', 'possivel_interesse'), (347, 'Edson muito interessado', 'possivel_interesse');
 -- quem já está bloqueado. A linha que avisaria vem antes da recusa: o aviso só pode ser decidido no fim da cópia
 insert into aba (n, analise, avisa, cad, perfil, nome) values
   (60, 'Disse que recusou', null, 'Cadência A', 'teste-545-a', 'Pessoa das duas'),   (61, 'Recusou', null, 'Cadência B', 'teste-545-a', 'Pessoa das duas'),
@@ -217,7 +224,7 @@ do $t$ begin
           pg_temp.a_mao(12, $x$interesse = 'interessado'$x$), pg_temp.a_mao(13, $x$interesse = 'neutro'$x$),
           -- o contrário do que o começo da análise diz: alguém leu e decidiu, e a cópia não avisa nem desfaz
           pg_temp.a_mao(58, $x$interesse = null$x$), pg_temp.a_mao(59, $x$interesse = 'nao'$x$), pg_temp.a_mao(48, $x$interesse = null$x$);
-  perform pg_temp.a_mao(122, $x$interesse = 'nao'$x$), pg_temp.a_mao(123, $x$interesse = 'neutro'$x$),
+  perform pg_temp.a_mao(122, $x$interesse = 'nao'$x$), pg_temp.a_mao(129, $x$interesse = 'nao'$x$), pg_temp.a_mao(123, $x$interesse = 'neutro'$x$),
           pg_temp.a_mao(127, $x$interesse = null$x$), pg_temp.a_mao(128, $x$interesse = null$x$),
           -- o tipo ajustado à mão numa resposta que não era "Sem conexão"
           pg_temp.a_mao(175, $x$tipo = 'registro_time'$x$);
@@ -227,8 +234,11 @@ do $t$ begin
 end $t$;
 update aba set avisa = null where n in (12, 13, 123);
 update aba set avisa = 'possivel_interesse' where n = 128;     -- a análise fala em interesse, e a resposta ficou sem nenhum
+-- o mesmo com as cinco que só aceitaram a conexão: alguém tirou o interesse que o leitor pôs, e não é interesse claro
+do $t$ begin perform pg_temp.a_mao(n, $x$interesse = null$x$) from generate_series(335, 339) n; end $t$;
+update aba set avisa = 'possivel_interesse' where n between 335 and 339;
 -- a pessoa marcou "não quero" sobre um interesse claro, e a Central mudou depois: a marca fica, e a cópia avisa que as duas
--- se contradizem. Na 59 nada mudou depois da marca: não avisa
+-- se contradizem. Na 59 e na 129, em que a análise põe o interesse em dúvida, nada mudou depois da marca: não avisa
 update aba set analise = 'Interessado no começo, e pediu tempo', avisa = 'possivel_interesse' where n = 122;
 update aba b set analise = v.analise, avisa = v.avisa from (values
   (50, 'Indicou a colega', null),                             -- não sai mais com "indicou"
@@ -263,7 +273,7 @@ begin
   for v in select * from (values (50, 'humana|nao'), (51, 'humana|interessado'), (52, 'falha_entrega|nao'), (53, 'humana|nao'), (54, 'humana|nao'),
       (55, 'humana|nao'), (56, 'humana|nao'), (57, 'humana|-'), (58, 'humana|-'), (59, 'humana|nao'),
       (90, 'humana|nao'), (91, 'humana|nao'), (92, 'humana|nao'), (93, 'humana|nao'), (94, 'humana|nao'),
-      (95, 'humana|interessado'), (96, 'humana|interessado'), (97, 'humana|interessado'), (122, 'humana|nao'), (123, 'humana|neutro'), (127, 'humana|-'), (128, 'humana|-'), (130, 'humana|nao'),
+      (95, 'humana|interessado'), (96, 'humana|interessado'), (97, 'humana|interessado'), (122, 'humana|nao'), (123, 'humana|neutro'), (127, 'humana|-'), (128, 'humana|-'), (129, 'humana|nao'), (130, 'humana|nao'),
       (131, 'humana|nao'), (132, 'humana|nao'), (133, 'humana|nao'), (134, 'humana|nao'), (135, 'humana|nao'), (137, 'humana|nao'), (138, 'humana|nao'), (136, 'humana|interessado'), (70, 'humana|-'), (71, 'automatica|-'), (72, 'falha_entrega|-'),
       (174, 'humana|nao'), (175, 'registro_time|-')) x(n, esperado) loop
     perform pg_temp.confere('dia 2, linha ' || v.n, pg_temp.le(v.n), v.esperado);

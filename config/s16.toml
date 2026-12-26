@@ -17,8 +17,17 @@ url = "https://mcp.solides.com.br/ats/candidate"
 dias = 90
 por_pagina = 50
 teto_paginas_por_termo = 50
+# Leitura incompleta (decisão de 24/12/2026, para rever depois de 4 rodadas): se faltar mais que isto das vagas que cabem
+# nas páginas lidas de algum termo, a leitura conta como falha. As vagas lidas entram, e nenhum sinal encerra.
+falta_maxima = 0.10
 # Os termos da seção 4.1 da nota. A busca ignora acento e maiúscula e lê o título e a descrição; quem decide é a regra
 # de palavras, no título. "PR" e "RP" vão com um cargo: soltos, trazem 57 mil e 7 mil vagas (Paraná e Ribeirão Preto).
 termos = ["marketing", "mkt", "branding", "brand", "marca", "publicidade", "comunicação", "communications",
           "relações públicas", "public relations", "imprensa", "analista de PR", "analista de RP", "conteúdo", "content",
-          "social media", "mídias sociais", "redes sociais", "redator", "copywriter", "jornalista", "editorial"]
+          "social media", "mídias sociais", "redes sociais", "redator", "copywriter", "jornalista", "editorial",
+          "publicitário", "endomarketing", "social mídia"]
+
+[gravacao]
+# Desligada: o comando gravar não abre conexão nenhuma, nem com o endereço do banco no ambiente. Só liga por PR, com o OK
+# do Felipe, depois das migrações da etapa 4 aplicadas (MOT-581).
+ligada = false

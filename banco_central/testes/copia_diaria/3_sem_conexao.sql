@@ -32,13 +32,27 @@ select set_config('teste.mig', :'mig', false) is not null as migracao_lida \gset
 -- vazio no mutantes_3.py, que monta a cadeia sem a repositorio_23
 \set mig23 `cat "$MIGRACAO_23" 2> /dev/null || true`
 select set_config('teste.mig23', :'mig23', false) is not null as migracao_23_lida \gset
+-- e a repositorio_24, que os mutantes também tiram da cadeia
+\set mig24 `cat "$MIGRACAO_24" 2> /dev/null || true`
+select set_config('teste.mig24', :'mig24', false) is not null as migracao_24_lida \gset
 
--- a função da carga como era antes: desfaz, no texto dela, cada troca escrita no arquivo da migração. A repositorio_23
--- (MOT-545) muda os mesmos trechos e sai primeiro; ela volta depois do caso 1, para a cópia rodar com a função da cadeia
+-- a função da carga como era antes: desfaz, no texto dela, cada troca escrita no arquivo da migração. A repositorio_24
+-- (MOT-585) e a repositorio_23 (MOT-545) mudam os mesmos trechos e saem primeiro, nessa ordem; elas voltam depois do caso 1,
+-- para a cópia rodar com a função da cadeia
 do $t$
 declare f regprocedure := 'banco_central.carga_central_diaria(jsonb,text,integer)'; d text := pg_get_functiondef(f); m text[]; n int := 0;
 begin
   perform set_config('teste.funcao_da_cadeia', d, false);
+  if position('MOT-585' in d) > 0 then
+    -- só as trocas da carga (as da fila vêm depois, no mesmo arquivo), da última para a primeira
+    for m in select x.par from regexp_matches(split_part(current_setting('teste.mig24'), 'trocar_trecho(''banco_central.fila_grava_cadencia', 1),
+                                              '\[\$v\$(.*?)\$v\$,\s*\$n\$(.*?)\$n\$\]', 'g') with ordinality x(par, o) order by x.o desc loop
+      if position(m[2] in d) = 0 then raise exception 'FALHOU (preparo): a função não tem uma troca da repositorio_24 (a %ª desfeita)', n + 1; end if;
+      d := replace(d, m[2], m[1]); n := n + 1;
+    end loop;
+    if position('MOT-585' in d) > 0 then raise exception 'FALHOU (preparo): sobrou a repositorio_24 depois de % trocas', n; end if;
+    n := 0;
+  end if;
   if position('MOT-545' in d) > 0 then
     for m in select regexp_matches(current_setting('teste.mig23'), '\[\$v\$(.*?)\$v\$,\s*\$n\$(.*?)\$n\$\]', 'g') loop
       if position(m[2] in d) = 0 then raise exception 'FALHOU (preparo): a função não tem a troca % da repositorio_23', n + 1; end if;
