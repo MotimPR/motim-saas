@@ -193,11 +193,120 @@ Deno.test({ name: "a data do envio que o banco tinha não se perde com a data er
     igual(await avisos(), ["com_aviso",
       `B9 | data_que_nao_existe | ${iso(ha(4))}`, `C9 | data_que_nao_existe | ${iso(ha(5))}`, `D9 | data_que_nao_existe | ${iso(ha(20))}`, `E9 | data_que_nao_existe | ${iso(ha(6))}`,
       `F9 | data_que_nao_existe | ${iso(ha(7))}`, `H13 | data_que_nao_existe | ${iso(ha(3))}`, `I9 | data_que_nao_existe | ${iso(ha(2))}`,
-      "J9 | enviado_sem_data", "K9 | data_que_nao_existe"], `${dia}: um aviso por célula, com a data que ficou, e nenhum de toque antigo alterado`);
+      "J9 | enviado_sem_data", `K9 | data_que_nao_existe | ${iso(ha(1))}`], `${dia}: um aviso por célula, com a data que ficou, e nenhum de toque antigo alterado`);
   }
   // a célula da fila é limpa: a data errada não contou como confirmação da Central, e a repositorio_21 segue guardando o envio
   await copia(casos({ saiu: true, entrou: true, limpa: true }));
   igual((await banco()).slice(0, 9), esperado(!com21), "dia 5: o envio da fila continua com a data enquanto a Central não confirma");
   igual((await dono`select count(*)::int as n from banco_central.cargas`)[0].n - antes, 5, "uma carga por cópia: o ensaio não fica no banco");
+  await dono.end();
+});
+
+// Os dois testes daqui para baixo usam uma aba só, com uma coluna por contato e um toque
+type Coluna = { nome: string; data?: string; envio?: string; copy?: string; conexao?: string; resposta?: string };
+const abaDe = (linhas: Coluna[]) => [["Teste"], ["Contato", ...linhas.map((l) => l.nome)], ["Empresa", ...linhas.map((l) => `Inventada ${l.nome}`)],
+  ["LinkedIn", ...linhas.map((l) => `https://www.linkedin.com/in/${l.nome.toLowerCase().replaceAll(" ", "-")}`)], ["Conexão em", ...linhas.map((l) => l.conexao ?? "")],
+  ["Toque 1", ...linhas.map(() => "Mensagem")], ["Copy", ...linhas.map((l) => l.copy ?? "Olá")], ["Envio", ...linhas.map((l) => l.envio ?? (l.data ? "Enviado" : ""))],
+  ["Data de envio", ...linhas.map((l) => l.data ?? "")], ["Resposta", ...linhas.map((l) => (l.resposta ? "Oi" : ""))], ["Data da resposta", ...linhas.map((l) => l.resposta ?? "")]];
+const enviar = async (corpo: unknown) => {
+  const r = await atende(new Request("http://ensaio.invalid", { method: "POST", headers: { "x-rotina-token": TOKEN }, body: JSON.stringify(corpo) }));
+  return [r.status, (await r.json()).erro ?? "gravou"];
+};
+const semRegistro = async <T>(f: () => Promise<T>): Promise<T> => {
+  const [log, erro] = [console.log, console.error];
+  console.log = console.error = () => {};
+  try { return await f(); } finally { [console.log, console.error] = [log, erro]; }
+};
+const ligarChave = (dono: ReturnType<typeof postgres>) =>
+  dono`insert into banco_central.chaves_rotina (nome, token_sha256, ativa) values ('teste_copia_ponta', encode(sha256(${TOKEN}::text::bytea), 'hex'), true) on conflict (nome) do nothing`;
+const toquesDe = async (dono: ReturnType<typeof postgres>, codigo: string) => (await dono`
+  select concat_ws(' | ', i.chave_contato, t.envio, coalesce(to_char(t.enviado_em at time zone 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI'), 'sem data')) as linha
+    from banco_central.toques t join banco_central.inscricoes i on i.id = t.inscricao_id join banco_central.cadencias c on c.id = i.cadencia_id
+    join banco_central.estrategias e on e.id = c.estrategia_id where e.codigo = ${codigo} order by i.id`).map((x: { linha: string }) => x.linha);
+const ultimaCarga = async (dono: ReturnType<typeof postgres>) => {
+  const [x] = await dono`select situacao, avisos from banco_central.v_copia_diaria_ultima`;
+  return [x.situacao, ...x.avisos.map((a: Record<string, string>) => [a.ref, a.tipo, a.campo, a.enviado_em].filter(Boolean).join(" | ")).sort()];
+};
+
+Deno.test({ name: "uma célula errada, de qualquer tipo, não derruba o dia", sanitizeResources: false, sanitizeOps: false }, async () => {
+  const dono = postgres(url, { max: 1, onnotice: () => {} });
+  await ligarChave(dono);
+  const ABA_ERROS = "Aba de erros";
+  const situacoes = async () => (await dono`
+    select nome || ': ' || situacao as s from banco_central.estrategias where codigo in ('com_pausa', 'com_andamento', 'criada_agora') order by id`).map((x: { s: string }) => x.s);
+  const copia = (estrategias: string[][], linhas: Coluna[]) => semRegistro(() => enviar({ grids: { "Estratégias": [["Estratégias"], ["Estratégia"], ...estrategias], [ABA_ERROS]: abaDe(linhas) } }));
+
+  igual(await copia([["Com Pausa", "Em pausa"], ["Com Andamento", "Em andamento", "", "", "", "", "", ha(30)]],
+    [{ nome: "De Noite", data: ha(3) }, { nome: "Outro Formato", data: ha(4), conexao: ha(9), resposta: ha(2) }, { nome: "Certa Ao Lado", data: ha(20) }, { nome: "Certa Ao Lado", data: ha(20) },
+      { nome: "Duas Erradas", data: ha(21) }, { nome: "Duas Erradas", data: ha(21) }, { nome: "Texto Sujo", data: ha(1) },
+      { nome: "Certa Antes", data: ha(22) }, { nome: "Certa Antes", data: ha(22) }, { nome: "Nao Vale", data: ha(6) }]), [200, "gravou"], "dia 1");
+  // às 22h de Brasília já é o dia seguinte em UTC
+  await dono`update banco_central.toques t set enviado_em = t.enviado_em + interval '22 hours' from banco_central.inscricoes i where i.id = t.inscricao_id and i.chave_contato = 'linkedin:de-noite'`;
+  const noBanco = [`linkedin:de-noite | enviado | ${iso(ha(3))} 22:00`, `linkedin:outro-formato | enviado | ${iso(ha(4))} 00:00`, `linkedin:certa-ao-lado | enviado | ${iso(ha(20))} 00:00`,
+    `linkedin:duas-erradas | enviado | ${iso(ha(21))} 00:00`, `linkedin:texto-sujo | enviado | ${iso(ha(1))} 00:00`, `linkedin:certa-antes | enviado | ${iso(ha(22))} 00:00`];
+  igual([await toquesDe(dono, "aba_de_erros"), await ultimaCarga(dono)], [[...noBanco, `linkedin:nao-vale | enviado | ${iso(ha(6))} 00:00`], ["ok"]], "dia 1, o banco");
+
+  for (const dia of ["dia 2", "dia 3, a mesma planilha"]) {
+    igual(await copia([["Com Pausa", ""], ["Com Andamento", "em pausa", "", "", "", "", "", "a combinar"], ["Criada Agora", ""]],
+      [{ nome: "De Noite", data: ERRADA }, { nome: "Outro Formato", data: "1/2/2026", conexao: "1/2/2026", resposta: "1/2/2026" }, { nome: "Certa Ao Lado", data: ERRADA }, { nome: "Certa Ao Lado", data: ha(20) },
+        { nome: "Duas Erradas", data: ERRADA }, { nome: "Duas Erradas", data: "ontem" }, { nome: "Texto Sujo", data: ha(1), copy: "Ol\u0000á\ud83d, tudo \ud83d\ude00\ude00" },
+        { nome: "Certa Antes", data: ha(22) }, { nome: "Certa Antes", data: ERRADA }, { nome: "Nao Vale", data: ERRADA }, { nome: "Nao Vale", envio: "Não enviado" }, { nome: "Resto Do Dia", data: ha(0) }]),
+      [200, "gravou"], `${dia}: a cópia grava`);
+    igual(await situacoes(), ["Com Pausa: em_pausa", "Com Andamento: em_andamento", "Criada Agora: planejada"], `${dia}: a situação que não está na lista não muda nada, e a nova entra planejada`);
+    igual(await toquesDe(dono, "aba_de_erros"), [...noBanco, "linkedin:nao-vale | planejado | sem data", `linkedin:resto-do-dia | enviado | ${iso(ha(0))} 00:00`], `${dia}: as datas de envio ficam, e o resto do dia entra`);
+    igual(await ultimaCarga(dono), ["com_aviso", `${ABA_ERROS}!B9 | data_que_nao_existe | envio | ${iso(ha(3))}`, `${ABA_ERROS}!C11 | data_em_outro_formato | resposta`,
+      `${ABA_ERROS}!C5 | data_em_outro_formato | conexao`, `${ABA_ERROS}!C9 | data_em_outro_formato | envio | ${iso(ha(4))}`, `${ABA_ERROS}!D9 | data_que_nao_existe | envio | ${iso(ha(20))}`,
+      `${ABA_ERROS}!F9 | data_que_nao_existe | envio | ${iso(ha(21))}`, `${ABA_ERROS}!G9 | data_em_outro_formato | envio | ${iso(ha(21))}`,
+      `${ABA_ERROS}!J9 | data_que_nao_existe | envio | ${iso(ha(22))}`, `${ABA_ERROS}!K9 | data_que_nao_existe | envio`,
+      "Estratégias!B3 | situacao_nao_reconhecida | situacao",
+      "Estratégias!B4 | situacao_nao_reconhecida | situacao", "Estratégias!B5 | situacao_nao_reconhecida | situacao", "Estratégias!H4 | data_em_outro_formato | inicio"],
+    `${dia}: um aviso por célula, com o dia de Brasília, e nenhum de toque antigo alterado`);
+  }
+  // a "Nao Vale" fica fora: as duas colunas dela discordam do envio, e a carga grava uma e depois a outra
+  igual((await dono`select a.depois ->> 'fonte_ref' as ref from banco_central.auditoria a join banco_central.toques t on t.id = (a.depois ->> 'id')::bigint
+    join banco_central.inscricoes i on i.id = t.inscricao_id where a.tabela = 'toques' and a.carga_id = (select max(id) from banco_central.cargas) and i.chave_contato <> 'linkedin:nao-vale'`)
+    .map((x: { ref: string }) => x.ref), [], "dia 3: nenhum toque regravado");
+  igual((await dono`select t.texto from banco_central.toques t join banco_central.inscricoes i on i.id = t.inscricao_id where i.chave_contato = 'linkedin:texto-sujo'`)[0].texto, "Olá, tudo \ud83d\ude00",
+    "o caractere nulo e o meio emoji saem, e o resto do texto fica");
+
+  // as abas de fila: a de seleção grava a observação, e a de cadência (aqui desligada) confere a linha
+  const [{ aba: selecao }] = await dono`select aba from banco_central.abas_fila where tipo = 'selecao' order by aba limit 1`;
+  await dono`insert into banco_central.abas_fila (aba, tipo, cadencia_id, passos, ligada)
+    select 'Fila | Teste de erros', 'cadencia', c.id, '[{"rotulo": "Convite", "toque_n": 0}]'::jsonb, false
+      from banco_central.cadencias c join banco_central.estrategias e on e.id = c.estrategia_id where e.codigo = 'aba_de_erros'`;
+  const [{ id }] = await dono`select id from banco_central.pessoas where chave = 'linkedin:texto-sujo'`;
+  igual(await semRegistro(() => enviar({ filas: {
+    [selecao]: [{ id: String(id), campos: { "Observação do time": "Obs\u0000ervação \ud83dlimpa" } }],
+    "Fila | Teste de erros": [{ id: "", campos: { "LinkedIn": "https://www.linkedin.com/in/texto-sujo", "Fulana: andamento": "a fazer", "Fulana: data do 1º toque": "", "Fulana: observação": "Nota \ud83d\u0000" } }],
+  } })), [200, "gravou"], "as abas de fila, com os mesmos caracteres");
+  igual((await dono`select observacao_time as o from banco_central.selecao_campanha where pessoa_id = ${id}`).map((x: { o: string }) => x.o), ["Observação limpa"], "aba de seleção: a observação entra limpa");
+  await dono.end();
+});
+
+Deno.test({ name: "duas cópias ao mesmo tempo: a segunda espera, e vale a planilha corrigida", sanitizeResources: false, sanitizeOps: false }, async () => {
+  const dono = postgres(url, { max: 1, onnotice: () => {} });
+  await ligarChave(dono);
+  const copia = (linhas: Coluna[]) => enviar({ grids: { "Aba de corrida": abaDe(linhas) } });
+  await semRegistro(() => copia([{ nome: "Ja Estava", data: ha(5) }]));
+  // cada toque gravado demora um pouco, para a segunda cópia chegar no meio do ensaio da primeira
+  await dono.unsafe(`create function banco_central.zz_devagar() returns trigger language plpgsql as $$ begin perform pg_sleep(0.4); return null; end $$;
+    create trigger zzz_devagar after insert or update on banco_central.toques for each row execute function banco_central.zz_devagar()`);
+  try {
+    const respostas = await semRegistro(async () => {
+      const primeira = copia([{ nome: "Ja Estava", data: ERRADA }, { nome: "Chegou Hoje", data: ERRADA }]);
+      for (let i = 0; ; i++) {
+        const [{ n }] = await dono`select count(*)::int as n from pg_stat_activity where application_name = 'copia-central' and state = 'active' and query like '%carga_central_diaria%'`;
+        if (n) break;
+        if (i > 200) throw new Error("a primeira cópia não começou");
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return await Promise.all([primeira, copia([{ nome: "Ja Estava", data: ha(5) }, { nome: "Chegou Hoje", data: ha(1) }])]);
+    });
+    igual(respostas, [[200, "gravou"], [200, "gravou"]], "as duas cópias");
+  } finally {
+    await dono.unsafe("drop trigger zzz_devagar on banco_central.toques; drop function banco_central.zz_devagar()");
+  }
+  igual([await toquesDe(dono, "aba_de_corrida"), await ultimaCarga(dono)],
+    [[`linkedin:ja-estava | enviado | ${iso(ha(5))} 00:00`, `linkedin:chegou-hoje | enviado | ${iso(ha(1))} 00:00`], ["ok"]], "no fim, o banco e a última carga são os da planilha corrigida");
   await dono.end();
 });
