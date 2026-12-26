@@ -1,9 +1,9 @@
-"""Ensaio da saas_chat_1 (MOT-539) e da saas_chat_2 (MOT-543) num Postgres 17 descartável (Docker, --rm), sem tocar o Supabase.
+"""Ensaio da saas_chat_1 (MOT-539), da saas_chat_2 (MOT-543) e da saas_chat_4 (MOT-212) num Postgres 17 descartável (Docker, --rm), sem tocar o Supabase.
 
 Uso, da raiz do repositório: python -I banco_central/testes/saas_chat/ensaio_1.py
 Monta a cadeia inteira de migrações com o próprio testes/s01/roda.sh (sem os casos do S01 e sem as saas_chat_*), põe o
 pior caso de privilégio padrão, confere que a apagar_pessoa_lgpd é a que cada migração exige (pelo md5), aplica a saas_chat_1 e
-a saas_chat_2 numa cópia do banco, cada uma na sua transação, e roda:
+a saas_chat_2 numa cópia do banco, com a saas_chat_4 (só configuração) por cima, cada uma na sua transação, e roda:
   - 1_historico_e_registro.sql, numa sessão só (casos a1 a l11);
   - x1: 8 perguntas ao mesmo tempo, da mesma pessoa, com vaga para 2;
   - x2: a resposta e uma pergunta com o perfil da pessoa chegam enquanto a exclusão roda, e esperam;
@@ -15,8 +15,10 @@ a saas_chat_2 numa cópia do banco, cada uma na sua transação, e roda:
 E as travas da aplicação. Da saas_chat_1: recusa ser aplicada de novo (t1), uma apagar_pessoa_lgpd diferente da conferida
 (t2), quem não tem bypassrls (t3), um chat_registro que já existe (t4) e quem não é o dono da apagar_pessoa_lgpd (t5). Da
 saas_chat_2: recusa ser aplicada de novo (t6), sem a saas_chat_1 (t7), sobre uma das três funções diferente da conferida (t8) e
-por quem não é o dono delas (t9).
-MIGRACAO_1=<arquivo> e MIGRACAO_2=<arquivo> trocam as migrações ensaiadas. Sai 0 só se todos os casos derem "ok".
+por quem não é o dono delas (t9). Da saas_chat_4: recusa ser aplicada de novo (t10), sobre uma função com outro corpo (t11), por
+quem não é o dono delas (t12), sem uma das funções (t13) e sobre uma função com outra configuração (t14). E o uso normal da public.rls_auto_enable depois da saas_chat_4: tabela nova em public nasce
+com RLS (r1).
+MIGRACAO_1=<arquivo>, MIGRACAO_2=<arquivo> e MIGRACAO_4=<arquivo> trocam as migrações ensaiadas. Sai 0 só se todos os casos derem "ok".
 """
 
 import json
@@ -33,7 +35,7 @@ AQUI = pathlib.Path(__file__).resolve().parent
 RAIZ = AQUI.parents[2]
 MIG = RAIZ / "banco_central/migracoes"
 NOME = f"saas-chat-ensaio-{os.getpid()}"
-CASOS = ("a1 a2 a3 a4 a5 a6 a7 b1 b2 b3 b4 b5 b6 b7 c1 c2 c3 c4 c5 l1 l2 l3 l4 l5 l6 l7 l8 l9 l10 l11 x1 x2 x3 x4 x5 x6 t1 t2 t3 t4 t5 t6 t7 t8 t9 d1").split()
+CASOS = ("a1 a2 a3 a4 a5 a6 a7 b1 b2 b3 b4 b5 b6 b7 c1 c2 c3 c4 c5 l1 l2 l3 l4 l5 l6 l7 l8 l9 l10 l11 x1 x2 x3 x4 x5 x6 t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 r1 d1").split()
 APAGAR = "banco_central.apagar_pessoa_lgpd(bigint,text,text,bigint[])"
 MASCARAR_1 = "saas_chat.mascarar_pessoa(bigint[],text[],text[],text,text[],text[],text[])"
 GRAVAR = "saas_chat.chat_gravar_resposta(bigint,uuid,text,bigint[],jsonb,bigint,bigint,bigint,bigint,numeric,text,text)"
@@ -50,6 +52,7 @@ def achar(nome):
 
 ARQ_1 = pathlib.Path(os.environ.get("MIGRACAO_1") or achar("saas_chat_1_historico_e_registro"))
 ARQ_2 = pathlib.Path(os.environ.get("MIGRACAO_2") or achar("saas_chat_2_exclusao_ressalvas"))
+ARQ_4 = pathlib.Path(os.environ.get("MIGRACAO_4") or achar("saas_chat_4_configuracao_das_funcoes"))
 
 
 def docker(*args, entrada=None, checar=True):
@@ -128,7 +131,42 @@ def aplicar(sql, sql_2=None, refazer_md5=False):
     if refazer_md5:
         for funcao, md5 in MD5_ANTES_DA_2.items():
             sql_2 = sql_2.replace(md5, md5_de(funcao))
-    return psql(sql_2, "ensaio", "-1")
+    r = psql(sql_2, "ensaio", "-1")
+    mudou = refazer_md5 or (sql, sql_2) != tuple(a.read_text(encoding="utf-8") for a in (ARQ_1, ARQ_2))
+    return r if r.returncode != 0 else psql(sql_da_4(mudou), "ensaio", "-1")
+
+
+def sql_da_4(refazer_md5=False):
+    """A saas_chat_4. refazer_md5: com o corpo que cada função tem agora no banco (para um mutante das anteriores)."""
+    sql = ARQ_4.read_text(encoding="utf-8")
+    if refazer_md5:
+        for funcao, md5 in re.findall(r"\('([^']+)', '([0-9a-f]{32})'", sql):
+            sql = sql.replace(md5, psql(f"select md5(prosrc) from pg_proc where oid = '{funcao}'::regprocedure", "ensaio", "-At", checar=True).stdout.strip())
+    return sql
+
+
+# as três formas de criar tabela que o gatilho ensure_rls da produção cobre, uma tabela particionada e uma em outro esquema
+TABELAS_NOVAS = """create table public.ensaio_rls_a (id int);
+create table public.ensaio_rls_b as select 1 as id;
+select 1 as id into public.ensaio_rls_c;
+create table public.ensaio_rls_d (id int) partition by range (id);
+create table saas.ensaio_rls_e (id int);
+insert into public.ensaio_rls_a values (1);
+select string_agg(right(relname, 1) || ':' || relrowsecurity, ' ' order by relname) from pg_class where relname ~ '^ensaio_rls_[a-e]$';
+drop table public.ensaio_rls_a, public.ensaio_rls_b, public.ensaio_rls_c, public.ensaio_rls_d, saas.ensaio_rls_e;"""
+COM_RLS = "a:true b:true c:true d:true e:false"
+SEM_RLS = "a:false b:false c:false d:false e:false"
+
+
+def tabelas_novas(usuario="postgres", gatilho=True):
+    """Cria e apaga tabelas no banco do ensaio, com o gatilho ensure_rls como em produção ou sem ele: quais nascem com RLS."""
+    if gatilho:
+        psql("create event trigger ensure_rls on ddl_command_end when tag in ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO') "
+             "execute function public.rls_auto_enable()", checar=True)
+    s = docker("exec", "-i", NOME, "psql", "-U", usuario, "-d", "ensaio", "-v", "ON_ERROR_STOP=1", "-q", "-At", entrada=TABELAS_NOVAS, checar=False)
+    if gatilho:
+        psql("drop event trigger ensure_rls", checar=True)
+    return s.stdout.strip() if s.returncode == 0 else s.stderr.strip()[:300]
 
 
 ultimo_erro = [""]
@@ -281,6 +319,18 @@ def travas(sql, sql_2):
     r.setdefault("t8", "ok")
     tentativas["t9"] = (aplicar(sql, "create role outro_dono_2 bypassrls; grant usage on schema saas_chat, banco_central to outro_dono_2; set local role outro_dono_2;\n" + sql_2),
                         "saas_chat_2: aplique como o dono")
+    aplicar(sql, sql_2)
+    tentativas["t10"] = psql(sql_da_4(), "ensaio", "-1"), "saas_chat_4: já aplicada"
+    sem, com = tabelas_novas(gatilho=False), tabelas_novas()   # sem o gatilho é o controle: nenhuma pode nascer com RLS
+    r["r1"] = "ok" if (sem, com) == (SEM_RLS, COM_RLS) else f"FALHOU: sem o gatilho {sem}; com ele {com}"
+    for k, antes, msg in (("t11", outra.format("saas_chat.texto_removido()", "select", "select  "), "não é a versão conferida"),
+                          ("t12", "create role outro_dono_4; grant usage on schema saas_chat, banco_central to outro_dono_4; set local role outro_dono_4;\n",
+                           "saas_chat_4: aplique como o dono"),
+                          ("t13", "alter function saas_chat.texto_removido() rename to texto_removido_2;\n", "saas_chat_4: falta a saas_chat.texto_removido()"),
+                          ("t14", "alter function saas_chat.texto_removido() set search_path = pg_catalog;\n", "não tem a configuração conferida")):
+        aplicar(sql)
+        psql(sql_2, "ensaio", "-1", checar=True)
+        tentativas[k] = psql(antes + sql_da_4(), "ensaio", "-1"), msg
     return r | {k: "ok" if s.returncode != 0 and msg in s.stderr else f"FALHOU: {s.stderr[:300]}" for k, (s, msg) in tentativas.items()}
 
 
@@ -307,12 +357,15 @@ end $$;
 def dono_sem_superusuario(sql, sql_2):
     banco_novo()
     psql(TROCAR_DONO, checar=True)
-    for m in (sql, sql_2):
+    for m in (sql, sql_2, sql_da_4()):
         s = docker("exec", "-i", NOME, "psql", "-U", DONO, "-d", "ensaio", "-v", "ON_ERROR_STOP=1", "-q", "-1", entrada=m, checar=False)
         if s.returncode != 0:
             return {"d1": f"FALHOU: não aplicou: {s.stderr[:300]}"}
     dono = psql("select string_agg(distinct pg_get_userbyid(proowner), ',') from pg_proc where pronamespace = 'saas_chat'::regnamespace", "ensaio", "-At").stdout.strip()
     r = {k: v for k, v in (caso_unico() or {"abortou": ultimo_erro[0][:300]}).items() if v != "ok"}
+    com = tabelas_novas(DONO)
+    if com != COM_RLS:
+        r["r1"] = com
     # solta o papel chat_registro (é do servidor inteiro) antes do próximo banco
     psql("drop database if exists ensaio (force)", "postgres", checar=True)
     return {"d1": "ok" if not r and dono == DONO else f"FALHOU: dono {dono} {r}"}
@@ -352,7 +405,7 @@ def main():
             if r.get(k) != "ok":
                 print(f"  {k}: {r.get(k, 'faltou')}")
         certos = sum(r.get(k) == "ok" for k in CASOS)
-        print(f"saas_chat_1 e saas_chat_2: {certos} de {len(CASOS)} casos ok")
+        print(f"saas_chat_1, saas_chat_2 e saas_chat_4: {certos} de {len(CASOS)} casos ok")
         return 0 if certos == len(CASOS) and set(r) == set(CASOS) else 1
     finally:
         descer()
