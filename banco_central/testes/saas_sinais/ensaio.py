@@ -5,8 +5,8 @@ Uso, da raiz do repositório:
   python -I banco_central/testes/saas_sinais/ensaio.py mutantes    # e cada mutante, que tem de morrer no caso dito
 Monta a cadeia de migrações com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele) e ensaia a
 saas_sinais_1 em cópias desse banco, 4 ao mesmo tempo no mesmo container. Ficam fora da cadeia as saas_chat_*, as
-saas_clipping_* (a 7 tem data e depende da 6, ainda em a_aplicar/) e a própria saas_sinais_1. A função não lê esses
-esquemas; mas o l3 roda a banco_central.apagar_pessoa_lgpd da lgpd_1, e não a versão que a saas_chat_1 redefine.
+saas_clipping_* (a 7 tem data e depende da 6, ainda em a_aplicar/), as saas_eventos_*, que precisam delas, e a própria
+saas_sinais_1. A função não lê esses esquemas; mas o l3 roda a banco_central.apagar_pessoa_lgpd da lgpd_1, e não a versão que a saas_chat_1 redefine.
 As travas: já aplicada (t1), sem a cockpit_4 (t2), outro dono (t3) e sem bypassrls (t4).
 Um mutante só conta como morto se o caso dito rodou e falhou: banco que não subiu ou ensaio abortado aparece como vivo.
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
@@ -133,11 +133,11 @@ def mutar(nome, de, para):
 
 
 def sem_o_que_nao_entra(arvore):
-    """A árvore do ensaio_1.py sem as saas_clipping_* nem a saas_sinais_1 na cadeia."""
+    """A árvore do ensaio_1.py sem as saas_clipping_*, as saas_eventos_* (que precisam delas) nem a saas_sinais_1 na cadeia."""
     saida = io.BytesIO()
     with tarfile.open(fileobj=io.BytesIO(arvore)) as de, tarfile.open(fileobj=saida, mode="w") as para:
         for m in de:
-            if not re.search(r"migracoes/.*(saas_clipping|saas_sinais)_|sementes/.*saas_clipping_", m.name):
+            if not re.search(r"migracoes/.*(saas_clipping|saas_eventos|saas_sinais)_|sementes/.*saas_clipping_", m.name):
                 para.addfile(m, de.extractfile(m))
     return saida.getvalue()
 

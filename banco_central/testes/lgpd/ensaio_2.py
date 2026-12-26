@@ -4,8 +4,8 @@ descartável (Docker, --rm), sem tocar o Supabase.
 Uso, da raiz do repositório:
   python -I banco_central/testes/lgpd/ensaio_2.py             # os casos do 2_auditoria_do_que_foi_desfeito.sql
   python -I banco_central/testes/lgpd/ensaio_2.py mutantes    # e cada mutante, que tem de morrer em algum caso
-Monta a cadeia inteira de migrações com o testes/s01/roda.sh, sem a lgpd_2 e sem as saas_clipping_* (que a exclusão não
-usa), e roda o ensaio em cópias desse banco, 4 ao mesmo tempo. Queda do banco e tempo estourado contam como erro, e não
+Monta a cadeia inteira de migrações com o testes/s01/roda.sh, sem a lgpd_2 e sem as saas_clipping_* e as saas_eventos_*
+(que a exclusão não usa), e roda o ensaio em cópias desse banco, 4 ao mesmo tempo. Queda do banco e tempo estourado contam como erro, e não
 como mutante morto. MIGRACAO=<arquivo> troca a migração ensaiada. CONTAINER=<nome> deixa o banco de pé com a cadeia
 montada (a parte lenta) para a rodada seguinte, e o ensaio para se a cadeia mudou; no fim, docker rm -fv <nome>. Sai 0 só
 com tudo certo.
@@ -119,10 +119,10 @@ def lf(f):
 
 
 def arvore():
-    """A pasta banco_central com LF, sem os casos do S01, sem a lgpd_2 e sem as saas_clipping_*."""
+    """A pasta banco_central com LF, sem os casos do S01, sem a lgpd_2 e sem as saas_clipping_* nem as saas_eventos_*, que precisam delas."""
     return {"w/" + rel: lf(f) for f in sorted((RAIZ / "banco_central").rglob("*")) if f.suffix in (".sql", ".sh")
             for rel in [f.relative_to(RAIZ).as_posix()]
-            if not re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|lgpd_2_)", rel)}
+            if not re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|saas_eventos_|lgpd_2_)", rel)}
 
 
 def subir():
