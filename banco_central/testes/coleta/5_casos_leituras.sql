@@ -32,6 +32,35 @@ begin
   perform teste.dono();
 end $$;
 
+-- um estudo com duas buscas, nesta ordem na fila: geral custa mais que noticias
+create function teste.duas(p_primeira text, p_segunda text, p_teto numeric) returns bigint language plpgsql as $$
+declare e bigint; j jsonb;
+begin
+  perform teste.sou('pede@motim.cc');
+  e := coleta.pedir_estudo('por_nome', 'Duas buscas', '2026-01-01', '2026-03-31', '["Marca Alfa"]',
+    (select jsonb_agg(jsonb_build_object('marca', 0, 'termo', 'a', 'tipo', 'nome', 'busca', x.b, 'janelas', 'unica', 'paginas', 1) order by x.o)
+       from unnest(array[p_primeira, p_segunda]) with ordinality x(b, o)));
+  j := coleta.planejar(e); perform teste.sou('aprova@motim.cc'); j := coleta.aprovar(e, (j ->> 'estimativa')::bigint, p_teto);
+  if not (j ->> 'ok')::boolean then raise exception 'teste: a aprovação foi recusada: %', j; end if;
+  perform teste.inicia(e);
+  return e;
+end $$;
+create function teste.proxima(p_estudo bigint) returns numeric language sql as $$ select (teste.resumo(p_estudo) ->> 'proxima_reserva_usd')::numeric $$;
+create function teste.devolve(p jsonb, p_espera_s integer) returns void language plpgsql as $$
+begin
+  perform teste.papel('coleta_robo'); perform coleta_interno.devolver((p ->> 'tarefa')::bigint, (p ->> 'token')::uuid, p_espera_s); perform teste.dono();
+end $$;
+-- tudo o que o leitor vê de um estudo
+create function teste.foto(p_estudo bigint) returns jsonb language plpgsql as $$
+declare j jsonb;
+begin
+  perform teste.sou('le@motim.cc');
+  select jsonb_build_object('resumo', (select to_jsonb(x) from coleta.resumo_dos_estudos() x where x.id = p_estudo), 'pedido', coleta.ler_pedido(p_estudo),
+                            'achados', (select jsonb_agg(to_jsonb(x)) from coleta.listar_achados(p_estudo) x)) into j;
+  perform teste.dono();
+  return j;
+end $$;
+
 -- l1: quem executa, com que dono e com que search_path; e sem acesso é 42501
 do $c$ declare f text := ''; s text; n int; q text; quem text; begin perform teste.zera(); perform teste.estudo(1, 1);
   select coalesce(string_agg(p.proname, ',' order by p.proname), '') into s from pg_proc p
@@ -55,7 +84,7 @@ do $c$ declare f text := ''; s text; n int; q text; quem text; begin perform tes
       f := f || teste.v(teste.cod(quem, q) = '42501', quem || ' leu: ' || q);
     end loop;
   end loop;
-  f := f || teste.v(teste.cod('le@motim.cc', 'select coleta_interno.conta_vencida(1)') = '42501', 'o leitor usou a peça interna');
+  f := f || teste.v(teste.cod('le@motim.cc', 'select coleta_interno.conta_vencida(1)') = '42501' and teste.cod('le@motim.cc', 'select coleta_interno.proxima_reserva(1)') = '42501', 'o leitor usou a peça interna');
   perform teste.anota('l1', f);
 exception when others then perform teste.anota('l1', 'erro: ' || sqlerrm); end $c$;
 
@@ -65,6 +94,7 @@ do $c$ declare f text := ''; j jsonb; q text; certo boolean; begin
       ($q$update coleta.operacoes set ativa = false where fornecedor = 'alfa' and operacao = 'busca_geral'$q$, false),
       ($q$delete from coleta.operacoes where fornecedor = 'alfa' and operacao = 'busca_noticias'$q$, false),
       ($q$update coleta.operacoes set ativa = false where fornecedor = 'beta'$q$, true),
+      ($q$update coleta.operacoes set ativa = false, preco_usd = 0, reserva_usd = 0 where fornecedor = 'alfa' and operacao = 'busca_geral'$q$, false),
       ($q$update coleta.config set fornecedor_de_busca = 'sem_preco'$q$, false) loop
     perform teste.zera(); execute q;
     perform teste.sou('le@motim.cc'); j := coleta.prontidao(); perform teste.dono();
@@ -74,7 +104,7 @@ do $c$ declare f text := ''; j jsonb; q text; certo boolean; begin
 exception when others then perform teste.anota('l2', 'erro: ' || sqlerrm); end $c$;
 
 -- l3: a linha do estudo, do pedido ao gasto em voo; a do mais novo vem primeiro, e "meu" é de quem está logado
-do $c$ declare f text := ''; a bigint; b bigint; j jsonb; s text; begin perform teste.zera();
+do $c$ declare f text := ''; a bigint; b bigint; j jsonb; s text; p jsonb; begin perform teste.zera();
   perform teste.sou('pede@motim.cc');
   a := coleta.pedir_estudo('por_nome', 'Sem conta', '2026-01-01', '2026-03-31', '["Marca Alfa", "Aurora", "Beta"]', '[]'); perform teste.dono();
   b := teste.estudo(2, 3);
@@ -82,7 +112,8 @@ do $c$ declare f text := ''; a bigint; b bigint; j jsonb; s text; begin perform 
   f := f || teste.v(j - 'pedido_em' - 'pedido_por_email' = jsonb_build_object('id', a, 'titulo', 'Sem conta', 'situacao', 'rascunho', 'parada_motivo', null, 'meu', false,
          'inicio', '2026-01-01', 'fim', '2026-03-31', 'marcas', jsonb_build_array('Marca Alfa', 'Aurora', 'Beta'), 'estimativa_id', null, 'custo_esperado_usd', null,
          'custo_maximo_usd', null, 'tarefas_da_conta', null, 'chamadas_max', null, 'estimativa_aprovada', false, 'precisa_de_conta_nova', false, 'precisa_de_ok', false,
-         'autorizado_usd', null, 'gasto_usd', 0, 'buscas', 0, 'buscas_encerradas', 0, 'buscas_com_problema', 0, 'materias', null, 'materias_parciais', 0), 'sem conta: ' || j::text);
+         'autorizado_usd', null, 'gasto_usd', 0, 'buscas', 0, 'buscas_encerradas', 0, 'buscas_com_problema', 0, 'materias', null, 'materias_parciais', 0,
+         'proxima_reserva_usd', null), 'sem conta: ' || j::text);
   f := f || teste.v(j ->> 'pedido_por_email' = 'pede@motim.cc' and j ->> 'pedido_em' is not null, 'quem pediu');
   perform teste.abre(teste.pega());
   j := teste.resumo(b);
@@ -93,6 +124,11 @@ do $c$ declare f text := ''; a bigint; b bigint; j jsonb; s text; begin perform 
   f := f || teste.v((j ->> 'estimativa_id')::bigint = (select estimativa_id from coleta.estudos where id = b), 'a conta vigente');
   perform teste.sou('pede@motim.cc'); select string_agg(x.id || ':' || x.meu, ' ' order by o) into s from (select *, row_number() over () as o from coleta.resumo_dos_estudos()) x; perform teste.dono();
   f := f || teste.v(s = b || ':true ' || a || ':true', 'a ordem ou o dono: ' || s);
+  -- pedido enviado e sem resposta: conta o maior entre a reserva (0,12) e o que o fornecedor disse no envio
+  for s in select unnest(array['0.05', '0.15']) loop
+    perform teste.zera(); perform teste.beta(); a := teste.estudo(1, 1); p := teste.pega(); perform teste.envia(p, teste.abre(p), 'pedido-1', s::numeric);
+    j := teste.resumo(a); f := f || teste.v((j ->> 'gasto_usd')::numeric = greatest(s::numeric, 0.12), format('enviado por %s: %s', s, j ->> 'gasto_usd'));
+  end loop;
   perform teste.anota('l3', f);
 exception when others then perform teste.anota('l3', 'erro: ' || sqlerrm); end $c$;
 
@@ -136,7 +172,7 @@ do $c$ declare f text := ''; e bigint; j jsonb; begin perform teste.zera();
   perform teste.anota('l5', f);
 exception when others then perform teste.anota('l5', 'erro: ' || sqlerrm); end $c$;
 
--- l6: o que resta do OK: não cabe nem a busca mais barata = conta nova, e retomar não anda; cabe justo = nada, e anda
+-- l6: o que resta do OK: não cabe a próxima busca da fila = conta nova, e retomar não anda; cabe justo = nada, e anda
 do $c$ declare f text := ''; e bigint; p jsonb; c jsonb; j jsonb; begin
   perform teste.zera(); e := teste.estudo(3, 1, 0.39);
   perform teste.volta('robo-1', 'ok', 0.20, teste.itens(1));
@@ -150,16 +186,13 @@ do $c$ declare f text := ''; e bigint; p jsonb; c jsonb; j jsonb; begin
   perform teste.volta('robo-1', 'ok', 0.20, teste.itens(1));
   f := f || teste.v(teste.avisos(e) = '', 'restam 0,20 para 0,20: ' || teste.avisos(e));
   j := teste.volta('robo-1', 'ok', 0.20); f := f || teste.v(j ->> 'efeito' = 'repetir', 'cabia justo, e a fila parou: ' || j::text);
-  -- a mais barata: resta para a de notícias (0,12) e não para a geral (0,24)
-  perform teste.zera(); perform teste.beta();
-  perform teste.sou('pede@motim.cc');
-  e := coleta.pedir_estudo('por_nome', 'Duas buscas', '2026-01-01', '2026-03-31', '["Marca Alfa"]',
-    '[{"marca": 0, "termo": "a", "tipo": "nome", "busca": "noticias", "janelas": "unica", "paginas": 1}, {"marca": 0, "termo": "a", "tipo": "nome", "busca": "geral", "janelas": "unica", "paginas": 1}]');
-  j := coleta.planejar(e); perform teste.sou('aprova@motim.cc'); perform coleta.aprovar(e, (j ->> 'estimativa')::bigint, 0.12); perform teste.inicia(e);
-  f := f || teste.v(teste.avisos(e) = '', 'cabe a mais barata: ' || teste.avisos(e));
+  -- a próxima da fila: resta para a de notícias (0,12), que vem primeiro, e não para a geral (0,24)
+  perform teste.zera(); perform teste.beta(); e := teste.duas('noticias', 'geral', 0.12);
+  f := f || teste.v(teste.avisos(e) = '', 'cabe a próxima: ' || teste.avisos(e));
   -- pedido já enviado não precisa de reserva nova: a resposta se busca pelo id
-  p := teste.pega(); c := teste.abre(p); perform teste.envia(p, c, 'pedido-1', 0.06);
+  p := teste.pega(); perform teste.envia(p, teste.abre(p), 'pedido-1', 0.06); perform teste.devolve(p, 0);
   f := f || teste.v(teste.avisos(e) = '', 'com o pedido enviado: ' || teste.avisos(e));
+  p := teste.pega(); c := teste.abre(p);
   perform teste.fecha(p, c, 'ok', 0.06, teste.itens(1));
   f := f || teste.v(teste.avisos(e) = 'conta', 'resta 0,06 para a geral: ' || teste.avisos(e));
   -- a busca aberta na mão do robô não precisa de reserva nova; se ele some, precisa, e a fila para
@@ -262,5 +295,102 @@ do $c$ declare f text := ''; e bigint; s text; begin perform teste.zera(); e := 
   f := f || teste.v(s = 'TABLE(id bigint, veiculo text, titulo text, publicado_em date, data_texto text, url text, resumo text, conferida_a_mao boolean, marcas smallint[], fora_do_periodo boolean)', 'as colunas: ' || s);
   perform teste.anota('l10', f);
 exception when others then perform teste.anota('l10', 'erro: ' || sqlerrm); end $c$;
+
+-- l11: quem decide é a próxima busca que a fila entrega, e não a mais barata: senão retomar para sempre no mesmo ponto, sem aviso
+do $c$ declare f text := ''; e bigint; j jsonb; p jsonb; p2 jsonb; c jsonb; c2 jsonb; begin
+  -- a geral (0,24) vem antes da de notícias (0,12), e o OK é de 0,20
+  perform teste.zera(); perform teste.beta(); e := teste.duas('geral', 'noticias', 0.20);
+  for i in 1 .. 2 loop
+    f := f || teste.v(teste.avisos(e) = 'conta', format('a cara primeiro, volta %s: %s', i, teste.avisos(e)));
+    j := teste.abre(teste.pega()); f := f || teste.v(j ->> 'motivo' = 'teto_do_estudo', 'a cara primeiro, a fila: ' || j::text);
+    f := f || teste.v(teste.avisos(e) = 'conta', format('a cara primeiro, parado, volta %s: %s', i, teste.avisos(e)));
+    perform teste.inicia(e);
+  end loop;
+  perform teste.abre(teste.pega()); perform teste.refaz(e); perform teste.inicia(e); j := teste.abre(teste.pega());
+  f := f || teste.v((j ->> 'ok')::boolean and teste.avisos(e) = '', format('com a conta nova: %s %s', j, teste.avisos(e)));
+  -- mesmo preço: a segunda já foi enviada, e a primeira precisa da página 2, que o OK não paga
+  perform teste.zera(); perform teste.beta(); e := teste.estudo(2, 3, 0.30); p := teste.pega(); p2 := teste.pega('robo-2'); c := teste.abre(p); c2 := teste.abre(p2);
+  perform teste.envia(p, c, 'pedido-1', 0.12); perform teste.envia(p2, c2, 'pedido-2', 0.12); perform teste.devolve(p2, 0);
+  perform teste.fecha(p, c, 'ok', 0.12, teste.itens(2), true);
+  j := teste.abre(p);
+  f := f || teste.v(teste.avisos(e) = 'conta', 'falta a página 2 da primeira: ' || teste.avisos(e));
+  perform teste.inicia(e); c := teste.abre(teste.pega());
+  f := f || teste.v(j ->> 'motivo' = 'teto_do_estudo' and c ->> 'motivo' = 'teto_do_estudo' and teste.avisos(e) = 'conta', format('retomado: %s, %s, %s', j, c, teste.avisos(e)));
+  -- a primeira foi enviada e está em espera: a fila entrega a segunda, que não cabe. Acabada a espera, a primeira anda sem reserva nova
+  perform teste.zera(); perform teste.beta(); e := teste.estudo(2, 1, 0.20); p := teste.pega(); perform teste.envia(p, teste.abre(p), 'pedido-1', 0.12); perform teste.devolve(p, 3600);
+  f := f || teste.v(teste.avisos(e) = 'conta', 'a primeira em espera: ' || teste.avisos(e));
+  j := teste.abre(teste.pega()); perform teste.inicia(e); c := teste.abre(teste.pega());
+  f := f || teste.v(j ->> 'motivo' = 'teto_do_estudo' and c ->> 'motivo' = 'teto_do_estudo' and teste.avisos(e) = 'conta', format('em espera, retomado: %s, %s, %s', j, c, teste.avisos(e)));
+  perform teste.sem_espera(); perform teste.inicia(e);
+  f := f || teste.v(teste.avisos(e) = '', 'acabou a espera: ' || teste.avisos(e));
+  j := teste.abre(teste.pega()); f := f || teste.v(j ->> 'id_externo' = 'pedido-1', 'acabou a espera, a fila: ' || j::text);
+  -- a primeira está na mão de um robô vivo: a fila entrega a segunda, que não cabe. Fechada a primeira por menos que a reserva, cabe
+  perform teste.zera(); perform teste.beta(); e := teste.estudo(2, 1, 0.20); p := teste.pega(); c2 := teste.abre(p); perform teste.envia(p, c2, 'pedido-1', 0.06);
+  f := f || teste.v(teste.avisos(e) = 'conta', 'a primeira na mão: ' || teste.avisos(e));
+  j := teste.abre(teste.pega('robo-2')); perform teste.inicia(e); c := teste.abre(teste.pega('robo-2'));
+  f := f || teste.v(j ->> 'motivo' = 'teto_do_estudo' and c ->> 'motivo' = 'teto_do_estudo' and teste.avisos(e) = 'conta', format('na mão, retomado: %s, %s, %s', j, c, teste.avisos(e)));
+  -- o aviso vale para o momento da leitura: ainda parado, ele apaga quando a primeira fecha
+  f := f || teste.v((select situacao from coleta.estudos) = 'parado' and teste.proxima(e) = 0.12, 'parado, com a primeira na mão: ' || coalesce(teste.proxima(e)::text, 'nulo'));
+  perform teste.fecha(p, c2, 'ok', 0.06, teste.itens(1));
+  f := f || teste.v((select situacao from coleta.estudos) = 'parado' and teste.avisos(e) = '' and teste.proxima(e) = 0.12, 'parado, fechada a primeira: ' || teste.avisos(e));
+  perform teste.inicia(e);
+  f := f || teste.v(teste.avisos(e) = '' and (teste.abre(teste.pega('robo-2')) ->> 'ok')::boolean, 'fechada a primeira: ' || teste.avisos(e));
+  -- o pedido enviado que passou do prazo de resposta: com o estudo rodando, a fila o dá como perdido e reserva outro; parado, retomar o busca pelo id
+  for parado in 0 .. 1 loop
+    perform teste.zera(); perform teste.beta(); e := teste.estudo(1, 1, 0.20); p := teste.pega(); perform teste.envia(p, teste.abre(p), 'pedido-1', 0.12); perform teste.devolve(p, 0);
+    update coleta.chamadas set enviada_em = clock_timestamp() - interval '7 hours';
+    if parado = 1 then perform teste.sou('pede@motim.cc'); perform coleta.parar(e); perform teste.dono(); end if;
+    f := f || teste.v(teste.avisos(e) = case parado when 1 then '' else 'conta' end, format('pedido vencido, parado %s: %s', parado, teste.avisos(e)));
+    if parado = 1 then perform teste.inicia(e); end if;
+    j := teste.abre(teste.pega());
+    f := f || teste.v(case parado when 1 then j ->> 'id_externo' = 'pedido-1' else j ->> 'motivo' = 'teto_do_estudo' end, format('pedido vencido, parado %s, a fila: %s', parado, j));
+  end loop;
+  -- todas em espera: vale a que acorda antes
+  perform teste.zera(); perform teste.beta(); e := teste.duas('geral', 'noticias', 0.20);
+  p := teste.pega(); p2 := teste.pega('robo-2'); perform teste.devolve(p, 3600); perform teste.devolve(p2, 60);
+  f := f || teste.v(teste.avisos(e) = '', 'a barata acorda antes: ' || teste.avisos(e));
+  perform teste.sem_espera(); p := teste.pega(); p2 := teste.pega('robo-2'); perform teste.devolve(p, 60); perform teste.devolve(p2, 3600);
+  f := f || teste.v(teste.avisos(e) = 'conta', 'a cara acorda antes: ' || teste.avisos(e));
+  -- o robô novo pegou a tarefa do que sumiu com a busca aberta: vai abrir outra, e precisa de reserva
+  perform teste.zera(); e := teste.estudo(1, 1, 0.39); perform teste.abre(teste.pega()); perform teste.vence(1); perform teste.pega('robo-2');
+  f := f || teste.v(teste.avisos(e) = 'conta', 'com o robô novo: ' || teste.avisos(e));
+  perform teste.anota('l11', f);
+exception when others then perform teste.anota('l11', 'erro: ' || sqlerrm); end $c$;
+
+-- l12: com dois estudos cheios, cada leitura mostra só o seu: o segundo não muda nada do primeiro, e não recebe nada dele
+do $c$ declare f text := ''; a bigint; b bigint; antes jsonb; j jsonb; begin
+  perform teste.zera(); perform teste.beta(); a := teste.estudo(2, 1, 0.30);
+  perform teste.volta('robo-1', 'ok', 0.06, teste.itens(2)); perform teste.abre(teste.pega());  -- a segunda fica em voo, na mão do robô
+  antes := teste.foto(a);
+  f := f || teste.v(antes -> 'resumo' @> '{"gasto_usd": 0.18, "autorizado_usd": 0.30, "buscas": 2, "buscas_encerradas": 1, "materias": null, "materias_parciais": 2, "precisa_de_conta_nova": false, "proxima_reserva_usd": 0}'
+                    and jsonb_array_length(antes -> 'achados') = 2, 'o primeiro, sozinho: ' || antes::text);
+  update coleta.config set fornecedor_de_busca = 'alfa'; b := teste.estudo(3, 1, 0.39);
+  -- duas buscas da mesma marca acham a mesma matéria, e as matérias são as mesmas do primeiro estudo
+  perform teste.volta('robo-2', 'ok', 0.10, teste.itens(3)); perform teste.volta('robo-2', 'ok', 0.10, teste.itens(1));
+  f := f || teste.v(teste.foto(a) = antes, 'o segundo mudou o primeiro: ' || teste.foto(a)::text);
+  j := teste.foto(b);
+  f := f || teste.v(j -> 'resumo' @> '{"gasto_usd": 0.20, "autorizado_usd": 0.39, "buscas": 3, "buscas_encerradas": 2, "materias": null, "materias_parciais": 3, "precisa_de_conta_nova": true, "proxima_reserva_usd": 0.20}'
+                    and jsonb_path_query_array(j, '$.achados[*].marcas') = '[[0], [0], [0]]', 'o segundo: ' || j::text);
+  perform teste.anota('l12', f);
+exception when others then perform teste.anota('l12', 'erro: ' || sqlerrm); end $c$;
+
+-- l13: quanto a próxima busca da fila vai reservar: zero se ela segue sem reserva nova, nulo se não há nada por buscar
+do $c$ declare f text := ''; e bigint; p jsonb; begin
+  perform teste.zera(); perform teste.beta(); e := teste.duas('geral', 'noticias', 1.00);
+  f := f || teste.v(teste.proxima(e) = 0.24, 'a cara primeiro: ' || coalesce(teste.proxima(e)::text, 'nulo'));
+  p := teste.pega(); perform teste.envia(p, teste.abre(p), 'pedido-1', 0.12);
+  f := f || teste.v(teste.proxima(e) = 0.12, 'a primeira na mão do robô: ' || coalesce(teste.proxima(e)::text, 'nulo'));
+  perform teste.devolve(p, 0);
+  f := f || teste.v(teste.proxima(e) = 0, 'a primeira já enviada: ' || coalesce(teste.proxima(e)::text, 'nulo'));
+  perform teste.devolve(teste.pega(), 3600); perform teste.sou('pede@motim.cc'); perform coleta.parar(e); perform teste.dono();
+  f := f || teste.v(teste.proxima(e) = 0.12, 'a primeira em espera, e o estudo parado a pedido: ' || coalesce(teste.proxima(e)::text, 'nulo'));
+  perform teste.sou('pede@motim.cc'); perform coleta.cancelar(e); perform teste.dono();
+  f := f || teste.v(teste.proxima(e) is null, 'cancelado: ' || teste.proxima(e));
+  perform teste.zera(); e := teste.estudo(1, 1, null, 'estimado');
+  f := f || teste.v(teste.proxima(e) = 0.20, 'com conta e sem OK: ' || coalesce(teste.proxima(e)::text, 'nulo'));
+  perform teste.zera(); e := teste.estudo(1, 1); perform teste.volta('robo-1', 'ok', 0.10, teste.itens(1));
+  f := f || teste.v((select situacao from coleta.estudos) = 'concluido' and teste.proxima(e) is null, 'concluído: ' || teste.proxima(e));
+  perform teste.anota('l13', f);
+exception when others then perform teste.anota('l13', 'erro: ' || sqlerrm); end $c$;
 
 select 'ENSAIO coleta_3: ' || jsonb_object_agg(caso, resultado)::text from teste.r;

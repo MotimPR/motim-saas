@@ -34,28 +34,37 @@ end $$;
 comment on function coleta.prontidao() is
   'fornecedor_pronto: há fornecedor escolhido, com a busca de notícias e a geral ativas e com preço. robo_ligado: sempre falso até o robô existir.';
 
+-- Quanto a próxima busca que a fila entrega vai reservar, por uma página: 0 = ela segue sem reserva nova; nulo = nada por buscar.
+-- É a ordem de coleta_interno.pegar, e não a mais barata: a que não cabe para o estudo, mesmo que outra adiante coubesse. Como lá, a tarefa
+-- em espera e a que está na mão de um robô não saem agora. Se nenhuma sai, vale a que sai antes.
+create function coleta_interno.proxima_reserva(p_estudo bigint) returns numeric
+language sql stable set search_path = pg_catalog, pg_temp as $$
+  select case when exists (select 1 from coleta.chamadas c where c.tarefa_id = t.id
+                              -- segue sem reserva nova: o pedido enviado, a busca na mão de um robô e a página já lida, se não faltar a
+                              -- seguinte. Não seguem: a busca aberta de um robô que sumiu (quem retomar abre outra) e, com o estudo
+                              -- rodando, o pedido que passou do prazo de resposta. Parado, iniciar recomeça esse prazo
+                              and (c.situacao = 'enviada' and (e.situacao <> 'rodando' or c.enviada_em >= clock_timestamp() - (select g.resposta_max from coleta.config g))
+                                   or c.situacao = 'aberta' and c.token_hash = t.token_hash and t.prazo > clock_timestamp()
+                                   or c.situacao = 'ok' and t.pagina >= c.pagina and t.pagina < c.pagina + c.unidades
+                                      and not (c.pagina + c.unidades <= t.paginas_max and coleta_interno.falta_pagina(t.id))))
+              then 0 else o.reserva_usd end
+    from coleta.tarefas t join coleta.estudos e on e.id = t.estudo_id join coleta.operacoes o on o.fornecedor = t.fornecedor and o.operacao = t.operacao
+   where t.estudo_id = p_estudo and t.situacao <> 'encerrada'
+   order by case when greatest(t.prazo, t.nao_antes_de) > clock_timestamp() then greatest(t.prazo, t.nao_antes_de) end nulls first, t.id limit 1;
+$$;
+
 -- A conta vigente do estudo ainda serve? Verdadeiro = só planejar de novo resolve. São os mesmos motivos de iniciar e de abrir_chamada:
 --   - um custo passou da reserva depois dela (iniciar recusa com sem_aprovacao, e aprovar com estimativa_antiga);
 --   - o preço subiu (preco_mudou);
---   - o que resta do OK vigente não comporta nem a busca mais barata que falta (teto_do_estudo).
--- O limite do mês não entra: refazer a conta não resolve. Estudo sem nada por buscar também não: iniciar só o conclui.
+--   - o que resta do OK vigente não comporta a próxima busca que a fila entrega (teto_do_estudo).
+-- O limite do mês não entra: refazer a conta com o mesmo teto não resolve. Estudo sem nada por buscar também não: iniciar só o conclui.
 create function coleta_interno.conta_vencida(p_estudo bigint) returns boolean
 language sql stable set search_path = pg_catalog, pg_temp as $$
   select e.estimativa_id is not null
      and exists (select 1 from coleta.tarefas t where t.estudo_id = e.id and t.situacao <> 'encerrada')
      and (e.exige_ok_novo and e.estimativa_id <= e.estimativa_do_estouro
           or coleta_interno.preco_subiu(e.id, e.estimativa_id)
-          or coalesce(a.teto_usd - coleta_interno.gasto_da_aprovacao(a.id) < (
-               select min(case when exists (select 1 from coleta.chamadas c where c.tarefa_id = t.id
-                                               -- segue sem reserva nova: o pedido enviado, a busca na mão de um robô e a página já lida,
-                                               -- se não faltar a seguinte. A busca aberta de um robô que sumiu, não: quem retomar abre outra
-                                               and (c.situacao = 'enviada'
-                                                    or c.situacao = 'aberta' and t.situacao = 'em_andamento' and t.prazo > clock_timestamp()
-                                                    or c.situacao = 'ok' and t.pagina >= c.pagina and t.pagina < c.pagina + c.unidades
-                                                       and not (c.pagina + c.unidades <= t.paginas_max and coleta_interno.falta_pagina(t.id))))
-                               then 0 else o.reserva_usd end)
-                 from coleta.tarefas t join coleta.operacoes o on o.fornecedor = t.fornecedor and o.operacao = t.operacao
-                where t.estudo_id = e.id and t.situacao <> 'encerrada'), false))
+          or coalesce(a.teto_usd - coleta_interno.gasto_da_aprovacao(a.id) < coleta_interno.proxima_reserva(e.id), false))
     from coleta.estudos e left join coleta.aprovacoes a on a.estudo_id = e.id and a.estimativa_id = e.estimativa_id
    where e.id = p_estudo;
 $$;
@@ -64,7 +73,7 @@ create function coleta.resumo_dos_estudos() returns table (id bigint, titulo tex
   pedido_em timestamptz, meu boolean, inicio date, fim date, marcas text[], estimativa_id bigint, custo_esperado_usd numeric,
   custo_maximo_usd numeric, tarefas_da_conta integer, chamadas_max integer, estimativa_aprovada boolean, precisa_de_conta_nova boolean,
   precisa_de_ok boolean, autorizado_usd numeric, gasto_usd numeric, buscas bigint, buscas_encerradas bigint, buscas_com_problema bigint,
-  materias bigint, materias_parciais bigint)
+  materias bigint, materias_parciais bigint, proxima_reserva_usd numeric)
 language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $$
 begin
   perform coleta_interno.exigir(1);
@@ -78,7 +87,8 @@ begin
          a.id is null and coalesce(s.custo_maximo_usd > 0 or s.id is not null and e.exige_ok_novo, false),
          ok.autorizado, g.gasto,
          n.buscas, n.encerradas, n.problema,
-         case when n.buscas > 0 and n.lidas = n.buscas then h.materias end, h.materias
+         case when n.buscas > 0 and n.lidas = n.buscas then h.materias end, h.materias,
+         coleta_interno.proxima_reserva(e.id)
     from coleta.estudos e
     left join coleta.estimativas s on s.id = e.estimativa_id
     left join coleta.aprovacoes a on a.estudo_id = e.id and a.estimativa_id = e.estimativa_id
@@ -103,7 +113,7 @@ begin
    order by e.id desc;
 end $$;
 comment on function coleta.resumo_dos_estudos() is
-  'Uma linha por estudo, do mais novo para o mais antigo. precisa_de_conta_nova: a conta vigente não serve mais (um custo passou da reserva depois dela, o preço subiu, ou o OK não comporta nem a busca mais barata que falta); o limite do mês não entra. precisa_de_ok: a conta vigente ainda não tem OK e ele é exigido. autorizado_usd: o gasto dos OKs anteriores mais o teto do vigente; nulo = nunca houve OK. gasto_usd conta as reservas em voo. buscas não conta as divididas; com problema = falhou, recusado, vazio suspeito ou lido cortado. materias: diferentes, dentro do período; nulo enquanto alguma busca não terminou lida inteira. materias_parciais: as achadas até agora.';
+  'Uma linha por estudo, do mais novo para o mais antigo. precisa_de_conta_nova: a conta vigente não serve mais (um custo passou da reserva depois dela, o preço subiu, ou o OK não comporta a próxima busca da fila); o limite do mês não entra. precisa_de_ok: a conta vigente ainda não tem OK e ele é exigido. autorizado_usd: o gasto dos OKs anteriores mais o teto do vigente; nulo = nunca houve OK. gasto_usd conta as reservas em voo. buscas não conta as divididas; com problema = falhou, recusado, vazio suspeito ou lido cortado. materias: diferentes, dentro do período; nulo enquanto alguma busca não terminou lida inteira. materias_parciais: as achadas até agora. proxima_reserva_usd: quanto a próxima busca da fila vai reservar, por uma página; zero se ela segue sem reserva nova, nulo se não há nada por buscar.';
 
 create function coleta.ler_pedido(p_estudo bigint) returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $$
@@ -138,7 +148,7 @@ end $$;
 comment on function coleta.listar_achados(bigint) is
   'As matérias do estudo, com as marcas em que cada uma apareceu. Sem url = link a completar. fora_do_periodo: a data dela não é do período pedido, e ela não entra na contagem. Traz também o que uma tarefa leu antes de ser dividida, que o resultado não conta: lá contam as filhas.';
 
--- função nova nasce aberta a todos: fecha as cinco e abre só as quatro da conta logada
+-- função nova nasce aberta a todos: fecha as seis e abre só as quatro da conta logada
 revoke all on function coleta.prontidao(), coleta.resumo_dos_estudos(), coleta.ler_pedido(bigint), coleta.listar_achados(bigint),
-  coleta_interno.conta_vencida(bigint) from public, anon, authenticated, service_role;
+  coleta_interno.conta_vencida(bigint), coleta_interno.proxima_reserva(bigint) from public, anon, authenticated, service_role;
 grant execute on function coleta.prontidao(), coleta.resumo_dos_estudos(), coleta.ler_pedido(bigint), coleta.listar_achados(bigint) to authenticated;
