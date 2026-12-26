@@ -544,7 +544,12 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     cliente = banco.cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
     if cliente is None:
         return SAIDA_SEM_CONFIGURAR
-    return _gravar(args, cliente, saida, erro)
+    try:
+        return _gravar(args, cliente, saida, erro)
+    except ErroPool as exc:
+        # No Actions, sem a origem do cadastro declarada (MOT-538): nenhum rótulo é gravado.
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_FALHA
 
 
 if __name__ == "__main__":

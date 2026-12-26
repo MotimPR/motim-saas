@@ -411,10 +411,10 @@ begin
     into v_tarefas, v_pagas, v_chamadas, v_esperado, v_maximo, v_precos
     from coleta.tarefas t join coleta.operacoes o on o.fornecedor = t.fornecedor and o.operacao = t.operacao
    where t.estudo_id = e.id and t.situacao <> 'encerrada';
+
   -- para cima, nas 4 casas da tabela: o que se devolve é o que fica gravado, e custo pequeno não vira zero
   v_esperado := round(ceil(v_esperado * 10000) / 10000, 4);
   v_maximo := round(ceil(v_maximo * 10000) / 10000, 4);
-
   insert into coleta.estimativas (estudo_id, numero, tarefas, tarefas_pagas, chamadas_max, custo_esperado_usd, custo_maximo_usd, precos, criada_por)
   select e.id, coalesce(max(s.numero), 0) + 1, v_tarefas, v_pagas, v_chamadas, v_esperado, v_maximo, v_precos, auth.uid()
     from coleta.estimativas s where s.estudo_id = e.id

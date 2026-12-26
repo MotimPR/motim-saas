@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { Acesso, Estado } from "./acesso";
 import { Casca, ModuloSemTela } from "./Casca";
 import { Cockpit } from "./cockpit/Cockpit";
@@ -9,6 +9,9 @@ import { LinksDePr } from "./links/LinksDePr";
 import { PresencaEmIa } from "./painel/PresencaEmIa";
 import { Aviso, Entrar, SemAcesso } from "./Portas";
 import { Sinais } from "./sinais/ModuloSinais";
+
+// O editor de texto pesa mais que o resto do app: só baixa quem abre o Blog.
+const Blog = lazy(() => import("./blog/Blog"));
 
 export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
   const [estado, setEstado] = useState<Estado>({ tipo: "carregando" });
@@ -26,7 +29,8 @@ export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
   // para o endereço do módulo sem criar entrada nova no histórico.
   useEffect(() => {
     if (estado.tipo !== "membro") return;
-    if (window.location.pathname !== modulo.caminho) {
+    const { pathname } = window.location;
+    if (pathname !== modulo.caminho && !(modulo.subenderecos && pathname.startsWith(`${modulo.caminho}/`))) {
       window.history.replaceState(null, "", modulo.caminho + window.location.search);
     }
     document.title = `${modulo.nome} · SaaS da MOTIM`;
@@ -35,6 +39,8 @@ export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
   const trocarModulo = useCallback((m: Modulo) => {
     if (m.caminho !== window.location.pathname) window.history.pushState(null, "", m.caminho);
     setModulo(m);
+    // O módulo com endereços próprios volta ao começo dele quando a pessoa clica no nome no menu.
+    window.dispatchEvent(new PopStateEvent("popstate"));
     document.getElementById("area-modulo")?.focus();
   }, []);
 
@@ -68,6 +74,10 @@ export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
               <Cockpit fonte={fonte} />
             ) : modulo.caminho === "/sinais" ? (
               <Sinais fonte={fonte} />
+            ) : modulo.caminho === "/blog" && fonte.blog ? (
+              <Suspense fallback={<p className="painel-estado">Carregando…</p>}>
+                <Blog fonte={fonte.blog} />
+              </Suspense>
             ) : (
               <PresencaEmIa fonte={fonte} />
             )}
