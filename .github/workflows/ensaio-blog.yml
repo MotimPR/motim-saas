@@ -1,0 +1,41 @@
+# Temporário, só nesta branch de ensaio.
+name: Ensaio do blog
+on:
+  push:
+    branches: ["ensaio/blog-publicar"]
+permissions:
+  contents: read
+concurrency:
+  group: ensaio-blog
+  cancel-in-progress: true
+jobs:
+  banco:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - run: python3 -I -X utf8 banco_central/testes/saas_blog/ensaio_3.py
+  robo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: npm test
+        working-directory: publicador
+      - run: psql --version && docker --version
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24", cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
