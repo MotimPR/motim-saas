@@ -7,10 +7,12 @@ inventado (um repositório git de três posts, criado na hora):
   - k2: a mesma carga de novo não muda nada;
   - k3: a conta do time abre e salva o texto sem mexer: o banco vê o mesmo conteúdo do que está no ar. Com uma mudança,
     vê outro. A carga de novo não toca no rascunho;
-  - k4: um dos endereços já é de um rascunho do editor: a carga para, e nenhum dos outros textos entra;
+  - k4: um dos endereços já é de um rascunho do editor: a carga para, e nenhum dos outros textos entra.
+    A tabela do fim, rodada sozinha, diz quem não está no banco;
   - k5: o arquivo mudou no site depois da carga: o texto fica como está, e a saída diz "diferente do site";
   - k6: o banco grava um texto diferente do que veio (gatilho posto só para o caso): a carga para, e nada entra;
-  - k7: a conta do time não consegue rodar a carga (42501), e nada entra.
+  - k7: a conta do time não consegue rodar a carga (42501), e nada entra;
+  - k8: um dos endereços é de um texto do editor que já foi ao ar: ele fica como está, e a carga não para.
 SITE=<clone do motim-site> acrescenta o r1: todos os posts de verdade, lidos de volta e comparados fora do banco.
 Sai 0 só se todos os casos derem "ok". Só conta e endereço saem na tela; texto, não.
 """
@@ -139,7 +141,9 @@ def casos(site, sqls):
     t = conta(f"select blog.criar_texto({f}) ->> 'texto';")
     conta(f"select blog.definir_endereco({t}, 'antigo-tres');")
     s = psql(sql)
-    r["k4"] = "ok" if s.returncode != 0 and "antigo-tres" in s.stderr and uma(QUANTOS) == "1 1" else f"FALHOU: {f} {t} {uma(QUANTOS)} {s.stderr[:300]}"
+    fim = psql(sql[sql.rindex("select e ->> 0"):]).stdout
+    r["k4"] = "ok" if s.returncode != 0 and "antigo-tres" in s.stderr and uma(QUANTOS) == "1 1" and fim.count("|não está no banco") == 2 \
+        and "|rascunho|diferente do site" in fim else f"FALHOU: {f} {t} {uma(QUANTOS)} {s.stderr[:300]} {fim[:300]}"
 
     banco()
     psql(sql)
@@ -156,6 +160,13 @@ def casos(site, sqls):
     banco()
     s = conta(sql)
     r["k7"] = "ok" if s.startswith("ERRO") and "permission denied" in s and uma(QUANTOS) == "0 0" else f"FALHOU: {uma(QUANTOS)} {s[:300]}"
+
+    banco()
+    psql(sql)
+    m = psql("set session_replication_role = replica; update blog.textos set origem = 'saas' where endereco = 'antigo-dois' returning origem || ' ' || situacao;", "postgres")
+    antes = uma(TUDO)
+    s = psql(sql)
+    r["k8"] = "ok" if m.stdout.strip() == "saas no_ar" and s.returncode == 0 and uma(TUDO) == antes else f"FALHOU: {m.stdout} {m.stderr[:200]} {s.stderr[:300]}"
     return r
 
 

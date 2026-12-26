@@ -6,7 +6,7 @@ Uso: python -I -X utf8 banco_central/cargas/blog/monta_carga.py --site <clone do
 
 Lê do git, e não da pasta de trabalho: o que ainda não entrou no site não entra na carga, e o sha gravado é o do arquivo no git.
 Cada arquivo de saída traz até 20 textos num comando só, que entra inteiro ou não entra. Rodar de novo não duplica nem
-mexe em texto que já está no banco. A saída fica fora deste repositório, que é público.
+mexe em texto que já está no banco. A saída fica fora de qualquer repositório git: este é público.
 Quem roda o SQL é o dono do banco (blog.importar_do_site não tem execute para ninguém), com o OK do growth. Ver o LEIA-ME.md.
 """
 
@@ -35,9 +35,9 @@ declare
   v_ruins text;
 begin
   select string_agg(t.endereco, ', ' order by t.endereco) into v_ruins
-    from jsonb_array_elements(p) e join blog.textos t on t.endereco = e ->> 'endereco' where t.origem <> 'site';
+    from jsonb_array_elements(p) e join blog.textos t on t.endereco = e ->> 'endereco' where t.origem <> 'site' and t.situacao <> 'no_ar';
   if v_ruins is not null then
-    raise exception 'carga do blog: endereço em uso por um texto que nasceu no editor: %', v_ruins;
+    raise exception 'carga do blog: endereço em uso por um rascunho que nasceu no editor: %', v_ruins;
   end if;
   for x in select e from jsonb_array_elements(p) e loop
     if not exists (select 1 from blog.textos t where t.endereco = x ->> 'endereco') then
@@ -59,7 +59,7 @@ begin
   end if;
 end ${fora}$;
 select e ->> 0 as endereco, t.id as texto, t.situacao,
-       case when t.arquivo_sha = e ->> 1 then 'igual ao site' else 'diferente do site' end as arquivo
+       case when t.id is null then 'não está no banco' when t.arquivo_sha = e ->> 1 then 'igual ao site' else 'diferente do site' end as arquivo
   from jsonb_array_elements('{resumo}'::jsonb) e left join blog.textos t on t.endereco = e ->> 0 order by 1;
 """
 
@@ -123,8 +123,9 @@ def principal(argv=None):
     a.add_argument("--saida", required=True, type=pathlib.Path)
     o = a.parse_args(argv)
     try:
-        if o.saida.resolve().is_relative_to(REPO):
-            raise Erro("a saída tem de ficar fora deste repositório, que é público")
+        saida = o.saida.resolve()
+        if saida.is_relative_to(REPO) or any((p / ".git").exists() for p in (saida, *saida.parents)):
+            raise Erro("a saída tem de ficar fora de qualquer repositório git: este é público, e outro clone dele também")
         if o.saida.exists() and any(o.saida.iterdir()):
             raise Erro("a pasta de saída já tem arquivos: use uma pasta vazia")
         commit, posts = ler_site(o.site, o.commit)

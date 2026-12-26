@@ -17,7 +17,7 @@ function idaEVolta(corpo: string): string {
 
 // O que o leitor recebe: cada bloco, com os seus atributos, e cada trecho de texto com o negrito, o itálico e o link dele. Fica de
 // fora só o que muda a escrita e não a página: a ordem de negrito e link, o negrito partido em dois, a quebra de linha entre
-// blocos, o bloco sem nada dentro e o espaço que o navegador junta ou não mostra. O espaço duro (&nbsp;) conta.
+// blocos, o bloco e o link sem nada dentro, e o espaço que o navegador junta ou não mostra. O espaço duro (&nbsp;) conta.
 const MARCAS = /^(a|em|strong)$/;
 const VAZIO = /^<(p|ul|ol|li|h[2-4]|figcaption)>$/;
 function pagina(html: string): string[] {
@@ -51,11 +51,12 @@ function pagina(html: string): string[] {
   return saida.map((x) => (x.bloco ? x.texto : `${x.marcas}|${x.texto}`));
 }
 
-// Os dois textos em que a página muda, e só nisto. Nenhum perde palavra, imagem ou link.
-const MUDAM = [
-  "influencia-digital-maximizando-alcance-e-relevancia-das-fintechs", // o link de uma imagem passava pelo redirecionador do Google; vai direto
-  "o-que-e-cobranding", // imagens sozinhas dentro de um parágrafo saem dele
-];
+// Os dois textos em que a página muda, com a mudança que cada um pode ter: qualquer outra deixa o teste vermelho. No primeiro, o link
+// de uma imagem passava pelo redirecionador do Google e vai direto; no segundo, imagens sozinhas dentro de um parágrafo saem dele.
+const MUDAM: Record<string, (h: string) => string> = {
+  "influencia-digital-maximizando-alcance-e-relevancia-das-fintechs": (h) => h.replace(/<a href="https:\/\/www\.google\.com\/url\?q=([^&"]+)[^"]*" rel="noopener">(?=\s*<img)/, '<a href="$1">'),
+  "o-que-e-cobranding": (h) => h.replace(/<p>((?:\s*<img [^>]*>)+\s*)<\/p>/g, "$1"),
+};
 
 const pasta = process.env.POSTS_DO_SITE;
 
@@ -65,6 +66,8 @@ describe("abrir e salvar sem mexer", () => {
       '<h2>Parte</h2>', '<p>Um <strong>dois</strong>, <em>três</em> &amp; <a href="/blog/exemplo/">link</a>.</p>', "<ul>", "<li>a", "<ul>", "<li>de dentro</li>", "</ul></li>", "<li>b</li>", "</ul>", "<table>",
       "<thead><tr><th>A</th><th>B</th></tr></thead>", "<tbody>", "<tr><td>1</td><td>2</td></tr>", "</tbody>", "</table>",
       "<figure>", '<img src="/wp-content/uploads/2026/12/x.png" alt="Gráfico" width="10" height="20" loading="lazy" decoding="async">', "<figcaption>Legenda</figcaption>", "</figure>",
+      '<h3>Dentro</h3>', '<h4>Mais dentro</h4>', '<p>Espaço\u00a0duro<br>e <a href="https://exemplo.test/" rel="noopener">link de fora</a>.</p>', '<ol start="3">', "<li>c</li>", "</ol>",
+      "<table>", "<tbody>", '<tr><td colspan="2">1</td></tr>', "</tbody>", "</table>", "<figure>", '<a href="/blog/exemplo/">', '<img src="/wp-content/uploads/2026/12/y.png" alt="" loading="lazy" decoding="async">', "</a>", "</figure>",
       "<blockquote>", "<p>Fala</p>", "</blockquote>", '<iframe src="https://www.youtube.com/embed/abc" title="Vídeo" loading="lazy" allowfullscreen></iframe>',
     ].join("\n");
     expect(idaEVolta(corpo)).toBe(corpo);
@@ -86,14 +89,14 @@ describe("abrir e salvar sem mexer", () => {
       const { corpo } = JSON.parse(readFileSync(join(pasta!, a), "utf8")) as { corpo: string };
       const volta = idaEVolta(corpo);
       if (volta === corpo) iguais++;
-      const [antes, depois] = [pagina(corpo), pagina(volta)];
+      const [antes, depois] = [pagina(MUDAM[a.slice(0, -5)]?.(corpo) ?? corpo), pagina(volta)];
       const i = antes.findIndex((x, n) => x !== depois[n]);
       if (i < 0 && antes.length === depois.length) return [];
-      if (!MUDAM.includes(a.slice(0, -5))) console.info(`${a}: ${JSON.stringify(antes.slice(i, i + 3))} virou ${JSON.stringify(depois.slice(i, i + 3))}`);
+      console.info(`${a}: ${JSON.stringify(antes.slice(i, i + 3))} virou ${JSON.stringify(depois.slice(i, i + 3))}`);
       return [a.slice(0, -5)];
     });
-    console.info(`${arquivos.length} textos: ${iguais} com o HTML idêntico, ${mudam.length} mudam na página`);
+    console.info(`${arquivos.length} textos: ${iguais} com o HTML idêntico, ${mudam.length} mudam na página fora do previsto`);
     expect(arquivos.length).toBeGreaterThan(0);
-    expect(mudam).toEqual(MUDAM);
+    expect(mudam).toEqual([]);
   }, 120_000);
 });

@@ -92,6 +92,26 @@ def test_campo_que_o_banco_nao_conhece_para_a_carga(site, tmp_path, capsys):
     assert "texto-03: campo que o banco não conhece: novo" in capsys.readouterr().err
 
 
+def test_cada_campo_do_site_vai_para_o_campo_certo_do_banco(site, tmp_path):
+    faq = [{"pergunta": "P?", "resposta": "R"}]
+    post = {"titulo": "1", "tituloSeo": "2", "descricao": "3", "resumo": "4", "corpo": "5", "imagem": "6", "imagemDescricao": "7", "grupo": "8",
+            "guia": "9", "servico": "10", "autor": "11", "faq": faq, "publicado": "2025-03-10", "atualizado": "2026-04-17", "hora": "09:30"}
+    (site / monta.PASTA / "texto-00.json").write_text(json.dumps(post), encoding="utf-8")
+    git(site, "commit", "-qam", "todos os campos")
+    assert rodar(site, tmp_path / "s", "--todos") == 0
+    assert textos_do_sql((tmp_path / "s" / "carga-01.sql").read_text(encoding="utf-8"))[0]["campos"] == {
+        "titulo": "1", "titulo_seo": "2", "descricao": "3", "resumo": "4", "corpo": "5", "imagem": "6", "imagem_descricao": "7", "grupo": "8",
+        "guia": "9", "servico": "10", "autor": "11", "faq": faq, "publicado": "2025-03-10", "atualizado": "2026-04-17", "hora": "09:30"}
+
+
+def test_a_saida_nao_fica_em_outro_clone(site, tmp_path, capsys):
+    outro = tmp_path / "outro-clone"
+    git(tmp_path, "init", "-q", str(outro))
+    assert rodar(site, outro / "a" / "b", "--todos") == 2
+    assert "fora de qualquer repositório" in capsys.readouterr().err
+    assert not (outro / "a").exists()
+
+
 def test_a_saida_nao_fica_no_repositorio_nem_por_cima_de_outra(site, tmp_path, capsys):
     dentro = ARQUIVO.parent / "saida-de-teste"
     assert rodar(site, dentro, "--todos") == 2
