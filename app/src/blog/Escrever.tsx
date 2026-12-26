@@ -12,7 +12,7 @@ import { PainelDetalhes, PainelGoogle, PainelImagens, PainelVersoes } from "./Pa
 import { PainelLinks } from "./PainelLinks";
 import { Entrada, Falha, nomesDe, preencher } from "./pecas";
 import { Previa } from "./Previa";
-import { emAndamento, oQueFalta, Publicar, type Falta } from "./Publicar";
+import { emAndamento, nadaNovo, oQueFalta, Publicar, type Falta } from "./Publicar";
 import { useRascunho } from "./rascunho";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
@@ -170,7 +170,7 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
           {ficha || texto.situacao === "no_ar" ? <button type="button" className="botao secundario" onClick={irAFicha}>{E.ver_ficha}</button> : null}
           <button type="button" className="botao secundario" onClick={() => setVista((v) => (v === "editar" ? "previa" : "editar"))}>{vista === "editar" ? E.previa : E.editar}</button>
           <button type="button" className="botao" aria-expanded={publicando} onClick={() => setPublicando((v) => !v)}>
-            {faltas.length && !naFila ? preencher(E.publicar_falta, { n: String(faltas.length) }) : E.publicar}
+            {faltas.length && !naFila && !nadaNovo(faltas) ? preencher(E.publicar_falta, { n: String(faltas.length) }) : E.publicar}
           </button>
         </span>
       </div>

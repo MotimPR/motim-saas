@@ -301,6 +301,10 @@ describe("da checagem à publicação", () => {
       await within(painel()).findByText(T.publicar.conferindo);
       await passo(() => banco.robo(id, { confirmado_em: AGORA }));
       await within(painel()).findByText(/a página foi conferida em/);
+      // acabou de publicar: não há o que resolver
+      expect(painel().textContent).toContain(T.publicar.igual);
+      expect(painel().textContent).not.toContain(T.publicar.falta);
+      expect(screen.getByRole("button", { name: T.escrever.publicar })).toBeTruthy();
     });
 
     it("o robô não respondeu: diz isso, guarda o pedido e deixa chamar de novo", async () => {
