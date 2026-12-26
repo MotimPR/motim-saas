@@ -4,7 +4,7 @@ Uso, da raiz do repositório:
   python -I banco_central/testes/cockpit_chat/ensaio_10.py             # os casos e as travas da aplicação
   python -I banco_central/testes/cockpit_chat/ensaio_10.py mutantes    # e cada mutante, que tem de morrer no caso dito
 Monta a cadeia inteira com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele), aplica a
-saas_chat_1, a saas_chat_2 e a saas_chat_3, como em produção, e ensaia a cockpit_10 em cópias desse banco, PARTES ao mesmo
+saas_chat_1 até a saas_chat_4, como em produção, e ensaia a cockpit_10 em cópias desse banco, PARTES ao mesmo
 tempo no mesmo container (padrão 3).
 Os casos estão no 10_conferir_contatos_do_hubspot.sql. Aqui entram mais quatro tipos:
   j1  a pergunta vale no banco (os 3 minutos da função) por mais tempo do que a function leva para respondê-la (o
@@ -379,7 +379,7 @@ def main():
     e.subir()
     try:
         banco("chat_base", "s01_teste_base")
-        for m in ("saas_chat_1_historico_e_registro", "saas_chat_2_exclusao_ressalvas", "saas_chat_3_ferramentas_de_leitura"):
+        for m in ("saas_chat_1_historico_e_registro", "saas_chat_2_exclusao_ressalvas", "saas_chat_3_ferramentas_de_leitura", "saas_chat_4_configuracao_das_funcoes"):
             s = e.psql(e.achar(m).read_text(encoding="utf-8"), "chat_base", "-1")
             if s.returncode != 0:
                 print(f"a {m} não aplicou: {s.stderr[:500]}")
