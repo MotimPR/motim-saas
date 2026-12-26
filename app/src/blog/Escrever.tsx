@@ -12,14 +12,15 @@ import { PainelDetalhes, PainelGoogle, PainelImagens, PainelVersoes } from "./Pa
 import { PainelLinks } from "./PainelLinks";
 import { Entrada, Falha, nomesDe, preencher } from "./pecas";
 import { Previa } from "./Previa";
-import { oQueFalta, Publicar, type Falta } from "./Publicar";
+import { emAndamento, oQueFalta, Publicar, type Falta } from "./Publicar";
 import { useRascunho } from "./rascunho";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
-import { contarPalavras, diaEHora, emDados, fraseDoErro, hojeEmSaoPaulo, hora, mostrar, mudaram, soCampos, trocarComSetas } from "./uteis";
+import { contarPalavras, diaEHora, emDados, fraseDoErro, hojeEmSaoPaulo, hora, igual, mostrar, mudaram, soCampos, trocarComSetas } from "./uteis";
 
 const E = T.escrever;
 export const PRESENCA = 45_000;
+export const ACOMPANHAR = 15_000;
 type Aba = "checagem" | "links" | "google" | "imagens" | "detalhes" | "versoes";
 const ABAS: Aba[] = ["checagem", "links", "google", "imagens", "detalhes", "versoes"];
 
@@ -91,6 +92,21 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
       void fonte.sairDoTexto(texto.id).catch(() => undefined);
     };
   }, [fonte, texto.id]);
+
+  // Enquanto o robô trabalha, a tela olha o pedido e só relê o texto inteiro quando algo mudou.
+  const acompanhar = emAndamento(pedido) || texto.conferir_com_o_site;
+  useEffect(() => {
+    if (!acompanhar) return;
+    const relogio = setInterval(
+      () =>
+        void fonte.lerTexto(texto.id).then((t) => {
+          const antes = dadosAgora.current.aberto;
+          if (!igual(t.pedido, antes.pedido) || t.texto.conferir_com_o_site !== antes.texto.conferir_com_o_site) return recarregar();
+        }).catch(() => undefined), // olhar de novo daqui a pouco resolve
+      ACOMPANHAR,
+    );
+    return () => clearInterval(relogio);
+  }, [acompanhar, fonte, texto.id, recarregar]);
 
   const { imagens } = aberto;
   useEffect(() => {

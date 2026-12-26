@@ -1,12 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { checarTexto, codigoDaRegra, itensParaGravar, REGRAS, type Contexto } from "./checar";
-import type { Campos } from "./fonteBlog";
+import type { Campos, Pedido } from "./fonteBlog";
 import { Entrada, Falha, nomesDe, preencher } from "./pecas";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
-import { hora, imagemIncompleta, mudouOPost } from "./uteis";
+import { diaEHora, hora, imagemIncompleta, mudouOPost } from "./uteis";
 
 const P = T.publicar;
+const MINUTO = 60_000;
+const DEMORA = 5 * MINUTO; // na fila há mais que isto, a chamada ao robô pode ter se perdido
+const PARADO = 30 * MINUTO; // o mesmo prazo em que o banco deixa cancelar uma publicação em andamento
+const passou = (desde: string | null, prazo: number) => desde !== null && Date.now() - Date.parse(desde) > prazo;
+/** O pedido ainda vai mudar sozinho: a tela acompanha até a página aparecer ou o robô dizer por que não apareceu. */
+export const emAndamento = (p: Pedido | null) => p?.situacao === "na_fila" || p?.situacao === "publicando" || (p?.situacao === "no_ar" && p.confirmado_em === null && !p.aviso);
 export interface Falta { frase: string; ir: "checagem" | "links" | "detalhes" | "imagens" | "ficha" | "base" | null }
 
 /** Tudo o que o banco e o site vão exigir, dito antes de a pessoa tentar. */
@@ -44,28 +50,60 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
   const [nome, setNome] = useState("");
   const [mudou, setMudou] = useState("");
   const { ocupado, erro, setErro, rodar } = useAcao();
+  const [chamado, setChamado] = useState(false);
+  const [, setRelogio] = useState(0); // o prazo passa com a tela parada
+  useEffect(() => {
+    const r = setInterval(() => setRelogio((n) => n + 1), MINUTO);
+    return () => clearInterval(r);
+  }, []);
+  // A situação é lida de novo mesmo se a chamada falhar: outra pessoa pode ter chamado o robô antes.
+  const chamar = () =>
+    rodar(async () => {
+      setChamado(false);
+      try {
+        await fonte.chamarRobo();
+        setChamado(true);
+      } finally {
+        await tela.recarregar();
+      }
+    });
+  const botaoDoRobo = (rotulo: string) => <button type="button" className="botao secundario" disabled={ocupado} onClick={() => void chamar()}>{rotulo}</button>;
   const pedeMudou = texto.situacao === "no_ar" && modo === "texto";
   const leitura = (itens ?? []).filter((i) => i.nivel === "leitura");
   // A marca vale para o que a pessoa leu: se a frase muda, ela lê de novo.
   const chave = (i: { regra: string; mensagem: string }) => `${i.regra}|${i.mensagem}`;
   const lido = leitura.every((i) => marcados.includes(chave(i)));
 
-  if (pedido?.situacao === "na_fila" || pedido?.situacao === "publicando")
+  if (pedido?.situacao === "na_fila" || pedido?.situacao === "publicando") {
+    const naFila = pedido.situacao === "na_fila";
+    const parado = !naFila && passou(pedido.iniciado_em, PARADO);
     return (
       <section className="blog-publicar" id="blog-publicar" tabIndex={-1} aria-label={P.titulo}>
         <h2>{P.titulo}</h2>
-        {pedido.situacao === "na_fila" ? (
-          <>
-            <p role="status">{preencher(P.na_fila, { hora: hora(pedido.pedido_em), quem: nomesDe([pedido.pedido_por]) })}</p>
-            <p className="ajuda">{P.na_fila_espera}</p>
+        <p role="status">
+          {naFila ? preencher(P.na_fila, { hora: hora(pedido.pedido_em), quem: nomesDe([pedido.pedido_por]) }) : parado ? preencher(P.parado, { hora: hora(pedido.iniciado_em!) }) : P.em_andamento}
+        </p>
+        {naFila ? <p className="ajuda">{P.na_fila_espera}</p> : null}
+        {erro ? <Falha frase={erro} /> : null}
+        <span className="blog-acoes">
+          {parado || (naFila && (erro || passou(pedido.pedido_em, DEMORA))) ? botaoDoRobo(P.chamar) : null}
+          {naFila || parado ? (
             <button type="button" className="botao secundario" disabled={ocupado} onClick={() => void rodar(async () => (await fonte.cancelarPedido(pedido.id), tela.recarregar()))}>
               {P.cancelar}
             </button>
-          </>
-        ) : (
-          <p role="status">{P.em_andamento}</p>
-        )}
+          ) : null}
+        </span>
+      </section>
+    );
+  }
+  if (texto.conferir_com_o_site)
+    return (
+      <section className="blog-publicar" id="blog-publicar" tabIndex={-1} aria-label={P.titulo}>
+        <h2>{P.titulo}</h2>
+        <p>{P.conferir}</p>
+        {chamado ? <p className="ajuda" role="status">{P.chamado}</p> : null}
         {erro ? <Falha frase={erro} /> : null}
+        {botaoDoRobo(P.conferir_chamar)}
       </section>
     );
 
@@ -86,13 +124,25 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
       const codigos = [...new Set(gravar.filter((i) => i.tipo === "leitura").map((i) => i.codigo))];
       await fonte.assinarLeitura(checagem, codigos, nome.trim());
       await fonte.pedirPublicacao(texto.id, salva.versao, modo, mudou.trim() || null);
-      await tela.recarregar();
+      // O pedido já está no banco. Se o robô não responder, a tela mostra o pedido na fila e o erro, com o botão de chamar de novo.
+      try {
+        await fonte.chamarRobo();
+      } finally {
+        await tela.recarregar();
+      }
     });
   }
   const juntos = links.filter((l) => l.sentido === "entra" && l.vai_na_publicacao).map((l) => textos.find((t) => t.id === l.de_texto)?.titulo ?? l.de_endereco ?? "");
   return (
     <section className="blog-publicar" id="blog-publicar" tabIndex={-1} aria-label={P.titulo}>
       <h2>{P.titulo}</h2>
+      {pedido?.situacao === "no_ar" && pedido.confirmado_em ? <p className="ajuda">{preencher(P.no_ar, { hora: diaEHora(pedido.confirmado_em) })}</p> : null}
+      {pedido?.situacao === "no_ar" && pedido.confirmado_em === null ? (
+        <div className="blog-nota">
+          <p role="status">{pedido.aviso ?? P.conferindo}</p>
+          {pedido.aviso ? botaoDoRobo(P.chamar) : null}
+        </div>
+      ) : null}
       {pedido?.situacao === "falhou" ? <p className="blog-nota">{preencher(P.falhou, { motivo: pedido.motivo_falha ?? "" })}</p> : null}
       {faltas.length ? (
         <>

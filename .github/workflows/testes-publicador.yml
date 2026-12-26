@@ -1,0 +1,37 @@
+# Testes do robô da publicação do blog (MOT-584). Só rodam quando ele, a checagem que ele usa ou este arquivo mudam. Sem
+# segredo e sem rede: o banco, o site e a prévia são simulados. O ensaio com Postgres e repositório de verdade não roda
+# aqui: ver publicador/README.md.
+
+name: Testes do publicador
+
+on:
+  pull_request:
+    paths: ["publicador/**", "app/src/blog/checagem/**", "app/src/blog/checar.ts", ".github/workflows/testes-publicador.yml"]
+  push:
+    branches: [main]
+    paths: ["publicador/**", "app/src/blog/checagem/**", "app/src/blog/checar.ts", ".github/workflows/testes-publicador.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-publicador-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: node (publicador)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: publicador
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Testes
+        run: npm test
