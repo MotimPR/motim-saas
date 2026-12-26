@@ -31,7 +31,7 @@ e.NOME = f"saas-eventos-ensaio-{os.getpid()}"
 SQL = pathlib.Path(e.achar("saas_eventos_1_base_porta_e_historico")).read_text(encoding="utf-8")
 TESTE = (AQUI / "1_casos.sql").read_text(encoding="utf-8")
 APOIO = TESTE[:TESTE.index("-- a0:")]
-UNICOS = "a0 a1 a2 a3 b1 b2 b3 b4 c1 d1 e1 e2".split()
+UNICOS = "a0 a1 a2 a3 b1 b2 b3 b4 b5 c1 d1 e1 e2".split()
 SIMULTANEOS = "x1 x2 x3".split()
 CASOS = [*UNICOS, *SIMULTANEOS, "t1", "t2", "t3", "t4", "o1"]
 
@@ -142,6 +142,7 @@ def rodar(sql, b, caso):
 
 # (nome, caso que tem de falhar, função em que se troca (None = no arquivo inteiro), trecho, o que entra no lugar)
 MEMBRO = "  perform eventos.exigir_membro();\n"
+REPETIDO = "perform eventos.recusar_repetido(v);"
 SEARCH = " set search_path = pg_catalog, pg_temp"
 REVOGA_TABELA = "revoke all on table eventos.eventos, eventos.mudancas from public, anon, authenticated, service_role;"
 REVOGA_FUNCAO = "revoke all on function %s from public, anon, authenticated, service_role"
@@ -175,14 +176,34 @@ M = [
     ("fim sem início", "b3", None, "  constraint eventos_fim check (fim is null or inicio is not null),\n", ""),
     ("fim antes do início", "b3", None, "fim between inicio and '2039-12-31'", "fim <= '2039-12-31'"),
     ("outro segmento fora da lista", "b3", None, "check (outros_segmentos <@ array[", "check (true or outros_segmentos <@ array["),
-    ("a inclusão não procura o repetido", "b4", "eventos.incluir_evento", "  if v_id is not null then", "  if false then"),
-    ("repetido só com a mesma caixa", "b4", "eventos.incluir_evento", "lower(e.nome) = lower(v.nome)", "e.nome = v.nome"),
-    ("cidade não informada deixa repetir", "b4", "eventos.incluir_evento", "e.cidade is null or v.cidade is null or ", ""),
-    ("a cidade não separa os eventos", "b4", "eventos.incluir_evento", "     and (e.cidade is null or v.cidade is null or lower(e.cidade) = lower(v.cidade))\n", ""),
-    ("a data não separa as edições", "b4", "eventos.incluir_evento", "     and e.inicio is not distinct from v.inicio and", "     and"),
-    ("o índice do repetido some", "b4", None, "create unique index eventos_sem_repetir", "create index eventos_sem_repetir"),
-    ("a previsão sobrevive ao dia publicado", "c1", "eventos.com_dados", "    v.previsto := null;", "    null;"),
+    ("a inclusão não procura o repetido", "b4", "eventos.incluir_evento", REPETIDO, ""),
+    ("a correção não procura o repetido", "b4", "eventos.corrigir_evento", REPETIDO, ""),
+    ("a restauração não procura o repetido", "e2", "eventos.restaurar_evento", REPETIDO, ""),
+    ("o par antigo trava qualquer correção", "b4", "eventos.corrigir_evento", "(lower(v_antes.nome), v_antes.inicio, v_antes.previsto, lower(v_antes.cidade))", "(null::text, null::date, null::text, null::text)"),
+    ("o evento é repetido dele mesmo", "b4", "eventos.recusar_repetido", "e.id is distinct from p_evento.id and ", ""),
+    ("repetido só com a mesma caixa", "b4", "eventos.recusar_repetido", "lower(e.nome) = lower(p_evento.nome)", "e.nome = p_evento.nome"),
+    ("cidade não informada deixa repetir", "b4", "eventos.recusar_repetido", "e.cidade is null or p_evento.cidade is null or ", ""),
+    ("a cidade não separa os eventos", "b4", "eventos.recusar_repetido", "     and (e.cidade is null or p_evento.cidade is null or lower(e.cidade) = lower(p_evento.cidade))\n", ""),
+    ("a data não separa as edições", "b4", "eventos.recusar_repetido", "     and e.inicio is not distinct from p_evento.inicio and", "     and"),
+    ("o índice do repetido some", "b5", None, "create unique index eventos_sem_repetir", "create index eventos_sem_repetir"),
+    ("o índice deixa repetir o nome em outra caixa", "b5", None, "eventos.eventos (lower(nome), inicio", "eventos.eventos (nome, inicio"),
+    ("o índice deixa repetir a cidade em outra caixa", "b5", None, "previsto, lower(cidade)) nulls", "previsto, cidade) nulls"),
+    ("cidade sem limpar por fora das rotas", "b5", None, "cidade = clipping.nome_limpo(cidade) and ", ""),
+    ("dia e previsão juntos", "b5", None, "check (inicio is null or previsto is null)", "check (true)"),
+    ("excluído segue acompanhado por fora das rotas", "b5", None, " and not (acompanhado and excluido_em is not null)", ""),
+    ("lista em campo de texto", "b3", "eventos.com_dados", "  if exists (select 1 from jsonb_each(p_dados) d\n", "  if false and exists (select 1 from jsonb_each(p_dados) d\n"),
+    ("fim em outro formato", "b3", "eventos.com_dados", "d.key in ('inicio', 'fim', 'prazo',", "d.key in ('inicio', 'prazo',"),
+    ("ano trocado no prazo", "b3", None, "check (prazo between '2020-01-01' and '2039-12-31')", "check (true)"),
+    ("ano trocado na conferência", "b3", None, "check (porta_conferida_em between '2020-01-01' and '2039-12-31')", "check (true)"),
+    ("falta uma UF", "b3", None, "'SC', ", ""),
+    ("a previsão sobrevive ao dia publicado", "c1", "eventos.com_dados", """'{"previsto": null}' || v_limpos""", "v_limpos"),
+    ("a previsão mandada com o dia some calada", "c1", "eventos.com_dados", """'{"previsto": null}' || v_limpos""", """v_limpos || '{"previsto": null}'"""),
+    ("a previsão sobre o dia some calada", "c1", "eventos.com_dados", "  return v;", "  if v.inicio is not null then v.previsto := null; end if;\n  return v;"),
+    ("tirar o início deixa o fim", "c1", "eventos.com_dados", """'{"fim": null}' || v_limpos""", "v_limpos"),
+    ("tirar a porta deixa o prazo", "c1", "eventos.com_dados", """, "prazo": null}' || v_limpos""", """}' || v_limpos"""),
+    ("o prazo mandado sem porta some calado", "c1", "eventos.com_dados", """'{"porta_situacao": null, "porta_link": null, "prazo": null}' || v_limpos""", """v_limpos || '{"porta_situacao": null, "porta_link": null, "prazo": null}'"""),
     ("corrige o excluído", "c1", "eventos.corrigir_evento", " and e.excluido_em is null for update", " for update"),
+    ("restaura quem está em uso", "e2", "eventos.restaurar_evento", " and e.excluido_em is not null for update", " for update"),
     ("null em outros segmentos dá erro", "c1", "eventos.com_dados", "  v.outros_segmentos := coalesce(v.outros_segmentos, '{}');\n", ""),
     ("a história grava mesmo sem mudança", "d1", "eventos.registrar_mudanca", "    if v_campos = '{}' then", "    if false then"),
     ("a história grava o que não mudou", "d1", "eventos.registrar_mudanca", "     where n.value is distinct from a.value;", "    ;"),
@@ -197,7 +218,8 @@ M = [
     ("exclui duas vezes", "e2", "eventos.excluir_evento", " and excluido_em is null;", ";"),
     ("a lista mostra o excluído", "e2", "eventos.listar_eventos", " where (e.excluido_em is not null) = coalesce(p_excluidos, false)", ""),
     ("a lista com nulo vem vazia", "e2", "eventos.listar_eventos", "coalesce(p_excluidos, false)", "p_excluidos"),
-    ("o excluído conta como repetido", "e2", "eventos.incluir_evento", "where e.excluido_em is null and lower", "where lower"),
+    ("o excluído conta como repetido", "e2", "eventos.recusar_repetido", "where e.excluido_em is null and ", "where "),
+    ("a lista sem ordem", "e2", "eventos.listar_eventos", " order by e.id;", ";"),
     ("a contagem não espera a outra marcação", "x1", "eventos.acompanhar_evento", "    perform pg_advisory_xact_lock(hashtextextended('eventos.acompanhar_evento', 0));\n", ""),
     ("a correção não trava a linha", "x2", "eventos.corrigir_evento", " and e.excluido_em is null for update;", " and e.excluido_em is null;"),
     ("dois sem data entram juntos", "x3", None, " nulls not distinct", ""),

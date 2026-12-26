@@ -12,22 +12,30 @@
 --   - as rotas da conta logada: listar_eventos, listar_mudancas, incluir_evento, corrigir_evento, acompanhar_evento,
 --     excluir_evento e restaurar_evento.
 --
--- Decisões do Felipe em 25/12/2026: todo membro lê, inclui e corrige, e o nome de quem mudou fica gravado; de 20 a 30 eventos são
--- acompanhados toda semana (daí o teto de 30 na acompanhar_evento). A lista de acompanhados revela a estratégia dos clientes: ela
--- só existe no banco.
+-- Decisão do Felipe em 25/12/2026: de 20 a 30 eventos são acompanhados toda semana (daí o teto de 30 na acompanhar_evento). A lista
+-- de acompanhados revela a estratégia dos clientes: ela só existe no banco. Premissa mostrada a ele no mesmo dia, sem objeção: todo
+-- membro lê, inclui e corrige, e o nome de quem mudou fica gravado.
 --
 -- Nulo é sempre "não encontrado", nunca "não tem": evento sem data certa, sem porta ou sem prazo é aceito.
 --
 -- p_dados, em incluir_evento e corrigir_evento, é um objeto com os campos a gravar. Chave ausente não muda nada e chave com null
--- limpa: assim duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu.
+-- limpa: assim duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu. O que só existe com
+-- outro campo sai junto com ele: sem porta não há situação, link da porta nem prazo; sem início não há fim; e o dia publicado
+-- aposenta a previsão. O que veio em p_dados nunca é descartado em silêncio: se não couber, a chamada é recusada. O texto entra numa
+-- linha só: espaço repetido e quebra de linha viram um espaço, também na observação.
 --
--- Erros, os códigos que o app já traduz: 42501 sem acesso; P0002 evento inexistente ou excluído; 23505 repetido (a inclusão traz
--- o id do que já existe no detalhe); 22P02, 22007, 22008, 23502 e 23514 dado fora da regra; 54000 já são 30 acompanhados.
+-- Repetido é o evento em uso com o mesmo nome, a mesma data e a mesma cidade, ou sem cidade informada em um dos dois. Vale na
+-- inclusão, na correção que mexe num desses campos e na restauração. Limite: duas inclusões ao mesmo tempo, uma com cidade e a outra
+-- sem, entram as duas; o índice só barra a igualdade exata.
+--
+-- Erros: 42501 sem acesso; P0002 evento inexistente ou excluído; 23505 repetido, com o id do que já existe no detalhe (menos quando
+-- duas chamadas iguais chegam juntas: aí quem recusa é o índice, sem o id); 22P02, 22007, 22008, 23502 e 23514 dado fora da regra;
+-- 54000 já são 30 acompanhados. O app ainda não traduz 22007, 22008, 23502 e 54000: entram com a tela, na parte 3.
 --
 -- Dado pessoal: a base não guarda contato, e o organizador é a entidade. O título publicado de uma palestra pode citar uma pessoa,
--- e a banco_central.apagar_pessoa_lgpd não olha este esquema. A pedido da pessoa, como dono do banco: achar com ilike em nome,
--- organizador e observacao de eventos.eventos e em campos::text de eventos.mudancas, corrigir a linha do evento e, por último,
--- apagar as linhas de eventos.mudancas que guardam o valor antigo.
+-- e a banco_central.apagar_pessoa_lgpd não olha este esquema. A pedido da pessoa, como dono do banco: achar com ilike na linha
+-- inteira, to_jsonb(e)::text de eventos.eventos (os links e o motivo da exclusão também são texto) e campos::text de
+-- eventos.mudancas, corrigir a linha do evento e, por último, apagar as linhas de eventos.mudancas que guardam o valor antigo.
 --
 -- Quem lê e quem escreve: anon e service_role, nada; authenticated, só execute nas rotas, que recusam com 42501 quem não é membro.
 -- Ninguém tem privilégio de tabela. Os outros esquemas não são tocados.
@@ -92,7 +100,7 @@ create table eventos.eventos (
   constraint eventos_fim check (fim is null or inicio is not null),
   constraint eventos_previsto check (previsto ~ '^20[23][0-9](-(0[1-9]|1[0-2]))?$'),
   constraint eventos_dia_ou_previsto check (inicio is null or previsto is null),
-  constraint eventos_cidade check (length(cidade) between 1 and 100),
+  constraint eventos_cidade check (cidade = clipping.nome_limpo(cidade) and length(cidade) between 1 and 100),  -- entra na regra do repetido
   constraint eventos_uf check (uf in ('AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA', 'PB', 'PE',
     'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO')),
   constraint eventos_local check (length(local) between 1 and 200),
@@ -202,6 +210,11 @@ begin
       'porta_conferida_em'] <> '{}' then
     raise exception 'eventos: p_dados com campo desconhecido' using errcode = '22P02';
   end if;
+  -- sem isto, uma lista em cidade entraria como o texto ["Recife"]
+  if exists (select 1 from jsonb_each(p_dados) d
+              where jsonb_typeof(d.value) not in ('null', case d.key when 'outros_segmentos' then 'array' else 'string' end)) then
+    raise exception 'eventos: p_dados com valor de outro tipo' using errcode = '22P02';
+  end if;
   select coalesce(jsonb_object_agg(d.key, case when jsonb_typeof(d.value) = 'string'
            then to_jsonb(nullif(clipping.nome_limpo(d.value #>> '{}'), '')) else d.value end), '{}')
     into v_limpos from jsonb_each(p_dados) d;
@@ -210,12 +223,34 @@ begin
                and d.value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') then
     raise exception 'eventos: data fora do formato AAAA-MM-DD' using errcode = '22007';
   end if;
+  -- o que só existe com outro campo sai junto com ele; o que veio em p_dados fica por cima, e a tabela recusa se não couber
+  if v_limpos ? 'porta' and v_limpos ->> 'porta' is null then
+    v_limpos := '{"porta_situacao": null, "porta_link": null, "prazo": null}' || v_limpos;
+  end if;
+  if v_limpos ? 'inicio' and v_limpos ->> 'inicio' is null then
+    v_limpos := '{"fim": null}' || v_limpos;
+  elsif v_limpos ? 'inicio' then
+    v_limpos := '{"previsto": null}' || v_limpos;
+  end if;
   v := jsonb_populate_record(p_evento, v_limpos);
   v.outros_segmentos := coalesce(v.outros_segmentos, '{}');
-  if v.inicio is not null then
-    v.previsto := null;  -- o dia publicado aposenta a previsão
-  end if;
   return v;
+end $$;
+
+-- Recusa se já houver em uso outro evento que seja este. É mais largo que o índice: cidade não informada de um dos lados também é o
+-- mesmo evento.
+create function eventos.recusar_repetido(p_evento eventos.eventos) returns void
+language plpgsql stable set search_path = pg_catalog, pg_temp as $$
+declare v_id bigint;
+begin
+  select e.id into v_id from eventos.eventos e
+   where e.excluido_em is null and e.id is distinct from p_evento.id and lower(e.nome) = lower(p_evento.nome)
+     and e.inicio is not distinct from p_evento.inicio and e.previsto is not distinct from p_evento.previsto
+     and (e.cidade is null or p_evento.cidade is null or lower(e.cidade) = lower(p_evento.cidade))
+   order by e.id limit 1;
+  if v_id is not null then
+    raise exception 'eventos: este evento já está na base' using errcode = '23505', detail = 'id ' || v_id;
+  end if;
 end $$;
 
 -- 3. As rotas --------------------------------------------------------------------------------------------------------
@@ -246,15 +281,7 @@ begin
   perform eventos.exigir_membro();
   v.perfil := 'mercado';
   v := eventos.com_dados(v, p_dados);
-  -- mais largo que o índice: cidade não informada de um dos lados também é o mesmo evento
-  select e.id into v_id from eventos.eventos e
-   where e.excluido_em is null and lower(e.nome) = lower(v.nome)
-     and e.inicio is not distinct from v.inicio and e.previsto is not distinct from v.previsto
-     and (e.cidade is null or v.cidade is null or lower(e.cidade) = lower(v.cidade))
-   order by e.id limit 1;
-  if v_id is not null then
-    raise exception 'eventos: este evento já está na base' using errcode = '23505', detail = 'id ' || v_id;
-  end if;
+  perform eventos.recusar_repetido(v);
   insert into eventos.eventos (nome, inicio, fim, previsto, cidade, uf, local, modalidade, segmento, outros_segmentos, formato,
       perfil, organizador, link, data_origem, observacao, porta, porta_situacao, porta_link, prazo, porta_conferida_em)
   values (v.nome, v.inicio, v.fim, v.previsto, v.cidade, v.uf, v.local, v.modalidade, v.segmento, v.outros_segmentos, v.formato,
@@ -267,14 +294,19 @@ comment on function eventos.incluir_evento(jsonb) is
 
 create function eventos.corrigir_evento(p_id bigint, p_dados jsonb) returns bigint
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
-declare v eventos.eventos;
+declare v eventos.eventos; v_antes eventos.eventos;
 begin
   perform eventos.exigir_membro();
-  select e.* into v from eventos.eventos e where e.id = p_id and e.excluido_em is null for update;
+  select e.* into v_antes from eventos.eventos e where e.id = p_id and e.excluido_em is null for update;
   if not found then
     raise exception 'eventos: evento inexistente' using errcode = 'P0002';
   end if;
-  v := eventos.com_dados(v, p_dados);
+  v := eventos.com_dados(v_antes, p_dados);
+  -- só quando muda o que faz o repetido: um par que já estava na base não trava a correção dos outros campos
+  if (lower(v.nome), v.inicio, v.previsto, lower(v.cidade))
+     is distinct from (lower(v_antes.nome), v_antes.inicio, v_antes.previsto, lower(v_antes.cidade)) then
+    perform eventos.recusar_repetido(v);
+  end if;
   update eventos.eventos
      set (nome, inicio, fim, previsto, cidade, uf, local, modalidade, segmento, outros_segmentos, formato,
           perfil, organizador, link, data_origem, observacao, porta, porta_situacao, porta_link, prazo, porta_conferida_em)
@@ -284,7 +316,7 @@ begin
   return p_id;
 end $$;
 comment on function eventos.corrigir_evento(bigint, jsonb) is
-  'Corrige só os campos que vierem em p_dados; null limpa. Informar o dia de início apaga a previsão. Inexistente ou excluído: P0002. Devolve o id.';
+  'Corrige só os campos que vierem em p_dados; null limpa, e leva junto o que depende do campo. Dia de início apaga a previsão; previsão sobre um dia já publicado é recusada (23514): mande também inicio null. Repetido: 23505. Inexistente ou excluído: P0002. Devolve o id.';
 
 create function eventos.acompanhar_evento(p_id bigint, p_acompanhar boolean) returns bigint
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
@@ -323,16 +355,19 @@ comment on function eventos.excluir_evento(bigint, text) is
 
 create function eventos.restaurar_evento(p_id bigint) returns bigint
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
+declare v eventos.eventos;
 begin
   perform eventos.exigir_membro();
-  update eventos.eventos set excluido_em = null, motivo_exclusao = null where id = p_id and excluido_em is not null;
+  select e.* into v from eventos.eventos e where e.id = p_id and e.excluido_em is not null for update;
   if not found then
     raise exception 'eventos: não há evento excluído com esse id' using errcode = 'P0002';
   end if;
+  perform eventos.recusar_repetido(v);
+  update eventos.eventos set excluido_em = null, motivo_exclusao = null where id = p_id;
   return p_id;
 end $$;
 comment on function eventos.restaurar_evento(bigint) is
-  'Desfaz a exclusão. O evento volta sem o acompanhamento. Se já houver outro igual em uso: 23505. Devolve o id.';
+  'Desfaz a exclusão. O evento volta sem o acompanhamento. Se já houver outro igual em uso: 23505, com o id no detalhe. Devolve o id.';
 
 -- 4. Quem executa o quê ----------------------------------------------------------------------------------------------
 
