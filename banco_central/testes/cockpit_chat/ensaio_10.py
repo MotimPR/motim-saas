@@ -207,8 +207,9 @@ M = [
     ("quem não casa com ninguém some da resposta", "c2", JUNTA, JUNTA.replace("left join par", "join par")),
     ("a leitura ignora a lista de bloqueados", "b1", "f.n is not null bloqueado,", "false bloqueado,"),
     ("a leitura só olha os bloqueados diretos", "d2", JUNTA, JUNTA.replace("left join fora f", "left join direto f")),
-    # a escala: o plano. A direto e a casou são usadas mais de uma vez, e o Postgres já as calcula uma vez só sem o
-    # "materialized": tirá-lo delas não muda nada (mutante equivalente)
+    # a escala: o plano. Só a fora, a par e a visto têm mutante do "materialized": cada uma é lida uma vez só, e sem a
+    # palavra o Postgres a embute em quem lê. A direto é lida duas vezes (na fora) e a casou, em três passos (direto, fora e
+    # par): com mais de uma leitura ele já calcula uma vez só, e tirar a palavra delas não muda nada (mutante equivalente)
     ("a conta refeita a cada contato", "l5", VISTO, VISTO_POR_CONTATO),
     ("a lista de bloqueados sem conta própria", "l5", "  fora as materialized (", "  fora as ("),
     ("a conta por contato sem passo próprio", "l5", "  par as materialized (", "  par as ("),
