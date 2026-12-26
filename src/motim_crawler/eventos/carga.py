@@ -2,7 +2,8 @@
 
 - **A base** é o CSV do coletor, separado por ponto e vírgula, uma linha por evento.
 - **A lista sem data** tem uma linha por evento conhecido que ainda não publicou a próxima data: nome, última edição, o que
-  se sabe e link, separados por ``|``. Ele entra sem dia nem previsão, o "em vigia" do banco.
+  se sabe e link, separados por ``|``. Ele entra sem dia nem previsão, o "em vigia" do banco. Se a base já traz uma edição mais nova
+  que a última conhecida, e uma só, o que a lista sabe vira observação dela.
 
 Os arquivos ficam fora do repositório, que é público. Nada aqui imprime ou levanta erro com o texto de um evento: só o nome do
 arquivo, o número da linha e o motivo.
@@ -39,8 +40,8 @@ COLUNAS = frozenset({*DIRETAS, "Mês", "Segmento", "Outros segmentos", "Perfil",
                      "Nº de fontes", "Fontes", "Link"})
 _DIA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _LINK = re.compile(r"https?://\S+")
-# Os nomes mais longos primeiro: há vírgula dentro deles, então a lista não se separa por ", "
-_SEGMENTO_NA_LISTA = re.compile("(" + "|".join(re.escape(s) for s in sorted(SEGMENTOS, key=len, reverse=True)) + ")(?:, |$)")
+# Há vírgula dentro dos nomes, então a lista não se separa por ", "
+_SEGMENTO_NA_LISTA = re.compile("(" + "|".join(re.escape(s) for s in SEGMENTOS) + ")(?:, |$)")
 
 
 class ErroCarga(Exception):
@@ -51,7 +52,7 @@ class ErroCarga(Exception):
 class Leitura:
     """Os eventos a mandar, com o arquivo e a linha de cada um, e quantas linhas havia em cada arquivo."""
     eventos: list[dict] = field(default_factory=list)
-    origens: list[str] = field(default_factory=list)
+    origens: list[tuple[str, int]] = field(default_factory=list)
     na_base: int = 0
     sem_data: int = 0
     ja_na_base: int = 0  # da lista sem data, os que a base já traz com data
@@ -103,6 +104,12 @@ def evento_da_base(linha: dict[str, str]) -> dict:
     return {campo: valor for campo, valor in evento.items() if valor}
 
 
+def _edicao_seguinte(evento: dict, edicao: str) -> bool:
+    """Se o evento da base é de um ano depois da última edição conhecida, ou sem data: a edição passada não responde pela que falta."""
+    ano = (evento.get("inicio") or evento.get("previsto") or "")[:4]
+    return not ano or ano > max(re.findall(r"\b20[0-9]{2}\b", edicao), default="")
+
+
 def _linhas_da_base(caminho: Path) -> list[tuple[int, dict[str, str]]]:
     with caminho.open(encoding="utf-8-sig", newline="") as arquivo:
         leitor = csv.DictReader(arquivo, delimiter=";", strict=True)
@@ -125,6 +132,7 @@ def ler(base: Path, sem_data: Path) -> Leitura:
     """Os dois arquivos como uma lista só. ``ErroCarga`` no primeiro problema."""
     leitura = Leitura()
     por_nome: dict[str, list[dict]] = {}
+    arquivo = base
     try:
         for numero, linha in _linhas_da_base(base):
             origem = f"{base.name}, linha {numero}"
@@ -134,10 +142,13 @@ def ler(base: Path, sem_data: Path) -> Leitura:
                 raise ErroCarga(f"{origem}: {exc}") from None
             leitura.links_limpos += linha["Link"].startswith("#")
             leitura.eventos.append(evento)
-            leitura.origens.append(origem)
+            leitura.origens.append((base.name, numero))
             por_nome.setdefault(_chave_do_nome(evento["nome"]), []).append(evento)
         leitura.na_base = len(leitura.eventos)
+        if not leitura.eventos:
+            raise ErroCarga(f"{base.name}: nenhum evento no arquivo")
 
+        arquivo = sem_data
         for numero, texto in enumerate(sem_data.read_text(encoding="utf-8-sig").splitlines(), 1):
             if not texto.strip():
                 continue
@@ -148,7 +159,7 @@ def ler(base: Path, sem_data: Path) -> Leitura:
             nome, edicao, sabido, link = partes
             observacao = f"Última edição conhecida: {edicao}. {sabido}"
             leitura.sem_data += 1
-            iguais = por_nome.get(_chave_do_nome(nome), [])
+            iguais = [e for e in por_nome.get(_chave_do_nome(nome), []) if _edicao_seguinte(e, edicao)]
             if len(iguais) == 1:
                 # O mesmo evento, que a base já traz com data: o que a lista sabe vira observação dele, e ele não entra duas vezes
                 iguais[0]["observacao"] = ". ".join(filter(None, (iguais[0].get("observacao"), observacao, f"Site: {link}")))
@@ -158,11 +169,9 @@ def ler(base: Path, sem_data: Path) -> Leitura:
                 leitura.eventos.append({"nome": nome, "link": _link(link, "link"), "observacao": observacao, "fontes": [FONTE_SEM_DATA]})
             except ErroCarga as exc:
                 raise ErroCarga(f"{origem}: {exc}") from None
-            leitura.origens.append(origem)
-    except FileNotFoundError as exc:
-        raise ErroCarga(f"arquivo não encontrado: {Path(exc.filename).name}") from None
-    except (UnicodeDecodeError, csv.Error) as exc:
-        raise ErroCarga(f"arquivo ilegível ({type(exc).__name__})") from None
+            leitura.origens.append((sem_data.name, numero))
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        raise ErroCarga(f"{arquivo.name}: não deu para ler o arquivo ({type(exc).__name__})") from None
     return leitura
 
 

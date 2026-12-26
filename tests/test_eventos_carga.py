@@ -51,11 +51,11 @@ class BancoFalso:
         corpo = json.loads(req.corpo.decode("utf-8"))
         assert set(corpo) == {"p_eventos", "p_gravar"}
         self.pedidos.append(corpo)
-        ids = list(range(1, len(corpo["p_eventos"]) + 1))
-        saida = {r: [] for r in ("novo", "atualizado", "igual", "mantido", "excluido", "repetido", "recusado")}
-        saida |= {"novo": ids[self.gravados:], "igual": ids[:self.gravados], "gravado": corpo["p_gravar"], **self.troca}
+        itens = [{"linha": n, "id": n + 100} for n in range(1, len(corpo["p_eventos"]) + 1)]
+        saida = {r: [] for r in ("novo", "atualizado", "igual", "mantido", "excluido", "repetido", "recusado", "fora_do_arquivo")}
+        saida |= {"novo": itens[self.gravados:], "igual": itens[:self.gravados], "gravado": corpo["p_gravar"], **self.troca}
         if saida["gravado"] and "novo" not in self.troca:
-            self.gravados = len(ids)
+            self.gravados = len(itens)
         return RespostaHttp(200, {}, json.dumps(saida).encode())
 
 
@@ -83,7 +83,7 @@ def test_linha_inteira_vira_evento(tmp_path):
          "prazo": "2027-01-15"},
         {"nome": "Evento Vigia", "link": "https://vigia.exemplo.test/", "fontes": ["Lista sem data de 2027"],
          "observacao": "Última edição conhecida: 3 e 4/05/2026, Centro A, Recife. Sem data de 2027 achada"}]
-    assert leitura.origens == ["base.csv, linha 2", "semdata.txt, linha 1"]
+    assert leitura.origens == [("base.csv", 2), ("semdata.txt", 1)]
     assert (leitura.na_base, leitura.sem_data, leitura.ja_na_base) == (1, 1, 0)
 
 
@@ -136,6 +136,21 @@ def test_nome_em_mais_de_uma_data_da_base_nao_decide_qual_e_o_sem_data(tmp_path)
     assert len(leitura.eventos) == 3 and leitura.ja_na_base == 0
 
 
+@pytest.mark.parametrize("data, juntos", [
+    ({"Início": "2026-04-10", "Fim": "", "Mês": "2026-04"}, False),  # a edição que a lista já conhece não é a que falta
+    ({"Início": "", "Fim": "", "Mês": "2027-04"}, True), ({"Início": "", "Fim": "", "Mês": ""}, True), ({"Início": "2028-04-10", "Fim": ""}, True),
+])
+def test_so_a_edicao_seguinte_responde_pela_lista_sem_data(tmp_path, data, juntos):
+    leitura = carga.ler(*_arquivos(tmp_path, data, sem_data="Evento Alfa|30/12/2025 a 2/01/2026, Recife|Sem data|https://oficial.exemplo.test/\n"))
+    assert (len(leitura.eventos), leitura.ja_na_base) == ((1, 1) if juntos else (2, 0))
+
+
+def test_entre_duas_edicoes_a_lista_vai_para_a_seguinte(tmp_path):
+    lista = "Evento Alfa|1/05/2026, Recife|Sem data|https://oficial.exemplo.test/\n"
+    leitura = carga.ler(*_arquivos(tmp_path, {"Início": "2026-05-01", "Fim": ""}, {}, sem_data=lista))
+    assert len(leitura.eventos) == 2 and "observacao" not in leitura.eventos[0] and "1/05/2026" in leitura.eventos[1]["observacao"]
+
+
 @pytest.mark.parametrize("troca, motivo", [
     ({"Evento": ""}, "Evento vazio"), ({"Link": ""}, "Link vazio"), ({"Link": "ftp://x.test"}, "Link vazio"), ({"Link": "https://x.test/a b"}, "Link vazio"),
     ({"Chamada de palestrantes": "por e-mail"}, "Chamada de palestrantes vazio"), ({"Início": "10/04/2027"}, "data de inicio"),
@@ -153,13 +168,37 @@ def test_arquivo_errado_para_a_carga(tmp_path):
     assert _rodar((base, lista))[0::2] == (2, "erro: base.csv: faltam as colunas Link, UF\n")
     base, lista = _arquivos(tmp_path, {}, sem_data="Evento Vigia|3/05/2026|https://vigia.exemplo.test/\n")
     assert _rodar((base, lista))[2].startswith("erro: semdata.txt, linha 1: esperava nome")
+    base, lista = _arquivos(tmp_path, {}, sem_data="|3/05/2026|Sem data|https://vigia.exemplo.test/\n")
+    assert _rodar((base, lista))[2].startswith("erro: semdata.txt, linha 1: esperava nome")
     base, lista = _arquivos(tmp_path, {}, sem_data="Evento Vigia|3/05/2026|Sem data|vigia\n")
     assert _rodar((base, lista))[2] == "erro: semdata.txt, linha 1: link vazio ou fora do formato http(s)://\n"
     base.write_text(base.read_text(encoding="utf-8") + "Evento Solto;2027-01-01\n", encoding="utf-8")
     assert _rodar((base, lista))[2] == "erro: base.csv, linha 3: número de colunas errado\n"
-    base.write_bytes("Evento;Início\nCafé".encode("latin-1"))
-    assert _rodar((base, lista))[2] == "erro: arquivo ilegível (UnicodeDecodeError)\n"
-    assert _rodar((tmp_path / "nada.csv", lista))[2] == "erro: arquivo não encontrado: nada.csv\n"
+
+
+def test_arquivo_que_nao_abre_diz_qual(tmp_path):
+    ruim = "não deu para ler o arquivo"
+    base, lista = _arquivos(tmp_path, {})
+    assert _rodar((tmp_path / "nada.csv", lista))[2] == f"erro: nada.csv: {ruim} (FileNotFoundError)\n"
+    assert _rodar((base, tmp_path / "nada.txt"))[2] == f"erro: nada.txt: {ruim} (FileNotFoundError)\n"
+    assert _rodar((tmp_path, lista))[2].startswith(f"erro: {tmp_path.name}: {ruim}")  # uma pasta no lugar do arquivo
+    lista.write_bytes("Café|1/05/2026|Sem data|https://x.test/".encode("cp1252"))
+    assert _rodar((base, lista))[0::2] == (2, f"erro: semdata.txt: {ruim} (UnicodeDecodeError)\n")
+    base.write_bytes("Evento;Início\nCafé".encode("cp1252"))
+    assert _rodar((base, lista))[2] == f"erro: base.csv: {ruim} (UnicodeDecodeError)\n"
+    base.write_text(";".join(COLUNAS) + '\n"Evento"x;', encoding="utf-8")
+    assert _rodar((base, lista))[0::2] == (2, f"erro: base.csv: {ruim} (Error)\n")
+
+
+def test_base_sem_evento_nao_e_carga(tmp_path):
+    banco = BancoFalso()
+    assert _rodar(_arquivos(tmp_path), "--gravar", banco=banco) == (2, "", "erro: base.csv: nenhum evento no arquivo\n") and not banco.pedidos
+
+
+def test_a_lista_sem_data_pode_ter_bom(tmp_path):
+    base, lista = _arquivos(tmp_path, {})
+    lista.write_text(SEM_DATA, encoding="utf-8-sig")
+    assert carga.ler(base, lista).eventos[1]["nome"] == "Evento Vigia"
 
 
 # --- linha de comando -----------------------------------------------------------------------------------------------
@@ -176,7 +215,7 @@ def test_no_banco_simula_e_nao_grava(tmp_path):
     banco = BancoFalso()
     codigo, saida, _ = _rodar(_arquivos(tmp_path, {}), "--no-banco", banco=banco)
     assert codigo == 0 and [p["p_gravar"] for p in banco.pedidos] == [False]
-    assert "no banco, sem gravar:\n  2 novos\n" in saida
+    assert "no banco, sem gravar:\n  2 novos\n  novos em base.csv: linhas 2\n  novos em semdata.txt: linhas 1\n" in saida
 
 
 def test_gravar_grava_uma_vez_e_confere(tmp_path):
@@ -184,40 +223,75 @@ def test_gravar_grava_uma_vez_e_confere(tmp_path):
     codigo, saida, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=banco)
     assert (codigo, erro) == (0, "") and [p["p_gravar"] for p in banco.pedidos] == [True, False]
     assert banco.pedidos[0]["p_eventos"] == banco.pedidos[1]["p_eventos"] and len(banco.pedidos[0]["p_eventos"]) == 2
-    assert "no banco, gravado:\n  2 novos\nconferido: a mesma carga de novo não muda nada\n" in saida
+    assert "no banco, gravado:\n  2 novos\n" in saida and saida.endswith("conferido: a mesma carga de novo não muda nada\n")
 
 
-def test_a_saida_traz_ids_e_nunca_o_evento(tmp_path):
-    banco = BancoFalso(novo=[], igual=[], mantido=[7], excluido=[9])
-    codigo, saida, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=banco)
-    assert codigo == 0 and "1 com valor do banco mantido (alguém mudou depois da carga): ids 7" in saida and "excluídos por uma pessoa, que não voltam: ids 9" in saida
+def test_a_saida_diz_onde_olhar_e_nunca_o_evento(tmp_path):
+    fora = [{"linha": n, "id": i} for n, i in ((1, 7), (2, 8), (3, 11), (4, 5), (5, 6), (6, 9), (8, 10))]
+    banco = BancoFalso(novo=[], igual=[], atualizado=[fora[0] | {"ficou": ["fim", "inicio"]}, fora[1]], mantido=[fora[2] | {"ficou": ["organizador"]}],
+                       excluido=fora[3:5], repetido=[fora[5]], fora_do_arquivo=[40, 2, 41, 42])
+    banco.troca["novo"] = [{"linha": 7, "id": 12}, fora[6], {"linha": 10, "id": 13}, {"linha": 9, "id": 14}]
+    codigo, saida, erro = _rodar(_arquivos(tmp_path, *({"Evento": f"Evento Alfa {n}"} for n in range(9))), "--no-banco", banco=banco)
+    assert (codigo, erro) == (0, "") and saida.split("sem gravar:\n")[1] == (
+        "  4 novos\n  2 atualizados\n  1 com o valor do banco mantido\n  2 excluídos por uma pessoa, que não voltam: ids 5 a 6\n"
+        "  1 que ficariam iguais a outro evento, sem mudança: ids 9\n"
+        "  novos em base.csv: linhas 8 a 10\n  novos em semdata.txt: linhas 1\n"
+        "  o arquivo traz outro valor, e ficou o do banco: id 7, base.csv, linha 2: fim, inicio\n"
+        "  o arquivo traz outro valor, e ficou o do banco: id 11, base.csv, linha 4: organizador\n"
+        "  4 de cargas anteriores fora do arquivo, sem mudança: ids 2, 40 a 42\n")
     assert not re.search(r"Alfa|Vigia|Recife|exemplo\.test", saida + erro)
 
 
 def test_linha_recusada_pelo_banco_e_falha_e_diz_onde(tmp_path):
-    banco = BancoFalso(novo=[1], recusado=[{"linha": 2, "erro": "eventos_link"}], gravado=False)
+    banco = BancoFalso(novo=[{"linha": 1, "id": 1}], recusado=[{"linha": 2, "erro": "eventos_link"}], fora_do_arquivo=[3], gravado=False)
     codigo, saida, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=banco)
     assert codigo == 1 and "recusado: semdata.txt, linha 1 (eventos_link)" in saida and "nada foi gravado" in erro and len(banco.pedidos) == 1
+    assert "fora do arquivo" not in saida  # a linha recusada parece fora do arquivo, e não está
+    assert _rodar(_arquivos(tmp_path, {}), "--no-banco", banco=banco)[0] == 1
 
 
-@pytest.mark.parametrize("opcao, troca, motivo", [
-    ("--gravar", {"novo": [1]}, "2 eventos mandados e 1 contados"),  # perdeu uma linha
-    ("--gravar", {"gravado": False}, "não fez o que foi pedido"),
-    ("--no-banco", {"gravado": True}, "não fez o que foi pedido"),
-    ("--gravar", {"novo": [], "atualizado": [1, 2]}, "ainda teria o que gravar"),
-    ("--gravar", {"mantido": None}, "fora do formato"),
+DUAS = [{"linha": 1, "id": 1}, {"linha": 2, "id": 2}]
+GRAVOU, NAO_GRAVOU, NAO_SE_SABE = (3, "a carga foi gravada; a falha veio depois"), (1, "nada foi gravado"), (3, "não dá para saber se a carga foi gravada")
+
+
+@pytest.mark.parametrize("opcao, troca, motivo, fim", [
+    ("--gravar", {"novo": DUAS[:1]}, "2 eventos mandados e 1 contados", NAO_SE_SABE),  # perdeu uma linha
+    ("--gravar", {"gravado": False}, "não fez o que foi pedido", NAO_GRAVOU),
+    ("--no-banco", {"gravado": True}, "não fez o que foi pedido", GRAVOU),
+    ("--gravar", {"novo": [], "atualizado": DUAS}, "ainda teria o que gravar", GRAVOU),
+    ("--gravar", {"novo": DUAS}, "ainda teria o que gravar", GRAVOU),
+    ("--gravar", {"mantido": None}, "fora do formato", NAO_SE_SABE),
+    ("--gravar", {"fora_do_arquivo": None}, "fora do formato", NAO_SE_SABE),
+    ("--no-banco", {"mantido": None}, "fora do formato", NAO_GRAVOU),
 ])
-def test_resposta_que_nao_bate_e_falha(tmp_path, opcao, troca, motivo):
+def test_resposta_que_nao_bate_e_falha_e_diz_se_gravou(tmp_path, opcao, troca, motivo, fim):
     codigo, saida, erro = _rodar(_arquivos(tmp_path, {}), opcao, banco=BancoFalso(**troca))
-    assert codigo == 1 and motivo in erro and "conferido" not in saida
+    assert (codigo, erro.splitlines()[1].split(". Confira")[0]) == fim and motivo in erro and "conferido" not in saida
+
+
+@pytest.mark.parametrize("opcao, antes, status, codigo_api, pedidos, fim", [
+    ("--gravar", 0, 500, "57014", 1, NAO_GRAVOU),  # passou do limite de tempo: de novo passaria
+    ("--gravar", 0, 503, "PGRST002", 3, NAO_SE_SABE), ("--gravar", 0, 401, "PGRST301", 1, NAO_GRAVOU),
+    ("--gravar", 1, 503, "PGRST002", 3, GRAVOU), ("--gravar", 1, 401, "PGRST301", 1, GRAVOU), ("--no-banco", 0, 503, "PGRST002", 3, NAO_GRAVOU),
+])
+def test_falha_da_api_diz_se_gravou(tmp_path, opcao, antes, status, codigo_api, pedidos, fim):
+    banco, falhas = BancoFalso(), []
+
+    def api(req):
+        if len(banco.pedidos) < antes:
+            return banco(req)
+        falhas.append(req)
+        return RespostaHttp(status, {}, json.dumps({"code": codigo_api}).encode())
+    codigo, _, erro = _rodar(_arquivos(tmp_path, {}), opcao, banco=api)
+    assert (codigo, erro.splitlines()[1].split(". Confira")[0]) == fim and codigo_api in erro and len(falhas) == pedidos
 
 
 def test_erro_da_api_sai_so_com_o_codigo(tmp_path):
     corpo = json.dumps({"code": "PGRST106", "message": "Evento Alfa", "details": "Evento Alfa"}).encode()
     codigo, _, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=lambda req: RespostaHttp(406, {}, corpo))
-    assert (codigo, erro) == (1, "erro: gravar a carga: HTTP 406 PGRST106\n")
+    assert (codigo, erro) == (1, "erro: gravar a carga: HTTP 406 PGRST106\nnada foi gravado\n")
     codigo, _, erro = _rodar(_arquivos(tmp_path, {}), "--no-banco", banco=lambda req: RespostaHttp(200, {}, b"<html>"))
-    assert (codigo, erro) == (1, "erro: simular a carga: resposta que não é JSON\n")
+    assert (codigo, erro) == (1, "erro: simular a carga: resposta que não é JSON\nnada foi gravado\n")
 
 
 def test_sem_ambiente_ou_com_as_duas_opcoes_nao_abre_conexao(tmp_path):
