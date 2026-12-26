@@ -65,6 +65,9 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
   const AMANHA = diaSP(HOJE_MS + 86_400_000);
   const LEITURAS_HS: Record<string, (string | null)[]> = { "e no HubSpot?": [null], "e no HubSpot, hoje e amanhã?": [null, AMANHA], "e no HubSpot, amanhã e hoje?": [AMANHA, null] };
   const semSinal = { ligado: false }; // ligado = o 9001 também vem sem o opt-out
+  // ligado = hoje vencem mais 120 tarefas, cada uma com o seu contato, e o 2º lote de contatos de hoje volta 502
+  const doisLotes = { ligado: false }, OUTROS = Array.from({ length: 120 }, (_, i) => String(9101 + i));
+  for (const id of OUTROS) LIGADOS[id.replace("9", "8")] = id;
   const pedidosHs: string[] = [];
   const hs = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async (r) => {
     const u = new URL(r.url), corpo = r.method === "POST" ? await r.json() : null;
@@ -75,7 +78,7 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
       // a primeira busca é a do dia, pelo id; a segunda, a das atrasadas, pela data: aqui não há nenhuma
       const doDia = corpo.sorts[0].propertyName === "hs_object_id";
       const ehHoje = JSON.stringify(corpo.filterGroups).includes(String(COMECO_DE_HOJE));
-      const results = doDia ? (ehHoje ? ["8001", "8002", "8003", "8004"] : ["8005", "8006"]).map((id) => ({ id, properties: { hs_task_type: "CALL", hs_task_status: "NOT_STARTED", hs_timestamp: new Date(ehHoje ? HOJE_MS : HOJE_MS + 86_400_000).toISOString(), hubspot_owner_id: "501", hs_task_sequence_id: null } })) : [];
+      const results = doDia ? (ehHoje ? ["8001", "8002", "8003", "8004", ...(doisLotes.ligado ? OUTROS.map((id) => id.replace("9", "8")) : [])] : ["8005", "8006"]).map((id) => ({ id, properties: { hs_task_type: "CALL", hs_task_status: "NOT_STARTED", hs_timestamp: new Date(ehHoje ? HOJE_MS : HOJE_MS + 86_400_000).toISOString(), hubspot_owner_id: "501", hs_task_sequence_id: null } })) : [];
       return Response.json({ total: results.length, results });
     }
     if (u.pathname === ROTAS.contatosDasTarefas.caminho) {
@@ -84,7 +87,8 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     }
     if (u.pathname === ROTAS.lerContatos.caminho) {
       const pedidos = new Set(corpo.inputs.map((x: { id: string }) => x.id));
-      return Response.json({ results: CONTATOS.filter((x) => pedidos.has(x.id)).map((x) => semSinal.ligado ? { ...x, properties: { ...x.properties, hs_email_optout: "false" } } : x) });
+      if (pedidos.has(OUTROS.at(-1)!)) return Response.json({}, { status: 502 });
+      return Response.json({ results: [...CONTATOS, ...OUTROS.map((id) => contato(id, {}))].filter((x) => pedidos.has(x.id)).map((x) => semSinal.ligado ? { ...x, properties: { ...x.properties, hs_email_optout: "false" } } : x) });
     }
     return Response.json({}, { status: 404 });
   });
@@ -157,11 +161,11 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     igual([erro instanceof FalhaRegistro, erro.codigo, Date.now() - inicio < 2000], [true, "22023", true]);
   });
   // uma pergunta sobre o HubSpot: o que o modelo recebeu de cada leitura, e as pessoas gravadas com a resposta
-  const perguntarHs = async (texto: string) => {
+  const perguntarHs = async (texto: string, erros = LEITURAS_HS[texto].map(() => false)) => {
     const antes = abertas.length;
     const s = await (await pedir(ANA, { texto })).text();
     const rs = pedidos.at(-1)!.mensagens.at(-1)!.content as Bloco[];
-    igual([s.includes("event: fim"), rs.map((r) => r.is_error), abertas.length], [true, LEITURAS_HS[texto].map(() => false), antes + 1], `${s}\n${JSON.stringify(rs)}`);
+    igual([s.includes("event: fim"), rs.map((r) => r.is_error), abertas.length], [true, erros, antes + 1], `${s}\n${JSON.stringify(rs)}`);
     const gravadas = await dono`select coalesce(array_agg(p.pessoa_id::int order by p.pessoa_id), '{}') v from saas.chat_mensagens m join saas.chat_mensagem_pessoas p on p.mensagem_id = m.id where m.pergunta_id = ${abertas.at(-1)!.pergunta}`;
     return { dias: rs.map((r) => JSON.parse(r.content as string).vencem_no_dia), cru: s + JSON.stringify(pedidos.at(-1)), pessoas: gravadas[0].v };
   };
@@ -222,6 +226,29 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     semSinal.ligado = true;
     await dono`insert into banco_central.historico_contatos (fonte, id_na_fonte, emails, bloqueio) values ('apollo', 'inventado-2', array['antigo@exemplo.test'], 'descadastro')`;
     await conferir("só o histórico");
+  });
+  await t.step("HubSpot: a leitura de hoje cai no 2º lote de contatos, e o bloqueado do 1º tira o outro cadastro amanhã (MOT-563)", async () => {
+    const livre = await pessoaHs("linkedin:inventada-livre"), dupla = await pessoaHs("linkedin:inventada-dupla");
+    doisLotes.ligado = true;
+    const ler = async () => {
+      const antes = pedidosHs.length, x = await perguntarHs("e no HubSpot, hoje e amanhã?", [true, false]);
+      // hoje pede dois lotes, e o segundo cai; amanhã pede um
+      igual(pedidosHs.slice(antes).filter((p) => p.endsWith("/contacts/batch/read") && p.includes("/objects/")).length, 3);
+      return { cru: x.cru, saiu: [nomes(x.dias[1]), x.dias[1].total, x.pessoas] };
+    };
+    const conferir = async (caso: string) => {
+      const x = await ler();
+      igual(x.saiu, [["Pessoa Livre Inventada"], 1, [livre]], caso);
+      for (const proibido of ["Dupla", "dupla", "antigo", "9001", "9002", "9004"]) if (x.cru.includes(proibido)) throw new Error(`${caso}: ${proibido} saiu\n${x.cru}`);
+    };
+    await conferir("só o histórico"); // o que o passo anterior deixou
+    await dono`delete from banco_central.historico_contatos where id_na_fonte = 'inventado-2'`;
+    semSinal.ligado = false;
+    await conferir("só o sinal do HubSpot");
+    // o controle: a mesma falha, sem bloqueio nenhum, e as duas aparecem
+    semSinal.ligado = true;
+    igual((await ler()).saiu, [["Pessoa Dupla Inventada", "Pessoa Livre Inventada"], 2, [dupla, livre].sort((a, b) => a - b)]);
+    doisLotes.ligado = false;
   });
   await t.step("quem não é membro recebe 403; conversa alheia 403; limite do dia 429 com o valor", async () => {
     igual((await pedir(FORA, { texto: "oi" })).status, 403);
