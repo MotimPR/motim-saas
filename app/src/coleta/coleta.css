@@ -1,0 +1,148 @@
+/* Coleta de notícias (MOT-533): o que o módulo acrescenta ao estilo.css. O desenho é o do protótipo aprovado em 26/12/2026. */
+.coleta { padding: 20px 24px 96px; max-width: 1180px; font: var(--t-corpo); }
+.coleta h2 { font: 900 20px/26px var(--fonte-lato); margin: 0; }
+.coleta h3 { font: 700 16px/24px var(--fonte-lato); margin: 0; }
+.coleta p { margin: 0; }
+.coleta .nota { margin-top: 10px; }
+.coleta .botao { min-height: 44px; padding: 0 20px; font-size: 15px; }
+.coleta .botao:disabled { cursor: not-allowed; }
+.coleta .botao.perigo { background: var(--painel-queda); }
+.coleta .coleta-link { background: none; border: 0; padding: 8px 0; min-height: 44px; display: inline-flex; align-items: center; font: inherit; color: var(--grafite); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.coleta .coleta-link:disabled { opacity: .6; cursor: not-allowed; }
+.coleta-voltar { display: inline-flex; align-items: center; min-height: 44px; font: 700 15px/22px var(--fonte-lato); white-space: pre; text-decoration: none; }
+.coleta-voltar:hover { text-decoration: underline; }
+.coleta-acoes { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin-top: 16px; }
+.coleta-secao { margin-top: 36px; padding-top: 20px; border-top: 2px solid var(--tinta); }
+.coleta-secao > .coleta-acoes:first-child { margin-top: 0; }
+.coleta-secao > p { margin-top: 6px; max-width: 72ch; }
+.coleta .coleta-recibo { font-weight: 700; color: var(--roxo-motim); margin-top: 16px; }
+.coleta .coleta-recibo:empty { display: none; }
+.coleta .coleta-problema { color: var(--painel-queda); font-weight: 700; margin-top: 8px; }
+
+/* O gasto do mês */
+.coleta-mes { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 8px 40px; align-items: end; }
+.coleta-mes h2 { font: var(--t-corpo); }
+.coleta-mes .livre strong { display: block; font: 900 32px/38px var(--fonte-lato); letter-spacing: -.015em; }
+.coleta-mes .barra { display: flex; gap: 2px; height: 16px; background: var(--fundo-cinza); border-radius: 8px; overflow: hidden; }
+.coleta-mes .barra i { display: block; min-width: 4px; }
+.coleta-mes i.gasto, .coleta-mes .chaves .gasto::before { background: var(--roxo-motim); }
+.coleta-mes i.reserva, .coleta-mes .chaves .reserva::before { background: #c58bff; }
+.coleta-mes .chaves { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 8px; font: var(--t-pequeno); color: var(--grafite); }
+.coleta-mes .chaves span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; box-shadow: inset 0 0 0 1px var(--cinza-legenda); }
+.coleta-mes .chaves .gasto::before, .coleta-mes .chaves .reserva::before { box-shadow: none; }
+
+/* A lista de estudos */
+.coleta-barra { display: flex; flex-wrap: wrap; gap: 12px 20px; justify-content: space-between; align-items: center; margin: 32px 0 12px; }
+.coleta .cabeca-estudos, .coleta .estudo { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.25fr) 150px 150px; gap: 4px 24px; }
+.coleta .cabeca-estudos { font: var(--t-pequeno); font-weight: 700; color: var(--cinza-legenda); padding: 16px 0 6px; }
+.coleta .estudos { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--tinta); }
+.coleta .estudo { padding: 14px 0; border-bottom: 1px solid var(--fundo-cinza); align-items: start; }
+.coleta .estudo .abrir { font: 700 16px/24px var(--fonte-lato); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.coleta .pequeno { font: var(--t-pequeno); overflow-wrap: anywhere; }
+.coleta .estudo .nome-coluna { display: none; color: var(--cinza-legenda); }
+.coleta .apagado { color: var(--cinza-legenda); }
+.coleta-selo { display: inline-block; font: 700 13px/18px var(--fonte-lato); border-radius: 12px; padding: 2px 10px; background: var(--fundo-cinza); color: var(--grafite); }
+.coleta-selo.andando { background: var(--lilas-faixa); color: var(--roxo-motim); }
+.coleta-selo.pede { background: var(--roxo-motim); color: var(--branco); }
+.coleta-selo.parou { background: var(--tinta); color: var(--branco); }
+.coleta-selo.atencao { background: var(--branco); color: var(--painel-queda); box-shadow: inset 0 0 0 2px var(--painel-queda); }
+.coleta-selo.contorno { background: var(--branco); color: var(--tinta); box-shadow: inset 0 0 0 1px var(--grafite); }
+
+/* Os avisos: cada tipo com símbolo, contorno e título próprios; a cor nunca é a única diferença */
+.coleta-aviso { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 0 14px; padding: 16px 18px; border: 2px solid var(--cinza-claro); border-radius: var(--raio-medio); margin-top: 16px; background: var(--branco); }
+.coleta-aviso > .marca { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font: 900 16px/1 var(--fonte-lato); background: var(--fundo-cinza); color: var(--tinta); }
+.coleta .coleta-aviso h2, .coleta .coleta-aviso h3 { font: 900 17px/24px var(--fonte-lato); margin: 4px 0 0; }
+.coleta-aviso p { margin-top: 4px; max-width: 68ch; }
+.coleta-aviso .coleta-acoes { margin-top: 10px; }
+.coleta-aviso.falha { border-color: var(--painel-queda); }
+.coleta-aviso.falha > .marca { background: var(--painel-queda); color: var(--branco); }
+.coleta-aviso.barrado { border-color: var(--tinta); }
+.coleta-aviso.barrado > .marca { background: var(--tinta); color: var(--branco); border-radius: 6px; }
+.coleta-aviso.decide { border-color: var(--roxo-motim); }
+.coleta-aviso.decide > .marca { background: var(--roxo-motim); color: var(--branco); }
+.coleta-aviso.espera { border-style: dashed; border-color: var(--grafite); }
+.coleta-aviso.espera > .marca { background: var(--branco); box-shadow: inset 0 0 0 2px var(--grafite); }
+.coleta .passos { margin: 8px 0 0; padding-left: 20px; }
+.coleta .passos .feito { color: var(--cinza-legenda); text-decoration: line-through; }
+
+/* Um estudo */
+.coleta-titulo { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 8px; }
+.coleta .coleta-titulo h2 { font: 900 24px/30px var(--fonte-lato); overflow-wrap: anywhere; }
+.coleta-cifras { display: flex; flex-wrap: wrap; gap: 16px 48px; margin-top: 14px; }
+.coleta-cifras strong { display: block; font: 900 28px/34px var(--fonte-lato); }
+.coleta-cifras .menor strong { font: 700 20px/34px var(--fonte-lato); }
+.coleta progress { appearance: none; -webkit-appearance: none; display: block; width: 100%; max-width: 760px; height: 12px; margin-top: 12px; border: 0; border-radius: 6px; overflow: hidden; background: var(--fundo-cinza); }
+.coleta progress::-webkit-progress-bar { background: var(--fundo-cinza); }
+.coleta progress::-webkit-progress-value { background: var(--roxo-motim); }
+.coleta progress::-moz-progress-bar { background: var(--roxo-motim); }
+.coleta-ok { margin-top: 20px; border: 2px solid var(--roxo-motim); border-radius: var(--raio-medio); padding: 20px 24px 24px; max-width: 760px; }
+.coleta-ok .teto { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; margin-top: 14px; }
+.coleta-ok label { display: block; font: 700 15px/22px var(--fonte-lato); }
+.coleta-ok .dinheiro { display: inline-flex; align-items: center; border: 2px solid var(--tinta); border-radius: 8px; overflow: hidden; margin-top: 4px; }
+.coleta-ok .dinheiro span { padding-left: 12px; font-weight: 700; }
+.coleta-ok .dinheiro input { border: 0; font: 900 20px/26px var(--fonte-lato); width: 110px; min-height: 44px; padding: 0 12px 0 8px; color: var(--tinta); }
+.coleta-ok .dinheiro:focus-within { outline: 3px solid var(--roxo-motim); outline-offset: 2px; }
+.coleta-ok .dinheiro input:focus-visible { outline: none; }
+.coleta-ok .atalho { min-height: 44px; border: 1px solid var(--grafite); background: var(--branco); border-radius: 8px; font: var(--t-pequeno); color: var(--tinta); padding: 0 12px; cursor: pointer; }
+.coleta-ok .antes-depois { margin: 18px 0 0; display: grid; grid-template-columns: max-content max-content; gap: 4px 28px; }
+.coleta-ok dt { color: var(--grafite); }
+.coleta-ok dd { margin: 0; text-align: right; font-weight: 700; }
+.coleta-ok .total { border-top: 1px solid var(--cinza-claro); padding-top: 4px; }
+
+/* O resultado */
+.coleta-marcas { max-width: 820px; margin-top: 12px; }
+.coleta-marcas .numero { font: 900 20px/26px var(--fonte-lato); }
+.coleta-marcas .incompleto { color: var(--painel-queda); font-weight: 700; }
+.coleta-problemas { min-width: 620px; }
+.coleta .filtros-links { border-top: 0; margin-top: 0; padding-top: 12px; }
+.coleta .materias { list-style: none; padding: 0; margin: 12px 0 0; border-top: 1px solid var(--cinza-claro); }
+.coleta .materias li { display: grid; grid-template-columns: 96px minmax(0, 1fr) 190px; gap: 2px 20px; padding: 12px 0; border-bottom: 1px solid var(--fundo-cinza); }
+.coleta .titulo-materia { font: 700 15px/22px var(--fonte-lato); overflow-wrap: anywhere; }
+.coleta .materias .etiqueta { margin: 0 6px 4px 0; white-space: normal; overflow-wrap: anywhere; }
+.coleta .materias .falta { display: block; font: 700 13px/18px var(--fonte-lato); }
+.coleta .historia { list-style: none; margin: 0; padding: 0; }
+.coleta .historia li { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 0 16px; padding: 8px 0; border-bottom: 1px solid var(--fundo-cinza); }
+
+/* O pedido */
+.coleta-pedido { max-width: 820px; margin-top: 8px; }
+.coleta-pedido > p { margin-top: 6px; max-width: 72ch; }
+.coleta-pedido fieldset { border: 0; border-top: 2px solid var(--tinta); margin: 28px 0 0; padding: 16px 0 0; min-width: 0; }
+.coleta-pedido fieldset:focus { outline: none; }
+.coleta-pedido legend { font: 900 18px/24px var(--fonte-lato); padding: 0 12px 0 0; }
+.coleta-pedido .campo { margin-top: 12px; }
+.coleta-pedido .campo label { display: block; font: 700 14px/20px var(--fonte-lato); }
+.coleta-pedido .campo input { box-sizing: border-box; font: 400 16px/22px var(--fonte-lato); color: var(--tinta); width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--grafite); border-radius: 8px; margin-top: 4px; background: var(--branco); }
+.coleta-pedido input[aria-invalid="true"] { border: 2px solid var(--painel-queda); }
+.coleta-pedido .ajuda { font: var(--t-pequeno); color: var(--cinza-legenda); margin-top: 4px; }
+.coleta-pedido .dupla { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
+.coleta-pedido .concorrente { border-bottom: 1px solid var(--fundo-cinza); padding: 4px 0 12px; }
+.coleta-pedido .linha-nome { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 12px; align-items: end; }
+.coleta-pedido .detalhe { margin-top: 8px; }
+.coleta-pedido .opcao { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 0 8px; padding: 8px 0; }
+.coleta-pedido .opcao input { width: 20px; height: 20px; accent-color: var(--roxo-motim); margin: 1px 0 0; }
+
+.coleta-dialogo { border: 2px solid var(--tinta); border-radius: var(--raio-medio); padding: 24px; max-width: 480px; width: calc(100% - 32px); font: var(--t-corpo); color: var(--tinta); }
+.coleta-dialogo::backdrop { background: rgb(15 15 15 / .55); }
+.coleta-dialogo ul { margin: 10px 0 0; padding-left: 20px; }
+
+@media (max-width: 767px) {
+  .coleta { padding: 16px 16px 64px; }
+  .coleta-mes { grid-template-columns: minmax(0, 1fr); }
+  .coleta-barra .botao { width: 100%; }
+  .coleta .cabeca-estudos { display: none; }
+  .coleta .estudos { margin-top: 16px; }
+  .coleta .estudo { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .coleta .estudo .nome-coluna { display: inline; }
+  .coleta .estudo .num .pequeno { display: inline; }
+  .coleta-aviso { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+  .coleta-aviso > .marca { margin-bottom: 4px; }
+  .coleta .materias li { grid-template-columns: minmax(0, 1fr); }
+  .coleta-pedido .dupla { grid-template-columns: minmax(0, 1fr); }
+  .coleta-ok { padding: 16px; }
+  .coleta-ok .coleta-acoes .botao { width: 100%; }
+  .coleta-ok .antes-depois { grid-template-columns: minmax(0, 1fr) max-content; }
+  .coleta-marcas, .coleta-marcas tbody, .coleta-marcas tr, .coleta-marcas td { display: block; }
+  .coleta-marcas thead { display: none; }
+  .coleta-marcas tr { padding: 10px 0; border-bottom: 1px solid var(--cinza-claro); }
+  .coleta-marcas td { border: 0; padding: 2px 0; }
+}

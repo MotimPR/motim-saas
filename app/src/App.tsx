@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { Acesso, Estado } from "./acesso";
 import { Casca, ModuloSemTela } from "./Casca";
 import { Cockpit } from "./cockpit/Cockpit";
+import { Coleta } from "./coleta/Coleta";
 import type { Fonte } from "./fonte";
 import { moduloDoCaminho, type Modulo } from "./modulos";
 import { LimiteDeErro } from "./LimiteDeErro";
@@ -74,6 +75,8 @@ export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
               <Cockpit fonte={fonte} />
             ) : modulo.caminho === "/sinais" ? (
               <Sinais fonte={fonte} />
+            ) : modulo.caminho === "/coleta" && fonte.coleta ? (
+              <Coleta fonte={fonte.coleta} />
             ) : modulo.caminho === "/blog" && fonte.blog ? (
               <Suspense fallback={<p className="painel-estado">Carregando…</p>}>
                 <Blog fonte={fonte.blog} />

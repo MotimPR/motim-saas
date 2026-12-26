@@ -1,4 +1,5 @@
 import { blogSupabase, type FonteDoBlog } from "./blog/fonteBlog";
+import { coletaSupabase, type FonteDaColeta } from "./coleta/fonteColeta";
 import { relacionamentoCriado, type DadosDaAbertura, type RelacionamentoCriado } from "./cockpit/aberturas";
 import { CONVERSAS_POR_VEZ, type FonteDoChat } from "./cockpit/chat";
 import type { DadosDaConversa, DadosDoRelacionamento } from "./cockpit/edicao";
@@ -176,6 +177,8 @@ export interface Fonte {
   chat?: FonteDoChat;
   // O módulo Blog (MOT-584, contrato em blog/fonteBlog.ts).
   blog?: FonteDoBlog;
+  // A Coleta de notícias (MOT-533, contrato em coleta/fonteColeta.ts).
+  coleta?: FonteDaColeta;
 }
 
 export class ErroDeLeitura extends Error {
@@ -418,6 +421,9 @@ export const fonteSupabase: Fonte = {
   // Leitura tardia: fonteBlog.ts usa os erros deste arquivo, e um dos dois termina de carregar depois.
   get blog() {
     return blogSupabase;
+  },
+  get coleta() {
+    return coletaSupabase;
   },
   chat: {
     async perguntar(texto, conversa, sinal) {

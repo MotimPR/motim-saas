@@ -1,9 +1,10 @@
-// Modo de demonstração (npm run dev:demo): a casca e os módulos Presença em IA, Links de PR, Cockpit, Sinais e Blog sem Supabase,
+// Modo de demonstração (npm run dev:demo): a casca e os módulos Presença em IA, Links de PR, Coleta, Cockpit, Sinais e Blog sem Supabase,
 // com dados inventados.
 // Mostra também as telas de fora da casca: ?tela=entrar ou ?tela=sem-acesso (e &motivo=fora-do-dominio).
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
 import { bancoDoBlog } from "./blog";
+import { bancoDaColeta } from "./coleta";
 import { CHAT_DEMO, COCKPIT_DEMO, FILA_DEMO, TAXAS_DEMO } from "./cockpit";
 import { AUDIENCIAS_DEMO, CADASTRO_DEMO, MATERIAS_DEMO, TIERS_DEMO } from "./materias";
 import { relacionamentosEmMemoria } from "./relacionamentos";
@@ -89,4 +90,5 @@ export const fonteDemo: Fonte = {
   },
   chat: CHAT_DEMO,
   blog: bancoDoBlog(),
+  coleta: bancoDaColeta(),
 };
