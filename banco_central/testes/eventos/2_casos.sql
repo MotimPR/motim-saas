@@ -193,8 +193,8 @@ do $c$ declare f text := ''; s text; j jsonb; begin perform teste.zera();
   s := teste.carrega(jsonb_build_array(jsonb_strip_nulls(j || '{"inicio": "2027-06-15", "fim": null, "data_origem": null, "cidade": "Natal", "uf": null, "local": null, "segmento": "Educação", "outros_segmentos": null,
     "porta_link": "https://exemplo.com/b", "porta_situacao": null, "prazo": null, "porta_conferida_em": null}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.disse(s, 'atualizado') = 'id ' || teste.id('Evento 1') || ':', 'os grupos novos: ' || s);
-  f := f || teste.v((select concat_ws(' ', e.inicio, coalesce(e.fim::text, '-'), coalesce(e.data_origem, '-'), '/', e.cidade, coalesce(e.uf, '-'), coalesce(e.local, '-'), '/', e.segmento, e.outros_segmentos, '/', e.porta_link, coalesce(e.porta_situacao, '-'), coalesce(e.prazo::text, '-'), coalesce(e.porta_conferida_em::text, '-')) from eventos.eventos e)
-    = '2027-06-15 - - / Natal - - / Educação {} / https://exemplo.com/b - - -', 'misturou o valor novo com o antigo: ' || (select e::text from eventos.eventos e));
+  f := f || teste.v((select string_agg(concat_ws(' ', e.inicio, coalesce(e.fim::text, '-'), coalesce(e.data_origem, '-'), '/', e.cidade, coalesce(e.uf, '-'), coalesce(e.local, '-'), '/', e.segmento, e.outros_segmentos, '/', e.porta_link, coalesce(e.porta_situacao, '-'), coalesce(e.prazo::text, '-'), coalesce(e.porta_conferida_em::text, '-')), ' + ') from eventos.eventos e)
+    = '2027-06-15 - - / Natal - - / Educação {} / https://exemplo.com/b - - -', 'misturou o valor novo com o antigo: ' || (select string_agg(e::text, ' + ') from eventos.eventos e));
   -- outra porta sem link, e outra UF sem cidade
   perform teste.carrega(jsonb_build_array(teste.linha(2, '{"cidade": null, "porta": "candidatura", "porta_link": "https://exemplo.com/a"}')));
   s := teste.carrega(jsonb_build_array(teste.linha(2, '{"cidade": null, "uf": "RN", "local": null, "porta": "conversa"}')));
@@ -207,7 +207,7 @@ do $c$ declare f text := ''; s text; j jsonb; begin perform teste.zera();
   perform teste.carrega(jsonb_build_array(teste.linha(4, '{"data_origem": "site oficial", "segmento": "Saúde", "porta": "candidatura", "porta_link": "https://exemplo.com/a"}')));
   s := teste.carrega(jsonb_build_array(teste.linha(4, '{"inicio": null, "fim": null, "previsto": "2027-06", "data_origem": "imprensa", "cidade": null, "uf": null, "local": "Centro B", "outros_segmentos": ["Educação"], "organizador": "Entidade B"}')));
   f := f || teste.v(teste.disse(s, 'atualizado') = 'id ' || teste.id('Evento 4') || ': data_origem, fim, local, outros_segmentos, previsto', 'o grupo sem o principal: ' || s);
-  f := f || teste.v((select concat_ws(' ', e.inicio, e.fim, e.data_origem, e.cidade, e.local, e.segmento, e.outros_segmentos, e.organizador) from eventos.eventos e where e.nome = 'Evento 4')
+  f := f || teste.v((select string_agg(concat_ws(' ', e.inicio, e.fim, e.data_origem, e.cidade, e.local, e.segmento, e.outros_segmentos, e.organizador), ' + ') from eventos.eventos e where e.nome = 'Evento 4')
     = '2027-04-10 2027-04-12 site oficial Recife Centro A Saúde {} Entidade B', 'misturou o do arquivo com o do banco');
   -- do mês para o dia, a origem da previsão sai com ela
   perform teste.carrega(jsonb_build_array(teste.linha(5, '{"inicio": null, "fim": null, "previsto": "2027-05", "data_origem": "imprensa"}'), teste.linha(6, '{"inicio": null, "fim": null, "data_origem": "imprensa"}')));
@@ -314,11 +314,11 @@ do $c$ declare f text := ''; s text; sd jsonb := '{"inicio": null, "fim": null, 
   f := f || teste.v(teste.conta(s) = 'atualizado 6' and (select count(*) = 6 and bool_and(e.link like '%b') from eventos.eventos e), 'o link mudou: ' || s);
   f := f || teste.v(concat_ws(' ', teste.campo('Evento 1', 'inicio'), teste.campo('Evento 1', 'cidade'), teste.campo('Palestra', 'inicio'), teste.campo('Evento 3', 'cidade'), teste.campo('Evento 4', 'inicio'), teste.campo('Evento 5', 'inicio')) = '2028-04-11 Olinda 2027-04-10 Recife 2027-04-10 2027-04-10', 'perdeu a correção, o apagado ou a data');
   -- e as marcas vieram junto: na carga seguinte, com o link novo, o que ninguém corrigiu ainda muda
-  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/1b", "organizador": "Entidade B"}'), teste.linha(3, '{"link": "https://exemplo.com/3b", "inicio": "2027-08-01", "fim": "2027-08-02", "cidade": "Natal", "uf": "RN"}')));
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/1b", "organizador": "Entidade B", "cidade": "Natal", "uf": "RN"}'), teste.linha(3, '{"link": "https://exemplo.com/3b", "inicio": "2027-08-01", "fim": "2027-08-02", "cidade": "Natal", "uf": "RN"}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 2' and teste.campo('Evento 1', 'organizador') = 'Entidade B' and teste.campo('Evento 3', 'inicio') = '2027-08-01', 'congelou depois do link novo: ' || s);
   -- o dia e a cidade mudaram com o link igual, e só depois o link mudou: a tabela guarda o que o arquivo trouxe por último
-  s := teste.carrega(jsonb_build_array(teste.linha(3, '{"link": "https://exemplo.com/3c", "inicio": "2027-08-01", "fim": "2027-08-02", "cidade": "Natal", "uf": "RN"}')));
-  f := f || teste.v(teste.conta(s) = 'atualizado 1' and (select count(*) = 6 from eventos.eventos), 'o link mudou depois do dia: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/1c", "cidade": "Natal", "uf": "RN"}'), teste.linha(3, '{"link": "https://exemplo.com/3c", "inicio": "2027-08-01", "fim": "2027-08-02", "cidade": "Natal", "uf": "RN"}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 2' and teste.campo('Evento 1', 'cidade') = 'Olinda' and (select count(*) = 6 from eventos.eventos), 'o link mudou depois do dia: ' || s);
   perform teste.anota('d5', f);
 end $c$;
 

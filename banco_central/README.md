@@ -314,7 +314,7 @@ python -m motim_crawler.eventos carregar --base ... --sem-data ... --gravar     
 - **Vazio no arquivo não apaga**, com uma exceção: se o dia, a cidade, o segmento ou a porta mudou, o resto do grupo que a linha não traz é do valor antigo, e sai (dia novo sem fim, cidade nova sem local). A linha que perdeu o dia, a cidade, o segmento ou a porta não mexe no grupo.
 - **Excluído não volta**, e a mudança que deixaria um evento repetido de outro, pela mesma regra da correção, não entra. Nos dois casos a saída dá o id. Dois eventos de mesmo nome que trocam de data entre si ficam como estão, e a troca é à mão.
 - **A saída** traz contagens, ids, números de linha e nomes de campo, nunca o nome de um evento. Código 1 é falha sem nada gravado. Código 3 é falha depois de gravar, ou sem resposta que diga se gravou: confira com `--no-banco`.
-- **Tempo:** a base inteira levou de 3 a 12 s numa máquina ocupada, e a API corta em 8 s o comando sem limite próprio. A rota tem o dela, de 30 s. Se passar disso, a saída diz `57014` e nada fica gravado. Enquanto a carga roda, quem lê não espera. Quem corrige um evento espera, e depois de 8 s recebe erro e precisa repetir.
+- **Tempo:** a base inteira levou de 5 a 20 s numa máquina ocupada, e a API corta em 8 s o comando sem limite próprio. A rota tem o dela, de 30 s. Se passar disso, a saída diz `57014` e nada fica gravado. Enquanto a carga roda, quem lê não espera. Quem corrige um evento espera, e depois de 8 s recebe erro e precisa repetir.
 - **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
 
 ```bash
