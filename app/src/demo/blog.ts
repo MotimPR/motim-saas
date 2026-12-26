@@ -86,7 +86,7 @@ export const INDICE_DEMO: IndiceDoSite = {
   arquivos: [],
 };
 
-export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora = () => new Date() } = {}): FonteDoBlog & { outraPessoaGrava: (texto: number, campos: Partial<Campos>) => void } {
+export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora = () => new Date() } = {}): FonteDoBlog & { outraPessoaGrava: (texto: number, campos: Partial<Campos>) => void; robo: (texto: number, mudar: Partial<Pedido>) => void; marcarParaConferir: (texto: number, sim: boolean) => void } {
   let serie = 0;
   const novoId = () => ++serie;
   const quando = () => agora().toISOString();
@@ -361,7 +361,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         if (noAr && !links.some((l) => l.para_texto === id && vai(l)) && !mudouOPost(noAr, atual)) recusar("MB012");
         if (imagens.some((i) => i.texto === id && imagemIncompleta(i))) recusar("MB015");
         if (atual.imagem && atual.imagem !== noAr?.imagem && (!atual.imagem_descricao || !imagens.some((i) => i.texto === id && i.caminho === atual.imagem))) recusar("MB015");
-        pedidos.push({ id: novoId(), texto: id, versao: v, tipo: t.situacao === "no_ar" ? "atualizar" : "publicar", modo, situacao: "na_fila", pedido_por: EU, pedido_em: quando(), motivo_falha: null });
+        pedidos.push({ id: novoId(), texto: id, versao: v, tipo: t.situacao === "no_ar" ? "atualizar" : "publicar", modo, situacao: "na_fila", pedido_por: EU, pedido_em: quando(), motivo_falha: null, iniciado_em: null, confirmado_em: null, aviso: null });
       }),
     cancelarPedido: (id) =>
       responder(() => {
@@ -369,9 +369,20 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         if (n < 0 || pedidos[n]!.situacao !== "na_fila") recusar("MB070");
         pedidos.splice(n, 1);
       }),
+    chamarRobo: () => responder(() => undefined),
   };
   return {
     ...banco,
+    // Só para os testes: o que o robô da publicação faz com o último pedido do texto.
+    robo(id, mudar) {
+      const p = pedidos.filter((x) => x.texto === id).at(-1);
+      if (p) Object.assign(p, mudar);
+      const t = texto(id);
+      if (mudar.situacao === "no_ar" && p) Object.assign(t, { situacao: "no_ar", versao_no_ar: p.versao, publicado: t.publicado ?? "2026-12-26" });
+    },
+    marcarParaConferir(id, sim) {
+      texto(id).conferir_com_o_site = sim;
+    },
     // Só para os testes: a gravação de outra pessoa enquanto a tela está aberta.
     outraPessoaGrava(id, campos) {
       const t = texto(id);
