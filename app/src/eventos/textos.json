@@ -173,7 +173,7 @@
     "mes": "Mês",
     "mes_vazio": "mês não encontrado",
     "fim_ajuda": "Vazio quando o evento dura um dia ou o fim não foi publicado.",
-    "link_ajuda": "O endereço completo, com https://.",
+    "link_ajuda": "O endereço completo, com https:// no começo.",
     "data_origem_ajuda": "Por exemplo: site oficial do evento.",
     "prazo_ajuda": "Vazio quando o evento não publica até quando recebe propostas.",
     "conferida_ajuda": "O dia em que alguém procurou a porta pela última vez, mesmo sem achar.",
