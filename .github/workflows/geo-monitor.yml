@@ -9,8 +9,10 @@
 # GEMINI_API_KEY. As chaves vão só no cabeçalho dos pedidos, nunca no log.
 # SUPABASE_SECRET_KEY: chave sb_secret_ do projeto motim-editor, só desta
 # rodada, criada pelo Felipe (MOT-418). Vai só para o job "gravar", que roda
-# só na main e não instala nada (o gravador usa só a biblioteca padrão): o
-# que o pip baixa no job "rodar" nunca roda ao lado dela. Ela e a chave
+# só na main. Nenhum job instala nada: o projeto usa só a biblioteca padrão
+# e roda direto de src (PYTHONPATH), então não há pacote baixado que rode ao
+# lado de segredo nenhum (MOT-538: o que o pip instala roda de novo a cada
+# python, e alcançaria o passo "cadastro"). Ela e a chave
 # privada do artefato (GEO_ARTEFATO_CHAVE_PRIVADA) moram no environment
 # geo-banco, com regra de branch só para a main (repositório público: o
 # environment é gratuito). Só vale se as duas existirem SÓ lá: um segredo de
@@ -23,8 +25,10 @@
 # (o alfinete): um push lá não muda nada aqui até o alfinete ser mergeado. O passo "cadastro" de cada job
 # (motim_crawler.geo.alfinete) busca esse commit para a pasta temporária do runner, fora da área de trabalho, sem pôr no
 # log nada do que o git escreve, e confere que o cadastro inteiro fecha. Cada passo que lê o cadastro declara essa
-# pasta em MOTIM_GEO_CADASTRO; no Actions, sem ela, nenhuma CLI lê o cadastro. Qualquer falha deixa o job vermelho antes de todo passo pago, e nunca
-# cai para "só as marcas de config/geo". GEO_CADASTRO_CHAVE_LEITURA é a chave de implantação só de leitura desse
+# pasta em MOTIM_GEO_CADASTRO; no Actions, sem ela, nenhuma CLI lê o cadastro. Qualquer falha deixa o job vermelho e nunca
+# cai para "só as marcas de config/geo". No conferir e no rodar isso é antes de todo passo pago. No gravar a coleta já
+# foi paga: a busca tenta de novo quando a rede falha, e, se ainda assim falhar, nada vai ao banco e o conserto é o
+# "Re-run" do job gravar antes da próxima execução (o artefato cifrado fica 7 dias). GEO_CADASTRO_CHAVE_LEITURA é a chave de implantação só de leitura desse
 # repositório. Mora só em environments com regra de branch só para a main: no geo-banco (conferir e gravar) e no
 # geo-cadastro (rodar, que não pode ter a chave do banco). Fora da main o rodar usa o environment geo-ensaio, sem
 # segredo, e coleta só as marcas de config/geo. Nunca no nível do repositório: qualquer branch a leria, e o passo
@@ -261,6 +265,9 @@ jobs:
       # "classificacao" fica vermelho quando ele não é 0 (MOT-492).
       classificou: ${{ steps.rodar.outputs.classificou }}
     timeout-minutes: 90
+    env:
+      # Sem pip: o projeto usa só a biblioteca padrão e roda direto de src, como no conferir e no gravar.
+      PYTHONPATH: src
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -273,9 +280,6 @@ jobs:
         run: |
           echo "::warning::Execução fora da main: a rodada é coletada e guardada como artefato, mas não vai ao banco."
           echo "Execução fora da main: a rodada é coletada e guardada como artefato, mas não vai ao banco." >> "$GITHUB_STEP_SUMMARY"
-      - name: Instalar o crawler (só a biblioteca padrão)
-        run: pip install -e .
-      # Depois do pip: o que a instalação roda nunca roda ao lado da chave de leitura nem do cadastro.
       # O cadastro das marcas (MOT-538): a pasta a mais vem do commit do alfinete, para fora da área de trabalho. Todo
       # passo que lê o cadastro declara essa pasta em MOTIM_GEO_CADASTRO; sem ela, a CLI para com erro.
       - name: Buscar o cadastro das marcas

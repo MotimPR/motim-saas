@@ -6,7 +6,11 @@ O que estes testes fixam:
   branch, tag, commit abreviado e qualquer chave a mais são recusados;
 - a busca usa só o repositório e o commit do alfinete, com a chave num arquivo que some no fim, sem a configuração da
   máquina e com a identidade do github.com fixada; o que o git escreve nunca chega à mensagem;
-- falha fechada: qualquer falha sai com 1, sem a pasta de destino, e nunca vira "só a pasta pública";
+- falha fechada: qualquer falha sai com 1, sem a pasta de destino, e nunca vira "só a pasta pública"; a interrupção
+  e o erro que ninguém previu também não deixam a chave nem o cadastro no disco, e o erro não previsto sai sem a
+  mensagem da exceção;
+- só a falha de rede do fetch é tentada de novo, até ``TENTATIVAS_DA_BUSCA``; chave recusada, commit ausente e
+  identidade errada falham na primeira;
 - fora da ``main`` o cadastro privado não é lido, e a chave visível fora da ``main`` é erro;
 - no GitHub Actions a origem do cadastro é obrigatória em toda CLI que o lê.
 
@@ -15,9 +19,12 @@ As marcas, o repositório e a chave aqui são inventados. Nenhum teste fala com 
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 import json
 import os
+import runpy
 import shutil
 import stat
 import subprocess
@@ -59,12 +66,16 @@ class GitFalso:
     """O git da busca: anota cada chamada e o que havia no disco naquele instante, e entrega os arquivos no checkout.
 
     ``falha``: o nome do passo (init, fetch, checkout, rev-parse) com o código e o texto que o git escreveria.
+    ``antes``: o que o fetch escreve nas primeiras chamadas, uma por item, antes de passar a dar certo.
+    ``levanta``: o nome do passo com a exceção que ele levanta (a interrupção no meio da busca).
     """
 
     def __init__(self, arquivos: dict[str, str] | None = None, *, lido: str = COMMIT,
-                 falha: dict[str, tuple[int, str]] | None = None, avisos: str = "") -> None:
+                 falha: dict[str, tuple[int, str]] | None = None, avisos: str = "",
+                 antes: list[tuple[int, str]] | None = None, levanta: dict[str, BaseException] | None = None) -> None:
         self.arquivos = _arquivos_do_cadastro() if arquivos is None else arquivos
         self.lido, self.falha, self.avisos = lido, falha or {}, avisos
+        self.antes, self.levanta = list(antes or []), levanta or {}
         self.chamadas: list[tuple[str, ...]] = []
         self.ambientes: list[dict[str, str]] = []
         self.chave_no_disco: list[str] = []
@@ -84,6 +95,9 @@ class GitFalso:
         if passo in self.falha:
             codigo, escrito = self.falha[passo]
             return codigo, "", escrito
+        if passo == "fetch" and self.antes:
+            codigo, escrito = self.antes.pop(0)
+            return codigo, "", escrito
         if passo == "init":
             (Path(argumentos[-1]) / ".git").mkdir(parents=True)
             (Path(argumentos[-1]) / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
@@ -92,13 +106,24 @@ class GitFalso:
                 arquivo = Path(argumentos[1]) / nome
                 arquivo.parent.mkdir(parents=True, exist_ok=True)
                 arquivo.write_text(texto, encoding="utf-8")
-        elif passo == "rev-parse":
+        if passo in self.levanta:
+            # Depois de escrever: a interrupção chega com a pasta e, no checkout, com os arquivos no disco.
+            raise self.levanta[passo]
+        if passo == "rev-parse":
             return 0, f"{self.lido}\n", self.avisos
         return 0, "", self.avisos
 
     @property
     def passos(self) -> list[str]:
         return [next(p for p in ("init", "fetch", "checkout", "rev-parse") if p in c) for c in self.chamadas]
+
+
+@pytest.fixture(autouse=True)
+def esperas(monkeypatch) -> list[float]:
+    """As esperas entre as tentativas da busca, anotadas no lugar de dormir."""
+    anotadas: list[float] = []
+    monkeypatch.setattr(alfinete.time, "sleep", anotadas.append)
+    return anotadas
 
 
 @pytest.fixture
@@ -250,10 +275,27 @@ def test_a_busca_usa_so_o_repositorio_e_o_commit_do_alfinete(tmp_path: Path):
         assert "chave-de-mentira" not in ssh
 
 
+# As impressões digitais SHA256 das chaves do github.com, como o GitHub as publica ("GitHub's SSH key fingerprints",
+# na documentação dele). É a segunda escrita das mesmas três chaves: um caractere trocado em HOSTS_DO_GITHUB muda a
+# impressão.
+IMPRESSOES_DO_GITHUB = {
+    "ssh-ed25519": "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+    "ecdsa-sha2-nistp256": "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+    "ssh-rsa": "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s",
+}
+
+
 def test_as_chaves_do_github_fixadas_sao_as_tres_do_github_com():
     assert len(alfinete.HOSTS_DO_GITHUB) == 3
     assert [l.split()[:2] for l in alfinete.HOSTS_DO_GITHUB] == [
         ["github.com", "ssh-ed25519"], ["github.com", "ecdsa-sha2-nistp256"], ["github.com", "ssh-rsa"]]
+    impressoes = {}
+    for linha in alfinete.HOSTS_DO_GITHUB:
+        # Três campos, sem comentário no fim: o que o ssh lê é exatamente o que a impressão confere.
+        _, tipo, chave = linha.split(" ")
+        resumo = hashlib.sha256(base64.b64decode(chave, validate=True)).digest()
+        impressoes[tipo] = "SHA256:" + base64.b64encode(resumo).decode("ascii").rstrip("=")
+    assert impressoes == IMPRESSOES_DO_GITHUB
 
 
 @pytest.mark.parametrize("passo", ["init", "fetch", "checkout"])
@@ -278,6 +320,87 @@ def test_falha_do_git_vira_causa_fixa_e_nao_sobra_nada(tmp_path: Path, passo: st
     _sem_nome(str(erro.value))
     assert git.passos[-1] == passo and "rev-parse" not in git.passos
     # Nem a pasta do cadastro, nem a da chave.
+    assert list(destino.parent.iterdir()) == []
+
+
+# O que o ssh e o git escrevem quando a rede falha, e a causa fixa de cada um.
+DE_REDE = [
+    ("ssh: Could not resolve hostname github.com: Temporary failure in name resolution", "o github.com não respondeu"),
+    ("ssh: connect to host github.com port 22: Connection timed out", "o github.com não respondeu"),
+    ("ssh: connect to host github.com port 22: Connection refused", "o github.com não respondeu"),
+    ("ssh: connect to host github.com port 22: Network is unreachable", "o github.com não respondeu"),
+    ("ssh: connect to host github.com port 22: No route to host", "o github.com não respondeu"),
+    ("Connection reset by 140.82.112.3 port 22", "a conexão com o github.com caiu"),
+    ("kex_exchange_identification: Connection closed by remote host", "a conexão com o github.com caiu"),
+    ("fatal: the remote end hung up unexpectedly", "a conexão com o github.com caiu"),
+]
+
+
+@pytest.mark.parametrize(("escrito", "causa"), DE_REDE)
+def test_falha_de_rede_no_fetch_e_tentada_de_novo_e_a_busca_fecha(tmp_path: Path, esperas, escrito: str, causa: str):
+    destino = tmp_path / "temp" / "geo-cadastro"
+    git = GitFalso(antes=[(128, escrito), (128, escrito)])
+    assert alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, git=git, ambiente={}) == 3
+    # O init e o checkout rodam uma vez só; só o fetch se repete, na mesma pasta e com a mesma chave.
+    assert git.passos == ["init", "fetch", "fetch", "fetch", "checkout", "rev-parse"]
+    assert esperas == list(alfinete.ESPERAS_DA_BUSCA) == [5, 20]
+    assert len(set(git.chave_no_disco)) == 1 and git.chamadas[1] == git.chamadas[2] == git.chamadas[3]
+    assert sorted(p.name for p in destino.iterdir()) == sorted(_arquivos_do_cadastro())
+    assert [p.name for p in destino.parent.iterdir()] == ["geo-cadastro"]
+
+
+def test_a_busca_que_da_certo_de_primeira_nao_espera(tmp_path: Path, esperas):
+    destino = tmp_path / "temp" / "geo-cadastro"
+    assert alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, git=GitFalso(), ambiente={}) == 1
+    assert esperas == []
+
+
+@pytest.mark.parametrize(("escrito", "causa"), DE_REDE)
+def test_falha_de_rede_que_nao_passa_para_na_ultima_tentativa(tmp_path: Path, esperas, escrito: str, causa: str):
+    assert alfinete.TENTATIVAS_DA_BUSCA == 3 and len(alfinete.ESPERAS_DA_BUSCA) == alfinete.TENTATIVAS_DA_BUSCA - 1
+    destino, git = tmp_path / "temp" / "geo-cadastro", GitFalso(falha={"fetch": (128, escrito)})
+    with pytest.raises(ErroAlfinete) as erro:
+        alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, git=git, ambiente={})
+    assert str(erro.value) == f"o cadastro das marcas não foi buscado: {causa}"
+    assert git.passos == ["init", "fetch", "fetch", "fetch"] and esperas == [5, 20]
+    assert list(destino.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("escrito", [
+    "git@github.com: Permission denied (publickey).",
+    "ERROR: Repository not found.\nfatal: Could not read from remote repository.",
+    # A recusa do GitHub que também derruba a conexão: vale a causa dela, que vem antes na lista.
+    "fatal: remote error: upload-pack: not our ref " + COMMIT + "\nfatal: the remote end hung up unexpectedly",
+    "Host key verification failed.\nfatal: Could not read from remote repository.",
+    "error: qualquer outra coisa",
+    "",
+])
+def test_falha_que_nao_e_de_rede_nao_e_tentada_de_novo(tmp_path: Path, esperas, escrito: str):
+    destino, git = tmp_path / "temp" / "geo-cadastro", GitFalso(falha={"fetch": (128, escrito)})
+    with pytest.raises(ErroAlfinete) as erro:
+        alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, git=git, ambiente={})
+    assert "não respondeu" not in str(erro.value) and "caiu" not in str(erro.value)
+    assert git.passos == ["init", "fetch"] and esperas == []
+
+
+@pytest.mark.parametrize("passo", ["init", "checkout"])
+def test_so_o_fetch_e_tentado_de_novo(tmp_path: Path, esperas, passo: str):
+    # O init e o checkout não falam com a rede: o mesmo texto neles não vale outra tentativa.
+    destino = tmp_path / "temp" / "geo-cadastro"
+    git = GitFalso(falha={passo: (128, "ssh: connect to host github.com port 22: Connection timed out")})
+    with pytest.raises(ErroAlfinete, match="o github.com não respondeu"):
+        alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, git=git, ambiente={})
+    assert git.passos.count(passo) == 1 and git.passos[-1] == passo and esperas == []
+
+
+@pytest.mark.parametrize("passo", ["init", "fetch", "checkout", "rev-parse"])
+@pytest.mark.parametrize("interrupcao", [KeyboardInterrupt, SystemExit, RecursionError])
+def test_interrupcao_no_meio_da_busca_nao_deixa_chave_nem_cadastro(tmp_path: Path, passo: str, interrupcao):
+    # Cancelar o job no meio da busca: nem a pasta do cadastro, já com os arquivos no checkout, nem a da chave.
+    destino, git = tmp_path / "temp" / "geo-cadastro", GitFalso(levanta={passo: interrupcao()})
+    with pytest.raises(interrupcao):
+        alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, git=git, ambiente={})
+    assert git.passos[-1] == passo
     assert list(destino.parent.iterdir()) == []
 
 
@@ -328,14 +451,40 @@ def test_sem_git_na_maquina_a_busca_falha_fechada(tmp_path: Path, monkeypatch):
     assert list(destino.parent.iterdir()) == []
 
 
-def test_git_que_demora_demais_falha_fechada(tmp_path: Path, monkeypatch):
+def test_git_que_demora_demais_falha_fechada(tmp_path: Path, monkeypatch, esperas):
+    prazos = []
+
     def demora(comando, **opcoes):
+        prazos.append(opcoes["timeout"])
         raise subprocess.TimeoutExpired(comando, opcoes["timeout"])
     monkeypatch.setattr(subprocess, "run", demora)
     destino = tmp_path / "temp" / "geo-cadastro"
     with pytest.raises(ErroAlfinete, match="o github.com não respondeu"):
         alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, ambiente={})
     assert list(destino.parent.iterdir()) == []
+    # O prazo vai ao git de verdade: sem ele, um git parado seguraria o job até o tempo limite do job.
+    assert prazos == [alfinete.PRAZO_GIT] == [120] and esperas == []
+
+
+def test_o_git_de_verdade_recebe_prazo_e_nao_le_o_terminal_e_o_fetch_parado_e_tentado_de_novo(tmp_path: Path,
+                                                                                               monkeypatch, esperas):
+    chamadas = []
+
+    def roda(comando, **opcoes):
+        chamadas.append((comando[0], next(p for p in ("init", "fetch") if p in comando), opcoes))
+        if "fetch" in comando:
+            raise subprocess.TimeoutExpired(comando, opcoes["timeout"])
+        Path(comando[-1]).mkdir(parents=True)
+        return subprocess.CompletedProcess(comando, 0, b"", b"")
+    monkeypatch.setattr(subprocess, "run", roda)
+    destino = tmp_path / "temp" / "geo-cadastro"
+    with pytest.raises(ErroAlfinete, match="o github.com não respondeu"):
+        alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, ambiente={})
+    assert [(c[0], c[1]) for c in chamadas] == [("git", "init"), *[("git", "fetch")] * alfinete.TENTATIVAS_DA_BUSCA]
+    for _, _, opcoes in chamadas:
+        assert opcoes["timeout"] == alfinete.PRAZO_GIT and opcoes["stdin"] == subprocess.DEVNULL
+        assert opcoes["capture_output"] is True and opcoes["check"] is False
+    assert esperas == [5, 20] and list(destino.parent.iterdir()) == []
 
 
 _GIT = shutil.which("git")
@@ -450,6 +599,68 @@ def test_na_main_com_alfinete_e_sem_chave_para_sem_cair_para_a_pasta_publica(tmp
     assert erro == "erro: falta a chave de leitura do cadastro (GEO_CADASTRO_CHAVE)\n"
     # A pasta não nasce: um passo seguinte que a achasse vazia rodaria só com a marca pública.
     assert not destino.exists()
+
+
+def test_a_busca_que_precisou_de_outra_tentativa_diz_qual_no_log(tmp_path: Path, publica: Path, com_alfinete: Path,
+                                                                 esperas):
+    destino = tmp_path / "temp" / "geo-cadastro"
+    git = GitFalso(antes=[(128, "ssh: connect to host github.com port 22: Connection timed out")])
+    codigo, saida, erro, _ = _rodar(destino, git, GITHUB_REF=MAIN, **{alfinete.VARIAVEL_CHAVE: CHAVE})
+    assert (codigo, erro) == (0, "")
+    assert saida == ("cadastro das marcas: 1 em config/geo e 2 no cadastro privado "
+                     f"(commit {COMMIT[:12]} do alfinete, na tentativa 2 da busca)\n")
+    assert git.passos == ["init", "fetch", "fetch", "checkout", "rev-parse"] and esperas == [5]
+
+
+def test_falha_de_rede_esgotada_na_main_sai_com_1_e_sem_pasta(tmp_path: Path, publica: Path, com_alfinete: Path, esperas):
+    destino = tmp_path / "temp" / "geo-cadastro"
+    git = GitFalso(falha={"fetch": (255, "kex_exchange_identification: Connection closed by remote host")})
+    codigo, saida, erro, _ = _rodar(destino, git, GITHUB_REF=MAIN, **{alfinete.VARIAVEL_CHAVE: CHAVE})
+    assert (codigo, saida) == (1, "")
+    assert erro == "erro: o cadastro das marcas não foi buscado: a conexão com o github.com caiu\n"
+    assert git.passos.count("fetch") == 3 and esperas == [5, 20] and list(destino.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("interrupcao", [KeyboardInterrupt, RecursionError])
+@pytest.mark.parametrize("origem", ["alfinete", "vazio"])
+def test_conferencia_interrompida_nao_deixa_o_cadastro_no_disco(tmp_path: Path, publica: Path, monkeypatch, interrupcao,
+                                                                origem: str):
+    # A interrupção e o erro que ninguém previu, na conferência: a pasta a mais não fica para o passo seguinte.
+    texto = f'repositorio = "{REPOSITORIO}"\ncommit = "{COMMIT}"\n' if origem == "alfinete" else 'repositorio = ""\ncommit = ""\n'
+    _alfinetar(tmp_path, monkeypatch, texto)
+
+    def interrompe(_):
+        raise interrupcao()
+    monkeypatch.setattr(alfinete, "conferir_cadastro", interrompe)
+    destino = tmp_path / "temp" / "geo-cadastro"
+    with pytest.raises(interrupcao):
+        alfinete.preparar(destino, {"GITHUB_REF": MAIN, alfinete.VARIAVEL_CHAVE: CHAVE if origem == "alfinete" else ""},
+                          io.StringIO(), git=GitFalso())
+    assert not destino.exists() and list(destino.parent.iterdir()) == []
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_erro_nao_previsto_na_linha_de_comando_sai_sem_a_mensagem_da_excecao(tmp_path: Path, publica: Path,
+                                                                             sem_alfinete: Path, monkeypatch, capsys):
+    # ``python -m motim_crawler.geo.alfinete``, como o passo "cadastro" chama. O traceback do Python terminaria com a
+    # mensagem da exceção, que pode trazer o nome de uma marca: o log é público.
+    def explode(*_, **__):
+        # Nenhum dos tipos que a leitura do alfinete já trata (OSError, texto ou TOML inválido).
+        try:
+            raise KeyError(PRIVADAS[0])
+        except KeyError as exc:
+            raise RuntimeError(f"negado em {PRIVADAS[1]}.toml") from exc
+    monkeypatch.setattr(alfinete.tomllib, "loads", explode)
+    monkeypatch.setattr(sys, "argv", ["alfinete", "--destino", str(tmp_path / "temp" / "geo-cadastro")])
+    with pytest.raises(SystemExit) as fim:
+        runpy.run_module("motim_crawler.geo.alfinete", run_name="__main__")
+    assert fim.value.code == 1
+    lido = capsys.readouterr()
+    assert lido.out == ""
+    assert lido.err.startswith("erro não previsto: RuntimeError, causada por KeyError (")
+    assert "Traceback" not in lido.err and "negado" not in lido.err
+    _sem_nome(lido.err)
+    assert not (tmp_path / "temp" / "geo-cadastro").exists()
 
 
 def test_busca_que_falha_na_main_sai_com_1_e_sem_pasta(tmp_path: Path, publica: Path, com_alfinete: Path):
