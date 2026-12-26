@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
 > Última atualização: 26/12/2026, módulo Coleta de notícias (MOT-533): seção "Coleta de notícias" e a linha dela em "Segurança".
+> 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
 > 25/12/2026, módulo Blog (MOT-584): seção "Blog" e a linha dele em "Segurança".
 > 24/12/2026, módulo Sinais (MOT-558): a tela lê `cockpit.ler_sinais`; seção "Segurança".
 > 24/12/2026, a lista completa do que a conta logada executa no banco (MOT-512); seção "Segurança".
@@ -23,6 +24,7 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
   - **Links de PR, escrita só do curador**, ainda sem tela: `clipping.definir_setor()`, `definir_setor_do_cliente()`, `definir_tier_veiculo()`, `definir_tier_setor()` e `definir_tier_cliente()` (`saas_clipping_4`).
   - **Blog**, leitura e escrita do membro: só as funções do esquema `blog` (`saas_blog_1` e `saas_blog_2`, MOT-584) e o balde privado `blog-imagens`, em que o membro lê e inclui. Nenhuma delas publica: a tela deixa um pedido na fila.
   - **Coleta de notícias**, leitura e escrita por nível: só as funções do esquema `coleta` (`saas_coleta_1` em diante, MOT-533). O acesso é uma lista própria, porque o módulo guarda nome de prospect: nível 1 lê, 2 pede e para, 3 autoriza gasto. Ser membro do SaaS não basta.
+  - **Porta-vozes**, leitura e escrita do membro: as sete funções do esquema `eventos` (`saas_eventos_1`, P-MOT-28). Quem não é membro recebe 42501 também na leitura, e não uma lista vazia.
   - Para quem não é membro, as leituras de `geo` e `clipping` e a `cockpit.ler_sinais()` (`saas_sinais_1`, MOT-556) devolvem zero linhas e as escritas recusam com 42501.
 - A exceção é o chat do Cockpit (MOT-552): a pergunta vai para a Edge Function `cockpit-chat` com o login do membro, e o histórico é lido direto de `saas.chat_conversas`, `saas.chat_mensagens` e `saas.chat_uso`, que o membro só pode ler (migração `saas_chat_1`, MOT-539). A resposta do modelo aparece como texto puro, sem link nem imagem, e nada do chat vai para o console, o endereço ou o armazenamento do navegador.
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
@@ -107,6 +109,19 @@ O time pede um estudo de marca, vê o custo, autoriza o gasto, acompanha a busca
 - **Corrigir um pedido** cria um estudo novo e cancela o antigo, só se ele ainda não começou.
 - **Nome de marca é sigilo:** não vai para o endereço, o título da aba, o console nem o armazenamento do navegador.
 - **Endereços:** `/coleta`, `/coleta/31` (estudo), `/coleta/novo`, `/coleta/novo/31` (um igual) e `/coleta/corrigir/31`.
+
+## Porta-vozes: agenda de eventos (P-MOT-28)
+
+O atendimento procura eventos no Brasil em que os executivos dos clientes possam palestrar e vê por onde se entra em cada um. Código em `src/eventos/`; frases em `src/eventos/textos.json`; as regras, sem React, em `regras.ts`.
+
+- **Precisa do banco.** O módulo só funciona com a `saas_eventos_1` aplicada e o esquema `eventos` em "Exposed schemas" no Supabase. Antes disso, a tela diz que a agenda ainda não está ligada, e o resto do app segue igual. Os eventos entram pela carga, que não fica neste repositório.
+- **Nulo é "não encontrado".** Nunca aparece como zero nem como campo em branco. Coluna que não veio, ou veio com outro tipo, é erro de formato: a tela avisa e não mostra nada.
+- **Erro de leitura é erro.** A agenda vazia só aparece quando o banco respondeu com nenhuma linha.
+- **A correção manda só o campo que mudou.** Duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu.
+- **Repetido.** O banco recusa o mesmo nome na mesma data e cidade, e a tela leva até o que já existe. Antes disso, ao escrever o nome, a tela mostra os eventos de nome parecido, sem impedir de gravar.
+- **Acompanhados.** Até 30, o teto do banco. A releitura semanal deles é outra parte do projeto e ainda não está ligada.
+- **Tamanho.** A base tem perto de 1.850 eventos: a leitura vai em páginas, e a tabela mostra 100 por vez.
+- **Endereços:** `/porta-vozes`, `/porta-vozes/novo`, `/porta-vozes/excluidos`, `/porta-vozes/12` (ficha) e `/porta-vozes/12/corrigir`.
 
 ## Publicação (MOT-421)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import geo_falso as falso
@@ -12,6 +13,7 @@ import pytest
 from motim_crawler.geo import coleta, leitura, rodadas
 from motim_crawler.geo.__main__ import (SAIDA_ARGUMENTO, SAIDA_FALHA, SAIDA_OK, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR,
                                         main)
+from motim_crawler.geo.config import CAMINHO_PADRAO, carregar_config
 from motim_crawler.geo.pool import carregar_pool
 from motim_crawler.http import RespostaMalformada
 
@@ -338,7 +340,7 @@ def test_resposta_malformada_nao_repete_a_chamada_paga(ambiente):
     codigo, _, _ = ambiente("rodada", "--apply", "--limite", "1", transporte=transporte)
     assert transporte.chamadas("claude") == 1 and ambiente.esperas == [] and codigo == SAIDA_FALHA
     falhas, _ = rodadas.ler_falhas(ambiente.dados, RODADA)
-    assert [(l["desfecho"], l["detalhe"]) for l in falhas] == [(coleta.ERRO_INTERNO, "erro interno: RespostaMalformada")]
+    assert [(l["desfecho"], l["detalhe"]) for l in falhas] == [("erro", "resposta fora do padrão HTTP: BadStatusLine")]
 
 
 def test_resposta_malformada_depois_da_pausa_do_claude_tambem_nao_repete(ambiente):
@@ -349,7 +351,7 @@ def test_resposta_malformada_depois_da_pausa_do_claude_tambem_nao_repete(ambient
     codigo, _, _ = ambiente("rodada", "--apply", "--limite", "1", transporte=transporte)
     assert transporte.chamadas("claude") == 2 and ambiente.esperas == [] and codigo == SAIDA_FALHA
     falhas, _ = rodadas.ler_falhas(ambiente.dados, RODADA)
-    assert [(l["desfecho"], l["detalhe"]) for l in falhas] == [(coleta.ERRO_INTERNO, "erro interno: RespostaMalformada")]
+    assert [(l["desfecho"], l["detalhe"]) for l in falhas] == [("erro", "resposta fora do padrão HTTP: IncompleteRead")]
 
 
 def test_linha_de_falha_que_nao_foi_escrita_deixa_a_rodada_em_falha(ambiente, monkeypatch):
@@ -371,3 +373,67 @@ def test_linha_cortada_no_meio_de_um_caractere_e_so_ilegivel(tmp_path: Path):
     gravador.gravar({"marca": "acme", "prompt_id": "acme-02", "motor": "claude"})
     linhas, ilegiveis = rodadas.ler_rodada(tmp_path, RODADA)
     assert ilegiveis == 1 and [l["prompt_id"] for l in linhas] == ["acme-01", "acme-02"]
+
+
+# --- A resposta malformada conta para a parada do motor (MOT-538) ------------
+
+
+def _rodar_muitas(tmp_path: Path, relogio, motor: str, respostas: list, perguntas: int = 8):
+    """Uma pergunta por vez, com ``perguntas`` perguntas no pool. Devolve o transporte, o balanço e as falhas."""
+    pool = carregar_pool(falso.escrever_pool(tmp_path / "pools"))
+    molde = pool.ativos()[0]
+    pool = replace(pool, prompts=tuple(replace(molde, id=f"acme-{i:02d}") for i in range(1, perguntas + 1)))
+    config = replace(carregar_config(CAMINHO_PADRAO), paralelo=1)
+    transporte = falso.TransporteGeoFalso(**{motor: respostas})
+    balanco = coleta.rodar(coleta.planejar([pool], [config.motores[motor]], set()), rodada=RODADA, config=config,
+                           chaves={motor: falso.CHAVE_FALSA}, gravador=rodadas.Gravador(tmp_path / "dados", RODADA),
+                           transporte=transporte, relogio=relogio, dormir=lambda _s: None,
+                           falhas=rodadas.Gravador(tmp_path / "dados", RODADA, falhas=True))
+    falhas, _ = rodadas.ler_falhas(tmp_path / "dados", RODADA)
+    return transporte, balanco, falhas
+
+
+@pytest.mark.parametrize("motor", ["claude", "chatgpt", "perplexity", "gemini"])
+def test_malformada_em_sequencia_para_o_motor(motor, tmp_path, relogio):
+    """Cada chamada malformada pode ter sido cobrada: na terceira seguida o motor para, e as outras perguntas nem saem."""
+    transporte, balanco, falhas = _rodar_muitas(tmp_path, relogio, motor, [RespostaMalformada("BadStatusLine")] * 8)
+    assert transporte.chamadas(motor) == coleta.FALHAS_SEGUIDAS_MAX == 3
+    assert balanco.motores_parados[motor].startswith("3 perguntas seguidas sem resposta")
+    assert [l["desfecho"] for l in falhas] == ["erro"] * 3 + [coleta.PARADO] * 5
+    assert [l["tentativas"] for l in falhas[:3]] == [1, 1, 1]
+
+
+def test_resposta_boa_no_meio_zera_a_conta_das_malformadas(tmp_path, relogio):
+    torta = RespostaMalformada("IncompleteRead")
+    respostas = [torta, torta, falso.claude(), torta, torta, falso.claude(), torta, torta]
+    transporte, balanco, _ = _rodar_muitas(tmp_path, relogio, "claude", respostas)
+    assert transporte.chamadas("claude") == 8 and balanco.motores_parados == {} and balanco.gravadas == 2
+
+
+def test_malformada_na_retomada_guarda_o_que_a_primeira_chamada_custou(tmp_path, relogio):
+    pausa = falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=())
+    transporte, balanco, falhas = _rodar_muitas(
+        tmp_path, relogio, "claude", [pausa, RespostaMalformada("IncompleteRead")] * 8)
+    # Três perguntas, duas chamadas cada: a parte paga de cada uma está na linha de falha e no balanço.
+    assert transporte.chamadas("claude") == 6
+    for linha in falhas[:3]:
+        assert (linha["tokens_entrada"], linha["tokens_saida"], linha["buscas"]) == (9000, 600, 1)
+        assert (linha["custo_usd"], linha["custo_origem"]) == (pytest.approx(0.034), "estimado")
+    assert balanco.custo_sem_resposta == pytest.approx(3 * 0.034)
+
+
+def _com_meio_caractere(resposta):
+    """A mesma resposta com ``\\ud800`` no lugar de "Acme": JSON válido, que não se escreve em UTF-8."""
+    return replace(resposta, corpo=resposta.corpo.replace(b"Acme", b"\\ud800"))
+
+
+@pytest.mark.parametrize(("torta", "tipo"), [
+    (falso.gemini(citados=([1],)), "TypeError"),  # índice de fonte que veio como lista: quebra na leitura
+    (_com_meio_caractere(falso.gemini()), "UnicodeEncodeError"),  # quebra ao gravar a linha
+])
+def test_resposta_que_o_codigo_nao_le_ou_nao_grava_tambem_para_o_motor(torta, tipo, tmp_path, relogio):
+    """O 200 é JSON válido e a chamada foi paga, mas a pergunta fica sem resposta: na terceira seguida o motor para."""
+    transporte, balanco, falhas = _rodar_muitas(tmp_path, relogio, "gemini", [torta] * 8)
+    assert transporte.chamadas("gemini") == 3 and balanco.gravadas == 0
+    assert balanco.motores_parados["gemini"].endswith(f"a última: erro interno: {tipo}")
+    assert [l["desfecho"] for l in falhas] == [coleta.ERRO_INTERNO] * 3 + [coleta.PARADO] * 5

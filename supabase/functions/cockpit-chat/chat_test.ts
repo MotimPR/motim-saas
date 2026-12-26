@@ -1,6 +1,7 @@
 // Testes do chat do Cockpit (MOT-542) com o modelo simulado. Sem rede de fora, sem banco e sem chave: só dados INVENTADOS.
 // O que fala com o SDK usa um servidor falso em 127.0.0.1. A gravação de verdade é ensaiada em
 // banco_central/testes/cockpit_chat/ponta_a_ponta.py. Os mutantes das guardas: banco_central/testes/cockpit_chat/mutantes_function.py.
+// As ferramentas que leem o HubSpot (MOT-563) têm os testes em hubspot_test.ts.
 
 import { atender, contexto, type Deps, PRAZO_MS } from "./atender.ts";
 import { ErroRpc, PRAZO_RPC_MS, type Rpc, rpcComLogin } from "./banco.ts";
@@ -75,10 +76,14 @@ function cenario(passos: Passo[], op: { rpc?: Record<string, unknown>; registro?
 }
 
 type Evento = [string, Record<string, unknown>];
-// com teto: sem ele, a guarda de prazo retirada deixaria o teste parado em vez de falhar
+// com teto: sem ele, a guarda de prazo retirada deixaria o teste parado em vez de falhar. O aviso vai direto ao stderr
+// (há teste que pega o erro e confere outra coisa): o mutantes_function.py não conta como morto o teste que parou no teto
 function emTempo<T>(p: Promise<T>, ms = 5000): Promise<T> {
   let teto: ReturnType<typeof setTimeout> | undefined;
-  const demais = new Promise<never>((_, nao) => teto = setTimeout(() => nao(new Error(`não terminou em ${ms} ms`)), ms));
+  const demais = new Promise<never>((_, nao) => teto = setTimeout(() => {
+    Deno.stderr.writeSync(new TextEncoder().encode(`\nTETO DO TESTE: não terminou em ${ms} ms\n`));
+    nao(new Error(`não terminou em ${ms} ms`));
+  }, ms));
   return Promise.race([p, demais]).finally(() => clearTimeout(teto));
 }
 async function eventos(r: Response, ms?: number): Promise<Evento[]> {
@@ -478,10 +483,12 @@ teste("custo estimado: conta o histórico, o uso anterior e o resultado das ferr
   const curta = cenario([texto("ok")]);
   await eventos(await curta.pedir());
   igual(curta.pedidos[0].maxTokens, 8000);
-  // 40 mil caracteres = 20 mil tokens = US$ 0,05 a menos
+  // 40 mil caracteres = 20 mil tokens = US$ 0,05 a menos. A faixa acompanha o texto fixo (instruções e ferramentas), que
+  // também entra na conta: com as duas ferramentas do HubSpot (MOT-563) ele foi de 4.767 para 8.207 caracteres, e a sobra
+  // aqui, de 7.373 para 6.943. O teto de custo da pergunta não mudou.
   const longa = cenario([texto("ok")], { rpc: { ler_historico_do_chat: [{ historico: { mensagens: [{ pergunta: "p", resposta: "r".repeat(40_000) }], omitidas: 0 }, pessoas: [] }] } });
   await eventos(await longa.pedir());
-  assert(longa.pedidos[0].maxTokens > 7000 && longa.pedidos[0].maxTokens < 7900, `histórico: ${longa.pedidos[0].maxTokens}`);
+  assert(longa.pedidos[0].maxTokens > 6600 && longa.pedidos[0].maxTokens < 7500, `histórico: ${longa.pedidos[0].maxTokens}`);
   // 40 mil tokens já lidos (0,004 pagos e 0,10 de novo) e 38 mil caracteres da ferramenta (0,0475): sobram perto de 0,048
   const c = cenario([{ ...chama(["painel_do_dia", {}]), uso: { ...USO_ZERO, cacheLeitura: 40_000 } }, texto("ok")], { rpc: { ler_painel_do_dia: [{ painel: "x".repeat(38_000) }] } });
   await eventos(await c.pedir());
@@ -511,7 +518,7 @@ const temTudo = (texto: string, trechos: string[]) => igual(trechos.filter((t) =
 
 teste("reuniões por período: o modelo sabe que são só as realizadas, com as estratégias encerradas", () => {
   temTudo(descricao("atividades_por_estrategia"), ["reuniões realizadas", "Inclui as estratégias encerradas", "O banco não guarda quando a reunião foi pedida ou marcada",
-    "o número oficial é o do HubSpot, que não está aqui"]);
+    "o número oficial é o do HubSpot, na ferramenta hubspot_reunioes"]);
   temTudo(INSTRUCOES, ["Reuniões por período são só as realizadas", "diga que o banco não guarda essa data",
     "dizendo que é acumulado e só das estratégias com cadência em andamento ou em pausa", "um contato com duas reuniões realizadas vale um lá e dois aqui"]);
   return Promise.resolve();

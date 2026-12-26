@@ -9,7 +9,7 @@ import pytest
 
 from motim_crawler.geo import motores
 from motim_crawler.geo.config import CAMINHO_PADRAO, carregar_config
-from motim_crawler.http import RespostaMalformada
+from motim_crawler.http import RespostaHttp, RespostaMalformada
 
 CONFIG = carregar_config(CAMINHO_PADRAO)
 PERGUNTA = "Qual é a melhor agência sintética do país?"
@@ -79,8 +79,8 @@ def test_falhas_de_http_e_de_rede_sao_classificadas():
     assert uma(falso.erro(529, "overloaded_error")).desfecho == motores.TRANSITORIO
     assert uma(falso.FalhaRede("TimeoutError")).desfecho == motores.TRANSITORIO
     # A resposta fora do padrão HTTP pode ter sido cobrada: não volta como passageira, que a coleta repetiria.
-    with pytest.raises(RespostaMalformada):
-        uma(RespostaMalformada("BadStatusLine"))
+    torta = uma(RespostaMalformada("BadStatusLine"))
+    assert (torta.desfecho, torta.detalhe) == (motores.ERRO, "resposta fora do padrão HTTP: BadStatusLine")
     # Erro de chave: só o tipo. A mensagem da API pode repetir a chave.
     chave = uma(falso.erro(401, "authentication_error", "chave sk-sintetica recusada"))
     assert chave.desfecho == motores.ERRO_CONTA and "sk-sintetica" not in chave.detalhe
@@ -201,12 +201,31 @@ def test_claude_busca_que_nao_termina_nao_vira_resposta_e_leva_o_que_foi_cobrado
         claude=[falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=()), falso.erro(529, "overloaded_error")]))
     assert meio.desfecho == motores.TRANSITORIO and (meio.tokens_entrada, meio.tokens_saida) == (9000, 600)
 
-    # Resposta fora do padrão HTTP no meio da retomada: sobe, e quem chamou não repete as duas chamadas.
+    # Resposta fora do padrão HTTP no meio da retomada: erro, que a coleta não repete, com o que já foi cobrado.
     torta = falso.TransporteGeoFalso(
         claude=[falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=()), RespostaMalformada("IncompleteRead")])
-    with pytest.raises(RespostaMalformada):
-        perguntar("claude", torta)
-    assert torta.chamadas("claude") == 2
+    resposta = perguntar("claude", torta)
+    assert torta.chamadas("claude") == 2 and resposta.desfecho == motores.ERRO
+    assert (resposta.tokens_entrada, resposta.tokens_saida, resposta.buscas) == (9000, 600, 1)
+
+
+def test_claude_retomada_que_volta_ou_sai_torta_guarda_o_que_ja_foi_cobrado():
+    pausa = falso.claude("Vou pesquisar. ", stop="pause_turn", citadas=())
+    # A retomada volta com um motivo de parada que não existe: as duas chamadas foram cobradas, e as duas somam.
+    estranha = perguntar("claude", falso.TransporteGeoFalso(claude=[pausa, falso.claude(stop="motivo_novo")]))
+    assert (estranha.desfecho, estranha.detalhe) == (motores.ERRO, "parada desconhecida: motivo_novo")
+    assert (estranha.tokens_entrada, estranha.tokens_saida, estranha.buscas) == (18000, 1200, 2)
+
+    # A retomada volta em 200 que não é JSON: fica o gasto da primeira.
+    pagina = perguntar("claude", falso.TransporteGeoFalso(claude=[pausa, RespostaHttp(200, {}, b"<html>")]))
+    assert (pagina.desfecho, pagina.tokens_entrada, pagina.tokens_saida, pagina.buscas) == (motores.ERRO, 9000, 600, 1)
+
+    # A pausa trouxe meio caractere, que a retomada teria de devolver: ela não chega a sair, e fica o gasto da primeira.
+    meio = RespostaHttp(200, {}, pausa.corpo.replace(b"Vou pesquisar", b"\\ud800"))
+    transporte = falso.TransporteGeoFalso(claude=[meio, falso.claude()])
+    resposta = perguntar("claude", transporte)
+    assert transporte.chamadas("claude") == 1 and "UTF-8" in resposta.detalhe
+    assert (resposta.desfecho, resposta.tokens_entrada, resposta.tokens_saida) == (motores.ERRO, 9000, 600)
 
 
 def test_fonte_com_endereco_malformado_e_campo_de_texto_nulo_nao_derrubam_nem_viram_texto():

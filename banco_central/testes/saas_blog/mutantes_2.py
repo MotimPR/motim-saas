@@ -7,7 +7,8 @@ que aborta o ensaio ou que morre só em outro caso conta como erro do teste. No 
 de passar em tudo.
 As regras do Storage têm duas camadas, e cada uma tem os seus mutantes: os das regras que abrem morrem no s2, no s3 ou no
 s7 (que roda sem as restritivas), e os das restritivas morrem no s5 (que roda com uma regra larga de outro módulo). Os da
-operação que a API informa morrem no s8, e os do cadastro do bucket, no s9.
+operação que a API informa morrem no s8, e os do cadastro do bucket, no s9. O que tira o tratamento do valor nulo da operação
+só morre no x3, que roda numa sessão nova.
 """
 
 import os
@@ -157,6 +158,8 @@ M = [
     ("nome com texto de 19 algarismos", "s3", [(NOME, NOME.replace("{0,17}", "{0,18}"))]),
     # só o envio direto inclui (o s8 troca a operação que a API informa)
     ("inclui sem olhar a operação", "s8", [(SO_O_DIRETO, "")]),
+    ("inclui em sessão que nunca definiu a operação", "x3", [(SO_O_DIRETO, SO_O_DIRETO.replace(
+        "coalesce(current_setting('storage.operation', true), '')", "current_setting('storage.operation', true)"))]),
     ("inclui sem operação informada", "s8", [(DIRETO, DIRETO.replace("'object.upload')", "'object.upload', '')"))]),
     ("o link de envio assinado inclui", "s8", aceita("storage.object.sign_upload_url")),
     ("a cópia inclui", "s8", aceita("storage.object.copy")),

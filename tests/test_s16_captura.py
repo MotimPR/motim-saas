@@ -12,7 +12,7 @@ import pytest
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, transporte_urllib
 from motim_crawler.s16.__main__ import CONFIG, main, vaga_do_lote
 from motim_crawler.s16.regra import classifica, nivel
-from motim_crawler.s16.solides import Solides, post_urllib
+from motim_crawler.s16.solides import Solides, cabem, post_urllib
 
 HOJE = date(2026, 12, 24)
 # O urllib de verdade, guardado antes de a conftest trocá-lo
@@ -28,18 +28,31 @@ REDE = [(a, n, getattr(a, n)) for a, n in ((urllib.request.OpenerDirector, "open
     ("PR Manager", "comunicacao"), ("Produtor de Conteúdo", "conteudo"), ("Content Designer", "conteudo"), ("Social Media", "conteudo"),
     ("Analista de Mídias Sociais", "conteudo"), ("Redes sociais", "conteudo"), ("Redatora Sênior", "conteudo"), ("Copywriter", "conteudo"),
     ("Jornalista", "conteudo"), ("Assistente Editorial", "conteudo"), ("Marketing e Trade Marketing", "marketing"),
-    ("Relações-Públicas", "comunicacao"), ("Social-Media", "conteudo"), ("Analista Sênior de PR", "comunicacao"), ("Analista Sr. PR", "comunicacao"),
+    ("Relações-Públicas", "comunicacao"), ("Social-Media", "conteudo"), ("Analista Sênior de PR", "comunicacao"), ("Analista Jr. de RP", "comunicacao"),
     ("Coordenador(a) de RP", "comunicacao"), ("Coordenadora (o) de RP", "comunicacao"), ("Analista de PR e Eventos", "comunicacao"), ("E-mail-Marketing", "marketing"),
     ("Comunicação, Marca e Eventos", "comunicacao"), ("Conteúdo e Marca", "conteudo"),
+    # As grafias decididas em 24/12
+    ("Publicitário", "marketing"), ("Publicitária Pleno", "marketing"), ("Gerente de Marcas", "marketing"), ("Endomarketing", "comunicacao"),
+    ("Analista de Endomarketing", "comunicacao"), ("Social Mídia", "conteudo"), ("Social Mídias Jr", "conteudo"), ("Analista de Marketing - Marca Própria", "marketing"),
+    ("Analista de RH e Marketing", "marketing"), ("Analista de RH, Marketing e Endomarketing", "marketing"), ("Advogado Redator de Conteúdo", "conteudo"),
+    # Com "de", a sigla no fim é o lugar da vaga
+    ("Analista de PR, SP", "comunicacao"), ("Assessor de RP, SP", "comunicacao"), ("Analista de PR - São Paulo", "comunicacao"), ("Auxiliar de RP", "comunicacao"),
+    ("Consultora de PR", "comunicacao"), ("Analista PR", "comunicacao"), ("Gerente RP", "comunicacao"),
     # 4.2, o que não conta
     ("Analista de Trade Marketing", "parece_mas_nao_e"), ("Promotor de Marca", "ponto_de_venda"), ("Conteudista médico", "aula"),
     ("Conteudista de farmácia", "aula"), ("Professor de Marketing", "aula"), ("Instrutora de Marketing", "aula"),
     ("Designer de Comunicação Visual", "parece_mas_nao_e"), ("Instalador de comunicação de dados", "parece_mas_nao_e"), ("Operador de Telemarketing", "sem_termo"), ("Técnico em Telecomunicações", "sem_termo"),
-    ("Vendedor PR", "sem_termo"), ("Analista de Vendas - Curitiba/PR", "sem_termo"), ("Analista PR/SC", "sem_termo"), ("Enfermeira - RP 454", "sem_termo"),
+    ("Vendedor PR", "sem_termo"), ("Analista de Vendas - Curitiba/PR", "sem_termo"), ("Enfermeira - RP 454", "sem_termo"),
     ("Banco de Talentos - Marketing", "banco_de_talentos"), ("Marketing (cadastro reserva)", "banco_de_talentos"), ("TESTE marketing", "vaga_de_teste"),
     ("Analista de Trade-Marketing", "parece_mas_nao_e"), ("Tele-Marketing", "parece_mas_nao_e"), ("Operador de Tele Marketing", "parece_mas_nao_e"),
     ("Técnico em Tele-Comunicações", "parece_mas_nao_e"), ("Banco de Reserva - Marketing", "banco_de_talentos"), ("Marketing (banco reserva)", "banco_de_talentos"),
-    ("Gerente PR e SC", "sem_termo"), ("Gerente PR, SC e RS", "sem_termo"), ("Moderação de Conteúdo", "parece_mas_nao_e"), ("Content Moderator", "parece_mas_nao_e"),
+    ("Gerente PR e SC", "sem_termo"), ("Gerente PR, SC e RS", "sem_termo"), ("Gerente de PR e SC", "sem_termo"), ("Gerente de PR, SC e RS", "sem_termo"),
+    ("Analista de RP/SP", "sem_termo"), ("Analista PR/SC", "sem_termo"), ("Gerente PR, SC", "sem_termo"), ("Gerente-PR", "sem_termo"), ("Analista Jr PR", "sem_termo"),
+    ("Analista Sr. PR", "sem_termo"), ("Coordenador(a) PR", "sem_termo"), ("Coordenador (a) PR", "sem_termo"),
+    ("Analista de RH com foco em endomarketing", "parece_mas_nao_e"), ("Assistente de Recursos Humanos - Endomarketing", "parece_mas_nao_e"),
+    ("Representante Comercial - Marca Própria", "parece_mas_nao_e"), ("Comprador de Marcas Próprias", "parece_mas_nao_e"), ("Analista de Marcas e Patentes", "parece_mas_nao_e"),
+    ("Assistente de Registro de Marcas", "parece_mas_nao_e"), ("Advogado Redator", "parece_mas_nao_e"), ("Redator Jurídico", "parece_mas_nao_e"), ("Promotor de Marcas", "ponto_de_venda"),
+    ("Moderação de Conteúdo", "parece_mas_nao_e"), ("Content Moderator", "parece_mas_nao_e"),
 ])
 def test_regra_de_palavras(titulo, esperado):
     grupo, motivo = classifica(titulo)
@@ -54,6 +67,27 @@ def test_nivel_pelo_primeiro_cargo():
     assert [nivel(t) for t in titulos] == [9, 9, 9, 8, 8, 7, 7, 4, 4, 4, 4]
 
 
+@pytest.mark.parametrize(("titulo", "esperado"), [
+    # O setor depois do cargo não sobe o nível; sozinha, a área diz o cargo
+    ("Redator - Gerência de Comunicação", 4), ("Jornalista - Gerência de Imprensa", 4), ("Designer (Gerência de Marketing)", 4), ("Produtora de Conteúdo - Diretoria", 4),
+    ("Vaga para Coordenação de Marketing", 7), ("Oportunidade: Gerência de Marca", 8), ("Marketing (Coordenação)", 7), ("Marketing para a Diretoria", 4),
+    ("Redator Sênior - Gerência de Comunicação", 5),
+    # Estágio e aprendiz valem em qualquer lugar do título, menos quando são o assunto do cargo
+    ("Analista de Marketing (Estágio)", 0), ("Jovem Aprendiz - Marketing", 0), ("Marketing - Estagiária", 0), ("Coordenador de Estágio em Marketing", 7),
+])
+def test_nivel_pelo_cargo(titulo, esperado):
+    assert nivel(titulo) == esperado
+
+
+def test_estagio_aprendiz_e_auxiliar_contam_no_fim_da_fila():
+    """Decisão do Felipe, 25/12/2026. O banco dá os pontos da conta à vaga de nível mais alto."""
+    fim = ["Estágio em Marketing", "Aprendiz de Marketing", "Auxiliar de Marketing"]
+    frente = ["Analista de Marketing", "Analista Jr de Marketing", "Coordenação de Marketing", "Gerência de Marketing", "Marketing"]
+    assert all(classifica(t)[0] == "marketing" for t in fim + frente) and [nivel(t) for t in fim] == [0, 0, 1]
+    assert max(map(nivel, fim)) < min(map(nivel, frente))
+    assert vaga_do_lote(vaga(titulo="Estágio em Marketing"), hoje=HOJE, dias=90)[0]["nivel"] == 0
+
+
 def vaga(n=1, dias=1, **outros):
     return {"id": str(n), "titulo": "Analista de Marketing", "empresa": "Empresa Inventada", "local": "Curitiba/PR",
             "publicado_em": (HOJE - timedelta(days=dias)).isoformat(), "descricao": "fale com SENTINELA",
@@ -64,7 +98,11 @@ def vaga(n=1, dias=1, **outros):
     ({}, "no_lote"), ({"local": ""}, "no_lote"), ({"local": "Remoto/Remoto"}, "no_lote"), ({"publicado_em": ""}, "no_lote"), ({"dias": 90}, "no_lote"),
     ({"dias": 91}, "fora_do_prazo"), ({"dias": -1}, "data_ilegivel"), ({"publicado_em": "ontem"}, "data_ilegivel"), ({"local": "Lisboa/PT"}, "fora_do_brasil"),
     ({"local": "Curitiba"}, "local_ilegivel"), ({"local": "Curitiba - PR"}, "local_ilegivel"), ({"local": "/XX"}, "local_ilegivel"),
-    ({"link_candidatura": "https://solides.jobs/vacancies/1"}, "sem_pagina_publica"), ({"link_candidatura": "https://www.linkedin.com/in/x"}, "sem_pagina_publica"),
+    ({"local": "Curitiba/BR"}, "local_ilegivel"), ({"local": "Curitiba/br"}, "local_ilegivel"), ({"local": "Curitiba/Paraná"}, "local_ilegivel"),
+    ({"link_candidatura": "https://solides.jobs/vacancies/1"}, "link_de_outro_dominio"), ({"link_candidatura": "https://www.linkedin.com/in/x"}, "link_de_outro_dominio"),
+    ({"link_candidatura": "https://x.vagas.solides.com.br.exemplo.test/vaga/1"}, "link_de_outro_dominio"), ({"link_candidatura": ""}, "link_vazio"),
+    ({"link_candidatura": "https://x.vagas.solides.com.br/vaga/1/"}, "link_ilegivel"), ({"link_candidatura": "x.vagas.solides.com.br/vaga/1"}, "link_ilegivel"),
+    ({"titulo": ""}, "titulo_sem_letra"), ({"titulo": "123 - ?"}, "titulo_sem_letra"), ({"titulo": "", "dias": 91}, "fora_do_prazo"),
     ({"titulo": "Marketing: rh@empresa.invalid"}, "com_contato"), ({"titulo": "Marketing 41 99999-0000"}, "com_contato"), ({"titulo": "Contador"}, "sem_termo"),
     ({"local": "rh@empresa.invalid/PR"}, "com_contato"), ({"local": "www.empresa.invalid/PR"}, "com_contato"), ({"local": "Curitiba 2/PR"}, "com_contato"),
     ({"titulo": "Marketing linkedin.com/in/fulana-inventada"}, "com_contato"), ({"titulo": "Estágio em Marketing 2026-2027"}, "no_lote"),
@@ -72,6 +110,11 @@ def vaga(n=1, dias=1, **outros):
 ])
 def test_o_que_entra_no_lote(outros, motivo):
     assert vaga_do_lote(vaga(**outros), hoje=HOJE, dias=90)[1] == motivo
+
+
+@pytest.mark.parametrize("fim", ["com", "br", "net", "org", "io", "ly", "me", "in", "ee", "app", "link", "site"])
+def test_endereco_sem_www_e_contato(fim):
+    assert vaga_do_lote(vaga(titulo=f"Marketing exemplo.{fim}/x"), hoje=HOJE, dias=90)[1] == "com_contato"
 
 
 class Servico:
@@ -110,7 +153,7 @@ def roda(servico, *args, dormir=lambda s: None, **trocas):
 def test_simulacao_le_ate_o_prazo_e_mostra_so_contagens(tmp_path, capsys):
     s = Servico({"marketing": [[vaga(1), vaga(2, 80)], [vaga(3, 89), vaga(4, 91)], [vaga(5, 200)]], "mkt": [[vaga(1), vaga(6, titulo="Contador")]]})
     assert roda(s, "--saida", str(tmp_path)) == 0
-    assert s.lidos[:3] == [("marketing", 1), ("marketing", 2), ("mkt", 1)] and len(s.lidos) == 23
+    assert s.lidos[:3] == [("marketing", 1), ("marketing", 2), ("mkt", 1)] and len(s.lidos) == 26
     tela, texto = "".join(capsys.readouterr()), (tmp_path / "lote.json").read_text(encoding="utf-8")
     assert "Vagas diferentes lidas: 5" in tela and "no_lote: 3" in tela and "fora_do_prazo: 1" in tela
     assert not any(x in tela for x in ("Inventada", "inventada", "Analista", "Curitiba", "SENTINELA")) and "SENTINELA" not in texto
@@ -129,7 +172,7 @@ def test_pagina_fora_de_ordem_ou_no_ultimo_dia_do_prazo_nao_para_antes_do_fim(pr
 
 def test_so_os_campos_usados_saem_da_leitura():
     s = Servico({"marketing": [[vaga(1)]]})
-    lida = Solides("https://exemplo.test/busca", contato="ola@motim.cc", por_pagina=50, teto_paginas=5, get=s.get, post=s.post, dormir=lambda x: None).ler(["marketing"], hoje=HOJE, dias=90)
+    lida = Solides("https://exemplo.test/busca", contato="ola@motim.cc", por_pagina=50, teto_paginas=5, falta_maxima=0.1, get=s.get, post=s.post, dormir=lambda x: None).ler(["marketing"], hoje=HOJE, dias=90)
     assert "descricao" in vaga(1) and [set(v) for v in lida.vagas.values()] == [{"id", "titulo", "empresa", "local", "publicado_em", "link_candidatura"}]
 
 
@@ -166,7 +209,10 @@ def test_sem_contato_nenhum_pedido_sai(tmp_path):
     config.write_text(CONFIG.read_text(encoding="utf-8").replace("ola@motim.cc", "a definir"), encoding="utf-8")
     s = Servico({})
     assert roda(s, "--config", str(config)) == 7 and s.pedidos == 0
-    assert roda(s, "--config", str(tmp_path / "nao_existe.toml")) == 2
+    (tmp_path / "torto.toml").write_text("[solides", encoding="utf-8")
+    (tmp_path / "latin.toml").write_bytes("# configuração".encode("latin-1"))
+    for ruim in ("nao_existe.toml", "torto.toml", "latin.toml"):
+        assert roda(s, "--config", str(tmp_path / ruim)) == 2 and s.pedidos == 0
 
 
 def linha(tela, termo="marketing"):
@@ -177,17 +223,63 @@ def test_relatorio_mostra_recebidas_ao_lado_das_anunciadas(capsys):
     paginas = {"marketing": [[vaga(1), vaga(2)], [vaga(3), vaga(4)], [vaga(5)]], "mkt": [[vaga(1), vaga(6, 91)], [vaga(7, 95)]]}
     assert roda(Servico(paginas)) == 0
     tela = capsys.readouterr().out
-    assert linha(tela) == "| marketing | 3 | 5 | 5 | não |" and linha(tela, "mkt") == "| mkt | 1 | 2 | 3 | sim |"
-    assert roda(Servico(paginas, muda=lambda t, p: {"vagas": paginas[t][0]} if t == "marketing" else {})) == 0
-    assert linha(capsys.readouterr().out) == "| marketing | 3 | 2 | 5 | não |"  # repete sempre a primeira página
-    assert roda(Servico(paginas, muda=lambda t, p: {"vagas": []} if (t, p) == ("marketing", 3) else {})) == 0
-    assert linha(capsys.readouterr().out) == "| marketing | 3 | 4 | 5 | não |"  # a última veio vazia
+    assert linha(tela) == "| marketing | 3 | 5 | 5 | 0 | 5 | não |" and linha(tela, "mkt") == "| mkt | 1 | 2 | 2 | 0 | 3 | sim |"
+    assert roda(Servico(paginas, muda=lambda t, p: {"vagas": paginas[t][0]} if t == "marketing" else {})) == 1
+    tela = capsys.readouterr().out  # repete sempre a primeira página
+    assert linha(tela) == "| marketing | 3 | 2 | 5 | 4 | 5 | não |" and "falhou (leitura incompleta em 'marketing')" in tela
+    assert roda(Servico(paginas, muda=lambda t, p: {"vagas": []} if (t, p) == ("marketing", 3) else {})) == 1
+    assert linha(capsys.readouterr().out) == "| marketing | 3 | 4 | 5 | 0 | 5 | não |"  # a última veio vazia
     s = Servico(paginas, muda=lambda t, p: {"total_paginas": 2, "total_vagas": 4} if (t, p) == ("marketing", 2) else {})
-    assert roda(s) == 0 and linha(capsys.readouterr().out) == "| marketing | 3 | 5 | 5 | não |"  # quem diz menos no meio não encurta
+    assert roda(s) == 0 and linha(capsys.readouterr().out) == "| marketing | 3 | 5 | 5 | 0 | 5 | não |"  # quem diz menos no meio não encurta
     assert roda(Servico(paginas, muda=lambda t, p: {"total_vagas": 1} if (t, p) == ("marketing", 3) else {})) == 0
-    assert linha(capsys.readouterr().out) == "| marketing | 3 | 5 | 5 | não |"
-    assert roda(Servico({"marketing": [[vaga(1, link_candidatura=""), vaga(2, link_candidatura="")]]})) == 0
-    assert linha(capsys.readouterr().out) == "| marketing | 1 | 2 | 2 | não |"  # sem link, o número ainda separa as duas
+    assert linha(capsys.readouterr().out) == "| marketing | 3 | 5 | 5 | 0 | 5 | não |"
+    assert roda(Servico({"marketing": [[vaga(1, link_candidatura=""), vaga(2, link_candidatura=""), vaga(3)]]})) == 0
+    assert linha(capsys.readouterr().out) == "| marketing | 1 | 3 | 3 | 0 | 3 | não |"  # sem link, o número ainda separa as duas
+
+
+@pytest.mark.parametrize(("vieram", "situacao"), [(18, "lida"), (17, "falhou")])
+def test_leitura_incompleta_acima_de_dez_por_cento(vieram, situacao, tmp_path, capsys):
+    """Faltar exatamente 10% passa. Acima, a fonte sai como falhou, os termos seguintes são lidos e as vagas lidas entram."""
+    s = Servico({"marketing": [[vaga(n) for n in range(vieram)]], "mkt": [[vaga(90)]]}, muda=lambda t, p: {"total_vagas": 20} if t == "marketing" else {})
+    assert roda(s, "--saida", str(tmp_path)) == (situacao != "lida") and ("social mídia", 1) in s.lidos
+    lote = json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))
+    assert lote["leituras"] == [{"fonte": "portal_solides", "situacao": situacao}] and len(lote["vagas"]) == vieram + 1
+    assert ("leitura incompleta em 'marketing'" in capsys.readouterr().out) == (situacao == "falhou")
+    assert lote["termos"][0] == {"termo": "marketing", "paginas": 1, "recebidas": vieram, "esperadas": 20, "anunciadas": 20, "repetidas": 0, "no_prazo": False}
+
+
+def test_pagina_repetida_no_lugar_de_outra_e_leitura_incompleta(tmp_path):
+    paginas = [[vaga(1), vaga(2)], [vaga(3), vaga(4)], [vaga(5), vaga(6)]]
+    s = Servico({"marketing": paginas}, muda=lambda t, p: {"vagas": paginas[0]} if p == 2 else {})
+    assert roda(s, "--saida", str(tmp_path)) == 1
+    lote = json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))
+    assert (lote["termos"][0]["recebidas"], lote["termos"][0]["repetidas"], lote["leituras"][0]["situacao"]) == (4, 2, "falhou")
+    assert [v["numero"] for v in lote["vagas"]] == ["1", "2", "5", "6"]
+
+
+def test_parar_no_prazo_so_cobra_as_paginas_lidas(capsys):
+    s = Servico({"marketing": [[vaga(1), vaga(2)], [vaga(3), vaga(4, 95)], [vaga(5, 96), vaga(6, 97)]]}, muda=lambda t, p: {"vagas": [vaga(3, 95)]} if p == 2 else {})
+    assert roda(s) == 1 and linha(capsys.readouterr().out) == "| marketing | 2 | 3 | 4 | 0 | 6 | sim |"
+
+
+@pytest.mark.parametrize(("total", "paginas", "lidas", "esperado"), [
+    (120, 3, 3, 120), (120, 3, 1, 50), (120, 3, 2, 100), (1450, 29, 28, 1400), (1430, 29, 28, 1400), (100, 5, 2, 40), (101, 5, 2, 42), (0, 0, 1, 0)])
+def test_quantas_vagas_cabem_nas_paginas_lidas(total, paginas, lidas, esperado):
+    assert cabem(total, paginas, lidas, 50) == esperado
+
+
+def test_termo_vazio_que_aparece_em_outra_busca_e_falha(capsys):
+    assert roda(Servico({"marketing": [[vaga(1, titulo="Jornalista e Marketing")]]})) == 1
+    assert "falhou ('jornalista' voltou vazio, e outra busca trouxe vaga com ele no título)" in capsys.readouterr().out
+    assert roda(Servico({"marketing": [[vaga(1, titulo="Marketing e midias sociais"), vaga(2, titulo="Jornalistas e Marketing")]]})) == 0
+
+
+@pytest.mark.parametrize("limite", ["10", "1", "-0.1"])
+def test_limite_da_leitura_incompleta_e_fracao(limite, tmp_path, capsys):
+    config = tmp_path / "s16.toml"
+    config.write_text(CONFIG.read_text(encoding="utf-8").replace("falta_maxima = 0.10", f"falta_maxima = {limite}"), encoding="utf-8")
+    s = Servico({"marketing": [[vaga(1)]]})
+    assert roda(s, "--config", str(config)) == 2 and s.pedidos == 0 and "é uma fração" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("troca", [{"vagas": []}, {"vagas": [], "total_paginas": 0, "total_vagas": 0}])
@@ -226,25 +318,42 @@ def test_vaga_que_nao_deu_para_ler_segura_a_empresa(tmp_path, capsys):
     s = Servico({"marketing": [[
         de("a-titulo", titulo="Marketing 41 99999-0000"), de("b-local", local="Curitiba"), de("c-data", publicado_em="24/12/2026"), de("d-futuro", dias=-1), de("E-Link", "/vaga/1/"),
         de("f-boa", titulo="Diretora de Marketing"), de("f-boa", "/vaga/x-y"), de("g-velha", dias=91), de("h-fora", local="Lisboa/PT"), de("i-outra", titulo="Contador 41 99999-0000"),
-        vaga(9, link_candidatura="https://k-falsa.vagas.solides.com.br.exemplo.test/vaga/1"), vaga(10, link_candidatura="https://solides.jobs/vacancies/1")]]})
+        vaga(9, link_candidatura="https://k-falsa.vagas.solides.com.br.exemplo.test/vaga/1"), vaga(10, link_candidatura="https://solides.jobs/vacancies/1"),
+        de("j-sem-titulo", titulo=""), de("l-brasil", local="Curitiba/BR"), vaga(11, link_candidatura="m-sem-https.vagas.solides.com.br/vaga/1")]]})
     assert roda(s, "--saida", str(tmp_path)) == 0
     lote = json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))
     assert lote["leituras"][0] == {"fonte": "portal_solides", "situacao": "lida"} and [(v["identificador"], v["nivel"]) for v in lote["vagas"]] == [("f-boa", 9)]
-    assert lote["leituras"][1:] == [{"fonte": "portal_solides", "identificador": e, "situacao": "falhou"} for e in ("a-titulo", "b-local", "c-data", "d-futuro", "e-link", "f-boa")]
+    assert lote["leituras"][1:] == [{"fonte": "portal_solides", "identificador": e, "situacao": "falhou"} 
+                                   for e in ("a-titulo", "b-local", "c-data", "d-futuro", "e-link", "f-boa", "j-sem-titulo", "l-brasil", "m-sem-https")]
+    assert lote["contagens"]["link_de_outro_dominio"] == 2
     tela = capsys.readouterr().out
-    assert "Empresas com vaga que não deu para ler: 6" in tela and "a-titulo" not in tela
+    assert "Empresas com vaga que não deu para ler: 9" in tela and "a-titulo" not in tela
     s = Servico({"marketing": [[de("a-titulo", titulo="Marketing 41 99999-0000")], []]}, falha=(3, 403))
     assert roda(s, "--saida", str(tmp_path)) == 1  # com a fonte inteira sem leitura, não há o que separar
     assert json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))["leituras"] == [{"fonte": "portal_solides", "situacao": "recusou"}]
 
 
-def test_erro_nao_previsto_mostra_so_o_tipo_e_o_lugar(monkeypatch, capsys):
+def test_vaga_sem_link_segura_as_empresas_do_mesmo_nome(tmp_path, capsys):
+    def leituras(*vagas):
+        saida = roda(Servico({"marketing": [list(vagas)]}), "--saida", str(tmp_path))
+        return saida, [(x.get("identificador"), x["situacao"]) for x in json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))["leituras"]]
+    sem_link = vaga(2, link_candidatura="", empresa="EMPRESA  Inventada")
+    outra = vaga(3, empresa="Outra", link_candidatura="https://outra.vagas.solides.com.br/vaga/3")
+    assert leituras(vaga(1), sem_link, outra) == (0, [(None, "lida"), ("empresa-inventada", "falhou")])
+    # Sem outra vaga da empresa na leitura, não dá para saber de quem é: quem falhou foi a fonte
+    assert leituras(outra, sem_link) == (1, [(None, "falhou")]) and "vaga sem link" in capsys.readouterr().out
+    assert leituras(outra, vaga(2, link_candidatura="", empresa="")) == (1, [(None, "falhou")])
+    assert leituras(outra, sem_link | {"titulo": "Contador"}) == (0, [(None, "lida")])  # a que não é da área não segura nada
+
+
+@pytest.mark.parametrize("tipo", [LookupError, ValueError, KeyError, RuntimeError, OSError, UnicodeEncodeError])
+def test_erro_nao_previsto_mostra_so_o_tipo_e_o_lugar(tipo, monkeypatch, capsys):
     def quebra(*a, **k):
-        raise LookupError("SENTINELA")
+        raise tipo("utf-8", "SENTINELA", 0, 1, "SENTINELA") if tipo is UnicodeEncodeError else tipo("SENTINELA")
     monkeypatch.setattr("motim_crawler.s16.__main__.monta", quebra)
     assert roda(Servico({"marketing": [[vaga(1)]]})) == 1
     saida = capsys.readouterr()
-    assert saida.err.startswith("erro: LookupError em test_s16_captura.py, linha ") and "SENTINELA" not in saida.out + saida.err
+    assert saida.err.startswith(f"erro: {tipo.__name__} em test_s16_captura.py, linha ") and "SENTINELA" not in saida.out + saida.err
 
 
 def test_pausa_e_tetos_vem_da_configuracao(tmp_path, capsys):
@@ -271,8 +380,11 @@ def test_robots_que_o_leitor_padrao_leria_como_permissao(robots):
     assert roda(s) == 1 and s.pedidos == 0
 
 
-def test_workflow_usa_o_python_que_entende_curinga():
-    assert 'python-version: "3.14"' in (CONFIG.parents[1] / ".github/workflows/s16-simulacao.yml").read_text(encoding="utf-8")
+def test_workflow_da_simulacao_nao_publica_o_lote_nem_grava():
+    texto = (CONFIG.parents[1] / ".github/workflows/s16-simulacao.yml").read_text(encoding="utf-8")
+    comandos = "\n".join(x for x in texto.splitlines() if not x.lstrip().startswith("#"))
+    assert 'python-version: "3.14"' in comandos  # o que entende curinga no robots.txt
+    assert "motim_crawler.s16 simular" in comandos and not any(x in comandos for x in ("--saida", "upload-artifact", "s16 gravar", "s16 comparar", "secrets.", "MOTIM_S16"))
 
 
 @pytest.fixture

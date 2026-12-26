@@ -8,6 +8,9 @@ numa cópia desse segundo modelo, numa transação só, e roda:
   - x1: dois robôs gravam o índice ao mesmo tempo, com a tabela vazia: os dois gravam, fica uma linha, e duas no registro;
   - x2: o robô cria os tipos "text" e "jsonb" no esquema temporário da sessão e chama a função dele: os tipos não são
     usados (o search_path da função tem pg_temp por último) e nenhum código dele roda como o dono;
+  - x3: numa sessão nova, em que ninguém definiu storage.operation (o valor é nulo, e não vazio), a conta do time não
+    inclui no bucket; a mesma sessão, com a operação do envio direto, inclui. Os casos de uma sessão só veem o vazio,
+    porque a sessão deles já definiu o valor antes;
   - z1 a z9: as travas da aplicação (aplicar de novo, papel sem bypassrls, sem a saas_blog_1, papel que não é o dono da
     saas_blog_1, banco sem Storage, storage.objects sem RLS, bucket que já existe, banco que não põe letra com acento
     em minúscula, storage.buckets sem RLS). Nenhuma recusa deixa resto: nem tabela, nem função, nem regra, nem bucket;
@@ -32,7 +35,7 @@ import ensaio_1 as e1  # noqa: E402
 AQUI = pathlib.Path(__file__).resolve().parent
 MODELO = e1.MODELO            # sem a saas_blog_1
 MODELO_1 = "base_blog_1"      # com a saas_blog_1 aplicada
-CASOS = "a1 a2 a3 a4 s1 s2 s3 s4 s5 s6 s7 s8 s9 i1 i2 b1 x1 x2 z1 z2 z3 z4 z5 z6 z7 z8 z9 d1".split()
+CASOS = "a1 a2 a3 a4 s1 s2 s3 s4 s5 s6 s7 s8 s9 i1 i2 b1 x1 x2 x3 z1 z2 z3 z4 z5 z6 z7 z8 z9 d1".split()
 DE_UMA_SESSAO = CASOS[:CASOS.index("x1")]
 ARQ_1 = e1.achar("saas_blog_1_textos_fichas_e_publicacao")
 ARQ = pathlib.Path(os.environ.get("MIGRACAO") or e1.achar("saas_blog_2_imagens_e_indice"))
@@ -108,6 +111,35 @@ select blog_publicacao.gravar_indice_do_site('{}', repeat('a', 40));
 select 'GRAVOU ' || (blog_publicacao.gravar_indice_do_site('""" + INDICE + """', repeat('c', 40)) ->> 'mudou');
 """, "ensaio", "-At")
     r["x2"] = "ok" if "SEQUESTRO" not in s.stderr and "lista rotas" in s.stderr and "GRAVOU true" in s.stdout else f"FALHOU: {s.stderr[:600]} {s.stdout[:200]}"
+
+    # x3: uma sessão que nunca definiu storage.operation. Nela o valor é nulo; depois de um set_config que vale só na
+    # transação, passa a ser vazio, e é isso que os casos de uma sessão veem. Com o nulo, a conta do time não inclui.
+    conta, nome = "00000000-0000-4000-8000-0000000b2031", "' || :'t' || '/" + "5" * 64 + ".png"
+    s = psql(f"""\\set ON_ERROR_STOP 0
+\\set VERBOSITY sqlstate
+begin;
+insert into auth.users (id, email, email_confirmed_at, aud, role)
+  values ('{conta}', 'teste-blog2-x3@motim.cc', now(), 'authenticated', 'authenticated');
+insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at)
+  values (gen_random_uuid(), '{conta}', 'google', 'teste-blog2-x3',
+          '{{"email": "teste-blog2-x3@motim.cc", "email_verified": true, "custom_claims": {{"hd": "motim.cc"}}}}', now(), now());
+select blog.importar_do_site('texto-da-sessao-nova', jsonb_build_object('titulo', 'Texto da sessão nova', 'corpo', '<p>Corpo de teste.</p>',
+                                                                       'publicado', '2025-03-10'), repeat('a', 40)) ->> 'texto' as t \\gset
+select 'OPERACAO ' || coalesce(quote_literal(current_setting('storage.operation', true)), 'nula');
+select set_config('request.jwt.claims', '{{"sub": "{conta}", "role": "authenticated"}}', true) \\g /dev/null
+set local role authenticated;
+select 'DO TIME ' || blog.pode_ler_imagem();
+select 'FUNCAO ' || blog.pode_incluir_imagem('{nome}');
+savepoint antes;
+insert into storage.objects (bucket_id, name) values ('blog-imagens', '{nome}') returning 'INCLUIU sem operacao';
+rollback to antes;
+select set_config('storage.operation', 'storage.object.upload', true) \\g /dev/null
+insert into storage.objects (bucket_id, name) values ('blog-imagens', '{nome}') returning 'INCLUIU pelo envio direto';
+rollback;
+""", "ensaio", "-At")
+    veio = [x for x in s.stdout.split("\n") if x.split(" ")[0] in ("OPERACAO", "DO", "FUNCAO", "INCLUIU")]
+    certo = ["OPERACAO nula", "DO TIME true", "FUNCAO false", "INCLUIU pelo envio direto"]
+    r["x3"] = "ok" if veio == certo and s.stderr.count("42501") == 1 and s.stderr.count("ERROR") == 1 else f"FALHOU: {veio} | {' '.join(s.stderr.split())[:300]}"
     return r
 
 

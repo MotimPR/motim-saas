@@ -5,8 +5,8 @@ Uso, da raiz do repositório:
   python -I banco_central/testes/cockpit/ensaio_9.py             # os casos, as corridas e as travas da aplicação
   python -I banco_central/testes/cockpit/ensaio_9.py mutantes    # e cada mutante, que tem de morrer em algum caso
   python -I banco_central/testes/cockpit/ensaio_9.py mutantes <nome> <nome>    # só os mutantes com esses nomes
-Monta a cadeia inteira de migrações com o testes/s01/roda.sh (sem a cockpit_9 e sem as saas_clipping_*, que o Cockpit não
-usa), põe o pior caso de privilégio padrão e, em cópias desse banco, 4 ao mesmo tempo, aplica a migração e roda:
+Monta a cadeia inteira de migrações com o testes/s01/roda.sh (sem a cockpit_9 e sem as saas_clipping_* e as
+saas_eventos_*, que o Cockpit não usa), põe o pior caso de privilégio padrão e, em cópias desse banco, 4 ao mesmo tempo, aplica a migração e roda:
   - 9_escolher_aberturas.sql, numa sessão só;
   - x1: duas pessoas criam da mesma abertura ao mesmo tempo: a segunda espera e recebe o que a primeira criou;
   - x2: a exclusão por LGPD começa com uma criação não confirmada: espera, e apaga o relacionamento e a trilha dele;
@@ -356,11 +356,11 @@ def tar(arqs):
 
 
 def arvore():
-    """A pasta banco_central com LF, sem os casos do S01, sem a cockpit_9 e sem as saas_clipping_*."""
+    """A pasta banco_central com LF, sem os casos do S01, sem a cockpit_9 e sem as saas_clipping_* nem as saas_eventos_*, que precisam delas."""
     arqs = {}
     for f in sorted((RAIZ / "banco_central").rglob("*")):
         rel = f.relative_to(RAIZ).as_posix()
-        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|cockpit_9_)", rel):
+        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|saas_eventos_|cockpit_9_)", rel):
             continue
         arqs["w/" + rel] = f.read_bytes().replace(b"\r\n", b"\n")
     return tar(arqs)

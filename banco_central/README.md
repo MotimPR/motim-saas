@@ -175,6 +175,13 @@ bash banco_central/testes/saas_clipping/run_local.sh 4 8      # ensaio 8 (saas_c
 python -I banco_central/testes/saas_clipping/mutantes_8.py    # usa o motor do mutantes_6.py
 ```
 
+**As metas de cada cliente, por ciclo do contrato** (`saas_clipping_9_metas_por_ciclo`, MOT-515; `migracoes/20261226181950_saas_clipping_9_metas_por_ciclo.sql`, aplicada em 26/12/2026). Um ciclo vai do dia 1 de um mês ao último dia de outro, de 1 a 24 meses, e o cliente nunca tem dois ciclos no mesmo mês: quem garante é a chave primária de `clipping.ciclo_meses` (uma linha por mês do ciclo, mantida por gatilho), por qualquer escrita em `clipping.ciclos` (o dono que apagar à mão uma linha de `ciclo_meses` desfaz a garantia naquele mês). `clipping.metas` guarda um número por ciclo e indicador (`total`, `tier_1`, `tier_2`, `tier_2_especializado`, `tier_2_regional`, `tier_3`, `entrevistas`, `backlinks`). A escrita é só pelas rotas, como membro: `definir_ciclo`, `corrigir_ciclo`, `excluir_ciclo` e `definir_meta` (valor nulo tira a meta). Corrigir ou excluir ciclo e trocar ou tirar meta pedem motivo; toda mudança, por qualquer caminho, vira uma linha em `clipping.meta_historico`, que só cresce (não aceita update, delete nem truncate comuns, nem do dono do banco). Motivo só de espaço em branco ou das marcas invisíveis mais comuns conta como sem motivo. `clipping.listar_metas(marca)` devolve cada meta com o `ritmo_mensal` (meta ÷ meses do ciclo, igual em todos os meses) e `em_contagem` (ritmo abaixo de 2: a tela mostra contagem, e não percentual); `clipping.listar_historico_de_metas(marca)` devolve as mudanças. As duas trazem, só para membro, o e-mail de trabalho de quem cadastrou e de quem corrigiu (`criado_por_email`, `atualizado_por_email`, `mudado_por_email`), lido da conta na hora: conta apagada (removida ou marcada com `deleted_at`) e linha gravada sem conta saem com o e-mail nulo, e as tabelas guardam só o id. Quem corrigiu é quem gravou a última correção, por qualquer caminho: um gatilho grava a conta da vez, e a correção feita direto no banco, sem conta, sai sem e-mail. O alcançado não se grava: a tela calcula das matérias. Cliente sem ciclo no mês, ou sem meta no indicador, não tem linha, e a tela diz "meta não cadastrada". A chave secreta não lê nem escreve nas 4 tabelas: meta real entra pelo app, como membro, ou por quem é dono do banco, e nunca por este repositório.
+
+```bash
+bash banco_central/testes/saas_clipping/run_local.sh 4 5 6 7 8 9   # ensaio 9 (saas_clipping_9), pede o 4 ao 8 na mesma chamada; roda também as corridas: dois ciclos ao mesmo tempo e as travas de definir_meta e de corrigir_ciclo
+python -I banco_central/testes/saas_clipping/mutantes_9.py         # usa o motor do mutantes_6.py; MUTANTES_FATIA=a:b ou MUTANTES_SO=nome,nome rodam uma parte
+```
+
 **Com a migração aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
 
 ```bash
@@ -230,6 +237,8 @@ A `saas_chat_1_historico_e_registro` (aplicada em 24/12/2026) cria o histórico 
 - **O nome de um registro juntado** (`saas_chat_2_exclusao_ressalvas`, aplicada em 24/12/2026) pode ser um cargo ou uma empresa gravado no lugar do nome, e mascarar não tem volta. Ele só mascara inteiro, e nem inteiro se for igual ao nome de uma empresa ou a um cargo do banco; em partes, vai para `chat_mensagens_a_conferir`, com o que vem depois na mesma conversa. O nome de hoje mascara inteiro e em partes, seja o que for: se ele é um cargo ou uma empresa, corrija o nome antes de excluir o registro. O errado vira nome antigo, que segue a mesma regra inteiro e, em partes, só mascara com uma palavra que o nome corrigido também tem: "Zulmira | Gerente Comercial" corrigido para "Zulmira Prado" não mascara "o gerente comercial da Record".
 - **Ao conferir `chat_mensagens_a_conferir`,** confira também o título da conversa de cada mensagem (é o começo da primeira pergunta): a lista só traz ids de mensagem, e o título de uma conversa que só foi para a revisão fica como estava.
 
+A `saas_chat_4_configuracao_das_funcoes` (aplicada em 26/12/2026) deixa a configuração de quatro funções do chat e da `public.rls_auto_enable` igual à das funções mais novas; nenhum corpo muda. A `rls_auto_enable` existe na produção e não vem de migração deste repositório: nos ensaios, quem a cria é o `testes/s01/0_rls_auto_enable_local.sql`.
+
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações:
 
 ```bash
@@ -245,12 +254,31 @@ A `saas_chat_3_ferramentas_de_leitura` (aplicada em 24/12/2026) cria três leitu
 - **`ler_fila_do_chat(dia)`:** a mesma fila da `ler_fila_do_dia` e, à parte, os ids das pessoas dela, que a `chat_gravar_resposta` exige.
 - **`ler_historico_do_chat(pergunta)`:** as perguntas e respostas anteriores da conversa, só com a pergunta aberta e de quem chama. O par ligado a quem foi bloqueado ou excluído depois não volta.
 
-A function `supabase/functions/cockpit-chat` lê com o login de quem pergunta e grava pelo papel `chat_registro`. Ensaios, com Docker e Deno 2 (o CI só roda o `chat_test.ts` da function):
+A function `supabase/functions/cockpit-chat` lê com o login de quem pergunta e grava pelo papel `chat_registro`. Ensaios, com Docker e Deno 2 (o CI só roda o `chat_test.ts` e o `hubspot_test.ts` da function):
 
 ```bash
 python -I banco_central/testes/cockpit_chat/ensaio_3.py mutantes
 python -I banco_central/testes/cockpit_chat/mutantes_function.py
 python -I banco_central/testes/cockpit_chat/ponta_a_ponta.py
+```
+
+### O chat lê o HubSpot (MOT-563)
+
+A `cockpit_10_conferir_contatos_do_hubspot` (em `a_aplicar/`) cria uma função, `cockpit.conferir_contatos_do_hubspot(pergunta, contatos)`, e não muda nada que já existe. A function `cockpit-chat` lê tarefas no HubSpot e, antes de mandar qualquer coisa ao modelo, pergunta a ela, de cada contato (todos numa chamada só, até 1.000, com o id, os e-mails, os endereços de LinkedIn e se o HubSpot o bloqueia; vão também os contatos que o HubSpot bloqueia, porque é esta função que tira os outros cadastros da mesma pessoa, e ela só enxerga os contatos da mesma chamada; e vão de novo os que a mesma pergunta já leu, para "as tarefas de hoje e as de amanhã" valerem como uma leitura só):
+
+- **`pode`:** o contato é uma pessoa do banco e não está bloqueado. Volta a pessoa, com nome, cargo e empresa **do banco**. Nome de pessoa nunca vem do HubSpot.
+- **`bloqueada`:** o contato não aparece, nem em contagem, e o motivo não volta. Vale para quem casa com alguém de `cockpit.pessoas_bloqueadas()`, quem tem lápide (as duas versões do hash), quem está no histórico com bloqueio, quem respondeu "não quero" numa inscrição, quem traz um endereço de LinkedIn que não é um perfil, quem a function manda como bloqueado no HubSpot e quem tem em comum com outro contato bloqueado da mesma chamada uma pessoa do banco, um e-mail ou um perfil (o outro cadastro da mesma pessoa). O endereço dobrado do HubSpot (`/in/http://.../in/<perfil>`) vale pelo perfil de dentro.
+- **`sem_par`:** o contato não é ninguém do banco, ou casa com mais de uma pessoa. Só conta.
+
+**O que essa conferência não alcança.** O outro cadastro só sai se os dois estiverem entre os contatos lidos na mesma pergunta. Se o cadastro limpo é lido antes do bloqueado ("amanhã e hoje"), o nome já foi ao modelo na primeira leitura; a partir da segunda, não vai mais. E a ligação tem um nível só: quem saiu por causa do bloqueado não tira um terceiro.
+
+Só para membro, e só com uma pergunta do chat de quem chama, não mascarada e aberta há menos de 3 minutos (o prazo da function mais a folga; o caso `j1` do ensaio confere a conta). A lápide é conferida com um hash por contato, e não um por lápide, como faz a `tem_lapide` (ressalva A2 da `cockpit_4`); o ensaio prova que a resposta é a mesma. A chave do HubSpot fica no segredo `HUBSPOT_TOKEN_LEITURA`, só de leitura; sem ela, as duas ferramentas dizem que não leram e o chat responde com o banco.
+
+O que as duas ferramentas leem do HubSpot: `hubspot_tarefas` traz as tarefas abertas de um dia e as atrasadas dos 30 dias anteriores (o corte da Fila de hoje; as mais antigas não são lidas, e a resposta diz isso). `hubspot_reunioes` traz só contagens do pipeline de pré-vendas, por etapa (reunião agendada, reunião realizada e negócio perdido) e por dia; não lê pessoa nenhuma, então não passa pela função acima.
+
+```bash
+python -I banco_central/testes/cockpit_chat/ensaio_10.py mutantes
+python -I banco_central/testes/cockpit_chat/mutantes_function.py
 ```
 
 ## Coleta de notícias (esquema `coleta`, MOT-533)
@@ -266,6 +294,25 @@ A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedi
 
 ```bash
 python -I banco_central/testes/coleta/ensaio.py mutantes
+```
+
+## Porta-vozes: eventos corporativos (esquema `eventos`, P-MOT-28)
+
+A `saas_eventos_1_base_porta_e_historico` (aplicada em 26/12/2026, versão `20261226135013`) cria a base de eventos no Brasil do módulo Porta-vozes: o evento, por onde se entra nele, até quando, e a história de cada mudança. Ela não traz nenhum evento: a carga e a releitura semanal vêm em partes próprias. Não tem relação com `coleta.eventos`, que é o histórico da coleta de notícias.
+
+- **Quem entra:** todo membro (`saas.e_membro()`) lê, inclui, corrige, exclui e escolhe os acompanhados. Quem não é membro recebe 42501, e não uma lista vazia.
+- **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas 7 rotas: `listar_eventos`, `listar_mudancas`, `incluir_evento`, `corrigir_evento`, `acompanhar_evento`, `excluir_evento` e `restaurar_evento`.
+- **Nulo é "não encontrado":** evento sem dia certo, sem porta ou sem prazo é aceito. `previsto` guarda o mês ou o ano enquanto o dia não sai. Porta nula com `porta_conferida_em` quer dizer que alguém procurou nesse dia e não achou.
+- **Corrigir manda só o que mudou:** chave ausente em `p_dados` não muda nada, e chave com `null` limpa. Duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu. O que depende do campo limpo sai junto: sem porta não há situação, link nem prazo, e sem início não há fim. O dia publicado aposenta a previsão; o contrário é recusado (23514), e evento adiado sem data nova vai com `inicio` nulo e `previsto` na mesma chamada.
+- **Repetido (23505):** mesmo nome, data e cidade, ou sem cidade em um dos dois. Vale ao incluir, ao corrigir um desses campos e ao restaurar, com o id do outro no detalhe. Quem escreve direto na tabela só tem o índice, que compara a igualdade exata.
+- **Acompanhados:** até 30 ao mesmo tempo. A lista revela a estratégia dos clientes: fica só no banco, nunca no repositório nem no log do GitHub Actions.
+- **História:** `eventos.mudancas` é gravada por gatilho, com o valor de antes e o de depois. Sem nome de quem mudou, a mudança veio de carga, de robô ou de SQL do dono.
+- **Para usar:** pôr o esquema `eventos` nos "Exposed schemas" da API. A migração não faz isso.
+
+**Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações. O ensaio de outro módulo que monta a cadeia sem as `saas_clipping_*` tem de deixar as `saas_eventos_*` de fora também: elas usam a `clipping.nome_limpo`.
+
+```bash
+python -I banco_central/testes/eventos/ensaio.py mutantes
 ```
 
 ## Rotinas (`rotinas/`)

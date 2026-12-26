@@ -43,6 +43,7 @@ export const SINAIS_DEMO: SinaisDoDia = comContagens([
   ]),
   comSinal("Empresa Exemplo Beta", [
     { codigo: "S16", subtipo: null, data: "2026-11-28", valido_ate: "2027-01-27", evidencia: "https://vagas.exemplo.test/vaga/1", pessoa: null },
+    { codigo: "S16", subtipo: null, data: "2026-11-20", valido_ate: "2027-01-19", evidencia: "https://vagas.exemplo.test/vaga/2", pessoa: null },
     {
       codigo: "S01",
       subtipo: "outro_setor",
