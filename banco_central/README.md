@@ -277,7 +277,7 @@ python -I banco_central/testes/coleta/ensaio.py mutantes
 
 ## Porta-vozes: eventos corporativos (esquema `eventos`, P-MOT-28)
 
-A `saas_eventos_1_base_porta_e_historico` (em `a_aplicar/`) cria a base de eventos no Brasil do módulo Porta-vozes: o evento, por onde se entra nele, até quando, e a história de cada mudança. Ela não traz nenhum evento: a carga e a releitura semanal vêm em partes próprias. Não tem relação com `coleta.eventos`, que é o histórico da coleta de notícias.
+A `saas_eventos_1_base_porta_e_historico` (aplicada em 26/12/2026, versão `20261226135013`) cria a base de eventos no Brasil do módulo Porta-vozes: o evento, por onde se entra nele, até quando, e a história de cada mudança. Ela não traz nenhum evento: a carga e a releitura semanal vêm em partes próprias. Não tem relação com `coleta.eventos`, que é o histórico da coleta de notícias.
 
 - **Quem entra:** todo membro (`saas.e_membro()`) lê, inclui, corrige, exclui e escolhe os acompanhados. Quem não é membro recebe 42501, e não uma lista vazia.
 - **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas 7 rotas: `listar_eventos`, `listar_mudancas`, `incluir_evento`, `corrigir_evento`, `acompanhar_evento`, `excluir_evento` e `restaurar_evento`.
