@@ -41,7 +41,8 @@ O que elas provam:
   o arquivo de argumentos do ``dia``. Os bash do ``dia`` e do pago rodam em cadeia, com um ``python`` falso; o
   ``conferir`` escreve no resumo só a contagem, com a janela do ``banco.py``.
 - (MOT-538) o cadastro privado das marcas: o passo ``cadastro`` é o mesmo nos três jobs que leem o cadastro, sem ``if``,
-  antes de qualquer passo que rode o projeto e, no ``rodar``, depois do ``pip``; a chave de leitura só aparece nele, e
+  antes de qualquer passo que rode o projeto; nenhum job instala nada (o ``rodar`` também roda direto de ``src``): o
+  que o ``pip`` instala rodaria de novo a cada ``python``, ao lado da chave; a chave de leitura só aparece nele, e
   só em job com environment (o do ``rodar`` muda com o ramo, comparado inteiro); todo passo que lê o cadastro declara a
   origem dele, e mais nenhum; o ``conferir`` que não leu o cadastro para o ``dia`` em qualquer disparo, antes de
   qualquer python; e o alfinete entra na comparação do cálculo com o topo da ``main``.
@@ -115,6 +116,8 @@ SEGREDOS_DO_BANCO_POR_JOB = {"gravar": set(SEGREDOS_DO_BANCO), "conferir": {"SUP
 # mesmo nos três jobs; a pasta que ele deixa, fora da área de trabalho, é a origem que os outros passos declaram.
 SEGREDO_DO_CADASTRO = "GEO_CADASTRO_CHAVE_LEITURA"
 JOBS_COM_CADASTRO = ("conferir", "rodar", "gravar")
+# O que instalaria um pacote num passo: nenhum job do monitor instala nada.
+INSTALADOR = r"\b(pip|pip3|uv|poetry|npm|apt-get)\b"
 PASSO_DO_CADASTRO = {"name": "Buscar o cadastro das marcas", "id": "cadastro",
                      "env": {"GEO_CADASTRO_CHAVE": "${{ secrets.GEO_CADASTRO_CHAVE_LEITURA }}"},
                      "run": 'python -m motim_crawler.geo.alfinete --destino "$RUNNER_TEMP/geo-cadastro"'}
@@ -523,9 +526,21 @@ def test_segredos_so_no_env_de_passo_e_environment_so_no_gravar_e_no_conferir(fl
     # O environment (e com ele a chave do banco) só nos dois jobs presos à main: o gravar e o conferir (MOT-452). O
     # do rodar (MOT-538) não tem a chave do banco: guarda a chave de leitura do cadastro, e só na main.
     assert {n: j["environment"] for n, j in jobs.items() if "environment" in j} == ENVIRONMENTS
-    for nome in ("conferir", "gravar"):
-        for passo in _passos(jobs[nome]):
-            assert not re.search(r"\b(pip|pip3|uv|poetry|npm|apt-get)\b", passo.get("run", "")), (nome, passo.get("name"))
+    # Nenhum job instala nada (MOT-538, veredito da #222): um pacote instalado deixa código que roda de novo a cada
+    # ``python`` (um ``.pth``), e alcançaria o passo que tem a chave de leitura do cadastro e os que têm as das IAs.
+    for nome, job in jobs.items():
+        for passo in _passos(job):
+            assert not re.search(INSTALADOR, passo.get("run", "")), (nome, passo.get("name"))
+            # Nem pelo setup-python: o cache dele restaura pacotes, e o requirements instalaria.
+            if "actions/setup-python" in str(passo.get("uses", "")):
+                assert passo.get("with") == {"python-version": "3.12"}, (nome, passo.get("with"))
+    # O projeto roda direto de ``src``, nos três jobs que o chamam e só neles.
+    assert {n for n, j in jobs.items() if (j.get("env") or {}).get("PYTHONPATH") == "src"} == set(JOBS_COM_CADASTRO)
+    for nome, job in jobs.items():
+        roda_o_projeto = any("motim_crawler" in p.get("run", "") for p in _passos(job))
+        assert roda_o_projeto == (nome in JOBS_COM_CADASTRO), nome
+        for passo in _passos(job):
+            assert "PYTHONPATH" not in (passo.get("env") or {}), (nome, passo.get("name"))
     for job in jobs.values():
         for passo in _passos(job):
             if str(passo.get("uses", "")).startswith("actions/checkout@"):
@@ -1059,8 +1074,9 @@ def test_o_pago_le_so_a_lista_fechada_de_variaveis(jobs):
     pythons = [l for l in _linhas_de_run(pago["run"]) if re.search(r"\bpython", l)]
     assert pythons == ['python -m motim_crawler.geo rodada "${argumentos[@]}" --apply',
                        "python -m motim_crawler.geo.classificar_rodada classificar --dados saida_geo --apply"]
-    # Nenhum env acima do passo: no job rodar e no topo do workflow (o topo já é lista fechada, sem "env").
-    assert "env" not in jobs["rodar"]
+    # Acima do passo, um env só, inteiro e sem expressão: de onde o python lê o projeto, no lugar do pip (MOT-538).
+    # Mais nada no job rodar nem no topo do workflow (o topo já é lista fechada, sem "env").
+    assert jobs["rodar"]["env"] == {"PYTHONPATH": "src"}
 
 
 def test_o_arquivo_de_argumentos_so_e_escrito_pelo_dia_e_lido_pelo_pago(fluxo, jobs):
@@ -1233,17 +1249,18 @@ def test_o_passo_do_cadastro_e_o_mesmo_nos_tres_jobs_e_vem_antes_de_quem_le(jobs
         # Inteiro, e sem "if": o passo roda sempre, e a falha dele deixa o job vermelho ali.
         assert do_cadastro == [PASSO_DO_CADASTRO], nome
         onde = passos.index(PASSO_DO_CADASTRO)
-        # Antes dele só o checkout, o setup-python e, no rodar, o aviso e o pip: nada que rode o projeto.
+        # Antes dele só o checkout, o setup-python e, no rodar, o aviso: nada que rode o projeto nem instale.
         antes = [_nome_do_passo(p) for p in passos[:onde]]
         esperado = ["actions/checkout", "actions/setup-python"]
         if nome == "rodar":
-            esperado += ["Avisar que esta execução não grava no banco", "Instalar o crawler (só a biblioteca padrão)"]
+            esperado += ["Avisar que esta execução não grava no banco"]
         assert antes == esperado, (nome, antes)
         for passo in passos[:onde]:
             assert "motim_crawler" not in passo.get("run", ""), (nome, passo.get("name"))
-        # Depois dele nada instala: o que o pip baixa nunca roda ao lado do cadastro nem da chave de leitura.
-        for passo in passos[onde:]:
-            assert not re.search(r"\b(pip|pip3|uv|poetry|npm|apt-get)\b", passo.get("run", "")), (nome, passo.get("name"))
+            assert "python" not in passo.get("run", ""), (nome, passo.get("name"))
+        # Nem antes nem depois dele nada instala: o que o pip baixa nunca roda ao lado do cadastro nem da chave.
+        for passo in passos:
+            assert not re.search(INSTALADOR, passo.get("run", "")), (nome, passo.get("name"))
 
 
 def test_a_chave_de_leitura_do_cadastro_so_no_passo_do_cadastro_e_so_em_job_com_environment(fluxo, jobs):

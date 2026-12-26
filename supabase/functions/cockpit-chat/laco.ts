@@ -4,7 +4,8 @@
 
 import type { Rpc } from "./banco.ts";
 import { custo, custoDaEntrada, MODELO, PRECO, somar, tokensDe, type Uso, USO_ZERO } from "./custo.ts";
-import { executar, FERRAMENTAS, nomeParaRegistro, TETO_RESULTADO } from "./ferramentas.ts";
+import { executar, type Extra, FERRAMENTAS, nomeParaRegistro, TETO_RESULTADO } from "./ferramentas.ts";
+import { comCota, type Hubspot } from "./hubspot.ts";
 import { INSTRUCOES } from "./instrucoes.ts";
 
 export const TETO_RODADAS = 6;
@@ -41,11 +42,12 @@ export type Entrada = {
   historico: { pergunta: string; resposta: string }[];
   pessoasDoHistorico: number[];
   reservaUsd: number;
+  perguntaId?: number; // a pergunta aberta: a conferência dos contatos do HubSpot no banco exige (MOT-563)
 };
 
 export async function responder(
   e: Entrada,
-  d: { modelo: Modelo; rpc: Rpc; aoTexto: (t: string) => void; aoFerramenta: (nome: string) => void; agora: () => number },
+  d: { modelo: Modelo; rpc: Rpc; aoTexto: (t: string) => void; aoFerramenta: (nome: string) => void; agora: () => number; hubspot?: Hubspot | null },
   sinal: AbortSignal,
 ): Promise<Fim> {
   const mensagens: Mensagem[] = e.historico.flatMap((h): Mensagem[] => [
@@ -54,6 +56,8 @@ export async function responder(
   ]);
   mensagens.push({ role: "user", content: [{ type: "text", text: e.contexto }, { type: "text", text: e.pergunta }] });
 
+  // o teto de chamadas ao HubSpot e os contatos já lidos lá são da pergunta inteira, não de cada ferramenta
+  const extra: Extra = { hubspot: d.hubspot && e.perguntaId !== undefined ? comCota(d.hubspot) : null, pergunta: e.perguntaId ?? 0, agora: d.agora, lidos: new Map() };
   const pessoas = new Set(e.pessoasDoHistorico);
   const ferramentas: Ferramenta[] = [];
   let uso = USO_ZERO;
@@ -124,7 +128,7 @@ export async function responder(
         d.aoFerramenta(nome);
         const inicio = d.agora();
         try {
-          r = await executar(String(p.name), p.input, d.rpc, resta, sinal);
+          r = await executar(String(p.name), p.input, d.rpc, resta, sinal, extra);
         } catch {
           return falha(motivoDe(sinal));
         }

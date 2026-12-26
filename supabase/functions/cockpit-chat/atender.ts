@@ -16,6 +16,7 @@ import { corpoComTeto } from "../ler-pagina-materia/corpo.ts";
 import { ErroRpc, type Rpc } from "./banco.ts";
 import { USO_ZERO } from "./custo.ts";
 import { idsDePessoas } from "./ferramentas.ts";
+import type { Hubspot } from "./hubspot.ts";
 import { type Conta, type Fim, type Modelo, responder } from "./laco.ts";
 import type { Aberta, Registro } from "./registro.ts";
 
@@ -31,6 +32,7 @@ export type Deps = {
   rpc: (autorizacao: string) => Rpc;
   modelo: Modelo;
   registro: Registro;
+  hubspot?: Hubspot | null; // nulo ou ausente = sem a chave: as ferramentas do HubSpot dizem que não leram (MOT-563)
   segundoPlano: (p: Promise<unknown>) => void;
   vivas: Set<AbortController>; // as perguntas em andamento, para o desligamento da function fechar cada uma
   agora: () => number;
@@ -190,10 +192,10 @@ export async function atender(req: Request, d: Deps): Promise<Response> {
       fim = await responder(
         {
           pergunta, contexto: contexto(d.agora(), h[0].historico.omitidas), historico: h[0].historico.mensagens,
-          pessoasDoHistorico: idsDePessoas(h[0].pessoas), reservaUsd: aberta.reserva,
+          pessoasDoHistorico: idsDePessoas(h[0].pessoas), reservaUsd: aberta.reserva, perguntaId: aberta.pergunta,
         },
         {
-          modelo: d.modelo, rpc, agora: d.agora,
+          modelo: d.modelo, rpc, agora: d.agora, hubspot: d.hubspot ?? null,
           aoTexto: (t) => evento("texto", { texto: t }),
           aoFerramenta: (nome) => evento("ferramenta", { nome }),
         },

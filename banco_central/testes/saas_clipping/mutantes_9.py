@@ -252,7 +252,7 @@ for fn, args in INTERNAS.items():
 for fn, cab in CABECALHO.items():
     M += [
         (f"invoker_{fn}", cab + "security definer\n", cab + "security invoker\n"),
-        (f"sem_search_path_{fn}", cab + "security definer\nset search_path = ''\n", cab + "security definer\n"),
+        (f"sem_search_path_{fn}", cab + "security definer\nset search_path = pg_catalog, pg_temp\n", cab + "security definer\n"),
     ]
 LEITURAS = {
     "listar_metas": "               ritmo_mensal numeric, em_contagem boolean, criado_em timestamptz, atualizado_em timestamptz,\n               criado_por_email text, atualizado_por_email text)\nlanguage sql\n",
@@ -262,12 +262,12 @@ for fn, cab in LEITURAS.items():
     M += [
         (f"invoker_{fn}", cab + "stable\nsecurity definer\n", cab + "stable\nsecurity invoker\n"),
         (f"volatile_{fn}", cab + "stable\n", cab + "volatile\n"),
-        (f"sem_search_path_{fn}", cab + "stable\nsecurity definer\nset search_path = ''\n", cab + "stable\nsecurity definer\n"),
+        (f"sem_search_path_{fn}", cab + "stable\nsecurity definer\nset search_path = pg_catalog, pg_temp\n", cab + "stable\nsecurity definer\n"),
     ]
 M += [
-    ("definer_motivo_da_mudanca", "language plpgsql\nvolatile\nsecurity invoker\nset search_path = ''\n", "language plpgsql\nvolatile\nsecurity definer\nset search_path = ''\n"),
-    ("sem_search_path_motivo_da_mudanca", "language plpgsql\nvolatile\nsecurity invoker\nset search_path = ''\n", "language plpgsql\nvolatile\nsecurity invoker\n"),
-    ("sem_search_path_guardar_historico_das_metas", "create function clipping.guardar_historico_das_metas() returns trigger\nlanguage plpgsql\nset search_path = ''\n",
+    ("definer_motivo_da_mudanca", "language plpgsql\nvolatile\nsecurity invoker\nset search_path = pg_catalog, pg_temp\n", "language plpgsql\nvolatile\nsecurity definer\nset search_path = pg_catalog, pg_temp\n"),
+    ("sem_search_path_motivo_da_mudanca", "language plpgsql\nvolatile\nsecurity invoker\nset search_path = pg_catalog, pg_temp\n", "language plpgsql\nvolatile\nsecurity invoker\n"),
+    ("sem_search_path_guardar_historico_das_metas", "create function clipping.guardar_historico_das_metas() returns trigger\nlanguage plpgsql\nset search_path = pg_catalog, pg_temp\n",
      "create function clipping.guardar_historico_das_metas() returns trigger\nlanguage plpgsql\n"),
 ]
 
@@ -336,8 +336,11 @@ M += [
     ('quem_mudou_troca_quem_cadastrou', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := auth.uid();\n  new.criado_por := auth.uid();'),
     ('corrigir_ciclo_troca_quem_cadastrou', '  update clipping.ciclos set inicio = p_inicio, fim = p_fim where id = p_id;', '  update clipping.ciclos set inicio = p_inicio, fim = p_fim, criado_por = auth.uid() where id = p_id;'),
     ('trocar_meta_troca_quem_cadastrou', '      update clipping.metas set valor = p_valor\n', '      update clipping.metas set valor = p_valor, criado_por = auth.uid()\n'),
-    ('definer_marcar_quem_mudou', "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nset search_path = ''\n", "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nsecurity definer\nset search_path = ''\n"),
-    ('sem_search_path_marcar_quem_mudou', "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nset search_path = ''\n", 'create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\n'),
+    ('definer_marcar_quem_mudou', "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nset search_path = pg_catalog, pg_temp\n", "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nsecurity definer\nset search_path = pg_catalog, pg_temp\n"),
+    ('sem_search_path_marcar_quem_mudou', "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nset search_path = pg_catalog, pg_temp\n", 'create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\n'),
+    ('search_path_vazio_marcar_quem_mudou', "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nset search_path = pg_catalog, pg_temp\n", "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nset search_path = ''\n"),
+    ('corrigir_ciclo_reinicia_a_data_do_cadastro', '  update clipping.ciclos set inicio = p_inicio, fim = p_fim where id = p_id;', '  update clipping.ciclos set inicio = p_inicio, fim = p_fim, criado_em = now() where id = p_id;'),
+    ('trocar_meta_reinicia_a_data_do_cadastro', '      update clipping.metas set valor = p_valor\n', '      update clipping.metas set valor = p_valor, criado_em = now()\n'),
     ('quem_cadastrou_de_conta_marcada_como_apagada', 'where u.id = m.criado_por and u.deleted_at is null)', 'where u.id = m.criado_por)'),
     ('quem_corrigiu_de_conta_marcada_como_apagada', 'where u.id = m.atualizado_por and u.deleted_at is null)', 'where u.id = m.atualizado_por)'),
     ('quem_mudou_de_conta_marcada_como_apagada', 'where u.id = h.mudado_por and u.deleted_at is null)', 'where u.id = h.mudado_por)'),
