@@ -57,6 +57,10 @@ $$;
 create function teste.corrige(p_id text, p_dados jsonb, p_quem text default 'ana@motim.cc') returns text language sql as $$
   select teste.faz(p_quem, format('select eventos.corrigir_evento(%s, %L)', p_id, p_dados));
 $$;
+-- Se o que voltou é o id de um evento gravado. Olhar só se são dígitos aceitaria um código de erro, como 23514.
+create function teste.entrou(p_id text) returns boolean language sql as $$
+  select exists (select 1 from eventos.eventos e where e.id::text = p_id);
+$$;
 create function teste.v(p_cond boolean, p_msg text) returns text language sql as $$
   select case when coalesce(p_cond, false) then '' else coalesce(p_msg, 'mensagem nula') || '; ' end;
 $$;
@@ -173,9 +177,9 @@ do $c$ declare f text := ''; c record; r text; begin perform teste.zera();
   f := f || teste.v(teste.faz('ana@motim.cc', 'select eventos.incluir_evento(null)') = '22P02', 'p_dados nulo');
   f := f || teste.v(teste.faz('ana@motim.cc', 'select eventos.incluir_evento(''["nome"]'')') = '22P02', 'p_dados em lista');
   f := f || teste.v(not exists (select 1 from eventos.eventos), 'algum entrou');
-  f := f || teste.v(teste.inclui('{"nome": "A", "porta_conferida_em": "2026-12-20"}') ~ '^\d+$', 'porta procurada e não encontrada foi recusada');
+  f := f || teste.v(teste.entrou(teste.inclui('{"nome": "A", "porta_conferida_em": "2026-12-20"}')), 'porta procurada e não encontrada foi recusada');
   foreach r in array string_to_array('AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO', ' ') loop
-    f := f || teste.v(teste.inclui(jsonb_build_object('nome', 'Evento ' || r, 'uf', r)) ~ '^\d+$', 'recusou a UF ' || r);
+    f := f || teste.v(teste.entrou(teste.inclui(jsonb_build_object('nome', 'Evento ' || r, 'uf', r))), 'recusou a UF ' || r);
   end loop;
   perform teste.anota('b3', f);
 end $c$;
@@ -186,17 +190,18 @@ do $c$ declare f text := ''; i text; vigia text; natal text; begin perform teste
   f := f || teste.v(teste.inclui('{"nome": "EVENTO  alfa", "inicio": "2027-04-10", "cidade": "recife"}') = '23505 id ' || i, 'repetido com outra caixa entrou');
   f := f || teste.v(teste.inclui('{"nome": "Evento Alfa", "inicio": "2027-04-10"}') = '23505 id ' || i, 'repetido sem cidade entrou');
   natal := teste.inclui('{"nome": "Evento Alfa", "inicio": "2027-04-10", "cidade": "Natal"}');
-  f := f || teste.v(natal ~ '^\d+$', 'outra cidade foi recusada: ' || natal);
-  f := f || teste.v(teste.inclui('{"nome": "Evento Alfa", "inicio": "2028-04-10", "cidade": "Recife"}') ~ '^\d+$', 'outra edição foi recusada');
+  f := f || teste.v(teste.entrou(natal), 'outra cidade foi recusada: ' || natal);
+  f := f || teste.v(teste.entrou(teste.inclui('{"nome": "Evento Alfa", "inicio": "2028-04-10", "cidade": "Recife"}')), 'outra edição foi recusada');
   vigia := teste.inclui('{"nome": "Evento Beta"}');
   f := f || teste.v(teste.inclui('{"nome": "Evento Beta"}') = '23505 id ' || vigia, 'repetido sem data entrou');
-  f := f || teste.v(teste.inclui('{"nome": "Evento Beta", "previsto": "2027-04"}') ~ '^\d+$', 'com previsão foi recusado');
+  f := f || teste.v(teste.entrou(teste.inclui('{"nome": "Evento Beta", "previsto": "2027-04"}')), 'com previsão foi recusado');
   f := f || teste.v(teste.corrige(i, '{"cidade": "Natal"}') = '23505 id ' || natal, 'a correção criou um repetido');
   f := f || teste.v(teste.corrige(i, '{"cidade": null}') = '23505 id ' || natal, 'a correção que tira a cidade criou um repetido');
   f := f || teste.v(teste.corrige(i, '{"cidade": "RECIFE", "local": "Centro A"}') = i, 'a correção achou repetido nela mesma');
   -- um par que já estava na base (carga, SQL ou duas inclusões juntas) não trava a correção dos outros campos
-  insert into eventos.eventos (nome, inicio, link) values ('Evento Alfa', '2027-04-10', 'https://exemplo.com');
-  f := f || teste.v(teste.corrige(i, '{"nome": "Evento Alfa", "local": "Centro B"}') = i, 'o par antigo travou outra correção');
+  i := teste.inclui('{"nome": "Evento Gama", "inicio": "2027-04-10", "cidade": "Recife"}');
+  insert into eventos.eventos (nome, inicio, link) values ('Evento Gama', '2027-04-10', 'https://exemplo.com');
+  f := f || teste.v(teste.corrige(i, '{"nome": "Evento Gama", "local": "Centro B"}') = i, 'o par antigo travou outra correção');
   perform teste.anota('b4', f);
 end $c$;
 
@@ -208,6 +213,9 @@ do $c$ declare f text := ''; c record; r text; begin perform teste.zera();
       ('(nome, link, inicio, cidade) values (''Evento Alfa'', ''https://exemplo.com'', ''2027-04-10'', ''RECIFE'')', '23505', 'repetido com a cidade em outra caixa'),
       ('(nome, link, cidade) values (''Evento Beta'', ''https://exemplo.com'', ''Recife '')', '23514', 'cidade com espaço sobrando'),
       ('(nome, link, inicio, previsto) values (''Evento Beta'', ''https://exemplo.com'', ''2027-04-10'', ''2027-04'')', '23514', 'dia e previsão juntos'),
+      ('(nome, link) values (''Evento  Beta'', ''https://exemplo.com'')', '23514', 'nome com espaço sobrando'),
+      ('(nome, link) values (repeat(''x'', 301), ''https://exemplo.com'')', '23514', 'nome longo demais'),
+      ('(nome, link, excluido_em) values (''Evento Beta'', ''https://exemplo.com'', now())', '23514', 'excluído sem motivo'),
       ('(nome, link, acompanhado, excluido_em, motivo_exclusao) values (''Evento Beta'', ''https://exemplo.com'', true, now(), ''cancelado'')', '23514', 'excluído e acompanhado')) t(q, cod, oque) loop
     r := teste.faz('none', 'insert into eventos.eventos ' || c.q || ' returning id');
     f := f || teste.v(r = c.cod, c.oque || ': ' || coalesce(r, 'nulo'));
@@ -275,7 +283,8 @@ end $c$;
 
 -- e2: excluir pede motivo, tira da lista e do acompanhamento, e nada se apaga; restaurar devolve, menos se houver outro igual em uso
 do $c$ declare f text := ''; i text; s text; beta text; lista text := 'select count(*) || '' '' || coalesce(min(motivo_exclusao), '''') from eventos.listar_eventos(%s)'; begin perform teste.zera();
-  i := teste.inclui('{"nome": "Evento Alfa"}');
+  i := teste.inclui('{"nome": "Evento Zeta"}');
+  -- Zeta entra antes de Beta: a ordem por nome, a do índice, não pode coincidir com a do id
   beta := teste.inclui('{"nome": "Evento Beta"}');
   perform teste.faz('ana@motim.cc', format('select eventos.acompanhar_evento(%s, true)', i));
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''  '')', i)) = '23514' and teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, null)', i)) = '23514', 'excluiu sem motivo');
@@ -284,8 +293,8 @@ do $c$ declare f text := ''; i text; s text; beta text; lista text := 'select co
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''de novo'')', i)) = 'P0002', 'excluiu duas vezes');
   s := concat_ws('|', teste.faz('bia@motim.cc', format(lista, '')), teste.faz('bia@motim.cc', format(lista, 'null')), teste.faz('bia@motim.cc', format(lista, 'true')));
   f := f || teste.v(s = '1 |1 |1 evento cancelado', 'as listas ficaram: ' || s);
-  s := teste.inclui('{"nome": "Evento Alfa", "cidade": "Recife"}');
-  f := f || teste.v(s ~ '^[0-9]+$', 'o excluído ainda conta como repetido');
+  s := teste.inclui('{"nome": "Evento Zeta", "cidade": "Recife"}');
+  f := f || teste.v(teste.entrou(s), 'o excluído ainda conta como repetido');
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.restaurar_evento(%s)', i)) = '23505 id ' || s, 'restaurou com outro igual em uso');
   perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', s));
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.restaurar_evento(%s)', i)) = i, 'não restaurou');
