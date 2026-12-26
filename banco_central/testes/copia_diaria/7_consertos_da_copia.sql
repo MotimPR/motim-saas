@@ -269,7 +269,9 @@ update aba set celula = 'AB' where n = 20;
 update aba set avisa = null where n = 25;
 update aba set analise = 'Recusou', avisa = null where n = 31;
 update aba set texto = null where n = 33;
-do $t$ begin
+do $t$
+declare v_tarde text;
+begin
   delete from banco_central.respostas where id = (select id from pg_temp.resposta where n = 25);
   perform pg_temp.marca(28, 'interessado');
   -- a carga de outra fonte não é cópia: os avisos dela não voltam
@@ -278,6 +280,17 @@ do $t$ begin
   perform pg_temp.dia('a segunda cópia do dia 2');
   -- a cópia da tarde de ontem: a rotina ainda não leu
   perform pg_temp.cargas_de(0, current_setting('teste.carga_do_dia_2')::bigint);
+  -- a da manhã falha: o erro desfaz também a linha dela em cargas, e a rotina lê a da tarde, com os avisos
+  select to_jsonb(u)::text into v_tarde from banco_central.v_copia_diaria_ultima u;
+  begin
+    perform banco_central.carga_central_diaria(jsonb_set(pg_temp.payload(), '{abas,0,inscricoes,0,toques,0,toque_n}', '"x"'), 'teste MOT-585');
+    raise exception 'FALHOU (preparo): a cópia com o número do toque inválido terminou';
+  exception when invalid_text_representation then null;
+  end;
+  perform pg_temp.confere('a cópia que falha não esconde os avisos da tarde', (select to_jsonb(u)::text from banco_central.v_copia_diaria_ultima u), v_tarde);
+  perform pg_temp.confere('a da tarde avisa', (v_tarde like '%nao_quero_retirado%')::text, 'true');
+  -- ninguém grava "falhou" hoje. Se alguém passar a gravar, a cópia boa do mesmo dia ainda traz os avisos da tarde
+  insert into banco_central.cargas (tipo, situacao) values ('copia_diaria', 'falhou');
   perform pg_temp.dia('a manhã seguinte à cópia da tarde');
   -- só a cópia que tirou saiu do prazo. As outras duas repetiram o aviso, e não o guardaram
   perform pg_temp.cargas_de(-1, null, current_setting('teste.carga_do_dia_2')::bigint);
