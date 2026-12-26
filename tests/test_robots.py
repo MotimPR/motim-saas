@@ -1,8 +1,9 @@
 """A leitura do robots.txt, uma só para os robôs (MOT-579): o que o leitor padrão leria como permissão não vale.
 
 Só dado inventado. Em cada forma de ``PROIBIDAS`` o site proíbe tudo e o ``urllib.robotparser``, sozinho, responde
-que pode ou cai com erro. Medido no Python 3.14.5, com as 18 formas: responde que pode em 15, cai em 2 (os dois
-valores com dígito que não é número) e proíbe em 1, a do endereço, que só derruba o leitor do 3.12.
+que pode ou cai com erro. Medido no Python 3.14.5, com as 27 formas: responde que pode em 24, cai em 2 (os dois
+valores com dígito que não é número) e proíbe em 1, a do endereço, que só derruba o leitor do 3.12. As 9 últimas
+são do MOT-582: nome do robô com a versão, letra que não se vê no valor da regra e a grafia ``Disallows``.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import gzip
 import sys
 from pathlib import Path
+from urllib.robotparser import RobotFileParser
 
 import pytest
 from clipping_falso import SitesFalsos, pagina
@@ -57,6 +59,16 @@ PROIBIDAS = {
     "Request-rate com dígito que não é número": resposta("User-agent: *\nRequest-rate: \u00b2/\u00b2\nDisallow: /\n".encode()),
     "regra com endereço que derruba o leitor padrão do Python 3.12": resposta(b"User-agent: *\nDisallow: //[\nDisallow: /\n"),
     "Allow pela metade na última linha, no teto de bytes": resposta(PROIBE + b"Allow: /", truncada=True),
+    # MOT-582: o site escreveu o nome do robô com a versão, ou uma letra que não se vê entrou no valor da regra.
+    "nome do robô com a versão": resposta(b"User-agent: MotimNews/0.1.0\nDisallow: /\n"),
+    "nome do robô com a versão, e outro grupo que libera": resposta(b"User-agent: *\nAllow: /\n\nUser-agent: MotimNews/0.1.0\nDisallow: /\n"),
+    "letra invisível depois do *": resposta("User-agent: *\u200b\nDisallow: /\n".encode()),
+    "letra invisível antes do *": resposta("User-agent: \u200b*\nDisallow: /\n".encode()),
+    "letra invisível depois da /": resposta("User-agent: *\nDisallow: /\u200b\n".encode()),
+    "letra invisível antes da /": resposta("User-agent: *\nDisallow: \u200b/\n".encode()),
+    "letra invisível dentro do nome do robô": resposta("User-agent: Motim\u200bNews\nDisallow: /\n".encode()),
+    "espaço sem quebra ao lado do *, em arquivo que não é UTF-8": resposta(b"User-agent: *\xa0\nDisallow: /\n"),
+    "Disallows, com um s a mais": resposta(b"User-agent: *\nDisallows: /\n"),
 }
 
 
@@ -92,6 +104,37 @@ def test_arquivo_bem_escrito_continua_lido():
     assert not pode(resposta(PROIBE, truncada=True))
 
 
+def test_segunda_leitura_so_acrescenta_proibicao():
+    """O arquivo é lido como veio e como o site quis escrever, e vale a leitura mais dura, nos dois sentidos."""
+    proibe = ler_robots(resposta(b"User-agent: *\nAllow: /\nCrawl-delay: 2\nRequest-rate: 5/1\n\n"
+                                 b"User-agent: MotimNews/0.1.0\nDisallow: /privado\nCrawl-delay: 30\nRequest-rate: 1/10\n"))
+    assert proibe.can_fetch("MotimNews", "https://exemplo.test/vagas")
+    assert not proibe.can_fetch("MotimNews", "https://exemplo.test/privado/x")
+    assert proibe.crawl_delay("MotimNews") == 30 and proibe.request_rate("MotimNews").seconds == 10
+    # A regra escrita para este robô não pega os outros.
+    assert proibe.can_fetch("OutroRobo", "https://exemplo.test/privado/x") and proibe.crawl_delay("OutroRobo") == 2
+    # O grupo com a versão libera e o grupo de todos proíbe: a permissão dele não vale mais que a proibição lida.
+    libera = ler_robots(resposta(b"User-agent: *\nDisallow: /\nCrawl-delay: 30\n\n"
+                                 b"User-agent: MotimNews/0.1.0\nAllow: /\nCrawl-delay: 2\n"))
+    assert not libera.can_fetch("MotimNews", "https://exemplo.test/vagas") and libera.crawl_delay("MotimNews") == 30
+    # Para quem recebe, segue sendo o leitor padrão: as duas chaves que os robôs ligam nele continuam valendo.
+    proibe.disallow_all = True
+    assert not proibe.can_fetch("MotimNews", "https://exemplo.test/vagas")
+    libera.allow_all = True
+    assert libera.can_fetch("MotimNews", "https://exemplo.test/vagas")
+
+
+def test_letra_invisivel_fora_do_valor_das_regras_nao_muda_a_leitura():
+    """Comentário, Sitemap, nome de outro robô e caminho com acento ou em outro alfabeto: o arquivo segue lido."""
+    corpo = ("# coment\u200bário\nUser-agent: Outro\u200bRobo\nDisallow: /\n\nUser-agent: *  # to\u200bdos\n"
+             "Disallow: /privado\nDisallow: /promoção/\nDisallow: /новости/\n"
+             "Sitemap: https://exemplo.test/ma\u200bpa.xml\n").encode()
+    assert pode(resposta(corpo)) and pode(resposta(corpo), "/promo") and pode(resposta(corpo), "/нов")
+    assert not pode(resposta(corpo), "/privado/x") and not pode(resposta(corpo), "/promoção/x")
+    # Sem nada para limpar no arquivo, o que volta é o leitor padrão, como antes.
+    assert type(ler_robots(resposta(BOM + PROIBE + "Disallow: /promoção/\n".encode()))) is RobotFileParser
+
+
 @pytest.mark.skipif(sys.version_info < (3, 14), reason="o leitor padrão só segue a RFC 9309 do Python 3.14 em diante, o dos workflows")
 @pytest.mark.parametrize("regras", [b"Disallow: /*/vagas", b"Disallow: /emp*", b"Allow: /\nDisallow: /empresa", b"\nDisallow: /"])
 def test_no_python_dos_workflows_o_leitor_segue_a_rfc(regras):
@@ -105,7 +148,11 @@ def test_workflow_que_le_robots_usa_o_python_que_segue_a_rfc(workflow):
 
 # Os clientes: com o robots.txt em qualquer uma destas formas, só ele é pedido.
 CASOS = {"com BOM": (BOM + PROIBE, None, "proibe"), "cortado no meio": (LIBERA, 5000, "ilegivel"),
-         "com diretiva que o leitor padrão não vê": (b"User agent: *\nDisallow: /\n", None, "ilegivel")}
+         "com diretiva que o leitor padrão não vê": (b"User agent: *\nDisallow: /\n", None, "ilegivel"),
+         "com a versão no nome do robô": (b"User-agent: MotimNews/0.1.0\nDisallow: /\n", None, "proibe"),
+         "com letra invisível ao lado do *": ("User-agent: *\u200b\nDisallow: /\n".encode(), None, "proibe"),
+         "com letra invisível ao lado da /": ("User-agent: *\nDisallow: /\u200b\n".encode(), None, "proibe"),
+         "com Disallows": (b"User-agent: *\nDisallows: /\n", None, "ilegivel")}
 
 
 @pytest.mark.parametrize("caso", CASOS)
@@ -147,3 +194,25 @@ def test_os_tres_clientes_continuam_lendo_com_o_robots_bem_escrito():
     materia = "https://veiculo.test/materia"
     sites = SitesFalsos({"https://veiculo.test/robots.txt": resposta(livre, tamanho=len(livre)), materia: pagina(materia)})
     assert ClienteLinks(sites, contato="https://motim.example/robo", dormir=lambda s: None, agora=lambda: 1000.0).checar(materia).resultado == "viva"
+
+
+def test_os_tres_clientes_leem_o_que_o_grupo_com_a_versao_do_robo_nao_proibe():
+    """O controle do nome com versão: só o caminho proibido deixa de ser pedido, e a espera do grupo passa a valer."""
+    regras = b"User-agent: MotimNews/0.1.0\nCrawl-delay: 97\nDisallow: /privado\n"
+    esperas: list[float] = []
+    t = TransporteFalso({"https://gazeta.example/robots.txt": resposta(regras),
+                         "https://gazeta.example/feed/": RespostaPagina(200, "https://gazeta.example/feed/", {}, b"<rss/>")})
+    cliente = feeds.ClienteFeeds(t, contato="contato@motim.example", dormir=esperas.append, agora=lambda: 0.0)
+    assert cliente.ler("https://gazeta.example/feed/").desfecho == feeds.LIDA and esperas == [97.0]
+    assert cliente.ler("https://gazeta.example/privado/feed/").desfecho == feeds.ROBOTS_PROIBE and len(t.urls) == 2
+    url, esperas = "https://alfa.example.com.br/equipe/pessoa-inventada", []
+    t = TransporteFalso({"https://alfa.example.com.br/robots.txt": resposta(regras),
+                         url: RespostaPagina(200, url, HTML, b"<html><body><h1>Pessoa Inventada</h1></body></html>")})
+    paginas = ClientePaginas(t, dormir=esperas.append, agora=lambda: 0.0, intervalo_host=0, url_sobre=URL_SOBRE)
+    assert paginas.ler(url).desfecho == Desfecho.LIDA and esperas == [97.0]
+    assert paginas.ler("https://alfa.example.com.br/privado/x").desfecho == Desfecho.ROBOTS_PROIBE and len(t.pedidos) == 2
+    materia, esperas = "https://veiculo.test/materia", []
+    sites = SitesFalsos({"https://veiculo.test/robots.txt": resposta(regras), materia: pagina(materia)})
+    links = ClienteLinks(sites, contato="https://motim.example/robo", dormir=esperas.append, agora=lambda: 1000.0)
+    assert links.checar(materia).resultado == "viva" and esperas == [97.0]
+    assert links.checar("https://veiculo.test/privado/x").resultado == "robots_proibe" and len(sites.urls()) == 2
