@@ -17,7 +17,7 @@ um sufixo, na migração e nos casos. A cópia "real" roda com o texto intacto. 
   - x13: entregar e cancelar passam pela fila do dinheiro; x14: parar não espera;
   - x19: duas aprovações e quatro reservas ao mesmo tempo; x20 e x21: 8 robôs em laço até o limite do mês e até o teto do OK;
   - t1 a t6: as travas da aplicação; p1: os casos da parte 1 (menos a1, a2 e j1, refeitos aqui) e as corridas dela, com a parte 2
-    aplicada; d1: os casos de uma sessão com as migrações aplicadas por um dono sem superusuário, como o postgres do Supabase.
+    aplicada; dono: os casos de uma sessão com as migrações aplicadas por um dono sem superusuário, como o postgres do Supabase.
 Um mutante só conta como morto se o caso dito rodou e falhou. MIGRACAO_2=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
 """
 
@@ -377,7 +377,7 @@ def outro_dono(sql, b):
                   b, "-At").stdout.strip()
     apagar(b)
     ruins = {k: r.get(k, r.get("abortou", "faltou")) for k in UNICOS if r.get(k) != "ok"}
-    return {"d1": "ok" if not ruins and dono == e.DONO else f"FALHOU: dono {dono} {ruins}"}
+    return {"dono": "ok" if not ruins and dono == e.DONO else f"FALHOU: dono {dono} {ruins}"}
 
 
 def real(sql, b):
@@ -401,7 +401,7 @@ def rodar(sql, b, caso):
 
 
 TRAVAS = ["t1", "t2", "t3", "t4", "t5", "t6"]
-CASOS = [*UNICOS, *CORRIDAS, *TRAVAS, "p1", "d1", "real"]
+CASOS = [*UNICOS, *CORRIDAS, *TRAVAS, "p1", "dono", "real"]
 
 
 def mutar(m):
@@ -424,8 +424,10 @@ def main():
     trocas = [(m[0], m[1], mutar(m)) for m in M] if modo in ("mutantes", "conferir") else []
     if modo == "conferir":
         sem = [m[1] for m in M if m[1] not in CASOS]
-        print(f"{len(M)} mutantes, todas as trocas acham o trecho uma vez; casos desconhecidos: {sem or 'nenhum'}")
-        return 1 if sem else 0
+        repetidos = sorted({k for k in CASOS if CASOS.count(k) > 1})  # dois casos de mesmo nome: a falha de um some atrás do outro
+        print(f"{len(CASOS)} casos, nomes repetidos: {repetidos or 'nenhum'}; {len(M)} mutantes, todas as trocas acham o trecho uma vez; "
+              f"casos desconhecidos: {sem or 'nenhum'}")
+        return 1 if sem or repetidos else 0
     if resto and modo == "mutantes":
         i, n = map(int, resto[0].split("/"))
         trocas = trocas[i - 1::n]
