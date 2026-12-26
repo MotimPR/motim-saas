@@ -3,9 +3,12 @@
 //
 // Segredos: ANTHROPIC_API_KEY e CHAT_REGISTRO_DB_URL (a conexão do papel chat_registro pelo pooler, porta 6543). O
 // SUPABASE_URL e a SUPABASE_ANON_KEY o Supabase já põe. A service_role não é usada. Falta algum: 503, antes de abrir pergunta.
+// O HUBSPOT_TOKEN_LEITURA (MOT-563) é opcional: sem ele a function sobe, e as ferramentas do HubSpot respondem que não
+// leram. É uma chave só de leitura, e o hubspot.ts é o único arquivo que a vê.
 
 import { atender, type Deps } from "./atender.ts";
 import { rpcComLogin } from "./banco.ts";
+import { hubspotComChave } from "./hubspot.ts";
 import { modeloAnthropic } from "./modelo.ts";
 import { registroPostgres } from "./registro.ts";
 
@@ -22,6 +25,7 @@ function montar(): Deps | null {
     rpc: (autorizacao) => rpcComLogin(base, anon, autorizacao),
     modelo: modeloAnthropic(api),
     registro: registroPostgres(banco),
+    hubspot: ((chave) => (chave ? hubspotComChave(chave) : null))(Deno.env.get("HUBSPOT_TOKEN_LEITURA")?.trim()),
     segundoPlano: (p) => typeof EdgeRuntime === "undefined" ? void p : EdgeRuntime.waitUntil(p),
     vivas,
     agora: () => Date.now(),

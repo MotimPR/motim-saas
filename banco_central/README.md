@@ -252,12 +252,31 @@ A `saas_chat_3_ferramentas_de_leitura` (aplicada em 24/12/2026) cria três leitu
 - **`ler_fila_do_chat(dia)`:** a mesma fila da `ler_fila_do_dia` e, à parte, os ids das pessoas dela, que a `chat_gravar_resposta` exige.
 - **`ler_historico_do_chat(pergunta)`:** as perguntas e respostas anteriores da conversa, só com a pergunta aberta e de quem chama. O par ligado a quem foi bloqueado ou excluído depois não volta.
 
-A function `supabase/functions/cockpit-chat` lê com o login de quem pergunta e grava pelo papel `chat_registro`. Ensaios, com Docker e Deno 2 (o CI só roda o `chat_test.ts` da function):
+A function `supabase/functions/cockpit-chat` lê com o login de quem pergunta e grava pelo papel `chat_registro`. Ensaios, com Docker e Deno 2 (o CI só roda o `chat_test.ts` e o `hubspot_test.ts` da function):
 
 ```bash
 python -I banco_central/testes/cockpit_chat/ensaio_3.py mutantes
 python -I banco_central/testes/cockpit_chat/mutantes_function.py
 python -I banco_central/testes/cockpit_chat/ponta_a_ponta.py
+```
+
+### O chat lê o HubSpot (MOT-563)
+
+A `cockpit_10_conferir_contatos_do_hubspot` (em `a_aplicar/`) cria uma função, `cockpit.conferir_contatos_do_hubspot(pergunta, contatos)`, e não muda nada que já existe. A function `cockpit-chat` lê tarefas no HubSpot e, antes de mandar qualquer coisa ao modelo, pergunta a ela, de cada contato (todos numa chamada só, até 1.000, com o id, os e-mails, os endereços de LinkedIn e se o HubSpot o bloqueia; vão também os contatos que o HubSpot bloqueia, porque é esta função que tira os outros cadastros da mesma pessoa, e ela só enxerga os contatos da mesma chamada; e vão de novo os que a mesma pergunta já leu, para "as tarefas de hoje e as de amanhã" valerem como uma leitura só):
+
+- **`pode`:** o contato é uma pessoa do banco e não está bloqueado. Volta a pessoa, com nome, cargo e empresa **do banco**. Nome de pessoa nunca vem do HubSpot.
+- **`bloqueada`:** o contato não aparece, nem em contagem, e o motivo não volta. Vale para quem casa com alguém de `cockpit.pessoas_bloqueadas()`, quem tem lápide (as duas versões do hash), quem está no histórico com bloqueio, quem respondeu "não quero" numa inscrição, quem traz um endereço de LinkedIn que não é um perfil, quem a function manda como bloqueado no HubSpot e quem tem em comum com outro contato bloqueado da mesma chamada uma pessoa do banco, um e-mail ou um perfil (o outro cadastro da mesma pessoa). O endereço dobrado do HubSpot (`/in/http://.../in/<perfil>`) vale pelo perfil de dentro.
+- **`sem_par`:** o contato não é ninguém do banco, ou casa com mais de uma pessoa. Só conta.
+
+**O que essa conferência não alcança.** O outro cadastro só sai se os dois estiverem entre os contatos lidos na mesma pergunta. Se o cadastro limpo é lido antes do bloqueado ("amanhã e hoje"), o nome já foi ao modelo na primeira leitura; a partir da segunda, não vai mais. E a ligação tem um nível só: quem saiu por causa do bloqueado não tira um terceiro.
+
+Só para membro, e só com uma pergunta do chat de quem chama, não mascarada e aberta há menos de 3 minutos (o prazo da function mais a folga; o caso `j1` do ensaio confere a conta). A lápide é conferida com um hash por contato, e não um por lápide, como faz a `tem_lapide` (ressalva A2 da `cockpit_4`); o ensaio prova que a resposta é a mesma. A chave do HubSpot fica no segredo `HUBSPOT_TOKEN_LEITURA`, só de leitura; sem ela, as duas ferramentas dizem que não leram e o chat responde com o banco.
+
+O que as duas ferramentas leem do HubSpot: `hubspot_tarefas` traz as tarefas abertas de um dia e as atrasadas dos 30 dias anteriores (o corte da Fila de hoje; as mais antigas não são lidas, e a resposta diz isso). `hubspot_reunioes` traz só contagens do pipeline de pré-vendas, por etapa (reunião agendada, reunião realizada e negócio perdido) e por dia; não lê pessoa nenhuma, então não passa pela função acima.
+
+```bash
+python -I banco_central/testes/cockpit_chat/ensaio_10.py mutantes
+python -I banco_central/testes/cockpit_chat/mutantes_function.py
 ```
 
 ## Coleta de notícias (esquema `coleta`, MOT-533)
