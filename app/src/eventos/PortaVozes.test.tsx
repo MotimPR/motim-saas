@@ -228,6 +228,7 @@ describe("a ficha", () => {
     await abrir({ ...boa, listar: (x) => (x ? Promise.reject(new Error("rede")) : boa.listar(x)) }, "/porta-vozes/99");
     expect((await screen.findByRole("alert")).textContent).toContain(T.leitura.desatualizada);
     expect(document.body.textContent).not.toContain(T.ficha.nao_existe);
+    expect(document.body.textContent).not.toContain(T.ficha.procurando); // nem "Procurando" sem fim ao lado do erro
   });
 
   it("exclui com motivo, mostra entre os excluídos e restaura", async () => {
