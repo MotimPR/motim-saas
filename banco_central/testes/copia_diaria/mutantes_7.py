@@ -21,6 +21,7 @@ spec.loader.exec_module(motor)
 SOLTA = "if q.interesse = 'nao' and q.interesse_la = 'interessado' and interesse_claro(q.analise_la) then"
 A_MAO = "or interesse_claro(vr.analise, vr.atualizado_por not like 'cópia diária da Central%')) then vr.interesse"
 REPETE = "and cg.iniciada_em >= leitura_anterior_da_rotina(v_hoje)"
+CORTADA = "or v_int is not null and t#>>'{resposta,analise}' ~* padrao_da_analise('recusa_que_segura')"
 
 # (nome, trecho original, trecho mutado): o trecho original tem de aparecer exatamente uma vez no arquivo.
 MUTANTES = [
@@ -75,6 +76,8 @@ MUTANTES = [
     ("a_mao_nunca_cai", A_MAO, "or vr.atualizado_por not like 'cópia diária da Central%') then vr.interesse"),
     ("a_mao_sempre_cai", A_MAO, "or false) then vr.interesse"),
     ("duvida_solta_na_copia", "(not interesse_claro(t#>>'{resposta,analise}')\n", "(not interesse_claro(t#>>'{resposta,analise}', true)\n"),
+    ("duvida_nova_solta_a_marca_a_mao", "(not interesse_claro(t#>>'{resposta,analise}')\n",
+     "(not interesse_claro(t#>>'{resposta,analise}', vr.atualizado_por not like 'cópia diária da Central%')\n"),
     ("nao_quero_nunca_sai", "(not interesse_claro(t#>>'{resposta,analise}')\n", "(true\n"),
     # o que é interesse claro
     ("claro_sem_olhar_a_recusa", "and p_analise !~* banco_central.padrao_da_analise('recusa_que_segura')", "and true"),
@@ -89,6 +92,14 @@ MUTANTES = [
     ("sem_o_agora_no_nega", "when 'nega' then x.nega_ini || x.corte || '|agora|hoje' ||", "when 'nega' then x.nega_ini || x.corte || '|hoje' ||"),
     ("sem_o_hoje_no_nega", "when 'nega' then x.nega_ini || x.corte || '|agora|hoje' ||", "when 'nega' then x.nega_ini || x.corte || '|agora' ||"),
     ("corte_novo_na_que_segura", "when 'recusa_que_segura' then x.recusa_ini || x.nega_ini || x.corte ||", "when 'recusa_que_segura' then x.recusa_ini || x.nega_ini || x.corte || '|agora|hoje' ||"),
+    # a recusa cortada pelo "agora" ou pelo "hoje", em resposta com interesse lido
+    ("recusa_cortada_sem_aviso", CORTADA, "or false"),
+    ("recusa_cortada_com_o_corte_novo", CORTADA, CORTADA.replace("recusa_que_segura", "recusa")),
+    ("recusa_cortada_sem_interesse_lido", CORTADA, CORTADA.replace("v_int is not null and ", "")),
+    ("recusa_cortada_so_no_interessado", CORTADA, CORTADA.replace("v_int is not null", "v_int = 'interessado'")),
+    ("recusa_cortada_so_no_comeco_claro", CORTADA, CORTADA.replace("v_int is not null", "t#>>'{resposta,analise}' ~* c_claro")),
+    ("recusa_cortada_no_que_alguem_ja_leu", CORTADA, CORTADA.replace("v_int is not null", "coalesce(v_int, vr.interesse) is not null")),
+    ("recusa_inteira_so_com_interesse_lido", "and (t#>>'{resposta,analise}' ~* c_recusa\n", "and (false\n"),
     # o aviso de que a cópia tirou
     ("retirada_sem_aviso", "if vr.interesse = 'nao' and v_ficou is distinct from 'nao' then", "if false then"),
     ("avisa_toda_mudanca", "if vr.interesse = 'nao' and v_ficou is distinct from 'nao' then", "if v_ficou is distinct from vr.interesse then"),

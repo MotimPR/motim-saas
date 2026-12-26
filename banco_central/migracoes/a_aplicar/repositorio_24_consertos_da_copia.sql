@@ -6,6 +6,10 @@
 -- REGRA PARA QUEM CORRIGE UM ENVIO DIRETO NO BANCO: preencha também envio_cockpit_por e envio_cockpit_em. Sem essa marca, a
 -- cópia do dia seguinte regrava o que a Central ou a fila dizem, e um envio desmarcado volta a "enviado".
 --
+-- REGRA PARA QUEM GRAVA TOQUE E RESPOSTA NA MESMA TRANSAÇÃO: o toque antes da resposta, a ordem da cópia. Ela agora trava toda
+-- resposta que está na planilha, e não só a que mudou. Na ordem inversa, as duas podem se esperar, e o banco derruba uma com erro,
+-- sem gravação parcial. A apagar_pessoa_lgpd usa a ordem inversa: não rodar enquanto a cópia roda.
+--
 -- O que muda:
 --   1. toques: envio marcado no Cockpit como "enviado" exige a data (toques_envio_cockpit_data_check). Sem ela, a regra dos 180
 --      dias não veria o contato, porque a cópia não mexe no que o Cockpit marcou.
@@ -14,13 +18,16 @@
 --        linha filha (chave estrangeira) não espera a cópia terminar. A leitura das respostas passa a travar também: o "não
 --        quero" marcado enquanto a cópia roda não se perde mais;
 --      - a célula de aprovação vazia não conta como mudança da célula: a mensagem que aguarda nova decisão continua
---        aguardando, com a decisão antiga guardada;
+--        aguardando, com a decisão antiga guardada. Limite: nas copies, o parser.ts manda "pendente" para a célula vazia e para
+--        palavra que ele não conhece, e as duas contam como vazia. Se depois a célula repetir a decisão antiga, a copy segue
+--        aguardando: resolve-se no Cockpit;
 --      - o "não quero" marcado à mão sobre um interesse em dúvida ("Interessado, mas não pode agora") fica quando a análise
 --        vira interesse claro, como já ficava sobre o interesse claro, e a cópia avisa. O que a fila passou não é marca à mão;
 --      - "agora" e "hoje" encerram a negação, como "mas" e "porém" (Felipe, 25/12/2026: "Sim, passa a avisar"): "Não tinha
 --        verba agora tem interesse" avisa possível interesse, e não possível recusa. Só o aviso muda. O que solta o "não
 --        quero" continua com a regra de antes (padrao_da_analise('recusa_que_segura')). "Não tem hoje interesse" também passa
---        a avisar possível interesse, efeito aceito por ele.
+--        a avisar possível interesse, efeito aceito por ele. O possível interesse só sai em resposta sem interesse lido. Na que
+--        já tem ("Reunião marcada, mas não tem agora interesse"), a frase continua a avisar possível recusa, como antes.
 --   3. fila_grava_cadencia: o "não quero" marcado na resposta da fila só cai quando a análise da resposta da Copies é interesse
 --      claro, a mesma regra da cópia. "Interessado" marcado à mão, "Disponível…", "Indicou…" e "Interessado? Não" não o
 --      derrubam: ele passa para a resposta da Copies, a pessoa continua bloqueada (Felipe, 25/12/2026: "Continua bloqueada")
@@ -191,7 +198,14 @@ $v$,
               v_um_dia := v_um_dia || jsonb_build_object('tipo', 'nao_quero_retirado', 'resposta', vr.id);
             end if;
 $n$],
-  -- 9. os avisos de um dia
+  -- 9. a recusa que o "agora" e o "hoje" cortam, em resposta com interesse lido
+  [$v$             and t#>>'{resposta,analise}' ~* c_recusa then
+$v$,
+   $n$             -- MOT-585: com interesse lido, o possível interesse não sai, e sem isto a frase cortada ficaria sem aviso nenhum
+             and (t#>>'{resposta,analise}' ~* c_recusa
+                  or v_int is not null and t#>>'{resposta,analise}' ~* padrao_da_analise('recusa_que_segura')) then
+$n$],
+  -- 10. os avisos de um dia
   [$v$  update cargas set terminada_em = now(),
 $v$,
    $n$  -- MOT-585: os avisos que saem uma vez. A rotina das 8h lê só a última cópia: a de hoje repete os das cópias que vieram depois
@@ -206,7 +220,7 @@ $v$,
     ), '[]'::jsonb), avisos, v_refs);
   update cargas set terminada_em = now(),
 $n$],
-  -- 10. os ids ficam no resumo da carga, fora dos avisos
+  -- 11. os ids ficam no resumo da carga, fora dos avisos
   [$v$'divergencias', div, 'prazo_aviso_dias', p_prazo_aviso)$v$,
    $n$'divergencias', div, 'prazo_aviso_dias', p_prazo_aviso, 'avisos_de_um_dia', v_um_dia)$n$]]);
 

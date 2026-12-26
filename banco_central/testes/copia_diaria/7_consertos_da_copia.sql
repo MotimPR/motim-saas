@@ -218,11 +218,17 @@ insert into aba (n, analise, avisa) values
   (20, 'Recusou', null), (21, 'Recusou', null), (22, 'Recusou', null), (23, 'Recusou', null), (24, 'Recusou', null), (25, 'Recusou', null), (26, 'Recusou', null),
   (27, 'Vai ver com o time', null), (28, 'Recusou', null),
   (30, 'Interessado, mas não pode essa semana', null), (31, 'Interessado, mas não pode essa semana', null), (32, 'Interessado', null),
-  (33, 'Interesse inicial, depois recusou', 'possivel_recusa'), (34, 'Interessado, mas não pode essa semana', null);
+  (33, 'Interesse inicial, depois recusou', 'possivel_recusa'), (34, 'Interessado, mas não pode essa semana', null),
+  (18, 'Não tem hoje interesse', 'possivel_interesse'), (29, 'Vai ver com o time', null);
+-- a frase da 12 em resposta com interesse lido: o possível interesse não sai, e a possível recusa continua. O lido é o do parser.ts
+insert into aba (n, analise, lido, avisa) values
+  (15, 'Reunião marcada, mas não tem agora interesse', null, 'possivel_recusa'), (16, 'Disponível na quinta, mas não tem hoje interesse', 'interessado', 'possivel_recusa'),
+  (17, 'Indicou a colega, não está agora interessado', 'indicou', 'possivel_recusa');
 do $t$ begin
   perform pg_temp.cargas_de(-1);
   perform pg_temp.dia('dia 1');
-  perform pg_temp.marca(30, 'nao'), pg_temp.marca(32, 'nao'), pg_temp.marca(33, 'nao'), pg_temp.marca(34, 'nao'),
+  perform pg_temp.marca(30, 'nao'), pg_temp.marca(32, 'nao'), pg_temp.marca(33, 'nao'), pg_temp.marca(34, 'nao'), pg_temp.marca(29, 'nao'),
+          pg_temp.marca(18, 'interessado'),   -- alguém leu o aviso da 18 e decidiu
           -- foi a fila que passou
           pg_temp.marca(31, 'nao', 'central', 'cópia diária da Central (Fila | Teste 585)');
 end $t$;
@@ -235,6 +241,8 @@ update aba b set analise = v.analise, avisa = v.avisa from (values
   (26, 'Interessado, mas não pode essa semana', 'possivel_interesse'),
   (27, 'Interessado', null),                                                      -- não havia "não quero" para tirar
   (28, 'Recusou de novo', null),
+  (18, 'Não tem hoje interesse', null),                                           -- o interesse é de quem já leu: não avisa de novo
+  (29, 'Interessado? Não', 'possivel_interesse'),                                 -- marcado à mão, e a análise nova é dúvida: fica
   (30, 'Interessado', 'possivel_interesse'),                                      -- marcado à mão sobre a dúvida: fica, e avisa
   (31, 'Interessado', 'nao_quero_retirado'),                                      -- a marca veio da fila: sai
   (32, 'Interessado em conversar', 'possivel_interesse'),
@@ -246,6 +254,7 @@ begin
   perform pg_temp.cargas_de(-1);
   perform pg_temp.dia('dia 2');
   for v in select * from (values (20, 'interessado'), (21, 'nao'), (22, 'nao'), (23, 'nao'), (24, 'nao'), (25, 'interessado'), (26, 'nao'), (27, 'interessado'), (28, 'nao'),
+                                 (15, 'interessado'), (16, 'interessado'), (17, 'indicou'), (18, 'interessado'), (29, 'nao'),
                                  (30, 'nao'), (31, 'interessado'), (32, 'nao'), (33, 'interessado'), (34, 'nao')) x(n, esperado) loop
     perform pg_temp.confere('dia 2, linha ' || v.n, pg_temp.le(v.n), v.esperado);
   end loop;
