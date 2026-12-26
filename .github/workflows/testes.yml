@@ -76,6 +76,15 @@ jobs:
               sys.exit(f"os testes do Postgres seriam pulados: {motivo}")
           print(f"binários do Postgres em {pasta_binarios()}")
           EOF
+      # No Windows, a pasta temporária padrão fica no C:, o disco do sistema, e os testes criam banco, arquivo e
+      # processo nela o tempo todo: a suíte levava de 12 a mais de 20 min, conforme a máquina do GitHub (26/12/2026).
+      # A do runner fica no disco de trabalho, o mesmo do checkout, e a suíte leva o que leva no Linux.
+      - name: Pasta temporária no disco de trabalho
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Rodar a suíte
         run: python -m pytest -q -p no:cacheprovider
 
