@@ -1,14 +1,20 @@
 """Casos da revisão da #230: o que a limpeza não pode fechar, e o que ela tem de continuar pegando.
 
-Só dado inventado. Os dois primeiros testes são os 14 casos propostos na revisão. Os três últimos entraram na
-conferência do conserto: o nome de outro robô fica como veio, e do caminho e do nome deste robô sai também o que não
-se vê e o Python chama de imprimível.
+Só dado inventado. Os dois primeiros testes são os 14 casos propostos na revisão; um deles só roda do Python 3.14 em
+diante. Os demais entraram na conferência do conserto: o nome de outro robô fica como veio, e do caminho e do nome
+deste robô sai também o que não se vê e o Python chama de imprimível.
 """
+
+import sys
 
 import pytest
 from test_robots import pode, resposta
 
 INVISIVEL = "\u200b"
+# No Python 3.12, o do CI, o leitor padrão para na primeira regra que casa, na ordem do arquivo; no 3.14, o dos
+# workflows, ganha a regra mais longa. A marca é a mesma de tests/test_robots.py.
+SO_REGRA_MAIS_LONGA = pytest.mark.skipif(
+    sys.version_info < (3, 14), reason="o leitor padrão só segue a RFC 9309 do Python 3.14 em diante, o dos workflows")
 
 
 @pytest.mark.parametrize(("corpo", "caminho"), [
@@ -18,7 +24,8 @@ INVISIVEL = "\u200b"
     ("User-agent: *\nDisallow: /cafe\u0301\n".encode(), "/cafeteria"),
     ("User-agent: *\nDisallow: /é\n".encode("latin-1"), "/vagas"),
     ("User-agent: *\nDisallow: /pré\n".encode("latin-1"), "/press"),
-    (f"User-agent: *\nDisallow: /{INVISIVEL}\nAllow: /vagas/{INVISIVEL}\n".encode(), "/vagas/x"),
+    pytest.param(f"User-agent: *\nDisallow: /{INVISIVEL}\nAllow: /vagas/{INVISIVEL}\n".encode(), "/vagas/x",
+                 marks=SO_REGRA_MAIS_LONGA),
     ("User-agent: N/A\nDisallow: /\n\nUser-agent: *\nDisallow:\n".encode(), "/vagas"),
     ("User-agent: ★\nDisallow: /\n\nUser-agent: *\nDisallow:\n".encode(), "/vagas"),
     (f"User-agent: *{INVISIVEL}\nDisallow: */admin\n".encode(), "/vagas"),
@@ -62,6 +69,12 @@ def test_o_que_nao_se_ve_e_o_python_chama_de_imprimivel_sai_do_caminho_e_do_nome
 def test_o_byte_que_nao_e_utf8_e_lido_como_windows_1252():
     """O byte 80 é o sinal do euro, um símbolo, que fica no caminho. Em latin-1 seria um controle, que não se vê."""
     assert pode(resposta(b"User-agent: *\nDisallow: /\x80\n"))
+
+
+def test_o_allow_limpo_vale_nas_duas_regras_de_precedencia():
+    """Com o ``Allow`` escrito antes do ``Disallow``, a exceção limpa vale na primeira regra que casa e na mais longa."""
+    lida = resposta(f"User-agent: *\nAllow: /vagas/{INVISIVEL}\nDisallow: /{INVISIVEL}\n".encode())
+    assert pode(lida, "/vagas/x") and not pode(lida, "/blog")
 
 
 def test_o_allow_cortado_no_teto_de_bytes_sai_das_duas_leituras():
