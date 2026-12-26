@@ -633,9 +633,10 @@ do $c$ declare f text := ''; r text[]; x jsonb; sd jsonb := '{"inicio": null, "f
     -- a cidade de uma pessoa com uma linha só, de outra cidade: não é a continuação
     jsonb_build_object('base', jsonb_build_array(teste.linha(1, sd)), 'corrige', '{"cidade": "Natal"}'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/r"}')),
       'fica', 'sem data Natal Entidade A /1 + 2027-04-10 Recife Entidade A /r'),
-    -- três do mesmo nome e dia, uma sem cidade: ela é de uma das outras duas
-    jsonb_build_object('base', '[]'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"cidade": null, "uf": null, "organizador": "Entidade X"}'), teste.linha(1, '{"link": "https://exemplo.com/r"}'), teste.linha(1, '{"link": "https://exemplo.com/n", "cidade": "Natal", "uf": "RN"}')),
-      'conta', 2),
+    -- três do mesmo nome e dia, uma sem cidade: ela é de uma das outras duas, e quem muda o evento é a que diz a cidade. A chave dela
+    -- vem antes das outras (link a)
+    jsonb_build_object('base', '[]'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/a", "cidade": null, "uf": null, "organizador": "Entidade X"}'), teste.linha(1, '{"link": "https://exemplo.com/r"}'), teste.linha(1, '{"link": "https://exemplo.com/n", "cidade": "Natal", "uf": "RN"}')),
+      'fica', '2027-04-10 Natal Entidade A /n + 2027-04-10 Recife Entidade A /r'),
     -- duas novas para a que saiu, e duas novas do mesmo evento
     jsonb_build_object('base', jsonb_build_array(teste.linha(1)), 'arquivo', jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B"}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}')), 'conta', 1),
     jsonb_build_object('base', '[]'::jsonb, 'arquivo', jsonb_build_array(teste.linha(1, '{"organizador": "Entidade B"}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}')), 'conta', 1))) loop
