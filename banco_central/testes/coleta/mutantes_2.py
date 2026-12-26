@@ -10,7 +10,8 @@ LIVRE = "       and (t.situacao = 'pendente' or (t.situacao = 'em_andamento' and
 RECONFERE = "     where t.id = r.id\n       -- reconfere na hora de gravar: um robô atrasado pode ter fechado a tarefa entre a leitura da fila e esta linha\n" + LIVRE + ";"
 PRAZO = "  v_prazo := (coleta_interno.travar_config()).prazo_da_tarefa;"
 PRAZO_SEM_TRAVA = "  v_prazo := (coleta_interno.ler_config()).prazo_da_tarefa;"
-PEGAR, ABRIR, FECHAR, ENVIO, DIVIDIR = ("coleta_interno." + n for n in ("pegar", "abrir_chamada", "fechar_chamada", "registrar_envio", "dividir_tarefa"))
+PEGAR, ABRIR, FECHAR, ENVIO, DIVIDIR, FALTA = ("coleta_interno." + n for n in (
+    "pegar", "abrir_chamada", "fechar_chamada", "registrar_envio", "dividir_tarefa", "falta_pagina"))
 ESTUDO_INEXISTENTE = "  if not exists (select 1 from coleta.estudos e where e.id = p_estudo) then\n    raise exception 'coleta: estudo % inexistente', p_estudo using errcode = '22023';\n  end if;\n"
 
 M = [
@@ -91,7 +92,7 @@ M = [
     ("vazia depois de página com matéria vira vazio confirmado", "e3", FECHAR,
      ("v_tem := exists (select 1 from coleta.achado_ocorrencias o join coleta.chamadas x on x.id = o.chamada_id where x.tarefa_id = t.id);", "v_tem := false;")),
     ("vazio sem repetição vira vazio confirmado", "e4", FECHAR,
-     ("when v_mais then 'vazio_suspeito' else", "else")),
+     ("when v_tem then 'lido' when v_mais then 'vazio_suspeito' else", "when v_tem then 'lido' else")),
     ("a recusa é tratada como falha", "e5", FECHAR, ("elsif v_situacao = 'falhou' then", "elsif v_situacao in ('falhou', 'recusada') then")),
     ("a soma do fechamento esquece os recusados", "e5", "coleta_interno.fechamento", ("n.vazios_suspeitos + n.recusados + n.falhos", "n.vazios_suspeitos + n.falhos")),
     ("a tabela aceita contagem em tarefa que não foi lida", "e6", None,
@@ -212,8 +213,8 @@ M = [
     ("a abertura não vê que a página já foi lida", "r2", ABRIR, ("v_passo := coalesce(v_passo, coleta_interno.aproveitar_lida(t.id));", "v_passo := v_passo;")),
     ("a página já lida falha por excesso de perdas", "r2", ABRIR, ("if v_passo is null and v_perdidas", "if v_perdidas")),
     ("a busca de várias páginas só conta como a primeira", "r2", "coleta_interno.aproveitar_lida", ("t.pagina >= x.pagina and t.pagina < x.pagina + x.unidades", "t.pagina = x.pagina")),
-    ("a leitura aproveitada nunca sai cortada", "r2", "coleta_interno.aproveitar_lida", ("null, null, c.tem_mais)", "null, null, false)")),
-    ("a leitura aproveitada para na primeira página", "r2", "coleta_interno.aproveitar_lida", ("if c.tem_mais and", "if false and")),
+    ("a leitura aproveitada nunca sai cortada", "r2", "coleta_interno.aproveitar_lida", ("null, null, v_mais)", "null, null, false)")),
+    ("a leitura aproveitada para na primeira página", "r2", "coleta_interno.aproveitar_lida", ("if v_mais and c.pagina", "if false and c.pagina")),
     ("a retomada não renova o prazo do pedido enviado", "r3", "coleta.iniciar", ("  update coleta.chamadas set enviada_em = clock_timestamp() where estudo_id = e.id and situacao = 'enviada' and e.situacao = 'parado';\n", "")),
     ("o envio compara com a reserva em ponto flutuante", "r4", ENVIO, ("round(p_custo_no_envio, 6)", "p_custo_no_envio")),
     ("o fechamento compara com a reserva em ponto flutuante", "r4", FECHAR, ("round(p_custo_usd, 6)", "p_custo_usd")),
@@ -231,7 +232,7 @@ M = [
     ("a aprovação esquece o custo dito no envio", "r10", "coleta_interno.gasto_da_aprovacao", ("greatest(c.reserva_usd, coalesce(c.custo_no_envio, 0))", "c.reserva_usd")),
     ("o em voo da tela esquece o custo dito no envio", "r10", "coleta.gasto_do_mes", ("greatest(c.reserva_usd, coalesce(c.custo_no_envio, 0))", "c.reserva_usd")),
     ("a atrasada de página já passada mexe na tarefa", "r11", FECHAR, ("t.situacao = 'encerrada' or t.pagina <> c.pagina", "t.situacao = 'encerrada'")),
-    ("a atrasada não corrige a contagem da tarefa fechada", "r12", FECHAR, ("if v_n > 0 and t.situacao = 'encerrada'", "if false and t.situacao = 'encerrada'")),
+    ("a atrasada não corrige a contagem da tarefa fechada", "r12", FECHAR, ("if v_situacao in ('ok', 'vazia') and t.situacao = 'encerrada'", "if false and t.situacao = 'encerrada'")),
     ("abrir não renova o prazo", "r13", ABRIR, ("  returning id into v_id;\n  update coleta.tarefas set prazo = clock_timestamp() + cfg.prazo_da_tarefa where id = t.id;\n", "  returning id into v_id;\n")),
     ("avançar a página não renova o prazo", "r13", FECHAR, ("perdidas = 0,\n             prazo = case when situacao = 'em_andamento' then clock_timestamp() + cfg.prazo_da_tarefa end", "perdidas = 0,\n             prazo = prazo")),
     ("avançar a página não zera as falhas", "r13", FECHAR, ("pagina = v_prox, falhas = 0,", "pagina = v_prox,")),
@@ -250,4 +251,20 @@ M = [
     ("a tarefa do estudo parado não volta à fila", "r16", ABRIR, ("    perform coleta_interno.soltar(t.id);\n    return jsonb_build_object('ok', false, 'motivo', 'estudo_'", "    return jsonb_build_object('ok', false, 'motivo', 'estudo_'")),
     ("o envio não trava o estudo", "x22", ENVIO, ("  perform 1 from coleta.estudos where id = v_estudo for update;\n", "")),
     ("a divisão não trava o estudo primeiro", "x22", DIVIDIR, ("  perform 1 from coleta.estudos where id = v_estudo for update;\n", "")),
+    # a leitura que não chegou ao fim, por qualquer resposta da tarefa
+    ("a atrasada com mais páginas deixa a tarefa fechada completa", "r17", FECHAR, ("v_mais := t.cortada or coleta_interno.falta_pagina(t.id);", "v_mais := t.cortada;")),
+    ("a atrasada torna completa a que saiu incompleta", "r17", FECHAR, ("v_mais := t.cortada or coleta_interno.falta_pagina(t.id);", "v_mais := coleta_interno.falta_pagina(t.id);")),
+    ("a atrasada vazia com mais páginas não conta", "r17", FECHAR, ("if v_situacao in ('ok', 'vazia') and t.situacao", "if v_situacao = 'ok' and t.situacao")),
+    ("o vazio que virou suspeito segue confirmado", "r17", FECHAR, ("when v_mais then 'vazio_suspeito' else 'vazio_confirmado' end;\n      update", "else 'vazio_confirmado' end;\n      update")),
+    ("a tarefa fechada muda de desfecho sem ficar cortada", "r17", FECHAR, ("desfecho = v_desfecho, cortada = v_mais,", "desfecho = v_desfecho,")),
+    ("só a resposta que fecha diz se há mais", "r18", FECHAR, ("  v_mais := coleta_interno.falta_pagina(t.id);\n  if v_situacao = 'ok' then", "  if v_situacao = 'ok' then")),
+    ("a leitura aproveitada só ouve a última resposta", "r18", "coleta_interno.aproveitar_lida", ("v_mais := coleta_interno.falta_pagina(t.id);", "v_mais := c.tem_mais;")),
+    ("a vazia com mais páginas não conta", "r18", FALTA, ("or y.situacao = 'vazia' and not exists", "or false and not exists")),
+    ("a vazia segue valendo depois que a página veio", "r18", FALTA, ("and y.pagina between w.pagina and w.pagina + w.unidades - 1", "and false")),
+    ("a vazia só cede à busca que começa na mesma página", "r18", FALTA, ("y.pagina between w.pagina and w.pagina + w.unidades - 1", "y.pagina = w.pagina")),
+    ("a que falhou diz se há mais", "r18", FALTA, ("(y.situacao = 'ok'\n", "(y.situacao in ('ok', 'falhou')\n")),
+    ("a página lida não cobre a que diz que há mais", "r17", FALTA, ("(z.situacao = 'ok' and", "(false and")),
+    ("a busca de várias páginas só cobre a primeira", "r17", FALTA, ("y.pagina + y.unidades between z.pagina and z.pagina + z.unidades - 1", "y.pagina + y.unidades = z.pagina")),
+    ("a página seguinte vazia não encerra a leitura", "r18", FALTA, ("or z.situacao = 'vazia' and z.pagina = y.pagina + y.unidades", "")),
+    ("a vazia de várias páginas prova o que não leu", "r17", FALTA, ("z.situacao = 'vazia' and z.pagina = y.pagina + y.unidades", "z.situacao = 'vazia' and y.pagina + y.unidades between z.pagina and z.pagina + z.unidades - 1")),
 ]

@@ -1440,4 +1440,99 @@ do $c$ declare f text := ''; e bigint; p jsonb; m text; j jsonb; begin perform t
   perform teste.anota('r16', f);
 exception when others then perform teste.anota('r16', 'erro: ' || sqlerrm); end $c$;
 
+-- r17: a resposta atrasada que chega com a tarefa fechada: a leitura que não chegou ao fim deixa de valer como completa
+do $c$ declare f text := ''; s record; c jsonb; m text; begin
+  -- quatro vazias, e a atrasada traz 2 matérias dizendo que há mais: a página 2 nunca foi pedida
+  perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{1,1}');
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, '[]');
+  for i in 1 .. 3 loop c := teste.abre(s.p[2]); perform teste.fecha(s.p[2], c, 'ok', 0.10, '[]'); end loop;
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, teste.itens(2), true); m := teste.fim();
+  f := f || teste.v(m = 'lido cortada 2 | incompleto nulo 2', 'vazias e atrasada com mais: ' || m);
+  -- a atrasada vazia que diz que há mais: o zero não é certo
+  foreach c in array array['true', 'false']::jsonb[] loop
+    perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{1,1}');
+    perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, '[]');
+    declare x jsonb; begin for i in 1 .. 3 loop x := teste.abre(s.p[2]); perform teste.fecha(s.p[2], x, 'ok', 0.10, '[]'); end loop; end;
+    perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, '[]', c::text::boolean); m := teste.fim();
+    f := f || teste.v(m = case when c::text = 'true' then 'vazio_suspeito cortada nulo | incompleto nulo 0' else 'vazio_confirmado inteira 0 | completo 0 0' end,
+                      format('vazias e atrasada vazia, mais = %s: %s', c, m));
+  end loop;
+  -- uma disse que não há mais, e a atrasada diz que há
+  perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{1,1}');
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, teste.itens(1), false);
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, teste.itens(2), true); m := teste.fim();
+  f := f || teste.v(m = 'lido cortada 2 | incompleto nulo 2', 'lida e atrasada com mais: ' || m);
+  -- a página seguinte já foi lida, numa busca própria ou no meio de uma de três páginas: continua completa
+  perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{1,1}');
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, teste.itens(2), true);
+  c := teste.abre(s.p[2]); perform teste.fecha(s.p[2], c, 'ok', 0.10, teste.itens(2, 'Outra'), false);
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, teste.itens(3), true); m := teste.fim();
+  f := f || teste.v(m = 'lido inteira 5 | completo 5 5', 'a página 2 já lida: ' || m);
+  perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{1,3}');
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.30, teste.itens(4), false);
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, teste.itens(2), true); m := teste.fim();
+  f := f || teste.v(m = 'lido inteira 4 | completo 4 4', 'a página 2 lida numa busca de três: ' || m);
+  -- uma vazia de três páginas, aberta na 1, não prova que a 2 foi lida
+  perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{3,1,1}');
+  perform teste.fecha(s.p[3], s.c[3], 'ok', 0.10, teste.itens(2), false);
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.30, '[]', false);
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, teste.itens(2), true); m := teste.fim();
+  f := f || teste.v(m = 'lido cortada 2 | incompleto nulo 2', 'a vazia de três páginas: ' || m);
+  -- a tarefa que já tinha saído incompleta não vira completa com a atrasada
+  perform teste.zera(); update coleta.config set vazias_max = 0; perform teste.estudo(1, 3); select * into s from teste.sumidos('{1,1}');
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, teste.itens(2), true);
+  c := teste.abre(s.p[2]); perform teste.fecha(s.p[2], c, 'ok', 0.10, '[]', false);
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, teste.itens(3), false); m := teste.fim();
+  f := f || teste.v(m = 'lido cortada 3 | incompleto nulo 3', 'a que já estava incompleta: ' || m);
+  perform teste.anota('r17', f);
+exception when others then perform teste.anota('r17', 'erro: ' || sqlerrm); end $c$;
+
+-- r18: com a tarefa ainda aberta, "há mais" vale se qualquer resposta dela disse, em qualquer ordem
+do $c$ declare f text := ''; s record; p jsonb; c jsonb; j jsonb; m text; begin
+  -- quatro vazias, e só uma delas diz que há mais
+  for k in 1 .. 4 loop
+    perform teste.zera(); perform teste.estudo(1, 3); p := teste.pega();
+    for i in 1 .. 4 loop c := teste.abre(p); perform teste.fecha(p, c, 'ok', 0.10, '[]', i = k); end loop; m := teste.fim();
+    f := f || teste.v(m = 'vazio_suspeito cortada nulo | incompleto nulo 0', format('só a vazia %s diz que há mais: %s', k, m));
+  end loop;
+  -- a atrasada disse que há mais, e a que fecha diz que não: lê a página 2, e só então sai completa
+  perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{1,1}');
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, teste.itens(2), true);
+  j := teste.fecha(s.p[2], s.c[2], 'ok', 0.10, teste.itens(2), false);
+  f := f || teste.v(j ->> 'efeito' = 'continua' and (j ->> 'pagina')::int = 2, 'a atrasada disse que há mais: ' || j::text);
+  c := teste.abre(s.p[2]); perform teste.fecha(s.p[2], c, 'ok', 0.10, teste.itens(1, 'Outra'), false); m := teste.fim();
+  f := f || teste.v(m = 'lido inteira 3 | completo 3 3', 'depois da página 2: ' || m);
+  -- o mesmo, com a tarefa limitada a uma página
+  perform teste.zera(); perform teste.estudo(1, 1); select * into s from teste.sumidos('{1,1}');
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, teste.itens(2), true);
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, teste.itens(2), false); m := teste.fim();
+  f := f || teste.v(m = 'lido cortada 2 | incompleto nulo 2', 'limitada a uma página: ' || m);
+  -- duas atrasadas leram a página 1 e discordam, e a que estava em voo falha: segue da página 2
+  perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{1,1,1}');
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.10, teste.itens(2), true);
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, teste.itens(2), false);
+  j := teste.fecha(s.p[3], s.c[3], 'falhou', 0);
+  f := f || teste.v(j ->> 'efeito' = 'continua' and (j ->> 'pagina')::int = 2, 'duas atrasadas que discordam: ' || j::text);
+  -- a vazia, ou a falha, que disse que há mais não vale depois que a mesma página veio com matérias e sem mais
+  foreach m in array array['ok', 'falhou'] loop
+    perform teste.zera(); perform teste.estudo(1, 3); p := teste.pega(); c := teste.abre(p);
+    perform teste.fecha(p, c, m, 0.10, '[]', true);
+    if m = 'falhou' then perform teste.sem_espera(); p := teste.pega(); end if;
+    c := teste.abre(p); j := teste.fecha(p, c, 'ok', 0.10, teste.itens(2), false);
+    f := f || teste.v(teste.fim() = 'lido inteira 2 | completo 2 2', format('%s com mais, e depois a página: %s %s', m, j, teste.fim()));
+  end loop;
+  -- também quando quem trouxe a página foi uma busca de três páginas que chegou atrasada
+  perform teste.zera(); perform teste.estudo(1, 3); select * into s from teste.sumidos('{3,1}');
+  perform teste.fecha(s.p[2], s.c[2], 'ok', 0.10, teste.itens(2), true);
+  c := teste.abre(s.p[2], 2); perform teste.fecha(s.p[2], c, 'ok', 0.20, '[]', true);
+  perform teste.fecha(s.p[1], s.c[1], 'ok', 0.30, teste.itens(4), false);
+  j := teste.abre(s.p[2]); m := teste.fim();
+  f := f || teste.v(j ->> 'efeito' = 'encerrada' and m = 'lido inteira 4 | completo 4 4', format('a atrasada de três páginas: %s %s', j, m));
+  -- a página 2 pedida e repetida vazia é o fim da leitura
+  perform teste.zera(); perform teste.estudo(1, 3); p := teste.pega(); c := teste.abre(p); perform teste.fecha(p, c, 'ok', 0.10, teste.itens(2), true);
+  for i in 1 .. 4 loop c := teste.abre(p); perform teste.fecha(p, c, 'ok', 0.10, '[]', false); end loop; m := teste.fim();
+  f := f || teste.v(m = 'lido inteira 2 | completo 2 2', 'a página 2 vazia: ' || m);
+  perform teste.anota('r18', f);
+exception when others then perform teste.anota('r18', 'erro: ' || sqlerrm); end $c$;
+
 select 'ENSAIO coleta_2: ' || jsonb_object_agg(caso, resultado)::text from teste.r;

@@ -122,6 +122,26 @@ create function teste.gasto() returns numeric language sql as $$
   select coleta_interno.gasto_do_mes(coleta_interno.mes_de(clock_timestamp()));
 $$;
 
+-- Como a primeira tarefa terminou e o que o resultado da marca mostra: "desfecho cortada achados | completo materias parciais".
+create function teste.fim() returns text language plpgsql as $$
+declare s text; r record;
+begin
+  select concat_ws(' ', coalesce(desfecho, situacao || ' na ' || pagina), case when cortada then 'cortada' else 'inteira' end, coalesce(achados::text, 'nulo'))
+    into s from coleta.tarefas order by id limit 1;
+  perform teste.sou('le@motim.cc');
+  select * into r from coleta.resultado(1) x where x.marca_ordem = 0;
+  perform teste.dono();
+  return s || format(' | %s %s %s', case when r.completo then 'completo' else 'incompleto' end, coalesce(r.materias::text, 'nulo'), r.materias_parciais);
+end $$;
+-- p robôs, cada um com a sua busca aberta na página 1, e todos menos o último dados como sumidos. p_unidades: quantas páginas cada um pediu
+create function teste.sumidos(p_unidades integer[], out p jsonb[], out c jsonb[]) language plpgsql as $$
+begin
+  for i in 1 .. cardinality(p_unidades) loop
+    p[i] := teste.pega('robo-' || i); c[i] := teste.abre(p[i], p_unidades[i]);
+    if i < cardinality(p_unidades) then perform teste.vence(1); end if;
+  end loop;
+end $$;
+
 -- espera até 2 min a consulta dar verdadeiro; se não der, erro: seguir deixaria o caso passar sem a corrida. O ensaio_2.py trata
 -- este erro como falha do ambiente, nunca como mutante morto
 create procedure teste.esperar(q text) language plpgsql as $$

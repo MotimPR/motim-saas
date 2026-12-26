@@ -797,24 +797,42 @@ language sql volatile set search_path = pg_catalog, pg_temp as $$
    where id = p_tarefa and situacao = 'em_andamento';
 $$;
 
+-- Alguma resposta da tarefa disse que há mais páginas, e a página seguinte à dela não foi lida? Então a leitura não chegou ao fim.
+-- Conta toda resposta, na ordem em que chegar, também a atrasada: decidir só pela última deixaria sair como completo o que não é.
+-- Uma página vazia só cobre a página em que começa (a tarefa chegou até ela e a repetiu), e o que ela diz não vale mais depois que
+-- outra resposta trouxe a mesma página com matérias.
+create function coleta_interno.falta_pagina(p_tarefa bigint) returns boolean
+language sql stable set search_path = pg_catalog, pg_temp as $$
+  select exists (
+    select 1 from coleta.chamadas y
+     where y.tarefa_id = p_tarefa and y.tem_mais
+       and (y.situacao = 'ok'
+            or y.situacao = 'vazia' and not exists (select 1 from coleta.chamadas w where w.tarefa_id = p_tarefa and w.situacao = 'ok'
+                                                       and y.pagina between w.pagina and w.pagina + w.unidades - 1))
+       and not exists (select 1 from coleta.chamadas z where z.tarefa_id = p_tarefa
+                          and (z.situacao = 'ok' and y.pagina + y.unidades between z.pagina and z.pagina + z.unidades - 1
+                               or z.situacao = 'vazia' and z.pagina = y.pagina + y.unidades)));
+$$;
+
 -- A página em que a tarefa está já foi lida? Acontece quando a resposta de uma chamada dada como perdida chega com outra em voo:
 -- ela fica só registrada, e se a outra não trouxer a página, vale a que chegou. Pedir de novo seria pagar duas vezes.
 -- Devolve nulo (não foi lida), 'continua' (a tarefa avançou) ou 'encerrada' (era a última: fica lida).
 create function coleta_interno.aproveitar_lida(p_tarefa bigint) returns text
 language plpgsql volatile set search_path = pg_catalog, pg_temp as $$
-declare t coleta.tarefas; c coleta.chamadas;
+declare t coleta.tarefas; c coleta.chamadas; v_mais boolean;
 begin
   select * into t from coleta.tarefas where id = p_tarefa;
   select * into c from coleta.chamadas x
    where x.tarefa_id = t.id and x.situacao = 'ok' and t.pagina >= x.pagina and t.pagina < x.pagina + x.unidades
    order by x.pagina + x.unidades desc, x.id desc limit 1;
   if not found then return null; end if;
-  if c.tem_mais and c.pagina + c.unidades <= t.paginas_max then
+  v_mais := coleta_interno.falta_pagina(t.id);
+  if v_mais and c.pagina + c.unidades <= t.paginas_max then
     update coleta.tarefas set pagina = c.pagina + c.unidades, falhas = 0, vazias = 0, perdidas = 0,
            prazo = case when situacao = 'em_andamento' then clock_timestamp() + (coleta_interno.ler_config()).prazo_da_tarefa end where id = t.id;
     return 'continua';
   end if;
-  perform coleta_interno.encerrar(t.id, 'lido', null, null, c.tem_mais);
+  perform coleta_interno.encerrar(t.id, 'lido', null, null, v_mais);
   return 'encerrada';
 end $$;
 
@@ -976,7 +994,7 @@ declare cfg coleta.config; e coleta.estudos; t coleta.tarefas; c coleta.chamadas
   v_estudo bigint; v_tarefa bigint; v_tardia boolean; v_n integer := 0; v_situacao text; i record;
   v_veiculo text; v_titulo text; v_url text; v_canon text; v_imp bytea; v_achado bigint; v_data date; v_prox integer; v_tem boolean;
   v_http smallint; v_so_registro boolean; v_custo numeric; v_fora boolean; v_mais boolean := coalesce(p_tem_mais, false);
-  v_passo text; v_desfecho text;
+  v_passo text; v_desfecho text; v_achados integer;
   v_itens jsonb := coalesce(p_itens, '[]'); v_detalhe jsonb := coalesce(p_detalhe, '{}');
 begin
   perform coleta_interno.exigir_sessao_limpa();
@@ -1088,10 +1106,14 @@ begin
     or (v_tardia and (v_situacao <> 'ok' or exists (select 1 from coleta.chamadas x where x.tarefa_id = t.id and x.pagina = c.pagina
                                                        and x.id <> c.id and x.situacao in ('aberta', 'enviada'))));
   if v_so_registro then
-    -- a tarefa já tinha fechado como lida ou vazia: a contagem dela acompanha o que chegou depois
-    if v_n > 0 and t.situacao = 'encerrada' and t.desfecho in ('lido', 'vazio_confirmado') then
-      update coleta.tarefas set desfecho = 'lido', achados = (select count(distinct o.achado_id)
-               from coleta.achado_ocorrencias o join coleta.chamadas x on x.id = o.chamada_id where x.tarefa_id = t.id)
+    -- a tarefa já tinha fechado como lida ou vazia: a contagem dela acompanha o que chegou depois, e se a resposta diz que há mais
+    -- páginas e ninguém leu a seguinte, a tarefa deixa de valer como completa
+    if v_situacao in ('ok', 'vazia') and t.situacao = 'encerrada' and t.desfecho in ('lido', 'vazio_confirmado') then
+      select count(distinct o.achado_id) into v_achados
+        from coleta.achado_ocorrencias o join coleta.chamadas x on x.id = o.chamada_id where x.tarefa_id = t.id;
+      v_mais := t.cortada or coleta_interno.falta_pagina(t.id);
+      v_desfecho := case when v_achados > 0 then 'lido' when v_mais then 'vazio_suspeito' else 'vazio_confirmado' end;
+      update coleta.tarefas set desfecho = v_desfecho, cortada = v_mais, achados = case when v_desfecho <> 'vazio_suspeito' then v_achados end
        where id = t.id;
     end if;
     return jsonb_build_object('ok', true, 'tardia', v_tardia, 'efeito', 'so_registro', 'itens', v_n);
@@ -1107,6 +1129,8 @@ begin
     end if;
   end if;
 
+  -- "há mais" vale se qualquer resposta desta tarefa disse, e não só a que fecha agora
+  v_mais := coleta_interno.falta_pagina(t.id);
   if v_situacao = 'ok' then
     v_prox := c.pagina + c.unidades;
     if v_mais and v_prox <= t.paginas_max then
@@ -1169,7 +1193,7 @@ begin
   end if;
 end $$;
 comment on function coleta_interno.devolver(bigint, uuid, integer) is
-  'Devolve a tarefa à fila, para sair de novo depois de p_espera_s segundos (0 a 86400), sem contar falha. Recusa com busca aberta (fechar antes) e com espera maior que o que resta do prazo do pedido enviado.';
+  'Devolve a tarefa à fila, para sair de novo depois de p_espera_s segundos (0 a 86400), sem contar falha. Recusa com busca aberta (fechar antes) e com espera maior que o que resta do prazo do pedido enviado, o que inclui os 60 segundos do padrão no último minuto dele: nesse caso, devolver com 0.';
 
 -- A consulta bateu no limite de páginas: divide a janela. A mãe encerra como dividida, e as filhas entram na fila, até 3 níveis.
 -- p_filhas: [{"de": "AAAA-MM-DD", "ate": "AAAA-MM-DD"}, ...]
