@@ -200,7 +200,7 @@ do $c$ declare f text := ''; i text; vigia text; natal text; begin perform teste
   f := f || teste.v(teste.corrige(i, '{"cidade": "RECIFE", "local": "Centro A"}') = i, 'a correção achou repetido nela mesma');
   -- um par que já estava na base (carga, SQL ou duas inclusões juntas) não trava a correção dos outros campos
   i := teste.inclui('{"nome": "Evento Gama", "inicio": "2027-04-10", "cidade": "Recife"}');
-  insert into eventos.eventos (nome, inicio, link) values ('Evento Gama', '2027-04-10', 'https://exemplo.com');
+  f := f || teste.v(teste.entrou(teste.faz('none', 'insert into eventos.eventos (nome, inicio, link) values (''Evento Gama'', ''2027-04-10'', ''https://exemplo.com'') returning id')), 'o par antigo não entrou');
   f := f || teste.v(teste.corrige(i, '{"nome": "Evento Gama", "local": "Centro B"}') = i, 'o par antigo travou outra correção');
   perform teste.anota('b4', f);
 end $c$;
