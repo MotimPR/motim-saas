@@ -42,10 +42,10 @@ def test_separa_a_vaga_que_acabou_da_que_a_leitura_perdeu(roda, tmp_path):
     assert linhas["Sumiram sem motivo conhecido"].startswith("2.")
     assert [linhas[f"Sumiram, {m}"] for m in ("passou do prazo", "republicada com outro número", "a empresa tem vaga que não deu para ler", "a regra mudou")] == ["1"] * 4
     # Publicada no próprio dia da primeira leitura não prova nada: pode ter saído depois dela
-    assert linhas["Só na segunda, mas publicadas antes da primeira"].startswith("2.") and linhas["Novas"] == "2"
+    assert linhas["Só na segunda, mas publicadas antes da primeira"].startswith("1.") and linhas["Novas"] == "2"
     assert not any(x in tela for x in ("inventada", "Inventada", "outra-", "https:", "Analista"))
     conferir = (tmp_path / "s/conferir.txt").read_text(encoding="utf-8").splitlines()
-    assert conferir[:3] == ["# sumiram", vaga(2)["link"], vaga(7)["link"]] and conferir[3:] == ["# publicadas antes e só na segunda", vaga(40, "outra")["link"], vaga(51)["link"]]
+    assert conferir[:3] == ["# sumiram", vaga(2)["link"], vaga(7)["link"]] and conferir[3:] == ["# publicadas antes e só na segunda", vaga(51)["link"]]
 
 
 def test_mostra_repetidas_faltas_e_o_outro_dominio(roda):

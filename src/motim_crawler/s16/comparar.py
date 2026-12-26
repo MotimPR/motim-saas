@@ -38,19 +38,21 @@ def compara(antes: dict, depois: dict, *, dias: int) -> tuple[str, dict[str, lis
     """O relatório, só com contagens, e os links a conferir."""
     la, ld = ({_chave(v): v for v in lote["vagas"]} for lote in (antes, depois))
     limite = (date.fromisoformat(depois["lido_em"]) - timedelta(days=dias)).isoformat()
-    republicadas, tortas_a, tortas_d = {_mesma(v) for v in depois["vagas"]}, _tortas(antes), _tortas(depois)
+    # Republicada é a que saiu com um número e voltou com outro: a parecida que está nas duas leituras não conta
+    sairam, vieram = {_mesma(v) for k, v in la.items() if k not in ld}, {_mesma(v) for k, v in ld.items() if k not in la}
+    tortas_a, tortas_d = _tortas(antes), _tortas(depois)
     motivos = dict.fromkeys(("passou do prazo", "republicada com outro número", "a empresa tem vaga que não deu para ler", "a regra mudou"), 0)
     sumiram = []
     for k, v in la.items():
         if k in ld:
             continue
-        motivo = ("passou do prazo" if v.get("publicada_em", limite) < limite else "republicada com outro número" if _mesma(v) in republicadas
+        motivo = ("passou do prazo" if v.get("publicada_em", limite) < limite else "republicada com outro número" if _mesma(v) in vieram
                   else "a empresa tem vaga que não deu para ler" if v["identificador"] in tortas_d else "a regra mudou" if classifica(v["titulo"])[0] is None else "")
         if motivo:
             motivos[motivo] += 1
         else:
             sumiram.append(v["link"])
-    so_depois = [v for k, v in ld.items() if k not in la]
+    so_depois = [v for k, v in ld.items() if k not in la and _mesma(v) not in sairam]
     perdidas = [v["link"] for v in so_depois if v.get("publicada_em", antes["lido_em"]) < antes["lido_em"] and v["identificador"] not in tortas_a]
 
     def par(nome: str, a: int | None, d: int | None, alerta: str = "") -> str:

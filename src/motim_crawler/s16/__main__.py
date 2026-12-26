@@ -40,7 +40,7 @@ _LINK = re.compile(r"https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.vagas\.soli
 # O endereço da empresa, mesmo num link fora do padrão
 _ENDERECO = re.compile(r"(?:https?://)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.vagas\.solides\.com\.br(?![a-z0-9.-])", re.I)
 # Motivo de formato: a vaga está na lista, só não deu para ler. O banco não pode concluir que ela saiu do ar.
-_NAO_LIDA = frozenset({"titulo_ilegivel", "data_ilegivel", "local_ilegivel", "link_ilegivel", "com_contato"})
+_NAO_LIDA = frozenset({"titulo_sem_letra", "data_ilegivel", "local_ilegivel", "link_ilegivel", "com_contato"})
 # O mesmo filtro da s16_carga: título ou cidade com e-mail, telefone ou link não sai daqui
 _CONTATO = re.compile(r"@|https?:|www\.|[a-z0-9-]\.(?:com|br|net|org|io|ly|me|in|ee|app|link|site)/|(?:[0-9][ ().+-]{0,3}){8,}", re.I)
 # "2026-2027" num título não é telefone, se não houver outro número colado
@@ -60,7 +60,7 @@ def vaga_do_lote(v: dict, *, hoje: date, dias: int) -> tuple[dict | None, str]:
     if not 0 <= idade <= dias:
         return None, "fora_do_prazo" if idade > dias else "data_ilegivel"
     if sem_titulo:
-        return None, "titulo_ilegivel"
+        return None, "titulo_sem_letra"
     cidade, _, uf = v["local"].rpartition("/")
     remoto = not v["local"] or uf.strip().lower() == "remoto"
     if not remoto and uf.strip().upper() not in _UFS:
@@ -196,11 +196,14 @@ def main(argv: list[str] | None = None, *, hoje: date | None = None, conecta=gra
         return 0 if exc.code == 0 else 2
     hoje = hoje or datetime.now(timezone.utc).astimezone(BRASILIA).date()
     try:
-        dados = tomllib.loads(Path(args.config).read_text(encoding="utf-8"))
+        try:
+            dados = tomllib.loads(Path(args.config).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:  # sem arquivo, fora de UTF-8 ou fora de TOML; a mensagem do TOML é da nossa configuração
+            raise ErroConfigS10(str(exc) if isinstance(exc, tomllib.TOMLDecodeError) else type(exc).__name__) from None
         if args.comando == "simular":
             return _simular(args, dados, hoje, trocas)
         return _comparar(args, dados) if args.comando == "comparar" else _gravar(args, dados, conecta)
-    except (ErroConfigS10, tomllib.TOMLDecodeError) as exc:
+    except ErroConfigS10 as exc:
         print(f"erro: configuração do S16: {exc}", file=sys.stderr)
         return 2
     except (gravacao.ErroLote, gravacao.ErroGravacao) as exc:

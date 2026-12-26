@@ -102,7 +102,7 @@ def vaga(n=1, dias=1, **outros):
     ({"link_candidatura": "https://solides.jobs/vacancies/1"}, "link_de_outro_dominio"), ({"link_candidatura": "https://www.linkedin.com/in/x"}, "link_de_outro_dominio"),
     ({"link_candidatura": "https://x.vagas.solides.com.br.exemplo.test/vaga/1"}, "link_de_outro_dominio"), ({"link_candidatura": ""}, "link_vazio"),
     ({"link_candidatura": "https://x.vagas.solides.com.br/vaga/1/"}, "link_ilegivel"), ({"link_candidatura": "x.vagas.solides.com.br/vaga/1"}, "link_ilegivel"),
-    ({"titulo": ""}, "titulo_ilegivel"), ({"titulo": "123 - ?"}, "titulo_ilegivel"), ({"titulo": "", "dias": 91}, "fora_do_prazo"),
+    ({"titulo": ""}, "titulo_sem_letra"), ({"titulo": "123 - ?"}, "titulo_sem_letra"), ({"titulo": "", "dias": 91}, "fora_do_prazo"),
     ({"titulo": "Marketing: rh@empresa.invalid"}, "com_contato"), ({"titulo": "Marketing 41 99999-0000"}, "com_contato"), ({"titulo": "Contador"}, "sem_termo"),
     ({"local": "rh@empresa.invalid/PR"}, "com_contato"), ({"local": "www.empresa.invalid/PR"}, "com_contato"), ({"local": "Curitiba 2/PR"}, "com_contato"),
     ({"titulo": "Marketing linkedin.com/in/fulana-inventada"}, "com_contato"), ({"titulo": "Estágio em Marketing 2026-2027"}, "no_lote"),
@@ -209,7 +209,10 @@ def test_sem_contato_nenhum_pedido_sai(tmp_path):
     config.write_text(CONFIG.read_text(encoding="utf-8").replace("ola@motim.cc", "a definir"), encoding="utf-8")
     s = Servico({})
     assert roda(s, "--config", str(config)) == 7 and s.pedidos == 0
-    assert roda(s, "--config", str(tmp_path / "nao_existe.toml")) == 2
+    (tmp_path / "torto.toml").write_text("[solides", encoding="utf-8")
+    (tmp_path / "latin.toml").write_bytes("# configuração".encode("latin-1"))
+    for ruim in ("nao_existe.toml", "torto.toml", "latin.toml"):
+        assert roda(s, "--config", str(tmp_path / ruim)) == 2 and s.pedidos == 0
 
 
 def linha(tela, termo="marketing"):
