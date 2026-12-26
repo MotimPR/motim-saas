@@ -632,3 +632,35 @@ def test_ler_chamada_recusa_o_que_o_banco_recusaria(campo, valor):
     linha[campo] = valor
     with pytest.raises(ValueError):
         ler_chamada(linha)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# o cadastro em duas pastas (MOT-538)
+
+
+def _pasta_a_mais(tmp_path: Path, slug: str) -> Path:
+    pasta = tmp_path / "pasta-de-fora"
+    falso.escrever_pool(pasta, slug, falso.POOL_ACME.replace('slug = "acme"', f'slug = "{slug}"')
+                        .replace('id = "acme-', f'id = "{slug}-'))
+    (pasta / "cadastro.toml").write_text(f'marcas = ["{slug}"]\n', encoding="utf-8")
+    return pasta
+
+
+def test_classifica_a_resposta_da_marca_da_pasta_a_mais(dados, classificar, tmp_path, monkeypatch):
+    # Sem a pasta a mais, a resposta da marca de fora ficaria "de marca sem pool", sem classificação e sem erro.
+    tb.gravar_arquivo(dados, RODADA, resposta(), resposta(prompt="outra-01", marca="outra"))
+    codigo, saida, _ = classificar(IasFalsas())
+    assert codigo == SAIDA_OK and "1 a classificar, 2 chamadas" in saida and "1 de marca sem pool" in saida
+    monkeypatch.setenv("MOTIM_GEO_CADASTRO", str(_pasta_a_mais(tmp_path, "outra")))
+    codigo, saida, _ = classificar(IasFalsas())
+    assert codigo == SAIDA_OK and "2 a classificar, 4 chamadas" in saida and "0 de marca sem pool" in saida
+
+
+def test_o_gravar_rotula_a_marca_pela_posicao_na_soma_das_pastas(rodada_no_banco, gravar, tmp_path, monkeypatch):
+    # O gravar lê a pasta dos pools do repositório, onde a marca do teste não está: só a pasta a mais dá posição a ela.
+    servidor = rodada_no_banco()
+    codigo, saida, _ = gravar(servidor)
+    assert codigo == SAIDA_OK and f"marca fora dos pools {RODADA}: classificações" in saida
+    monkeypatch.setenv("MOTIM_GEO_CADASTRO", str(_pasta_a_mais(tmp_path, "acme")))
+    codigo, saida, _ = gravar(servidor)
+    assert codigo == SAIDA_OK and f"marca 1 {RODADA}: classificações" in saida and "fora dos pools" not in saida
