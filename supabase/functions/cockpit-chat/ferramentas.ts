@@ -48,7 +48,7 @@ export const FERRAMENTAS = [
 export type Extra = { hubspot: Hubspot | null; pergunta: number; agora: () => number; lidos: Map<string, Contato> };
 
 const SEM_HUBSPOT = "o HubSpot não está ligado ao chat; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
-const HUBSPOT_FALHOU = "não deu para ler o HubSpot agora; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
+const HUBSPOT_FALHOU = "não deu para fazer esta leitura do HubSpot agora; diga que não conseguiu fazer esta leitura do HubSpot e responda com o que as outras leituras do HubSpot trouxeram, se alguma deu certo, e com o que as outras ferramentas trazem do banco";
 const HUBSPOT_CONTATOS_DEMAIS = "o HubSpot respondeu, mas há tarefas abertas demais para conferir numa pergunta só, e por isso esta leitura não foi feita; diga que o HubSpot está no ar, responda com o que as leituras anteriores trouxeram, se houve alguma, diga que não deu para ler estas tarefas porque são muitas para uma pergunta só e que a lista completa está no HubSpot; não diga que o HubSpot falhou nem que está fora do ar";
 const HUBSPOT_CHAMADAS_DEMAIS = "o HubSpot está no ar, mas são leituras demais para uma pergunta só, e esta não foi feita; diga que o HubSpot está no ar, responda com o que as leituras anteriores trouxeram, diga o que ficou sem ler e peça para perguntar essa parte em outra mensagem; não diga que o HubSpot falhou nem que está fora do ar";
 const HUBSPOT_NAO_COUBE = "resultado grande demais para caber junto com o das outras ferramentas; chame esta ferramenta de novo, sozinha";

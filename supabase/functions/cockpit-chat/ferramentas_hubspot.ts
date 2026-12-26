@@ -59,6 +59,7 @@ export const LOTE_ASSOCIACOES = 1000;
 export const LOTE_CONTATOS = 100;
 export const TETO_DE_CONTATOS = 1000; // o teto da função do banco: todos os contatos vão numa chamada só
 export const EMAILS_POR_CONTATO = 50; // também o teto da função do banco; contato com mais que isso sai
+export const PERFIS_POR_CONTATO = 10; // também o teto da função do banco: uma leitura traz até 4
 
 const DIA = { type: "string", description: "Dia no formato AAAA-MM-DD, no horário de São Paulo." };
 
@@ -266,11 +267,26 @@ export function bloqueadoNoHubspot(p: Record<string, unknown>): boolean {
   return !(base === null || base === "" || BASES_LEGAIS_QUE_PASSAM.includes(base));
 }
 
+// O mesmo contato lido de novo na pergunta. Vale o sinal de qualquer uma das leituras, e vão ao banco os e-mails e perfis
+// das duas: é por eles que o banco acha o bloqueio e o outro cadastro da pessoa. Se só os de agora valessem, bastava o
+// HubSpot mudar ou perder o e-mail do bloqueado no meio da pergunta para o outro cadastro dele aparecer.
+// O que passa do teto do banco não dá para conferir: o contato sai, como bloqueado, igual ao que já vem com e-mails demais.
+function unir(antes: Contato | undefined, k: Contato): Contato {
+  if (!antes) return k;
+  const emails = [...new Set([...k.emails, ...antes.emails])];
+  const linkedin = [...new Set([...k.linkedin, ...antes.linkedin])];
+  const cabe = emails.length <= EMAILS_POR_CONTATO && linkedin.length <= PERFIS_POR_CONTATO;
+  return {
+    id: k.id, emails: emails.slice(0, EMAILS_POR_CONTATO), linkedin: linkedin.slice(0, PERFIS_POR_CONTATO),
+    bloqueadoNoHubspot: k.bloqueadoNoHubspot || antes.bloqueadoNoHubspot || !cabe,
+  };
+}
+
 // Os contatos, com o que serve para casar e para bloquear. Contato pedido que não voltou fica fora do mapa, e quem usa
 // o mapa trata a falta como bloqueio. A normalização do e-mail e do perfil é do banco: aqui o valor vai como veio.
 // lidos = os contatos que a pergunta já leu, guardados até o fim dela. Cada contato entra ali assim que é lido, e não no
 // fim: se o lote seguinte falha, ou se outro contato do mesmo lote veio fora do formato, a leitura cai, mas o bloqueio
-// que já chegou vale na leitura seguinte. O que já veio com o sinal continua com ele, mesmo que agora venha limpo.
+// que já chegou vale na leitura seguinte. O contato lido de novo fica com o sinal e as chaves das duas leituras (unir).
 export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal, lidos: Map<string, Contato>): Promise<Map<string, Contato>> {
   const saida = new Map<string, Contato>();
   for (let i = 0; i < ids.length; i += LOTE_CONTATOS) {
@@ -302,7 +318,7 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal,
       if (emails.length > EMAILS_POR_CONTATO) semConferencia = true;
       const k: Contato = { id: r.id, emails: emails.slice(0, EMAILS_POR_CONTATO), linkedin, bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia };
       saida.set(r.id, k);
-      lidos.set(r.id, lidos.get(r.id)?.bloqueadoNoHubspot ? { ...k, bloqueadoNoHubspot: true } : k);
+      lidos.set(r.id, unir(lidos.get(r.id), k));
     }
     if (!serve) throw invalida();
   }
