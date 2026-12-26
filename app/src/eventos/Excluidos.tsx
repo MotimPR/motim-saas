@@ -5,7 +5,12 @@ import { diaEHora, quandoE, type Evento } from "./regras";
 import T from "./textos.json";
 
 // Os eventos excluídos, do mais novo para o mais velho. Nada se apaga: restaurar fica na ficha de cada um.
-export function Excluidos({ eventos, buscar, ir }: { eventos: Evento[] | null; buscar: (comExcluidos: boolean) => Promise<void>; ir: Ir }) {
+export function Excluidos({ eventos, buscar, falhou, ir }: {
+  eventos: Evento[] | null;
+  buscar: (comExcluidos: boolean) => Promise<void>;
+  falhou: boolean;
+  ir: Ir;
+}) {
   useEffect(() => void buscar(true), [buscar]);
   const X = T.excluidos;
   return (
@@ -17,7 +22,7 @@ export function Excluidos({ eventos, buscar, ir }: { eventos: Evento[] | null; b
       </p>
       <h2>{X.titulo}</h2>
       {!eventos ? (
-        <p className="eventos-espera">{T.carregando}</p>
+        falhou ? null : <p className="eventos-espera">{T.carregando}</p>
       ) : !eventos.length ? (
         <p className="eventos-espera">{X.nenhum}</p>
       ) : (

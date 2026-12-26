@@ -8,7 +8,8 @@ import {
 } from "./regras";
 import T from "./textos.json";
 
-// Incluir um evento que a base não tem, ou corrigir um que tem. Na correção, só vai ao banco o campo que mudou.
+// Incluir um evento que a base não tem, ou corrigir um que tem. Na correção, só vai ao banco o campo que mudou desde que o formulário
+// abriu: por isso "evento" tem de ser sempre o da abertura, mesmo que a base seja relida no meio.
 const F = T.formulario;
 const C = T.campos;
 
@@ -39,7 +40,7 @@ export function Formulario({ evento, eventos, hoje, ir, gravar }: {
     setErro(null);
     // Data digitada pela metade chega vazia; o navegador só conta isso aqui.
     const pelaMetade = [...forma.current!.querySelectorAll<HTMLInputElement>('input[type="date"]')].filter((i) => i.validity.badInput).map((i) => i.name);
-    const c = conferir(r, pelaMetade);
+    const c = conferir(r, pelaMetade, evento);
     if (!c.ok) {
       setProblemas(c.problemas);
       setErro({ frase: F.confira });

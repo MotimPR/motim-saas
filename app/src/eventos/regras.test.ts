@@ -164,7 +164,7 @@ describe("incluir e corrigir", () => {
     porta: "candidatura", porta_situacao: "aberta", porta_link: "https://exemplo.test/p", prazo: "2027-03-20", porta_conferida_em: "2027-03-01",
   });
   const mandaria = (ev: Evento, x: Partial<Rascunho>) => {
-    const c = conferir({ ...rascunhoDe(ev), ...x });
+    const c = conferir({ ...rascunhoDe(ev), ...x }, [], ev);
     if (!c.ok) throw new Error(JSON.stringify(c.problemas));
     return oQueMudou(ev, c.dados);
   };
@@ -198,6 +198,13 @@ describe("incluir e corrigir", () => {
     expect(mandaria(cheio, { segmento: "Educação" })).toEqual({ segmento: "Educação", outros_segmentos: ["IA e dados"] });
   });
 
+  it("o que já estava gravado e a tela não aceitaria hoje não trava os outros campos, nem vai junto", () => {
+    const antigo = { ...cheio, link: "https://banco.test@exemplo.test/x", porta_link: "https://a@exemplo.test/", outros_segmentos: ["Saúde", "Educação"] };
+    expect(mandaria(antigo, { cidade: "Olinda" })).toEqual({ cidade: "Olinda" });
+    expect(() => mandaria(antigo, { link: "https://outro@exemplo.test/x" })).toThrow('{"link":"link"}');
+    expect(mandaria(antigo, { outros_segmentos: ["Saúde"] })).toEqual({ outros_segmentos: [] });
+  });
+
   it("data digitada pela metade é problema, e não data apagada", () => {
     expect(problemas({ prazo: "" }, ["prazo"])).toEqual({ prazo: "data" });
     expect(problemas({ fim: "" }, ["fim"])).toEqual({ fim: "data" });
@@ -208,7 +215,7 @@ describe("incluir e corrigir", () => {
   it("aponta o campo errado", () => {
     expect(problemas({ nome: " " })).toEqual({ nome: "nome" });
     expect(problemas({ nome: "a".repeat(301) })).toEqual({ nome: "longo" });
-    for (const link of ["", "exemplo.test", "javascript:alert(1)", "https://exemplo.test/a b"]) expect(problemas({ link }), link).toEqual({ link: "link" });
+    for (const link of ["", "exemplo.test", "javascript:alert(1)", "https://exemplo.test/a b", "https:exemplo.test/a", "https:/exemplo.test", "HTTPS://exemplo.test/", "https://banco.test@exemplo.test/"]) expect(problemas({ link }), link).toEqual({ link: "link" });
     expect(problemas({ porta_link: "exemplo.test" })).toEqual({ porta_link: "link" });
     expect(problemas({ fim: "2027-04-09" })).toEqual({ fim: "fim" });
     expect(problemas({ inicio: "2019-12-31" })).toMatchObject({ inicio: "data" });
@@ -242,8 +249,10 @@ describe("erros", () => {
   it("cada código da gravação tem a sua frase, e nenhuma é a do banco", () => {
     const de = (codigo?: string, detalhe?: string) => erroDeGravacao(new ErroDeGravacao("TEXTO DO BANCO", codigo, detalhe));
     expect(de("23505", "id 812")).toEqual({ frase: T.erros.repetido, id: 812 });
-    expect(de("23505", "Key (lower(nome))=(x) already exists.")).toEqual({ frase: T.erros.repetido_agora });
-    expect(de("23505")).toEqual({ frase: T.erros.repetido_agora });
+    expect(de("23505", "Key (lower(nome))=(x) already exists.")).toEqual({ frase: T.erros.repetido_agora, reler: true });
+    expect(de("23505", "Key (lower(nome))=(fórum id 2027) already exists.").id).toBeUndefined(); // o "id" de dentro do nome
+    expect(de("23505")).toEqual({ frase: T.erros.repetido_agora, reler: true });
+    expect(de("P0002")).toEqual({ frase: T.erros.sumiu, reler: true });
     expect(de("54000").frase).toContain("30 eventos acompanhados");
     const frases = ["42501", "P0002", "54000", "22007", "23502", "23514", "PGRST106"].map((c) => de(c).frase);
     expect(new Set(frases).size).toBe(frases.length);

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -354,6 +354,189 @@ describe("incluir e corrigir", () => {
   });
 });
 
+// Leituras e gravações que se cruzam. Cada uma só chega quando o teste solta, com o que o banco tinha quando foi pedida.
+describe("quando a pessoa anda mais rápido que o banco", () => {
+  const digitar = (campo: string, valor: string) => fireEvent.change(screen.getByLabelText(campo), { target: { value: valor } });
+  const valor = (campo: string) => (screen.getByLabelText(campo) as HTMLInputElement).value;
+  const ir = (nome: string) => userEvent.click(screen.getByRole("link", { name: nome }));
+  const REDE = new Error("rede");
+
+  function comEspera(eventos = BASE) {
+    const boa = bancoDeEventos(eventos);
+    const leituras: Array<{ excluidos: boolean; soltar: (erro?: Error) => Promise<void> }> = [];
+    const gravacoes: Array<(erro?: Error) => Promise<void>> = [];
+    const segura = { leituras: false, gravacoes: false };
+    const prender = <V,>(p: Promise<V>, guardar: (soltar: (erro?: Error) => Promise<void>) => void) => {
+      void p.catch(() => {});
+      return new Promise<V>((ok, falhar) => guardar((erro) => act(async () => (erro ? falhar(erro) : ok(p)))));
+    };
+    const gravar = <A extends unknown[]>(f: (...a: A) => Promise<number>) => (...a: A) => (segura.gravacoes ? prender(f(...a), (s) => gravacoes.push(s)) : f(...a));
+    const fonte: FonteDeEventos = {
+      ...boa,
+      listar: (x) => (segura.leituras ? prender(boa.listar(x), (soltar) => leituras.push({ excluidos: x, soltar })) : boa.listar(x)),
+      incluir: gravar(boa.incluir),
+      corrigir: gravar(boa.corrigir),
+      acompanhar: gravar(boa.acompanhar),
+      excluir: gravar(boa.excluir),
+    };
+    return { boa, fonte, leituras, gravacoes, segura };
+  }
+
+  it("base relida com a correção aberta: só vai o que a pessoa mudou, e o prazo que outra gravou fica", async () => {
+    const { boa, fonte, leituras, segura } = comEspera();
+    const corrigir = vi.spyOn(fonte, "corrigir");
+    await abrir(fonte);
+    await boa.corrigir(1, { prazo: "2027-03-25" }); // outra pessoa
+    segura.leituras = true;
+    await ir(T.agenda.excluidos); // pede a releitura, que só chega com o formulário aberto
+    await ir(T.excluidos.voltar);
+    await ir("Congresso Alfa");
+    await clicar(T.ficha.corrigir);
+    digitar("Local", "Auditório");
+    segura.leituras = false;
+    for (const l of leituras) await l.soltar();
+    expect(valor("Local")).toBe("Auditório");
+    await clicar(T.formulario.gravar_corrigir);
+    await waitFor(() => expect(window.location.pathname).toBe("/porta-vozes/1"));
+    expect(corrigir).toHaveBeenCalledExactlyOnceWith(1, { local: "Auditório" });
+    expect([dado("Prazo"), dado("Local")]).toEqual(["25/03/2027", "Auditório"]);
+  });
+
+  it("evento excluído por outra pessoa com a correção aberta: diz isso sem perder o escrito, e a ficha mostra o motivo", async () => {
+    const { boa, fonte } = comEspera();
+    await abrir(fonte, "/porta-vozes/1/corrigir");
+    await boa.excluir(1, "Repetido");
+    digitar("Local", "Auditório");
+    const listar = vi.spyOn(fonte, "listar");
+    await clicar(T.formulario.gravar_corrigir);
+    expect((await screen.findByRole("alert")).textContent).toContain(T.erros.sumiu);
+    await waitFor(() => expect(listar.mock.calls).toEqual([[false], [true]])); // releu
+    await act(async () => {});
+    expect(valor("Local")).toBe("Auditório");
+    await ir("Congresso Alfa");
+    expect(document.querySelector(".eventos-excluido")!.textContent).toContain("Motivo: Repetido.");
+  });
+
+  it("gravar e ir para outro módulo: o endereço não volta para o evento", async () => {
+    const { fonte, gravacoes, segura } = comEspera();
+    window.history.replaceState(null, "", "/porta-vozes/1/corrigir");
+    render(<App acesso={acessoFixo({ tipo: "membro", nome: "Pessoa do time", email: "pessoa@motim.cc" })} fonte={{ ...fonteCom(LEITURA_DEMO), eventos: fonte }} />);
+    await screen.findByLabelText("Local");
+    digitar("Local", "Auditório");
+    segura.gravacoes = true;
+    await clicar(T.formulario.gravar_corrigir);
+    await ir("Links de PR");
+    const listar = vi.spyOn(fonte, "listar");
+    await gravacoes[0]!();
+    await waitFor(() => expect(listar).toHaveBeenCalled());
+    await act(async () => {});
+    expect(window.location.pathname).toBe("/links-de-pr");
+  });
+
+  it("gravar, voltar e começar outro evento: o que está escrito fica", async () => {
+    const { fonte, gravacoes, segura } = comEspera();
+    await abrir(fonte, "/porta-vozes/novo");
+    digitar("Nome do evento", "Seminário Delta");
+    digitar("Página do evento", "https://exemplo.test/delta");
+    digitar("Começa em", "2027-05-05");
+    segura.gravacoes = true;
+    await clicar(T.formulario.gravar_incluir);
+    await ir(T.ficha.voltar);
+    await clicar(T.agenda.incluir); // o mesmo endereço, e outro formulário
+    digitar("Nome do evento", "Jornada Épsilon");
+    await gravacoes[0]!();
+    await act(async () => {});
+    expect([window.location.pathname, valor("Nome do evento")]).toEqual(["/porta-vozes/novo", "Jornada Épsilon"]);
+    expect(status()).not.toContain(T.ficha.incluido);
+    await ir(T.ficha.voltar);
+    expect(nomes()).toContain("Seminário Delta"); // gravou e releu
+  });
+
+  it("excluir ou acompanhar um evento e abrir outro: o aviso não aparece na ficha errada", async () => {
+    const { fonte, gravacoes, segura } = comEspera();
+    await abrir(fonte, "/porta-vozes/1");
+    segura.gravacoes = true;
+    await clicar(T.ficha.deixar);
+    await ir(T.ficha.voltar);
+    await ir("Feira Beta");
+    await gravacoes[0]!();
+    await act(async () => {});
+    expect(status()).not.toContain(T.ficha.deixou_de_acompanhar);
+    await clicar(T.ficha.excluir);
+    digitar(T.ficha.motivo, "Repetido");
+    await clicar(T.ficha.confirmar_excluir);
+    await ir(T.ficha.voltar);
+    await ir("Congresso Alfa");
+    await gravacoes[1]!();
+    await act(async () => {});
+    expect(status()).not.toContain(T.ficha.foi_excluido);
+    await ir(T.ficha.voltar);
+    expect(nomes()).toEqual(["Congresso Alfa", "Encontro Gama"]); // a exclusão valeu
+  });
+
+  it("acompanhar e logo abrir os excluídos: a releitura traz os excluídos também", async () => {
+    const { fonte, leituras, gravacoes, segura } = comEspera([...BASE, eventoDe(5, { nome: "Evento excluído", excluido_em: "2027-03-01T10:00:00Z", motivo_exclusao: "Repetido" })]);
+    await abrir(fonte);
+    Object.assign(segura, { leituras: true, gravacoes: true });
+    await clicar("Acompanhar: Feira Beta");
+    await ir(T.agenda.excluidos);
+    await gravacoes[0]!();
+    for (const l of [...leituras]) await l.soltar();
+    expect(nomes()).toEqual(["Evento excluído"]);
+    expect(screen.queryByText(T.carregando)).toBeNull();
+  });
+
+  it("a leitura antiga que chega por último não desfaz a marca, nem mostra erro", async () => {
+    for (const erro of [undefined, REDE]) {
+      const { fonte, leituras, segura } = comEspera();
+      await abrir(fonte);
+      segura.leituras = true;
+      await ir(T.agenda.excluidos);
+      await ir(T.excluidos.voltar);
+      const antigas = [...leituras];
+      await clicar("Acompanhar: Feira Beta");
+      for (const l of leituras.slice(antigas.length)) await l.soltar();
+      for (const l of antigas) await l.soltar(erro);
+      expect(botao("Acompanhado: Feira Beta").getAttribute("aria-pressed")).toBe("true");
+      expect(screen.queryByRole("alert")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("excluídos que não leem: só o erro, sem 'Carregando' ao lado, e a agenda volta a ler sem eles", async () => {
+    const boa = bancoDeEventos(BASE);
+    const listar = vi.fn((x: boolean) => (x ? Promise.reject(REDE) : boa.listar(x)));
+    await abrir({ ...boa, listar });
+    await ir(T.agenda.excluidos);
+    expect((await screen.findByRole("alert")).textContent).toContain(T.leitura.desatualizada);
+    expect(screen.queryByText(T.carregando)).toBeNull();
+    await ir(T.excluidos.voltar);
+    await clicar(T.tentar_de_novo);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(listar.mock.calls.at(-1)).toEqual([false]);
+  });
+
+  it("evento que sumiu e repetido sem o id: a agenda é relida, para a pessoa achar o que a frase manda procurar", async () => {
+    const { boa, fonte } = comEspera();
+    await abrir(fonte);
+    await boa.excluir(2, "Repetido");
+    await clicar("Acompanhar: Feira Beta");
+    await waitFor(() => expect(nomes()).toEqual(["Congresso Alfa", "Encontro Gama"]));
+    expect(screen.getByRole("alert").textContent).toBe(`Feira Beta: ${T.erros.sumiu}`);
+
+    await clicar(T.agenda.incluir);
+    digitar("Nome do evento", "Seminário Delta");
+    digitar("Página do evento", "https://exemplo.test/delta");
+    digitar("Começa em", "2027-05-05");
+    await boa.incluir({ nome: "Seminário Delta", link: "https://exemplo.test/d", inicio: "2027-05-05" });
+    vi.spyOn(fonte, "incluir").mockRejectedValue(new ErroDeGravacao("x", "23505", "Key (lower(nome))=(seminário delta) already exists."));
+    await clicar(T.formulario.gravar_incluir);
+    expect((await screen.findByRole("alert")).textContent).toContain(T.erros.repetido_agora);
+    expect(await screen.findByRole("link", { name: /^Seminário Delta, 05\/05\/2027/ })).toBeTruthy();
+    expect(valor("Página do evento")).toBe("https://exemplo.test/delta");
+  });
+});
+
 describe("o banco e a tela", () => {
   // o arquivo sai de a_aplicar/ e ganha a data no nome quando a migração é aplicada
   const pasta = join(process.cwd(), "../banco_central/migracoes");
@@ -375,6 +558,11 @@ describe("o banco e a tela", () => {
     const limites = [...sql.matchAll(/length\((\w+)\) (?:between 1 and|<=) (\d+)/g)].map((m) => [m[1]!, Number(m[2])] as const);
     expect(limites.map(([c]) => c).sort()).toEqual(["cidade", "data_origem", "link", "local", "nome", "observacao", "organizador", "porta_link"]);
     for (const [campo, limite] of limites) expect(limiteDe(campo), campo).toBe(limite);
+  });
+
+  it("o banco aceita só o link que o formulário aceita", () => {
+    // mudou aqui, mude junto o conferir() do regras.ts, que escreve a mesma regra em JavaScript
+    expect([...sql.matchAll(/(\w*link) ~ '([^']+)'/g)].map((m) => m.slice(1))).toEqual(["link", "porta_link"].map((c) => [c, "^https?://[^[:space:]]+$"]));
   });
 
   it("toda coluna da tabela tem nome em português na tela", () => {

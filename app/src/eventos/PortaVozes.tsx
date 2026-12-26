@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "./eventos.css";
 import { hojeEmSaoPaulo } from "../links/lancamento";
 import { Agenda, POR_VEZ } from "./Agenda";
-import { conferirEventos, erroDeLeitura, SEM_FILTRO, type Evento } from "./regras";
+import { conferirEventos, erroDeGravacao, erroDeLeitura, SEM_FILTRO, type Evento } from "./regras";
 import { Excluidos } from "./Excluidos";
 import { Ficha } from "./Ficha";
 import { Formulario } from "./Formulario";
@@ -36,12 +36,14 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
 
   const vez = useRef(0);
   const lendo = useRef(0);
+  const faltam = useRef(false); // alguém pediu os excluídos, e a leitura que os traz ainda não terminou
   const recarregar = useCallback(
     async (comExcluidos = false): Promise<void> => {
       const esta = ++vez.current; // só a leitura mais nova vale
+      const todos = (faltam.current ||= comExcluidos); // a que substitui outra traz também o que a outra traria
       lendo.current++;
       try {
-        const [a, b] = await Promise.all([fonte.listar(false), comExcluidos ? fonte.listar(true) : null]);
+        const [a, b] = await Promise.all([fonte.listar(false), todos ? fonte.listar(true) : null]);
         const emUso = conferirEventos(a);
         const excluidos = b && conferirEventos(b);
         if (esta !== vez.current) return;
@@ -51,6 +53,7 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
         if (esta === vez.current) setFalha(erroDeLeitura(e));
       } finally {
         lendo.current--;
+        if (esta === vez.current) faltam.current = false;
       }
     },
     [fonte],
@@ -71,20 +74,48 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
     area?.scrollIntoView?.();
   }, []);
 
+  // Muda a cada troca de tela e ao sair do módulo: quem espera uma gravação sabe se a pessoa ainda está ali.
+  const visita = useRef(0);
+  useEffect(() => () => void visita.current++, [caminho]);
+  /** Grava, leva para a tela seguinte e avisa. Quem já trocou de tela não é puxado de volta, nem lê o aviso no evento errado. */
+  const concluir = async (acao: () => Promise<string | void>, frase: string) => {
+    const esta = visita.current;
+    setAviso("");
+    const para = await acao();
+    if (esta !== visita.current) return;
+    if (para) ir(para);
+    setAviso(frase);
+  };
+  /** O erro que diz que a lista lida está velha manda reler: sem isso, a pessoa procura na agenda o que não vai achar. */
+  const conferida = useCallback(
+    <V,>(gravacao: Promise<V>) =>
+      gravacao.catch((e: unknown) => {
+        if (erroDeGravacao(e).reler) void recarregar(true);
+        throw e;
+      }),
+    [recarregar],
+  );
+
   /** Marca ou desmarca sem reler a base inteira: o banco já confirmou, e só esta linha muda. */
   const acompanhar = useCallback(
     async (id: number, sim: boolean) => {
-      await fonte.acompanhar(id, sim);
+      await conferida(fonte.acompanhar(id, sim));
       setDados((d) => d && { ...d, emUso: d.emUso.map((e) => (e.id === id ? { ...e, acompanhado: sim } : e)) });
       if (lendo.current) await recarregar(); // uma leitura que começou antes traria a marca antiga
     },
-    [fonte, recarregar],
+    [fonte, recarregar, conferida],
   );
 
   const rota = rotaDo(caminho);
   if ("id" in rota) ultimo.current = rota.id;
   const acharEvento = (id: number) => dados?.emUso.find((e) => e.id === id) ?? dados?.excluidos?.find((e) => e.id === id);
   const evento = "id" in rota ? acharEvento(rota.id) : undefined;
+  // A correção fica com o evento como estava ao abrir: uma releitura no meio não pode virar "mudança", nem fechar o formulário com o
+  // que a pessoa já escreveu.
+  const aberto = useRef<Evento | null>(null);
+  if (rota.tela !== "corrigir") aberto.current = null;
+  else if (aberto.current?.id !== rota.id) aberto.current = evento && !evento.excluido_em ? evento : null;
+  const emCorrecao = aberto.current;
 
   return (
     <div className="eventos">
@@ -117,54 +148,52 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
             eventos={dados.emUso}
             hoje={hoje}
             ir={ir}
-            gravar={async (campos) => {
-              const id = await fonte.incluir(campos);
-              await recarregar();
-              ir(`/porta-vozes/${id}`);
-              setAviso(T.ficha.incluido);
-            }}
+            gravar={(campos) =>
+              concluir(async () => {
+                const id = await conferida(fonte.incluir(campos));
+                await recarregar();
+                return `/porta-vozes/${id}`;
+              }, T.ficha.incluido)
+            }
           />
         ) : rota.tela === "excluidos" ? (
-          <Excluidos eventos={dados.excluidos} buscar={recarregar} ir={ir} />
-        ) : !evento ? (
-          <Procurar key={rota.id} buscar={recarregar} falhou={falha !== null} ir={ir} />
-        ) : rota.tela === "corrigir" && !evento.excluido_em ? (
+          <Excluidos eventos={dados.excluidos} buscar={recarregar} falhou={falha !== null} ir={ir} />
+        ) : emCorrecao ? (
           <Formulario
-            key={evento.id}
-            evento={evento}
+            key={emCorrecao.id}
+            evento={emCorrecao}
             eventos={dados.emUso}
             hoje={hoje}
             ir={ir}
-            gravar={async (campos) => {
-              await fonte.corrigir(evento.id, campos);
-              await recarregar();
-              ir(`/porta-vozes/${evento.id}`);
-              setAviso(T.ficha.corrigido);
-            }}
+            gravar={(campos) =>
+              concluir(async () => {
+                await conferida(fonte.corrigir(emCorrecao.id, campos));
+                await recarregar();
+                return `/porta-vozes/${emCorrecao.id}`;
+              }, T.ficha.corrigido)
+            }
           />
+        ) : !evento ? (
+          <Procurar key={rota.id} buscar={recarregar} falhou={falha !== null} ir={ir} />
         ) : (
           <Ficha
             key={evento.id}
             evento={evento}
             fonte={fonte}
             ir={ir}
-            acompanhar={async (sim) => {
-              setAviso("");
-              await acompanhar(evento.id, sim);
-              setAviso(sim ? T.ficha.passou_a_acompanhar : T.ficha.deixou_de_acompanhar);
-            }}
-            excluir={async (motivo) => {
-              setAviso("");
-              await fonte.excluir(evento.id, motivo);
-              await recarregar(true);
-              setAviso(T.ficha.foi_excluido);
-            }}
-            restaurar={async () => {
-              setAviso("");
-              await fonte.restaurar(evento.id);
-              await recarregar(true);
-              setAviso(T.ficha.foi_restaurado);
-            }}
+            acompanhar={(sim) => concluir(() => acompanhar(evento.id, sim), sim ? T.ficha.passou_a_acompanhar : T.ficha.deixou_de_acompanhar)}
+            excluir={(motivo) =>
+              concluir(async () => {
+                await conferida(fonte.excluir(evento.id, motivo));
+                await recarregar(true);
+              }, T.ficha.foi_excluido)
+            }
+            restaurar={() =>
+              concluir(async () => {
+                await conferida(fonte.restaurar(evento.id));
+                await recarregar(true);
+              }, T.ficha.foi_restaurado)
+            }
           />
         )}
       </div>

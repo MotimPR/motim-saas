@@ -300,8 +300,8 @@ export type Conferencia = { ok: true; dados: DadosDoEvento } | { ok: false; prob
 const limpo = (t: string) => t.replace(/\s+/g, " ").trim();
 
 /** Confere antes de mandar. "digitados" são os campos de data preenchidos pela metade: o navegador os entrega vazios, e sem isto a
- * data de um evento seria apagada em silêncio. */
-export function conferir(r: Rascunho, digitados: readonly string[] = []): Conferencia {
+ * data de um evento seria apagada em silêncio. "antes" é o evento na correção: o link que já estava gravado não trava os outros campos. */
+export function conferir(r: Rascunho, digitados: readonly string[] = [], antes: Evento | null = null): Conferencia {
   const problemas: Problemas = {};
   const texto = (c: keyof typeof LIMITES): string | null => {
     const v = limpo(r[c]);
@@ -314,7 +314,8 @@ export function conferir(r: Rascunho, digitados: readonly string[] = []): Confer
   };
   const endereco = (c: "link" | "porta_link"): string | null => {
     const v = texto(c);
-    if (v && !problemas[c] && (/\s/.test(v) || !linkSeguro(v))) problemas[c] = "link";
+    // a primeira parte é o check do banco; "https:exemplo.test" e "HTTPS://" passam no navegador, e não nele
+    if (v && v !== antes?.[c] && !problemas[c] && (!/^https?:\/\/\S+$/.test(v) || !linkSeguro(v))) problemas[c] = "link";
     return v;
   };
   const nomeDele = texto("nome");
@@ -365,7 +366,9 @@ const igual = (a: unknown, b: unknown) =>
   Array.isArray(a) && Array.isArray(b) ? [...a].sort().join("\n") === [...b].sort().join("\n") : a === b;
 
 /** Só o que mudou vai ao banco: assim duas pessoas corrigem campos diferentes sem uma apagar o que a outra escreveu. */
-export function oQueMudou(antes: Evento, dados: DadosDoEvento): Partial<DadosDoEvento> {
+export function oQueMudou(evento: Evento, dados: DadosDoEvento): Partial<DadosDoEvento> {
+  // o formulário nunca repete o segmento principal entre os outros; se a base repete, isso não é correção de ninguém
+  const antes = { ...evento, outros_segmentos: evento.outros_segmentos.filter((s) => s !== evento.segmento) };
   return Object.fromEntries(Object.entries(dados).filter(([k, v]) => !igual(antes[k as keyof DadosDoEvento], v)));
 }
 
@@ -404,20 +407,20 @@ export function erroDeLeitura(e: unknown): EstadoDeErro {
   return codigo === "42501" ? "sem_acesso" : "falhou";
 }
 
-/** O erro da gravação em português. O id vem no evento repetido, para a tela levar até ele. Código que a tela não conhece vira a
- * frase geral, e nunca o texto do banco. */
-export function erroDeGravacao(e: unknown): { frase: string; id?: number } {
+/** O erro da gravação em português. O id vem no evento repetido, para a tela levar até ele; "reler" diz que a lista na tela está velha.
+ * Código que a tela não conhece vira a frase geral, e nunca o texto do banco. */
+export function erroDeGravacao(e: unknown): { frase: string; id?: number; reler?: true } {
   const E = T.erros;
   const codigo = e instanceof ErroDeGravacao ? e.codigo : undefined;
   switch (codigo) {
     case "23505": {
-      const id = /\bid (\d+)\b/.exec((e as ErroDeGravacao).detalhe ?? "")?.[1];
-      return id ? { frase: E.repetido, id: Number(id) } : { frase: E.repetido_agora };
+      const id = /^id (\d+)$/.exec((e as ErroDeGravacao).detalhe ?? "")?.[1];
+      return id ? { frase: E.repetido, id: Number(id) } : { frase: E.repetido_agora, reler: true };
     }
     case "42501":
       return { frase: E.sem_acesso };
     case "P0002":
-      return { frase: E.sumiu };
+      return { frase: E.sumiu, reler: true };
     case "54000":
       return { frase: preencher(E.teto, { n: String(TETO_DE_ACOMPANHADOS) }) };
     case "22007":
