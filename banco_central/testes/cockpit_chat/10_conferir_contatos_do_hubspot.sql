@@ -705,9 +705,9 @@ begin
   t0 := clock_timestamp();
   j := pg_temp.conf(ana, q, (select c from escala_pedido));
   ms := round(extract(epoch from clock_timestamp() - t0) * 1000);
-  perform pg_temp.ok('l4', (select count(*) = count(distinct x.v) + 1 from escala_pedido s, jsonb_array_elements(s.c) c, jsonb_array_elements_text(c -> 'emails' || (c -> 'linkedin')) x(v)), 'a massa repete chave entre contatos além do par 481');
-  perform pg_temp.ok('l4', (select count(*) from escala_pedido s, jsonb_array_elements(s.c) c, jsonb_array_elements_text(c -> 'emails') x(v) join banco_central.historico_contatos h on h.emails @> array[x.v]) = 8000
-    and (select count(*) from escala_pedido s, jsonb_array_elements(s.c) c, jsonb_array_elements_text(c -> 'linkedin') x(v) join banco_central.historico_contatos h on h.chave_linkedin = 'linkedin:' || split_part(x.v, '/in/', 2) where h.bloqueio is null) = 3000, 'a massa não acha as chaves no histórico');
+  perform pg_temp.ok('l4', (select count(*) = count(distinct x.v) + 1 from escala_pedido s, jsonb_array_elements(s.c) e(um), jsonb_array_elements_text(e.um -> 'emails' || (e.um -> 'linkedin')) x(v)), 'a massa repete chave entre contatos além do par 481');
+  perform pg_temp.ok('l4', (select count(*) from escala_pedido s, jsonb_array_elements(s.c) e(um), jsonb_array_elements_text(e.um -> 'emails') x(v) join banco_central.historico_contatos h on h.emails @> array[x.v]) = 8000
+    and (select count(*) from escala_pedido s, jsonb_array_elements(s.c) e(um), jsonb_array_elements_text(e.um -> 'linkedin') x(v) join banco_central.historico_contatos h on h.chave_linkedin = 'linkedin:' || split_part(x.v, '/in/', 2) where h.bloqueio is null) = 3000, 'a massa não acha as chaves no histórico');
   -- bloqueados: 51 com o sinal, os 5 pares de quem tem bloqueio no histórico, o da lápide, e o outro cadastro de cada um
   select string_agg(format('%s: %s, esperava %s', e.i, x.c ->> 'situacao', w.s), '; ') into erradas
     from escala e
