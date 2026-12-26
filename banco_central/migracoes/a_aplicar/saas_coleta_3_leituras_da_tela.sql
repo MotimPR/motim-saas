@@ -47,11 +47,12 @@ language sql stable set search_path = pg_catalog, pg_temp as $$
           or coleta_interno.preco_subiu(e.id, e.estimativa_id)
           or coalesce(a.teto_usd - coleta_interno.gasto_da_aprovacao(a.id) < (
                select min(case when exists (select 1 from coleta.chamadas c where c.tarefa_id = t.id
-                                               -- segue sem reserva nova: o pedido enviado, a busca na mão de um robô, a página já lida.
-                                               -- A busca aberta de um robô que sumiu, não: quem retomar abre outra
+                                               -- segue sem reserva nova: o pedido enviado, a busca na mão de um robô e a página já lida,
+                                               -- se não faltar a seguinte. A busca aberta de um robô que sumiu, não: quem retomar abre outra
                                                and (c.situacao = 'enviada'
                                                     or c.situacao = 'aberta' and t.situacao = 'em_andamento' and t.prazo > clock_timestamp()
-                                                    or c.situacao = 'ok' and t.pagina >= c.pagina and t.pagina < c.pagina + c.unidades))
+                                                    or c.situacao = 'ok' and t.pagina >= c.pagina and t.pagina < c.pagina + c.unidades
+                                                       and not (c.pagina + c.unidades <= t.paginas_max and coleta_interno.falta_pagina(t.id))))
                                then 0 else o.reserva_usd end)
                  from coleta.tarefas t join coleta.operacoes o on o.fornecedor = t.fornecedor and o.operacao = t.operacao
                 where t.estudo_id = e.id and t.situacao <> 'encerrada'), false))

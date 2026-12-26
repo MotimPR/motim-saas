@@ -175,6 +175,14 @@ do $c$ declare f text := ''; e bigint; p jsonb; c jsonb; j jsonb; begin
   f := f || teste.v(teste.avisos(e) = '', 'com a página já lida: ' || teste.avisos(e));
   j := teste.abre(teste.pega('robo-3'));
   f := f || teste.v(j ->> 'motivo' = 'pagina_ja_lida' and (select situacao = 'concluido' from coleta.estudos), 'a página já lida: ' || j::text);
+  -- a página lida que diz que há mais: a seguinte precisa de reserva, a não ser que a tarefa já esteja no limite de páginas
+  for paginas in 1 .. 2 loop
+    perform teste.zera(); e := teste.estudo(1, paginas, 0.45); p := teste.pega(); c := teste.abre(p); perform teste.vence(1);
+    perform teste.abre(teste.pega('robo-2')); perform teste.fecha(p, c, 'ok', 0.10, teste.itens(1), true); perform teste.vence(1);
+    f := f || teste.v(teste.avisos(e) = case paginas when 1 then '' else 'conta' end, format('lida e com mais, limite de %s: %s', paginas, teste.avisos(e)));
+    p := teste.pega('robo-3'); j := teste.abre(p); if paginas = 2 then j := teste.abre(p); end if;
+    f := f || teste.v(j ->> 'motivo' = case paginas when 1 then 'pagina_ja_lida' else 'teto_do_estudo' end, format('limite de %s, a fila: %s', paginas, j));
+  end loop;
   perform teste.anota('l6', f);
 exception when others then perform teste.anota('l6', 'erro: ' || sqlerrm); end $c$;
 
