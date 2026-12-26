@@ -1,0 +1,17 @@
+# Alfinete do cadastro privado das marcas da Presença em IA (MOT-538).
+#
+# Este repositório é público, e o cadastro de uma marca diz quem é cliente, quem são os concorrentes e quais são as
+# perguntas. Por isso só a marca da casa fica em config/geo. O cadastro das outras fica num repositório privado, e este
+# arquivo diz qual commit dele a produção lê. Quem lê é src/motim_crawler/geo/alfinete.py, no passo "cadastro" de cada
+# job do geo-monitor.yml.
+#
+# - repositorio: "dono/nome" do repositório privado.
+# - commit: os 40 caracteres de um commit que está numa branch dele. Nunca um nome de branch nem uma tag: um push no
+#   repositório privado não pode mudar o que a produção lê.
+# - Os dois vazios: não há cadastro privado, e o monitor roda só com config/geo.
+#
+# Marca nova ou mudança de pergunta: PR no repositório privado e, depois, PR aqui trocando o commit, mergeada com o
+# geo-monitor parado. Quem revisa a PR daqui lê o diff no repositório privado. Nada do cadastro privado entra neste
+# arquivo, nem em comentário.
+repositorio = ""
+commit = ""

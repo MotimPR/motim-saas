@@ -789,7 +789,12 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     cliente = cliente_do_ambiente(ambiente, transporte, dormir or time.sleep, erro)
     if cliente is None:
         return SAIDA_SEM_CONFIGURAR
-    cadastro = pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO)
+    try:
+        cadastro = pastas_do_cadastro(args.pools or PASTA_POOLS_PADRAO)
+    except ErroPool as exc:
+        # No Actions, sem a origem do cadastro declarada (MOT-538): nada é lido nem gravado.
+        print(f"erro: {exc}", file=erro)
+        return SAIDA_FALHA
     posicoes = posicoes_dos_pools(cadastro)
     if args.ja_coletadas:
         # A lista vai por posição ao job que paga: com o cadastro pela metade, cada posição seria de outra marca.

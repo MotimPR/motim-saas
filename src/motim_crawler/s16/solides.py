@@ -38,19 +38,41 @@ def post_urllib(requisicao: Requisicao, corpo: bytes) -> RespostaPagina:
         raise FalhaRede(type(exc).__name__) from None
 
 
+@dataclass(frozen=True)
+class Termo:
+    """O que uma busca trouxe. recebidas: vagas diferentes. esperadas: as que cabem nas páginas lidas. repetidas: as que vieram
+    de novo em outra página, no lugar de vagas que podem não ter vindo."""
+    termo: str
+    paginas: int
+    recebidas: int
+    esperadas: int
+    anunciadas: int
+    repetidas: int
+    no_prazo: bool
+
+
 @dataclass
 class Leitura:
     """O que a rodada leu. situacao: lida, recusou (403 ou 429) ou falhou; só a lida diz que uma vaga saiu do ar."""
     situacao: str = "lida"
     detalhe: str = ""
     vagas: dict[tuple[str, str], dict] = field(default_factory=dict)  # por id e link: o mesmo id em duas empresas são duas vagas
-    termos: list[tuple[str, int, int, int, bool]] = field(default_factory=list)  # termo, páginas lidas, recebidas, anunciadas, parou no prazo
+    termos: list[Termo] = field(default_factory=list)
+
+
+def cabem(total: int, paginas: int, lidas: int, por_pagina: int) -> int:
+    """Quantas vagas cabem nas páginas lidas. O tamanho da página é o pedido; se o serviço dividiu o total de outro jeito,
+    o menor que dá o número de páginas que ele diz ter."""
+    if lidas >= paginas:
+        return total
+    return min(total, lidas * (por_pagina if -(-total // por_pagina) == paginas else -(-total // paginas)))
 
 
 class Solides:
-    def __init__(self, url: str, *, contato: str, por_pagina: int, teto_paginas: int, get=transporte_urllib, post=post_urllib, **limites) -> None:
+    def __init__(self, url: str, *, contato: str, por_pagina: int, teto_paginas: int, falta_maxima: float,
+                 get=transporte_urllib, post=post_urllib, **limites) -> None:
         self._url, self._por_pagina, self._teto_paginas, self._get, self._post = url, por_pagina, teto_paginas, get, post
-        self._corpo, self._sessao = b"", ""
+        self._falta_maxima, self._corpo, self._sessao = falta_maxima, b"", ""
         self.cliente = ClienteFeeds(self._sem_texto, contato=contato, **limites)
         self.cliente.user_agent = f"{NOME_ROBO}/{__version__} (+{contato}; leitor de vagas da Motim; respeita robots.txt)"
 
@@ -86,13 +108,15 @@ class Solides:
             raise _Parou("falhou", "resposta fora do formato") from None
 
     def ler(self, termos: list[str], *, hoje: date, dias: int) -> Leitura:
-        """Lê cada termo, da vaga mais nova para a mais velha, até passar do prazo. Qualquer falha para a rodada."""
+        """Lê cada termo, da vaga mais nova para a mais velha, até passar do prazo. Qualquer falha para a rodada.
+
+        Com tudo lido, a leitura incompleta também é falhou: as vagas que vieram entram no lote, e nenhum sinal encerra."""
         saida, limite = Leitura(), (hoje - timedelta(days=dias)).isoformat()
         try:
             self._chama("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
                                        "clientInfo": {"name": NOME_ROBO, "version": __version__}})
             for termo in termos:
-                pagina, paginas, total, recebidas, no_prazo = 0, 1, 0, set(), False
+                pagina, paginas, total, vieram, recebidas, no_prazo = 0, 1, 0, 0, set(), False
                 while pagina < paginas:
                     pagina += 1
                     if pagina > self._teto_paginas:
@@ -111,15 +135,23 @@ class Solides:
                         raise _Parou("falhou", "página vazia no meio da busca")
                     novas = {(v["id"], v["link_candidatura"].split("?")[0]): v for v in lidas}
                     saida.vagas.update(novas)
-                    recebidas |= novas.keys()
+                    vieram, recebidas = vieram + len(lidas), recebidas | novas.keys()
                     datas = [v["publicado_em"][:10] for v in lidas]
                     # Só para antes do fim se a página veio mesmo em ordem de data, e a última já passou do prazo.
                     if datas and all(datas) and datas == sorted(datas, reverse=True) and datas[-1] < limite:
                         no_prazo = True
                         break
-                saida.termos.append((termo, pagina, len(recebidas), total, no_prazo))
+                saida.termos.append(Termo(termo, pagina, len(recebidas), cabem(total, paginas, pagina, self._por_pagina), total,
+                                          vieram - len(recebidas), no_prazo))
             if not saida.vagas:
                 raise _Parou("falhou", "a busca inteira voltou vazia")
+            for t in saida.termos:  # o nome do termo é da nossa configuração, não da resposta
+                if t.esperadas - t.recebidas > self._falta_maxima * t.esperadas:
+                    raise _Parou("falhou", f"leitura incompleta em '{t.termo}'")
+                # Com o acento que o termo tem: a busca pode não achar "midias" quando se pede "mídias"
+                no_titulo = re.compile(rf"\b{re.escape(t.termo)}\b", re.I)
+                if not t.anunciadas and any(no_titulo.search(v["titulo"]) for v in saida.vagas.values()):
+                    raise _Parou("falhou", f"'{t.termo}' voltou vazio, e outra busca trouxe vaga com ele no título")
         except _Parou as exc:
             saida.situacao, saida.detalhe = exc.args
         return saida

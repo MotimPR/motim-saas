@@ -5,8 +5,8 @@ Uso, da raiz do repositório:
   python -I banco_central/testes/cockpit/ensaio_8.py             # os casos, as corridas e as travas da aplicação
   python -I banco_central/testes/cockpit/ensaio_8.py mutantes    # e cada mutante, que tem de morrer em algum caso
   python -I banco_central/testes/cockpit/ensaio_8.py mutantes <nome> <nome>    # só os mutantes com esses nomes
-Monta a cadeia inteira de migrações com o testes/s01/roda.sh (sem a cockpit_8 e sem as saas_clipping_*, que o Cockpit não
-usa), põe o pior caso de privilégio padrão e, em cópias desse banco, 4 ao mesmo tempo, aplica a migração e roda:
+Monta a cadeia inteira de migrações com o testes/s01/roda.sh (sem a cockpit_8 e sem as saas_clipping_* e as
+saas_eventos_*, que o Cockpit não usa), põe o pior caso de privilégio padrão e, em cópias desse banco, 4 ao mesmo tempo, aplica a migração e roda:
   - 8_escrever_nos_relacionamentos.sql, numa sessão só;
   - x1: duas edições da mesma versão ao mesmo tempo: a segunda espera a primeira, recebe PT409 e não sobrescreve;
   - x2: a exclusão por LGPD começa com uma conversa gravada e não confirmada: espera, e apaga a conversa e a trilha dela;
@@ -292,11 +292,11 @@ def tar(arqs):
 
 
 def arvore():
-    """A pasta banco_central com LF, sem os casos do S01, sem a cockpit_8 em diante e sem as saas_clipping_*."""
+    """A pasta banco_central com LF, sem os casos do S01, sem a cockpit_8 em diante e sem as saas_clipping_* nem as saas_eventos_*, que precisam delas."""
     arqs = {}
     for f in sorted((RAIZ / "banco_central").rglob("*")):
         rel = f.relative_to(RAIZ).as_posix()
-        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|cockpit_[89]_)", rel):
+        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|saas_eventos_|cockpit_[89]_)", rel):
             continue
         arqs["w/" + rel] = f.read_bytes().replace(b"\r\n", b"\n")
     return tar(arqs)
