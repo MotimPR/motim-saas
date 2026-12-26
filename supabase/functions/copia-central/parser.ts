@@ -21,12 +21,14 @@ function strip(s: unknown): string {
   return String(s ?? "").replace(RE_STRIP, "");
 }
 
-// Data digitada que não existe no calendário (31/11, 29/02 fora de ano bissexto): entra como vazia, e a célula vira aviso
-// na carga (MOT-580). O aviso não leva nome de ninguém.
-export type AvisoDeData = { tipo: string; estrategia: string; ref: string; campo: "inicio" | "envio" | "resposta" | "conexao"; enviado_em?: string };
-// O toque "enviado" que ficou sem data: sem ela, a pessoa contaria como nunca abordada.
-export type EnvioSemData = { aviso: AvisoDeData; toque: { ref: string; enviado_em: string | null } };
-export type Datas = { avisos: AvisoDeData[]; envios: EnvioSemData[] };
+// Célula que a cópia não consegue usar: vira aviso na carga, e o resto do dia entra (MOT-580). O aviso não leva nome de
+// ninguém. A data que não existe no calendário (31/11, 29/02 fora de ano bissexto) e a escrita em outro formato entram
+// como vazias. A situação que não está na lista fica por preencher: quem chama põe a que o banco tem, ou tira a linha.
+export type AvisoDeCelula = { tipo: string; estrategia?: string; ref: string; campo: "situacao" | "inicio" | "envio" | "resposta" | "conexao"; enviado_em?: string };
+// O toque que ficou sem a data de envio, feita ou prevista: sem ela, a pessoa contaria como nunca abordada, ou sairia da Fila.
+export type EnvioSemData = { aviso: AvisoDeCelula; toque: { ref: string; envio: string; enviado_em: string | null } };
+export type Celulas = { avisos: AvisoDeCelula[]; envios: EnvioSemData[]; semSituacao: Array<Record<string, Json>> };
+export const semCelulas = (): Celulas => ({ avisos: [], envios: [], semSituacao: [] });
 
 function existe(dia: number, mes: number, ano: number): boolean {
   const bissexto = ano % 4 === 0 && (ano % 100 !== 0 || ano % 400 === 0);
@@ -35,13 +37,14 @@ function existe(dia: number, mes: number, ano: number): boolean {
 }
 
 // Data: dd/mm/aaaa ou número de série do Sheets com 5 dígitos (dias desde 30/12/1899, sempre uma data que existe).
-function dt(s: unknown, naoExiste: () => void): string | null {
+// Qualquer outro texto não é lido como data, nem quando parece uma: "1/2/2026" pode ser 1º de fevereiro ou 2 de janeiro.
+function dt(s: unknown, avisa: (tipo: string) => void): string | null {
   const v = strip(s);
   if (!v) return null;
   let m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v);
   if (m) {
     if (existe(Number(m[1]), Number(m[2]), Number(m[3]))) return `${m[3]}-${m[2]}-${m[1]}`;
-    naoExiste();
+    avisa("data_que_nao_existe");
     return null;
   }
   m = /^\d{5}$/.exec(v);
@@ -53,6 +56,7 @@ function dt(s: unknown, naoExiste: () => void): string | null {
     const dd = String(d.getUTCDate()).padStart(2, "0");
     return `${a}-${mm}-${dd}`;
   }
+  avisa("data_em_outro_formato");
   return null;
 }
 
@@ -179,7 +183,7 @@ function chaveAtividadeD(cabecalho: string): string {
   return fim ? "atividade_" + slug(fim) : "atividade_responsavel";
 }
 
-function lerEstrategias(rows: string[][], avisos: AvisoDeData[]): Array<Record<string, Json>> {
+function lerEstrategias(rows: string[][], celulas: Celulas): Array<Record<string, Json>> {
   const est: Array<Record<string, Json>> = [];
   const chaveD = chaveAtividadeD((rows[1] || [])[3] ?? "");
   for (const [i, linha] of rows.slice(2).entries()) {
@@ -192,19 +196,15 @@ function lerEstrategias(rows: string[][], avisos: AvisoDeData[]): Array<Record<s
     const cod = m ? m[1] : slug(nome);
     const aba = m ? m[2] : null;
     const lista = m ? m[3] : null;
-    const sitTxt = strip(r[1]);
-    const situacao = SIT[sitTxt];
-    if (situacao === undefined) {
-      throw new Error(`situação desconhecida na aba Estratégias: "${sitTxt}" (estratégia "${nome}")`);
-    }
+    const situacao = SIT[strip(r[1])] ?? null;
     const usa = strip(r[5]);
-    est.push({
+    const linhaLida: Record<string, Json> = {
       codigo: cod,
       nome,
       situacao,
       aba_central: aba,
       lista,
-      inicio: dt(r[7], () => avisos.push({ tipo: "data_que_nao_existe", estrategia: cod, ref: `Estratégias!H${i + 3}`, campo: "inicio" })),
+      inicio: dt(r[7], (tipo) => celulas.avisos.push({ tipo, estrategia: cod, ref: `Estratégias!H${i + 3}`, campo: "inicio" })),
       usa_hs: usa === "Sim" ? true : usa === "Não" ? false : null,
       link_hs: strip(r[6]) || null,
       ref: {
@@ -212,7 +212,13 @@ function lerEstrategias(rows: string[][], avisos: AvisoDeData[]): Array<Record<s
         responderam: r[12], pct_resposta: r[13], emails: r[14], pct_email: r[15],
         suporte: r[2], [chaveD]: r[3], atividade_ceo: r[4],
       },
-    });
+    };
+    est.push(linhaLida);
+    if (situacao === null) {
+      // sem o código da estratégia: na linha fora do mapa, ele é o próprio nome dela
+      celulas.avisos.push({ tipo: "situacao_nao_reconhecida", ref: `Estratégias!B${i + 3}`, campo: "situacao" });
+      celulas.semSituacao.push(linhaLida);
+    }
   }
   return est;
 }
@@ -229,7 +235,7 @@ export function ehAbaDeCadencia(rows: string[][]): boolean {
 
 type Entrada = { estrategia: string; cadencia_padrao: string; copies: Json[]; inscricoes: Json[] };
 
-function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: string, datas: Datas): Entrada {
+function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: string, celulas: Celulas): Entrada {
   const W = rows.reduce((mx, r) => Math.max(mx, r ? r.length : 0), 0);
   // c(i, j): célula sem espaços nas pontas; linha nula ou fora da matriz dá vazio.
   const c = (i: number | null, j: number): string => {
@@ -297,9 +303,9 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
 
     // Coluna de contato: vira inscrição com os toques.
     const cad = L("Cadência") !== null ? c(L("Cadência"), j) : "";
-    // a data da linha i desta coluna; a que não existe vira aviso com a célula dela
-    const data = (i: number | null, campo: AvisoDeData["campo"]): string | null =>
-      dt(c(i, j), () => datas.avisos.push({ tipo: "data_que_nao_existe", estrategia: estCod, ref: `${nome}!${colL(j)}${i! + 1}`, campo }));
+    // a data da linha i desta coluna; a que não dá para ler vira aviso com a célula dela
+    const data = (i: number | null, campo: AvisoDeCelula["campo"]): string | null =>
+      dt(c(i, j), (tipo) => celulas.avisos.push({ tipo, estrategia: estCod, ref: `${nome}!${colL(j)}${i! + 1}`, campo }));
     const toques: Json[] = [];
     blocks.forEach((b, idx) => {
       const ic = bl(b, "Copy");
@@ -307,9 +313,9 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
       const idt = bl(b, "Data de envio");
       const t = ic ? c(ic, j) : "";
       const e = ie ? c(ie, j).toLowerCase() : "";
-      const antes = datas.avisos.length;
+      const antes = celulas.avisos.length;
       const d = data(idt, "envio");
-      const envioInvalido = datas.avisos[antes];
+      const envioInvalido = celulas.avisos[antes];
       if (!(t || e === "enviado" || e === "suspenso" || d)) return;
       const ir = bl(b, "Resposta");
       const resp = ir ? c(ir, j) : "";
@@ -329,7 +335,7 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
         resposta: resp ? { texto: resp, data: dr, analise: an || null, interesse: interesse(an) } : null,
       };
       toques.push(toque);
-      if (envioInvalido && e === "enviado") datas.envios.push({ aviso: envioInvalido, toque });
+      if (envioInvalido) celulas.envios.push({ aviso: envioInvalido, toque });
     });
     const li = c(L("LinkedIn"), j);
     const m = /^https?:\/\/(?:[a-z]+\.)?linkedin\.com\/in\/([^/?#]+)/.exec(li || "");
@@ -367,13 +373,14 @@ export type Payload = {
  * Monta o payload da cópia diária.
  * grids: nome da aba -> matriz de células (texto).
  * hoje: data ou instante da leitura (opcional); quando vier, entra como lida_em.
- * datas: recebe as células com data que não existe no calendário (fora do payload: quem chama põe na carga do dia).
+ * celulas: recebe as células que não deu para usar (fora do payload: quem chama põe na carga do dia) e as estratégias que
+ * ficaram sem situação, que quem chama tem de preencher ou tirar.
  */
-export function montarPayload(grids: Grids, hoje?: string, datas: Datas = { avisos: [], envios: [] }): Payload {
+export function montarPayload(grids: Grids, hoje?: string, celulas: Celulas = semCelulas()): Payload {
   const nomes = Object.keys(grids).filter((n) => !abaIgnorada(n));
   const usadas = new Set<string>();
 
-  const estrategias = grids["Estratégias"] ? lerEstrategias(grids["Estratégias"], datas.avisos) : [];
+  const estrategias = grids["Estratégias"] ? lerEstrategias(grids["Estratégias"], celulas) : [];
   if (grids["Estratégias"]) usadas.add("Estratégias");
   const codigos = new Set(estrategias.map((e) => String(e.codigo)));
 
@@ -396,7 +403,7 @@ export function montarPayload(grids: Grids, hoje?: string, datas: Datas = { avis
   const porEstrategia = new Map<string, Entrada>();
   const abas: Entrada[] = [];
   for (const p of ordenados) {
-    const lida = lerAba(p.aba, grids[p.aba], p.mapa.estrategia, p.mapa.cadencia, datas);
+    const lida = lerAba(p.aba, grids[p.aba], p.mapa.estrategia, p.mapa.cadencia, celulas);
     usadas.add(p.aba);
     let ent = porEstrategia.get(p.mapa.estrategia);
     if (!ent) {

@@ -26,14 +26,19 @@
 // grava cada coluna (rotina) pelo nome do cabeçalho. Aba sem cabeçalhos cadastrados, ou com linhas de
 // tamanho diferente dos cabeçalhos, não recebe nada de volta (aviso).
 //
-// Data que não existe no calendário (MOT-580): entra como vazia, e a célula vai para os avisos da carga, que passa a
-// "com_aviso". O toque "enviado" que já tinha data no banco continua com ela: para saber de que toque é a célula, a carga
-// roda antes uma vez de ensaio, desfeito em seguida, só nos dias em que há um "enviado" com data errada.
+// Uma célula errada não derruba o dia (MOT-580): ela vai para os avisos da carga, que passa a "com_aviso", e o resto entra.
+//   - data que não existe no calendário, ou escrita em outro formato: entra como vazia. O toque que já tinha data de envio no
+//     banco, feita ou prevista, continua com ela: para saber de que toque é a célula, a carga roda antes uma vez de ensaio,
+//     desfeito em seguida, só nos dias em que há uma data de envio errada;
+//   - situação fora da lista na aba Estratégias: a estratégia fica com a que tem no banco. A nova fica fora do dia, com a aba
+//     dela, até alguém corrigir a célula: a cadência nasce com a situação da estratégia, e a carga não a muda depois;
+//   - caractere nulo ou meio emoji: sai do texto, sem aviso, em todas as abas.
+// Uma cópia por vez: a segunda espera a primeira, até o prazo de cada instrução (120 s). Passou dele, responde erro e não grava nada.
 //
 // Não registra conteúdo das abas em log: só tamanhos, contagens e o código do erro.
 
 import postgres from "https://deno.land/x/postgresjs@v3.4.4/mod.js";
-import { type Datas, montarPayload, type Grids, type Payload } from "./parser.ts";
+import { type Celulas, montarPayload, type Grids, type Payload, semCelulas } from "./parser.ts";
 import {
   type AbaCadastrada, type Aviso, camposDaCadencia, ehAbaFila, filtrarCampos, lerAba, type Linha, saidaDaAba, separarCadastradas, separarPorTipo,
 } from "./filas.ts";
@@ -83,6 +88,15 @@ async function lerCorpo(req: Request): Promise<string> {
     pos += p.byteLength;
   }
   return new TextDecoder().decode(tudo);
+}
+
+// O banco recusa o caractere nulo e o meio emoji (metade de um par, que sobra de um texto cortado), e o pedido inteiro cairia
+// por causa de uma célula. Os dois saem de todos os textos do corpo, inclusive dos nomes das abas e das colunas.
+function limpar(v: unknown): unknown {
+  if (typeof v === "string") return v.replace(/[\0\p{Cs}]/gu, "");
+  if (Array.isArray(v)) return v.map(limpar);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [limpar(k), limpar(x)]));
+  return v;
 }
 
 type Filas = Record<string, Linha[]>;
@@ -167,33 +181,51 @@ function etapa(t0: number, texto: string): void {
   console.log(`copia-central: ${texto} (${Date.now() - t0} ms)`);
 }
 
+// A situação que não está na lista não muda nada: vale a do banco. A estratégia nova fica com a de outra linha dela na aba, se
+// houver, e sem nenhuma fica fora do dia: entrar com uma situação inventada deixaria a cadência com ela para sempre.
+async function manterSituacoes(tx: ReturnType<typeof postgres>, payload: Payload, { semSituacao }: Celulas): Promise<void> {
+  for (const linha of semSituacao) {
+    const naAba = payload.estrategias.find((e) => e.codigo === linha.codigo && e.situacao);
+    const [noBanco] = await tx`
+      select situacao from banco_central.estrategias where codigo = ${String(linha.codigo)}::text and excluido_em is null`;
+    linha.situacao = noBanco?.situacao ?? naAba?.situacao ?? null;
+  }
+  payload.estrategias = payload.estrategias.filter((e) => e.situacao !== null);
+}
+
 // A carga grava a data como vem: vazia, apagaria a do envio, e a pessoa voltaria a contar como nunca abordada. Quem sabe de
 // que toque é cada célula é só a carga (o perfil entra ou sai da linha, e a chave do contato muda). Por isso ela roda aqui
 // uma vez, desfeita em seguida, e a de verdade já leva a data que o banco tinha.
-async function devolverDatasDeEnvio(tx: ReturnType<typeof postgres>, payload: Payload, { envios }: Datas): Promise<void> {
+async function devolverDatasDeEnvio(tx: ReturnType<typeof postgres>, payload: Payload, { envios }: Celulas): Promise<void> {
   // no ensaio, o nome do toque leva a célula: a carga grava a linha mesmo sem mais nada mudar, e dá para achá-la.
   // As fotos das abas ficam fora, porque só pesam
   const marcados = new Set<unknown>(envios.map((e) => e.toque));
   const texto = JSON.stringify({ ...payload, fotos: [] }, (_, v) => (marcados.has(v) ? { ...v, nome: `ensaio ${v.ref}` } : v));
   await tx`savepoint ensaio`;
   await tx`select banco_central.carga_central_diaria((${texto}::text)::jsonb, 'ensaio'::text)`;
-  const achados: Array<{ ref: string; id: string; dia: string | null }> = await tx`
-    select fonte_ref as ref, id, (enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
-      from banco_central.toques where nome = 'ensaio ' || fonte_ref`;
+  // a auditoria tem uma linha por gravação. No toque, só daria para ver a última: a mesma pessoa em duas colunas regrava o
+  // mesmo toque. "apagou" é o que esta célula fez com a data; "dia" é a data com que o toque terminou o ensaio
+  const achados: Array<{ ref: string; id: string; envio: string; apagou: boolean; dia: string | null }> = await tx`
+    select a.depois ->> 'fonte_ref' as ref, t.id, t.envio, a.depois ->> 'enviado_em' is null as apagou,
+           (t.enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
+      from banco_central.auditoria a join banco_central.toques t on t.id = (a.depois ->> 'id')::bigint
+     where a.feito_em >= now() and a.tabela = 'toques' and a.depois ->> 'nome' = 'ensaio ' || (a.depois ->> 'fonte_ref')
+     order by a.id`;
   await tx`rollback to savepoint ensaio`;
   for (const { aviso, toque } of envios) {
-    const achado = achados.find((a) => a.ref === toque.ref);
-    // a carga não usou esta célula (cadência fechada, ou o mesmo contato em outra coluna): basta o aviso da data
+    // a carga não usou esta célula (cadência fechada), ou o envio dela não vale (outra coluna ou o Cockpit diz outra coisa):
+    // basta o aviso da data
+    const achado = achados.find((a) => a.ref === toque.ref && a.envio === toque.envio);
     if (!achado) continue;
+    // só vale a data de quando o toque já tinha este envio: a prevista não é a do envio feito, nem o contrário
     const [antes] = await tx`
       select (enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
-        from banco_central.toques where id = ${achado.id}::bigint and envio = 'enviado' and enviado_em is not null`;
-    if (!antes) aviso.tipo = "enviado_sem_data";
-    else {
-      aviso.enviado_em = antes.dia;
-      // a data que o próprio banco guardou (repositorio_21) não vai: chegaria como confirmação da Central
-      if (!achado.dia) toque.enviado_em = antes.dia;
-    }
+        from banco_central.toques where id = ${achado.id}::bigint and envio = ${toque.envio}::text and enviado_em is not null`;
+    const ficou = achado.dia ?? antes?.dia;
+    if (ficou) aviso.enviado_em = ficou;
+    else if (toque.envio === "enviado") aviso.tipo = "enviado_sem_data";
+    // a data que o próprio banco guardou (repositorio_21) não vai: chegaria como confirmação da Central
+    if (antes && achado.apagou) toque.enviado_em = antes.dia;
   }
 }
 
@@ -256,7 +288,7 @@ Deno.serve(async (req: Request) => {
     // 2. Corpo.
     let bruto: unknown;
     try {
-      bruto = JSON.parse(texto);
+      bruto = limpar(JSON.parse(texto));
     } catch {
       throw new ErroHttp(400, "corpo não é JSON válido");
     }
@@ -313,13 +345,16 @@ Deno.serve(async (req: Request) => {
     // 3b. Cópia: abas de cadência e colunas do time das abas [Fila], numa transação.
     // O JSON vai como texto e vira jsonb no SQL (passar o objeto direto como jsonb faz o driver codificar duas vezes).
     const resultado = await sql.begin(async (tx) => {
+      // uma cópia por vez: desfazer o ensaio solta as travas das linhas, e a que chegasse no meio seria coberta pela primeira
+      await tx`select pg_advisory_xact_lock(hashtext('copia-central'))`;
       let resumo: { carga_id?: number; avisos?: number } | null = null;
-      const datas: Datas = { avisos: [], envios: [] };
+      const celulas = semCelulas();
       if (corpo.grids) {
-        const payload = montarPayload(corpo.grids, corpo.lidaEm, datas);
-        if (datas.envios.length) {
-          await devolverDatasDeEnvio(tx, payload, datas);
-          etapa(t0, `ensaio desfeito: ${datas.envios.length} envios com data que não existe`);
+        const payload = montarPayload(corpo.grids, corpo.lidaEm, celulas);
+        await manterSituacoes(tx, payload, celulas);
+        if (celulas.envios.length) {
+          await devolverDatasDeEnvio(tx, payload, celulas);
+          etapa(t0, `ensaio desfeito: ${celulas.envios.length} envios com data errada`);
         }
         const payloadTexto = JSON.stringify(payload);
         etapa(t0, `payload montado, ${payloadTexto.length} caracteres; gravando`);
@@ -329,14 +364,14 @@ Deno.serve(async (req: Request) => {
           select banco_central.carga_central_diaria((${payloadTexto}::text)::jsonb, ${observacao}::text) as r`;
         resumo = linha.r;
       }
-      if (resumo?.carga_id && datas.avisos.length) {
+      if (resumo?.carga_id && celulas.avisos.length) {
         await tx`
           update banco_central.cargas
-             set resumo = jsonb_set(resumo, '{avisos}', coalesce(resumo -> 'avisos', '[]'::jsonb) || (${JSON.stringify(datas.avisos)}::text)::jsonb),
+             set resumo = jsonb_set(resumo, '{avisos}', coalesce(resumo -> 'avisos', '[]'::jsonb) || (${JSON.stringify(celulas.avisos)}::text)::jsonb),
                  situacao = case when situacao = 'ok' then 'com_aviso' else situacao end
            where id = ${resumo.carga_id}::bigint`;
-        resumo.avisos = (resumo.avisos ?? 0) + datas.avisos.length;
-        etapa(t0, `${datas.avisos.length} datas que não existem no calendário`);
+        resumo.avisos = (resumo.avisos ?? 0) + celulas.avisos.length;
+        etapa(t0, `${celulas.avisos.length} células com aviso`);
       }
       const filas: Record<string, unknown> = {};
       for (const aba of abasTime) {
