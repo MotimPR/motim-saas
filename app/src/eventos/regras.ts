@@ -136,6 +136,18 @@ export function valorDoHistorico(campo: string, v: unknown): string {
   return dic ? nome(dic, t) : t;
 }
 
+const ORDEM_DOS_CAMPOS = Object.keys(T.campos);
+/** O que uma linha do histórico conta. Excluir e restaurar mexem em dois campos do banco, e aparecem como uma ação só. */
+export function linhasDaMudanca(m: Mudanca): string[] {
+  const H = T.historico;
+  const { excluido_em, motivo_exclusao, ...campos } = m.campos;
+  const saida = m.tipo === "inclusao" ? [H.inclusao] : [];
+  if (excluido_em) saida.push(excluido_em.para === null ? H.restauracao : preencher(H.exclusao, { motivo: valorDoHistorico("motivo_exclusao", motivo_exclusao?.para) }));
+  for (const [campo, { de, para }] of Object.entries(campos).sort((a, b) => ORDEM_DOS_CAMPOS.indexOf(a[0]) - ORDEM_DOS_CAMPOS.indexOf(b[0])))
+    saida.push(preencher(H.mudanca, { campo: nome(T.campos, campo), de: valorDoHistorico(campo, de), para: valorDoHistorico(campo, para) }));
+  return saida;
+}
+
 // 3. Ordem e filtros ---------------------------------------------------------------------------------------------------
 
 export const semAcento = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();

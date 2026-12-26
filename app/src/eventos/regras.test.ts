@@ -3,7 +3,7 @@ import { eventoDe, eventosDeExemplo } from "../demo/eventos";
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 import {
   conferir, conferirEventos, conferirHistorico, erroDeGravacao, erroDeLeitura, filtrar, FormatoInesperado, FORMATOS, grupoDe, intervaloInvertido, linkSeguro,
-  NAO_ENCONTRADO, nomeDoGrupo, ondeE, ONLINE, opcoes, oQueMudou, parecidos, preenchidos, preparar, quandoE, rascunhoDe, SEGMENTOS, SEM_FILTRO, temFiltro, UFS,
+  linhasDaMudanca, NAO_ENCONTRADO, nomeDoGrupo, ondeE, ONLINE, opcoes, oQueMudou, parecidos, preenchidos, preparar, quandoE, rascunhoDe, SEGMENTOS, SEM_FILTRO, temFiltro, UFS,
   valorDoHistorico, type Evento, type Filtros, type Rascunho,
 } from "./regras";
 import T from "./textos.json";
@@ -74,6 +74,20 @@ describe("como cada coisa aparece", () => {
     expect(valorDoHistorico("porta", "constructor")).toBe("constructor");
     expect(valorDoHistorico("acompanhado", false)).toBe("não");
     expect(valorDoHistorico("excluido_em", "2027-04-10T01:30:00+00:00")).toBe("09/04/2027 22:30"); // hora de São Paulo
+  });
+});
+
+describe("o histórico", () => {
+  const linhas = (campos: Record<string, { de: unknown; para: unknown }>, tipo = "mudanca") => linhasDaMudanca({ quando: "2027-01-02T10:00:00Z", tipo, campos, por_email: null });
+
+  it("excluir e restaurar aparecem como uma ação, sem 'não encontrado' no lugar de vazio", () => {
+    expect(linhas({ excluido_em: { de: null, para: "2027-01-02T10:00:00Z" }, motivo_exclusao: { de: null, para: "Repetido" }, acompanhado: { de: true, para: false } })).toEqual(["Excluído da agenda. Motivo: Repetido", "Acompanhado: de sim para não"]);
+    expect(linhas({ motivo_exclusao: { de: "Repetido", para: null }, excluido_em: { de: "2027-01-02T10:00:00Z", para: null } })).toEqual(["Restaurado na agenda"]);
+  });
+
+  it("os campos vêm na ordem da ficha, e o que a tela não conhece aparece como veio", () => {
+    expect(linhas({ novo_campo: { de: 1, para: 2 }, prazo: { de: null, para: "2027-02-01" }, nome: { de: "A", para: "B" } })).toEqual(["novo_campo: de 1 para 2", "Nome do evento: de A para B", "Prazo: de não encontrado para 01/02/2027"]);
+    expect(linhas({}, "inclusao")).toEqual(["Incluído na base"]);
   });
 });
 

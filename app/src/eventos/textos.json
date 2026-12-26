@@ -127,6 +127,8 @@
     "falhou": "Não deu para ler o histórico deste evento.",
     "nenhuma": "O banco não tem nenhum registro deste evento.",
     "inclusao": "Incluído na base",
+    "exclusao": "Excluído da agenda. Motivo: {motivo}",
+    "restauracao": "Restaurado na agenda",
     "mudanca": "{campo}: de {de} para {para}",
     "ninguem": "carga ou rotina automática",
     "por": "{quando}, por {quem}"

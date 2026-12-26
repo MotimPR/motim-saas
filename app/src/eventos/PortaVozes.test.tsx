@@ -11,7 +11,7 @@ import { MODULOS } from "../modulos";
 import { acessoFixo, fonteCom } from "../testes_apoio";
 import type { FonteDeEventos } from "./fonteEventos";
 import { PortaVozes, rotaDo } from "./PortaVozes";
-import { FORMATOS, SEGMENTOS, UFS, type Evento } from "./regras";
+import { FORMATOS, limiteDe, SEGMENTOS, UFS, type Evento } from "./regras";
 import T from "./textos.json";
 
 // A tela do Porta-vozes (P-MOT-28), com o banco em memória da demonstração. Eventos INVENTADOS.
@@ -248,7 +248,8 @@ describe("a ficha", () => {
     await clicar(T.ficha.restaurar);
     await waitFor(() => expect(status()).toContain(T.ficha.foi_restaurado));
     expect(botao(T.ficha.acompanhar)).toBeTruthy(); // volta sem o acompanhamento
-    expect(document.querySelector(".eventos-historico")!.textContent).toContain("Motivo da exclusão: de não encontrado para Repetido");
+    expect(document.querySelector(".eventos-historico")!.textContent).toContain("Excluído da agenda. Motivo: Repetido");
+    expect(document.querySelector(".eventos-historico li")!.textContent).toContain(T.historico.restauracao);
   });
 
   it("restaurar um que já tem outro igual leva até ele", async () => {
@@ -357,7 +358,7 @@ describe("o banco e a tela", () => {
   // o arquivo sai de a_aplicar/ e ganha a data no nome quando a migração é aplicada
   const pasta = join(process.cwd(), "../banco_central/migracoes");
   const arquivo = [pasta, join(pasta, "a_aplicar")].flatMap((p) => readdirSync(p).map((n) => join(p, n))).find((n) => n.endsWith("saas_eventos_1_base_porta_e_historico.sql"))!;
-  const sql = readFileSync(arquivo, "utf8");
+  const sql = readFileSync(arquivo, "utf8").replaceAll("\r\n", "\n"); // no Windows o git troca o fim de linha
 
   it("as listas do formulário são as mesmas dos checks da migração", () => {
     const lista = (nome: string) => [...new Set([...sql.slice(sql.indexOf(`constraint ${nome} check`)).split("),\n")[0]!.matchAll(/'([^']+)'/g)].map((m) => m[1]))].sort();
@@ -370,10 +371,16 @@ describe("o banco e a tela", () => {
     expect(lista("eventos_perfil")).toEqual(Object.keys(T.perfis).sort());
   });
 
+  it("o tamanho máximo de cada texto é o do banco", () => {
+    const limites = [...sql.matchAll(/length\((\w+)\) (?:between 1 and|<=) (\d+)/g)].map((m) => [m[1]!, Number(m[2])] as const);
+    expect(limites.map(([c]) => c).sort()).toEqual(["cidade", "data_origem", "link", "local", "nome", "observacao", "organizador", "porta_link"]);
+    for (const [campo, limite] of limites) expect(limiteDe(campo), campo).toBe(limite);
+  });
+
   it("toda coluna da tabela tem nome em português na tela", () => {
     const corpo = sql.slice(sql.indexOf("create table eventos.eventos ("), sql.indexOf("constraint eventos_nome"));
     const colunas = [...corpo.matchAll(/^ {2}(\w+) +(?:bigint|text|date|boolean|timestamptz)/gm)].map((m) => m[1]!);
-    expect(colunas).toHaveLength(27);
+    expect(colunas).toHaveLength(26);
     expect(colunas.sort()).toEqual(Object.keys(eventoDe(1, {})).sort());
     expect(colunas.filter((c) => c !== "id" && !(c in T.campos))).toEqual([]);
   });

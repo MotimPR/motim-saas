@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ddmmaaaa, doDicionario, preencher } from "../painel/numeros";
+import { ddmmaaaa, preencher } from "../painel/numeros";
 import type { FonteDeEventos } from "./fonteEventos";
 import { Campo, Falha, LinkExterno, LinkInterno, Valor, type Ir } from "./pecas";
 import {
-  conferirHistorico, diaEHora, erroDeGravacao, nomeDaModalidade, nomeDaPorta, nomeDaSituacao, nomeDoPerfil, quandoE, valorDoHistorico, type Evento,
-  type Mudanca,
+  conferirHistorico, diaEHora, erroDeGravacao, linhasDaMudanca, nomeDaModalidade, nomeDaPorta, nomeDaSituacao, nomeDoPerfil, quandoE, type Evento, type Mudanca,
 } from "./regras";
 import T from "./textos.json";
 
@@ -222,11 +221,8 @@ function Historico({ evento, fonte }: { evento: Evento; fonte: FonteDeEventos })
           {[...mudancas].reverse().map((m, i) => (
             <li key={mudancas.length - i}>
               <span className="pequeno num">{preencher(H.por, { quando: diaEHora(m.quando), quem: m.por_email?.split("@")[0] ?? H.ninguem })}</span>
-              {m.tipo === "inclusao" ? <p>{H.inclusao}</p> : null}
-              {emOrdem(m.campos).map(([campo, { de, para }]) => (
-                <p key={campo}>
-                  {preencher(H.mudanca, { campo: doDicionario(C, campo) ?? campo, de: valorDoHistorico(campo, de), para: valorDoHistorico(campo, para) })}
-                </p>
+              {linhasDaMudanca(m).map((linha) => (
+                <p key={linha}>{linha}</p>
               ))}
             </li>
           ))}
@@ -235,6 +231,3 @@ function Historico({ evento, fonte }: { evento: Evento; fonte: FonteDeEventos })
     </section>
   );
 }
-
-const ORDEM = Object.keys(C);
-const emOrdem = (campos: Mudanca["campos"]) => Object.entries(campos).sort((a, b) => ORDEM.indexOf(a[0]) - ORDEM.indexOf(b[0]));
