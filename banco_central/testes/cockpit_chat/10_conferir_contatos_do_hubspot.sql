@@ -555,6 +555,10 @@ end $$;
 -- l4 e l5: a escala, sobre massa inventada com o volume das tabelas de produção em 26/12/2026 (só as contagens vieram de
 -- lá): 6.807 pessoas, 1.211 e-mails, 11.304 no histórico (558 com bloqueio), 5.327 empresas, 384 inscrições e 128 respostas
 \if :escala
+-- A massa entra sem os gatilhos: com as lápides do l3 no banco, o que barra lápide refaz o hash de cada linha para cada
+-- lápide, e a montagem levava minutos. Depois dela, o índice de e-mails junta os pendentes, como o autovacuum faz em
+-- produção: sem isso, cada busca relê a fila inteira de pendentes.
+set local session_replication_role = replica;
 insert into banco_central.empresas (chave, nome) select 'nome:massa ' || i, 'SENTINELA massa ' || i from generate_series(1, 5327) i;
 insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url, hubspot_id)
 select case when i <= 6767 then 'linkedin:massa-' || i else 'salesnav:massa-' || i end, 'SENTINELA massa ' || i, 'SENTINELA cargo',
@@ -578,6 +582,8 @@ select c.id, case when m.i <= 5374 then m.id end, 'linkedin:massa-inscricao-' ||
 insert into banco_central.respostas (inscricao_id, recebida_em, tipo, interesse)
 select x.id, now(), 'humana', case when x.n <= 6 then 'nao' else 'interessado' end
 from (select id, row_number() over (order by id) n from banco_central.inscricoes where chave_contato like 'linkedin:massa-inscricao-%') x where x.n <= 128;
+set local session_replication_role = origin;
+select gin_clean_pending_list('banco_central.historico_contatos_emails') \g /dev/null
 analyze banco_central.empresas; analyze banco_central.pessoas; analyze banco_central.contatos; analyze banco_central.historico_contatos;
 analyze banco_central.inscricoes; analyze banco_central.respostas; analyze banco_central.lapides;
 

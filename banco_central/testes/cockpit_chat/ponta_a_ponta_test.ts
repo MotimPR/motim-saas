@@ -89,9 +89,9 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
   const modelo: Modelo = (p, aoTexto) => {
     pedidos.push(structuredClone(p));
     if (falhar) return Promise.reject(new Error("caiu"));
+    // a última mensagem: os resultados das ferramentas ou a pergunta, que vem em dois blocos (o contexto e o texto dela)
     const resultados = p.mensagens.at(-1)!.content as Bloco[];
-    const pergunta = p.mensagens.filter((m) => typeof m.content === "string").at(-1)?.content;
-    if (resultados[0].type !== "tool_result" && pergunta === "e no HubSpot?") {
+    if (resultados.at(-1)!.text === "e no HubSpot?") {
       return Promise.resolve({ conteudo: [{ type: "tool_use", id: "h", name: "hubspot_tarefas", input: {} }], parada: "tool_use", uso, modelo: MODELO });
     }
     if (resultados[0].type !== "tool_result") {
