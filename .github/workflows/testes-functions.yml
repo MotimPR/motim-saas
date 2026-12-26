@@ -33,6 +33,6 @@ jobs:
         with:
           deno-version: "2.9.9"
       - name: Tipos
-        run: deno check index.ts chat_test.ts
+        run: deno check index.ts chat_test.ts hubspot_test.ts
       - name: Testes
-        run: deno test --allow-net=127.0.0.1 --allow-env chat_test.ts
+        run: deno test --allow-net=127.0.0.1 --allow-env chat_test.ts hubspot_test.ts
