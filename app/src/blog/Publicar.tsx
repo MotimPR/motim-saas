@@ -41,6 +41,9 @@ export function oQueFalta(t: Pick<Tela, "aberto" | "campos" | "itens" | "modo" |
   return faltas;
 }
 
+/** O texto está igual ao do ar: não há o que publicar, e também não há o que resolver. */
+export const nadaNovo = (faltas: Falta[]) => faltas.length === 1 && faltas[0]!.frase === P.igual;
+
 export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
   tela: Tela; contexto: Contexto | null; lerCampos: () => Campos; faltas: Falta[]; ir: (f: Falta["ir"]) => void; salvar: () => Promise<{ versao: number; revisao: number } | null>;
 }) {
@@ -144,7 +147,9 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
         </div>
       ) : null}
       {pedido?.situacao === "falhou" ? <p className="blog-nota">{preencher(P.falhou, { motivo: pedido.motivo_falha ?? "" })}</p> : null}
-      {faltas.length ? (
+      {nadaNovo(faltas) ? (
+        <p>{P.igual}</p>
+      ) : faltas.length ? (
         <>
           <p>{P.falta}</p>
           <ul>
