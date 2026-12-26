@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import json
+import runpy
+import sys
 from datetime import date
+from pathlib import Path
 
+import pytest
+
+from motim_crawler.s10 import __main__ as cli
 from motim_crawler.s10.__main__ import SAIDA_ARGUMENTO, SAIDA_FALHA, SAIDA_OK, SAIDA_PARCIAL, SAIDA_SEM_CONFIGURAR, main
 from motim_crawler.s10.dedup import Lida, juntar
 from motim_crawler.s10.feeds import Materia
+from motim_crawler.s10.leitura_ia import SituacaoIA
 from motim_crawler.s10.regra import ler_materia
-from motim_crawler.s10.simulacao import Resultado, faixa_idade, janela_dias, montar_lote, relatorio
+from motim_crawler.s10.simulacao import Resultado, SituacaoFonte, faixa_idade, janela_dias, montar_lote, relatorio
+from motim_crawler.s10.texto import para_o_log
 from tests.paginas_falsas import TransporteFalso
 from tests.s10_falsos import CONFIG_TOML, google_news, ipe_zip, resposta, rss, url_google_news
 
 HOJE = date(2026, 11, 24)
+RAIZ = Path(__file__).resolve().parents[1]
 
 
 def _lida(titulo: str, dia: date | None, url: str, da_lista: bool = True, resumo: str = "") -> Lida:
@@ -295,3 +304,103 @@ def test_sem_contato_nenhum_pedido_sai(tmp_path, capsys):
 def test_argumento_invalido(tmp_path):
     assert main(["simular", "--dias", "0", "--saida", str(tmp_path)]) == SAIDA_ARGUMENTO
     assert main(["simular"]) == SAIDA_ARGUMENTO
+
+
+# --- o relatório e o log são públicos: texto de fora nunca chega cru (MOT-579) ---------------------------------------
+
+# O que um portal pode pôr num link, num nome ou numa mensagem: quebras de linha, comando do Actions nas duas formas,
+# barra de tabela, HTML, link e código de Markdown, cor de terminal e letra invisível.
+SUJO = ("Acme\n::error::SENTINELA\r\n  ::add-mask::a\u2028::warning::b\x0b##[error]c | d <img src=x> [e](https://f.example) `g`"
+        " \x1b[31m\u202eh\u200b\x00")
+
+
+def _sem_comando_nem_estrutura_nova(texto: str, limpo: str) -> None:
+    assert not [linha for linha in texto.splitlines() if linha.lstrip().startswith("::")], "comando no começo da linha"
+    assert "##[" not in texto, "comando no formato antigo, lido em qualquer ponto da linha"
+    assert all(c == "\n" or c.isprintable() for c in texto), "caractere de controle ou invisível"
+    assert not any(marca in texto.replace("\\" + marca, "") for marca in "[]`<>"), "link, código ou HTML sem escape"
+    # As mesmas linhas e as mesmas colunas do relatório limpo: nada de fora abriu linha nem célula.
+    assert [linha.replace("\\|", "").count("|") for linha in texto.splitlines()] == [l.count("|") for l in limpo.splitlines()]
+
+
+@pytest.mark.parametrize("sujo", [SUJO, "\n::error::x", "##[add-mask]y", "a | b", "\\| c", "x" * 5000])
+def test_para_o_log_deixa_o_texto_numa_linha_sem_comando_e_sem_marcacao(sujo):
+    texto = para_o_log(sujo)
+    _sem_comando_nem_estrutura_nova("| " + texto + " |", "| x |")
+    assert len(texto) <= 1200 and para_o_log("Acme S.A. (https://gazeta.example/a_b?x=1&y=2)") == "Acme S.A. (https://gazeta.example/a_b?x=1&y=2)"
+
+
+def test_texto_de_fora_nunca_chega_cru_ao_relatorio():
+    def monta(link: str, falha: str, modelo: str) -> str:
+        lidas = [_lida("Acme capta R$ 80 milhões em Série A", date(2026, 11, 4), link)]
+        operacoes, sobra = juntar(lidas)
+        ia = SituacaoIA(alvo=1, chamadas=1, falhas=[falha], modelo=modelo)
+        return relatorio(Resultado(HOJE, 30, [SituacaoFonte("portal_gazeta_ficticia", 1, 0, 0, (falha,))], lidas, operacoes, sobra, ia))
+
+    limpo = monta("https://gazeta.example/acme", "http 500", "modelo-ficticio")
+    texto = monta("https://gazeta.example/acme" + SUJO, "feed ilegível: " + SUJO, SUJO)
+    assert "| Acme | serie_a |" in limpo and "SENTINELA" in texto  # o texto de fora continua lá, saneado
+    _sem_comando_nem_estrutura_nova(texto, limpo)
+
+
+def test_link_com_quebra_de_linha_no_feed_nao_abre_linha_no_relatorio(tmp_path):
+    """De ponta a ponta: o link de um item do feed é o texto de fora que o relatório mostra inteiro."""
+    def roda(pasta, sufixo: str) -> str:
+        pasta.mkdir()
+        config, t = _mundo(pasta)
+        url = "https://gazeta.example/feed/"
+        feed = t.respostas[url].corpo.replace(b"https://gazeta.example/orbe-lumen", b"https://gazeta.example/orbe-lumen" + sufixo.encode())
+        t.respostas[url] = resposta(url, feed)
+        codigo = main(["simular", "--dias", "60", "--saida", str(pasta / "saida"), "--config", str(config)],
+                      transporte=t, hoje=HOJE, dormir=lambda s: None)
+        assert codigo == SAIDA_OK
+        return (pasta / "saida" / "relatorio.md").read_text(encoding="utf-8")
+
+    limpo, texto = roda(tmp_path / "limpo", ""), roda(tmp_path / "sujo", "\n::error::SENTINELA\n##[warning]x|y")
+    assert "| https://gazeta.example/orbe-lumen ::error::SENTINELA ##\\[warning\\]x\\|y |" in texto
+    _sem_comando_nem_estrutura_nova(texto, limpo)
+
+
+def test_fonte_redirecionada_e_feed_ilegivel_aparecem_sem_texto_do_portal(tmp_path):
+    config, t = _mundo(tmp_path)
+    url = "https://gazeta.example/feed/"
+    t.respostas[url] = resposta(url, b"", 302, {"Location": "https://gazeta.example/SENTINELA\n::error::x"})
+    cvm = "https://dados.example/ipe_cia_aberta_2026.zip"
+    t.respostas[cvm] = resposta(cvm, b"", 500)
+    for busca in [u for u in t.respostas if "news.google.com/rss/search" in u]:
+        t.respostas[busca] = resposta(busca, b'<SENTINELA xmlns="urn:SENTINELA&#10;::error::x"/>')
+    assert main(["simular", "--dias", "60", "--saida", str(tmp_path / "s"), "--config", str(config)], transporte=t, hoje=HOJE,
+                dormir=lambda s: None) == SAIDA_FALHA
+    texto = (tmp_path / "s" / "relatorio.md").read_text(encoding="utf-8")
+    assert "| portal_gazeta_ficticia | 1 | 0 | 0 | redirecionada: http 302 |" in texto
+    assert "feed ilegível: raiz desconhecida: não é RSS nem Atom (2 pedidos)" in texto and "SENTINELA" not in texto
+
+
+def test_erro_nao_previsto_sai_so_com_o_tipo_e_o_lugar(tmp_path, monkeypatch, capsys):
+    """A mensagem de um erro que ninguém previu pode citar o feed. Pela linha de comando, o log leva o tipo e o lugar."""
+    def quebra(*_args, **_kwargs):
+        raise ValueError("could not convert string to float: 'SENTINELA'")
+
+    monkeypatch.setattr(cli, "main", quebra)
+    assert cli.executar(["simular", "--saida", str(tmp_path)]) == SAIDA_FALHA
+    erro = capsys.readouterr().err
+    assert erro == f"erro: ValueError em test_s10_simulacao.py, linha {quebra.__code__.co_firstlineno + 1}\n"
+
+    # E é por ela que ``python -m motim_crawler.s10`` entra.
+    monkeypatch.setattr("motim_crawler.s10.config.carregar_config", quebra)
+    monkeypatch.setattr(sys, "argv", ["s10", "simular", "--saida", str(tmp_path)])
+    with pytest.warns(RuntimeWarning), pytest.raises(SystemExit) as saida:
+        runpy.run_module("motim_crawler.s10", run_name="__main__")
+    erro = capsys.readouterr().err
+    assert saida.value.code == SAIDA_FALHA and erro.startswith("erro: ValueError em ") and "SENTINELA" not in erro
+
+
+def test_no_workflow_o_relatorio_passa_pelo_log_com_a_leitura_de_comandos_parada():
+    """Segunda trava, depois do saneamento: enquanto o relatório passa, o Actions não lê comando nenhum. A senha é
+    sorteada na hora, e a linha em branco antes dela garante que ela caia no começo de uma linha."""
+    passo = (RAIZ / ".github/workflows/s10-simulacao.yml").read_text(encoding="utf-8")
+    para, mostra, branco, volta = (passo.index(trecho) for trecho in (
+        'echo "::stop-commands::$senha"\n', "\n            cat saida_s10/relatorio.md\n", "\n            echo\n", 'echo "::$senha::"\n'))
+    assert para < mostra < branco < volta and "secrets.token_hex(16)" in passo
+    # A outra cópia vai para o resumo, que é um arquivo: o Actions não lê comando nele.
+    assert passo.count("cat saida_s10/relatorio.md") == 2 and 'cat saida_s10/relatorio.md >> "$GITHUB_STEP_SUMMARY"' in passo

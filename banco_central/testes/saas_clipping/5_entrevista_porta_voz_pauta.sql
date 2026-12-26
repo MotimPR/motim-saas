@@ -1,12 +1,12 @@
 -- Ensaio da migração saas_clipping_5_entrevista_porta_voz_pauta (MOT-512): a participação do cliente na matéria, os
 -- porta-vozes com papel, as pautas com origem, e quem lê e quem escreve.
--- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_5, com ou sem a 6, a 7 e a 8 (o c2 soma só
+-- Roda num banco com a saas_geo_1 a saas_geo_4 e a saas_clipping_1 a saas_clipping_5, com ou sem a 6, a 7, a 8 e a 9 (o c2 soma só
 -- o que cada uma cria), numa chamada só (o run_local.sh faz isso); o raise do fim desfaz tudo e devolve o resultado de cada caso. Usa só registros de teste: contas
 -- teste-clip5*@motim.cc e de um domínio inventado, ids 00000000-0000-4000-8000-0000000f...., clientes "teste-clip5-*".
 --
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping
---   c2 authenticated executa exatamente as rotas de antes e as 7 novas (e as da 6, da 7 e da 8, se aplicadas); há uma só incluir_materia e uma só
+--   c2 authenticated executa exatamente as rotas de antes e as 7 novas (e as da 6, da 7, da 8 e da 9, se aplicadas); há uma só incluir_materia e uma só
 --      corrigir_materia; anon e public nenhuma; service_role nenhuma das novas nem das recriadas
 --   c3 as rotas são security definer (leitura stable, escrita volatile), a interna é security invoker, todas com
 --      search_path vazio e dono com bypassrls
@@ -119,7 +119,8 @@ begin
                              'listar_porta_vozes', 'tier_efetivo']
         || case when to_regclass('clipping.veiculo_audiencia') is not null then array['listar_audiencias'] else '{}' end
         || case when to_regprocedure('clipping.corrigir_site_do_veiculo(text, text)') is not null then array['corrigir_site_do_veiculo'] else '{}' end
-        || case when to_regprocedure('clipping.listar_tiers(text)') is not null then array['listar_tiers'] else '{}' end) f;
+        || case when to_regprocedure('clipping.listar_tiers(text)') is not null then array['listar_tiers'] else '{}' end
+        || case when to_regclass('clipping.metas') is not null then array['corrigir_ciclo', 'definir_ciclo', 'definir_meta', 'excluir_ciclo', 'listar_historico_de_metas', 'listar_metas'] else '{}' end) f;
     r := r || jsonb_build_object('c2', case
       when v_funcoes = v_esperadas
            and n_fora = 0 and n_servico = 0 then 'ok'

@@ -33,8 +33,8 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from motim_crawler.geo.config import ConfigGeo, ConfigMotor
 from motim_crawler.geo.mencao import dominio_de
-from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, Transporte, cabecalho, chave_bem_formada,
-                                ler_retry_after)
+from motim_crawler.http import (FalhaRede, Requisicao, RespostaHttp, RespostaMalformada, Transporte, cabecalho,
+                                chave_bem_formada, ler_retry_after)
 
 RECEBIDA, TRUNCADA, RECUSADA = "recebida", "truncada", "recusada"
 TRANSITORIO, ERRO_CONTA, ERRO = "transitorio", "erro_conta", "erro"
@@ -224,10 +224,18 @@ def _falha_http(resposta: RespostaHttp) -> Resposta:
 def _enviar(transporte: Transporte, url: str, cabecalhos: Mapping[str, str], corpo: dict,
             timeout: float) -> tuple[dict | None, Resposta | None]:
     """Uma chamada. Devolve o JSON da resposta 200, ou a falha já classificada."""
-    dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
+    try:
+        dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        # A retomada do Claude devolve à API o que ela mandou: meio caractere (``\ud800``) vem em JSON e não vira UTF-8.
+        return None, Resposta(ERRO, detalhe="pedido que não se escreve em UTF-8")
     try:
         resposta = transporte(Requisicao("POST", url, {"content-type": "application/json", **cabecalhos}, dados,
                                          timeout))
+    except RespostaMalformada as exc:
+        # O servidor respondeu, fora do padrão HTTP, e pode ter cobrado a chamada: é erro, e não falha passageira,
+        # para a mesma pergunta não ser paga de novo e para contar na parada do motor. A mensagem traz só o tipo.
+        return None, Resposta(ERRO, detalhe=f"resposta fora do padrão HTTP: {exc}")
     except FalhaRede as exc:
         return None, Resposta(TRANSITORIO, detalhe=f"falha de rede: {exc}")
     if resposta.status != 200:
@@ -318,7 +326,8 @@ def perguntar_claude(pedido: Pedido, transporte: Transporte) -> Resposta:
     desfecho = {"end_turn": RECEBIDA, "stop_sequence": RECEBIDA, "max_tokens": TRUNCADA,
                 "refusal": RECUSADA}.get(str(parada))
     if desfecho is None:
-        return Resposta(ERRO, status=200, detalhe=f"parada desconhecida: {parada}", cru=crus[-1])
+        return Resposta(ERRO, status=200, detalhe=f"parada desconhecida: {parada}", cru=crus[-1],
+                        tokens_entrada=entrada, tokens_saida=saida, buscas=buscas)
     if parada == "refusal":
         avisos.append(f"recusa: {_dict(dados.get('stop_details')).get('category', 'sem categoria')}")
     return _fechar(desfecho, "".join(texto), fontes=fontes.lista(), consultas=_sem_repetir(consultas),

@@ -2,7 +2,10 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ErroDeLeitura, type Fonte } from "../fonte";
 import { Rolagem, Tabela } from "../painel/comum";
 import { ddmmaaaa, preencher } from "../painel/numeros";
-import { FormularioDeConversa, FormularioDeEdicao } from "./EditarRelacionamento";
+import type { Abertura, DadosDaAbertura } from "./aberturas";
+import { idDaAbertura, ListaDeAberturas, useAberturas } from "./ListaDeAberturas";
+import { Campo, rotuloDe } from "./celulas";
+import { FormularioDaAbertura, FormularioDeConversa, FormularioDeEdicao } from "./EditarRelacionamento";
 import { linkDoEmail, linkDoLinkedin, linkDoTelefone } from "./fila";
 import { numero, type Textos } from "./painel";
 import { lerRelacionamentos, mesAno, type ItemDeRelacionamento, type Relacionamentos as Dados } from "./relacionamentos";
@@ -12,7 +15,8 @@ import { lerRelacionamentos, mesAno, type ItemDeRelacionamento, type Relacioname
 // para hoje em São Paulo (o padrão da função). Fica abaixo da Fila de hoje e tem o próprio estado de carga: "não
 // liberado" aqui não derruba a Fila nem o Painel. Editar e registrar conversa (MOT-510) abrem um formulário acima da lista
 // (EditarRelacionamento.tsx), só nos itens com versao_do_registro (migração cockpit_8); sem ela, a tela avisa e segue lendo.
-// Campo vazio aparece como "falta: …", nunca em branco.
+// Campo vazio aparece como "falta: …", nunca em branco. A quarta aba (MOT-561, ListaDeAberturas.tsx) lista quem deu
+// abertura e ainda não virou relacionamento; criar um recarrega as quatro.
 
 type Carga =
   | { tipo: "carregando" }
@@ -22,10 +26,12 @@ type Carga =
   | { tipo: "vazio" }
   | { tipo: "pronto"; dados: Dados };
 
-type Aba = "retomar" | "com_vendas" | "historico";
-const ABAS: Aba[] = ["retomar", "com_vendas", "historico"];
+type AbaDaSituacao = "retomar" | "com_vendas" | "historico";
+type Aba = AbaDaSituacao | "aberturas";
+const ABAS: Aba[] = ["retomar", "com_vendas", "historico", "aberturas"];
 
-type Edicao = { tipo: "editar" | "registrar"; item: ItemDeRelacionamento };
+type DoItem = { tipo: "editar" | "registrar"; item: ItemDeRelacionamento };
+type Edicao = DoItem | { tipo: "criar"; situacao: DadosDaAbertura["situacao"]; abertura: Abertura };
 
 export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
   const R = T.relacionamentos;
@@ -39,6 +45,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
   const refAviso = useRef<HTMLParagraphElement>(null);
   const refTitulo = useRef<HTMLHeadingElement>(null);
   const base = useId();
+  const aberturas = useAberturas(fonte, leitura);
 
   // Fechado o formulário, o foco volta para o botão que o abriu; depois de gravar, vai para o aviso. Enquanto a lista
   // recarrega o botão está desabilitado: o foco espera no título, e fica nele se o botão não voltar.
@@ -101,16 +108,23 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
   }
 
   const d = carga.dados;
-  const nomeDaAba: Record<Aba, string> = { retomar: R.aba_retomar, com_vendas: R.aba_com_vendas, historico: R.aba_historico };
-  const contagem: Record<Aba, number> = { retomar: d.contagens.retomar, com_vendas: d.contagens.com_vendas, historico: d.contagens.historico };
+  const nomeDaAba: Record<Aba, string> = { retomar: R.aba_retomar, com_vendas: R.aba_com_vendas, historico: R.aba_historico, aberturas: R.aberturas.aba };
+  const contagem: Record<Aba, number | null> = {
+    retomar: d.contagens.retomar,
+    com_vendas: d.contagens.com_vendas,
+    historico: d.contagens.historico,
+    // sem a leitura das aberturas, o nome da aba vai sem número: nunca um zero que ninguém contou
+    aberturas: aberturas.carga.tipo === "pronto" ? aberturas.carga.dados.contagens.aberturas : null,
+  };
+  const abaDe = (situacao: string) => nomeDaAba[situacao === "concluido" ? "historico" : (situacao as AbaDaSituacao)];
   const E = R.edicao;
   const reler = () => {
     setReleitura("relendo");
     setLeitura((n) => n + 1);
   };
-  const abrir = (tipo: Edicao["tipo"], item: ItemDeRelacionamento) => {
+  const abrir = (e: Edicao) => {
     setAviso(null);
-    setEdicao({ tipo, item });
+    setEdicao(e);
   };
   const gravou = (texto: string) => {
     setEdicao(null);
@@ -118,7 +132,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
     reler();
   };
   const cancelar = () => {
-    if (edicao) setVoltarPara(idDoBotao(base, edicao.tipo, edicao.item));
+    if (edicao) setVoltarPara(edicao.tipo === "criar" ? idDaAbertura(base, edicao.situacao, edicao.abertura) : idDoBotao(base, edicao.tipo, edicao.item));
     setEdicao(null);
   };
   const recarregar = () => {
@@ -126,7 +140,9 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
     reler();
   };
   const semEscrita = [...d.retomar, ...d.com_vendas, ...d.historico].some((x) => x.versao_do_registro === undefined);
-  const lista = { T, d, base, abrir, ocupado: edicao !== null || releitura !== "em_dia" };
+  const ocupado = edicao !== null || releitura !== "em_dia";
+  const lista = { T, d, base, ocupado, abrir: (tipo: DoItem["tipo"], item: ItemDeRelacionamento) => abrir({ tipo, item }) };
+  const formulario = { T, fonte, aoCancelar: cancelar, aoRecarregar: recarregar };
   const idAba = (a: Aba) => `${base}-aba-${a}`;
   const idPainel = (a: Aba) => `${base}-painel-${a}`;
   // Setas trocam de aba, como pede o padrão de abas (WAI-ARIA).
@@ -158,22 +174,23 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
       ) : null}
       {edicao?.tipo === "editar" ? (
         <FormularioDeEdicao
-          T={T}
+          {...formulario}
           item={edicao.item}
-          fonte={fonte}
-          aoCancelar={cancelar}
-          aoRecarregar={recarregar}
-          aoGravar={(situacao) =>
-            gravou(preencher(E.gravado, { nome: edicao.item.nome ?? E.sem_nome, aba: nomeDaAba[situacao === "concluido" ? "historico" : (situacao as Aba)] }))
+          aoGravar={(situacao) => gravou(preencher(E.gravado, { nome: edicao.item.nome ?? E.sem_nome, aba: abaDe(situacao) }))}
+        />
+      ) : edicao?.tipo === "criar" ? (
+        <FormularioDaAbertura
+          {...formulario}
+          abertura={edicao.abertura}
+          situacao={edicao.situacao}
+          aoGravar={({ situacao, criado }) =>
+            gravou(preencher(criado ? R.aberturas.criado : R.aberturas.ja_existia, { nome: edicao.abertura.nome ?? E.sem_nome, aba: abaDe(situacao) }))
           }
         />
       ) : edicao ? (
         <FormularioDeConversa
-          T={T}
+          {...formulario}
           item={edicao.item}
-          fonte={fonte}
-          aoCancelar={cancelar}
-          aoRecarregar={recarregar}
           aoGravar={() => gravou(preencher(E.registrada, { nome: edicao.item.nome ?? E.sem_nome }))}
         />
       ) : null}
@@ -190,7 +207,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
             onClick={() => setAba(a)}
             onKeyDown={(e) => teclar(e, a)}
           >
-            {preencher(R.aba_contagem, { aba: nomeDaAba[a], n: numero(contagem[a]) })}
+            {contagem[a] === null ? nomeDaAba[a] : preencher(R.aba_contagem, { aba: nomeDaAba[a], n: numero(contagem[a]) })}
           </button>
         ))}
       </div>
@@ -206,21 +223,25 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
           </>
         ) : aba === "com_vendas" ? (
           <Lista {...lista} itens={d.com_vendas} rotulo={R.aba_com_vendas} vazio={R.ninguem_com_vendas} />
-        ) : (
+        ) : aba === "historico" ? (
           <Lista {...lista} itens={d.historico} rotulo={R.aba_historico} vazio={R.ninguem_historico} />
+        ) : (
+          <ListaDeAberturas
+            T={T}
+            carga={aberturas.carga}
+            base={base}
+            ocupado={ocupado || aberturas.relendo || aberturas.falhou}
+            falhou={aberturas.falhou && releitura !== "falhou"} // com as duas leituras em falha, basta o aviso de cima
+            abrir={(situacao, abertura) => abrir({ tipo: "criar", situacao, abertura })}
+          />
         )}
       </div>
     </section>
   );
 }
 
-function idDoBotao(base: string, tipo: Edicao["tipo"], x: ItemDeRelacionamento): string {
+function idDoBotao(base: string, tipo: DoItem["tipo"], x: ItemDeRelacionamento): string {
   return `${base}-${tipo}-${x.relacionamento}`;
-}
-
-function rotuloDe(lista: string[][], chave: string | null): string | null {
-  if (chave === null) return null;
-  return lista.find((par) => par[0] === chave)?.[1] ?? chave;
 }
 
 function Lista({
@@ -236,7 +257,7 @@ function Lista({
   T: Textos;
   d: Dados;
   base: string;
-  abrir: (tipo: Edicao["tipo"], item: ItemDeRelacionamento) => void;
+  abrir: (tipo: DoItem["tipo"], item: ItemDeRelacionamento) => void;
   // Os botões da lista esperam com um formulário aberto (abrir outro perderia o que foi escrito) e com a lista velha na
   // tela, relendo ou depois de a releitura falhar (editar dali daria conflito com a própria gravação).
   ocupado: boolean;
@@ -355,12 +376,6 @@ function Lista({
       </Tabela>
     </Rolagem>
   );
-}
-
-function Campo({ valor, falta, forte, pequeno }: { valor: string | null; falta: string; forte?: boolean; pequeno?: boolean }) {
-  const classe = [valor === null ? "sem-dado-celula" : "", pequeno ? "pequeno" : ""].filter(Boolean).join(" ") || undefined;
-  if (valor !== null && forte) return <strong className={classe}>{valor}</strong>;
-  return <span className={classe}>{valor ?? falta}</span>;
 }
 
 // O contato do banco entra como texto; só vira link o endereço que a tela sabe abrir (cockpit/fila.ts).

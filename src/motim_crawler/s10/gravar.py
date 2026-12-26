@@ -17,6 +17,8 @@ import json
 import os
 from pathlib import Path
 
+from motim_crawler.s10.texto import para_o_log
+
 VARIAVEL_URL = "MOTIM_S10_PG_URL"
 CONSULTA = "select s10_coletor.carga(%s::jsonb)"
 
@@ -61,8 +63,10 @@ def gravar(lote: dict, conexao) -> dict:
         with conexao.cursor() as cur:
             cur.execute(CONSULTA, (json.dumps(lote, ensure_ascii=False),))
             linha = cur.fetchone()
-    except Exception as exc:  # noqa: BLE001 - o tipo do erro do banco vai para a mensagem, o conteúdo não
-        raise ErroGravacao(f"a carga falhou no banco: {type(exc).__name__}: {str(exc).splitlines()[0][:200]}") from None
+    except Exception as exc:  # noqa: BLE001 - vão o tipo e a primeira linha do erro do banco; o detalhe, não
+        # A primeira linha pode repetir um valor do lote, que veio de um feed: vai saneada, como no relatório.
+        primeira = para_o_log((str(exc).splitlines() or [""])[0], 200)
+        raise ErroGravacao(f"a carga falhou no banco: {type(exc).__name__}: {primeira}") from None
     resumo = linha[0] if linha else None
     if isinstance(resumo, str):
         resumo = json.loads(resumo)

@@ -21,12 +21,29 @@ function strip(s: unknown): string {
   return String(s ?? "").replace(RE_STRIP, "");
 }
 
-// Data: dd/mm/aaaa ou número de série do Sheets com 5 dígitos (dias desde 30/12/1899).
-function dt(s: unknown): string | null {
+// Data digitada que não existe no calendário (31/11, 29/02 fora de ano bissexto): entra como vazia, e a célula vira aviso
+// na carga (MOT-580). O aviso não leva nome de ninguém.
+export type AvisoDeData = { tipo: string; estrategia: string; ref: string; campo: "inicio" | "envio" | "resposta" | "conexao"; enviado_em?: string };
+// O toque "enviado" que ficou sem data: sem ela, a pessoa contaria como nunca abordada.
+export type EnvioSemData = { aviso: AvisoDeData; toque: { ref: string; enviado_em: string | null } };
+export type Datas = { avisos: AvisoDeData[]; envios: EnvioSemData[] };
+
+function existe(dia: number, mes: number, ano: number): boolean {
+  const bissexto = ano % 4 === 0 && (ano % 100 !== 0 || ano % 400 === 0);
+  const dias = [31, bissexto ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mes - 1] ?? 0;
+  return ano >= 1 && dia >= 1 && dia <= dias;   // o Postgres também não tem o ano 0
+}
+
+// Data: dd/mm/aaaa ou número de série do Sheets com 5 dígitos (dias desde 30/12/1899, sempre uma data que existe).
+function dt(s: unknown, naoExiste: () => void): string | null {
   const v = strip(s);
   if (!v) return null;
   let m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v);
-  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  if (m) {
+    if (existe(Number(m[1]), Number(m[2]), Number(m[3]))) return `${m[3]}-${m[2]}-${m[1]}`;
+    naoExiste();
+    return null;
+  }
   m = /^\d{5}$/.exec(v);
   if (m) {
     const base = Date.UTC(1899, 11, 30);
@@ -162,10 +179,10 @@ function chaveAtividadeD(cabecalho: string): string {
   return fim ? "atividade_" + slug(fim) : "atividade_responsavel";
 }
 
-function lerEstrategias(rows: string[][]): Array<Record<string, Json>> {
+function lerEstrategias(rows: string[][], avisos: AvisoDeData[]): Array<Record<string, Json>> {
   const est: Array<Record<string, Json>> = [];
   const chaveD = chaveAtividadeD((rows[1] || [])[3] ?? "");
-  for (const linha of rows.slice(2)) {
+  for (const [i, linha] of rows.slice(2).entries()) {
     if (!linha || linha.length === 0) continue;
     const r: string[] = linha.map((x) => String(x ?? ""));
     if (r[0] === "TOTAL" || !strip(r[0])) continue;
@@ -187,7 +204,7 @@ function lerEstrategias(rows: string[][]): Array<Record<string, Json>> {
       situacao,
       aba_central: aba,
       lista,
-      inicio: dt(r[7]),
+      inicio: dt(r[7], () => avisos.push({ tipo: "data_que_nao_existe", estrategia: cod, ref: `Estratégias!H${i + 3}`, campo: "inicio" })),
       usa_hs: usa === "Sim" ? true : usa === "Não" ? false : null,
       link_hs: strip(r[6]) || null,
       ref: {
@@ -212,7 +229,7 @@ export function ehAbaDeCadencia(rows: string[][]): boolean {
 
 type Entrada = { estrategia: string; cadencia_padrao: string; copies: Json[]; inscricoes: Json[] };
 
-function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: string): Entrada {
+function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: string, datas: Datas): Entrada {
   const W = rows.reduce((mx, r) => Math.max(mx, r ? r.length : 0), 0);
   // c(i, j): célula sem espaços nas pontas; linha nula ou fora da matriz dá vazio.
   const c = (i: number | null, j: number): string => {
@@ -280,6 +297,9 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
 
     // Coluna de contato: vira inscrição com os toques.
     const cad = L("Cadência") !== null ? c(L("Cadência"), j) : "";
+    // a data da linha i desta coluna; a que não existe vira aviso com a célula dela
+    const data = (i: number | null, campo: AvisoDeData["campo"]): string | null =>
+      dt(c(i, j), () => datas.avisos.push({ tipo: "data_que_nao_existe", estrategia: estCod, ref: `${nome}!${colL(j)}${i! + 1}`, campo }));
     const toques: Json[] = [];
     blocks.forEach((b, idx) => {
       const ic = bl(b, "Copy");
@@ -287,15 +307,17 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
       const idt = bl(b, "Data de envio");
       const t = ic ? c(ic, j) : "";
       const e = ie ? c(ie, j).toLowerCase() : "";
-      const d = idt ? dt(c(idt, j)) : null;
+      const antes = datas.avisos.length;
+      const d = data(idt, "envio");
+      const envioInvalido = datas.avisos[antes];
       if (!(t || e === "enviado" || e === "suspenso" || d)) return;
       const ir = bl(b, "Resposta");
       const resp = ir ? c(ir, j) : "";
       const iand = bl(b, "Análise da resposta");
       const an = iand ? c(iand, j) : "";
       const idr = bl(b, "Data da resposta");
-      const dr = idr ? dt(c(idr, j)) : null;
-      toques.push({
+      const dr = data(idr, "resposta");
+      const toque = {
         toque_n: idx + 1,
         nome: c(b, j) || null,
         canal: c(bl(b, "Canal"), j) || null,
@@ -305,7 +327,9 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
         enviado_em: d,
         ref: `${nome}!${colL(j)}${b + 1}`,
         resposta: resp ? { texto: resp, data: dr, analise: an || null, interesse: interesse(an) } : null,
-      });
+      };
+      toques.push(toque);
+      if (envioInvalido && e === "enviado") datas.envios.push({ aviso: envioInvalido, toque });
     });
     const li = c(L("LinkedIn"), j);
     const m = /^https?:\/\/(?:[a-z]+\.)?linkedin\.com\/in\/([^/?#]+)/.exec(li || "");
@@ -318,7 +342,7 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
       slug: m ? m[1] : null,
       andamento: c(L("Andamento"), j) || null,
       gerou_reuniao: c(L("Gerou reunião?"), j) || null,
-      conexao_em: dt(c(L("Conexão em"), j)),
+      conexao_em: data(L("Conexão em"), "conexao"),
       conexao_linkedin: c(L("Conexão LinkedIn"), j) || null,
       ref: `${nome}!${colL(j)}`,
       toques,
@@ -343,12 +367,13 @@ export type Payload = {
  * Monta o payload da cópia diária.
  * grids: nome da aba -> matriz de células (texto).
  * hoje: data ou instante da leitura (opcional); quando vier, entra como lida_em.
+ * datas: recebe as células com data que não existe no calendário (fora do payload: quem chama põe na carga do dia).
  */
-export function montarPayload(grids: Grids, hoje?: string): Payload {
+export function montarPayload(grids: Grids, hoje?: string, datas: Datas = { avisos: [], envios: [] }): Payload {
   const nomes = Object.keys(grids).filter((n) => !abaIgnorada(n));
   const usadas = new Set<string>();
 
-  const estrategias = grids["Estratégias"] ? lerEstrategias(grids["Estratégias"]) : [];
+  const estrategias = grids["Estratégias"] ? lerEstrategias(grids["Estratégias"], datas.avisos) : [];
   if (grids["Estratégias"]) usadas.add("Estratégias");
   const codigos = new Set(estrategias.map((e) => String(e.codigo)));
 
@@ -371,7 +396,7 @@ export function montarPayload(grids: Grids, hoje?: string): Payload {
   const porEstrategia = new Map<string, Entrada>();
   const abas: Entrada[] = [];
   for (const p of ordenados) {
-    const lida = lerAba(p.aba, grids[p.aba], p.mapa.estrategia, p.mapa.cadencia);
+    const lida = lerAba(p.aba, grids[p.aba], p.mapa.estrategia, p.mapa.cadencia, datas);
     usadas.add(p.aba);
     let ent = porEstrategia.get(p.mapa.estrategia);
     if (!ent) {

@@ -38,6 +38,9 @@ do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
   if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
   if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role; end if;
+  if not exists (select 1 from pg_roles where rolname = 'supabase_storage_admin') then
+    create role supabase_storage_admin nologin noinherit;
+  end if;
 end $$;
 drop database if exists s10_teste;
 create database s10_teste;
@@ -55,6 +58,9 @@ SQL
 # E o pedaço do esquema auth do Supabase que as migrações saas_geo usam: o mesmo arquivo do ensaio saas_geo, sem
 # as linhas que criam os papéis (eles já foram criados acima).
 grep -v '^create role' "$AQUI/../saas_geo/0_auth_minimo_local.sql" | $PSQL -d s10_teste -q -v ON_ERROR_STOP=1
+# E o pedaço do Storage do Supabase que a saas_blog_2 usa (o bucket e as regras das imagens do blog): o mesmo arquivo do
+# ensaio saas_blog, sem a linha que cria o papel dono do Storage (ele é do servidor inteiro, e já foi criado acima).
+grep -v '^create role' "$AQUI/../saas_blog/0_storage_minimo_local.sql" | $PSQL -d s10_teste -q -v ON_ERROR_STOP=1
 
 # Migrações de dado com trava (contam pessoas reais antes de mudar) não aplicam num banco vazio. Para cada uma, a pasta
 # sementes/ guarda o mínimo de dado inventado que a trava pede (<migração>.antes.sql) e a limpeza dele (<migração>.depois.sql).

@@ -18,7 +18,7 @@ from motim_crawler.s10.cvm import CvmLayout, ler_ipe
 from motim_crawler.s10.dedup import Lida, Operacao, juntar
 from motim_crawler.s10.feeds import FeedIlegivel, Materia, ler_feed, ler_google_news, url_google_news
 from motim_crawler.s10.regra import MA, ler_materia
-from motim_crawler.s10.texto import nome_chave, url_chave
+from motim_crawler.s10.texto import nome_chave, para_o_log, url_chave
 
 FAIXAS_IDADE = ((7, "1. até 7 dias"), (30, "2. de 8 a 30 dias"), (60, "3. de 31 a 60 dias"), (90, "4. de 61 a 90 dias"),
                 (365, "5. de 91 a 365 dias"))
@@ -233,8 +233,9 @@ def montar_lote(resultado: Resultado, lote: str) -> dict:
 
 
 def _tabela(cabecalho: list[str], linhas: list[list[object]]) -> list[str]:
+    """Toda célula passa pelo saneamento: nome de empresa, link e motivo de falha vêm de fora."""
     saida = ["| " + " | ".join(cabecalho) + " |", "|" + "---|" * len(cabecalho)]
-    return saida + ["| " + " | ".join(str(c) for c in linha) + " |" for linha in linhas]
+    return saida + ["| " + " | ".join(para_o_log(c) for c in linha) + " |" for linha in linhas]
 
 
 def _valor(operacao: Operacao) -> str:
@@ -252,8 +253,9 @@ def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
 
     Traz só a empresa principal de cada operação (quem captou ou foi comprada),
     o tipo, o valor, a data e o link. Não traz título de matéria nem a
-    contraparte, que podem citar nome de pessoa: o relatório vai para o resumo
-    e para o artefato do GitHub Actions.
+    contraparte, que podem citar nome de pessoa: o relatório vai para o resumo,
+    para o log e para o artefato do GitHub Actions. O que vem de fora (empresa,
+    link, motivo de falha) entra pelo ``para_o_log``, nunca cru.
     """
     r, hoje = resultado, resultado.hoje
     idade = lambda o: (hoje - o.data_primeira_materia).days  # noqa: E731
@@ -277,12 +279,12 @@ def relatorio(resultado: Resultado, *, limite_lista: int = 150) -> str:
         elif ia.sem_chave:
             linhas += [f"Não rodou: sem a chave da API ({ia.alvo} matérias ficaram com a leitura da regra)."]
         else:
-            linhas += [f"Modelo {ia.modelo}. {ia.alvo} matérias, {ia.chamadas} chamadas, {ia.lidas} lidas pela IA, "
+            linhas += [f"Modelo {para_o_log(ia.modelo)}. {ia.alvo} matérias, {ia.chamadas} chamadas, {ia.lidas} lidas pela IA, "
                        f"{ia.mudou_leitura} com a leitura mudada (operação, boato ou fora do tema), {ia.invalidas} "
                        f"respostas inválidas e {ia.pendentes} pendentes, que ficaram com a leitura da regra. "
                        f"Tokens: {ia.tokens_entrada} de entrada e {ia.tokens_saida} de saída."]
             if ia.falhas:
-                linhas += ["Falhas: " + "; ".join(ia.falhas) + "."]
+                linhas += ["Falhas: " + para_o_log("; ".join(ia.falhas)) + "."]
 
     linhas += ["", "## Operações por tipo e por idade", "",
                f"{len(r.operacoes)} operações únicas, {len(na_janela)} dentro da janela (30 dias; M&A, 60).", ""]

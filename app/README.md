@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 24/12/2026, módulo Sinais (MOT-558): a tela lê `cockpit.ler_sinais`; seção "Segurança".
+> Última atualização: 25/12/2026, módulo Blog (MOT-584): seção "Blog" e a linha dele em "Segurança".
+> 24/12/2026, módulo Sinais (MOT-558): a tela lê `cockpit.ler_sinais`; seção "Segurança".
 > 24/12/2026, a lista completa do que a conta logada executa no banco (MOT-512); seção "Segurança".
 > 24/12/2026, chat do Cockpit (MOT-552): o histórico é lido das tabelas `saas.chat_*`; seção "Segurança".
 > 17/12/2026, módulo Links de PR (MOT-465): a tela lê `clipping.listar_materias`; seções "Segurança" e "Links de PR".
@@ -19,6 +20,7 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
   - **Links de PR, leitura:** `clipping.listar_materias()` (`saas_clipping_1`, MOT-430), `listar_clientes()` (`saas_clipping_2`, MOT-479), `listar_audiencias()` (`saas_clipping_6`, MOT-514), `listar_tiers()` (`saas_clipping_8`, MOT-519), `listar_porta_vozes()`, `listar_pautas()` e `listar_participacoes()` (`saas_clipping_5`, MOT-512) e, ainda sem tela, `tier_efetivo()` (`saas_clipping_4`, MOT-511).
   - **Links de PR, escrita do membro:** `clipping.incluir_materia()` e `corrigir_materia()` (`saas_clipping_2`, recriadas na `saas_clipping_5`) e, ainda sem tela, `corrigir_site_do_veiculo()` (`saas_clipping_7`, MOT-541), `incluir_porta_voz()`, `corrigir_porta_voz()`, `incluir_pauta()` e `corrigir_pauta()` (`saas_clipping_5`).
   - **Links de PR, escrita só do curador**, ainda sem tela: `clipping.definir_setor()`, `definir_setor_do_cliente()`, `definir_tier_veiculo()`, `definir_tier_setor()` e `definir_tier_cliente()` (`saas_clipping_4`).
+  - **Blog**, leitura e escrita do membro: só as funções do esquema `blog` (`saas_blog_1` e `saas_blog_2`, MOT-584) e o balde privado `blog-imagens`, em que o membro lê e inclui. Nenhuma delas publica: a tela deixa um pedido na fila.
   - Para quem não é membro, as leituras de `geo` e `clipping` e a `cockpit.ler_sinais()` (`saas_sinais_1`, MOT-556) devolvem zero linhas e as escritas recusam com 42501.
 - A exceção é o chat do Cockpit (MOT-552): a pergunta vai para a Edge Function `cockpit-chat` com o login do membro, e o histórico é lido direto de `saas.chat_conversas`, `saas.chat_mensagens` e `saas.chat_uso`, que o membro só pode ler (migração `saas_chat_1`, MOT-539). A resposta do modelo aparece como texto puro, sem link nem imagem, e nada do chat vai para o console, o endereço ou o armazenamento do navegador.
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
@@ -78,6 +80,18 @@ Os dados de `src/demo/` são inventados (marca fictícia "Marca Exemplo") e só 
 ## Links de PR (MOT-465)
 
 A tela `/links-de-pr` lista as matérias da MOTIM (slug `motim`, constante `MARCA_LINKS_DE_PR` em `src/links/LinksDePr.tsx`), lidas só por `clipping.listar_materias`, que já traz a última checagem de link vivo de cada uma. Mostra o selo da situação do link (cada valor de `clipping.checagens.resultado`, mais "nunca checado" e um selo neutro para valor desconhecido), o título como texto do link (título vazio ou só de espaços cai para "veículo, data"), filtros por veículo, tipo, situação e período, busca no título e no veículo, e o resumo do topo, que segue os filtros. Só lê: gravar pelo app é outro card. As frases da tela estão em `src/links/textos.json`; o teste `src/LinksDePr.test.tsx` marca todas e confere que nenhuma frase está escrita no código.
+
+## Blog (MOT-584)
+
+O time escreve, confere e pede a publicação dos textos do blog. Código em `src/blog/`; frases em `src/blog/textos.json`.
+
+- **Precisa do banco.** O módulo só funciona com a `saas_blog_1` e a `saas_blog_2` aplicadas e o esquema `blog` em "Exposed schemas" no Supabase. Antes disso, a tela diz que o módulo ainda não está ligado, e o resto do app segue igual.
+- **Publicar é um pedido.** A tela registra a checagem, a leitura assinada e o pedido, e quem grava no site é outro programa, ainda não ligado.
+- **A checagem é a do site.** `src/blog/checagem/regras.mjs`, `html.mjs` e `campos.mjs` são cópias dos arquivos de `scripts/checagem/` do `motim-site` (commit `12a1979`). O teste `checar.test.ts` guarda o resumo de cada um: mudou a regra lá, copie o arquivo e troque o resumo.
+- **O HTML passa por uma lista de permitidos** (`html.ts`) na abertura, na colagem e na gravação. A prévia monta elemento por elemento com o React, sem `innerHTML`. O editor é o Tiptap, versão gratuita, só com subtítulo, negrito, itálico, link, lista, tabela, imagem e citação.
+- **Abrir um texto não muda nada.** Só vai ao banco o campo que a pessoa mexeu. Num texto antigo, a primeira edição do corpo também acerta o formato do HTML (espaço dobrado, ordem das etiquetas), sem mudar palavra.
+- **Duas pessoas no mesmo texto:** a segunda gravação não passa por cima da primeira. A tela para, mostra o conflito e a pessoa escolhe.
+- **Endereços:** `/blog`, `/blog/12` (texto), `/blog/ficha/nova` e `/blog/ficha/7`.
 
 ## Publicação (MOT-421)
 

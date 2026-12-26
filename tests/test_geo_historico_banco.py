@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 import geo_demo
+import geo_falso as falso
 import pytest
 from test_geo_banco import AMBIENTE, CHAVE, TEXTO_SECRETO, PostgrestFalso, gravar_arquivo, linha
 
@@ -33,9 +34,11 @@ def _gravar_no_banco(servidor: PostgrestFalso, dados: Path) -> None:
     assert codigo == banco.SAIDA_OK, erro.getvalue()
 
 
-def _ler(servidor: PostgrestFalso, destino: Path, *marcas: str, ambiente=None):
+def _ler(servidor: PostgrestFalso, destino: Path, *marcas: str, ambiente=None, pools: Path | None = None):
     saida, erro = io.StringIO(), io.StringIO()
     argumentos = ["--destino", str(destino)]
+    if pools is not None:
+        argumentos += ["--pools", str(pools)]
     for marca in marcas:
         argumentos += ["--marca", marca]
     codigo = main(argumentos, transporte=servidor, ambiente=AMBIENTE if ambiente is None else ambiente, saida=saida,
@@ -109,8 +112,13 @@ def test_o_painel_do_banco_e_igual_ao_painel_dos_arquivos(demo, tmp_path, monkey
     monkeypatch.setattr(historico_banco, "IDS_POR_LEITURA", 3)
     servidor.teto = 5
     servidor.requisicoes.clear()
-    codigo, saida, _ = _ler(servidor, tmp_path / "historico", "motim")
-    assert codigo == SAIDA_OK and f"histórico da marca 1: {RODADAS_DA_PROVA} rodadas" in saida
+    # A posição no log vem da pasta de pools do teste, e não da config/geo real, que muda quando entra uma marca. A
+    # inventada vem antes da motim: com a pasta real de hoje, que só tem a motim, sairia marca 1.
+    pools = tmp_path / "pools"
+    shutil.copytree(demo / "pools", pools)
+    falso.escrever_pool(pools, "aroeira-lilas", falso.POOL_ACME.replace("acme", "aroeira-lilas"))
+    codigo, saida, _ = _ler(servidor, tmp_path / "historico", "motim", pools=pools)
+    assert codigo == SAIDA_OK and f"histórico da marca 2: {RODADAS_DA_PROVA} rodadas" in saida
     # Paginação por chave (revisão da #91, achado 70): offset relê as linhas puladas e o custo cresce ao quadrado.
     pedidos = [parse_qsl(urlsplit(r.url).query) for r in servidor.requisicoes if "/respostas" in r.url]
     assert not any(n == "offset" for p in pedidos for n, _ in p)
@@ -241,3 +249,24 @@ def test_argumentos_e_ambiente(tmp_path):
     assert _ler(servidor, ocupada, "acme")[0] == SAIDA_ARGUMENTO
     assert _ler(servidor, tmp_path / "h", "acme", ambiente={})[0] == SAIDA_SEM_CONFIGURAR
     assert servidor.requisicoes == []
+
+
+def test_le_tambem_as_marcas_da_pasta_a_mais(tmp_path, monkeypatch):
+    # MOT-538: sem --marca o histórico é o de todas as marcas do cadastro, e o cadastro é a soma das duas pastas. Sem a
+    # pasta a mais, o painel da marca de fora sumiria sem erro nenhum.
+    dados, publica, de_fora = tmp_path / "dados", tmp_path / "pools", tmp_path / "pasta-de-fora"
+    gravar_arquivo(dados, "2026-12-16", linha(), linha(marca="outra", prompt="outra-01"))
+    servidor = PostgrestFalso()
+    _gravar_no_banco(servidor, dados)
+    falso.escrever_pool(publica)
+    falso.escrever_pool(de_fora, "outra", falso.POOL_ACME.replace('slug = "acme"', 'slug = "outra"')
+                        .replace('id = "acme-', 'id = "outra-'))
+    (de_fora / "cadastro.toml").write_text('marcas = ["outra"]\n', encoding="utf-8")
+    codigo, saida, _ = _ler(servidor, tmp_path / "h", pools=publica)
+    assert codigo == SAIDA_OK and saida.splitlines() == ["histórico da marca 1: 1 rodadas, 1 respostas"]
+    assert [l["marca"] for l in _linhas(tmp_path / "h", "2026-12-16")] == ["acme"]
+    monkeypatch.setenv("MOTIM_GEO_CADASTRO", str(de_fora))
+    codigo, saida, _ = _ler(servidor, tmp_path / "h2", pools=publica)
+    assert codigo == SAIDA_OK and saida.splitlines() == ["histórico da marca 1: 1 rodadas, 1 respostas",
+                                                         "histórico da marca 2: 1 rodadas, 1 respostas"]
+    assert sorted(l["marca"] for l in _linhas(tmp_path / "h2", "2026-12-16")) == ["acme", "outra"]

@@ -259,6 +259,42 @@ describe("fonteSupabase, escrita nos Relacionamentos", () => {
   });
 });
 
+// As aberturas (MOT-561): a leitura segue o caminho das outras, e a criação devolve se criou ou se já existia.
+describe("fonteSupabase, aberturas", () => {
+  it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {
+    resposta.atual = { data: null, error: { message: "ausente", code: codigo } };
+    const erro = await fonteSupabase.lerAberturas().catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroDeLeitura);
+    expect((erro as InstanceType<typeof ErroDeLeitura>).codigo).toBe(codigo);
+  });
+
+  it("lê de cockpit.ler_aberturas: a linha vem como o JSON, sem linha é null, e o que não é lista é erro", async () => {
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: [{ aberturas: { versao: "aberturas_1" } }], error: null };
+    expect(await fonteSupabase.lerAberturas()).toEqual({ versao: "aberturas_1" });
+    expect(resposta.chamadas.map((c) => c.slice(0, 2))).toEqual([["cockpit", "ler_aberturas"]]);
+    resposta.atual = { data: [], error: null };
+    expect(await fonteSupabase.lerAberturas()).toBeNull();
+    resposta.atual = { data: { aberturas: {} }, error: null };
+    await expect(fonteSupabase.lerAberturas()).rejects.toBeInstanceOf(ErroDeLeitura);
+  });
+
+  it("cria por cockpit.criar_relacionamento, com os três argumentos; recusa e resposta estranha são ErroDeGravacao", async () => {
+    const { ErroDeGravacao } = await import("./fonte");
+    const criar = () => fonteSupabase.criarRelacionamento(7001, { situacao: "historico", motivo: null });
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: { relacionamento: 12, situacao: "retomar", criado: false }, error: null };
+    expect(await criar()).toEqual({ relacionamento: 12, situacao: "retomar", criado: false });
+    expect(resposta.chamadas).toEqual([["cockpit", "criar_relacionamento", { p_inscricao: 7001, p_situacao: "historico", p_motivo: null }]]);
+    resposta.atual = { data: null, error: { message: "recusado", code: "P0002" } };
+    const e = await criar().catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ErroDeGravacao);
+    expect((e as InstanceType<typeof ErroDeGravacao>).codigo).toBe("P0002");
+    resposta.atual = { data: null, error: null };
+    await expect(criar()).rejects.toBeInstanceOf(ErroDeGravacao);
+  });
+});
+
 // As taxas (MOT-522) seguem o mesmo caminho: o código do PostgREST chega à tela, que mostra "não liberado".
 describe("fonteSupabase.lerTaxas", () => {
   it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {

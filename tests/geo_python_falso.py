@@ -8,6 +8,11 @@ num arquivo, para os passos de uma execução verem o que o anterior gravou.
 Variáveis: ``POOLS`` (a pasta dos pools), ``BANCO_FALSO`` (o arquivo do banco), ``AGORA`` (a hora) e, para as falhas,
 ``EXPLODIR`` (``modulo:função`` que levanta uma exceção com o nome da marca), ``NOME_NA_EXCECAO`` e ``FALHAS_SEM_LINHA``
 (o arquivo de falhas não pode ser escrito).
+
+O passo "cadastro" (``geo.alfinete``) lê o alfinete ao lado da pasta dos pools, como no repositório, e o ``git`` dele é
+um dublê: ``CADASTRO_PRIVADO`` (a pasta que o commit do alfinete entrega), ``GIT_CHAMADAS`` (o arquivo onde cada chamada
+fica anotada) e ``GIT_FALHA`` (o passo do git que falha). O dublê escreve o nome da marca na saída, como o git de verdade
+faria com o assunto de um commit: o módulo não pode repassar nada disso.
 """
 
 from __future__ import annotations
@@ -105,6 +110,43 @@ def _trocar_o_gpg() -> None:
     subprocess.run = gpg
 
 
+def _trocar_o_git() -> None:
+    """O ``git`` falso do passo "cadastro": entrega a pasta de ``CADASTRO_PRIVADO`` no lugar do commit do alfinete."""
+    import shutil
+    import subprocess
+    import tomllib
+
+    from motim_crawler.geo import config
+
+    rodar, nome = subprocess.run, os.environ["NOME_NA_EXCECAO"]
+
+    def git(comando, **opcoes):
+        if comando[0] != "git":
+            return rodar(comando, **opcoes)
+        ambiente = opcoes["env"]
+        ssh = ambiente["GIT_SSH_COMMAND"]
+        chave = Path(ssh.split('-i "')[1].split('"')[0]).read_text(encoding="utf-8")
+        passo = next(p for p in ("init", "fetch", "checkout", "rev-parse") if p in comando)
+        with open(os.environ["GIT_CHAMADAS"], "a", encoding="utf-8") as anotado:
+            anotado.write(json.dumps({"passo": passo, "argumentos": comando[1:], "variaveis": sorted(ambiente),
+                                      "chave_certa": chave.strip() == os.environ.get("GEO_CADASTRO_CHAVE", "").strip(),
+                                      "hosts": "UserKnownHostsFile=" in ssh and "StrictHostKeyChecking=yes" in ssh})
+                          + "\n")
+        codigo, saida = 0, ""
+        erro = f"HEAD is now at 0123abc entra a {nome}\nerror: {nome}.toml\n"
+        if os.environ.get("GIT_FALHA") == passo:
+            codigo, erro = 128, erro + "git@github.com: Permission denied (publickey).\n"
+        elif passo == "init":
+            (Path(comando[-1]) / ".git").mkdir(parents=True)
+        elif passo == "checkout":
+            shutil.copytree(os.environ["CADASTRO_PRIVADO"], comando[2], dirs_exist_ok=True)
+        elif passo == "rev-parse":
+            saida = tomllib.loads(config.CAMINHO_ALFINETE.read_text(encoding="utf-8"))["commit"] + "\n"
+        return subprocess.CompletedProcess(comando, codigo, saida.encode(), erro.encode())
+
+    subprocess.run = git
+
+
 def _trocar(alvo: str, funcao) -> None:
     modulo, atributo = alvo.split(":")
     setattr(importlib.import_module(modulo), atributo, funcao)
@@ -128,11 +170,17 @@ def main() -> None:
     from motim_crawler import http, relogio
     from motim_crawler.geo import config
 
+    config.PASTA_POOLS_PADRAO = Path(os.environ["POOLS"])
+    config.CAMINHO_ALFINETE = config.PASTA_POOLS_PADRAO.parent / "geo-cadastro.toml"
+    if alvo == "motim_crawler.geo.alfinete":
+        _trocar_o_git()
+        sys.argv = [alvo, *argumentos]
+        runpy.run_module(alvo, run_name="__main__", alter_sys=True)
+        return
     agora = datetime.fromisoformat(os.environ["AGORA"])
     arquivo = Path(os.environ["BANCO_FALSO"])
     http.transporte_urllib = lambda req: atender(req)
     relogio.relogio_sistema = lambda: agora
-    config.PASTA_POOLS_PADRAO = Path(os.environ["POOLS"])
     import time
 
     time.sleep = lambda _: None

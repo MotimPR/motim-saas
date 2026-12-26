@@ -17,9 +17,10 @@ const HOST_DO_APP = "ouljcwujlcbjfbcguesa.supabase.co";
 // Hosts que só aparecem como texto de biblioteca, conferidos no build de 16/12/2026: o espaço de nomes do SVG/MathML/
 // XLink do React (www.w3.org), endereços de documentação em mensagens de erro do React e do supabase-js (react.dev,
 // github.com) e o endereço padrão do Auth do supabase-js (http://localhost:9999), que o nosso cliente sobrescreve com o
-// SUPABASE_URL. Host novo aqui exige conferir onde aparece; a prova de que a página só fala com o Supabase é a lista de
+// SUPABASE_URL. O prosemirror.net (MOT-584, 25/12/2026) aparece uma vez, numa mensagem de erro da biblioteca do editor do Blog.
+// Host novo aqui exige conferir onde aparece; a prova de que a página só fala com o Supabase é a lista de
 // requisições do navegador, no corpo da PR.
-const HOSTS_SO_TEXTO = new Set(["www.w3.org", "react.dev", "reactjs.org", "supabase.com", "github.com", "localhost"]);
+const HOSTS_SO_TEXTO = new Set(["www.w3.org", "react.dev", "reactjs.org", "supabase.com", "github.com", "localhost", "prosemirror.net"]);
 const CSP_ESPERADA =
   "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
   `connect-src https://${HOST_DO_APP}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;

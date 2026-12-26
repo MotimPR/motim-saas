@@ -7,8 +7,9 @@
   outras perguntas dele não são tentadas, porque dariam o mesmo erro;
 - o motor também para depois de algumas perguntas seguidas sem resposta,
   seja por esgotar as tentativas (cota vencida chega como erro passageiro, o
-  429 do Gemini), seja por erro na resposta (vazia, busca que não terminou):
-  insistir gasta tempo e, no segundo caso, dinheiro;
+  429 do Gemini), seja por erro na resposta (vazia, malformada, busca que não
+  terminou), seja por uma resposta que o código não conseguiu ler ou gravar:
+  insistir gasta tempo e, nos dois últimos casos, dinheiro;
 - chamada cobrada que não virou resposta (resposta vazia, busca que não
   terminou) entra no balanço como custo sem resposta;
 - pergunta que falhou não ganha linha de resposta. Ela aparece na lista de
@@ -266,7 +267,10 @@ def rodar(tarefas: list[Tarefa], *, rodada: str, config: ConfigGeo, chaves: Mapp
         try:
             uma(tarefa)
         except Exception as exc:  # um formato inesperado numa resposta não derruba a rodada
-            falhou(tarefa, f"erro interno: {type(exc).__name__}", ERRO_INTERNO)
+            # A chamada pode ter sido cobrada: conta para a parada do motor, como a resposta com erro.
+            motivo = f"erro interno: {type(exc).__name__}"
+            sem_resposta(tarefa.motor.nome, motivo)
+            falhou(tarefa, motivo, ERRO_INTERNO)
 
     with ThreadPoolExecutor(max_workers=config.paralelo) as executor:
         list(executor.map(protegida, tarefas))
