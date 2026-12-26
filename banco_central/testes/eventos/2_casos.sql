@@ -464,10 +464,10 @@ do $c$ declare f text := ''; s text; sd jsonb := '{"inicio": null, "fim": null, 
   f := f || teste.v(teste.conta(s) = 'atualizado 6' and (select count(*) = 6 and bool_and(e.link like '%b') from eventos.eventos e), 'o link mudou: ' || s);
   f := f || teste.v(concat_ws(' ', teste.campo('Evento 1', 'inicio'), teste.campo('Evento 1', 'cidade'), teste.campo('Palestra', 'inicio'), teste.campo('Evento 3', 'cidade'), teste.campo('Evento 4', 'inicio'), teste.campo('Evento 5', 'inicio'), teste.campo('Evento 6', 'inicio')) = '2028-04-11 Olinda 2027-04-10 Recife 2027-04-10 2027-04-10 2027-06-01', 'perdeu a correção, o apagado ou a data');
   -- e as marcas vieram junto: na carga seguinte, com o link novo, o que ninguém corrigiu ainda muda
-  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/1b", "organizador": "Entidade B", "cidade": "Natal", "uf": "RN"}'), teste.linha(3, '{"link": "https://exemplo.com/3b", "inicio": "2027-08-01", "fim": "2027-08-02", "cidade": "Natal", "uf": "RN"}')));
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/1b", "organizador": "Entidade B", "inicio": "2027-04-15", "fim": null, "cidade": "Natal", "uf": "RN"}'), teste.linha(3, '{"link": "https://exemplo.com/3b", "inicio": "2027-08-01", "fim": "2027-08-02", "cidade": "Natal", "uf": "RN"}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 2' and teste.campo('Evento 1', 'organizador') = 'Entidade B' and teste.campo('Evento 3', 'inicio') = '2027-08-01', 'congelou depois do link novo: ' || s);
   -- o dia e a cidade mudaram com o link igual, e só depois o link mudou: a tabela guarda o que o arquivo trouxe por último
-  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/1c", "cidade": "Natal", "uf": "RN"}'), teste.linha(3, '{"link": "https://exemplo.com/3c", "inicio": "2027-08-01", "fim": "2027-08-02", "cidade": "Natal", "uf": "RN"}')));
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/1c", "inicio": "2027-04-15", "fim": null, "cidade": "Natal", "uf": "RN"}'), teste.linha(3, '{"link": "https://exemplo.com/3c", "inicio": "2027-08-01", "fim": "2027-08-02", "cidade": "Natal", "uf": "RN"}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 2' and teste.campo('Evento 1', 'cidade') = 'Olinda' and (select count(*) = 6 from eventos.eventos), 'o link mudou depois do dia: ' || s);
   perform teste.anota('d5', f);
 end $c$;
@@ -503,8 +503,8 @@ do $c$ declare f text := ''; s text; v bigint; j jsonb; sd jsonb := '{"inicio": 
   perform teste.zera();
   perform teste.carrega(jsonb_build_array(teste.linha(1, sd), teste.linha(2, sd), teste.linha(2, '{"link": "https://exemplo.com/2a", "cidade": null}')));
   v := (select e.id from eventos.eventos e where e.nome = 'Evento 2' and e.inicio is null);
-  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-09-10", "fim": null}'), teste.linha(1), teste.linha(2, '{"link": "https://exemplo.com/2b", "cidade": null}'), teste.linha(2, '{"link": "https://exemplo.com/2c", "inicio": "2027-09-10", "fim": null, "cidade": null}')));
-  f := f || teste.v(teste.conta(s) = 'atualizado 3, novo 1' and s::jsonb -> 'novo' -> 0 ->> 'linha' = '1' and teste.campo('Evento 1', 'inicio') = '2027-04-10|2027-09-10', 'a linha errada ficou com o sem data: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-02-10", "fim": null}'), teste.linha(1), teste.linha(2, '{"link": "https://exemplo.com/2b", "cidade": null}'), teste.linha(2, '{"link": "https://exemplo.com/2c", "inicio": "2027-09-10", "fim": null, "cidade": null}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 3, novo 1' and s::jsonb -> 'novo' -> 0 ->> 'linha' = '1' and teste.campo('Evento 1', 'inicio') = '2027-04-10|2027-02-10', 'a linha errada ficou com o sem data: ' || s);
   f := f || teste.v((select string_agg(e.inicio || ' ' || e.link || ' ' || (e.id = v)::text, ' ' order by e.inicio) = '2027-04-10 https://exemplo.com/2b false 2027-09-10 https://exemplo.com/2c true' from eventos.eventos e where e.nome = 'Evento 2'), 'trocou o sem data pelo de link novo');
   -- entre dois do mesmo mês, o da mesma cidade; e o do mês antes do que só tem o ano
   perform teste.zera();
@@ -537,6 +537,11 @@ do $c$ declare f text := ''; s text; a jsonb; b jsonb; j jsonb; begin
     s := teste.carrega(j);
     f := f || teste.v(teste.conta(s) = 'atualizado 1, novo 1' and teste.campo('Evento 1', 'inicio') = '2027-08-01|2027-04-10' and teste.campo('Evento 1', 'link') = 'https://exemplo.com/1|https://exemplo.com/b', 'o novo na data do antigo: ' || s);
   end loop;
+  -- e, se o antigo só sai dela depois que outro anda, a nova espera: não preenche nada no antigo
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-01-10", "fim": null}'), teste.linha(1, '{"link": "https://exemplo.com/2", "inicio": "2027-02-10", "fim": null}')));
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-01-10", "fim": null, "modalidade": "online"}'), teste.linha(1, '{"inicio": "2027-02-10", "fim": null}'), teste.linha(1, '{"link": "https://exemplo.com/2", "inicio": "2027-03-10", "fim": null}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 2, novo 1' and teste.campo('Evento 1', 'inicio') = '2027-02-10|2027-03-10|2027-01-10' and teste.campo('Evento 1', 'modalidade') = 'nulo|nulo|online', 'a nova não esperou a cadeia: ' || s);
   -- a linha nova dá cidade ao que não tinha, e só aí a que já estava na base pode ir para a data dele
   perform teste.zera();
   perform teste.carrega(jsonb_build_array(teste.linha(1)));
