@@ -16,10 +16,10 @@ $$;
 create function teste.carrega(p_eventos jsonb, p_gravar boolean default true, p_quem text default 'service_role') returns text language sql as $$
   select teste.faz(p_quem, format('select eventos.carregar_eventos(%L, %L)', p_eventos, p_gravar));
 $$;
--- "atualizado 1, novo 2": quantas linhas em cada resultado
+-- "atualizado 1, novo 2": quantas linhas em cada resultado. A recusa da rota volta como veio, com o código do erro
 create function teste.conta(p_saida text) returns text language sql as $$
-  select string_agg(s.key || ' ' || jsonb_array_length(s.value), ', ' order by s.key) from jsonb_each(p_saida::jsonb) s
-   where jsonb_typeof(s.value) = 'array' and s.value <> '[]';
+  select case when p_saida ~ '^\{' then (select string_agg(s.key || ' ' || jsonb_array_length(s.value), ', ' order by s.key)
+      from jsonb_each(p_saida::jsonb) s where jsonb_typeof(s.value) = 'array' and s.value <> '[]') else p_saida end;
 $$;
 create function teste.id(p_nome text) returns text language sql as $$ select min(e.id)::text from eventos.eventos e where e.nome = p_nome; $$;
 create function teste.campo(p_nome text, p_campo text) returns text language sql as $$
@@ -51,6 +51,8 @@ do $c$ declare f text := ''; n int; s text; begin
      and (not coalesce('search_path=pg_catalog, pg_temp' = any (p.proconfig), false)
           or p.prosecdef <> (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute')));
   f := f || teste.v(n = 0, n || ' funções sem o search_path fixo, rota sem security definer ou peça interna com ele');
+  -- sem limite próprio, a carga da base inteira fica com o da API, de 8 s
+  f := f || teste.v((select 'statement_timeout=30s' = any (p.proconfig) from pg_proc p where p.oid = 'eventos.carregar_eventos(jsonb, boolean)'::regprocedure), 'a rota ficou sem o limite de tempo dela');
   f := f || teste.v(has_schema_privilege('service_role', 'eventos', 'USAGE') and not has_schema_privilege('service_role', 'eventos', 'CREATE'), 'a service_role não entra, ou cria, no esquema');
   f := f || teste.v(not (has_schema_privilege('anon', 'eventos', 'USAGE') or has_schema_privilege('public', 'eventos', 'USAGE')), 'anon ou public entra no esquema');
   f := f || teste.v(teste.carrega('[]', true, 'ana@motim.cc') = '42501' and teste.carrega('[]', true, 'anon') = '42501', 'a conta logada ou o anon carrega');

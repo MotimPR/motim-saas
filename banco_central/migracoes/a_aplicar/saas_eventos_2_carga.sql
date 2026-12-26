@@ -25,6 +25,9 @@
 -- Quem lê e quem escreve: a service_role ganha a entrada no esquema e o execute na carregar_eventos, e nada mais. Ninguém tem
 -- privilégio de tabela. As rotas da conta logada não mudam.
 --
+-- Tempo: a API corta em 8 s o comando de quem não tem limite próprio, e a base inteira pode passar disso. Por isso a rota traz o
+-- dela, de 30 s, que o PostgREST aplica antes de chamar a função.
+--
 -- Aplicar numa transação só (apply_migration do Supabase, ou psql -1 -v ON_ERROR_STOP=1). A carga pela API pede o esquema eventos
 -- nos "Exposed schemas".
 
@@ -74,7 +77,7 @@ end $$;
 -- vale o do banco), excluido ou repetido (mudar o evento o deixaria igual a outro, então ele fica como está).
 create function eventos.carregar_um(p_dados jsonb, out p_id bigint, out p_resultado text, out p_chave text)
 language plpgsql volatile set search_path = pg_catalog, pg_temp as $$
-declare v eventos.eventos; v_novo eventos.eventos; v_marcas jsonb; v_livres text[]; v_pessoa text[];
+declare v eventos.eventos; v_novo eventos.eventos; v_atual jsonb; v_aceitos jsonb; v_marcas jsonb; v_livres text[]; v_pessoa text[];
 begin
   v.perfil := 'mercado';
   v.fontes := '{}';
@@ -112,9 +115,10 @@ begin
     return;
   end if;
 
+  v_atual := to_jsonb(v);
   v_pessoa := array(select jsonb_object_keys(m.campos) from eventos.mudancas m where m.evento_id = p_id and m.por is not null);
   with campos as (
-    select c.campo, c.grupo, md5(to_jsonb(v) ->> c.campo) is not distinct from v_marcas ->> c.campo and c.campo <> all (v_pessoa) as livre
+    select c.campo, c.grupo, md5(v_atual ->> c.campo) is not distinct from v_marcas ->> c.campo and c.campo <> all (v_pessoa) as livre
       from (values ('nome', 'nome'), ('link', 'link'), ('modalidade', 'modalidade'), ('formato', 'formato'), ('perfil', 'perfil'),
               ('organizador', 'organizador'), ('fontes', 'fontes'), ('observacao', 'observacao'),
               ('inicio', 'data'), ('fim', 'data'), ('previsto', 'data'), ('data_origem', 'data'),
@@ -127,9 +131,10 @@ begin
     v_livres := array_remove(v_livres, 'previsto');  -- o arquivo voltou a ter só a previsão: fica o dia do banco
   end if;
 
-  v_novo := eventos.com_carga(v, (select coalesce(jsonb_object_agg(d.key, d.value), '{}') from jsonb_each(p_dados) d where d.key = any (v_livres)));
+  select coalesce(jsonb_object_agg(d.key, d.value), '{}') into v_aceitos from jsonb_each(p_dados) d where d.key = any (v_livres);
+  v_novo := eventos.com_carga(v, v_aceitos);
   if v_novo is not distinct from v then
-    p_resultado := case when eventos.com_carga(v, p_dados) is distinct from v then 'mantido' else 'igual' end;
+    p_resultado := case when v_aceitos <> p_dados and eventos.com_carga(v, p_dados) is distinct from v then 'mantido' else 'igual' end;
     return;
   end if;
   begin
@@ -146,7 +151,8 @@ begin
             v_novo.fontes, v_novo.observacao, v_novo.porta, v_novo.porta_situacao, v_novo.porta_link, v_novo.prazo, v_novo.porta_conferida_em)
      where id = p_id;
     -- todos os campos livres, e não só os que vieram: o dia publicado também apaga a previsão
-    update eventos.cargas set marcas = marcas || (select jsonb_object_agg(l, md5(to_jsonb(v_novo) ->> l)) from unnest(v_livres) l)
+    update eventos.cargas
+       set marcas = marcas || (select jsonb_object_agg(n.key, md5(n.value)) from jsonb_each_text(to_jsonb(v_novo)) n where n.key = any (v_livres))
      where chave = p_chave;
     p_resultado := 'atualizado';
   exception when unique_violation then
@@ -157,7 +163,7 @@ end $$;
 -- 2. A rota ----------------------------------------------------------------------------------------------------------
 
 create function eventos.carregar_eventos(p_eventos jsonb, p_gravar boolean default false) returns jsonb
-language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
+language plpgsql volatile security definer set search_path = pg_catalog, pg_temp set statement_timeout = '30s' as $$
 declare
   v_saida jsonb := '{"novo": [], "atualizado": [], "igual": [], "mantido": [], "excluido": [], "repetido": [], "recusado": []}';
   v_dados jsonb; v_linha bigint; r record; v_chaves text[] := '{}'; v_estado text; v_regra text;
