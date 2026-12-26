@@ -1535,4 +1535,19 @@ do $c$ declare f text := ''; s record; p jsonb; c jsonb; j jsonb; m text; begin
   perform teste.anota('r18', f);
 exception when others then perform teste.anota('r18', 'erro: ' || sqlerrm); end $c$;
 
+-- r19: seguir para a página seguinte, com a da vez já lida, zera as contas da página e dá prazo novo ao robô
+do $c$ declare f text := ''; p1 jsonb; p2 jsonb; c1 jsonb; c2 jsonb; j jsonb; t coleta.tarefas; begin
+  perform teste.zera(); perform teste.estudo(1, 3);
+  p1 := teste.pega('robo-1'); c1 := teste.abre(p1); perform teste.vence(1);
+  p2 := teste.pega('robo-2'); c2 := teste.abre(p2); perform teste.fecha(p2, c2, 'ok', 0.10, '[]');
+  c2 := teste.abre(p2); perform teste.fecha(p2, c2, 'falhou', 0); perform teste.sem_espera();
+  p2 := teste.pega('robo-2'); c2 := teste.abre(p2); perform teste.fecha(p1, c1, 'ok', 0.10, teste.itens(2), true);
+  update coleta.tarefas set prazo = clock_timestamp() + interval '5 seconds' returning * into t;
+  f := f || teste.v(t.pagina = 1 and t.falhas > 0 and t.vazias > 0 and t.perdidas > 0, format('o caso não montou: página %s, %s falhas, %s vazias, %s perdidas', t.pagina, t.falhas, t.vazias, t.perdidas));
+  j := teste.fecha(p2, c2, 'ok', 0.10, '[]'); select * into t from coleta.tarefas;
+  f := f || teste.v(j ->> 'efeito' = 'continua' and t.pagina = 2 and t.falhas = 0 and t.vazias = 0 and t.perdidas = 0, format('contas: %s, página %s, %s falhas, %s vazias, %s perdidas', j, t.pagina, t.falhas, t.vazias, t.perdidas));
+  f := f || teste.v(t.prazo > clock_timestamp() + interval '9 minutes', format('prazo em %s', t.prazo - clock_timestamp()));
+  perform teste.anota('r19', f);
+exception when others then perform teste.anota('r19', 'erro: ' || sqlerrm); end $c$;
+
 select 'ENSAIO coleta_2: ' || jsonb_object_agg(caso, resultado)::text from teste.r;

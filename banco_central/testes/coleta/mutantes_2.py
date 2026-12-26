@@ -267,4 +267,8 @@ M = [
     ("a busca de várias páginas só cobre a primeira", "r17", FALTA, ("y.pagina + y.unidades between z.pagina and z.pagina + z.unidades - 1", "y.pagina + y.unidades = z.pagina")),
     ("a página seguinte vazia não encerra a leitura", "r18", FALTA, ("or z.situacao = 'vazia' and z.pagina = y.pagina + y.unidades", "")),
     ("a vazia de várias páginas prova o que não leu", "r17", FALTA, ("z.situacao = 'vazia' and z.pagina = y.pagina + y.unidades", "z.situacao = 'vazia' and y.pagina + y.unidades between z.pagina and z.pagina + z.unidades - 1")),
+    ("a página aproveitada leva as falhas adiante", "r19", "coleta_interno.aproveitar_lida", ("falhas = 0, ", "")),
+    ("a página aproveitada leva as vazias adiante", "r19", "coleta_interno.aproveitar_lida", ("vazias = 0, ", "")),
+    ("a página aproveitada leva as perdidas adiante", "r19", "coleta_interno.aproveitar_lida", (", perdidas = 0,", ",")),
+    ("a página aproveitada fica com o prazo velho", "r19", "coleta_interno.aproveitar_lida", ("clock_timestamp() + (coleta_interno.ler_config()).prazo_da_tarefa", "prazo")),
 ]
