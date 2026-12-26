@@ -259,7 +259,7 @@ case " $ensaios " in *" 9 "*)
   done
   mig9="$(ls "$mig"/*_saas_clipping_9_metas_por_ciclo.sql 2>/dev/null || echo "$mig/a_aplicar/saas_clipping_9_metas_por_ciclo.sql")"
   rodar -1 < "${MIGRACAO9:-$mig9}"
-  { rodar < "$aqui/9_metas_por_ciclo.sql" 2>&1 || true; } | conferir 9 15 || rc=1
+  { rodar < "$aqui/9_metas_por_ciclo.sql" 2>&1 || true; } | conferir 9 16 || rc=1
   # As corridas rodam de dentro do container, num sh só com os dois psql: a ordem não depende do tempo do docker exec.
   # A abre a transação, grava e segura 6 s; B só sai quando o banco mostra A no pg_sleep, e tem de esperar por A (pelo
   # menos 2 s no relógio do banco, senão a corrida não aconteceu). Devolve "ms=<espera de B> <saída de B>".

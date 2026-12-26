@@ -22,7 +22,7 @@ motor.ARQ = next(motor.MIG.glob(f"*_{NOME_DA_9}"), motor.MIG / "a_aplicar" / NOM
 motor.ENSAIO = AQUI / "9_metas_por_ciclo.sql"
 motor.NOME = f"saas-clipping-mutantes9-{os.getpid()}"
 motor.NUMERO = 9
-motor.CASOS = {f"c{i}" for i in range(1, 16)}
+motor.CASOS = {f"c{i}" for i in range(1, 17)}
 
 ROTAS = {
     "definir_ciclo": "(text, date, date)",
@@ -37,6 +37,7 @@ INTERNAS = {
     "gravar_meta_historico": "()",
     "guardar_historico_das_metas": "()",
     "motivo_da_mudanca": "(text, boolean)",
+    "marcar_quem_mudou": "()",
 }
 CABECALHO = {
     "definir_ciclo": "create function clipping.definir_ciclo(p_marca text, p_inicio date, p_fim date) returns bigint\nlanguage plpgsql\nvolatile\n",
@@ -121,23 +122,20 @@ M += [
     ("aceita_o_mesmo_valor", "    if p_valor = v_atual then\n      raise exception 'a meta já é esta' using errcode = '23514';\n    end if;\n", ""),
     ("tirar_o_que_nao_existe", "    if p_valor is null then\n      raise exception 'não há meta deste indicador para tirar' using errcode = 'P0002';\n    end if;\n", ""),
     ("meta_em_ciclo_inexistente", "  if v_marca is null then\n    raise exception 'ciclo inexistente' using errcode = 'P0002';\n  end if;\n", ""),
-    ("troca_vira_retirada", "      update clipping.metas set valor = p_valor, atualizado_por = auth.uid()\n       where ciclo_id = p_ciclo_id and indicador = p_indicador;",
+    ("troca_vira_retirada", "      update clipping.metas set valor = p_valor\n       where ciclo_id = p_ciclo_id and indicador = p_indicador;",
      "      delete from clipping.metas where ciclo_id = p_ciclo_id and indicador = p_indicador;"),
-    ("troca_em_todos_os_indicadores", "atualizado_por = auth.uid()\n       where ciclo_id = p_ciclo_id and indicador = p_indicador;", "atualizado_por = auth.uid()\n       where ciclo_id = p_ciclo_id;"),
+    ("troca_em_todos_os_indicadores", "valor = p_valor\n       where ciclo_id = p_ciclo_id and indicador = p_indicador;", "valor = p_valor\n       where ciclo_id = p_ciclo_id;"),
     ("retirada_de_todos_os_indicadores", "      delete from clipping.metas where ciclo_id = p_ciclo_id and indicador = p_indicador;", "      delete from clipping.metas where ciclo_id = p_ciclo_id;"),
     ("meta_muda_de_indicador", "    if tg_op = 'UPDATE' and (new.indicador <> old.indicador or new.ciclo_id <> old.ciclo_id) then\n"
      "      raise exception 'a meta não muda de indicador nem de ciclo: tire uma e cadastre a outra' using errcode = '23514';\n    end if;\n", ""),
     ("meta_muda_de_ciclo", "and (new.indicador <> old.indicador or new.ciclo_id <> old.ciclo_id) then", "and (new.indicador <> old.indicador) then"),
     ("meta_sem_autor", "      values (p_ciclo_id, v_marca, p_indicador, p_valor, auth.uid());", "      values (p_ciclo_id, v_marca, p_indicador, p_valor, null);"),
-    ("troca_sem_autor", "      update clipping.metas set valor = p_valor, atualizado_por = auth.uid()\n", "      update clipping.metas set valor = p_valor\n"),
 ]
 
 # ---- os ciclos pelas rotas
 M += [
     ("ciclo_sem_autor", "values (p_marca, p_inicio, p_fim, auth.uid())", "values (p_marca, p_inicio, p_fim, null)"),
-    ("correcao_sem_autor", "update clipping.ciclos set inicio = p_inicio, fim = p_fim, atualizado_por = auth.uid() where id = p_id;",
-     "update clipping.ciclos set inicio = p_inicio, fim = p_fim where id = p_id;"),
-    ("correcao_so_do_fim", "update clipping.ciclos set inicio = p_inicio, fim = p_fim, atualizado_por", "update clipping.ciclos set fim = p_fim, atualizado_por"),
+    ("correcao_so_do_fim", "update clipping.ciclos set inicio = p_inicio, fim = p_fim where", "update clipping.ciclos set fim = p_fim where"),
     ("correcao_do_mesmo_periodo", "  if v_ciclo.inicio = p_inicio and v_ciclo.fim = p_fim then\n    raise exception 'o período já é este' using errcode = '23514';\n  end if;\n", ""),
     ("correcao_de_ciclo_inexistente", "  if v_ciclo.id is null then\n    raise exception 'ciclo inexistente' using errcode = 'P0002';\n  end if;\n", ""),
     ("exclusao_de_ciclo_inexistente", "  delete from clipping.ciclos where id = p_id;\n  if not found then\n    raise exception 'ciclo inexistente' using errcode = 'P0002';\n  end if;\n",
@@ -159,8 +157,8 @@ M += [
     ("motivo_fica_depois_da_meta", "  end if;\n" + REINICIA + "end;\n$$;\n\ncomment on function clipping.definir_meta", "  end if;\nend;\n$$;\n\ncomment on function clipping.definir_meta"),
     ("motivo_sem_limite", "  if length(v_motivo) > 500 then", "  if length(v_motivo) > 5000 then"),
     ("motivo_limite_de_499", "  if length(v_motivo) > 500 then", "  if length(v_motivo) > 499 then"),
-    ("motivo_so_de_espaco", "  v_motivo text := coalesce(btrim(p_motivo, E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF'), '');", "  v_motivo text := coalesce(p_motivo, '');"),
-    ("motivo_so_de_espaco_comum", "  v_motivo text := coalesce(btrim(p_motivo, E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF'), '');", "  v_motivo text := coalesce(btrim(p_motivo), '');"),
+    ("motivo_so_de_espaco", "  v_motivo text := coalesce(btrim(p_motivo, E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'), '');", "  v_motivo text := coalesce(p_motivo, '');"),
+    ("motivo_so_de_espaco_comum", "  v_motivo text := coalesce(btrim(p_motivo, E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'), '');", "  v_motivo text := coalesce(btrim(p_motivo), '');"),
     ("motivo_nao_e_gravado", "  perform set_config('clipping.motivo', v_motivo, true);", "  perform set_config('clipping.motivo', '', true);"),
     ("motivo_da_sessao_inteira", "  perform set_config('clipping.motivo', v_motivo, true);", "  perform set_config('clipping.motivo_outro', v_motivo, true);"),
 ]
@@ -175,10 +173,10 @@ M += [
     ("historico_sem_meta_criada", "create trigger metas_historico after insert or update or delete on", "create trigger metas_historico after update or delete on"),
     ("historico_sem_meta_trocada", "create trigger metas_historico after insert or update or delete on", "create trigger metas_historico after insert or delete on"),
     ("historico_sem_meta_tirada", "create trigger metas_historico after insert or update or delete on", "create trigger metas_historico after insert or update on"),
-    ("historico_sem_motivo", "  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF'), 500), '');", "  v_motivo text := null;"),
-    ("historico_com_motivo_so_de_branco", "  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF'), 500), '');", "  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), '')), 500), '');"),
-    ("historico_com_motivo_vazio", "  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF'), 500), '');",
-     "  v_motivo text := left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF'), 500);"),
+    ("historico_sem_motivo", "  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'), 500), '');", "  v_motivo text := null;"),
+    ("historico_com_motivo_so_de_branco", "  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'), 500), '');", "  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), '')), 500), '');"),
+    ("historico_com_motivo_vazio", "  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'), 500), '');",
+     "  v_motivo text := left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'), 500);"),
     ("historico_sem_autor", "  v_por uuid := auth.uid();\n", "  v_por uuid := null;\n"),
     ("historico_sempre_app", "  v_origem text := case when auth.uid() is not null then 'app' else 'direto' end;", "  v_origem text := 'app';"),
     ("historico_sempre_direto", "  v_origem text := case when auth.uid() is not null then 'app' else 'direto' end;", "  v_origem text := 'direto';"),
@@ -309,23 +307,59 @@ M += [
 ]
 # quem cadastrou e quem corrigiu, na leitura (c15)
 M += [
-    ('autores_da_meta_trocados', '(select lower(u.email) from auth.users u where u.id = m.criado_por),\n         (select lower(u.email) from auth.users u where u.id = m.atualizado_por)', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por),\n         (select lower(u.email) from auth.users u where u.id = m.criado_por)'),
-    ('quem_cadastrou_e_o_do_ciclo', '(select lower(u.email) from auth.users u where u.id = m.criado_por)', '(select lower(u.email) from auth.users u where u.id = c.criado_por)'),
-    ('quem_corrigiu_e_o_do_ciclo', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por)', '(select lower(u.email) from auth.users u where u.id = c.atualizado_por)'),
-    ('quem_corrigiu_repete_quem_cadastrou', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por)', '(select lower(u.email) from auth.users u where u.id = m.criado_por)'),
-    ('quem_cadastrou_sem_minusculas', '(select lower(u.email) from auth.users u where u.id = m.criado_por)', '(select u.email from auth.users u where u.id = m.criado_por)'),
-    ('quem_corrigiu_sem_minusculas', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por)', '(select u.email from auth.users u where u.id = m.atualizado_por)'),
-    ('quem_mudou_sem_minusculas', '(select lower(u.email) from auth.users u where u.id = h.mudado_por)', '(select u.email from auth.users u where u.id = h.mudado_por)'),
-    ('metas_sem_quem_cadastrou', '(select lower(u.email) from auth.users u where u.id = m.criado_por)', 'null::text'),
-    ('metas_sem_quem_corrigiu', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por)', 'null::text'),
-    ('historico_sem_quem_mudou', '(select lower(u.email) from auth.users u where u.id = h.mudado_por)', 'null::text'),
-    ('quem_cadastrou_pelo_id', '(select lower(u.email) from auth.users u where u.id = m.criado_por)', 'm.criado_por::text'),
-    ('quem_corrigiu_pelo_id', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por)', 'm.atualizado_por::text'),
-    ('quem_mudou_pelo_id', '(select lower(u.email) from auth.users u where u.id = h.mudado_por)', 'h.mudado_por::text'),
-    ('quem_cadastrou_e_quem_le', '(select lower(u.email) from auth.users u where u.id = m.criado_por)', '(select lower(u.email) from auth.users u where u.id = auth.uid())'),
-    ('quem_corrigiu_e_quem_le', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por)', '(select lower(u.email) from auth.users u where u.id = auth.uid())'),
-    ('quem_mudou_e_quem_le', '(select lower(u.email) from auth.users u where u.id = h.mudado_por)', '(select lower(u.email) from auth.users u where u.id = auth.uid())'),
-    ('historico_com_quem_criou_o_ciclo', '(select lower(u.email) from auth.users u where u.id = h.mudado_por)', '(select lower(u.email) from auth.users u join clipping.ciclos c on c.criado_por = u.id where c.id = h.ciclo_id)'),
+    ('autores_da_meta_trocados', '(select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null),\n         (select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null),\n         (select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null)'),
+    ('quem_cadastrou_e_o_do_ciclo', '(select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null)', '(select lower(u.email) from auth.users u where u.id = c.criado_por and u.deleted_at is null)'),
+    ('quem_corrigiu_e_o_do_ciclo', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)', '(select lower(u.email) from auth.users u where u.id = c.atualizado_por and u.deleted_at is null)'),
+    ('quem_corrigiu_repete_quem_cadastrou', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)', '(select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null)'),
+    ('quem_cadastrou_sem_minusculas', '(select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null)', '(select u.email from auth.users u where u.id = m.criado_por and u.deleted_at is null)'),
+    ('quem_corrigiu_sem_minusculas', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)', '(select u.email from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)'),
+    ('quem_mudou_sem_minusculas', '(select lower(u.email) from auth.users u where u.id = h.mudado_por and u.deleted_at is null)', '(select u.email from auth.users u where u.id = h.mudado_por and u.deleted_at is null)'),
+    ('metas_sem_quem_cadastrou', '(select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null)', 'null::text'),
+    ('metas_sem_quem_corrigiu', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)', 'null::text'),
+    ('historico_sem_quem_mudou', '(select lower(u.email) from auth.users u where u.id = h.mudado_por and u.deleted_at is null)', 'null::text'),
+    ('quem_cadastrou_pelo_id', '(select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null)', 'm.criado_por::text'),
+    ('quem_corrigiu_pelo_id', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)', 'm.atualizado_por::text'),
+    ('quem_mudou_pelo_id', '(select lower(u.email) from auth.users u where u.id = h.mudado_por and u.deleted_at is null)', 'h.mudado_por::text'),
+    ('quem_cadastrou_e_quem_le', '(select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null)', '(select lower(u.email) from auth.users u where u.id = auth.uid() and u.deleted_at is null)'),
+    ('quem_corrigiu_e_quem_le', '(select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)', '(select lower(u.email) from auth.users u where u.id = auth.uid() and u.deleted_at is null)'),
+    ('quem_mudou_e_quem_le', '(select lower(u.email) from auth.users u where u.id = h.mudado_por and u.deleted_at is null)', '(select lower(u.email) from auth.users u where u.id = auth.uid() and u.deleted_at is null)'),
+    ('historico_com_quem_criou_o_ciclo', '(select lower(u.email) from auth.users u where u.id = h.mudado_por and u.deleted_at is null)', '(select lower(u.email) from auth.users u join clipping.ciclos c on c.criado_por = u.id where c.id = h.ciclo_id)'),
+]
+# ---- revisão N3, 1ª rodada: quem corrigiu por gatilho (c16) e as guardas que faltavam no c9, c10 e c13
+M += [
+    ('metas_sem_gatilho_de_quem_mudou', 'create trigger metas_quem_mudou before update on clipping.metas\n  for each row execute function clipping.marcar_quem_mudou();\n', ''),
+    ('ciclos_sem_gatilho_de_quem_mudou', 'create trigger ciclos_quem_mudou before update on clipping.ciclos\n  for each row execute function clipping.marcar_quem_mudou();\n', ''),
+    ('quem_mudou_so_se_vazio', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := coalesce(new.atualizado_por, auth.uid());'),
+    ('quem_mudou_guarda_o_anterior_sem_conta', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := coalesce(auth.uid(), new.atualizado_por);'),
+    ('quem_mudou_e_o_que_veio_na_escrita', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := coalesce(auth.uid(), old.atualizado_por);'),
+    ('quem_mudou_repete_quem_cadastrou', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := new.criado_por;'),
+    ('quem_mudou_troca_quem_cadastrou', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := auth.uid();\n  new.criado_por := auth.uid();'),
+    ('corrigir_ciclo_troca_quem_cadastrou', '  update clipping.ciclos set inicio = p_inicio, fim = p_fim where id = p_id;', '  update clipping.ciclos set inicio = p_inicio, fim = p_fim, criado_por = auth.uid() where id = p_id;'),
+    ('trocar_meta_troca_quem_cadastrou', '      update clipping.metas set valor = p_valor\n', '      update clipping.metas set valor = p_valor, criado_por = auth.uid()\n'),
+    ('definer_marcar_quem_mudou', "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nset search_path = ''\n", "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nsecurity definer\nset search_path = ''\n"),
+    ('sem_search_path_marcar_quem_mudou', "create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\nset search_path = ''\n", 'create function clipping.marcar_quem_mudou() returns trigger\nlanguage plpgsql\n'),
+    ('quem_cadastrou_de_conta_marcada_como_apagada', 'where u.id = m.criado_por and u.deleted_at is null)', 'where u.id = m.criado_por)'),
+    ('quem_corrigiu_de_conta_marcada_como_apagada', 'where u.id = m.atualizado_por and u.deleted_at is null)', 'where u.id = m.atualizado_por)'),
+    ('quem_mudou_de_conta_marcada_como_apagada', 'where u.id = h.mudado_por and u.deleted_at is null)', 'where u.id = h.mudado_por)'),
+    ('excluir_leva_os_ciclos_seguintes', '  delete from clipping.ciclos where id = p_id;', '  delete from clipping.ciclos where id >= p_id and marca = (select c.marca from clipping.ciclos c where c.id = p_id);'),
+    ('excluir_leva_os_ciclos_posteriores_no_tempo', '  delete from clipping.ciclos where id = p_id;', '  delete from clipping.ciclos c using clipping.ciclos a where a.id = p_id and c.marca = a.marca and c.inicio >= a.inicio;'),
+    ('excluir_leva_todos_do_cliente', '  delete from clipping.ciclos where id = p_id;', '  delete from clipping.ciclos where marca = (select c.marca from clipping.ciclos c where c.id = p_id);'),
+    ('tirar_meta_de_todos_os_clientes', '      delete from clipping.metas where ciclo_id = p_ciclo_id and indicador = p_indicador;', '      delete from clipping.metas where indicador = p_indicador;'),
+    ('tirar_meta_de_todos_os_ciclos_do_cliente', '      delete from clipping.metas where ciclo_id = p_ciclo_id and indicador = p_indicador;', '      delete from clipping.metas where marca = v_marca and indicador = p_indicador;'),
+    ('trocar_meta_em_todos_os_ciclos_do_cliente', '\n       where ciclo_id = p_ciclo_id and indicador = p_indicador;', '\n       where marca = v_marca and indicador = p_indicador;'),
+    ('trocar_meta_em_todos_os_clientes', '\n       where ciclo_id = p_ciclo_id and indicador = p_indicador;', '\n       where indicador = p_indicador;'),
+    ('historico_lido_sem_o_quando', '  select h.mudado_em, h.origem, h.objeto,', '  select null::timestamptz, h.origem, h.objeto,'),
+    ('historico_lido_com_a_hora_de_agora', '  select h.mudado_em, h.origem, h.objeto,', '  select now(), h.origem, h.objeto,'),
+    ('historico_com_a_hora_do_relogio', '  mudado_em     timestamptz not null default now(),', '  mudado_em     timestamptz not null default clock_timestamp(),'),
+    ('historico_ignora_correcao_so_do_inicio', "    if tg_op = 'UPDATE' and new.inicio = old.inicio and new.fim = old.fim then", "    if tg_op = 'UPDATE' and new.fim = old.fim then"),
+    ('historico_ignora_correcao_so_do_fim', "    if tg_op = 'UPDATE' and new.inicio = old.inicio and new.fim = old.fim then", "    if tg_op = 'UPDATE' and new.inicio = old.inicio then"),
+    ('historico_corta_o_motivo_em_50', "), 500), '');", "), 50), '');"),
+    ('historico_sem_cortar_o_motivo', "), 500), '');", "), 5000), '');"),
+    ('historico_sem_check_de_origem', "  constraint meta_historico_origem check (origem in ('app', 'direto')),\n", ''),
+    ('historico_sem_check_de_objeto', "  constraint meta_historico_objeto check (objeto in ('ciclo', 'meta')),\n", ''),
+    ('motivo_so_com_marca_de_direcao', "btrim(p_motivo, E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'", "btrim(p_motivo, E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'"),
+    ('motivo_so_com_marcas_invisiveis', "btrim(p_motivo, E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'", "btrim(p_motivo, E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u200E'"),
+    ('historico_com_motivo_so_de_marca_de_direcao', "current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'", "current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF\\u00AD\\u180E\\u200C\\u200D\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E\\u2061\\u2062\\u2063\\u2064\\u2066\\u2067\\u2068\\u2069'"),
 ]
 motor.MUTANTES = M
 
@@ -344,10 +378,10 @@ motor.EQUIVALENTES = {
                             "  if false then", "o ensaio aplica como postgres, superusuário: a trava nunca dispara aqui"),
     "ciclos_aceitam_truncate": ("create trigger ciclos_sem_truncate before truncate on clipping.ciclos\n  for each statement execute function clipping.guardar_historico_das_metas();\n", "",
                                 "truncar ciclos obriga a truncar ciclo_meses e metas juntos (chave estrangeira), e os gatilhos delas recusam"),
+    "sem_trava_do_cliente": ("  perform 1 from clipping.clientes c where c.marca = new.marca for no key update;\n", "",
+                             "evita travamento mútuo (40P01) entre correções quase juntas de ciclos do mesmo cliente; o ensaio roda numa transação só, e só uma rajada de corridas mostra a diferença"),
     "meses_sem_a_volta_antecipada": ("    if new.inicio = old.inicio and new.fim = old.fim then\n      return null;\n    end if;\n    delete from clipping.ciclo_meses where ciclo_id = old.id;",
                                      "    delete from clipping.ciclo_meses where ciclo_id = old.id;", "sem ela, o gatilho apaga e regrava os mesmos meses: o resultado é igual"),
-    "historico_sem_cortar_o_motivo": ("nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF'), 500), '');", "nullif(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \\t\\n\\r\\u000B\\u000C\\u0085\\u00A0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200A\\u200B\\u2028\\u2029\\u202F\\u205F\\u2060\\u3000\\uFEFF'), '');",
-                                      "as rotas já recusam motivo com mais de 500; o corte só vale para a variável posta à mão pelo dono"),
 }
 
 # MUTANTES_FATIA=a:b roda só M[a:b] (a máquina não aguenta a matriz inteira de uma vez); MUTANTES_EQUIV=0 pula os equivalentes

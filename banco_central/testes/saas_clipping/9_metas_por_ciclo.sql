@@ -8,8 +8,8 @@
 -- Resultado esperado (cada chave "ok" quando o caso passa):
 --   c1 anon e authenticated sem privilégio nenhum em tabela, coluna ou sequência de clipping
 --   c2 authenticated executa exatamente as 20 rotas de antes e as 6 novas; anon e public nenhuma; service_role nenhuma
---      das 10 funções novas
---   c3 as rotas e os gatilhos que escrevem são security definer (leitura stable, escrita volatile), as duas internas são
+--      das 11 funções novas
+--   c3 as rotas e os gatilhos que escrevem são security definer (leitura stable, escrita volatile), as três internas restantes são
 --      security invoker, todas com search_path vazio e dono com bypassrls; as colunas das duas leituras
 --   c4 as 4 tabelas novas com RLS ligada e forçada e uma política de select só para membro; service_role sem nada nelas
 --      nem nas sequências
@@ -33,6 +33,9 @@
 --   c14 clipping.ciclo_meses espelha os ciclos depois de tudo; o ciclo não muda de cliente; cliente com ciclo não é apagado
 --   c15 a leitura devolve quem cadastrou e quem corrigiu pelo e-mail da conta, em minúsculas, a membro; conta apagada e
 --      linha gravada sem conta saem sem e-mail; quem não é membro não recebe linha
+--   c16 quem corrigiu é quem gravou por último, por qualquer caminho: a correção direta do dono sai sem e-mail, mesmo
+--      tentando gravar o de outra conta, e quem cadastrou nunca muda; conta marcada com deleted_at sai sem e-mail;
+--      excluir um ciclo não leva os outros do cliente
 create function pg_temp.um(p_sql text, p_papel text, p_sub uuid) returns text
 language plpgsql
 as $$
@@ -124,11 +127,12 @@ declare
   u_fora   uuid := '00000000-0000-4000-8000-000000090002';
   u_senha  uuid := '00000000-0000-4000-8000-000000090003';
   u_outro  uuid := '00000000-0000-4000-8000-000000090004';
-  cq bigint;
+  u_ana    uuid := '00000000-0000-4000-8000-000000090005';
+  cq bigint; cw bigint; cw2 bigint; q text;
   ca bigint; cb bigint; c1m bigint; c24 bigint; o0 bigint; o1 bigint; o2 bigint; o3 bigint; h1 bigint; h2 bigint; h3 bigint; hm bigint; hn bigint; cr bigint;
   t text; x text; falhas text; caso text[]; u uuid; tab text; antes text; n_hist bigint; hist text[];
   novas constant text[] := array['corrigir_ciclo', 'definir_ciclo', 'definir_meta', 'excluir_ciclo', 'listar_historico_de_metas', 'listar_metas'];
-  internas constant text[] := array['manter_ciclo_meses', 'gravar_meta_historico', 'guardar_historico_das_metas', 'motivo_da_mudanca'];
+  internas constant text[] := array['manter_ciclo_meses', 'gravar_meta_historico', 'guardar_historico_das_metas', 'motivo_da_mudanca', 'marcar_quem_mudou'];
   tabelas constant text[] := array['ciclos', 'ciclo_meses', 'metas', 'meta_historico'];
 begin
   insert into clipping.clientes (marca, nome) values
@@ -181,7 +185,7 @@ begin
         'listar_participacoes', 'listar_pautas', 'listar_porta_vozes', 'listar_tiers', 'tier_efetivo'] || novas) f;
     r := r || jsonb_build_object('c2', case
       when v_funcoes = v_esperadas and n_fora = 0 and n_servico = 0
-           and (select count(*) from pg_proc p where p.pronamespace = 'clipping'::regnamespace and p.proname = any (novas || internas)) = 10
+           and (select count(*) from pg_proc p where p.pronamespace = 'clipping'::regnamespace and p.proname = any (novas || internas)) = 11
       then 'ok'
       else format('FALHOU: authenticated=%s anon/public=%s service_role=%s', array_to_string(v_funcoes, ', '), n_fora, n_servico) end);
   end;
@@ -193,7 +197,7 @@ begin
          and ((p.prosecdef and p.provolatile = 's' and p.proname in ('listar_metas', 'listar_historico_de_metas'))
               or (p.prosecdef and p.provolatile = 'v' and p.proname in ('definir_ciclo', 'corrigir_ciclo', 'excluir_ciclo', 'definir_meta',
                   'manter_ciclo_meses', 'gravar_meta_historico'))
-              or (not p.prosecdef and p.provolatile = 'v' and p.proname in ('motivo_da_mudanca', 'guardar_historico_das_metas')))) <> 10 then
+              or (not p.prosecdef and p.provolatile = 'v' and p.proname in ('motivo_da_mudanca', 'guardar_historico_das_metas', 'marcar_quem_mudou')))) <> 11 then
     falhas := falhas || ' atributos;';
   end if;
   if pg_get_function_result('clipping.listar_metas(text)'::regprocedure) is distinct from
@@ -379,6 +383,8 @@ begin
       [format('%s, ''tier_1'', 12, E''\t\n\r ''', ca), 'ERRO 23514'],        -- só tab e quebra de linha
       [format('%s, ''tier_1'', 12, chr(160)', ca), 'ERRO 23514'],             -- só espaço duro
       [format('%s, ''tier_1'', 12, chr(8239) || chr(8203) || chr(65279) || chr(12288)', ca), 'ERRO 23514'],  -- outros brancos do Unicode
+      [format('%s, ''tier_1'', 12, chr(8206)', ca), 'ERRO 23514'],            -- só a marca de direção do texto
+      [format('%s, ''tier_1'', 12, chr(8207) || '' '' || chr(173) || chr(8205) || chr(8234) || chr(8289) || chr(8294)', ca), 'ERRO 23514'],  -- outras marcas invisíveis
       [format('%s, ''tier_1'', 9, ''ensaio''', ca), 'ERRO 23514'],            -- o mesmo valor
       [format('%s, ''tier_1'', 12, %L', ca, repeat('m', 501)), 'ERRO 23514'], -- motivo longo demais
       [format('%s, ''tier_1'', 12, %L', ca, repeat('m', 500)), ''],
@@ -475,12 +481,24 @@ begin
   end if;
   -- motivo só de branco posto à mão pelo dono (espaço duro, tab) entra no histórico como sem motivo
   select max(h.id) into hm from clipping.meta_historico h;
-  t := pg_temp.dono('select set_config(''clipping.motivo'', chr(160) || chr(9) || chr(8239), true) is not null')
+  t := pg_temp.dono('select set_config(''clipping.motivo'', chr(160) || chr(9) || chr(8239) || chr(8206), true) is not null')
     || pg_temp.dono(format('insert into clipping.metas (ciclo_id, marca, indicador, valor) values (%s, ''teste-clip9-h'', ''total'', 4) returning ''''', h3))
     || pg_temp.dono('select set_config(''clipping.motivo'', '''', true)');
   if (select count(*) || '/' || count(h.motivo) from clipping.meta_historico h where h.id > hm) <> '1/0' then
     falhas := falhas || ' motivo só de branco foi para o histórico (' || t || ');';
   end if;
+  -- motivo longo demais posto à mão pelo dono entra cortado em 500
+  t := pg_temp.dono(format('select set_config(''clipping.motivo'', %L, true) is not null', repeat('n', 600)))
+    || pg_temp.dono(format('insert into clipping.metas (ciclo_id, marca, indicador, valor) values (%s, ''teste-clip9-h'', ''tier_2'', 4) returning ''''', h3))
+    || pg_temp.dono('select set_config(''clipping.motivo'', '''', true)');
+  if (select length(h.motivo) from clipping.meta_historico h order by h.id desc limit 1) is distinct from 500 then
+    falhas := falhas || ' motivo de 600 não foi cortado (' || t || ');';
+  end if;
+  -- origem e objeto só aceitam os valores da lista
+  foreach x in array array['''x'', ''ciclo'', null', '''app '', ''ciclo'', null', '''direto'', ''outro'', null', '''direto'', ''Meta'', null'] loop
+    t := pg_temp.dono(format('insert into clipping.meta_historico (marca, ciclo_id, origem, objeto, indicador) values (''teste-clip9-h'', %s, %s) returning ''entrou''', h2, x));
+    if t <> 'ERRO 23514' then falhas := falhas || format(' histórico com valor fora da lista [%s] deu %s;', x, t); end if;
+  end loop;
   -- o histórico tem forma: linha de ciclo sem indicador, linha de meta com indicador (escrita direta do dono)
   foreach x in array array['''ciclo'', ''total''', '''meta'', null'] loop
     t := pg_temp.dono(format('insert into clipping.meta_historico (origem, marca, ciclo_id, objeto, indicador) values (''direto'', ''teste-clip9-h'', %s, %s) returning ''entrou''', h2, x));
@@ -548,7 +566,8 @@ begin
   end loop;
   -- as internas, nem o membro
   foreach x in array array['select clipping.motivo_da_mudanca(''ensaio'', false)::text', 'select clipping.manter_ciclo_meses()::text',
-                           'select clipping.gravar_meta_historico()::text', 'select clipping.guardar_historico_das_metas()::text'] loop
+                           'select clipping.gravar_meta_historico()::text', 'select clipping.guardar_historico_das_metas()::text',
+                           'select clipping.marcar_quem_mudou()::text'] loop
     t := pg_temp.mb(x);
     if t <> 'ERRO 42501' then falhas := falhas || format(' membro [%s] deu %s;', x, t); end if;
   end loop;
@@ -625,6 +644,22 @@ begin
      or pg_temp.mb('select count(*)::text from clipping.listar_metas(''teste-clip9-o'')') <> '3' then
     falhas := falhas || ' contagem por cliente;';
   end if;
+  -- só o início muda, e o histórico registra
+  t := pg_temp.mb(format('select clipping.corrigir_ciclo(%s, ''2026-02-01'', ''2026-12-31'', ''só o início'')::text', cr));
+  if t <> cr::text or (select h.inicio_antes || ' ' || h.inicio_depois || ' ' || h.motivo from clipping.meta_historico h where h.ciclo_id = cr order by h.id desc limit 1)
+     is distinct from '2026-01-01 2026-02-01 só o início' then falhas := falhas || ' correção só do início;'; end if;
+  -- trocar e tirar mexem só no ciclo pedido, mesmo com o indicador em outro ciclo do mesmo cliente
+  antes := pg_temp.metas('teste-clip9-b');
+  t := pg_temp.mb(format('select clipping.definir_meta(%s, ''total'', 3, ''ensaio'')::text', c1m));
+  if t <> '' or (select m.valor from clipping.metas m where m.ciclo_id = c24 and m.indicador = 'total') is distinct from 47 then falhas := falhas || ' a troca foi a outro ciclo;'; end if;
+  t := pg_temp.mb(format('select clipping.definir_meta(%s, ''total'', null, ''ensaio'')::text', c1m));
+  if t <> '' or (select m.valor from clipping.metas m where m.ciclo_id = c24 and m.indicador = 'total') is distinct from 47
+     or antes is distinct from pg_temp.metas('teste-clip9-b') then falhas := falhas || ' a retirada foi a outro ciclo;'; end if;
+  -- quando: a hora gravada é a da mudança, e a leitura devolve a gravada
+  if exists (select 1 from clipping.meta_historico h where h.mudado_em <> now()) then falhas := falhas || ' hora da mudança;'; end if;
+  insert into clipping.meta_historico (mudado_em, origem, objeto, marca, ciclo_id) values ('2001-01-01', 'direto', 'ciclo', 'teste-clip9-v', 0);
+  if pg_temp.mb('select (h.mudado_em = ''2001-01-01'')::text from clipping.listar_historico_de_metas(''teste-clip9-v'') h') <> 'true' then falhas := falhas || ' hora na leitura;'; end if;
+  if (select max(length(h.motivo)) from clipping.meta_historico h where h.ciclo_id = ca) is distinct from 500 then falhas := falhas || ' motivo cortado;'; end if;
   r := r || jsonb_build_object('c13', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   -- c14: o espelho no fim, e o que prende o ciclo ao cliente
@@ -693,6 +728,71 @@ begin
     falhas := falhas || ' o id de quem mudou não ficou;';
   end if;
   r := r || jsonb_build_object('c15', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
+
+  -- c16: quem corrigiu é quem gravou por último, por qualquer caminho
+  falhas := '';
+  insert into clipping.clientes (marca, nome) values ('teste-clip9-w', 'Teste clip9 W');
+  insert into auth.users (id, email, email_confirmed_at, aud, role) values
+    (u_ana, 'teste-clip9-ana@motim.cc', now(), 'authenticated', 'authenticated');
+  insert into auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at) values
+    (gen_random_uuid(), u_ana, 'google', 'teste-9-5',
+     '{"email": "teste-clip9-ana@motim.cc", "email_verified": true, "custom_claims": {"hd": "motim.cc"}}', now(), now());
+  cw := pg_temp.mb('select clipping.definir_ciclo(''teste-clip9-w'', ''2026-01-01'', ''2026-03-31'')::text')::bigint;
+  cw2 := pg_temp.mb('select clipping.definir_ciclo(''teste-clip9-w'', ''2026-07-01'', ''2026-09-30'')::text')::bigint;
+  q := format('select coalesce(string_agg(concat_ws(''|'', l.indicador, l.valor, coalesce(l.criado_por_email, ''-''), coalesce(l.atualizado_por_email, ''-'')), '';'' order by l.indicador collate "C"), '''') '
+           || 'from clipping.listar_metas(''teste-clip9-w'') l where l.ciclo_id = %s', cw);
+  -- o membro cadastra, a outra conta corrige: quem cadastrou fica, quem corrigiu é a outra conta
+  t := pg_temp.mb(format('select clipping.definir_meta(%s, ''total'', 10)::text', cw))
+    || pg_temp.mb(format('select clipping.definir_meta(%s, ''total'', 5)::text', cw2))
+    || pg_temp.um(format('select clipping.definir_meta(%s, ''total'', 21, ''ajuste'')::text', cw), 'authenticated', u_ana)
+    || pg_temp.um(format('select clipping.definir_meta(%s, ''tier_1'', 3)::text', cw), 'authenticated', u_ana);
+  if t <> '' or pg_temp.mb(q) <> 'tier_1|3|teste-clip9-ana@motim.cc|-;total|21|teste-clip9@motim.cc|teste-clip9-ana@motim.cc' then
+    falhas := falhas || ' pela rota=' || t || pg_temp.mb(q) || ';';
+  end if;
+  -- o dono corrige direto, sem conta: a leitura não atribui a correção a ninguém, e o histórico concorda
+  t := pg_temp.dono(format('update clipping.metas set valor = 99 where ciclo_id = %s and indicador = ''total'' returning ''''', cw));
+  if t <> '' or pg_temp.mb(q) <> 'tier_1|3|teste-clip9-ana@motim.cc|-;total|99|teste-clip9@motim.cc|-'
+     or (select h.origem || '|' || h.valor_antes || '|' || h.valor_depois || '|' || coalesce(h.mudado_por::text, '-') from clipping.meta_historico h
+          where h.ciclo_id = cw order by h.id desc limit 1) is distinct from 'direto|21|99|-' then
+    falhas := falhas || ' direto=' || t || pg_temp.mb(q) || ';';
+  end if;
+  -- nem tentando gravar a conta de outra pessoa
+  t := pg_temp.dono(format('update clipping.metas set valor = 98, atualizado_por = %L where ciclo_id = %s and indicador = ''total'' returning ''''', u_ana, cw));
+  if t <> '' or pg_temp.mb(q) <> 'tier_1|3|teste-clip9-ana@motim.cc|-;total|98|teste-clip9@motim.cc|-' then
+    falhas := falhas || ' direto com a conta de outro=' || t || pg_temp.mb(q) || ';';
+  end if;
+  -- a correção seguinte, pela rota, volta a ter autor
+  t := pg_temp.mb(format('select clipping.definir_meta(%s, ''total'', 30, ''volta'')::text', cw));
+  if t <> '' or pg_temp.mb(q) <> 'tier_1|3|teste-clip9-ana@motim.cc|-;total|30|teste-clip9@motim.cc|teste-clip9@motim.cc' then
+    falhas := falhas || ' de volta pela rota=' || t || pg_temp.mb(q) || ';';
+  end if;
+  -- o ciclo: quem cadastrou fica, quem corrigiu é quem corrigiu; direto, ninguém; o recém-criado não tem quem corrigiu
+  t := pg_temp.um(format('select clipping.corrigir_ciclo(%s, ''2026-01-01'', ''2026-04-30'', ''estica'')::text', cw), 'authenticated', u_ana);
+  if t <> cw::text or (select (c.criado_por = u_membro and c.atualizado_por = u_ana)::text from clipping.ciclos c where c.id = cw) is distinct from 'true' then
+    falhas := falhas || ' ciclo pela rota=' || t || ';';
+  end if;
+  t := pg_temp.dono(format('update clipping.ciclos set fim = ''2026-05-31'', atualizado_por = %L where id = %s returning ''''', u_ana, cw));
+  if t <> '' or (select (c.criado_por = u_membro and c.atualizado_por is null)::text from clipping.ciclos c where c.id = cw) is distinct from 'true'
+     or (select (c.criado_por = u_membro and c.atualizado_por is null)::text from clipping.ciclos c where c.id = cw2) is distinct from 'true' then
+    falhas := falhas || ' ciclo direto=' || t || ';';
+  end if;
+  -- conta marcada como apagada (deleted_at) sai sem e-mail nas duas leituras; as outras linhas não mudam
+  t := pg_temp.um(format('select clipping.definir_meta(%s, ''total'', 31, ''de novo'')::text', cw), 'authenticated', u_ana);
+  x := 'select count(*) filter (where h.mudado_por_email is null) || ''/'' || count(*) from clipping.listar_historico_de_metas(''teste-clip9-w'') h';
+  if t <> '' or pg_temp.mb(q) <> 'tier_1|3|teste-clip9-ana@motim.cc|-;total|31|teste-clip9@motim.cc|teste-clip9-ana@motim.cc' or pg_temp.mb(x) <> '3/12' then
+    falhas := falhas || ' antes de apagar=' || t || pg_temp.mb(q) || ' ' || pg_temp.mb(x) || ';';
+  end if;
+  update auth.users set deleted_at = now() where id = u_ana;
+  if pg_temp.mb(q) <> 'tier_1|3|-|-;total|31|teste-clip9@motim.cc|-' or pg_temp.mb(x) <> '7/12' then
+    falhas := falhas || ' conta com deleted_at=' || pg_temp.mb(q) || ' ' || pg_temp.mb(x) || ';';
+  end if;
+  -- excluir um ciclo leva só ele: o outro ciclo do cliente fica, com a meta
+  t := pg_temp.mb(format('select clipping.excluir_ciclo(%s, ''fim do ensaio'')::text', cw));
+  if t <> '' or (select string_agg(c.id::text, ',') from clipping.ciclos c where c.marca = 'teste-clip9-w') is distinct from cw2::text
+     or (select count(*) from clipping.metas m where m.ciclo_id = cw2) <> 1 or pg_temp.espelho() <> 'ok' then
+    falhas := falhas || ' excluir levou outro ciclo=' || t || ';';
+  end if;
+  r := r || jsonb_build_object('c16', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
   raise exception 'ENSAIO saas_clipping_9: %', r;
 end;

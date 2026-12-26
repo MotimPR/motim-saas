@@ -14,13 +14,15 @@
 --     backlinks. Meta por porta-voz, por tema, de ativação, de podcast e de evento ficam fora;
 --   "Qualquer membro, com histórico": todo membro cadastra e corrige; a correção guarda antes, depois, quem, quando e o
 --     motivo, e a meta nova vale para o ciclo inteiro;
---   "Mostrar na tela": a leitura devolve quem cadastrou e quem corrigiu, pelo e-mail de trabalho da conta.
+--   "Mostrar na tela": a leitura devolve quem cadastrou e quem corrigiu, pelo e-mail de trabalho da conta. Quem corrigiu
+--     é quem gravou por último, por qualquer caminho: um gatilho põe a conta da vez em atualizado_por (nulo sem conta),
+--     e nem a rota nem o dono escolhem esse valor.
 --
 -- O que muda (só entra coisa nova; nenhuma tabela, coluna, dado ou função existente muda):
 --   - clipping.ciclos          um ciclo de um cliente: início, fim e meses (calculado);
 --   - clipping.ciclo_meses     uma linha por mês de cada ciclo, mantida por gatilho. A chave primária (cliente, mês) é o que
---                              impede dois ciclos no mesmo mês, por qualquer caminho de escrita e em qualquer nível de
---                              isolamento. Uma checagem "existe outro ciclo no período?" não bastaria: duas gravações ao
+--                              impede dois ciclos no mesmo mês, por qualquer escrita em clipping.ciclos e em qualquer
+--                              nível de isolamento (o dono que apagar à mão uma linha daqui desfaz a garantia naquele mês). Uma checagem "existe outro ciclo no período?" não bastaria: duas gravações ao
 --                              mesmo tempo não se veem. Uma restrição de exclusão pediria a extensão btree_gist;
 --   - clipping.metas           uma meta por ciclo e indicador: um número inteiro, de 1 a 100.000;
 --   - clipping.meta_historico  uma linha por mudança de ciclo ou de meta, gravada por gatilho. Só cresce;
@@ -41,7 +43,7 @@
 -- O motivo: a correção de ciclo, a exclusão de ciclo e a troca ou retirada de uma meta pedem motivo (23514 sem ele). Ele
 -- vai para o histórico por uma variável da transação (clipping.motivo), que as rotas gravam e o gatilho lê. Escrita direta
 -- nas tabelas, como dono do banco, entra no histórico com origem "direto" e o motivo que a variável tiver (nulo, em geral).
--- Motivo só de espaço em branco (espaço, tab, quebra de linha, espaço duro e os outros brancos do Unicode) conta como
+-- Motivo só de espaço em branco (espaço, tab, quebra de linha, espaço duro, os outros brancos do Unicode e as marcas invisíveis) conta como
 -- sem motivo. O motivo é texto livre: não escrever nele nome de pessoa.
 --
 -- Quem lê e quem escreve, como no resto do esquema:
@@ -53,8 +55,8 @@
 --     consegue desligar o gatilho: a trava é contra o engano, não contra o dono); ciclos, ciclo_meses e metas não aceitam
 --     truncate, que passaria sem deixar linha no histórico.
 -- Dado pessoal: nenhum gravado. criado_por, atualizado_por e mudado_por guardam só o id da conta. As duas leituras
--- devolvem, só para membro, o e-mail de trabalho dessas contas, lido de auth.users na hora: conta apagada e linha
--- gravada sem conta saem com o e-mail nulo, e nada precisa ser apagado aqui quando uma conta sai.
+-- devolvem, só para membro, o e-mail de trabalho dessas contas, lido de auth.users na hora: conta apagada (removida, ou marcada com
+-- deleted_at) e linha gravada sem conta saem com o e-mail nulo, e nada precisa ser apagado aqui quando uma conta sai.
 -- Os esquemas banco_central, saas e geo não são tocados.
 --
 -- Aplicar só numa transação (apply_migration do Supabase, ou psql -1 -v ON_ERROR_STOP=1).
@@ -117,6 +119,9 @@ as $$
 declare
   v_outro bigint;
 begin
+  -- uma escrita de ciclo por cliente de cada vez: sem esta trava, duas correções de ciclos do mesmo cliente, quase juntas,
+  -- podem travar uma à outra (40P01) ao trocar os meses
+  perform 1 from clipping.clientes c where c.marca = new.marca for no key update;
   if tg_op = 'UPDATE' then
     -- a marca não muda: as chaves estrangeiras de ciclo_meses e de metas recusam (23503) antes de chegar aqui
     if new.inicio = old.inicio and new.fim = old.fim then
@@ -141,10 +146,25 @@ $$;
 
 revoke all on function clipping.manter_ciclo_meses() from public, anon, authenticated, service_role;
 
+-- quem corrigiu: a conta de quem grava a mudança, por qualquer caminho (nulo sem conta logada)
+create function clipping.marcar_quem_mudou() returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.atualizado_por := auth.uid();
+  return new;
+end;
+$$;
+
+revoke all on function clipping.marcar_quem_mudou() from public, anon, authenticated, service_role;
+
 create trigger ciclos_meses after insert or update on clipping.ciclos
   for each row execute function clipping.manter_ciclo_meses();
 create trigger ciclos_atualizado_em before update on clipping.ciclos
   for each row execute function clipping.marcar_atualizado_em();
+create trigger ciclos_quem_mudou before update on clipping.ciclos
+  for each row execute function clipping.marcar_quem_mudou();
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- As metas
@@ -171,6 +191,8 @@ comment on table clipping.metas is
 
 create trigger metas_atualizado_em before update on clipping.metas
   for each row execute function clipping.marcar_atualizado_em();
+create trigger metas_quem_mudou before update on clipping.metas
+  for each row execute function clipping.marcar_quem_mudou();
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- O histórico
@@ -209,7 +231,7 @@ as $$
 declare
   v_por uuid := auth.uid();
   v_origem text := case when auth.uid() is not null then 'app' else 'direto' end;
-  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u200B\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF'), 500), '');
+  v_motivo text := nullif(left(btrim(coalesce(current_setting('clipping.motivo', true), ''), E' \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u200B\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF\u00AD\u180E\u200C\u200D\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2061\u2062\u2063\u2064\u2066\u2067\u2068\u2069'), 500), '');
 begin
   if tg_table_name = 'ciclos' then
     if tg_op = 'UPDATE' and new.inicio = old.inicio and new.fim = old.fim then
@@ -310,7 +332,7 @@ security invoker
 set search_path = ''
 as $$
 declare
-  v_motivo text := coalesce(btrim(p_motivo, E' \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u200B\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF'), '');
+  v_motivo text := coalesce(btrim(p_motivo, E' \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u200B\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF\u00AD\u180E\u200C\u200D\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2061\u2062\u2063\u2064\u2066\u2067\u2068\u2069'), '');
 begin
   if length(v_motivo) > 500 then
     raise exception 'o motivo passa de 500 caracteres' using errcode = '23514';
@@ -372,7 +394,7 @@ begin
     raise exception 'o período já é este' using errcode = '23514';
   end if;
   perform clipping.motivo_da_mudanca(p_motivo, true);
-  update clipping.ciclos set inicio = p_inicio, fim = p_fim, atualizado_por = auth.uid() where id = p_id;
+  update clipping.ciclos set inicio = p_inicio, fim = p_fim where id = p_id;
   perform clipping.motivo_da_mudanca(null, false);
   return p_id;
 end;
@@ -441,7 +463,7 @@ begin
     if p_valor is null then
       delete from clipping.metas where ciclo_id = p_ciclo_id and indicador = p_indicador;
     else
-      update clipping.metas set valor = p_valor, atualizado_por = auth.uid()
+      update clipping.metas set valor = p_valor
        where ciclo_id = p_ciclo_id and indicador = p_indicador;
     end if;
   end if;
@@ -466,8 +488,8 @@ set search_path = ''
 as $$
   select c.id, c.inicio, c.fim, c.meses, m.indicador, m.valor,
          round(m.valor::numeric / c.meses, 4), m.valor < 2 * c.meses, m.criado_em, m.atualizado_em,
-         (select lower(u.email) from auth.users u where u.id = m.criado_por),
-         (select lower(u.email) from auth.users u where u.id = m.atualizado_por)
+         (select lower(u.email) from auth.users u where u.id = m.criado_por and u.deleted_at is null),
+         (select lower(u.email) from auth.users u where u.id = m.atualizado_por and u.deleted_at is null)
     from clipping.ciclos c
     left join clipping.metas m on m.ciclo_id = c.id
    where (select saas.e_membro())
@@ -476,7 +498,7 @@ as $$
 $$;
 
 comment on function clipping.listar_metas(text) is
-  'Os ciclos de um cliente, do mais antigo ao mais novo, com uma linha por meta, por indicador (ciclo sem meta: uma linha, com o indicador nulo). ritmo_mensal é a meta ÷ os meses do ciclo, com 4 casas; em_contagem é verdadeiro quando o ritmo fica abaixo de 2 (meta < 2 × meses), e a tela mostra contagem em vez de percentual (D8). criado_em e atualizado_em são os da meta, e criado_por_email e atualizado_por_email, os e-mails de quem a cadastrou e de quem a corrigiu por último (nulo: nunca corrigida, conta apagada ou linha gravada sem conta). O alcançado não vem daqui: sai das matérias. Zero linhas para quem não é membro e para cliente sem ciclo.';
+  'Os ciclos de um cliente, do mais antigo ao mais novo, com uma linha por meta, por indicador (ciclo sem meta: uma linha, com o indicador nulo). ritmo_mensal é a meta ÷ os meses do ciclo, com 4 casas; em_contagem é verdadeiro quando o ritmo fica abaixo de 2 (meta < 2 × meses), e a tela mostra contagem em vez de percentual (D8). criado_em e atualizado_em são os da meta, e criado_por_email e atualizado_por_email, os e-mails de quem a cadastrou e de quem a corrigiu por último (nulo: nunca corrigida, corrigida sem conta, ou conta apagada). O alcançado não vem daqui: sai das matérias. Zero linhas para quem não é membro e para cliente sem ciclo.';
 
 create function clipping.listar_historico_de_metas(p_marca text)
 returns table (mudado_em timestamptz, origem text, objeto text, ciclo_id bigint, indicador text, valor_antes integer,
@@ -489,7 +511,7 @@ set search_path = ''
 as $$
   select h.mudado_em, h.origem, h.objeto, h.ciclo_id, h.indicador, h.valor_antes, h.valor_depois, h.inicio_antes,
          h.fim_antes, h.inicio_depois, h.fim_depois, h.motivo,
-         (select lower(u.email) from auth.users u where u.id = h.mudado_por)
+         (select lower(u.email) from auth.users u where u.id = h.mudado_por and u.deleted_at is null)
     from clipping.meta_historico h
    where (select saas.e_membro())
      and h.marca = p_marca
