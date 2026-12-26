@@ -8,11 +8,12 @@
 # (15/12/2026): CLAUDE_API_KEY, CHATGPT_API_KEY, PERPLEXITY_API_KEY e
 # GEMINI_API_KEY. As chaves vão só no cabeçalho dos pedidos, nunca no log.
 # SUPABASE_SECRET_KEY: chave sb_secret_ do projeto motim-editor, só desta
-# rodada, criada pelo Felipe (MOT-418). Vai só para o job "gravar", que roda
-# só na main. Nenhum job instala nada: o projeto usa só a biblioteca padrão
-# e roda direto de src (PYTHONPATH), então não há pacote baixado que rode ao
-# lado de segredo nenhum (MOT-538: o que o pip instala roda de novo a cada
-# python, e alcançaria o passo "cadastro"). Ela e a chave
+# rodada, criada pelo Felipe (MOT-418). Vai só para os jobs "gravar" e
+# "conferir" (que só lê), e os dois rodam só na main. Nenhum job instala
+# nada: o projeto usa só a biblioteca padrão e roda direto de src
+# (PYTHONPATH), então não há pacote baixado que rode ao lado de segredo
+# nenhum (MOT-538: o que o pip instala roda de novo a cada python, e
+# alcançaria o passo "cadastro"). Ela e a chave
 # privada do artefato (GEO_ARTEFATO_CHAVE_PRIVADA) moram no environment
 # geo-banco, com regra de branch só para a main (repositório público: o
 # environment é gratuito). Só vale se as duas existirem SÓ lá: um segredo de
