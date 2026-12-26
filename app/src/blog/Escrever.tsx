@@ -15,7 +15,7 @@ import { oQueFalta, Publicar, type Falta } from "./Publicar";
 import { useRascunho } from "./rascunho";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
-import { contarPalavras, emDados, fraseDoErro, hojeEmSaoPaulo, hora, soCampos } from "./uteis";
+import { contarPalavras, emDados, fraseDoErro, hojeEmSaoPaulo, hora, mostrar, soCampos } from "./uteis";
 
 const E = T.escrever;
 export const PRESENCA = 45_000;
@@ -48,7 +48,7 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
   const [dados, setDados] = useState(inicial);
   const { aberto, noAr, links, numeros } = dados;
   const { texto, ficha, pedido } = aberto;
-  const rascunho = useRascunho(fonte, inicial.aberto);
+  const rascunho = useRascunho(fonte, inicial.aberto, aoMudar);
   const { campos, mudar } = rascunho;
   const atuais = useRef(campos);
   atuais.current = campos;
@@ -56,6 +56,9 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
   const [hoje] = useState(hojeEmSaoPaulo);
   const [aba, setAba] = useState<Aba>("checagem");
   const [publicando, setPublicando] = useState(false);
+  const [chamadas, setChamadas] = useState(0); // quantas vezes outra parte da tela mandou para uma aba
+  const abaAgora = useRef(aba);
+  abaAgora.current = aba;
   const [vista, setVista] = useState<"editar" | "previa">("editar");
   const [vendo, setVendo] = useState<VersaoInteira | null>(null);
   const [modo, setModo] = useState<Modo>(texto.situacao === "rascunho" || ficha ? "texto" : "correcao");
@@ -99,12 +102,16 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
   const itens = useMemo(() => contexto && checarTexto(adiados, modo, contexto), [adiados, modo, contexto]);
   const antigos = useMemo(() => (contexto && noAr ? semFonte(checarTexto(noAr, "correcao", contexto)).length : 0), [contexto, noAr]);
 
+  useEffect(() => void (publicando && mostrar("blog-publicar")), [publicando]);
+  useEffect(() => void (chamadas && mostrar(`blog-aba-${abaAgora.current}`, "blog-abas")), [chamadas]);
+  useEffect(() => void (vendo && mostrar("blog-folha")), [vendo]);
+
   if (!editor) return null;
   const tela: Tela = { fonte, aberto, noAr, campos, mudar, textos, indice, links, numeros, itens, modo, setModo, galeria, editor, hoje, recarregar };
   const faltas = oQueFalta(tela);
   const naFila = pedido?.situacao === "na_fila" || pedido?.situacao === "publicando";
 
-  const abrirAba = (a: Aba) => (setPublicando(false), setAba(a));
+  const abrirAba = (a: Aba) => (setPublicando(false), setAba(a), setChamadas((n) => n + 1));
   const irAFicha = () => ir(ficha ? `/blog/ficha/${ficha.id}` : `/blog/ficha/nova/${texto.id}`);
   const irAFalta = (f: Falta["ir"]) => (f === "ficha" ? irAFicha() : f === "base" ? document.getElementById("blog-base")?.focus() : f && abrirAba(f));
   const trocarTudo = (c: Campos, trouxeONoAr?: number) =>
@@ -186,7 +193,7 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
       </div>
 
       <div className="blog-colunas">
-        <div className="blog-folha">
+        <div className="blog-folha" id="blog-folha" tabIndex={-1}>
           {vendo ? (
             <>
               <div className="blog-nota">
@@ -210,8 +217,8 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
           )}
         </div>
         <aside className="blog-lado">
-          {publicando && contexto ? <Publicar tela={tela} contexto={contexto} lerCampos={() => atuais.current} faltas={faltas} ir={irAFalta} salvar={rascunho.salvar} /> : null}
-          <div className="blog-abas" role="tablist" aria-label={T.abas.rotulo}>
+          {publicando ? <Publicar tela={tela} contexto={contexto} lerCampos={() => atuais.current} faltas={faltas} ir={irAFalta} salvar={rascunho.salvar} /> : null}
+          <div className="blog-abas" id="blog-abas" role="tablist" aria-label={T.abas.rotulo}>
             {ABAS.map((a) => (
               <button key={a} type="button" role="tab" id={`blog-aba-${a}`} aria-selected={aba === a} aria-controls="blog-painel" onClick={() => setAba(a)}>
                 {T.abas[a]}

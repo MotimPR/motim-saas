@@ -24,7 +24,8 @@ export interface Rascunho {
 
 const semVazio = (p: Partial<Campos>) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v === "" ? null : v])) as Partial<Campos>;
 
-export function useRascunho(fonte: FonteDoBlog, inicial: TextoAberto): Rascunho {
+/** `aoSair` avisa que a gravação feita na saída terminou, para a lista não mostrar o texto de antes. */
+export function useRascunho(fonte: FonteDoBlog, inicial: TextoAberto, aoSair: () => void): Rascunho {
   const id = inicial.texto.id;
   const r = useRef({ campos: soCampos(inicial.versao), salvos: soCampos(inicial.versao), versao: inicial.versao.id, revisao: inicial.versao.revisao, numero: inicial.versao.numero, parado: false });
   const fila = useRef<Promise<unknown>>(Promise.resolve());
@@ -96,9 +97,9 @@ export function useRascunho(fonte: FonteDoBlog, inicial: TextoAberto): Rascunho 
     return () => {
       window.removeEventListener("beforeunload", avisar);
       clearTimeout(espera.current);
-      if (porSalvar()) void gravar(); // saiu da tela pelo menu
+      if (porSalvar()) void gravar().then(aoSair); // saiu da tela pelo menu ou pelo navegador
     };
-  }, [gravar]);
+  }, [gravar, aoSair]);
 
   return { ...tela, mudar, salvar, insistir: (o = {}) => gravar(o) };
 }

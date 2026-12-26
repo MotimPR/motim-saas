@@ -96,6 +96,7 @@
 .blog-google .titulo { font-size: 18px; line-height: 24px; color: var(--roxo-motim); }
 .blog .rotulo { font: 700 12px/18px var(--fonte-lato); color: var(--grafite); margin: 0; }
 .blog-publicar { padding: 16px; border-bottom: 2px solid var(--tinta); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; font-size: 14px; line-height: 20px; }
+.blog-publicar:focus, .blog-folha:focus { outline: none; }
 .blog-publicar h2 { font-size: 18px; font-weight: 900; }
 .blog-publicar p { margin: 0; }
 .blog-publicar form { width: 100%; }

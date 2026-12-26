@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./blog.css";
 import type { IndiceDoSite } from "./checagem/regras.mjs";
 import { AbrirTexto } from "./Escrever";
@@ -27,23 +27,25 @@ export default function Blog({ fonte }: { fonte: FonteDoBlog }) {
   const [dados, setDados] = useState<Dados | null>(null);
   const [erro, setErro] = useState("");
 
+  const vez = useRef(0);
   const carregar = useCallback(async () => {
+    const esta = ++vez.current; // só a leitura mais nova vale: uma antiga que chega depois não volta a lista atrás
     setErro("");
     try {
       // Sem o índice dá para escrever e salvar; só a checagem fica parada, e a tela diz isso.
       const [textos, fichas, indice] = await Promise.all([fonte.listarTextos(), fonte.listarFichas(), fonte.lerIndice().catch(() => null)]);
-      setDados({ textos, fichas: fichas.filter((f) => !f.fechada_em), indice });
+      if (esta === vez.current) setDados({ textos, fichas: fichas.filter((f) => !f.fechada_em), indice });
     } catch (e) {
-      setErro(fraseDoErro(e));
+      if (esta === vez.current) setErro(fraseDoErro(e));
     }
   }, [fonte]);
   const recarregar = useCallback(() => void carregar(), [carregar]);
   useEffect(recarregar, [recarregar]);
   useEffect(() => {
-    const voltar = () => setCaminho(window.location.pathname);
+    const voltar = () => (setCaminho(window.location.pathname), recarregar());
     window.addEventListener("popstate", voltar);
     return () => window.removeEventListener("popstate", voltar);
-  }, []);
+  }, [recarregar]);
   const ir = useCallback(
     (novo: string) => {
       window.history.pushState(null, "", novo);

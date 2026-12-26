@@ -6,7 +6,7 @@ import { Entrada, Escolha, Falha, nomesDe, preencher, Radios } from "./pecas";
 import { nomeDoAutor } from "./Previa";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
-import { caminhoDaImagem, dia, diaEHora, emDados, lerArquivo, medir } from "./uteis";
+import { caminhoDaImagem, dia, diaEHora, emDados, imagemIncompleta, lerArquivo, medir } from "./uteis";
 
 export function PainelGoogle({ tela: { campos, mudar, aberto } }: { tela: Tela }) {
   const G = T.google;
@@ -120,7 +120,7 @@ function UmaImagem({ i, tela, capa, emUso, noTexto, naCapa }: { i: Imagem; tela:
       <span className="ajuda">
         {i.caminho.split("/").at(-1)} {i.largura && i.altura ? `${i.largura} × ${i.altura}` : null} {capa ? <b>{I.capa}</b> : null}
       </span>
-      {!i.descricao || !i.origem_tipo ? <p className="problema">{I.falta}</p> : null}
+      {imagemIncompleta(i) ? <p className="problema">{I.falta}</p> : null}
       <Entrada rotulo={I.descricao} valor={d.descricao} mudar={(v) => setD((x) => ({ ...x, descricao: v }))} max={500} />
       <Escolha<OrigemDaImagem> rotulo={I.origem_tipo} valor={d.origem_tipo} opcoes={I.origens} vazio={T.ficha.escolha} mudar={(v) => setD((x) => ({ ...x, origem_tipo: v }))} />
       <Entrada rotulo={I.origem} valor={d.origem} mudar={(v) => setD((x) => ({ ...x, origem: v }))} max={500} />

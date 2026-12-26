@@ -1,7 +1,7 @@
 import type { IndiceDoSite } from "../blog/checagem/regras.mjs";
 import type { Campos, CamposDaFicha, Ficha, FonteDoBlog, Imagem, LinkDoTexto, Numero, Pedido, TextoAberto, TextoDaLista, Versao, VersaoInteira } from "../blog/fonteBlog";
 import { faltaNaFicha } from "../blog/regrasDaFicha";
-import { CAMPOS, igual } from "../blog/uteis";
+import { CAMPOS, igual, imagemIncompleta } from "../blog/uteis";
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 
 // O banco do Blog em memória, para a demonstração e para os testes da tela. Imita as regras de saas_blog_1 que a tela
@@ -210,7 +210,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
     listarFichas: () => responder(() => fichas.filter((f) => !f.fechada_em).map(fichaInteira)),
     lerFicha: (id) => responder(() => fichaInteira(ficha(id))),
     listarLinks: (id) =>
-      responder(() => links.filter((l) => l.de_texto === id || l.para_texto === id).map((l) => ({ ...l, sentido: l.de_texto === id ? ("sai" as const) : ("entra" as const), de_endereco: texto(l.de_texto).endereco, vai_na_publicacao: vai(l) }))),
+      responder(() => links.filter((l) => l.de_texto === id || l.para_texto === id).map((l) => ({ ...l, sentido: l.de_texto === id ? ("sai" as const) : ("entra" as const), de_endereco: texto(l.de_texto).endereco, vai_na_publicacao: l.para_texto === id && vai(l) }))),
     listarNumeros: (id) => responder(() => numeros.filter((n) => n.usos.some((u) => u.texto === id)).map((n) => ({ ...n, falta: faltaNoNumero(n) }))),
     lerIndice: () => responder(() => indice),
     buscarNoAr: (termo) =>
@@ -351,6 +351,10 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         if (t.situacao === "rascunho" && f?.tipo_texto !== "noticia_da_casa" && !links.some((l) => l.para_texto === id && vai(l))) recusar("MB009");
         if (atual.autor && !autorizacoes.some((a) => a.texto === id && a.autor === atual.autor)) recusar("MB010");
         if (modo === "texto" && t.situacao === "no_ar" && !mudou) recusar("MB011");
+        const noAr = t.versao_no_ar ? versao(t.versao_no_ar) : null;
+        if (noAr && !links.some((l) => l.para_texto === id && vai(l)) && CAMPOS.every((k) => igual(noAr[k], atual[k]))) recusar("MB012");
+        if (imagens.some((i) => i.texto === id && imagemIncompleta(i))) recusar("MB015");
+        if (atual.imagem && atual.imagem !== noAr?.imagem && (!atual.imagem_descricao || !imagens.some((i) => i.texto === id && i.caminho === atual.imagem))) recusar("MB015");
         pedidos.push({ id: novoId(), texto: id, versao: v, tipo: t.situacao === "no_ar" ? "atualizar" : "publicar", modo, situacao: "na_fila", pedido_por: EU, pedido_em: quando(), motivo_falha: null });
       }),
     cancelarPedido: (id) =>

@@ -4,6 +4,16 @@ import T from "./textos.json";
 
 export const CAMPOS = ["titulo", "titulo_seo", "descricao", "resumo", "corpo", "imagem", "imagem_descricao", "grupo", "guia", "servico", "autor", "faq", "teve_ia", "relacao_comercial"] as const;
 export const soCampos = (v: Campos): Campos => Object.fromEntries(CAMPOS.map((k) => [k, v[k] ?? null])) as unknown as Campos;
+/** O que o banco exige de toda imagem guardada no texto, esteja ela em uso ou não. */
+export const imagemIncompleta = (i: { descricao: string | null; origem_tipo: string | null; origem: string | null }) =>
+  !i.descricao || !i.origem_tipo || (!i.origem && i.origem_tipo !== "propria");
+/** Põe o foco no que acabou de abrir e, se ele estiver fora da vista, rola até ele: em janela estreita os painéis ficam abaixo do texto. */
+export function mostrar(foco: string, topo = foco): void {
+  document.getElementById(foco)?.focus({ preventScroll: true });
+  const e = document.getElementById(topo);
+  const onde = e?.getBoundingClientRect().top ?? 0;
+  if (e && (onde < 0 || onde > window.innerHeight * 0.6)) e.scrollIntoView();
+}
 export const igual = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 /** Só os campos que mudaram desde a última gravação: campo que ninguém tocou não vai ao banco. */
 export const mudaram = (de: Campos, para: Campos): Partial<Campos> => Object.fromEntries(CAMPOS.filter((k) => !igual(de[k], para[k])).map((k) => [k, para[k]]));

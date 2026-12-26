@@ -144,6 +144,54 @@ describe("escrever", () => {
     await waitFor(async () => expect((await banco.lerTexto(id)).versao.resumo).toBe("Resposta de saída"));
   });
 
+  it("voltar pelo navegador mostra na lista o que foi gravado na saída", async () => {
+    window.history.replaceState(null, "", "/blog");
+    const { banco } = await abrir(RASCUNHO);
+    // A gravação da saída demora mais que a leitura da lista.
+    const gravar = banco.salvarRascunho;
+    vi.spyOn(banco, "salvarRascunho").mockImplementation(async (...a) => (await new Promise((ok) => setTimeout(ok, 150)), gravar(...a)));
+    escrever(T.escrever.titulo, "Título da saída");
+    act(() => {
+      window.history.replaceState(null, "", "/blog");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("link", { name: "Título da saída" });
+  });
+
+  it("voltar pelo navegador depois de salvo também lê a lista de novo", async () => {
+    await abrir(RASCUNHO);
+    escrever(T.escrever.titulo, "Título já salvo");
+    await salvou();
+    act(() => {
+      window.history.replaceState(null, "", "/blog");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("link", { name: "Título já salvo" });
+  });
+
+  it("o painel que abre fora da vista é trazido para a vista, com o foco nele", async () => {
+    await abrir(RASCUNHO);
+    const rolou = vi.fn();
+    Element.prototype.scrollIntoView = function (this: Element) { rolou(this.id); };
+    const topo = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ top: 5000 } as DOMRect);
+    try {
+      clicar(/^Publicar/);
+      expect(document.activeElement!.id).toBe("blog-publicar");
+      expect(rolou.mock.calls).toEqual([["blog-publicar"]]);
+      fireEvent.click(within(screen.getByRole("region", { name: T.publicar.titulo })).getAllByRole("button")[0]!);
+      expect(rolou.mock.calls.at(-1)).toEqual(["blog-abas"]);
+      expect(document.activeElement!.getAttribute("role")).toBe("tab");
+      // À vista, só o foco muda.
+      rolou.mockClear();
+      topo.mockReturnValue({ top: 100 } as DOMRect);
+      clicar(/^Publicar/);
+      expect(document.activeElement!.id).toBe("blog-publicar");
+      expect(rolou).not.toHaveBeenCalled();
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
   it("voltar a uma versão anterior cria versão nova com o conteúdo dela", async () => {
     const { banco, id } = await abrir(NO_AR);
     escrever(T.escrever.titulo, "Outro título");
@@ -168,7 +216,8 @@ describe("escrever", () => {
   it("sem o índice do site dá para escrever e salvar, mas não para publicar", async () => {
     await abrir(RASCUNHO, bancoDoBlog({ indice: null }));
     expect(screen.getByRole("tabpanel").textContent).toContain(T.checagem.sem_indice);
-    expect(screen.getByRole("button", { name: "Publicar: falta 1" })).toBeTruthy();
+    clicar("Publicar: falta 1");
+    expect(screen.getByRole("region", { name: T.publicar.titulo }).textContent).toContain(T.checagem.sem_indice);
     escrever(T.escrever.titulo, "Outro");
     await salvou();
   });
@@ -236,6 +285,52 @@ describe("da checagem à publicação", () => {
     fireEvent.submit(painel.querySelector("form")!);
     await screen.findByText(T.publicar.na_fila_espera);
     expect((await banco.lerTexto(id)).pedido).toMatchObject({ modo: "correcao", tipo: "atualizar" });
+  });
+
+  it("texto no ar sem mudança só publica para levar um link aceito", async () => {
+    const { banco, id } = await abrir(NO_AR);
+    clicar(/^Publicar/);
+    const painel = () => screen.getByRole("region", { name: T.publicar.titulo });
+    expect(painel().textContent).toContain(T.publicar.igual);
+    // Um link que sai deste texto entra pela publicação do outro: não conta aqui.
+    const outro = (await banco.listarTextos()).find((t) => t.id !== id && t.situacao === "no_ar")!;
+    const lugar = async (de: number, para: { id: number; endereco: string | null }) => {
+      const antes = /<p>[^<]*<\/p>/.exec((await banco.lerTexto(de)).versao.corpo!)![0];
+      return { de_texto: de, para_texto: para.id, ancora: "veja", trecho_antes: antes, trecho_depois: antes.replace("</p>", ` <a href="/blog/${para.endereco}/">veja</a></p>`), frase_nova: true, por_maquina: false };
+    };
+    const este = (await banco.listarTextos()).find((t) => t.id === id)!;
+    await banco.decidirLink(await banco.sugerirLink(await lugar(id, outro)), true);
+    expect((await banco.listarLinks(id)).map((l) => l.vai_na_publicacao)).toEqual([false]);
+    await banco.decidirLink(await banco.sugerirLink(await lugar(outro.id, este)), true);
+    cleanup();
+    window.history.replaceState(null, "", `/blog/${id}`);
+    render(<Blog fonte={banco} />);
+    await screen.findByRole("textbox", { name: T.escrever.corpo });
+    clicar(/^Publicar/);
+    expect(painel().textContent).toContain(outro.titulo);
+    within(painel()).queryAllByRole("checkbox").forEach((c) => fireEvent.click(c));
+    escrever(T.publicar.nome, "Pessoa Exemplo");
+    clicar(T.publicar.assinar, painel());
+    await screen.findByText(T.publicar.na_fila_espera);
+    expect((await banco.lerTexto(id)).pedido).toMatchObject({ modo: "correcao", tipo: "atualizar" });
+  });
+
+  it("imagem guardada sem descrição ou origem barra antes da assinatura, mesmo fora de uso", async () => {
+    const banco = bancoDoBlog();
+    const id = (await banco.listarTextos()).find((t) => t.titulo === NO_AR)!.id;
+    const dados = { caminho: "/wp-content/uploads/2026/12/teste.png", descricao: "Uma mesa", origem_tipo: "banco_de_imagens" as const, origem: null, largura: 10, altura: 10 };
+    const imagem = await banco.enviarImagem(id, { bytes: new Uint8Array([1]), sha256: "a".repeat(64), tipo_mime: "image/png" } as never, dados);
+    await abrir(NO_AR, banco);
+    escrever(T.escrever.titulo, "Outro título para o release");
+    await salvou(2);
+    clicar(/^Publicar/);
+    const painel = screen.getByRole("region", { name: T.publicar.titulo });
+    fireEvent.click(within(painel).getByRole("button", { name: T.erros.MB015 }));
+    expect(screen.getByRole("tabpanel").textContent).toContain(T.imagens.falta);
+    clicar(T.imagens.remover);
+    await waitFor(async () => expect((await banco.lerTexto(id)).imagens.some((i) => i.id === imagem)).toBe(false));
+    clicar(/^Publicar/);
+    expect(screen.queryByRole("button", { name: T.erros.MB015 })).toBeNull();
   });
 
   it("mudança de conteúdo pede a ficha, e o que falta leva até ela", async () => {
