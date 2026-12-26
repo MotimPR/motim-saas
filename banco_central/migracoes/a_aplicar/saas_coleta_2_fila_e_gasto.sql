@@ -15,13 +15,15 @@
 --   4. Quatro leituras da conta logada: fechamento, resultado, listar_achados e listar_tarefas.
 --
 -- As regras do dinheiro:
---   a. Nada pago sem OK: a busca com custo só abre ligada à aprovação da estimativa vigente, e a tabela também exige isso.
+--   a. Nada pago sem OK: a busca com custo só abre ligada à aprovação da estimativa vigente. A tabela exige uma aprovação do
+--      mesmo estudo.
 --   b. A reserva é gravada ANTES de a busca sair, e conta no mês e na aprovação até a busca fechar com o custo real. Busca em voo
 --      de estudo parado ou cancelado continua contando.
 --   c. O mês e a aprovação são conferidos a cada busca, e não só no início do estudo. Se não couber, a busca não abre, o estudo
 --      para e o motivo fica registrado.
 --   d. Uma conta de cada vez: a trava é a linha de coleta.config. A ordem das travas é sempre config, estudo, tarefa, chamada.
 --   e. Robô que sumiu sem fechar: o custo fica presumido pela reserva, porque não dá para saber se o fornecedor cobrou.
+--      A página pode ser pedida de novo, até o limite de perdas, e tudo conta; a que uma resposta atrasada já leu, não.
 --   f. Custo real acima da reserva vale inteiro, para o estudo, e só estimativa e OK novos, feitos depois disso, destravam.
 --
 -- O que muda no que a parte 1 já fazia:
@@ -130,7 +132,7 @@ alter table coleta.tarefas
   add constraint tarefas_motivo check (length(motivo) <= 300 and length(modo_de_leitura) <= 40);
 create index tarefas_fila on coleta.tarefas (id) where situacao <> 'encerrada';
 comment on table coleta.tarefas is
-  'O plano do estudo e a fila. Uma tarefa é uma pergunta ao buscador (consulta e janela, com as páginas dentro). pagina: a próxima a pedir. situacao é onde ela está na fila; desfecho é como terminou, e os desfechos não se misturam: lido, vazio_confirmado (vazio em todas as repetições), vazio_suspeito (vazio sem repetir), recusado, falhou, dividida (as filhas cobrem a janela dela), cancelada. achados só existe para lido e vazio_confirmado. cortada: havia mais do que paginas_max deixou ler. token_hash e prazo: o robô que segura a tarefa e até quando. nao_antes_de: a espera antes de voltar à fila.';
+  'O plano do estudo e a fila. Uma tarefa é uma pergunta ao buscador (consulta e janela, com as páginas dentro). pagina: a próxima a pedir. situacao é onde ela está na fila; desfecho é como terminou, e os desfechos não se misturam: lido, vazio_confirmado (vazio em todas as repetições), vazio_suspeito (vazio sem repetir, ou com o fornecedor dizendo que há mais páginas), recusado, falhou, dividida (as filhas cobrem a janela dela), cancelada. achados só existe para lido e vazio_confirmado. cortada: havia mais do que se leu. token_hash e prazo: o robô que segura a tarefa e até quando. nao_antes_de: a espera antes de voltar à fila.';
 
 -- 2. O livro de gasto --------------------------------------------------------------------------------------------------
 
@@ -155,6 +157,7 @@ create table coleta.chamadas (
   http             smallint,
   erro             text,
   tardia           boolean not null default false,
+  tem_mais         boolean,
   robo             text not null,
   aberta_em        timestamptz not null default clock_timestamp(),
   enviada_em       timestamptz,
@@ -181,7 +184,7 @@ create index chamadas_mes on coleta.chamadas (mes);
 create index chamadas_aprovacao on coleta.chamadas (aprovacao_id) where aprovacao_id is not null;
 create index chamadas_tarefa on coleta.chamadas (tarefa_id, pagina);
 comment on table coleta.chamadas is
-  'O livro de gasto e o diário de cada pedido a fornecedor. Nasce aberta, com a reserva, ANTES de o pedido sair. Fecha com o custo real: ok, vazia (respondeu certo e sem nada: suspeita até repetir), falhou, recusada. perdida = o robô que abriu sumiu sem fechar: o custo fica presumido pela reserva, porque não dá para saber se o fornecedor cobrou. enviada = o fornecedor por tarefa já devolveu o id (id_externo), e a resposta pode ser buscada depois sem pagar de novo. mes: o mês em São Paulo em que a reserva foi feita.';
+  'O livro de gasto e o diário de cada pedido a fornecedor. Nasce aberta, com a reserva, ANTES de o pedido sair. Fecha com o custo real: ok, vazia (respondeu certo e sem nada: suspeita até repetir), falhou, recusada. perdida = o robô que abriu sumiu sem fechar: o custo fica presumido pela reserva, ou pelo que o fornecedor disse no envio, se for maior. tem_mais: a resposta dizia haver outra página. enviada = o fornecedor por tarefa já devolveu o id (id_externo), e a resposta pode ser buscada depois sem pagar de novo. mes: o mês em São Paulo em que a reserva foi feita.';
 
 -- 3. As matérias -------------------------------------------------------------------------------------------------------
 
@@ -216,10 +219,10 @@ create table coleta.achados (
   constraint achados_resumo check (length(resumo) <= 600)
 );
 create unique index achados_por_link on coleta.achados (estudo_id, url_canonica) where url_canonica is not null;
-create unique index achados_sem_link on coleta.achados (estudo_id, impressao) where url_canonica is null;
+create unique index achados_sem_link on coleta.achados (estudo_id, impressao, fora_da_janela) where url_canonica is null;
 create index achados_impressao on coleta.achados (estudo_id, impressao);
 comment on table coleta.achados is
-  'Matéria achada num estudo: só título, veículo, data, link e resumo próprio. Pode nascer sem link (o buscador cifra o endereço em boa parte dos resultados) e recebê-lo depois. impressao: o sha256 do veículo e do título limpos, que identifica a matéria enquanto ela não tem link. Uma matéria sem link e sem conferência à mão não conta no relatório.';
+  'Matéria achada num estudo: só título, veículo, data, link e resumo próprio. Pode nascer sem link (o buscador cifra o endereço em boa parte dos resultados) e recebê-lo depois. impressao: o sha256 do veículo e do título limpos, que identifica a matéria enquanto ela não tem link; uma de dentro do período e uma de fora, com o mesmo título, são duas. Uma matéria sem link e sem conferência à mão não conta no relatório.';
 
 create table coleta.achado_ocorrencias (
   achado_id   bigint not null references coleta.achados (id),
@@ -288,8 +291,12 @@ end $$;
 -- A forma canônica do endereço; o que a clipping.url_canonica recusa (site que começa com acento, espaço no meio) vira nulo, e a matéria
 -- entra como link a completar: um endereço torto não pode impedir de gravar uma resposta que já foi paga.
 create function coleta_interno.canonica_ou_nula(p text) returns text language plpgsql immutable set search_path = pg_catalog, pg_temp as $$
+declare v text;
 begin
-  return case when p is not null then clipping.url_canonica(p) end;
+  if p is null then return null; end if;
+  v := clipping.url_canonica(p);
+  -- acima disso o índice achados_por_link recusaria a linha, e com ela a resposta inteira
+  return case when octet_length(v) <= 2000 then v end;
 exception when data_exception then return null;
 end $$;
 
@@ -574,6 +581,8 @@ begin
     perform coleta_interno.registrar(e.id, 'recusado', jsonb_build_object('motivo', v_motivo) || v_detalhe);
     return jsonb_build_object('ok', false, 'motivo', v_motivo) || v_detalhe;
   end if;
+  -- parado, ninguém foi buscar a resposta dos pedidos já enviados: o prazo deles recomeça, para o robô retomá-los pelo id
+  update coleta.chamadas set enviada_em = clock_timestamp() where estudo_id = e.id and situacao = 'enviada' and e.situacao = 'parado';
   update coleta.estudos set situacao = 'rodando', parada_motivo = null, parada_detalhe = null, atualizado_em = clock_timestamp() where id = e.id;
   perform coleta_interno.registrar(e.id, 'iniciado', jsonb_build_object('estimativa', e.estimativa_id));
   return jsonb_build_object('ok', true);
@@ -712,7 +721,7 @@ begin
     from coleta.achados h where h.estudo_id = p_estudo order by h.id;
 end $$;
 comment on function coleta.listar_achados(bigint) is
-  'As matérias do estudo, com as marcas em que cada uma apareceu. Sem url = link a completar.';
+  'As matérias do estudo, com as marcas em que cada uma apareceu. Sem url = link a completar. Traz também o que uma tarefa leu antes de ser dividida, que o resultado não conta: lá contam as filhas.';
 
 create function coleta.listar_tarefas(p_estudo bigint) returns table (id bigint, marca_ordem smallint, termo text, busca text,
   de date, ate date, situacao text, desfecho text, motivo text, pagina smallint, paginas_max smallint,
@@ -788,13 +797,34 @@ language sql volatile set search_path = pg_catalog, pg_temp as $$
    where id = p_tarefa and situacao = 'em_andamento';
 $$;
 
+-- A página em que a tarefa está já foi lida? Acontece quando a resposta de uma chamada dada como perdida chega com outra em voo:
+-- ela fica só registrada, e se a outra não trouxer a página, vale a que chegou. Pedir de novo seria pagar duas vezes.
+-- Devolve nulo (não foi lida), 'continua' (a tarefa avançou) ou 'encerrada' (era a última: fica lida).
+create function coleta_interno.aproveitar_lida(p_tarefa bigint) returns text
+language plpgsql volatile set search_path = pg_catalog, pg_temp as $$
+declare t coleta.tarefas; c coleta.chamadas;
+begin
+  select * into t from coleta.tarefas where id = p_tarefa;
+  select * into c from coleta.chamadas x
+   where x.tarefa_id = t.id and x.situacao = 'ok' and t.pagina >= x.pagina and t.pagina < x.pagina + x.unidades
+   order by x.pagina + x.unidades desc, x.id desc limit 1;
+  if not found then return null; end if;
+  if c.tem_mais and c.pagina + c.unidades <= t.paginas_max then
+    update coleta.tarefas set pagina = c.pagina + c.unidades, falhas = 0, vazias = 0, perdidas = 0,
+           prazo = case when situacao = 'em_andamento' then clock_timestamp() + (coleta_interno.ler_config()).prazo_da_tarefa end where id = t.id;
+    return 'continua';
+  end if;
+  perform coleta_interno.encerrar(t.id, 'lido', null, null, c.tem_mais);
+  return 'encerrada';
+end $$;
+
 -- Grava a chamada ANTES de ela sair, com a reserva. É aqui que o OK, o teto do estudo e o limite do mês são conferidos.
 -- Devolve ok = false, com o motivo, quando não pode sair; a recusa por dinheiro para o estudo e fica registrada.
 create function coleta_interno.abrir_chamada(p_tarefa bigint, p_token uuid, p_unidades integer default 1) returns jsonb
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
 declare cfg coleta.config; e coleta.estudos; t coleta.tarefas; c coleta.chamadas; o coleta.operacoes; a coleta.aprovacoes;
   v_estudo bigint; v_reserva numeric; v_mes date; v_motivo text; v_detalhe jsonb := '{}'; v_id bigint; v_perdidas integer;
-  v_gasto_mes numeric; v_gasto_ok numeric;
+  v_gasto_mes numeric; v_gasto_ok numeric; v_passo text;
 begin
   perform coleta_interno.exigir_sessao_limpa();
   perform coleta_interno.exigir_isolamento();
@@ -834,11 +864,19 @@ begin
       update coleta.chamadas set situacao = 'perdida', custo_usd = greatest(reserva_usd, coalesce(custo_no_envio, 0)), custo_presumido = true,
              fechada_em = clock_timestamp() where id = c.id;
       update coleta.tarefas set perdidas = perdidas + 1 where id = t.id returning perdidas into v_perdidas;
-      if v_perdidas > cfg.perdidas_max then
+      v_passo := coleta_interno.aproveitar_lida(t.id);
+      if v_passo is null and v_perdidas > cfg.perdidas_max then
         perform coleta_interno.encerrar(t.id, 'falhou', format('%s chamadas sem resposta na página %s', v_perdidas, t.pagina));
         return jsonb_build_object('ok', false, 'motivo', 'tarefa_falhou');
       end if;
     end if;
+  end if;
+
+  -- depois da perda, ou de uma busca de várias páginas que chegou atrasada, a página da vez pode já estar lida
+  v_passo := coalesce(v_passo, coleta_interno.aproveitar_lida(t.id));
+  if v_passo is not null then
+    return jsonb_build_object('ok', false, 'motivo', 'pagina_ja_lida', 'efeito', v_passo,
+                              'pagina', (select x.pagina from coleta.tarefas x where x.id = t.id and x.situacao <> 'encerrada'));
   end if;
 
   select * into o from coleta.operacoes x where x.fornecedor = t.fornecedor and x.operacao = t.operacao;
@@ -850,6 +888,8 @@ begin
     v_detalhe := jsonb_build_object('fornecedor', t.fornecedor, 'operacao', t.operacao);
   elsif t.pagina + p_unidades - 1 > t.paginas_max then
     raise exception 'coleta: a tarefa % só vai até a página %', t.id, t.paginas_max using errcode = '22023';
+  elsif v_reserva > 100 then
+    raise exception 'coleta: reserva acima de 100 dólares numa chamada só; peça menos unidades' using errcode = '22023';
   elsif v_reserva > 0 then
     if a.id is null then
       v_motivo := 'sem_aprovacao';
@@ -885,7 +925,7 @@ begin
                             'id_externo', null);
 end $$;
 comment on function coleta_interno.abrir_chamada(bigint, uuid, integer) is
-  'Reserva o gasto da próxima página da tarefa (ou de p_unidades páginas de uma vez), ANTES de a busca sair. ok = true: nova = true, pode chamar o fornecedor; nova = false, a chamada já existia, e com id_externo a resposta se busca por ele, sem pedir de novo. ok = false: não chamar; motivo diz por quê (sem_aprovacao, preco_mudou, teto_do_estudo, limite_mensal e operacao_desligada param o estudo; estudo_... = ele já não está rodando; tarefa_falhou = perdas demais na página).';
+  'Reserva o gasto da próxima página da tarefa (ou de p_unidades páginas de uma vez), ANTES de a busca sair. ok = true: nova = true, pode chamar o fornecedor; nova = false, a chamada já existia, e com id_externo a resposta se busca por ele, sem pedir de novo. ok = false: não chamar; motivo diz por quê (sem_aprovacao, preco_mudou, teto_do_estudo, limite_mensal e operacao_desligada param o estudo; estudo_... = ele já não está rodando; tarefa_falhou = perdas demais na página; pagina_ja_lida = a resposta dela chegou atrasada: com efeito = continua, abrir de novo, agora na página devolvida; com encerrada, a tarefa acabou).';
 
 -- Fornecedor por tarefa: o pedido foi aceito e este é o id dele. Daqui em diante a resposta se busca pelo id, sem pagar de novo.
 create function coleta_interno.registrar_envio(p_chamada bigint, p_token uuid, p_id_externo text, p_custo_no_envio numeric default null) returns boolean
@@ -906,14 +946,17 @@ begin
   if c.id_externo = p_id_externo then return false; end if;
   if c.situacao = 'perdida' and c.id_externo is null then
     -- a fila já deu a chamada como perdida, mas o pedido existe no fornecedor: o id fica guardado, para a resposta ser buscada
-    update coleta.chamadas set id_externo = p_id_externo, custo_no_envio = p_custo_no_envio, enviada_em = clock_timestamp() where id = c.id;
+    -- e o custo que ele disse vale, se passar do presumido: o mês e a aprovação o enxergam já, sem esperar a resposta
+    update coleta.chamadas set id_externo = p_id_externo, custo_no_envio = p_custo_no_envio,
+           custo_usd = greatest(custo_usd, coalesce(p_custo_no_envio, 0)), enviada_em = clock_timestamp() where id = c.id;
   elsif c.situacao = 'aberta' then
     update coleta.chamadas set situacao = 'enviada', id_externo = p_id_externo, custo_no_envio = p_custo_no_envio,
            enviada_em = clock_timestamp() where id = c.id;
   else
     raise exception 'coleta: chamada % já está %', p_chamada, c.situacao using errcode = '55000';
   end if;
-  if p_custo_no_envio > c.reserva_usd then
+  -- nas casas da tabela: uma soma em ponto flutuante não pode parecer maior que a reserva
+  if round(p_custo_no_envio, 6) > c.reserva_usd then
     perform coleta_interno.custo_estourou(v_estudo, jsonb_build_object('chamada', c.id, 'reserva_usd', c.reserva_usd,
       'custo_no_envio_usd', p_custo_no_envio), c.robo);
   end if;
@@ -932,7 +975,8 @@ language plpgsql volatile security definer set search_path = pg_catalog, pg_temp
 declare cfg coleta.config; e coleta.estudos; t coleta.tarefas; c coleta.chamadas;
   v_estudo bigint; v_tarefa bigint; v_tardia boolean; v_n integer := 0; v_situacao text; i record;
   v_veiculo text; v_titulo text; v_url text; v_canon text; v_imp bytea; v_achado bigint; v_data date; v_prox integer; v_tem boolean;
-  v_http smallint; v_so_registro boolean; v_custo numeric;
+  v_http smallint; v_so_registro boolean; v_custo numeric; v_fora boolean; v_mais boolean := coalesce(p_tem_mais, false);
+  v_passo text; v_desfecho text;
   v_itens jsonb := coalesce(p_itens, '[]'); v_detalhe jsonb := coalesce(p_detalhe, '{}');
 begin
   perform coleta_interno.exigir_sessao_limpa();
@@ -986,27 +1030,33 @@ begin
       if v_canon is null then v_url := null; end if;
       v_imp := coleta_interno.impressao(v_veiculo, v_titulo);
       v_data := coleta_interno.data_ou_nula(i.item ->> 'publicado_em');
+      v_fora := coalesce(v_data not between e.janela_inicio and e.janela_fim, false);
+      -- título igual não junta uma matéria do período com uma de fora (coluna fixa, "Editorial"): a do período sumiria da contagem
       v_achado := null;
       if v_canon is not null then
         select h.id into v_achado from coleta.achados h where h.estudo_id = e.id and h.url_canonica = v_canon;
         if v_achado is null then
           -- a mesma matéria já tinha chegado sem link: o endereço chega agora
           update coleta.achados h set url = v_url, url_canonica = v_canon
-           where h.id = (select min(z.id) from coleta.achados z where z.estudo_id = e.id and z.impressao = v_imp and z.url_canonica is null)
+           where h.id = (select z.id from coleta.achados z
+                          where z.estudo_id = e.id and z.impressao = v_imp and z.url_canonica is null
+                            and (v_data is null or z.publicado_em is null or z.fora_da_janela = v_fora)
+                          order by z.publicado_em is null, z.fora_da_janela, z.id limit 1)
           returning h.id into v_achado;
         end if;
       else
-        select min(h.id) into v_achado from coleta.achados h where h.estudo_id = e.id and h.impressao = v_imp;
+        select h.id into v_achado from coleta.achados h
+         where h.estudo_id = e.id and h.impressao = v_imp and (v_data is null or h.publicado_em is null or h.fora_da_janela = v_fora)
+         order by h.publicado_em is null, h.fora_da_janela, h.id limit 1;
       end if;
       if v_achado is null then
         insert into coleta.achados (estudo_id, veiculo, titulo, publicado_em, data_texto, url, url_canonica, impressao, primeira_chamada,
                                     fora_da_janela)
-        values (e.id, v_veiculo, v_titulo, v_data, left(i.item ->> 'data_texto', 100), v_url, v_canon, v_imp, c.id,
-                coalesce(v_data not between e.janela_inicio and e.janela_fim, false))
+        values (e.id, v_veiculo, v_titulo, v_data, left(i.item ->> 'data_texto', 100), v_url, v_canon, v_imp, c.id, v_fora)
         returning id into v_achado;
       else
         -- a data que faltava chega agora, e com ela se sabe se a matéria é do período
-        update coleta.achados h set publicado_em = v_data, fora_da_janela = v_data not between e.janela_inicio and e.janela_fim
+        update coleta.achados h set publicado_em = v_data, fora_da_janela = v_fora
          where h.id = v_achado and h.publicado_em is null and v_data is not null;
       end if;
       insert into coleta.achado_ocorrencias (achado_id, chamada_id, posicao) values (v_achado, c.id, i.pos) on conflict do nothing;
@@ -1015,10 +1065,11 @@ begin
   end if;
   v_situacao := case when p_resultado <> 'ok' then p_resultado when v_n > 0 then 'ok' else 'vazia' end;
   -- o que o fornecedor disse que cobrou ao aceitar o pedido não some se a resposta falhar ou vier com custo menor
-  v_custo := greatest(p_custo_usd, coalesce(c.custo_no_envio, 0));
+  v_custo := greatest(round(p_custo_usd, 6), coalesce(c.custo_no_envio, 0));
 
   update coleta.chamadas
-     set situacao = v_situacao, custo_usd = v_custo, custo_presumido = false, itens = case when p_resultado = 'ok' then v_n end,
+     set situacao = v_situacao, custo_usd = v_custo, custo_presumido = false, tem_mais = v_mais,
+         itens = case when p_resultado = 'ok' then v_n end,
          http = v_http, erro = left(v_detalhe ->> 'erro', 300), tardia = v_tardia, fechada_em = clock_timestamp(),
          resposta_crua = case when cfg.guardar_resposta_crua then v_detalhe -> 'crua' end
    where id = c.id;
@@ -1046,14 +1097,24 @@ begin
     return jsonb_build_object('ok', true, 'tardia', v_tardia, 'efeito', 'so_registro', 'itens', v_n);
   end if;
 
+  -- esta não trouxe a página, mas a resposta atrasada de outra chamada já a leu
+  if v_situacao <> 'ok' then
+    v_passo := coleta_interno.aproveitar_lida(t.id);
+    if v_passo = 'continua' then
+      return jsonb_build_object('ok', true, 'efeito', 'continua', 'pagina', (select x.pagina from coleta.tarefas x where x.id = t.id), 'itens', 0);
+    elsif v_passo = 'encerrada' then
+      return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', 'lido', 'itens', 0);
+    end if;
+  end if;
+
   if v_situacao = 'ok' then
     v_prox := c.pagina + c.unidades;
-    if coalesce(p_tem_mais, false) and v_prox <= t.paginas_max then
+    if v_mais and v_prox <= t.paginas_max then
       update coleta.tarefas set pagina = v_prox, falhas = 0, vazias = 0, perdidas = 0,
              prazo = case when situacao = 'em_andamento' then clock_timestamp() + cfg.prazo_da_tarefa end where id = t.id;
       return jsonb_build_object('ok', true, 'efeito', 'continua', 'pagina', v_prox, 'itens', v_n);
     end if;
-    perform coleta_interno.encerrar(t.id, 'lido', null, v_detalhe ->> 'modo', coalesce(p_tem_mais, false));
+    perform coleta_interno.encerrar(t.id, 'lido', null, v_detalhe ->> 'modo', v_mais);
     return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', 'lido', 'itens', v_n);
   elsif v_situacao = 'vazia' then
     -- página vazia é suspeita: repete até vazias_max vezes antes de acreditar
@@ -1063,11 +1124,11 @@ begin
       return jsonb_build_object('ok', true, 'efeito', 'repetir', 'pagina', t.pagina, 'vazias', t.vazias + 1);
     end if;
     v_tem := exists (select 1 from coleta.achado_ocorrencias o join coleta.chamadas x on x.id = o.chamada_id where x.tarefa_id = t.id);
-    perform coleta_interno.encerrar(t.id,
-      case when v_tem then 'lido' when cfg.vazias_max = 0 then 'vazio_suspeito' else 'vazio_confirmado' end,
-      format('página %s vazia em %s pedidos', t.pagina, t.vazias + 1), v_detalhe ->> 'modo');
-    return jsonb_build_object('ok', true, 'efeito', 'encerrada',
-      'desfecho', case when v_tem then 'lido' when cfg.vazias_max = 0 then 'vazio_suspeito' else 'vazio_confirmado' end);
+    -- o fornecedor diz que há mais páginas, ou a vazia não foi repetida: o que se leu não é tudo, e não pode sair como completo
+    v_mais := v_mais or cfg.vazias_max = 0;
+    v_desfecho := case when v_tem then 'lido' when v_mais then 'vazio_suspeito' else 'vazio_confirmado' end;
+    perform coleta_interno.encerrar(t.id, v_desfecho, format('página %s vazia em %s pedidos', t.pagina, t.vazias + 1), v_detalhe ->> 'modo', v_mais);
+    return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', v_desfecho);
   elsif v_situacao = 'falhou' then
     if t.falhas + 1 >= cfg.tentativas_max then
       perform coleta_interno.encerrar(t.id, 'falhou', coalesce(v_detalhe ->> 'erro', 'sem detalhe'));
@@ -1084,7 +1145,8 @@ end $$;
 comment on function coleta_interno.fechar_chamada(bigint, uuid, text, numeric, jsonb, boolean, jsonb) is
   'Fecha a chamada com o custo real, o resultado e as matérias, tudo ou nada. efeito: continua (abrir a próxima página), repetir (página vazia, pedir de novo), tentar_de_novo (falhou, a tarefa voltou à fila com espera), encerrada (com o desfecho) ou so_registro (a resposta chegou depois de a tarefa seguir). Repetir o fechamento não muda nada.';
 
--- Devolve a tarefa à fila sem contar falha: resposta por tarefa ainda não pronta, fornecedor pedindo pausa.
+-- Devolve a tarefa à fila sem contar falha: resposta por tarefa ainda não pronta, ou pausa antes de abrir a próxima busca.
+-- Com busca aberta, não: ela viraria perdida, com custo presumido. O robô a fecha antes, dizendo se houve custo.
 create function coleta_interno.devolver(p_tarefa bigint, p_token uuid, p_espera_s integer default 60) returns void
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
 begin
@@ -1097,9 +1159,17 @@ begin
   if not found then
     raise exception 'coleta: tarefa % inexistente ou entregue a outro robô', p_tarefa using errcode = '42501';
   end if;
+  if exists (select 1 from coleta.chamadas c where c.tarefa_id = p_tarefa and c.situacao = 'aberta') then
+    raise exception 'coleta: a tarefa % tem busca aberta; feche antes de devolver', p_tarefa using errcode = '55000';
+  end if;
+  -- a espera não pode passar do prazo do pedido enviado: ele seria dado como perdido, e a busca, paga de novo
+  if exists (select 1 from coleta.chamadas c where c.tarefa_id = p_tarefa and c.situacao = 'enviada'
+                and c.enviada_em + (coleta_interno.ler_config()).resposta_max <= clock_timestamp() + p_espera_s * interval '1 second') then
+    raise exception 'coleta: a espera da tarefa % passa do prazo do pedido já enviado', p_tarefa using errcode = '22023';
+  end if;
 end $$;
 comment on function coleta_interno.devolver(bigint, uuid, integer) is
-  'Devolve a tarefa à fila, para sair de novo depois de p_espera_s segundos (0 a 86400), sem contar falha.';
+  'Devolve a tarefa à fila, para sair de novo depois de p_espera_s segundos (0 a 86400), sem contar falha. Recusa com busca aberta (fechar antes) e com espera maior que o que resta do prazo do pedido enviado.';
 
 -- A consulta bateu no limite de páginas: divide a janela. A mãe encerra como dividida, e as filhas entram na fila, até 3 níveis.
 -- p_filhas: [{"de": "AAAA-MM-DD", "ate": "AAAA-MM-DD"}, ...]

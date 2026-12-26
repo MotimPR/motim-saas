@@ -14,11 +14,12 @@ um sufixo, na migração e nos casos. A cópia "real" roda com o texto intacto. 
   - x6: duas tarefas fecham juntas com as mesmas matérias; x7: a mesma busca fechada duas vezes ao mesmo tempo;
   - x8: o robô atrasado fecha no instante em que a fila ia reentregar; x9: isolamento acima de read committed é recusado;
   - x10 e x11: a conexão cai no meio do fechamento e no meio da reserva; x12: 6 robôs em laço, com pausas, e a conta fecha;
-  - x13: entregar e cancelar passam pela fila do dinheiro; x14: parar não espera;
+  - x13: entregar, cancelar e planejar passam pela fila do dinheiro; x14: parar não espera; x22: o envio e a divisão travam o estudo primeiro;
   - x19: duas aprovações e quatro reservas ao mesmo tempo; x20 e x21: 8 robôs em laço até o limite do mês e até o teto do OK;
   - t1 a t6: as travas da aplicação; p1: os casos da parte 1 (menos a1, a2 e j1, refeitos aqui) e as corridas dela, com a parte 2
     aplicada; dono: os casos de uma sessão com as migrações aplicadas por um dono sem superusuário, como o postgres do Supabase.
-Um mutante só conta como morto se o caso dito rodou e falhou. MIGRACAO_2=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
+Um mutante só conta como morto se o caso dito rodou e falhou. Corrida em que uma sessão não chegou a tempo é falha do ambiente: roda de
+novo, até 3 vezes, e se não acontecer o mutante fica sem veredito, e a rodada sai com erro. MIGRACAO_2=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
 """
 
 import json
@@ -72,6 +73,7 @@ class Banco:
 
     def __init__(self, b, sql):
         self.b = b
+        self.faltou = False
         s = novo(b, f"begin;\n{sql}\ncommit;", APOIO, FILA, "select teste.zera();")
         self.erro = s.stderr[-900:] if s.returncode else ""
 
@@ -92,7 +94,9 @@ class Banco:
         for i in range(len(sessoes)):
             roteiro += f"psql -U postgres -d {self.b} -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -At -q -f {d}/{i}.sql > {d}/{i}.txt 2>&1 &\n"
         roteiro += "wait\n" + "".join(f"echo '__SAIDA__'; cat {d}/{i}.txt\n" for i in range(len(sessoes)))
-        return e.docker("exec", "-i", e.NOME, "bash", entrada=roteiro).stdout.split("__SAIDA__\n")[1:]
+        s = e.docker("exec", "-i", e.NOME, "bash", entrada=roteiro).stdout.split("__SAIDA__\n")[1:]
+        self.faltou = self.faltou or any(AMBIENTE in x for x in s)
+        return s
 
     def juntas(self, sessoes):
         """As sessões esperam a porteira e partem juntas; uma a mais abre a porteira quando todas chegaram (estado, não relógio)."""
@@ -110,7 +114,12 @@ def itens(n, prefixo="Notícia"):
     return json.dumps([{"veiculo": f"Jornal {i}", "titulo": f"{prefixo} {i}", "url": f"https://jornal{i}.example/{prefixo.lower()}-{i}"} for i in range(1, n + 1)], ensure_ascii=False)
 
 
+AMBIENTE = "a outra sessão não chegou"  # do teste.esperar: a corrida não aconteceu, e isso não prova nada, nem a favor nem contra
+
+
 def veredito(falhas, saidas=()):
+    if any(AMBIENTE in s for s in saidas):
+        return "AMBIENTE: " + AMBIENTE
     erros = [x for s in saidas for x in s.splitlines() if "ERROR" in x or "FATAL" in x]
     falhas = [*falhas, *(["erro numa sessão: " + erros[0][:200]] if erros else [])]
     return "FALHOU: " + "; ".join(falhas) if falhas else "ok"
@@ -289,12 +298,35 @@ def espera_a_config(b, preparo, quem, chamada, preso):
 
 
 def x13(b):
-    r = [espera_a_config(b, "select teste.estudo(1, 1);", *x, True) for x in ((ROBO, "select coleta_interno.pegar('robo-1', 1);"), (membro(SOLICITANTE), "select coleta.cancelar(1);"))]
+    r = [espera_a_config(b, f"select teste.estudo(1, 1, null, '{situacao}');", *x, True) for situacao, *x in (
+        ("rodando", ROBO, "select coleta_interno.pegar('robo-1', 1);"), ("rodando", membro(SOLICITANTE), "select coleta.cancelar(1);"),
+        ("estimado", membro(SOLICITANTE), "select coleta.planejar(1);"))]
     return next((x for x in r if x != "ok"), "ok")
 
 
 def x14(b):
     return espera_a_config(b, "select teste.estudo(1, 1);", membro(SOLICITANTE), "select coleta.parar(1);", False)
+
+
+def x22(b):
+    """Registrar o envio e dividir esperam o estudo ANTES de travar a chamada ou a tarefa: na ordem inversa, cruzariam com o fechamento e o cancelamento."""
+    f = []
+    metades = '[{"de": "2026-01-01", "ate": "2026-06-30"}, {"de": "2026-07-01", "ate": "2026-12-31"}]'
+    for nome, tabela, com_busca in (("registrar_envio", "chamadas", True), ("dividir_tarefa", "tarefas", False)):
+        if com_busca:
+            x = aberta(b)[0]
+            chamada = f"select coleta_interno.registrar_envio({x['c']['chamada']}, '{x['p']['token']}', 'pedido-1', 0.06);"
+        else:
+            p = pegas(b, "select teste.zera(); select teste.estudo(1, 3);", 1)[0]
+            chamada = f"select coleta_interno.dividir_tarefa({p['tarefa']}, '{p['token']}', '{metades}');"
+        b.psql("truncate teste.acabou;")
+        s = b.paralelo(["begin;\nselect 1 from coleta.estudos for update \\g /dev/null\nselect pg_advisory_xact_lock(542) \\g /dev/null\n"
+                        "call teste.esperar('select teste.presa() or exists (select 1 from teste.acabou)');\nselect 'E ' || teste.presa();\n"
+                        f"select 'L ' || count(*) from (select 1 from coleta.{tabela} for update skip locked) z;\ncommit;\n",
+                        "call teste.esperar('select teste.aviso(542)');\n" + ROBO + chamada + "\ncommit;\ninsert into teste.acabou values (1);\n"])
+        if "E true" not in s[0] or "L 1" not in s[0] or veredito([], s) != "ok":
+            f.append(f"{nome}: {s[0][:100]!r} {veredito([], s)}")
+    return veredito(f)
 
 
 def x19(b):
@@ -325,7 +357,7 @@ def x21(b):
     return ate_o_fim(b, "select teste.estudo(24, 3, 4.60);", "teto_do_estudo", 4.6)
 
 
-CORRIDAS = {f.__name__: f for f in (x1, x2, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x18, x19, x20, x21)}
+CORRIDAS = {f.__name__: f for f in (x1, x2, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x18, x19, x20, x21, x22)}
 
 
 def corridas(sql, b, quais):
@@ -336,6 +368,8 @@ def corridas(sql, b, quais):
             r[k] = CORRIDAS[k](banco)
         except (IndexError, KeyError, ValueError) as erro:
             r[k] = f"FALHOU: {erro!r}"
+        if banco.faltou:  # sem a corrida, o que o caso concluiu não vale
+            r[k], banco.faltou = "AMBIENTE: " + AMBIENTE, False
     apagar(b)
     return r
 
@@ -457,16 +491,22 @@ def main():
 
         def um(x):
             i, (nome, caso, sql) = x
-            return nome, caso, {k: v for k, v in rodar(sql, f"mut_{i}", caso).items() if v != "ok"}
+            for _ in range(3):
+                falhos = {k: v for k, v in rodar(sql, f"mut_{i}", caso).items() if v != "ok"}
+                if AMBIENTE not in falhos.get(caso, ""):
+                    break
+            return nome, caso, falhos
 
         with ThreadPoolExecutor(4) as fila:
             saida = list(fila.map(um, enumerate(trocas)))
         for nome, caso, falhos in saida:
-            if caso not in falhos:
+            if AMBIENTE in falhos.get(caso, ""):
+                print(f"  SEM VEREDITO no {caso}: {nome} ({AMBIENTE})")
+            elif caso not in falhos:
                 print(f"  MUTANTE VIVO no {caso}: {nome} ({falhos or 'nada falhou'})")
             elif "-v" in resto:
                 print(f"  morreu no {caso}: {nome}: {falhos[caso][:160]}")
-        mortos = sum(caso in falhos for _, caso, falhos in saida)
+        mortos = sum(caso in falhos and AMBIENTE not in falhos[caso] for _, caso, falhos in saida)
         if trocas:
             print(f"mutantes da saas_coleta_2: {mortos} de {len(trocas)} mortos, cada um no caso esperado")
         return 0 if mortos == len(trocas) else 1

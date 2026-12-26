@@ -83,6 +83,14 @@ begin
   return j;
 end $$;
 
+create function teste.envia(p jsonb, c jsonb, p_id text, p_custo numeric) returns void language plpgsql as $$
+begin
+  perform teste.papel('coleta_robo');
+  perform coleta_interno.registrar_envio((c ->> 'chamada')::bigint, (p ->> 'token')::uuid, p_id, p_custo);
+  perform teste.dono();
+end $$;
+create function teste.beta() returns void language sql as $$ update coleta.config set fornecedor_de_busca = 'beta' $$;
+
 -- pega uma tarefa, abre a chamada e fecha: uma volta inteira do robô
 create function teste.volta(p_robo text, p_resultado text, p_custo numeric, p_itens jsonb default '[]', p_tem_mais boolean default false,
   p_detalhe jsonb default '{}') returns jsonb language plpgsql as $$
@@ -114,11 +122,12 @@ create function teste.gasto() returns numeric language sql as $$
   select coleta_interno.gasto_do_mes(coleta_interno.mes_de(clock_timestamp()));
 $$;
 
--- espera até 30 s a consulta dar verdadeiro; se não der, erro: seguir deixaria o caso passar sem a corrida
+-- espera até 2 min a consulta dar verdadeiro; se não der, erro: seguir deixaria o caso passar sem a corrida. O ensaio_2.py trata
+-- este erro como falha do ambiente, nunca como mutante morto
 create procedure teste.esperar(q text) language plpgsql as $$
 declare ok boolean;
 begin
-  for i in 1 .. 1500 loop
+  for i in 1 .. 6000 loop
     execute q into ok;
     if ok then return; end if;
     perform pg_sleep(0.02);
@@ -128,10 +137,12 @@ end $$;
 create table teste.cheguei (n int);
 create table teste.porteira (aberta boolean not null);
 insert into teste.porteira values (false);
--- alguém deste banco está esperando uma trava?
+-- alguém deste banco está esperando uma trava? Só com pg_locks: a lista de sessões (pg_stat_activity) fica guardada do primeiro uso até
+-- o fim da transação, e quem espera dentro de uma nunca veria a sessão que conectou depois. A espera por linha não diz o banco, mas a
+-- sessão que espera já segura a trava da tabela, que diz
 create function teste.presa() returns boolean language sql volatile as $$
-  select exists (select 1 from pg_locks l join pg_stat_get_activity(null) a on a.pid = l.pid
-                  where not l.granted and a.datid = (select oid from pg_database where datname = current_database()));
+  select exists (select 1 from pg_locks l join pg_locks m on m.pid = l.pid
+                  where not l.granted and m.database = (select oid from pg_database where datname = current_database()));
 $$;
 -- alguém deste banco segura esta trava de aviso?
 create function teste.aviso(p integer) returns boolean language sql volatile as $$
