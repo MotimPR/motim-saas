@@ -7,7 +7,7 @@ Em máquina cheia: MUTANTES_JUNTOS (padrão 6) e MUTANTES_PRAZO, em segundos por
 Teste que estoura o tempo não prova nada: pode ser só a máquina lenta. A rodada que passa do prazo e a que tem um teste
 parado no teto dele ("não terminou em") contam como NÃO RODOU, nunca como mutante morto, e fazem sair 1. A exceção são os
 mutantes de ESPERA, em que ficar parado é o próprio defeito: esses só contam como mortos se, logo depois, na mesma pasta e
-sem a troca, o mesmo teste passar.
+sem a troca, o mesmo teste passar. Quem saiu como NÃO RODOU roda de novo no fim, um por vez, até 2 vezes: vale a mesma regra.
 """
 
 import os
@@ -29,9 +29,15 @@ PRAZO = int(os.environ.get("MUTANTES_PRAZO", "60"))
 # rodar em partes numa máquina cheia. Sem ela, roda tudo, que é o que vale como prova.
 SO = os.environ.get("MUTANTES_SO")
 PAROU = "TETO DO TESTE: não terminou em"  # o que o emTempo dos testes escreve no stderr
-# A troca tira o prazo ou o cancelamento, e sem ele o teste fica esperando.
+# Os mutantes em que ficar parado é o próprio defeito. Visto em 26/12: pararam nas 3 rodadas, também sozinhos na máquina.
 ESPERA = {
-    "sem prazo", "desligamento não acha a pergunta", "chamada ao HubSpot sem prazo",
+    # a troca tira o prazo, o cancelamento ou o aviso de desligamento, e o teste espera por algo que não vem
+    "sem prazo", "desligamento não acha a pergunta", "sem aviso de desligamento", "chamada ao HubSpot sem prazo",
+    "histórico sem o prazo da pergunta", "fila sem o prazo da pergunta", "prazo não chega ao SDK",
+    "gravação sem prazo", "gravação sem prazo, na tela", "tentativa passa do teto",
+    # a troca faz a gravação insistir: cada tentativa a mais gasta o prazo dela e até 2 s de fechamento, e as três juntas
+    # passam dos 5 s do teste
+    "repete depois do teto", "o driver reconecta em laço", "conexão pelo driver, sem o nosso limite",
 }
 # (nome, arquivo, início do nome do teste, de, para)
 TROCAS = [
@@ -355,9 +361,9 @@ def main():
             print(saida[-3000:])
             return 1
 
-        def um(x):
+        def um(x, vez=0):
             i, (nome, arquivo, teste, de, para) = x
-            pasta = copia(f"m{i}")
+            pasta = copia(f"m{i}_{vez}")
             alvo = pasta / "cockpit-chat" / arquivo
             s = alvo.read_bytes().decode("utf-8").replace("\r\n", "\n")
             if s.count(de) != 1:
@@ -366,7 +372,15 @@ def main():
             return veredito(nome, teste, lambda f: suite(pasta, f), lambda: alvo.write_bytes(s.encode("utf-8")))
 
         with ThreadPoolExecutor(JUNTOS) as fila:
-            vivos = [v for v in fila.map(um, enumerate(trocas)) if v]  # os vivos e os que não rodaram
+            saiu = list(fila.map(um, enumerate(trocas)))
+        de_novo = [i for i, v in enumerate(saiu) if v and v.startswith("  NÃO RODOU")]
+        for i in de_novo:  # sem disputar a máquina com os outros mutantes
+            for vez in (1, 2):
+                if saiu[i] and saiu[i].startswith("  NÃO RODOU"):
+                    saiu[i] = um((i, trocas[i]), vez)
+        if de_novo:
+            print(f"rodaram de novo, um por vez: {len(de_novo)} ({'; '.join(trocas[i][0] for i in de_novo)})")
+        vivos = [v for v in saiu if v]  # os vivos e os que não rodaram
         parte = f" (só {len(trocas)} dos {len(TROCAS)}: MUTANTES_SO={SO})" if SO else ""
         print("\n".join([*vivos, f"mutantes da cockpit-chat: {len(trocas) - len(vivos)} de {len(trocas)} mortos, cada um no teste esperado{parte}"]))
         return 1 if vivos else 0
