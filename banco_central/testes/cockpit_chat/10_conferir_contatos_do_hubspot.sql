@@ -9,7 +9,7 @@
 --   p1  só com a pergunta aberta, de quem chama e não mascarada: a de outra pessoa do time, a fechada, a mascarada, a que
 --       não existe e a nula dão zero linhas; a aberta há mais de 3 minutos também (a de 2 minutos ainda serve)
 --   f1  formato: o que não é lista, mais de 1.000, item que não é objeto, campo a mais, id que não é só dígito, listas que
---       não são listas, mais de 10 itens, item que não é texto, texto longo, id repetido e bloqueado que falta ou não é
+--       não são listas, mais de 50 e-mails ou 10 perfis, item que não é texto, texto longo, id repetido e bloqueado que falta ou não é
 --       booleano dão 22023; 1.000 passam
 --   c1  casa com a pessoa do banco pelo id do HubSpot (gravado na pessoa ou na chave hubspot:), pelo e-mail (de contatos
 --       e da chave, com maiúscula, espaço, mailto e nome antes) e pelo perfil (a chave, a chave linkedin_md5: do perfil
@@ -23,12 +23,19 @@
 --   b7  histórico com bloqueio, sem pessoa no banco: pelo e-mail, pelo id e pelo perfil; sem bloqueio, passa
 --   b8  inscrição com "não quero" pela chave de contato, sem pessoa; resposta excluída ou outra resposta não bloqueia
 --   b9  endereço de LinkedIn que não é um perfil: bloqueada; em branco não conta
+--   b10 o endereço dobrado do HubSpot (/in/http://.../in/<slug>) vale pelo de dentro, no contato e no perfil gravado: o livre
+--       e o de pessoa do banco podem, o bloqueado no histórico e o que tem uma página de empresa dentro não. Igual com a
+--       chave quebrada (linkedin:http%3a) no histórico e sem ela. O slug torto (endereço codificado, ponto, vírgula, letra
+--       comum codificada, invisível) bloqueia e não casa com ninguém
 --   d1  o contato que veio com bloqueado: true sai bloqueada, casando com uma pessoa, com nenhuma ou com duas
 --   d2  dois cadastros da mesma pessoa na chamada, um bloqueado: o outro também sai, sem nome, cargo nem empresa. Um por
 --       motivo: sinal, lápide (versões 1 e 0), histórico (id, e-mail e perfil), "não quero" e LinkedIn que não é perfil.
 --       O outro sozinho na chamada pode: o banco só enxerga a chamada
 --   d3  basta uma pessoa em comum: o bloqueado casa com duas, e sai quem casa com qualquer uma delas
 --   d4  um nível só: quem saiu por causa do bloqueado não tira um terceiro; contato de outra pessoa segue pode
+--   d5  a chave em comum (e-mail ou perfil) que não é de ninguém do banco também liga dois cadastros: um por motivo, com o
+--       outro cadastro casando com uma pessoa e com ninguém. Um nível só; e dois endereços dobrados de pessoas diferentes
+--       não se ligam
 --   n1  o contato bloqueado não muda quem NÃO divide pessoa com ele: os outros contatos e as contagens saem iguais com
 --       ele e sem ele
 --   l1  a resposta da lápide é a da banco_central.tem_lapide e a da lapide_contem, contato a contato
@@ -36,8 +43,8 @@
 --   l3  400 lápides e 300 contatos: o segredo é lido uma vez por contato (a tem_lapide lê uma vez por lápide)
 --   l4  a escala: 1.000 contatos, com 10 e-mails e 4 perfis cada um, sobre massa inventada do tamanho da produção. O
 --       resultado é o esperado, contato a contato: o bloqueado, o outro cadastro dele, quem pode e quem não tem par
---   l5  o plano dessa mesma consulta: a lista de bloqueados e a leitura por contato são calculadas uma vez só. Quem o lê é
---       o ensaio_10.py; aqui só se liga o auto_explain. O tempo sai como medida, e não como prova: com a máquina cheia ele
+--   l5  o plano dessa mesma consulta: a lista de bloqueados e a leitura por contato são calculadas uma vez só, e nenhuma
+--       tabela é varrida inteira mais de uma vez. Quem o lê é o ensaio_10.py; aqui só se liga o auto_explain. O tempo sai como medida, e não como prova: com a máquina cheia ele
 --       varia dez vezes
 -- O l4 e o l5 só rodam com a variável escala = 1.
 begin;
@@ -136,6 +143,8 @@ insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url,
   ('hubspot:9300', 'SENTINELA N', null, null, null, null),                                                 -- a chave é o id do HubSpot
   ('linkedin_md5:' || md5('linkedin:sentinela-%e2%9c%8a-no-banco'), 'SENTINELA O', null, null, null, null),   -- perfil com símbolo
   ('salesnav:inventado-p', 'SENTINELA P', null, null, 'HTTPS://WWW.LINKEDIN.COM/IN/Sentinela-P', null),  -- perfil gravado em maiúsculas
+  ('salesnav:inventado-q', 'SENTINELA Q', null, null, 'HTTPS://WWW.LINKEDIN.COM/IN/HTTPS://WWW.LINKEDIN.COM/IN/Sentinela-Q/', null),  -- perfil gravado dobrado
+  ('linkedin:http%3a%2f%2fwww.linkedin.com%2fin%2fsentinela-x', 'SENTINELA T', null, null, null, null),   -- chave torta: ninguém casa com ela pelo perfil
   -- a R e a S nunca são bloqueadas; cada uma tem perfil e e-mail, para dois cadastros casarem por chaves diferentes (d2 a d4)
   ('linkedin:sentinela-r', 'SENTINELA R', 'SENTINELA cargo R', (select id from banco_central.empresas where chave = 'nome:sentinela empresa'), null, null),
   ('linkedin:sentinela-s', 'SENTINELA S', null, null, null, null);
@@ -147,7 +156,8 @@ insert into banco_central.contatos (pessoa_id, tipo, valor, origem, status) valu
   (pg_temp.pes('J'), 'email', 'j.par@exemplo.test', 'inventada', 'verified'),
   (pg_temp.pes('L'), 'email', 'l.par@exemplo.test', 'inventada', 'verified'),
   (pg_temp.pes('R'), 'email', 'r.par@exemplo.test', 'inventada', 'verified'),
-  (pg_temp.pes('S'), 'email', 's.par@exemplo.test', 'inventada', 'verified');
+  (pg_temp.pes('S'), 'email', 's.par@exemplo.test', 'inventada', 'verified'),
+  (pg_temp.pes('T'), 'email', 't.par@exemplo.test', 'inventada', 'verified');
 insert into banco_central.estrategias (codigo, nome, situacao) values ('E-UM', 'SENTINELA', 'em_andamento');
 insert into banco_central.cadencias (estrategia_id, codigo, nome, quem_envia, situacao)
   select id, 'C-E-UM', 'SENTINELA', 'SENTINELA', 'em_andamento' from banco_central.estrategias where codigo = 'E-UM';
@@ -224,7 +234,7 @@ from unnest(array[
 select pg_temp.ok('f1', pg_temp.erro(:ana, 'authenticated', format('select * from cockpit.conferir_contatos_do_hubspot(%s, %L)', (select q from aberta), c)) = '22023', left(c, 80))
 from (values
   ((select jsonb_agg(pg_temp.ct(i::text)) from generate_series(1, 1001) i)::text),
-  (jsonb_build_array(pg_temp.ct('1', (select array_agg('e' || i || '@exemplo.test') from generate_series(1, 11) i)))::text),
+  (jsonb_build_array(pg_temp.ct('1', (select array_agg('e' || i || '@exemplo.test') from generate_series(1, 51) i)))::text),
   (jsonb_build_array(pg_temp.ct('1', '{}', (select array_agg('https://www.linkedin.com/in/sentinela-' || i) from generate_series(1, 11) i)))::text),
   (jsonb_build_array(pg_temp.ct('1', array[repeat('e', 501)]))::text),
   (jsonb_build_array(pg_temp.ct('1', '{}', array[repeat('l', 501)]))::text)) v(c);
@@ -233,7 +243,7 @@ declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; q bigint := (select 
 begin
   -- a chamada sem o formato certo, de quem não é membro, não chega nem ao erro de formato
   perform pg_temp.ok('g2', pg_temp.conf('00000000-0000-4000-8000-0000000000f1', q, '"texto"') is null, 'não membro recebeu o erro de formato');
-  j := pg_temp.conf(ana, q, (select jsonb_agg(pg_temp.ct(i::text, (select array_agg('e' || i || '.' || k || '@exemplo.test') from generate_series(1, 10) k),
+  j := pg_temp.conf(ana, q, (select jsonb_agg(pg_temp.ct(i::text, (select array_agg('e' || i || '.' || k || '@exemplo.test') from generate_series(1, case when i = 1001 then 50 else 10 end) k),
                                                          (select array_agg('https://www.linkedin.com/in/sentinela-' || i || '-' || k) from generate_series(1, 10) k)))
                                 from generate_series(1001, 2000) i));
   perform pg_temp.ok('f1', jsonb_array_length(j -> 'contatos') = 1000 and j #>> '{casamento,sem_par}' = '1000', '1.000 contatos cheios: ' || left(j::text, 200));
@@ -374,7 +384,49 @@ begin
   perform pg_temp.ok('b9', pg_temp.sit(pg_temp.ct('9001', '{}', array['  ', 'https://www.linkedin.com/in/sentinela-a'])) = 'pode', 'o endereço em branco bloqueou');
 end $$;
 
--- b6 e l1: a lápide. As chaves com lápide não são de ninguém do banco (a pessoa apagada não existe mais)
+-- b10: o endereço dobrado e o slug torto. A C (e-mail) e a B (perfil) podem; o perfil sentinela-hist tem bloqueio no
+-- histórico (b7). Os casos rodam duas vezes: sem a chave quebrada no histórico e com ela, com bloqueio de outras pessoas
+create function pg_temp.dob(p text) returns text language sql as $$ select 'https://www.linkedin.com/in/' || p $$;
+do $$
+declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; q bigint := (select q from aberta); j jsonb; r record; volta text; c text[] := array['c.par@exemplo.test'];
+begin
+  foreach volta in array array['sem a chave quebrada no histórico', 'com a chave quebrada no histórico'] loop
+    if volta like 'com %' then
+      insert into banco_central.historico_contatos (fonte, id_na_fonte, chave_linkedin, emails, bloqueio) values
+        ('rd_station', 'inventado-q1', 'linkedin:http%3a', array['quebrada.um@exemplo.test'], 'recusou_comunicacao'), ('rd_station', 'inventado-q2', 'linkedin:https%3a', array['quebrada.dois@exemplo.test'], 'recusou_comunicacao');
+    end if;
+    for r in select * from (values
+      -- as quatro linhas da tabela, com http e com https
+      ('livre, http', c, 'http://www.linkedin.com/in/sentinela-dobrada', 'SENTINELA C'), ('livre, https', c, 'https://www.linkedin.com/in/sentinela-dobrada/', 'SENTINELA C'),
+      ('do banco, http', '{}', 'http://www.linkedin.com/in/sentinela-b', 'SENTINELA B'), ('do banco, https', '{}', 'https://br.linkedin.com/in/Sentinela-B/?x=1', 'SENTINELA B'),
+      ('do banco, em maiúsculas', '{}', 'HTTP://WWW.LINKEDIN.COM/IN/SENTINELA-B', 'SENTINELA B'),
+      ('do banco, dobrado duas vezes', '{}', 'http://www.linkedin.com/in/https://www.linkedin.com/in/sentinela-b', 'SENTINELA B'),
+      ('bloqueado no histórico, http', c, 'http://www.linkedin.com/in/sentinela-hist', null), ('bloqueado no histórico, https', c, 'https://www.linkedin.com/in/sentinela-hist', null),
+      ('página de empresa dentro, http', c, 'http://www.linkedin.com/company/sentinela', null), ('página de empresa dentro, https', c, 'https://www.linkedin.com/company/sentinela', null),
+      -- o perfil gravado dobrado casa com o contato, simples ou dobrado
+      ('perfil gravado dobrado', '{}', 'sentinela-q', 'SENTINELA Q'), ('perfil gravado dobrado, contato também', '{}', 'http://www.linkedin.com/in/sentinela-q', 'SENTINELA Q'),
+      -- o slug torto não é perfil. O contato é a C pelo e-mail: sem a trava, sairia com o nome
+      ('dobrado com %3A', c, 'https%3A//www.linkedin.com/in/sentinela-b', null), ('dobrado todo codificado', c, 'http%3A%2F%2Fwww.linkedin.com%2Fin%2Fsentinela-b', null),
+      ('dobrado sem o http', c, 'www.linkedin.com/in/sentinela-b', null), ('com vírgula', c, 'sentinela-b,', null), ('hífen codificado', c, 'sentinela%2Db', null),
+      ('% solto', c, 'sentinela-b%', null), ('espaço que não quebra', c, 'sentinela-b%C2%A0', null), ('hífen invisível', c, 'sentinela%C2%ADb', null), ('controle', c, 'sentinela-b%C2%85', null),
+      ('espaço de largura zero', c, 'sentinela-b%E2%80%8B', null), ('marca de direção', c, 'sentinela-b%E2%80%8E', null), ('fim de direção', c, 'sentinela-b%E2%80%AC', null),
+      ('juntador de palavra', c, 'sentinela-b%E2%81%A0', null), ('espaço largo', c, 'sentinela-b%E3%80%80', null), ('BOM', c, 'sentinela-b%EF%BB%BF', null), ('juntador de emoji no fim', c, 'sentinela-b%E2%80%8D', null),
+      -- os controles: acento, outro alfabeto, sublinhado, símbolo, e o emoji que leva um juntador no meio
+      ('acento', c, 'josé-sentinela-2', 'SENTINELA C'), ('outro alfabeto', c, '%D0%B0%D0%BD%D0%BD%D0%B0', 'SENTINELA C'), ('sublinhado', c, 'sentinela_2', 'SENTINELA C'),
+      ('emoji com juntador', c, 'sentinela-%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB', 'SENTINELA C'), ('emoji com variação no fim', c, 'sentinela-%E2%9D%A4%EF%B8%8F', 'SENTINELA C')) v(tipo, emails, perfil, nome) loop
+      j := pg_temp.um(pg_temp.ct('74', r.emails, array[pg_temp.dob(r.perfil)]));
+      perform pg_temp.ok('b10', j ->> 'situacao' = case when r.nome is null then 'bloqueada' else 'pode' end and j #>> '{pessoa,nome}' is not distinct from r.nome, format('%s, %s: %s', r.tipo, volta, j));
+    end loop;
+    -- o slug torto não casa nem com quem tem a mesma chave torta (a T): o contato 75 sai, e a T, que veio pelo e-mail, fica
+    j := pg_temp.conf(ana, q, jsonb_build_array(pg_temp.ct('75', '{}', array[pg_temp.dob('http%3A%2F%2Fwww.linkedin.com%2Fin%2Fsentinela-x')]), pg_temp.ct('76', array['t.par@exemplo.test'])));
+    perform pg_temp.ok('b10', j #> '{contatos,0}' = '{"id": "75", "situacao": "bloqueada"}' and j #>> '{contatos,1,pessoa,nome}' = 'SENTINELA T', format('o slug torto casou com a chave torta, %s: %s', volta, j));
+  end loop;
+  -- quem está bloqueado na linha quebrada continua bloqueado pelo e-mail dela
+  perform pg_temp.ok('b10', pg_temp.sit(pg_temp.ct('77', array['quebrada.um@exemplo.test'], array[pg_temp.dob('http://www.linkedin.com/in/sentinela-dona')])) = 'bloqueada', 'o dono da linha quebrada, pelo e-mail');
+end $$;
+
+-- b6 e l1: a lápide. As chaves com lápide não são de ninguém do banco (a pessoa apagada não existe mais), e quem não tem
+-- lápide não divide chave com quem tem: dividindo, sairia também (d5)
 insert into banco_central.lapides (chave_hash, motivo, versao_hash)
 select h, 'eliminacao_lgpd', 1 from unnest(banco_central.hashes_lapide(array[
   'email:apagada@exemplo.test', 'linkedin:sentinela-apagada', 'hubspot:9100', 'linkedin:jo%c3%a3o-apagado',
@@ -393,7 +445,7 @@ insert into lap values
   ('85', array['antiga@exemplo.test'], '{}', array['email:antiga@exemplo.test'], true),
   ('86', '{}', array['https://www.linkedin.com/in/sentinela-antiga'], array['linkedin:sentinela-antiga'], true),
   ('87', array['viva@exemplo.test', 'apagada@exemplo.test'], array['https://www.linkedin.com/in/sentinela-viva'], array['email:viva@exemplo.test', 'email:apagada@exemplo.test', 'linkedin:sentinela-viva'], true),
-  ('88', array['viva@exemplo.test'], array['https://www.linkedin.com/in/sentinela-viva'], array['email:viva@exemplo.test', 'linkedin:sentinela-viva'], false),
+  ('88', array['viva.2@exemplo.test'], array['https://www.linkedin.com/in/sentinela-viva-2'], array['email:viva.2@exemplo.test', 'linkedin:sentinela-viva-2'], false),
   ('9101', '{}', '{}', array['hubspot:9101'], false),
   ('89', array['apagada@exemplo.test.br'], array['https://www.linkedin.com/in/sentinela-apagada-2'], array['email:apagada@exemplo.test.br', 'linkedin:sentinela-apagada-2'], false),
   ('90', array['antiga2@exemplo.test'], array['https://www.linkedin.com/in/sentinela-✊-viva'], array['email:antiga2@exemplo.test', 'linkedin:sentinela-✊-viva'], false);
@@ -496,6 +548,51 @@ begin
   perform pg_temp.ok('d4', j -> 'casamento' = '{"por_hubspot_id": 0, "por_email": 2, "por_linkedin": 0, "por_email_e_linkedin": 0, "sem_par": 1, "mais_de_uma_pessoa": 0}', 'contagens: ' || (j -> 'casamento')::text);
 end $$;
 
+-- d5: a chave em comum que não é de ninguém do banco. O cb não casa com pessoa nenhuma: o que liga os cadastros é só o
+-- e-mail fora.comum ou o perfil sentinela-fora, escrito de um jeito em cada um. O c1 é também a R, por outra chave; o c2
+-- não é ninguém
+do $$
+declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; q bigint := (select q from aberta); j jsonb; r record;
+  zero jsonb := '{"por_hubspot_id": 0, "por_email": 0, "por_linkedin": 0, "por_email_e_linkedin": 0, "sem_par": 0, "mais_de_uma_pessoa": 0}';
+  pf text[] := array['https://www.linkedin.com/in/sentinela-fora']; pf2 text[] := array['https://br.linkedin.com/in/Sentinela-Fora/?x=1'];
+  em text[] := array['fora.comum@exemplo.test']; em2 text[] := array['Fora Inventada <Fora.Comum@Exemplo.test>'];
+  c1p jsonb := pg_temp.ct('602', array['r.par@exemplo.test'], pf2); c2p jsonb := pg_temp.ct('603', '{}', pf2);
+  c1e jsonb := pg_temp.ct('602', em2, array['https://www.linkedin.com/in/sentinela-r']); c2e jsonb := pg_temp.ct('603', em2);
+begin
+  for r in select * from (values
+    ('sinal, pelo perfil', pg_temp.ct('601', '{}', pf, true), pg_temp.ct('601', '{}', pf), c1p, c2p),
+    ('sinal, pelo e-mail', pg_temp.ct('601', em, '{}', true), pg_temp.ct('601', em), c1e, c2e),
+    ('sinal, pelo perfil dobrado', pg_temp.ct('601', '{}', array[pg_temp.dob('http://www.linkedin.com/in/sentinela-fora')], true), pg_temp.ct('601', '{}', pf), c1p, c2p),
+    ('lápide da versão 1', pg_temp.ct('601', array['apagada@exemplo.test'], pf), pg_temp.ct('601', '{}', pf), c1p, c2p),
+    ('lápide da versão 0', pg_temp.ct('601', array['antiga@exemplo.test'], pf), pg_temp.ct('601', '{}', pf), c1p, c2p),
+    ('histórico pelo id do HubSpot', pg_temp.ct('9200', '{}', pf), pg_temp.ct('601', '{}', pf), c1p, c2p),
+    ('histórico pelo e-mail', pg_temp.ct('601', array['hist.bloq@exemplo.test'], pf), pg_temp.ct('601', '{}', pf), c1p, c2p),
+    ('histórico pelo perfil', pg_temp.ct('601', em, array['https://www.linkedin.com/in/sentinela-hist']), pg_temp.ct('601', em), c1e, c2e),
+    ('não quero numa inscrição', pg_temp.ct('601', array['nao.quero@exemplo.test'], pf), pg_temp.ct('601', '{}', pf), c1p, c2p),
+    ('LinkedIn que não é perfil', pg_temp.ct('601', em, array['https://www.linkedin.com/company/sentinela']), pg_temp.ct('601', em), c1e, c2e)) v(tipo, cb, livre, c1, c2) loop
+    -- o controle: os três sem o motivo. O c1 é a R, os outros não são ninguém
+    j := pg_temp.conf(ana, q, jsonb_build_array(r.livre, r.c1, r.c2));
+    perform pg_temp.ok('d5', (select array_agg(x ->> 'situacao' order by n) from jsonb_array_elements(j -> 'contatos') with ordinality t(x, n)) = array['sem_par', 'pode', 'sem_par']
+      and j #>> '{contatos,1,pessoa,nome}' = 'SENTINELA R', r.tipo || ', sem o motivo: ' || j::text);
+    -- com o motivo, saem os três, em qualquer ordem, sem nome e sem contagem
+    j := pg_temp.conf(ana, q, jsonb_build_array(r.cb, r.c1, r.c2));
+    perform pg_temp.ok('d5', j = jsonb_build_object('casamento', zero, 'contatos', jsonb_build_array(jsonb_build_object('id', r.cb ->> 'id', 'situacao', 'bloqueada'),
+      '{"id": "602", "situacao": "bloqueada"}'::jsonb, '{"id": "603", "situacao": "bloqueada"}'::jsonb)), r.tipo || ': ' || j::text);
+    j := pg_temp.conf(ana, q, jsonb_build_array(r.c2, r.c1, r.cb));
+    perform pg_temp.ok('d5', j -> 'casamento' = zero and j::text !~ 'SENTINELA', r.tipo || ', com o bloqueado por último: ' || j::text);
+  end loop;
+
+  -- um nível só, como no d4. O 612 sai pela chave que divide com o 611. O 613 divide com o 612 a pessoa R, e o 614, outra
+  -- chave: ficam. O 615 não divide nada
+  j := pg_temp.conf(ana, q, jsonb_build_array(pg_temp.ct('611', '{}', pf, true), pg_temp.ct('612', array['r.par@exemplo.test', 'fora.dois@exemplo.test'], pf),
+    pg_temp.ct('613', '{}', array['https://www.linkedin.com/in/sentinela-r']), pg_temp.ct('614', array['fora.dois@exemplo.test']), pg_temp.ct('615', array['c.par@exemplo.test'])));
+  perform pg_temp.ok('d5', (select array_agg(x ->> 'situacao' order by n) from jsonb_array_elements(j -> 'contatos') with ordinality t(x, n)) = array['bloqueada', 'bloqueada', 'pode', 'sem_par', 'pode'], 'um nível só: ' || j::text);
+  -- duas pessoas diferentes, as duas com o endereço dobrado: o começo igual não é chave em comum
+  j := pg_temp.conf(ana, q, jsonb_build_array(pg_temp.ct('616', '{}', array[pg_temp.dob('http://www.linkedin.com/in/sentinela-uma')], true),
+    pg_temp.ct('617', array['c.par@exemplo.test'], array[pg_temp.dob('http://www.linkedin.com/in/sentinela-outra')])));
+  perform pg_temp.ok('d5', j #>> '{contatos,0,situacao}' = 'bloqueada' and j #>> '{contatos,1,pessoa,nome}' = 'SENTINELA C', 'dois dobrados de pessoas diferentes: ' || j::text);
+end $$;
+
 -- n1: não interferência. O contato bloqueado, de cada tipo, no meio da lista: quem não divide pessoa com ele sai igual,
 -- byte a byte. O resto casa com A, C, ninguém e J mais B; os bloqueados, com F, G, H, I, L mais K, R, R mais S ou
 -- ninguém: nenhuma pessoa em comum. Quem divide pessoa com o bloqueado está no d2 e no d3
@@ -552,52 +649,55 @@ begin
   insert into notas values ('escala', format('%s lápides da versão 1, 300 contatos com 5 chaves: %s ms e %s leituras do segredo; a tem_lapide leu o segredo %s vezes para 1 contato', n_lapides, ms, l1 - l0, l2 - l1));
 end $$;
 
--- l4 e l5: a escala, sobre massa inventada com o volume das tabelas de produção em 26/12/2026 (só as contagens vieram de
--- lá): 6.807 pessoas, 1.211 e-mails, 11.304 no histórico (558 com bloqueio), 5.327 empresas, 384 inscrições e 128 respostas
+-- l4 e l5: a escala, sobre massa inventada na ordem de grandeza das tabelas de produção, em números redondos
 \if :escala
 -- A massa entra sem os gatilhos: com as lápides do l3 no banco, o que barra lápide refaz o hash de cada linha para cada
 -- lápide, e a montagem levava minutos. Depois dela, o índice de e-mails junta os pendentes, como o autovacuum faz em
 -- produção: sem isso, cada busca relê a fila inteira de pendentes.
 set local session_replication_role = replica;
-insert into banco_central.empresas (chave, nome) select 'nome:massa ' || i, 'SENTINELA massa ' || i from generate_series(1, 5327) i;
+insert into banco_central.empresas (chave, nome) select 'nome:massa ' || i, 'SENTINELA massa ' || i from generate_series(1, 5500) i;
 insert into banco_central.pessoas (chave, nome, cargo, empresa_id, linkedin_url, hubspot_id)
-select case when i <= 6767 then 'linkedin:massa-' || i else 'salesnav:massa-' || i end, 'SENTINELA massa ' || i, 'SENTINELA cargo',
-       (select min(id) from banco_central.empresas where chave like 'nome:massa %') + i % 5327,
-       case when i > 6767 then 'https://www.linkedin.com/in/massa-nav-' || i end, case when i <= 5 then (20000000 + i)::text end
-from generate_series(1, 6807) i;
+select case when i <= 6960 then 'linkedin:massa-' || i else 'salesnav:massa-' || i end, 'SENTINELA massa ' || i, 'SENTINELA cargo',
+       (select min(id) from banco_central.empresas where chave like 'nome:massa %') + i % 5500,
+       case when i > 6960 then 'https://www.linkedin.com/in/massa-nav-' || i end, case when i <= 5 then (20000000 + i)::text end
+from generate_series(1, 7000) i;
 create temp table massa as select id, split_part(nome, ' ', 3)::int i from banco_central.pessoas where nome like 'SENTINELA massa %';
 insert into banco_central.contatos (pessoa_id, tipo, valor, origem, status)
 select m.id, 'email', case when k = 1 then 'massa.' || m.i else 'massa.b.' || m.i end || '@exemplo.test', 'inventada', 'verified'
-from massa m, generate_series(1, 2) k where m.i <= 1006 and (k = 1 or m.i <= 205);
--- uma linha com bloqueio a cada 20, até 558. As 30 primeiras delas são de pessoas do banco: 5 estão entre os contatos
+from massa m, generate_series(1, 2) k where m.i <= 1000 and (k = 1 or m.i <= 200);
+-- uma linha com bloqueio a cada 20. As 30 primeiras delas são de pessoas do banco: 5 estão entre os contatos
 insert into banco_central.historico_contatos (fonte, id_na_fonte, chave_linkedin, emails, hubspot_id, bloqueio)
 select 'apollo', 'massa-' || j,
        case when j % 20 = 0 and j <= 100 then 'linkedin:massa-' || (490 + j / 20) when j % 20 = 0 and j <= 600 then 'linkedin:massa-' || (6000 + j / 20)
-            when j <= 4878 then 'linkedin:hist-' || j end,
-       case when j > 10928 then '{}' when j <= 1364 then array['hist.' || j || '@exemplo.test', 'hist.b.' || j || '@exemplo.test'] else array['hist.' || j || '@exemplo.test'] end,
-       case when j % 27 < 5 then (30000000 + j)::text end, case when j % 20 = 0 and j <= 11160 then 'descadastro' end
-from generate_series(1, 11304) j;
+            when j <= 5000 then 'linkedin:hist-' || j end,
+       case when j > 11000 then '{}' when j <= 1400 then array['hist.' || j || '@exemplo.test', 'hist.b.' || j || '@exemplo.test'] else array['hist.' || j || '@exemplo.test'] end,
+       case when j % 27 < 5 then (30000000 + j)::text end, case when j % 20 = 0 then 'descadastro' end
+from generate_series(1, 11500) j;
 insert into banco_central.inscricoes (cadencia_id, pessoa_id, chave_contato, andamento)
-select c.id, case when m.i <= 5374 then m.id end, 'linkedin:massa-inscricao-' || m.i, 'Em trabalho' from banco_central.cadencias c, massa m where c.codigo = 'C-E-UM' and m.i between 5001 and 5384;
+select c.id, case when m.i <= 5390 then m.id end, 'linkedin:massa-inscricao-' || m.i, 'Em trabalho' from banco_central.cadencias c, massa m where c.codigo = 'C-E-UM' and m.i between 5001 and 5400;
 insert into banco_central.respostas (inscricao_id, recebida_em, tipo, interesse)
 select x.id, now(), 'humana', case when x.n <= 6 then 'nao' else 'interessado' end
-from (select id, row_number() over (order by id) n from banco_central.inscricoes where chave_contato like 'linkedin:massa-inscricao-%') x where x.n <= 128;
+from (select id, row_number() over (order by id) n from banco_central.inscricoes where chave_contato like 'linkedin:massa-inscricao-%') x where x.n <= 130;
 set local session_replication_role = origin;
 select gin_clean_pending_list('banco_central.historico_contatos_emails') \g /dev/null
 analyze banco_central.empresas; analyze banco_central.pessoas; analyze banco_central.contatos; analyze banco_central.historico_contatos;
 analyze banco_central.inscricoes; analyze banco_central.respostas; analyze banco_central.lapides;
 
 -- Os contatos: 500 pessoas com dois cadastros cada uma. O primeiro cadastro casa pelo e-mail (e os 5 primeiros também
--- pelo id); o segundo, pelo perfil. As outras chaves (8 e-mails e 3 perfis) estão no histórico, sem bloqueio.
+-- pelo id); o segundo, pelo perfil. As outras chaves (8 e-mails e 3 perfis) estão no histórico, sem bloqueio, e cada uma é
+-- de um contato só: uma repetida ligaria pessoas diferentes. O par 481 não é de ninguém do banco e divide o perfil: o
+-- primeiro cadastro tem o sinal, e os dois saem.
+-- a linha n (a partir de 0) do histórico sem bloqueio: pula os múltiplos de 20
+create function pg_temp.livre(n bigint) returns bigint language sql as $$ select 20 * (n / 19) + n % 19 + 1 $$;
 create temp table escala as
-select i, p, i <= 500 primeiro, i <= 500 and p % 10 = 0 sinal, p between 481 and 489 sem_pessoa from (select i, (i - 1) % 500 + 1 p from generate_series(1, 1000) i) x;
+select i, p, i <= 500 primeiro, i <= 500 and (p % 10 = 0 or p = 481) sinal, p between 481 and 489 sem_pessoa from (select i, (i - 1) % 500 + 1 p from generate_series(1, 1000) i) x;
 create temp table escala_pedido as
 select jsonb_agg(pg_temp.ct((20000000 + e.i)::text,
     array[case when e.primeiro and not e.sem_pessoa then 'massa.' || e.p else 'so.hubspot.' || e.i end || '@exemplo.test',
           case when e.i = 151 then 'apagada@exemplo.test' else 'extra.' || e.i || '@exemplo.test' end]
-      || (select array_agg('hist.' || (20 * ((e.i * 8 + k) % 500) + 1 + k) || '@exemplo.test') from generate_series(1, 8) k),
-    array['https://www.linkedin.com/in/' || case when e.primeiro or e.sem_pessoa then 'so-hubspot-' || e.i else 'massa-' || e.p end]
-      || (select array_agg('https://www.linkedin.com/in/hist-' || (20 * ((e.i * 3 + k) % 240) + 1 + k)) from generate_series(1, 3) k),
+      || (select array_agg('hist.' || pg_temp.livre((e.i - 1) * 8 + k - 1) || '@exemplo.test') from generate_series(1, 8) k),
+    array['https://www.linkedin.com/in/' || case when e.p = 481 then 'so-hubspot-481' when e.primeiro or e.sem_pessoa then 'so-hubspot-' || e.i else 'massa-' || e.p end]
+      || (select array_agg('https://www.linkedin.com/in/hist-' || pg_temp.livre((e.i - 1) * 3 + k - 1)) from generate_series(1, 3) k),
     e.sinal) order by e.i) c from escala e;
 do $$
 declare ana uuid := '00000000-0000-4000-8000-0000000000a1'; q bigint := (select q from aberta); j jsonb; t0 timestamptz; ms numeric; erradas text;
@@ -605,15 +705,18 @@ begin
   t0 := clock_timestamp();
   j := pg_temp.conf(ana, q, (select c from escala_pedido));
   ms := round(extract(epoch from clock_timestamp() - t0) * 1000);
-  -- bloqueados: 50 com o sinal, os 5 pares de quem tem bloqueio no histórico, o da lápide, e o outro cadastro de cada um
+  perform pg_temp.ok('l4', (select count(*) = count(distinct x.v) + 1 from escala_pedido s, jsonb_array_elements(s.c) c, jsonb_array_elements_text(c -> 'emails' || (c -> 'linkedin')) x(v)), 'a massa repete chave entre contatos além do par 481');
+  perform pg_temp.ok('l4', (select count(*) from escala_pedido s, jsonb_array_elements(s.c) c, jsonb_array_elements_text(c -> 'emails') x(v) join banco_central.historico_contatos h on h.emails @> array[x.v]) = 8000
+    and (select count(*) from escala_pedido s, jsonb_array_elements(s.c) c, jsonb_array_elements_text(c -> 'linkedin') x(v) join banco_central.historico_contatos h on h.chave_linkedin = 'linkedin:' || split_part(x.v, '/in/', 2) where h.bloqueio is null) = 3000, 'a massa não acha as chaves no histórico');
+  -- bloqueados: 51 com o sinal, os 5 pares de quem tem bloqueio no histórico, o da lápide, e o outro cadastro de cada um
   select string_agg(format('%s: %s, esperava %s', e.i, x.c ->> 'situacao', w.s), '; ') into erradas
     from escala e
-    cross join lateral (select case when e.p % 10 = 0 or e.p between 491 and 495 or e.p = 151 then 'bloqueada' when e.sem_pessoa then 'sem_par' else 'pode' end s) w
+    cross join lateral (select case when e.p % 10 = 0 or e.p in (151, 481) or e.p between 491 and 495 then 'bloqueada' when e.sem_pessoa then 'sem_par' else 'pode' end s) w
     left join jsonb_array_elements(j -> 'contatos') with ordinality x(c, n) on x.n = e.i
    where x.c ->> 'id' is distinct from (20000000 + e.i)::text or x.c ->> 'situacao' is distinct from w.s
       or w.s = 'pode' and x.c #>> '{pessoa,nome}' is distinct from 'SENTINELA massa ' || e.p;
   perform pg_temp.ok('l4', jsonb_array_length(j -> 'contatos') = 1000 and erradas is null, 'contatos errados: ' || coalesce(erradas, 'faltou contato'));
-  perform pg_temp.ok('l4', j -> 'casamento' = '{"por_hubspot_id": 5, "por_email": 430, "por_linkedin": 435, "por_email_e_linkedin": 0, "sem_par": 18, "mais_de_uma_pessoa": 0}', 'contagens: ' || (j -> 'casamento')::text);
+  perform pg_temp.ok('l4', j -> 'casamento' = '{"por_hubspot_id": 5, "por_email": 430, "por_linkedin": 435, "por_email_e_linkedin": 0, "sem_par": 16, "mais_de_uma_pessoa": 0}', 'contagens: ' || (j -> 'casamento')::text);
   insert into notas values ('volume de produção', format('1.000 contatos com 10 e-mails e 4 perfis, %s pessoas em pessoas_bloqueadas(): %s ms', (select count(*) from cockpit.pessoas_bloqueadas()), ms));
 end $$;
 -- o plano da consulta de dentro da função, na mesma chamada: sai em NOTICE, em JSON, e o ensaio_10.py o confere (l5)

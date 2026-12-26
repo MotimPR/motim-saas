@@ -11,8 +11,9 @@ Os casos estão no 10_conferir_contatos_do_hubspot.sql. Aqui entram mais quatro 
       PRAZO_MS do atender.ts mais o TETO_GRAVACAO_MS do registro.ts), com 30 s de folga
   x1  a migração não muda nada que já existia: funções (corpo, dono e acesso), tabelas, visões, colunas, políticas e
       esquemas de cockpit, banco_central, saas e saas_chat são os mesmos antes e depois
-  l5  o plano da consulta, com 1.000 contatos e massa do tamanho da produção: cada passo roda uma vez, e nenhum roda por
-      contato. É o plano da função de verdade, que o auto_explain escreve; o tempo não é prova
+  l5  o plano da consulta, com 1.000 contatos e massa do tamanho da produção: cada passo é calculado uma vez, nenhum é
+      relido por contato e nenhuma tabela é varrida inteira mais de uma vez (buscar pelo índice a cada contato pode). É o
+      plano da função de verdade, que o auto_explain escreve; o tempo não é prova
   t   as travas: já aplicada (t1), sem a saas_chat_1 (t2), sem a cockpit_4 (t3), outro dono (t4), sem bypassrls (t5) e sem
       as funções da lápide (t6)
 Um mutante só conta como morto se a migração trocada aplicou, o ensaio rodou até o fim e o caso dito falhou. O que não
@@ -34,7 +35,7 @@ import ensaio_1 as e  # noqa: E402
 
 e.NOME = f"cockpit-10-ensaio-{os.getpid()}"
 PARTES = int(os.environ.get("PARTES", "3"))
-CASOS = "g1 g2 p1 j1 f1 c1 c2 c3 b1 b2 b3 b4 b5 b6 b7 b8 b9 d1 d2 d3 d4 n1 l1 l2 l3 l4 l5 x1".split()
+CASOS = "g1 g2 p1 j1 f1 c1 c2 c3 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 d1 d2 d3 d4 d5 n1 l1 l2 l3 l4 l5 x1".split()
 TRAVAS = "t1 t2 t3 t4 t5 t6".split()
 ESCALA = ("l4", "l5")
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or e.achar("cockpit_10_conferir_contatos_do_hubspot")).read_text(encoding="utf-8")
@@ -74,8 +75,16 @@ V1 = "    select h.n from hashes h cross join lateral unnest(h.v1) x(hash)\n    
 NAO = "where r.excluido_em is null and r.interesse = 'nao'),"
 CONTA = "count(*) filter (where not v.bloqueado and "
 # o motivo 7: o outro cadastro da mesma pessoa
-DIVIDE = "where k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)),"
-PROPAGA = "    select d.n from direto d\n    union\n    select k.n from casou k " + DIVIDE
+DIVIDE = "where k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)\n"
+PELA_PESSOA_EM_COMUM = "    select k.n from casou k " + DIVIDE + "    union\n"
+COMENTARIO = "    -- a chave em comum, mesmo que ela não seja de ninguém do banco\n"
+EM_COMUM = "where k.chave in (select k1.chave from direto d1 join c_chave k1 on k1.n = d1.n)),"
+PELA_CHAVE_EM_COMUM = "    union\n" + COMENTARIO + "    select k.n from c_chave k " + EM_COMUM
+# o endereço dobrado e o slug que não é de perfil
+DOBRADO = "regexp_replace(v #>> '{}', '^.*/in/(https?:)', '\\1', 'i')"
+GRAVADO = "regexp_replace(p.linkedin_url, '^.*/in/(https?:)', '\\1', 'i')"
+PERFIL = "'^([a-z0-9_-]|%[89a-f][0-9a-f])+$'"
+INVISIVEIS = "'%c2%([89]|a[0d])|%e2%80%(8[0-9abef]|a[89a-f]|8[cd]$)|%e2%81%(9f|a)|%e3%80%80|%ef%bb%bf'"
 JUNTA = "from c left join par q on q.n = c.n left join fora f on f.n = c.n)"
 VISTO = SQL.replace("\r\n", "\n")
 VISTO = VISTO[VISTO.index("  visto as materialized ("):VISTO.index("  select jsonb_build_object(\n    'contatos'")]
@@ -117,7 +126,8 @@ M = [
     ("id com espaço", "f1", "'^[0-9]{1,20}$'", "'^[0-9 ]{1,20}$'"),
     ("id repetido", "f1", "\n     or (select count(distinct c ->> 'id') from jsonb_array_elements(p_contatos) c) <> jsonb_array_length(p_contatos) then", " then"),
     ("lista faltando", "f1", "                         when jsonb_typeof(c -> 'emails') is distinct from 'array'\n                           or jsonb_typeof(c -> 'linkedin') is distinct from 'array' then true\n", ""),
-    ("11 e-mails", "f1", "jsonb_array_length(c -> 'emails') > 10", "jsonb_array_length(c -> 'emails') > 11"),
+    ("51 e-mails", "f1", "jsonb_array_length(c -> 'emails') > 50", "jsonb_array_length(c -> 'emails') > 51"),
+    ("só 49 e-mails", "f1", "jsonb_array_length(c -> 'emails') > 50", "jsonb_array_length(c -> 'emails') > 49"),
     ("11 perfis", "f1", "jsonb_array_length(c -> 'linkedin') > 10", "jsonb_array_length(c -> 'linkedin') > 11"),
     ("texto de 501 caracteres", "f1", "length(v #>> '{}') > 500", "length(v #>> '{}') > 501"),
     ("item que não é texto", "f1", "where jsonb_typeof(v) <> 'string' or length", "where length"),
@@ -133,15 +143,14 @@ M = [
     ("sem casar pelo e-mail da chave", "c1", "on lower(btrim(substr(p.chave, 7))) = e.email", "on false"),
     ("sem casar pelo perfil da chave", "c1", "join banco_central.pessoas p on p.chave = s.chave\n", "join banco_central.pessoas p on false\n"),
     ("sem casar pelo perfil gravado", "c1", "     where p.chave not like 'linkedin:%' and p.linkedin_url ~* '/in/'),", "     where false),"),
-    ("perfil gravado em maiúsculas não casa", "c1", "substring(p.linkedin_url from '(?i)/in/([^/?#[:space:]]+)')", "substring(p.linkedin_url from '/in/([^/?#[:space:]]+)')"),
+    ("perfil gravado em maiúsculas não casa", "c1", "from '(?i)/in/([^/?#[:space:]]+)')) = s.slug", "from '/in/([^/?#[:space:]]+)')) = s.slug"),
     ("perfil gravado em maiúsculas fica de fora", "c1", "and p.linkedin_url ~* '/in/'),", "and p.linkedin_url ~ '/in/'),"),
     ("sem casar pela chave do id do HubSpot", "c1", "     where k.chave like 'hubspot:%' or k.chave like 'linkedin_md5:%'", "     where k.chave like 'linkedin_md5:%'"),
     ("sem casar pela chave do perfil com símbolo", "c1", "     where k.chave like 'hubspot:%' or k.chave like 'linkedin_md5:%'", "     where k.chave like 'hubspot:%'"),
     ("a chave do id do HubSpot conta como perfil", "c2", "case when k.chave like 'hubspot:%' then 'hubspot_id' else 'linkedin' end", "'linkedin'"),
     ("e-mail do contato sem normalizar", "c1", "select array(select distinct banco_central.email_lapide(v #>> '{}') from", "select array(select distinct v #>> '{}' from"),
-    ("perfil do contato sem normalizar", "c1", "coalesce(banco_central.slug_pct(substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)')), '') slug",
-     "coalesce(substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)'), '') slug"),
-    ("endereço em maiúsculas não vira perfil", "c1", "substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)')", "substring(v #>> '{}' from '/in/([^/?#[:space:]]+)')"),
+    ("perfil do contato sem normalizar", "c1", "from (select banco_central.slug_pct(substring(", "from (select (substring("),
+    ("endereço em maiúsculas não vira perfil", "c1", "from '(?i)/in/([^/?#[:space:]]+)')) slug", "from '/in/([^/?#[:space:]]+)')) slug"),
     ("saída fora da ordem", "c1", "end order by v.n), '[]'::jsonb),", "end order by v.id), '[]'::jsonb),"),
     ("duas pessoas e mostra uma", "c2", "when v.pessoas = 1 then jsonb_build_object(", "when v.pessoas >= 1 then jsonb_build_object("),
     ("a pessoa dos dois casamentos conta só no e-mail", "c2", "not v.por_hubspot and v.por_email and not v.por_linkedin)", "not v.por_hubspot and v.por_email)"),
@@ -182,21 +191,56 @@ M = [
      "join banco_central.respostas r on r.inscricao_id = i.id\n     where r.interesse = 'nao'),"),
     ("qualquer resposta bloqueia", "b8", NAO, "where r.excluido_em is null),"),
     ("endereço que não é perfil passa", "b9", "    select c.n from c where c.sem_perfil\n    union\n", ""),
-    ("endereço em branco bloqueia", "b9", "from jsonb_array_elements(o.c -> 'linkedin') v where btrim(v #>> '{}') <> '') z) y),", "from jsonb_array_elements(o.c -> 'linkedin') v) z) y),"),
+    ("endereço em branco bloqueia", "b9", "from jsonb_array_elements(o.c -> 'linkedin') v where btrim(v #>> '{}') <> '') z) s) y),", "from jsonb_array_elements(o.c -> 'linkedin') v) z) s) y),"),
+    # o endereço dobrado e o slug torto
+    ("o endereço dobrado vale pelo de fora", "b10", DOBRADO, "(v #>> '{}')"),
+    ("o dobrado em maiúsculas vale pelo de fora", "b10", DOBRADO, DOBRADO.replace(", 'i')", ")")),
+    ("só o dobrado com http vale pelo de dentro", "b10", DOBRADO, DOBRADO.replace("https?:", "http:")),
+    ("o dobrado duas vezes vale pelo do meio", "b10", DOBRADO, DOBRADO.replace("^.*/in/", "^.*?/in/")),
+    ("o perfil gravado dobrado vale pelo de fora", "b10", GRAVADO, "p.linkedin_url"),
+    ("o perfil gravado dobrado em maiúsculas vale pelo de fora", "b10", GRAVADO, GRAVADO.replace(", 'i')", ")")),
+    ("sem a trava do slug torto", "b10", "coalesce(z.slug ~ " + PERFIL, "coalesce(z.slug ~ '.'"),
+    ("a trava só olha o http codificado", "b10", "coalesce(z.slug ~ " + PERFIL, "coalesce(z.slug !~ '^https?%3a'"),
+    ("a trava não olha o http codificado", "b10", "coalesce(z.slug ~ " + PERFIL, "coalesce(z.slug ~ '^([a-z0-9_-]|%[89a-f][0-9a-f]|%3a.*)+$'"),
+    ("ponto no slug passa", "b10", PERFIL, PERFIL.replace("[a-z0-9_-]", "[a-z0-9_.-]")),
+    ("letra comum codificada passa", "b10", PERFIL, PERFIL.replace("%[89a-f]", "%[0-9a-f]")),
+    ("% solto passa", "b10", PERFIL, PERFIL.replace(")+$", "|%$)+$")),
+    ("só letra sem acento é perfil", "b10", PERFIL, "'^[a-z0-9_-]+$'"),
+    ("sublinhado não é perfil", "b10", PERFIL, PERFIL.replace("0-9_-]", "0-9-]")),
+    ("invisível passa", "b10", INVISIVEIS, "'^$'"),
+    ("controle e espaço que não quebra passam", "b10", INVISIVEIS, INVISIVEIS.replace("%c2%([89]|a[0d])|", "")),
+    ("espaço de largura zero passa", "b10", INVISIVEIS, INVISIVEIS.replace("8[0-9abef]|", "")),
+    ("fim de direção passa", "b10", INVISIVEIS, INVISIVEIS.replace("a[89a-f]|", "")),
+    ("juntador de emoji no fim passa", "b10", INVISIVEIS, INVISIVEIS.replace("|8[cd]$)", ")")),
+    ("juntador de emoji bloqueia também no meio", "b10", INVISIVEIS, INVISIVEIS.replace("8[cd]$)", "8[cd])")),
+    ("juntador de palavra passa", "b10", INVISIVEIS, INVISIVEIS.replace("|%e2%81%(9f|a)", "")),
+    ("espaço largo passa", "b10", INVISIVEIS, INVISIVEIS.replace("|%e3%80%80", "")),
+    ("BOM passa", "b10", INVISIVEIS, INVISIVEIS.replace("|%ef%bb%bf", "")),
+    ("o slug torto casa com a chave torta", "b10", "array_agg(distinct s.slug) filter (where s.perfil)", "array_agg(distinct s.slug) filter (where s.slug is not null)"),
     # o sinal do HubSpot e o outro cadastro da mesma pessoa
     ("sem o sinal do HubSpot", "d1", "    select c.n from c where c.bloqueado\n    union\n", ""),
     ("sinal lido sempre como falso", "d1", "(o.c -> 'bloqueado')::boolean bloqueado,", "false bloqueado,"),
-    ("o outro cadastro da pessoa passa", "d2", PROPAGA, "    select d.n from direto d),"),
-    ("só o sinal do HubSpot tira o outro cadastro", "d2", DIVIDE, "where k.pessoa_id in (select k1.pessoa_id from c d1 join casou k1 on k1.n = d1.n where d1.bloqueado)),"),
+    ("o outro cadastro da pessoa passa", "d2", PELA_PESSOA_EM_COMUM, ""),
+    ("só o sinal do HubSpot tira o outro cadastro", "d2", DIVIDE, "where k.pessoa_id in (select k1.pessoa_id from c d1 join casou k1 on k1.n = d1.n where d1.bloqueado)\n"),
     ("o outro cadastro só sai se o bloqueado casa com uma pessoa", "d3", DIVIDE,
-     "where k.pessoa_id in (select min(k1.pessoa_id) from direto d1 join casou k1 on k1.n = d1.n group by k1.n having count(distinct k1.pessoa_id) = 1)),"),
+     "where k.pessoa_id in (select min(k1.pessoa_id) from direto d1 join casou k1 on k1.n = d1.n group by k1.n having count(distinct k1.pessoa_id) = 1)\n"),
     ("o outro cadastro só sai pela primeira pessoa do bloqueado", "d3", DIVIDE,
-     "where k.pessoa_id in (select min(k1.pessoa_id) from direto d1 join casou k1 on k1.n = d1.n group by k1.n)),"),
+     "where k.pessoa_id in (select min(k1.pessoa_id) from direto d1 join casou k1 on k1.n = d1.n group by k1.n)\n"),
     ("o cadastro que casa com duas pessoas não sai", "d4", DIVIDE,
-     "where (select count(distinct k2.pessoa_id) from casou k2 where k2.n = k.n) = 1 and k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)),"),
+     "where (select count(distinct k2.pessoa_id) from casou k2 where k2.n = k.n) = 1 and k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)\n"),
     ("dois níveis: quem saiu tira um terceiro", "d4", DIVIDE,
-     "where k.pessoa_id in (select q2.pessoa_id from direto d1 join casou k1 on k1.n = d1.n join casou q1 on q1.pessoa_id = k1.pessoa_id join casou q2 on q2.n = q1.n)),"),
-    ("um bloqueado tira todo mundo que casa", "d4", DIVIDE, "where exists (select 1 from direto)),"),
+     "where k.pessoa_id in (select q2.pessoa_id from direto d1 join casou k1 on k1.n = d1.n join casou q1 on q1.pessoa_id = k1.pessoa_id join casou q2 on q2.n = q1.n)\n"),
+    ("um bloqueado tira todo mundo que casa", "d4", DIVIDE, "where exists (select 1 from direto)\n"),
+    # a chave em comum que não é de ninguém do banco
+    ("a chave em comum não liga ninguém", "d5", PELA_CHAVE_EM_COMUM, "    ),"),
+    ("só o sinal do HubSpot passa pela chave em comum", "d5", EM_COMUM, "where k.chave in (select k1.chave from c d1 join c_chave k1 on k1.n = d1.n where d1.bloqueado)),"),
+    ("só o e-mail em comum liga", "d5", EM_COMUM, EM_COMUM.replace("on k1.n = d1.n)", "on k1.n = d1.n where k1.chave like 'email:%')")),
+    ("só o perfil em comum liga", "d5", EM_COMUM, EM_COMUM.replace("on k1.n = d1.n)", "on k1.n = d1.n where k1.chave like 'linkedin%')")),
+    ("a chave em comum só tira quem casa com uma pessoa", "d5", EM_COMUM, "where k.n in (select n from casou) and " + EM_COMUM[6:]),
+    ("a chave em comum só tira quem não casa com ninguém", "d5", EM_COMUM, "where k.n not in (select n from casou) and " + EM_COMUM[6:]),
+    ("dois níveis pela chave", "d5", EM_COMUM, "where k.chave in (select q2.chave from direto d1 join c_chave k1 on k1.n = d1.n join c_chave q1 on q1.chave = k1.chave join c_chave q2 on q2.n = q1.n)),"),
+    ("da chave em comum para a pessoa em comum", "d5", DIVIDE, "where k.pessoa_id in (select q2.pessoa_id from direto d1 join c_chave k1 on k1.n = d1.n join c_chave q1 on q1.chave = k1.chave join casou q2 on q2.n = q1.n union select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)\n"),
+    ("um bloqueado tira todo mundo que tem chave", "d5", EM_COMUM, "where exists (select 1 from direto)),"),
     # a conta por contato
     ("a mesma pessoa por duas chaves conta como duas", "c1", "count(distinct k.pessoa_id) pessoas,", "count(*) pessoas,"),
     ("a pessoa mostrada não é a que casou", "c1", "min(k.pessoa_id) pessoa_id,", "min(k.pessoa_id) + 1 pessoa_id,"),
@@ -214,6 +258,9 @@ M = [
     ("a lista de bloqueados sem conta própria", "l5", "  fora as materialized (", "  fora as ("),
     ("a conta por contato sem passo próprio", "l5", "  par as materialized (", "  par as ("),
     ("a leitura dos contatos sem passo próprio", "l5", "  visto as materialized (", "  visto as ("),
+    # uma tabela varrida inteira a cada contato: nenhum passo é relido, e o resultado é o mesmo
+    ("o banco inteiro lido a cada contato", "l5", "    select c.n, p.id pessoa_id, 'hubspot_id'::text por\n      from c join banco_central.pessoas p on btrim(p.hubspot_id) = c.id\n",
+     "    select c.n, p.id pessoa_id, 'hubspot_id'::text por\n      from c cross join lateral (select x.id from banco_central.pessoas x where btrim(x.hubspot_id) = c.id offset 0) p\n"),
     # não interferência
     ("o bloqueado conta como sem par", "n1", "'sem_par', " + CONTA, "'sem_par', count(*) filter (where "),
     ("o bloqueado conta nas duas pessoas", "n1", "'mais_de_uma_pessoa', " + CONTA, "'mais_de_uma_pessoa', count(*) filter (where "),
@@ -252,7 +299,8 @@ def nos(no):
 
 
 def uma_vez(saida):
-    """l5: no plano da consulta da função, com 1.000 contatos, cada passo é calculado uma vez e nenhum é lido por contato."""
+    """l5: no plano da consulta da função, com 1.000 contatos, cada passo é calculado uma vez, nenhum é relido por contato e
+    nenhuma tabela é varrida inteira mais de uma vez."""
     planos = []
     for i in re.finditer(r"plan:\s*(?=\{)", saida):
         plano, _ = json.JSONDecoder().raw_decode(saida, i.end())
@@ -266,7 +314,10 @@ def uma_vez(saida):
         if voltas != [1]:
             return f"FALHOU: o passo {passo} foi calculado {voltas or 'dentro de outro passo'}, esperava [1]"
     lidos = sorted({(n["Actual Loops"], n["CTE Name"]) for n in todos if n.get("CTE Name") and n["Actual Loops"] > 1}, reverse=True)
-    return "ok" if not lidos else f"FALHOU: passos lidos mais de uma vez (vezes, passo): {lidos}"
+    if lidos:
+        return f"FALHOU: passos lidos mais de uma vez (vezes, passo): {lidos}"
+    varridas = sorted({(n["Actual Loops"], n["Relation Name"]) for n in todos if n["Node Type"] == "Seq Scan" and n["Actual Loops"] > 1}, reverse=True)
+    return "ok" if not varridas else f"FALHOU: tabelas varridas inteiras mais de uma vez (vezes, tabela): {varridas}"
 
 
 def mutar(nome, de, para):

@@ -22,12 +22,19 @@
 --   3. uma chave dele está no histórico de abordagens com bloqueio (banco_central.historico_contatos), mesmo sem pessoa
 --      no banco;
 --   4. uma chave dele é a chave de contato de uma inscrição com resposta "não quero", mesmo sem pessoa ligada;
---   5. veio um endereço de LinkedIn que não é um perfil (/in/<slug>): não dá para conferir a lápide por ele;
+--   5. veio um endereço de LinkedIn que não é um perfil (/in/<slug>): não dá para conferir a lápide por ele. O slug só
+--      tem letra, número, hífen e sublinhado, e a letra com acento ou o símbolo vêm codificados. Com outra coisa
+--      (ponto, vírgula, letra comum codificada, um endereço no lugar do nome, caractere invisível) ele não é de
+--      ninguém: não casa com nada e bloqueia;
 --   6. a function o mandou como bloqueado no HubSpot;
---   7. casa com uma pessoa com que OUTRO contato da mesma chamada, bloqueado por um dos motivos acima, também casa: é o
---      outro cadastro da mesma pessoa no HubSpot. Basta UMA pessoa em comum. Vale um nível só: o contato bloqueado
---      por este motivo não bloqueia um terceiro. Só enxerga os contatos da mesma chamada: por isso a function manda
---      todos de uma vez, e não lê quando eles não cabem numa chamada.
+--   7. tem algo em comum com OUTRO contato da mesma chamada, bloqueado por um dos motivos acima: é o outro cadastro da
+--      mesma pessoa no HubSpot. Basta UMA pessoa do banco com que os dois casam, ou UMA chave igual nos dois (e-mail ou
+--      perfil), mesmo que ela não seja de ninguém do banco. Vale um nível só: o contato bloqueado por este motivo não
+--      bloqueia um terceiro. Só enxerga os contatos da mesma chamada: por isso a function manda todos de uma vez, com
+--      os que já leu na mesma pergunta, e não lê quando eles não cabem numa chamada.
+--
+-- O endereço dobrado: o HubSpot guarda muitos perfis como https://www.linkedin.com/in/http://www.linkedin.com/in/<slug>.
+-- Vale o endereço de dentro, tanto no contato quanto no perfil gravado da pessoa.
 --
 -- Como casa com a pessoa do banco, só por chave forte (as mesmas da banco_central.v_historico_pessoa): o id do HubSpot
 -- (gravado na pessoa, ou na chave hubspot:<id>), um e-mail (de contatos ou da chave da pessoa) e o perfil do LinkedIn (a
@@ -45,7 +52,8 @@
 --
 -- O tempo com muitos contatos: cada passo é calculado UMA vez, para todos os contatos juntos (as CTE são materialized, e a
 -- "par" agrega por contato). Sem isso o Postgres embute a conta dos bloqueados na leitura de cada contato e a refaz a cada
--- um deles. O ensaio confere no plano da consulta, com massa do tamanho da produção, que nada roda uma vez por contato.
+-- um deles. O ensaio confere no plano da consulta, com massa do tamanho da produção, que cada passo é calculado uma vez, que
+-- nenhum é relido por contato e que nenhuma tabela é varrida inteira mais de uma vez.
 --
 -- Acesso: só a conta logada (authenticated), e só quem é membro (saas.e_membro()). E só com uma pergunta do chat aberta
 -- há menos de 3 minutos, de quem chama e não mascarada: fora de uma pergunta em andamento a função devolve zero linhas.
@@ -114,7 +122,7 @@ begin
                          when jsonb_typeof(c -> 'id') is distinct from 'string' or (c ->> 'id') !~ '^[0-9]{1,20}$' then true
                          when jsonb_typeof(c -> 'emails') is distinct from 'array'
                            or jsonb_typeof(c -> 'linkedin') is distinct from 'array' then true
-                         when jsonb_array_length(c -> 'emails') > 10 or jsonb_array_length(c -> 'linkedin') > 10 then true
+                         when jsonb_array_length(c -> 'emails') > 50 or jsonb_array_length(c -> 'linkedin') > 10 then true
                          else exists (select 1 from jsonb_array_elements((c -> 'emails') || (c -> 'linkedin')) v
                                        where jsonb_typeof(v) <> 'string' or length(v #>> '{}') > 500)
                     end)
@@ -133,11 +141,18 @@ begin
       select array(select distinct banco_central.email_lapide(v #>> '{}') from jsonb_array_elements(o.c -> 'emails') v
                     where banco_central.email_lapide(v #>> '{}') like '%_@_%') emails) x
     cross join lateral (
-      select coalesce(array_agg(distinct z.slug) filter (where z.slug <> ''), '{}') slugs,
+      select coalesce(array_agg(distinct s.slug) filter (where s.perfil), '{}') slugs,
              -- endereço que não é um perfil (/in/<slug>): não dá para conferir a lápide por ele
-             coalesce(bool_or(z.slug = ''), false) sem_perfil
-      from (select coalesce(banco_central.slug_pct(substring(v #>> '{}' from '(?i)/in/([^/?#[:space:]]+)')), '') slug
-              from jsonb_array_elements(o.c -> 'linkedin') v where btrim(v #>> '{}') <> '') z) y),
+             coalesce(bool_or(not s.perfil), false) sem_perfil
+      from (select z.slug,
+                   -- o slug_pct codifica tudo o que não é letra, número ou _ . ~ -: %00 a %7f é símbolo ou letra comum
+                   -- codificada, que perfil não tem (é o que sobra de um endereço no lugar do nome: http%3a)
+                   coalesce(z.slug ~ '^([a-z0-9_-]|%[89a-f][0-9a-f])+$'
+                            -- os invisíveis. O de juntar emoji (%e2%80%8d) existe em perfil de verdade: só não vale no fim
+                            and z.slug !~ '%c2%([89]|a[0d])|%e2%80%(8[0-9abef]|a[89a-f]|8[cd]$)|%e2%81%(9f|a)|%e3%80%80|%ef%bb%bf', false) perfil
+              from (select banco_central.slug_pct(substring(regexp_replace(v #>> '{}', '^.*/in/(https?:)', '\1', 'i')
+                                                            from '(?i)/in/([^/?#[:space:]]+)')) slug
+                      from jsonb_array_elements(o.c -> 'linkedin') v where btrim(v #>> '{}') <> '') z) s) y),
   c_email as (select c.n, e.email from c cross join lateral unnest(c.emails) e(email)),
   c_perfil as (select c.n, 'linkedin:' || s.slug chave, s.slug from c cross join lateral unnest(c.slugs) s(slug)),
   c_chave as (select c.n, k.chave from c cross join lateral unnest(c.chaves) k(chave)),
@@ -165,7 +180,8 @@ begin
     select s.n, p.id, 'linkedin'
       from c_perfil s
       join banco_central.pessoas p
-        on banco_central.slug_pct(substring(p.linkedin_url from '(?i)/in/([^/?#[:space:]]+)')) = s.slug
+        on banco_central.slug_pct(substring(regexp_replace(p.linkedin_url, '^.*/in/(https?:)', '\1', 'i')
+                                            from '(?i)/in/([^/?#[:space:]]+)')) = s.slug
      where p.chave not like 'linkedin:%' and p.linkedin_url ~* '/in/'),
   bloqueadas as materialized (select b.pessoa_id from cockpit.pessoas_bloqueadas() b where b.pessoa_id is not null),
   hashes as materialized (  -- o hash das chaves, uma vez por contato; sem lápide nenhuma, nem lê o segredo
@@ -201,7 +217,10 @@ begin
   fora as materialized (  -- os contatos que não podem aparecer: os diretos e o outro cadastro da mesma pessoa (motivo 7)
     select d.n from direto d
     union
-    select k.n from casou k where k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)),
+    select k.n from casou k where k.pessoa_id in (select k1.pessoa_id from direto d1 join casou k1 on k1.n = d1.n)
+    union
+    -- a chave em comum, mesmo que ela não seja de ninguém do banco
+    select k.n from c_chave k where k.chave in (select k1.chave from direto d1 join c_chave k1 on k1.n = d1.n)),
   par as materialized (  -- por contato, uma vez: quantas pessoas e por quais chaves casou
     select k.n, count(distinct k.pessoa_id) pessoas, min(k.pessoa_id) pessoa_id, bool_or(k.por = 'hubspot_id') por_hubspot,
            bool_or(k.por = 'email') por_email, bool_or(k.por = 'linkedin') por_linkedin
@@ -235,7 +254,7 @@ end;
 $f$;
 
 comment on function cockpit.conferir_contatos_do_hubspot(bigint, jsonb) is
-  'Filtro de LGPD das ferramentas do chat do Cockpit que leem o HubSpot (MOT-563). Recebe o id de uma pergunta aberta de quem chama e até 1.000 contatos do HubSpot ([{id, emails, linkedin, bloqueado}]) e devolve, de cada um: pode (com a pessoa do banco: id, nome, cargo e empresa), bloqueada (sem o motivo) ou sem_par; e as contagens do casamento. Bloqueia o contato que casa com alguém de cockpit.pessoas_bloqueadas(), o que tem lápide (as duas versões do hash), o que está no histórico com bloqueio, o da inscrição com "não quero", o que traz endereço de LinkedIn que não é um perfil, o que a function manda como bloqueado no HubSpot e o que casa com uma pessoa com que outro contato bloqueado da mesma chamada casa (o outro cadastro da mesma pessoa). Casa só por chave forte: id do HubSpot, e-mail e perfil. Zero linhas para quem não é membro e fora de uma pergunta de quem chama, aberta há menos de 3 minutos. Não escreve nada.';
+  'Filtro de LGPD das ferramentas do chat do Cockpit que leem o HubSpot (MOT-563). Recebe o id de uma pergunta aberta de quem chama e até 1.000 contatos do HubSpot ([{id, emails, linkedin, bloqueado}]) e devolve, de cada um: pode (com a pessoa do banco: id, nome, cargo e empresa), bloqueada (sem o motivo) ou sem_par; e as contagens do casamento. Bloqueia o contato que casa com alguém de cockpit.pessoas_bloqueadas(), o que tem lápide (as duas versões do hash), o que está no histórico com bloqueio, o da inscrição com "não quero", o que traz endereço de LinkedIn que não é um perfil, o que a function manda como bloqueado no HubSpot e o que tem uma pessoa, um e-mail ou um perfil em comum com outro contato bloqueado da mesma chamada (o outro cadastro da mesma pessoa). Casa só por chave forte: id do HubSpot, e-mail e perfil. Zero linhas para quem não é membro e fora de uma pergunta de quem chama, aberta há menos de 3 minutos. Não escreve nada.';
 
 -- Acesso: só a conta logada, e a função confere o membro e a pergunta. A service_role fica de fora, como na cockpit_1.
 revoke all on function cockpit.conferir_contatos_do_hubspot(bigint, jsonb) from public, anon, authenticated, service_role;
