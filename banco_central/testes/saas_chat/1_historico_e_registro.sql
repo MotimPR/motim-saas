@@ -1,10 +1,10 @@
--- Ensaio das migrações saas_chat_1 (MOT-539) e saas_chat_2 (MOT-543) sobre a cadeia inteira: a saas.e_membro(), a lápide e a
+-- Ensaio das migrações saas_chat_1 (MOT-539), saas_chat_2 (MOT-543) e saas_chat_4 (MOT-212) sobre a cadeia inteira: a saas.e_membro(), a lápide e a
 -- banco_central.apagar_pessoa_lgpd são as de verdade. Só dados INVENTADOS. Quem chama é o ensaio_1.py; as perguntas e
 -- exclusões simultâneas, que pedem mais de uma sessão, ficam lá (casos x1 a x6), com as travas da aplicação (t1 a t9) e o dono sem superusuário (d1).
 -- Numa chamada só: o raise do fim desfaz tudo e devolve o resultado de cada caso ("ok" ou "FALHOU: ...").
 --
 --   a1  grants das 5 tabelas e das sequências: só select para authenticated; nada para public, anon, service_role e chat_registro
---   a2  quem executa cada função nova: a lista inteira
+--   a2  quem executa cada função nova: a lista inteira; e a configuração de cada uma, com as 4 da saas_chat_4
 --   a3  anon não lê nenhuma tabela nem abre pergunta (42501)
 --   a4  conta logada que não é membro lê zero linhas de tudo e não abre pergunta; controle: há linha em toda tabela
 --   a5  membro lê as conversas de todos, com o autor de cada pergunta
@@ -130,7 +130,11 @@ begin
     assert not exists (select 1 from pg_namespace ns, aclexplode(ns.nspacl) ac left join pg_roles g on g.oid = ac.grantee
                         where ns.nspname = 'saas_chat' and ac.grantee <> ns.nspowner and coalesce(g.rolname, 'public') || ac.privilege_type <> 'chat_registroUSAGE'), 'uso do esquema';
     assert not exists (select 1 from pg_proc f where (f.pronamespace = 'saas_chat'::regnamespace or f.oid = 'saas.chat_abrir_pergunta(bigint,text)'::regprocedure)
+                        and f.proname not in ('chat_gravar_resposta', 'chat_gravar_falha', 'fechar_uso', 'texto_removido')
                         and not coalesce(f.proconfig @> array['search_path=""'], false)), 'search_path';
+    assert (select count(*) from pg_proc f where f.proconfig = array['search_path=pg_catalog, pg_temp']
+              and f.pronamespace = 'saas_chat'::regnamespace and f.proname in ('chat_gravar_resposta', 'chat_gravar_falha', 'fechar_uso', 'texto_removido')) = 4,
+           'search_path das 4';
     assert (select f.proconfig @> array['lock_timeout=10s'] from pg_proc f where f.oid = 'saas_chat.mascarar_pessoa(bigint[],text[],text[],text[],text,text[],text[],text[])'::regprocedure), 'prazo da trava';
     r := r || '{"a2":"ok"}';
   exception when others or assert_failure then perform pg_temp.dono(); r := r || jsonb_build_object('a2', 'FALHOU: ' || sqlerrm); end;

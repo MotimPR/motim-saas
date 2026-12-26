@@ -237,6 +237,8 @@ A `saas_chat_1_historico_e_registro` (aplicada em 24/12/2026) cria o histórico 
 - **O nome de um registro juntado** (`saas_chat_2_exclusao_ressalvas`, aplicada em 24/12/2026) pode ser um cargo ou uma empresa gravado no lugar do nome, e mascarar não tem volta. Ele só mascara inteiro, e nem inteiro se for igual ao nome de uma empresa ou a um cargo do banco; em partes, vai para `chat_mensagens_a_conferir`, com o que vem depois na mesma conversa. O nome de hoje mascara inteiro e em partes, seja o que for: se ele é um cargo ou uma empresa, corrija o nome antes de excluir o registro. O errado vira nome antigo, que segue a mesma regra inteiro e, em partes, só mascara com uma palavra que o nome corrigido também tem: "Zulmira | Gerente Comercial" corrigido para "Zulmira Prado" não mascara "o gerente comercial da Record".
 - **Ao conferir `chat_mensagens_a_conferir`,** confira também o título da conversa de cada mensagem (é o começo da primeira pergunta): a lista só traz ids de mensagem, e o título de uma conversa que só foi para a revisão fica como estava.
 
+A `saas_chat_4_configuracao_das_funcoes` (aplicada em 26/12/2026) deixa a configuração de quatro funções do chat e da `public.rls_auto_enable` igual à das funções mais novas; nenhum corpo muda. A `rls_auto_enable` existe na produção e não vem de migração deste repositório: nos ensaios, quem a cria é o `testes/s01/0_rls_auto_enable_local.sql`.
+
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações:
 
 ```bash

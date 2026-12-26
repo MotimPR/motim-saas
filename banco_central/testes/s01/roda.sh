@@ -68,6 +68,8 @@ grep -v '^create role' "$AQUI/../saas_geo/0_auth_minimo_local.sql" | $PSQL -d s0
 # E o pedaço do Storage do Supabase que a saas_blog_2 usa (o bucket e as regras das imagens do blog): o mesmo arquivo do
 # ensaio saas_blog, sem a linha que cria o papel dono do Storage (ele é do servidor inteiro, e já foi criado acima).
 grep -v '^create role' "$AQUI/../saas_blog/0_storage_minimo_local.sql" | $PSQL -d s01_teste_base -q -v ON_ERROR_STOP=1
+# E a função public.rls_auto_enable, que já existe na produção e que a saas_chat_4 confere (sem o gatilho de evento).
+$PSQL -d s01_teste_base -q -v ON_ERROR_STOP=1 < "$AQUI/0_rls_auto_enable_local.sql"
 
 # Migrações de dado com trava (contam pessoas reais antes de mudar) não aplicam num banco vazio. Para cada uma, a pasta
 # sementes/ guarda o mínimo de dado inventado que a trava pede (<migração>.antes.sql) e a limpeza dele (<migração>.depois.sql).
