@@ -230,7 +230,7 @@ do $c$ declare f text := ''; s text; begin perform teste.zera();
   perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', teste.id('Evento 3')));
   perform teste.inclui(teste.linha(3) - 'fontes');
   s := teste.carrega(jsonb_build_array(teste.linha(3)));
-  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.disse(s, 'atualizado') = 'id ' || (select max(e.id) from eventos.eventos e) || ': link', 'ligou ao excluído: ' || s);
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.disse(s, 'atualizado') = 'id ' || (select max(e.id) from eventos.eventos e) || ':', 'ligou ao excluído: ' || s);
   perform teste.anota('d1', f);
 end $c$;
 
@@ -323,7 +323,7 @@ do $c$ declare f text := ''; s text; sd jsonb := '{"inicio": null, "fim": null, 
 end $c$;
 
 -- d6: o que não é continuação entra como novo, e a resposta diz que linhas são e que eventos ficaram fora do arquivo
-do $c$ declare f text := ''; s text; sd jsonb := '{"inicio": null, "fim": null, "cidade": null, "uf": null, "local": null}'; begin perform teste.zera();
+do $c$ declare f text := ''; s text; j jsonb; sd jsonb := '{"inicio": null, "fim": null, "cidade": null, "uf": null, "local": null}'; begin perform teste.zera();
   -- a linha sem data segue no arquivo: a outra, com data, é outro evento
   perform teste.carrega(jsonb_build_array(teste.linha(1, sd)));
   s := teste.carrega(jsonb_build_array(teste.linha(1, sd), teste.linha(1, '{"link": "https://exemplo.com/b"}')));
@@ -357,10 +357,13 @@ do $c$ declare f text := ''; s text; sd jsonb := '{"inicio": null, "fim": null, 
   f := f || teste.v(teste.campo('Evento 2', 'inicio') = '2027-09-10|2027-04-10' and teste.campo('Evento 2', 'link') = 'https://exemplo.com/2c|https://exemplo.com/2b', 'trocou o sem data pelo de link novo');
   -- entre dois do mesmo mês, o da mesma cidade; e o do mês antes do que só tem o ano
   perform teste.zera();
-  perform teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": null, "fim": null, "previsto": "2027-04", "cidade": null, "uf": null, "local": null}'), teste.linha(1, '{"link": "https://exemplo.com/r", "inicio": null, "fim": null, "previsto": "2027-04", "cidade": "Natal"}'),
+  j := teste.linha(1, '{"inicio": null, "fim": null, "previsto": "2027-04", "cidade": null, "uf": null, "local": null}');
+  perform teste.carrega(jsonb_build_array(j));
+  perform teste.corrige(teste.id('Evento 1'), '{"previsto": "2027-06"}');  -- sem isto, os dois do mesmo mês seriam um só
+  perform teste.carrega(jsonb_build_array(j, teste.linha(1, '{"link": "https://exemplo.com/r", "inicio": null, "fim": null, "previsto": "2027-04", "cidade": "Natal"}'),
                                           teste.linha(1, '{"link": "https://exemplo.com/s", "inicio": null, "fim": null, "previsto": "2027-05", "cidade": "Natal"}'), teste.linha(1, '{"link": "https://exemplo.com/t", "inicio": null, "fim": null, "previsto": "2027", "cidade": "Natal"}')));
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/novo", "cidade": "Natal"}')));
-  f := f || teste.v(teste.conta(s) = 'atualizado 1' and (select string_agg(coalesce(e.inicio::text, e.previsto), ' ' order by e.id) = '2027-04 2027-04-10 2027-05 2027' from eventos.eventos e), 'não achou o da mesma cidade e do mesmo mês: ' || s);
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and (select string_agg(coalesce(e.inicio::text, e.previsto), ' ' order by e.id) = '2027-06 2027-04-10 2027-05 2027' from eventos.eventos e), 'não achou o da mesma cidade e do mesmo mês: ' || s);
   perform teste.anota('d6', f);
 end $c$;
 

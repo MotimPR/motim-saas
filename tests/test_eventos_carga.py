@@ -48,6 +48,7 @@ class BancoFalso:
     def __call__(self, req) -> RespostaHttp:
         assert (req.metodo, req.url) == ("POST", f"{URL}/rest/v1/rpc/carregar_eventos")
         assert req.cabecalhos["apikey"] == CHAVE and req.cabecalhos["content-profile"] == "eventos"
+        assert req.cabecalhos["content-type"] == "application/json"
         corpo = json.loads(req.corpo.decode("utf-8"))
         assert set(corpo) == {"p_eventos", "p_gravar"}
         self.pedidos.append(corpo)
@@ -73,7 +74,7 @@ def _rodar(arquivos: tuple[Path, Path], *opcoes: str, banco=None, ambiente=AMBIE
 def test_linha_inteira_vira_evento(tmp_path):
     leitura = carga.ler(*_arquivos(tmp_path, {
         "Local": " Pavilhão A ", "Modalidade": "presencial", "Outros segmentos": "IA e dados, RH e liderança", "Perfil": "Acadêmico ou científico",
-        "Organizador": "Entidade A", "Chamada de palestrantes": "https://alfa.exemplo.test/palestre", "Chamada até": "2027-01-15",
+        "Organizador": "Entidade A", "Chamada de palestrantes": "#https://alfa.exemplo.test/palestre", "Chamada até": "2027-01-15",
         "Nº de fontes": "2", "Fontes": "Fonte A, Fonte B", "Observação": "Nota"}))
     assert leitura.eventos == [
         {"nome": "Evento Alfa", "inicio": "2027-04-10", "fim": "2027-04-12", "cidade": "Recife", "uf": "PE", "local": "Pavilhão A",
@@ -110,7 +111,7 @@ def test_outros_segmentos_casam_pela_lista(texto, esperado):
     assert carga.separar_segmentos(texto) == esperado
 
 
-@pytest.mark.parametrize("texto", ["Moda", "Saúde, Moda", "Saúde Educação", "Saúdes", "imóveis e arquitetura"])
+@pytest.mark.parametrize("texto", ["Moda", "Saúde, Moda", "Saúde Educação", "SaúdeEducação", "Saúdes", "imóveis e arquitetura"])
 def test_segmento_fora_da_lista_para_a_carga(texto):
     with pytest.raises(carga.ErroCarga):
         carga.separar_segmentos(texto)
@@ -138,7 +139,7 @@ def test_nome_em_mais_de_uma_data_da_base_nao_decide_qual_e_o_sem_data(tmp_path)
 
 @pytest.mark.parametrize("data, juntos", [
     ({"Início": "2026-04-10", "Fim": "", "Mês": "2026-04"}, False),  # a edição que a lista já conhece não é a que falta
-    ({"Início": "", "Fim": "", "Mês": "2027-04"}, True), ({"Início": "", "Fim": "", "Mês": ""}, True), ({"Início": "2028-04-10", "Fim": ""}, True),
+    ({"Início": "", "Fim": "", "Mês": "2026-04"}, False), ({"Início": "", "Fim": "", "Mês": "2027-04"}, True), ({"Início": "", "Fim": "", "Mês": ""}, True), ({"Início": "2028-04-10", "Fim": ""}, True),
 ])
 def test_so_a_edicao_seguinte_responde_pela_lista_sem_data(tmp_path, data, juntos):
     leitura = carga.ler(*_arquivos(tmp_path, data, sem_data="Evento Alfa|30/12/2025 a 2/01/2026, Recife|Sem data|https://oficial.exemplo.test/\n"))
@@ -154,7 +155,7 @@ def test_entre_duas_edicoes_a_lista_vai_para_a_seguinte(tmp_path):
 @pytest.mark.parametrize("troca, motivo", [
     ({"Evento": ""}, "Evento vazio"), ({"Link": ""}, "Link vazio"), ({"Link": "ftp://x.test"}, "Link vazio"), ({"Link": "https://x.test/a b"}, "Link vazio"),
     ({"Chamada de palestrantes": "por e-mail"}, "Chamada de palestrantes vazio"), ({"Início": "10/04/2027"}, "data de inicio"),
-    ({"Fim": "12/04/2027"}, "data de fim"), ({"Chamada até": "janeiro"}, "data de prazo"), ({"Perfil": "Social"}, "Perfil fora"),
+    ({"Fim": "12/04/2027"}, "data de fim"), ({"Chamada até": "janeiro"}, "data de prazo"), ({"Início": "2027-04-10 09:00"}, "data de inicio"), ({"Perfil": "Social"}, "Perfil fora"),
     ({"Outros segmentos": "Moda"}, "segmento fora"), ({"Nº de fontes": "3"}, "Fontes não bate"),
 ])
 def test_linha_ilegivel_para_tudo_e_diz_onde_sem_o_nome(tmp_path, troca, motivo):
@@ -211,6 +212,12 @@ def test_por_padrao_simula_sem_conexao_e_conta_tudo(tmp_path):
     assert "1 com dia, 1 só com o mês, 1 sem data" in saida and "1 links sem o #" in saida and "nada foi gravado" in saida
 
 
+def test_o_que_a_base_ja_traz_nao_conta_como_sem_data(tmp_path):
+    lista = SEM_DATA + "Evento Alfa|3/05/2026|Sem data|https://alfa.exemplo.test/\n"
+    saida = _rodar(_arquivos(tmp_path, {}, sem_data=lista))[1]
+    assert "e 2 na lista sem data, 3 ao todo" in saida and "eventos a carregar: 2 (1 da lista sem data" in saida and "0 só com o mês, 1 sem data;" in saida
+
+
 def test_no_banco_simula_e_nao_grava(tmp_path):
     banco = BancoFalso()
     codigo, saida, _ = _rodar(_arquivos(tmp_path, {}), "--no-banco", banco=banco)
@@ -248,6 +255,17 @@ def test_linha_recusada_pelo_banco_e_falha_e_diz_onde(tmp_path):
     assert codigo == 1 and "recusado: semdata.txt, linha 1 (eventos_link)" in saida and "nada foi gravado" in erro and len(banco.pedidos) == 1
     assert "fora do arquivo" not in saida  # a linha recusada parece fora do arquivo, e não está
     assert _rodar(_arquivos(tmp_path, {}), "--no-banco", banco=banco)[0] == 1
+
+
+def test_a_conferencia_ve_a_linha_recusada(tmp_path):
+    banco = BancoFalso()
+
+    def recusa_na_segunda(req):
+        if banco.pedidos:
+            banco.troca = {"igual": [{"linha": 1, "id": 1}], "recusado": [{"linha": 2, "erro": "eventos_link"}]}
+        return banco(req)
+    codigo, saida, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=recusa_na_segunda)
+    assert codigo == 3 and "ainda teria o que gravar" in erro and "conferido" not in saida
 
 
 DUAS = [{"linha": 1, "id": 1}, {"linha": 2, "id": 2}]
