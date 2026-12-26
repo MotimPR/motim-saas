@@ -174,7 +174,7 @@ M = [
     ("situação sem porta: chamada fechada que ninguém achou", "b3", None, "(porta_situacao is null and porta_link", "(porta_link"),
     ("fim sem início", "b3", None, "  constraint eventos_fim check (fim is null or inicio is not null),\n", ""),
     ("fim antes do início", "b3", None, "fim between inicio and '2039-12-31'", "fim <= '2039-12-31'"),
-    ("segmento nulo na lista", "b3", None, "array_position(outros_segmentos, null) is null and ", ""),
+    ("outro segmento fora da lista", "b3", None, "check (outros_segmentos <@ array[", "check (true or outros_segmentos <@ array["),
     ("a inclusão não procura o repetido", "b4", "eventos.incluir_evento", "  if v_id is not null then", "  if false then"),
     ("repetido só com a mesma caixa", "b4", "eventos.incluir_evento", "lower(e.nome) = lower(v.nome)", "e.nome = v.nome"),
     ("cidade não informada deixa repetir", "b4", "eventos.incluir_evento", "e.cidade is null or v.cidade is null or ", ""),

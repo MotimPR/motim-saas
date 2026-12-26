@@ -155,7 +155,7 @@ do $c$ declare f text := ''; c record; r text; begin perform teste.zera();
       ('{"nome": "A", "previsto": "2027-13"}', '23514', 'mês 13'), ('{"nome": "A", "inicio": "10/04/2027"}', '22007', 'data em outro formato'),
       ('{"nome": "A", "porta": "cota", "prazo": "tomorrow"}', '22007', 'prazo em palavra'), ('{"nome": "A", "inicio": "2027-02-30"}', '22008', 'dia que não existe'),
       ('{"nome": "A", "segmento": "Outro qualquer"}', '23514', 'segmento'), ('{"nome": "A", "outros_segmentos": ["Outro qualquer"]}', '23514', 'outro segmento'),
-      ('{"nome": "A", "outros_segmentos": [null]}', '23514', 'outro segmento nulo'), ('{"nome": "A", "formato": "Show"}', '23514', 'formato'), ('{"nome": "A", "perfil": "social"}', '23514', 'perfil'),
+      ('{"nome": "A", "outros_segmentos": ["Saúde", null]}', '23514', 'outro segmento nulo'), ('{"nome": "A", "formato": "Show"}', '23514', 'formato'), ('{"nome": "A", "perfil": "social"}', '23514', 'perfil'),
       ('{"nome": "A", "modalidade": "remoto"}', '23514', 'modalidade'), ('{"nome": "A", "porta": "indicação"}', '23514', 'porta'),
       ('{"nome": "A", "porta": "cota", "porta_situacao": "talvez"}', '23514', 'situação da porta'), ('{"nome": "A", "prazo": "2027-01-15"}', '23514', 'prazo sem porta'),
       ('{"nome": "A", "porta_situacao": "encerrada"}', '23514', 'chamada fechada sem porta'), ('{"nome": "A", "contato": "x"}', '22P02', 'campo desconhecido'),
@@ -235,13 +235,14 @@ end $c$;
 -- e2: excluir pede motivo, tira da lista e do acompanhamento, e nada se apaga; restaurar devolve, menos se houver outro igual em uso
 do $c$ declare f text := ''; i text; s text; lista text := 'select count(*) || '' '' || coalesce(min(motivo_exclusao), '''') from eventos.listar_eventos(%s)'; begin perform teste.zera();
   i := teste.inclui('{"nome": "Evento Alfa"}');
+  perform teste.inclui('{"nome": "Evento Beta"}');
   perform teste.faz('ana@motim.cc', format('select eventos.acompanhar_evento(%s, true)', i));
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''  '')', i)) = '23514' and teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, null)', i)) = '23514', 'excluiu sem motivo');
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.restaurar_evento(%s)', i)) = 'P0002', 'restaurou quem está em uso');
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, '' evento  cancelado '')', i)) = i, 'não excluiu');
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''de novo'')', i)) = 'P0002', 'excluiu duas vezes');
   s := concat_ws('|', teste.faz('bia@motim.cc', format(lista, '')), teste.faz('bia@motim.cc', format(lista, 'null')), teste.faz('bia@motim.cc', format(lista, 'true')));
-  f := f || teste.v(s = '0 |0 |1 evento cancelado', 'as listas ficaram: ' || s);
+  f := f || teste.v(s = '1 |1 |1 evento cancelado', 'as listas ficaram: ' || s);
   s := teste.inclui('{"nome": "Evento Alfa"}');
   f := f || teste.v(s ~ '^[0-9]+$', 'o excluído ainda conta como repetido');
   f := f || teste.v(teste.faz('ana@motim.cc', format('select eventos.restaurar_evento(%s)', i)) = '23505', 'restaurou com outro igual em uso');

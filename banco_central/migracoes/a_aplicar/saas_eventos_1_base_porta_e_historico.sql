@@ -102,7 +102,7 @@ create table eventos.eventos (
     'ESG e sustentabilidade', 'Educação', 'Empreendedorismo e negócios', 'Finanças e fintech', 'IA e dados',
     'Indústria, energia e logística', 'Jurídico e setor público', 'Marketing, vendas e comunicação', 'RH e liderança', 'Saúde',
     'Tecnologia e software', 'Turismo, eventos e hospitalidade', 'Varejo e e-commerce')),
-  constraint eventos_outros_segmentos check (array_position(outros_segmentos, null) is null and outros_segmentos <@ array[
+  constraint eventos_outros_segmentos check (outros_segmentos <@ array[
     'Agro e alimentos', 'Cibersegurança', 'Construção, imóveis e arquitetura',
     'ESG e sustentabilidade', 'Educação', 'Empreendedorismo e negócios', 'Finanças e fintech', 'IA e dados',
     'Indústria, energia e logística', 'Jurídico e setor público', 'Marketing, vendas e comunicação', 'RH e liderança', 'Saúde',
