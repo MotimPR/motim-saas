@@ -102,6 +102,20 @@ begin
     jsonb_build_object('id', 'a2', 'emails', jsonb_build_array('Apagada@empresa-y.com')))), null, 'teste');
   assert (r ->> 'fora_por_lapide')::int = 2 and (r ->> 'contatos_novos')::int = 0, 'lápide: ' || r;
 
+  -- endereço do perfil repetido no cadastro de origem: vale o último /in/ (historico_3)
+  r := banco_central.carga_abordagens_historicas(jsonb_build_object('fonte', 'apollo', 'contatos', jsonb_build_array(
+    jsonb_build_object('id', 'r1', 'linkedin', 'http://www.linkedin.com/in/http://www.linkedin.com/in/Nome-Um', 'emails', jsonb_build_array('r1@empresa-r.com')),
+    jsonb_build_object('id', 'r2', 'linkedin', 'http://www.linkedin.com/in/https://br.linkedin.com/in/nome-dois/pt?u=/in/outro', 'emails', jsonb_build_array('r2@empresa-r.com')),
+    jsonb_build_object('id', 'r3', 'linkedin', 'https://www.linkedin.com/in/joão-três/#sobre', 'emails', jsonb_build_array('r3@empresa-r.com')),
+    jsonb_build_object('id', 'r4', 'linkedin', 'nome-quatro', 'emails', jsonb_build_array('r4@empresa-r.com')),
+    jsonb_build_object('id', 'r5', 'linkedin', 'http://www.linkedin.com/in/https://www.linkedin.com/', 'emails', jsonb_build_array('r5@empresa-r.com')),
+    jsonb_build_object('id', 'r6', 'linkedin', 'http://www.linkedin.com/in/www.linkedin.com/in/', 'emails', jsonb_build_array('r6@empresa-r.com')),
+    jsonb_build_object('id', 'r7', 'linkedin', 'https://www.linkedin.com/pub/nome-sete/1/2/3', 'emails', jsonb_build_array('r7@empresa-r.com')))), null, 'teste');
+  assert (select jsonb_object_agg(id_na_fonte, chave_linkedin) from banco_central.historico_contatos where id_na_fonte ~ '^r[1-7]$')
+    = '{"r1": "linkedin:nome-um", "r2": "linkedin:nome-dois", "r3": "linkedin:jo%c3%a3o-tr%c3%aas", "r4": "linkedin:nome-quatro", "r5": null, "r6": null, "r7": null}'::jsonb,
+    'endereço repetido: ' || (select jsonb_object_agg(id_na_fonte, chave_linkedin) from banco_central.historico_contatos where id_na_fonte ~ '^r[1-7]$');
+  delete from banco_central.historico_contatos where id_na_fonte ~ '^r[1-7]$';
+
   -- entradas inválidas param a carga inteira
   begin
     perform banco_central.carga_abordagens_historicas('{"fonte":"salesforce","contatos":[]}'::jsonb, null, 'teste');
