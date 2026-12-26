@@ -60,6 +60,11 @@ export function bancoDeEventos(eventos: Evento[] = eventosDeExemplo(hojeEmSaoPau
     const outro = linhas.find((e) => !e.excluido_em && e.id !== v.id && minusculo(e.nome) === minusculo(v.nome) && e.inicio === v.inicio && e.previsto === v.previsto && (!e.cidade || !v.cidade || minusculo(e.cidade) === minusculo(v.cidade)));
     if (outro) throw new ErroDeGravacao("eventos: este evento já está na base", "23505", `id ${outro.id}`);
   };
+  /** Os checks que olham mais de um campo: só aparecem quando outra pessoa mudou o evento no meio da correção. */
+  const recusarCombinacao = (v: Evento) => {
+    const semPorta = !v.porta && (v.porta_situacao || v.porta_link || v.prazo);
+    if (semPorta || (v.inicio && v.previsto) || (v.fim && (!v.inicio || v.fim < v.inicio))) throw new ErroDeGravacao("eventos: violates check constraint", "23514");
+  };
   /** Grava por cima e conta no histórico o que mudou, como o gatilho do banco. */
   const mudar = (e: Evento, x: Partial<Evento>) => {
     const campos = Object.fromEntries((Object.keys(x) as (keyof Evento)[]).filter((k) => JSON.stringify(e[k]) !== JSON.stringify(x[k])).map((k) => [k, { de: e[k], para: x[k] }]));
@@ -78,6 +83,7 @@ export function bancoDeEventos(eventos: Evento[] = eventosDeExemplo(hojeEmSaoPau
     async incluir(dados) {
       const novo = eventoDe(Math.max(0, ...linhas.map((e) => e.id)) + 1, comDependentes(dados));
       recusarRepetido(novo);
+      recusarCombinacao(novo);
       linhas.push(novo);
       historia.set(novo.id, [{ quando: new Date().toISOString(), tipo: "inclusao", campos: {}, por_email: eu }]);
       return novo.id;
@@ -86,6 +92,7 @@ export function bancoDeEventos(eventos: Evento[] = eventosDeExemplo(hojeEmSaoPau
       const e = achar(id);
       const x = comDependentes(dados);
       if (["nome", "inicio", "previsto", "cidade"].some((k) => k in x)) recusarRepetido({ ...e, ...x });
+      recusarCombinacao({ ...e, ...x });
       return mudar(e, x);
     },
     async acompanhar(id, sim) {

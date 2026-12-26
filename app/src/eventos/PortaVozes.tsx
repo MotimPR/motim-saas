@@ -36,11 +36,12 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
 
   const vez = useRef(0);
   const lendo = useRef(0);
-  const faltam = useRef(false); // alguém pediu os excluídos, e a leitura que os traz ainda não terminou
+  // A tela aberta depende dos excluídos: toda leitura os traz, inclusive a que substitui outra e a que vem depois de uma que falhou.
+  const naTela = useRef(false);
   const recarregar = useCallback(
     async (comExcluidos = false): Promise<void> => {
       const esta = ++vez.current; // só a leitura mais nova vale
-      const todos = (faltam.current ||= comExcluidos); // a que substitui outra traz também o que a outra traria
+      const todos = comExcluidos || naTela.current;
       lendo.current++;
       try {
         const [a, b] = await Promise.all([fonte.listar(false), todos ? fonte.listar(true) : null]);
@@ -53,7 +54,6 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
         if (esta === vez.current) setFalha(erroDeLeitura(e));
       } finally {
         lendo.current--;
-        if (esta === vez.current) faltam.current = false;
       }
     },
     [fonte],
@@ -110,6 +110,7 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
   if ("id" in rota) ultimo.current = rota.id;
   const acharEvento = (id: number) => dados?.emUso.find((e) => e.id === id) ?? dados?.excluidos?.find((e) => e.id === id);
   const evento = "id" in rota ? acharEvento(rota.id) : undefined;
+  naTela.current = dados !== null && (rota.tela === "excluidos" || ("id" in rota && !evento));
   // A correção fica com o evento como estava ao abrir: uma releitura no meio não pode virar "mudança", nem fechar o formulário com o
   // que a pessoa já escreveu.
   const aberto = useRef<Evento | null>(null);
@@ -174,7 +175,7 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
             }
           />
         ) : !evento ? (
-          <Procurar key={rota.id} buscar={recarregar} falhou={falha !== null} ir={ir} />
+          <Procurar key={rota.id} excluidos={dados.excluidos} buscar={recarregar} falhou={falha !== null} ir={ir} />
         ) : (
           <Ficha
             key={evento.id}
@@ -201,14 +202,16 @@ export function PortaVozes({ fonte, hoje = hojeEmSaoPaulo() }: { fonte: FonteDeE
   );
 }
 
-/** O evento do endereço não está na lista lida: pode estar excluído, ou ter entrado depois. Relê uma vez antes de dizer que não há. */
-function Procurar({ buscar, falhou, ir }: { buscar: (comExcluidos: boolean) => Promise<void>; falhou: boolean; ir: (c: string) => void }) {
-  const [procurou, setProcurou] = useState(false);
-  useEffect(() => {
-    let vale = true;
-    void buscar(true).then(() => vale && setProcurou(true));
-    return () => void (vale = false);
-  }, [buscar]);
+/** O evento do endereço não está na lista lida: pode estar excluído, ou ter entrado depois. Relê antes de dizer que não há, e só diz
+ * quando chega uma lista de excluídos mais nova que a de quando a procura começou. */
+function Procurar({ excluidos, buscar, falhou, ir }: {
+  excluidos: Evento[] | null;
+  buscar: (comExcluidos: boolean) => Promise<void>;
+  falhou: boolean;
+  ir: (c: string) => void;
+}) {
+  const [antes] = useState(excluidos);
+  useEffect(() => void buscar(true), [buscar]);
   return (
     <>
       <p className="eventos-voltar">
@@ -216,7 +219,7 @@ function Procurar({ buscar, falhou, ir }: { buscar: (comExcluidos: boolean) => P
           {T.ficha.voltar}
         </LinkInterno>
       </p>
-      {falhou ? null : <p role="status">{procurou ? T.ficha.nao_existe : T.ficha.procurando}</p>}
+      {falhou ? null : <p role="status">{excluidos === antes ? T.ficha.procurando : T.ficha.nao_existe}</p>}
     </>
   );
 }

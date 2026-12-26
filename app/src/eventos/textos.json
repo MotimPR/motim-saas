@@ -40,6 +40,7 @@
     "data": "O banco não aceitou uma das datas. Confira dia, mês e ano.",
     "falta": "O nome e o link do evento são obrigatórios.",
     "regra": "O banco não aceitou um dos campos. Confira as datas, os links e o tamanho dos textos.",
+    "regra_na_correcao": "O banco não aceitou a correção. Outra pessoa pode ter mudado este evento depois que você abriu esta tela: volte para a ficha, veja como ele está e corrija de novo. Se nada mudou, confira as datas, os links e o tamanho dos textos.",
     "nao_ligado": "A agenda de eventos ainda não está ligada no banco. Nada foi gravado.",
     "geral": "Não deu para confirmar a gravação. Antes de tentar de novo, recarregue a página e veja se a mudança entrou."
   },
