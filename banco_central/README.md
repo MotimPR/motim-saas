@@ -294,6 +294,28 @@ A `saas_eventos_1_base_porta_e_historico` (em `a_aplicar/`) cria a base de event
 python -I banco_central/testes/eventos/ensaio.py mutantes
 ```
 
+### A carga da base (`eventos.carregar_eventos` e `python -m motim_crawler.eventos`)
+
+A `saas_eventos_2_carga` (em `a_aplicar/`) cria a rota da carga, só para a `service_role`, e a `eventos.cargas`, que diz de que linha do arquivo veio cada evento. A `service_role` não ganha mais nada: não lê os eventos nem as tabelas. Os dois arquivos da base ficam **fora do repositório** (ele é público).
+
+```bash
+python -m motim_crawler.eventos carregar --base <fora-do-repo>/eventos_brasil.csv --sem-data <fora-do-repo>/semdata.txt               # simulação, sem conexão
+python -m motim_crawler.eventos carregar --base ... --sem-data ... --no-banco    # simula no banco: o que é novo, o que mudaria, o que fica
+python -m motim_crawler.eventos carregar --base ... --sem-data ... --gravar      # grava e confere
+```
+
+- **Tudo ou nada:** a carga é uma chamada só. Uma linha recusada pelo banco, e nada fica gravado; a saída diz o arquivo, a linha e a regra.
+- **Não duplica:** a chave é o nome, o link e o ano, como estão no arquivo, e não muda quando alguém corrige o evento. Sem chave conhecida, mesmo nome, data e cidade é o mesmo evento, e a carga só preenche o que ele tem vazio.
+- **Não apaga correção:** a carga só muda o campo que ainda está como ela deixou e em que nenhuma pessoa mexeu, pela história. Data, lugar, segmento e porta são grupos: corrigido um campo, a carga não mexe nos outros do grupo. Vazio no arquivo não apaga nada, e a previsão não tira o dia que já está no banco.
+- **Excluído não volta**, e a mudança que deixaria um evento repetido de outro, pela mesma regra da correção, não entra. Nos dois casos a saída dá o id.
+- **A saída** traz contagens, ids e números de linha, nunca o nome de um evento.
+- **Tempo:** a base inteira levou de 3 a 12 s numa máquina ocupada, e a API corta em 8 s o comando sem limite próprio. A rota tem o dela, de 30 s. Se passar disso, a saída diz `57014` e nada fica gravado. Enquanto a carga roda, quem lê não espera. Quem corrige um evento espera, e depois de 8 s recebe erro e precisa repetir.
+- **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
+
+```bash
+python -I banco_central/testes/eventos/ensaio_2.py mutantes
+```
+
 ## Rotinas (`rotinas/`)
 
 Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.
