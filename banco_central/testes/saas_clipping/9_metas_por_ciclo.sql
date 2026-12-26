@@ -29,11 +29,12 @@
 --   c12 quem não é membro (sem conta, outro domínio, conta por senha) recebe 42501 em toda escrita e 0 linhas em toda
 --      leitura; anon e service_role não executam nada; ninguém lê nem grava direto nas tabelas; nada foi gravado
 --   c13 a correção vale para o ciclo inteiro: meta trocada e período corrigido mudam o ritmo de todos os meses, com autor;
---      a leitura traz só o cliente pedido; a data do cadastro (criado_em) não muda numa correção
+--      a leitura traz só o cliente pedido; a data do cadastro (criado_em) não muda numa correção; a correção direta que
+--      muda só o início do ciclo não fica com a conta que o dono escreveu
 --   c14 clipping.ciclo_meses espelha os ciclos depois de tudo; o ciclo não muda de cliente; cliente com ciclo não é apagado
 --   c15 a leitura devolve quem cadastrou e quem corrigiu pelo e-mail da conta, em minúsculas, a membro; conta apagada e
 --      linha gravada sem conta saem sem e-mail; quem não é membro não recebe linha
---   c16 quem corrigiu é quem gravou por último, por qualquer caminho: a correção direta do dono sai sem e-mail, mesmo
+--   c16 quem corrigiu é quem gravou a última correção, por qualquer caminho: a correção direta do dono sai sem e-mail, mesmo
 --      tentando gravar o de outra conta, e quem cadastrou nunca muda; conta marcada com deleted_at sai sem e-mail;
 --      excluir um ciclo não leva os outros do cliente
 create function pg_temp.um(p_sql text, p_papel text, p_sub uuid) returns text
@@ -658,6 +659,12 @@ begin
      or (select m.criado_em from clipping.metas m where m.ciclo_id = cr and m.indicador = 'total' and m.valor = 47) is distinct from '2001-01-01'::timestamptz then
     falhas := falhas || ' a correção mexeu na data do cadastro=' || t || ';';
   end if;
+  -- direto na tabela, só o início muda, com a conta de outra pessoa escrita à mão: quem corrigiu sai nulo
+  if (select c.atualizado_por from clipping.ciclos c where c.id = cr) is distinct from u_membro then falhas := falhas || ' preparo do início direto;'; end if;
+  t := pg_temp.dono(format('update clipping.ciclos set inicio = ''2026-04-01'', atualizado_por = %L where id = %s returning ''mudou''', u_fora, cr));
+  if t <> 'mudou' or (select c.inicio || ' ' || coalesce(c.atualizado_por::text, 'nulo') from clipping.ciclos c where c.id = cr) is distinct from '2026-04-01 nulo' then
+    falhas := falhas || ' início direto=' || t || ';';
+  end if;
   -- trocar e tirar mexem só no ciclo pedido, mesmo com o indicador em outro ciclo do mesmo cliente
   antes := pg_temp.metas('teste-clip9-b');
   t := pg_temp.mb(format('select clipping.definir_meta(%s, ''total'', 3, ''ensaio'')::text', c1m));
@@ -739,7 +746,7 @@ begin
   end if;
   r := r || jsonb_build_object('c15', case when falhas = '' then 'ok' else 'FALHOU:' || falhas end);
 
-  -- c16: quem corrigiu é quem gravou por último, por qualquer caminho
+  -- c16: quem corrigiu é quem gravou a última correção, por qualquer caminho
   falhas := '';
   insert into clipping.clientes (marca, nome) values ('teste-clip9-w', 'Teste clip9 W');
   insert into auth.users (id, email, email_confirmed_at, aud, role) values
