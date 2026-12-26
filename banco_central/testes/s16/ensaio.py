@@ -6,7 +6,10 @@ Uso, da raiz do repositório:
 Monta a cadeia inteira de migrações com o preparo do banco_central/testes/saas_chat/ensaio_1.py (só leitura dele), sem as
 s16_*, e ensaia as duas, cada uma na sua transação, em cópias desse banco, 4 ao mesmo tempo no mesmo container.
 Fora do 1_carga.sql, com duas conexões: s1, duas cargas do mesmo lote ao mesmo tempo dão um sinal só, e nenhuma falha; s2, a
-ligação recusada durante a carga espera por ela e tira de vigor o sinal que ela gravou.
+ligação recusada durante a carga espera por ela e tira de vigor o sinal que ela gravou. s3, a rotina que vence os sinais espera a
+carga. s4, a porta do coletor, pelo papel dele: a sessão nova grava, e a que não é nova é recusada sem gravar nada. h1, h2 e
+h4, a s16_2 para se uma das três funções que ela regrava mudou. h3, a s16_2 troca o corpo dessas três e a configuração das que
+ela diz, e mais nada nas funções do S16: quem depende delas e o resultado das de apoio seguem iguais.
 Um mutante só conta como morto se o caso dito rodou e falhou: banco que não subiu ou ensaio abortado aparece como vivo.
 O trecho de um mutante é procurado na s16_2 e, se não estiver nela, na s16_1: a s16_carga vale como está na s16_2. O mutante
 feito no texto antigo dela, na s16_1, faz a s16_2 parar na conferência do md5 e aparece como vivo.
@@ -59,7 +62,7 @@ MIGRACOES = "begin;\n" + SQL + "\ncommit;\n"
 TESTE = (AQUI / "1_carga.sql").read_text(encoding="utf-8")
 TODOS = "p.proname like 'caso\\_%'"
 assert TESTE.count(TODOS) == 1
-CASOS = [*re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M), "s1", "s2", "s3", "h1", "h2", "h3"]
+CASOS = [*re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M), "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4"]
 
 
 def arvore():
@@ -98,6 +101,11 @@ def casos(sql, b, k=None):
     return json.loads(m.group(1)) if m else {"abortou": (s.stderr or s.stdout)[-900:]}
 
 
+CONTA = """insert into banco_central.empresas (chave, nome, icp) values ('nome:aurora', 'Aurora', 'sim');
+insert into banco_central.s16_ligacoes (empresa_id, fonte, identificador, nome_na_fonte, situacao, decidida_por, decidida_em)
+select id, 'portal_solides', 'aurora', 'Aurora', 'confirmada', 'x', now() from banco_central.empresas where chave = 'nome:aurora';"""
+
+
 def simultaneas(sql, b, k):
     """A segunda conexão começa com a transação da primeira ainda aberta, e a primeira só confirma quando a segunda está parada
     numa trava. s1: carga e, depois, outra carga do mesmo lote. s2: carga e, depois, a recusa da ligação. s3: a rotina que vence
@@ -111,9 +119,7 @@ def simultaneas(sql, b, k):
                "if i = 300 then raise exception 'a outra sessão não chegou'; end if; end loop; end $$;")
     aqui = "a.datname = current_database() and a.pid <> pg_backend_pid()"
     antes = f"""drop database if exists {b} (force);\ndrop role if exists s16_captura;\ncreate database {b} template s01_teste_base;
-\\c {b}\nbegin;\n{sql}\ncommit;\ninsert into banco_central.empresas (chave, nome, icp) values ('nome:aurora', 'Aurora', 'sim');
-insert into banco_central.s16_ligacoes (empresa_id, fonte, identificador, nome_na_fonte, situacao, decidida_por, decidida_em)
-select id, 'portal_solides', 'aurora', 'Aurora', 'confirmada', 'x', now() from banco_central.empresas where chave = 'nome:aurora';"""
+\\c {b}\nbegin;\n{sql}\ncommit;\n{CONTA}"""
     if k == "s3":   # a carga já passou uma vez; o sinal dela tem rascunho aprovado e venceu há 3 dias, sem a rotina ter passado
         antes += f"""
 {lote}
@@ -139,39 +145,133 @@ set session_replication_role = origin;"""
     return "ok" if certo else "FALHOU: " + " | ".join((x.stderr or x.stdout)[-200:] for x in s) + f" sinais={n}"
 
 
+def porta(sql, b):
+    """s4: a porta do coletor, chamada pelo papel dele, como o coletor vai chamar. Numa sessão nova a carga grava, e grava de
+    novo na mesma sessão (a segunda reconhece a vaga). Na sessão que não é nova a porta recusa, com outra vaga no lote, e nada é gravado: as tabelas ficam como a sessão nova as deixou."""
+    def lote(numero):
+        return ("select s16_coletor.carga(jsonb_build_object('formato', 's16-1', 'lido_em', (now() at time zone 'America/Sao_Paulo')::date, 'leituras', "
+                "'[{\"fonte\": \"portal_solides\", \"situacao\": \"lida\"}]'::jsonb, 'vagas', jsonb_build_array(jsonb_build_object('fonte', 'portal_solides', "
+                f"'identificador', 'aurora', 'empresa', 'Aurora', 'numero', '{numero}', 'titulo', 'Redator', 'pais', 'BR', 'grupo', 'conteudo', 'nivel', 4, "
+                f"'link', 'https://aurora.vagas.solides.com.br/vaga/{numero}')))) - 'carga_id';\n")
+    foto = ("select 'FOTO ' || md5(jsonb_build_object('s', (select jsonb_agg(to_jsonb(s) order by id) from banco_central.sinais s), "
+            "'e', (select jsonb_agg(to_jsonb(x) order by id) from banco_central.sinal_evidencias x), 't', (select jsonb_agg(to_jsonb(t) order by id) from banco_central.s16_leituras t), "
+            "'l', (select jsonb_agg(to_jsonb(l) order by id) from banco_central.s16_ligacoes l), 'c', (select count(*) from banco_central.cargas), "
+            "'a', (select count(*) from banco_central.auditoria))::text) || ' ' || (select count(*) from banco_central.sinais where codigo_sinal = 'S16');\n")
+    r = e.psql(papel_do_banco(f"drop database if exists {b} (force);\ndrop role if exists s16_captura;\ncreate database {b} template s01_teste_base;\n"
+                              f"\\c {b}\nbegin;\n{sql}\ncommit;\n{CONTA}", b), "postgres", "-At")
+    if r.returncode != 0:
+        return "não rodou: " + r.stderr[-300:]
+    nova = e.psql(papel_do_banco("select 'TEMP ' || pg_my_temp_schema()::int;\nset role s16_captura;\n" + lote(1) + lote(1) + "reset role;\n" + foto, b), b, "-At")
+    usada = e.psql(papel_do_banco("set role s16_captura;\ncreate temp table s16_qualquer (x int);\n" + lote(2), b), b, "-At")
+    depois = e.psql(foto + f"\\c postgres\ndrop database {b} (force);", b, "-At")
+    fotos = [re.findall(r"^FOTO (\w+ \d+)$", x.stdout, re.M) for x in (nova, depois)]
+    erros = []
+    if nova.returncode != 0 or "TEMP 0" not in nova.stdout or not re.search(r'"nova": 1.*\n.*"conhecida": 1', nova.stdout):
+        erros.append("a sessão nova não gravou as duas vezes: " + (nova.stderr or nova.stdout)[-200:])
+    if usada.returncode == 0 or "s16_coletor: a sessão do coletor precisa ser nova" not in usada.stderr:
+        erros.append("a sessão que não é nova não foi recusada: " + (usada.stderr or usada.stdout)[-200:])
+    if not (fotos[0] and fotos[0] == fotos[1] and fotos[0][0].endswith(" 1")):
+        erros.append(f"as tabelas depois da sessão recusada não são as de antes: {fotos}")
+    return "ok" if not erros else "FALHOU: " + " | ".join(erros)[:500]
+
+
 def guarda(sql, b, k):
-    """A s16_2 regrava duas funções inteiras. Se uma delas mudou depois da s16_1 (outra migração, um conserto à mão), a s16_2
-    tem de parar, e não desfazer a mudança. h1: a s16_carga mudou. h2: a sinais_expira mudou."""
+    """A s16_2 regrava três funções inteiras. Se uma delas mudou depois da s16_1 (outra migração, um conserto à mão), a s16_2
+    tem de parar, e não desfazer a mudança. h1: a s16_carga mudou. h2: a sinais_expira mudou. h4: a s16_coletor.carga mudou."""
     s1, s2 = sql.split(JUNTA, 1)
     if k == "h1":
         de = "raise exception 's16_carga: formato desconhecido';"
         assert s1.count(de) == 1
         s1, f = s1.replace(de, "raise exception 's16_carga: formato que não conheço';"), "banco_central.s16_carga(jsonb)"
-    else:
+    elif k == "h2":
         s1 += "\ncreate or replace function banco_central.sinais_expira() returns integer language sql set search_path = '' as $$ select 0 $$;\n"
         f = "banco_central.sinais_expira()"
+    else:
+        s1 += ("\ncreate or replace function s16_coletor.carga(p jsonb) returns jsonb language sql security definer set search_path = '' as "
+               "$$ select banco_central.s16_carga(p) - 'nada' $$;\n")
+        f = "s16_coletor.carga(jsonb)"
     s = num_banco(b, juntas(s1, s2), "select 'APLICOU';\n")
     e.psql(f"drop database if exists {b} (force);", "postgres")  # o psql parou no erro, antes de apagar o banco
     parou = f"s16_2: a função {f} não é a que esta migração conhece" in s.stderr and "APLICOU" not in s.stdout
     return "ok" if parou else "FALHOU: a s16_2 foi aplicada sobre outra versão da função: " + (s.stderr or s.stdout)[-300:]
 
 
-ATRIBUTOS = ("select '{} ' || string_agg(p.oid::regprocedure || ' ' || (to_jsonb(p) - 'prosrc')::text, ' ; ' order by p.proname) from pg_proc p "
-             "where p.oid in ('banco_central.s16_carga(jsonb)'::regprocedure, 'banco_central.sinais_expira()'::regprocedure);\n")
+DO_S16 = ("p.pronamespace = 's16_coletor'::regnamespace or (p.pronamespace = 'banco_central'::regnamespace "
+          "and (p.proname like 's16\\_%' or p.proname = 'sinais_expira'))")
+REGRAVADAS = ("banco_central.s16_carga(jsonb)", "banco_central.sinais_expira()", "s16_coletor.carga(jsonb)")
+APOIO = ("banco_central.s16_identificador_valido(text,text)", "banco_central.s16_link_valido(text,text,text,text)", "banco_central.s16_palavras(text)",
+         "banco_central.s16_compara(jsonb)", "banco_central.s16_leitura_dos_enderecos(jsonb,text[])")
+CAMINHO = ("s16_coletor.carga(jsonb)", "banco_central.sinais_expira()", *APOIO)
+DAS_NOVAS = ["search_path=pg_catalog, pg_temp"]
+OUTRO_RESTO = {"s16_coletor.carga(jsonb)": {"prolang"}}  # a porta passa de sql a plpgsql
+ATRIBUTOS = ("select '{} ' || jsonb_object_agg(p.oid::regprocedure::text, jsonb_build_object('opcoes', p.proconfig, 'corpo', md5(p.prosrc), "
+             "'resto', to_jsonb(p) - 'prosrc' - 'proconfig', 'dependentes', (select jsonb_agg(x.t order by x.t) from (select pg_describe_object(d.classid, d.objid, d.objsubid) || ' ' || "
+             "coalesce((select pg_get_constraintdef(c.oid) || ' validada=' || c.convalidated from pg_constraint c where d.classid = 'pg_constraint'::regclass and c.oid = d.objid), '') t "
+             "from pg_depend d where d.refclassid = 'pg_proc'::regclass and d.refobjid = p.oid and d.deptype <> 'e') x)))::text "
+             "from pg_proc p where " + DO_S16 + ";\n")
+# O que as cinco funções de apoio devolvem, com a conta de CONTA guardada: endereços e links bons e ruins, nomes com acento,
+# parênteses e palavras que não distinguem, vagas que apontam por endereço, por nome e para ninguém, e leituras de todo tipo.
+RESULTADOS = """select 'ROTULO ' || jsonb_build_object(
+  'identificador', (select jsonb_agg(banco_central.s16_identificador_valido(f, i) order by o) from (values
+     (1, 'portal_solides', 'aurora'), (2, 'portal_solides', 'Aurora'), (3, 'portal_solides', '-aurora'), (4, 'portal_solides', null),
+     (5, 'portal_site_empresa', 'aurora.com.br'), (6, 'portal_site_empresa', 'www.linkedin.com'), (7, 'portal_site_empresa', 'aurora'),
+     (8, 'outra_fonte', 'aurora'), (9, null, 'aurora')) v(o, f, i)),
+  'link', (select jsonb_agg(banco_central.s16_link_valido(f, i, n, l) order by o) from (values
+     (1, 'portal_solides', 'aurora', '1', 'https://aurora.vagas.solides.com.br/vaga/1'), (2, 'portal_solides', 'aurora', '2', 'https://aurora.vagas.solides.com.br/vaga/1'),
+     (3, 'portal_solides', 'aurora', '1', 'https://outra.vagas.solides.com.br/vaga/1'), (4, 'portal_solides', 'aurora', null, 'https://aurora.vagas.solides.com.br/vaga/1'),
+     (5, 'portal_site_empresa', 'aurora.com.br', null, 'https://www.aurora.com.br/vagas/redator'), (6, 'portal_site_empresa', 'aurora.com.br', null, 'https://www.aurora.com.br/vagas/redator?x=1'),
+     (7, 'portal_site_empresa', 'aurora.com.br', null, 'https://www.outra.com.br/vagas/redator'), (8, 'portal_site_empresa', 'aurora.com.br', '1', 'https://www.aurora.com.br/vagas/1'),
+     (9, 'outra_fonte', 'aurora', '1', 'https://aurora.vagas.solides.com.br/vaga/1'), (10, 'portal_solides', 'aurora', '1', null)) v(o, f, i, n, l)),
+  'palavras', (select jsonb_agg(banco_central.s16_palavras(n) order by o) from (values
+     (1, 'Aurora'), (2, 'Grupo Aurora do Brasil LTDA'), (3, 'Aurôra  Metais (Filial Sul)'), (4, 'Tecnologia Digital'), (5, ''), (6, null), (7, 'Açaí & Cia. 2000')) v(o, n)),
+  'compara', (select jsonb_agg(to_jsonb(c) order by c.identificador) from banco_central.s16_compara(jsonb_build_array(
+     jsonb_build_object('fonte', 'portal_solides', 'identificador', 'aurora', 'empresa', 'Outro Nome'),
+     jsonb_build_object('fonte', 'portal_solides', 'identificador', 'outra', 'empresa', 'Aurora LTDA'),
+     jsonb_build_object('fonte', 'portal_solides', 'identificador', 'ninguem', 'empresa', 'Zinco Qualquer'),
+     jsonb_build_object('fonte', 'portal_site_empresa', 'identificador', 'aurora.com.br', 'empresa', 'Aurora'))) c),
+  'leitura', (select jsonb_agg(jsonb_build_array(x.o, (select jsonb_agg(to_jsonb(l) - 'empresa_id' order by l.fonte, l.identificador)
+                                                      from banco_central.s16_leitura_dos_enderecos(x.j, x.r) l)) order by x.o) from (values
+     (1, '[{"fonte": "portal_solides", "situacao": "lida"}]'::jsonb, '{}'::text[]),
+     (2, '[{"fonte": "portal_solides", "situacao": "recusou"}]', '{}'),
+     (3, '[{"fonte": "portal_solides", "situacao": "lida", "identificador": "aurora"}, {"fonte": "portal_solides", "situacao": "falhou"}]', '{}'),
+     (4, '[{"fonte": "portal_solides", "situacao": "lida"}]', '{portal_solides|aurora}'), (5, '[{"fonte": "portal_solides", "situacao": "lida"}]', '{portal_solides|}'),
+     (6, '[{"fonte": "portal_solides", "situacao": "lida"}]', '{|}'), (7, '[{"fonte": "portal_site_empresa", "situacao": "lida"}]', '{}'), (8, '[]', '{}')) x(o, j, r)))::text;
+"""
 
 
-def so_o_corpo(sql, b):
-    """h3: a s16_2 troca o corpo das duas funções e mais nada. O que o pg_proc guarda de cada uma, fora o corpo, tem de ser
-    igual antes e depois: o mesmo oid (não foi apagada e criada de novo), dono, permissões, security definer e search_path."""
+def so_o_dito(sql, b):
+    """h3: a s16_2 troca o corpo das três funções de REGRAVADAS e a configuração das sete de CAMINHO, e mais nada nas
+    funções do S16. Antes e depois dela: as mesmas funções, com o mesmo oid (nenhuma apagada e criada de novo), dono,
+    permissões, security definer, volatilidade e o resto do que o pg_proc guarda (só a porta muda de linguagem); o mesmo corpo
+    nas que ela não regrava; as mesmas opções nas que não estão em CAMINHO; e os mesmos dependentes (a restrição da
+    s16_ligacoes segue igual e validada). Nas de CAMINHO, a configuração é igual à das funções mais novas.
+    E as cinco de APOIO devolvem o mesmo, com uma conta guardada, para as entradas de RESULTADOS."""
     s1, s2 = sql.split(JUNTA, 1)
-    s = num_banco(b, s1 + "\ncommit;\n" + ATRIBUTOS.format("ANTES") + "begin;\n" + s2, ATRIBUTOS.format("DEPOIS"))
-    antes, depois = (re.search(rf"^{x} (.+)$", s.stdout, re.M) for x in ("ANTES", "DEPOIS"))
-    if antes and depois and antes.group(1) == depois.group(1):
-        return "ok"
-    if not (antes and depois):
+    s = num_banco(b, s1 + "\ncommit;\n" + CONTA + "\n" + ATRIBUTOS.format("ANTES") + RESULTADOS.replace("ROTULO", "R_ANTES") + "begin;\n" + s2,
+                  ATRIBUTOS.format("DEPOIS") + RESULTADOS.replace("ROTULO", "R_DEPOIS"))
+    antes, depois, r_antes, r_depois = (re.search(rf"^{x} (.+)$", s.stdout, re.M) for x in ("ANTES", "DEPOIS", "R_ANTES", "R_DEPOIS"))
+    if not (antes and depois and r_antes and r_depois):
         return "FALHOU: não deu para comparar: " + (s.stderr or s.stdout)[-300:]
-    a, d = (dict(re.findall(r'"(\w+)": ("(?:[^"\\]|\\.)*"|\[[^\]]*\]|[^,}]+)', x.group(1))) for x in (antes, depois))
-    return "FALHOU: a s16_2 mudou mais que o corpo: " + ", ".join(f"{k} {a.get(k)} -> {d.get(k)}" for k in sorted(set(a) | set(d)) if a.get(k) != d.get(k))[:300]
+    a, d = json.loads(antes.group(1)), json.loads(depois.group(1))
+    erros = [f"{f}: não existe {'depois' if f in a else 'antes'}" for f in sorted(set(a) ^ set(d))]
+    erros += [f"{f}: não é função do S16" for f in sorted({*CAMINHO, *REGRAVADAS} - set(a))]
+    for f in sorted(set(a) & set(d)):
+        erros += [f"{f}: {k} {a[f]['resto'].get(k)} -> {d[f]['resto'].get(k)}" for k in sorted({*a[f]["resto"], *d[f]["resto"]})
+                  if a[f]["resto"].get(k) != d[f]["resto"].get(k) and k not in OUTRO_RESTO.get(f, ())]
+        if f not in REGRAVADAS and a[f]["corpo"] != d[f]["corpo"]:
+            erros.append(f"{f}: o corpo mudou")
+        if d[f]["opcoes"] != (DAS_NOVAS if f in CAMINHO else a[f]["opcoes"]):
+            erros.append(f"{f}: opções {a[f]['opcoes']} -> {d[f]['opcoes']}")
+        if a[f]["dependentes"] != d[f]["dependentes"]:
+            erros.append(f"{f}: dependentes {a[f]['dependentes']} -> {d[f]['dependentes']}")
+    if not any(a[f]["dependentes"] for f in APOIO if f in a):
+        erros.append("nenhuma função de apoio tem dependente: a conferência dos dependentes não olhou nada")
+    ra, rd = json.loads(r_antes.group(1)), json.loads(r_depois.group(1))
+    erros += [f"o resultado de {k} mudou: {json.dumps(ra[k], ensure_ascii=False)[:120]} -> {json.dumps(rd.get(k), ensure_ascii=False)[:120]}" for k in ra if ra[k] != rd.get(k)]
+    vazios = [k for k, v in ra.items() if not v or len({json.dumps(x[1] if k == "leitura" else x) for x in v}) < 2]
+    if vazios:
+        erros.append(f"as entradas de {vazios} não distinguem nada: todas deram o mesmo")
+    return "ok" if not erros else "FALHOU: a s16_2 mudou mais que o dito: " + "; ".join(erros)[:500]
 
 
 # (nome, caso em que tem de morrer, trecho, o que entra no lugar)
@@ -199,6 +299,9 @@ ENTRA = "    update sinais g set fonte = o.fonte, evidencia_url = o.url, evidenc
 SEGURA = "(v_motivo = 'fora_do_brasil' and r.pais ~ '^[A-Z]{2}$' and r.pais <> 'BR') is not true"
 TRAVA = "  perform pg_advisory_xact_lock(hashtextextended('s16_carga', 0));"
 CONFIRMADA = "l.fonte = r.fonte and l.identificador = r.identificador and l.situacao = 'confirmada' and l.excluido_em is null"
+ROTINA = "language plpgsql set search_path = pg_catalog, pg_temp as $$\ndeclare n integer;"
+PORTA = "language plpgsql security definer set search_path = pg_catalog, pg_temp as $$\nbegin\n  if pg_catalog.pg_my_temp_schema() <> 0 then\n"
+APOIO_1 = "alter function banco_central.s16_palavras(text) set search_path = pg_catalog, pg_temp;"
 TITULO = "s10_nome_chave(g.detalhes ->> 'titulo') = r.titulo_chave and s10_nome_chave(g.detalhes ->> 'cidade') = r.cidade_chave"
 M = [
     ("sem o revoke das tabelas", "g1", "revoke all on banco_central.s16_ligacoes, banco_central.s16_leituras from public, anon, authenticated, service_role;", ""),
@@ -207,7 +310,13 @@ M = [
     ("RLS sem force", "g1", "alter table banco_central.s16_leituras force row level security;", ""),
     ("papel com login", "g2", "create role s16_captura nologin;", "create role s16_captura login;"),
     ("papel usa o banco_central", "g2", "grant usage on schema s16_coletor to s16_captura;", "grant usage on schema s16_coletor, banco_central to s16_captura;"),
-    ("carga do coletor sem definer", "g2", "language sql security definer set search_path = '' as $$ select banco_central.s16_carga(p) $$", "language sql set search_path = '' as $$ select banco_central.s16_carga(p) $$"),
+    ("carga do coletor sem definer", "s4", PORTA, PORTA.replace("security definer ", "")),
+    # a porta do coletor só aceita sessão nova
+    ("a porta aceita a sessão que não é nova", "s4", PORTA, PORTA.replace("<> 0 then", "is null then")),
+    ("a porta aceita a sessão do ensaio, que não é nova", "g2", PORTA, PORTA.replace("<> 0 then", "is null then")),
+    ("a porta recusa a sessão nova", "s4", PORTA, PORTA.replace("<> 0 then", "= 0 then")),
+    ("a porta recusa com outro código", "g2", "raise exception 's16_coletor: a sessão do coletor precisa ser nova' using errcode = '42501';", "raise exception 's16_coletor: a sessão do coletor precisa ser nova';"),
+    ("a porta não chama a carga", "s4", "  return banco_central.s16_carga(p);\nend;", "  return '{}'::jsonb;\nend;"),
     ("genéricas contam", "c1", "  where x.w <> '' and x.w <> all (", "  where x.w <> '' or x.w = any ("),
     ("o que está entre parênteses conta", "c1", r"regexp_replace(coalesce(p_nome, ''), '\([^)]*\)', ' ', 'g')", "coalesce(p_nome, '')"),
     ("entre parênteses na fonte não conta", "c1", "translate(n.nome, '()', '  ')", "n.nome"),
@@ -418,9 +527,27 @@ M = [
     ("a carga perde o definer", "h3", "create or replace function banco_central.s16_carga(p jsonb) returns jsonb\nlanguage plpgsql security definer set search_path = banco_central, pg_catalog, pg_temp as $$", "create or replace function banco_central.s16_carga(p jsonb) returns jsonb\nlanguage plpgsql set search_path = banco_central, pg_catalog, pg_temp as $$"),
     ("a carga muda o caminho de busca", "h3", "create or replace function banco_central.s16_carga(p jsonb) returns jsonb\nlanguage plpgsql security definer set search_path = banco_central, pg_catalog, pg_temp as $$", "create or replace function banco_central.s16_carga(p jsonb) returns jsonb\nlanguage plpgsql security definer set search_path = pg_temp, banco_central, pg_catalog as $$"),
     ("a rotina é apagada e criada de novo", "h3", "create or replace function banco_central.sinais_expira() returns integer\n", "drop function banco_central.sinais_expira();\ncreate function banco_central.sinais_expira() returns integer\n"),
-    ("a rotina muda o caminho de busca", "h3", "language plpgsql set search_path = '' as $$\ndeclare n integer;", "language plpgsql set search_path = pg_catalog as $$\ndeclare n integer;"),
+    ("a porta é apagada e criada de novo", "h3", "create or replace function s16_coletor.carga(p jsonb) returns jsonb\n", "drop function s16_coletor.carga(jsonb);\ncreate function s16_coletor.carga(p jsonb) returns jsonb\n"),
+    ("a porta fica estável", "h3", PORTA, PORTA.replace("security definer ", "stable security definer ")),
+    ("a rotina ganha um esquema a mais na configuração", "h3", ROTINA, ROTINA.replace("= pg_catalog, pg_temp", "= banco_central, pg_catalog, pg_temp")),
+    ("a s16_2 muda a configuração de uma função que não é das ditas", "h3", APOIO_1, APOIO_1 + "\nalter function banco_central.s16_encerra(bigint[], date) set search_path = pg_catalog, pg_temp;"),
+    ("a s16_2 muda a volatilidade de uma função de apoio", "h3", APOIO_1, APOIO_1 + "\nalter function banco_central.s16_palavras(text) stable;"),
+    ("a s16_2 tira a validação da restrição que usa uma função de apoio", "h3", APOIO_1, APOIO_1 + "\nalter table banco_central.s16_ligacoes drop constraint s16_ligacoes_identificador_check;\n"
+     "alter table banco_central.s16_ligacoes add constraint s16_ligacoes_identificador_check check (banco_central.s16_identificador_valido(fonte, identificador)) not valid;"),
+    ("a s16_2 troca o endereço de uma ligação guardada", "h3", APOIO_1, APOIO_1 + "\nupdate banco_central.s16_ligacoes set identificador = 'aurora-2';"),
+    # a configuração igual à das funções mais novas, em toda função do S16
+    ("a rotina com a configuração de antes", "g3", ROTINA, ROTINA.replace("= pg_catalog, pg_temp", "= ''")),
+    ("a rotina com outra configuração", "g3", ROTINA, ROTINA.replace("= pg_catalog, pg_temp", "= pg_catalog")),
+    ("a carga com outra configuração", "g3", "security definer set search_path = banco_central, pg_catalog, pg_temp as $$", "security definer set search_path = banco_central, pg_catalog as $$"),
+    ("a porta com a configuração de antes", "g3", PORTA, PORTA.replace("= pg_catalog, pg_temp", "= ''")),
+    ("a porta com outra configuração", "g3", PORTA, PORTA.replace("= pg_catalog, pg_temp", "= pg_catalog")),
+    ("a porta com a configuração em outra ordem", "g3", PORTA, PORTA.replace("= pg_catalog, pg_temp", "= pg_temp, pg_catalog")),
+    *((f"a {f} com a configuração de antes", "g3", f"alter function banco_central.{f}({a}) set search_path = pg_catalog, pg_temp;\n", "")
+      for f, a in (("s16_identificador_valido", "text, text"), ("s16_link_valido", "text, text, text, text"), ("s16_palavras", "text"),
+                   ("s16_compara", "jsonb"), ("s16_leitura_dos_enderecos", "jsonb, text[]"))),
     ("a guarda não olha a carga", "h1", GUARDA + "f30e586cf00297cbcf54a004fd2cb988'), (", "(values ("),
     ("a guarda não olha a rotina", "h2", ", ('banco_central.sinais_expira()', '420f94b86872dabbae0557248ee478b5')", ""),
+    ("a guarda não olha a porta", "h4", ",\n                                 ('s16_coletor.carga(jsonb)', 'dcfce17d832359770c2aaba6f6b0c3b6')", ""),
     ("a guarda avisa e segue", "h1", "      raise exception 's16_2: a função %", "      raise notice 's16_2: a função %"),
     # os mutantes que os dois revisores da terceira volta acharam vivos
     ("a prova excluída segura o acompanhar", "qa", "elsif s.prova_excluida then", "elsif s.prova_excluida and s.situacao <> 'acompanhar' then"),
@@ -441,18 +568,21 @@ def mutar(nome, de, para):
 
 
 def tudo(sql, b, k=None):
-    """k nulo: tudo. k = s1, s2 ou s3: só esse, com as duas conexões. k = h1 ou h2: só a guarda da s16_2. k = h3: só a conferência de que a s16_2 troca o corpo e mais nada. k = outro caso: só o
-    1_carga.sql."""
-    r = {} if k in ("s1", "s2", "s3", "h1", "h2", "h3") else casos(sql, b, k)
+    """k nulo: tudo. k = s1, s2 ou s3: só esse, com as duas conexões. k = s4: só a porta do coletor. k = h1, h2 ou h4: só a
+    guarda da s16_2. k = h3: só a conferência de que a s16_2 muda o que diz e mais nada. k = outro caso: só o 1_carga.sql."""
+    r = {} if k in ("s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4") else casos(sql, b, k)
     for x in ("s1", "s2", "s3"):
         if k in (None, x):
             v = simultaneas(sql, b + "_s", x)
             r[f"{x} não rodou" if v.startswith("não rodou") else x] = v
-    for x in ("h1", "h2"):
+    if k in (None, "s4"):
+        v = porta(sql, b + "_s4")
+        r["s4 não rodou" if v.startswith("não rodou") else "s4"] = v
+    for x in ("h1", "h2", "h4"):
         if k in (None, x):
             r[x] = guarda(sql, b + "_" + x, x)
     if k in (None, "h3"):
-        r["h3"] = so_o_corpo(sql, b + "_h3")
+        r["h3"] = so_o_dito(sql, b + "_h3")
     return r
 
 

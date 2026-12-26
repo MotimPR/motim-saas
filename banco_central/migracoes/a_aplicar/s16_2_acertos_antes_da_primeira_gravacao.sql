@@ -25,14 +25,21 @@
 --     E a rotina passa a esperar a carga e a decisão de ligação do S16, pela mesma trava. Sem isso, ela vencia um sinal
 --     entre a leitura e a gravação da carga, que o reabria como novo sem olhar os rascunhos; e as duas travavam linhas de
 --     sinais sem ordem combinada.
+--   configuração  a s16_coletor.carga, a sinais_expira e as cinco funções de apoio que a s16_1 criou
+--     (s16_identificador_valido, s16_link_valido, s16_palavras, s16_compara e s16_leitura_dos_enderecos) passam a ter a
+--     configuração igual à das funções mais novas. O resultado de cada uma segue o mesmo.
+--   s16_coletor.carga  a sessão do coletor precisa ser nova: a que não é nova é recusada antes de qualquer outra coisa, e
+--     nada é gravado. Para isso a função é regravada, em plpgsql.
 --
--- Dono, permissões e opções das duas funções ficam como estão: "create or replace" não mexe neles.
+-- Dono e permissões das funções ficam como estão: "create or replace" e "alter function" não mexem neles. A
+-- configuração muda só nas funções ditas acima.
 
--- As duas funções têm de ser as que esta migração conhece: se alguma mudou, ela para em vez de desfazer a mudança.
+-- As três funções regravadas têm de ser as que esta migração conhece: se alguma mudou, ela para em vez de desfazer a mudança.
 do $$
 declare r record;
 begin
-  for r in select * from (values ('banco_central.s16_carga(jsonb)', 'f30e586cf00297cbcf54a004fd2cb988'), ('banco_central.sinais_expira()', '420f94b86872dabbae0557248ee478b5')) v(f, m) loop
+  for r in select * from (values ('banco_central.s16_carga(jsonb)', 'f30e586cf00297cbcf54a004fd2cb988'), ('banco_central.sinais_expira()', '420f94b86872dabbae0557248ee478b5'),
+                                 ('s16_coletor.carga(jsonb)', 'dcfce17d832359770c2aaba6f6b0c3b6')) v(f, m) loop
     if (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = r.f::regprocedure) is distinct from r.m then
       raise exception 's16_2: a função % não é a que esta migração conhece; refazer a migração sobre a versão nova', r.f;
     end if;
@@ -360,8 +367,9 @@ $$;
 -- detalhes de quem não estava em acompanhar fica como era, e o que não é objeto não é tocado.
 -- A trava é a da s16_carga e da s16_decide_ligacao, pega antes de tocar em qualquer sinal: a rotina roda inteira antes ou
 -- depois delas. Enquanto uma carga estiver aberta, a rotina espera.
+-- E a configuração passa a ser igual à das funções mais novas.
 create or replace function banco_central.sinais_expira() returns integer
-language plpgsql set search_path = '' as $$
+language plpgsql set search_path = pg_catalog, pg_temp as $$
 declare n integer;
 begin
   perform set_config('app.usuario', 'rotina do motor de sinais', true);
@@ -376,3 +384,28 @@ begin
 end;
 $$;
 comment on function banco_central.sinais_expira() is 'Motor de sinais: tira de vigor o sinal que passou da validade, e devolve quantos. O enviado mantém a situação. O que estava em acompanhar guarda a marca detalhes.acompanhava, para quem reabrir o sinal devolver a decisão da pessoa. Espera a carga e a decisão de ligação do S16, pela trava s16_carga.';
+
+-- 3. A porta do coletor ---------------------------------------------------------------------------------------------------
+
+-- Igual à anterior, mais a recusa e a configuração. A sessão do coletor precisa ser nova: a que não é nova é recusada antes de
+-- qualquer outra coisa. Por isso a função passa de sql a plpgsql. Segue security definer, com o mesmo dono e as mesmas
+-- permissões: só o papel s16_captura a executa.
+create or replace function s16_coletor.carga(p jsonb) returns jsonb
+language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
+begin
+  if pg_catalog.pg_my_temp_schema() <> 0 then
+    raise exception 's16_coletor: a sessão do coletor precisa ser nova' using errcode = '42501';
+  end if;
+  return banco_central.s16_carga(p);
+end;
+$$;
+
+-- 4. A configuração das funções de apoio que a s16_1 criou ----------------------------------------------------------------
+
+-- Igual à das funções mais novas, como a sinais_expira e a porta acima. "alter function" não mexe em corpo, dono, permissão
+-- nem volatilidade, e a restrição da s16_ligacoes que usa a s16_identificador_valido segue como está, validada.
+alter function banco_central.s16_identificador_valido(text, text) set search_path = pg_catalog, pg_temp;
+alter function banco_central.s16_link_valido(text, text, text, text) set search_path = pg_catalog, pg_temp;
+alter function banco_central.s16_palavras(text) set search_path = pg_catalog, pg_temp;
+alter function banco_central.s16_compara(jsonb) set search_path = pg_catalog, pg_temp;
+alter function banco_central.s16_leitura_dos_enderecos(jsonb, text[]) set search_path = pg_catalog, pg_temp;

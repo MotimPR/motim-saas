@@ -3,7 +3,10 @@
 -- resultado de cada caso.
 --
 --   g1  tabelas com RLS forçada e sem grant; nenhuma função do S16 executável por public, anon, authenticated ou service_role
---   g2  o papel s16_captura não faz login, roda a carga e mais nada: nem lê tabela, nem compara, nem confirma ligação
+--   g2  o papel s16_captura não faz login e só alcança a porta do coletor: nem lê tabela, nem compara, nem confirma ligação.
+--       A porta recusa esta sessão, que não é nova, e nada é gravado (a carga pela porta, em sessão nova, é o s4 do
+--       ensaio.py)
+--   g3  toda função do S16 tem a configuração igual à das funções mais novas
 --   c1  a comparação: endereço, nome e palavras apontam; conta fora do pool e nome genérico não apontam; ela não grava
 --   c2  ligação confirmada responde sozinha; a recusada não volta a ser sugerida; endereço fora do formato não entra
 --   n1  vaga nova em conta confirmada: cada campo do sinal e da evidência
@@ -173,19 +176,34 @@ begin
   perform pg_temp.quer((select count(*) from pg_trigger where tgname in ('c_carimbo', 'b_exclusao') and tgrelid in ('banco_central.s16_ligacoes'::regclass, 'banco_central.s16_leituras'::regclass)) = 4, 'gatilhos');
 end $$;
 create function pg_temp.caso_g2() returns void language plpgsql as $$
-declare l jsonb := pg_temp.lote(pg_temp.lista(pg_temp.vaga())); r jsonb; q text; e text[] := '{}';
+declare l jsonb := pg_temp.lote(pg_temp.lista(pg_temp.vaga())); r text; q text; e text[] := '{}'; f text := pg_temp.foto();
+  n bigint := (select count(*) from banco_central.cargas);
 begin
   perform pg_temp.quer((select not rolcanlogin and not rolsuper and not rolbypassrls from pg_roles where rolname = 's16_captura'), 'atributos do papel');
   perform pg_temp.quer(not has_schema_privilege('s16_captura', 'banco_central', 'usage'), 'usa o banco_central');
   set local role s16_captura;
-  r := s16_coletor.carga(l);
+  r := coalesce(pg_temp.erro(format('select s16_coletor.carga(%L::jsonb)', l)), 'aceitou');
   foreach q in array array['select * from banco_central.sinais', 'select * from banco_central.s16_ligacoes', 'select banco_central.s16_carga(''{}'')',
       'select banco_central.s16_compara(''[]'')', 'select banco_central.s16_decide_ligacao(1, ''confirmada'', ''x'')'] loop
     e := e || left(coalesce(pg_temp.erro(q), 'passou'), 5);
   end loop;
   reset role;
-  perform pg_temp.quer(r ->> 'nova' = '1' and pg_temp.vivos() = 1, 'a carga pelo papel: ' || r::text);
+  perform pg_temp.quer(r = '42501 s16_coletor: a sessão do coletor precisa ser nova', 'a porta, numa sessão que não é nova: ' || r);
+  perform pg_temp.quer(pg_temp.foto() = f and (select count(*) from banco_central.cargas) = n, 'a carga recusada gravou');
   perform pg_temp.quer(e = array_fill('42501'::text, array[5]), e::text);
+end $$;
+create function pg_temp.caso_g3() returns void language plpgsql as $$
+declare n int; v text;
+begin  -- as do esquema s16_coletor, as banco_central.s16_* e a rotina que vence os sinais: função nova do S16 entra sozinha
+  select count(*), string_agg(p.oid::regprocedure || ' [' || coalesce(array_to_string(p.proconfig, ';'), 'sem opções') || ']', ', ' order by p.oid::regprocedure::text)
+           filter (where not exists (select 1 from unnest(p.proconfig) c cross join lateral string_to_array(substr(c, 13), ', ') a
+                                      where c like 'search\_path=%' and array_position(a, 'pg_temp') = cardinality(a)))
+    into n, v
+    from pg_proc p
+   where p.pronamespace = 's16_coletor'::regnamespace
+      or (p.pronamespace = 'banco_central'::regnamespace and (p.proname like 's16\_%' or p.proname = 'sinais_expira'));
+  perform pg_temp.quer(v is null, 'configuração diferente da das funções mais novas: ' || v);
+  perform pg_temp.quer(n = 10, 'funções do S16 conferidas: ' || n);
 end $$;
 create function pg_temp.caso_c1() returns void language plpgsql as $$
 declare f text := pg_temp.foto(); r jsonb;
@@ -1048,7 +1066,7 @@ create function pg_temp.caso_x2() returns void language plpgsql as $$
 declare n int; p text; r jsonb; duas jsonb := pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'));
   q text := $q$select string_agg(situacao || ' ' || (detalhes ? 'acompanhava')::text, ',' order by id) from banco_central.sinais where codigo_sinal = 'S16'$q$;
 begin  -- a rotina que vence os sinais é de todo o motor: segue fechada como era, e guarda o acompanhar
-  perform pg_temp.quer((select not f.prosecdef and f.proconfig = array['search_path=""'] from pg_proc f where f.oid = 'banco_central.sinais_expira()'::regprocedure)
+  perform pg_temp.quer((select not f.prosecdef and f.proconfig = array['search_path=pg_catalog, pg_temp'] from pg_proc f where f.oid = 'banco_central.sinais_expira()'::regprocedure)
     and not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) x(papel) where has_function_privilege(x.papel, 'banco_central.sinais_expira()', 'execute')), 'a função abriu');
   perform pg_temp.carga(duas, 2);
   update banco_central.sinais set situacao = 'acompanhar' where detalhes ->> 'numero' = '101';
