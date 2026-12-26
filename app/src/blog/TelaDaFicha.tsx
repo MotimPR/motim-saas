@@ -1,23 +1,36 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CamposDaFicha, Decisao, Ficha, FonteDoBlog, TextoDaLista, TipoDeTexto } from "./fonteBlog";
+import { esquecer, guardar, novaChave, type EscritaDaFicha, type GuardadaDaFicha } from "./guardadas";
 import { parecidos } from "./links";
 import { Entrada, Escolha, Falha, preencher, Radios } from "./pecas";
 import { faltaNaFicha } from "./regrasDaFicha";
 import T from "./textos.json";
-import { fraseDoErro } from "./uteis";
+import { fraseDoErro, igual } from "./uteis";
 
 const F = T.ficha;
+const MAX_PERGUNTAS = 5; // o banco não guarda mais que isso
 export const FICHA_VAZIA: CamposDaFicha = {
   titulo_provisorio: null, perguntas: [], termo_principal: null, tipo_texto: null, natureza: "novo", leitor: null, momento: null,
   pagina_principal: null, pagina_destino: null, angulo: null, prova: null, por_que_agora: null, data_prevista: null,
 };
 const daFicha = (f: Ficha): CamposDaFicha => Object.fromEntries(Object.keys(FICHA_VAZIA).map((k) => [k, f[k as keyof CamposDaFicha]])) as unknown as CamposDaFicha;
 
-export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, ir }: { fonte: FonteDoBlog; ficha: Ficha | null; atualizar: TextoDaLista | null; textos: TextoDaLista[]; temAntigos: boolean; ir: (caminho: string) => void }) {
+export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, guardada, aoSair, ir }: { fonte: FonteDoBlog; ficha: Ficha | null; atualizar: TextoDaLista | null; textos: TextoDaLista[]; temAntigos: boolean; guardada: GuardadaDaFicha | null; aoSair: () => void; ir: (caminho: string) => void }) {
   const [id, setId] = useState(ficha?.id ?? null);
-  const [c, setC] = useState<CamposDaFicha>(() => (ficha ? daFicha(ficha) : atualizar ? { ...FICHA_VAZIA, natureza: "atualizacao", titulo_provisorio: atualizar.titulo, tipo_texto: atualizar.ficha?.tipo_texto ?? null, termo_principal: atualizar.ficha?.termo_principal ?? null, perguntas: atualizar.ficha?.perguntas ?? [] } : FICHA_VAZIA));
-  const [perguntas, setPerguntas] = useState(() => c.perguntas.join("\n"));
-  const [decisao, setDecisao] = useState<{ o_que: Decisao; texto: number | null } | null>(ficha?.decisao ? { o_que: ficha.decisao, texto: ficha.texto_nasceu_daqui ? null : ficha.texto } : atualizar ? { o_que: "atualizar", texto: atualizar.id } : null);
+  const [inicio] = useState<EscritaDaFicha>(() => {
+    const doBanco: CamposDaFicha = ficha ? daFicha(ficha) : atualizar ? { ...FICHA_VAZIA, natureza: "atualizacao", titulo_provisorio: atualizar.titulo, tipo_texto: atualizar.ficha?.tipo_texto ?? null, termo_principal: atualizar.ficha?.termo_principal ?? null, perguntas: atualizar.ficha?.perguntas ?? [] } : FICHA_VAZIA;
+    return { c: doBanco, perguntas: doBanco.perguntas.join("\n"), decisao: ficha?.decisao ? { o_que: ficha.decisao, texto: ficha.texto_nasceu_daqui ? null : ficha.texto } : atualizar ? { o_que: "atualizar", texto: atualizar.id } : null };
+  });
+  const [c, setC] = useState(guardada?.dados.c ?? inicio.c);
+  const [perguntas, setPerguntas] = useState(guardada?.dados.perguntas ?? inicio.perguntas);
+  const [decisao, setDecisao] = useState(guardada ? guardada.dados.decisao : inicio.decisao);
+  const [chave] = useState(novaChave);
+  // Como a ficha está no banco agora: o que difere disto está por salvar.
+  const salva = useRef({ id, escrita: inicio, decisao: ficha?.decisao ? inicio.decisao : null, natureza: ficha?.natureza ?? null });
+  const agora = useRef<EscritaDaFicha>(inicio);
+  agora.current = { c, perguntas, decisao };
+  const descartada = useRef(false);
+  const saiu = useRef(false);
   const [aviso, setAviso] = useState("");
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -25,7 +38,9 @@ export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, ir }:
   const nasceu = ficha?.texto_nasceu_daqui ?? false;
   const doTexto = ficha?.texto ?? atualizar?.id ?? null; // de onde a pessoa veio
   const curta = c.tipo_texto === "noticia_da_casa";
-  const campos: CamposDaFicha = { ...c, perguntas: perguntas.split("\n").map((p) => p.trim()).filter(Boolean).slice(0, 5) };
+  const campos: CamposDaFicha = { ...c, perguntas: perguntas.split("\n").map((p) => p.trim()).filter(Boolean) };
+  const demais = campos.perguntas.length - MAX_PERGUNTAS;
+  const fraseDemais = preencher(F.perguntas_demais, { n: String(demais) });
   const falta = faltaNaFicha(campos, decisao?.o_que ?? null, decisao?.texto ?? (nasceu ? ficha!.texto : null));
   const mudar = <K extends keyof CamposDaFicha>(k: K) => (v: CamposDaFicha[K]) => (setAviso(""), setC((x) => ({ ...x, [k]: v })));
   const escrito = (k: "titulo_provisorio" | "termo_principal" | "leitor" | "momento" | "pagina_principal" | "pagina_destino" | "angulo" | "prova" | "por_que_agora" | "data_prevista") => ({ rotulo: F[k], valor: c[k], mudar: (v: string) => mudar(k)(v || null) });
@@ -41,14 +56,41 @@ export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, ir }:
     setDecisao({ o_que, texto });
     setC((x) => ({ ...x, natureza: o_que === "novo" ? "novo" : "atualizacao" }));
   }
+  useEffect(() => {
+    if (guardada) esquecer(guardada.chave); // já está na tela
+    saiu.current = false;
+    const copiar = () => {
+      if (descartada.current || igual(agora.current, salva.current.escrita)) return false;
+      const { c: escritos } = agora.current;
+      guardar({ chave, tipo: "ficha", id: salva.current.id, atualizar: atualizar?.id ?? null, titulo: escritos.titulo_provisorio, quando: new Date().toISOString(), dados: agora.current });
+      return true;
+    };
+    const avisar = (e: BeforeUnloadEvent) => {
+      if (copiar()) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", avisar);
+    return () => {
+      window.removeEventListener("beforeunload", avisar);
+      saiu.current = true;
+      if (copiar()) aoSair();
+    };
+    // Vale para a ficha aberta: a tela nasce de novo quando muda a ficha.
+  }, []);
   async function salvar(): Promise<number | null> {
     setErro("");
+    if (demais > 0) return setErro(fraseDemais), null;
+    const escrita = agora.current;
     setOcupado(true);
     try {
       const novo = await fonte.salvarFicha(id, campos);
       setId(novo);
-      const antes = ficha?.decisao && ficha.natureza === campos.natureza ? { o_que: ficha.decisao, texto: nasceu ? null : ficha.texto } : null;
-      if (decisao && JSON.stringify(decisao) !== JSON.stringify(antes)) await fonte.decidirParecido(novo, decisao.o_que, decisao.texto, proximos.map((t) => ({ id: t.id, titulo: t.titulo ?? "" })));
+      const antes = salva.current;
+      if (antes.natureza !== campos.natureza) antes.decisao = null; // o banco esquece a decisão quando a natureza muda
+      Object.assign(antes, { id: novo, natureza: campos.natureza });
+      if (decisao && !igual(decisao, antes.decisao)) await fonte.decidirParecido(novo, decisao.o_que, decisao.texto, proximos.map((t) => ({ id: t.id, titulo: t.titulo ?? "" })));
+      Object.assign(antes, { decisao, escrita });
+      esquecer(chave);
+      if (saiu.current) aoSair();
       setAviso(F.salva);
       return novo;
     } catch (e) {
@@ -81,9 +123,9 @@ export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, ir }:
           <div className="blog-campos">
             <Escolha<TipoDeTexto> rotulo={F.tipo_texto} valor={c.tipo_texto} opcoes={T.tipos} mudar={mudar("tipo_texto")} vazio={F.escolha} ajuda={curta ? F.noticia : undefined} />
             <Entrada {...escrito("titulo_provisorio")} max={300} />
+            {curta && demais <= 0 ? null : <Entrada rotulo={F.perguntas} valor={perguntas} mudar={(v) => (setAviso(""), setPerguntas(v))} linhas={3} max={1500} ajuda={demais > 0 ? <b className="problema">{fraseDemais}</b> : F.perguntas_ajuda} largo />}
             {curta ? null : (
               <>
-                <Entrada rotulo={F.perguntas} valor={perguntas} mudar={(v) => (setAviso(""), setPerguntas(v))} linhas={3} max={1500} ajuda={F.perguntas_ajuda} largo />
                 <Entrada {...escrito("termo_principal")} max={200} ajuda={F.termo_ajuda} largo />
                 <Entrada {...escrito("leitor")} max={500} />
                 <Entrada {...escrito("momento")} max={500} />
@@ -148,7 +190,7 @@ export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, ir }:
           <div className="alerta blog-alerta" role="alert">
             <p>{F.descartar_certeza}</p>
             <span className="blog-acoes">
-              <button type="button" className="botao" onClick={() => void fonte.descartarFicha(id!).then(() => ir("/blog"), (e: unknown) => (setDescartar(false), setErro(fraseDoErro(e))))}>
+              <button type="button" className="botao" onClick={() => void fonte.descartarFicha(id!).then(() => ((descartada.current = true), ir("/blog")), (e: unknown) => (setDescartar(false), setErro(fraseDoErro(e))))}>
                 {F.descartar_sim}
               </button>
               <button type="button" className="botao secundario" onClick={() => setDescartar(false)}>

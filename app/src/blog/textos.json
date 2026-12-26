@@ -130,6 +130,7 @@
     "titulo_provisorio": "Título provisório",
     "perguntas": "Pergunta principal",
     "perguntas_ajuda": "Escreva a mesma pergunta de duas ou três formas, uma por linha.",
+    "perguntas_demais": "São até cinco perguntas. Tire {n} para salvar.",
     "termo_principal": "Termo principal",
     "termo_ajuda": "A palavra ou expressão que as pessoas buscam. É por ela que a tela acha links em outros textos.",
     "leitor": "Quem lê",
@@ -176,6 +177,16 @@
     "descartar_certeza": "Descartar esta ficha? Ela sai da lista, e o que foi escrito nela fica guardado no banco.",
     "descartar_sim": "Descartar"
   },
+  "guardadas": {
+    "texto": "O que você escreveu em “{titulo}” até {quando} não foi salvo. Está guardado só nesta aba do navegador.",
+    "ficha": "A ficha “{titulo}” tem mudança de {quando} que não foi salva. Está guardada só nesta aba do navegador.",
+    "abrir_texto": "Abrir o texto",
+    "abrir_ficha": "Continuar a ficha",
+    "descartar": "Descartar o que não foi salvo",
+    "no_texto": "O que você escreveu aqui até {quando} não foi salvo. O texto abaixo é o que está no banco.",
+    "usar": "Usar o que eu escrevi",
+    "ajuda": "A versão de agora continua no histórico."
+  },
   "escrever": {
     "voltar": "Todos os textos",
     "versao": "Versão {n}",
@@ -214,7 +225,7 @@
     "antigo_ver": "Ver quais",
     "sem_previa": "Imagem sem prévia",
     "video": "Vídeo do YouTube:",
-    "colou_imagem": "A imagem colada não entrou. Use o botão Imagem, que pede a descrição e a origem.",
+    "colou_imagem": "Imagem ou vídeo colado não entrou. Para imagem, use o botão Imagem, que pede a descrição e a origem.",
     "travado": "O texto está na fila para ir ao site. Dá para continuar escrevendo: a mudança fica para a próxima publicação.",
     "base_faltou": "Links que não acharam mais o trecho neste rascunho: {n}. Ponha à mão ou recomece do que está no ar."
   },

@@ -2,7 +2,7 @@ import type { IndiceDoSite } from "../blog/checagem/regras.mjs";
 import { LIMITE_DA_BUSCA } from "../blog/fonteBlog";
 import type { Campos, CamposDaFicha, Ficha, FonteDoBlog, Imagem, LinkDoTexto, Numero, Pedido, TextoAberto, TextoDaLista, Versao, VersaoInteira } from "../blog/fonteBlog";
 import { faltaNaFicha } from "../blog/regrasDaFicha";
-import { CAMPOS, igual, imagemIncompleta } from "../blog/uteis";
+import { CAMPOS, igual, imagemIncompleta, mudouOPost } from "../blog/uteis";
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 
 // O banco do Blog em memória, para a demonstração e para os testes da tela. Imita as regras de saas_blog_1 que a tela
@@ -358,7 +358,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         if (atual.autor && !autorizacoes.some((a) => a.texto === id && a.autor === atual.autor)) recusar("MB010");
         if (modo === "texto" && t.situacao === "no_ar" && !mudou) recusar("MB011");
         const noAr = t.versao_no_ar ? versao(t.versao_no_ar) : null;
-        if (noAr && !links.some((l) => l.para_texto === id && vai(l)) && CAMPOS.every((k) => igual(noAr[k], atual[k]))) recusar("MB012");
+        if (noAr && !links.some((l) => l.para_texto === id && vai(l)) && !mudouOPost(noAr, atual)) recusar("MB012");
         if (imagens.some((i) => i.texto === id && imagemIncompleta(i))) recusar("MB015");
         if (atual.imagem && atual.imagem !== noAr?.imagem && (!atual.imagem_descricao || !imagens.some((i) => i.texto === id && i.caminho === atual.imagem))) recusar("MB015");
         pedidos.push({ id: novoId(), texto: id, versao: v, tipo: t.situacao === "no_ar" ? "atualizar" : "publicar", modo, situacao: "na_fila", pedido_por: EU, pedido_em: quando(), motivo_falha: null });

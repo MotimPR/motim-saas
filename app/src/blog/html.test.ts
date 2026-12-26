@@ -59,4 +59,18 @@ describe("colar de outro programa", () => {
     const { html } = limparColado('<script>alert(1)</script><p style="x">a<a href="javascript:x">b</a></p><svg><text>c</text></svg>');
     expect(html).toBe("<p>ab</p>");
   });
+
+  it("lista solta dentro da lista entra no item de cima, em qualquer nível, e nada some", () => {
+    const junto = (h: string) => limparColado(h).html.replace(/\n/g, "");
+    expect(junto("<ul><li>A</li><ul><li>B</li><ol><li>C</li></ol></ul><li>D</li></ul>")).toBe("<ul><li>A<ul><li>B<ol><li>C</li></ol></li></ul></li><li>D</li></ul>");
+    expect(junto("<ul><ul><li>B</li></ul><li>A</li></ul>")).toBe("<ul><li>B</li><li>A</li></ul>");
+    expect(junto("<ul><li>A</li><p>solto</p></ul>")).toBe("<ul><li>A</li><li>solto</li></ul>");
+  });
+
+  it("vídeo do YouTube fica; o que não entra é contado para a tela avisar", () => {
+    const video = '<iframe src="https://www.youtube.com/embed/abc" title="t"></iframe>';
+    expect(limparColado(`<p>a</p>${video}`)).toEqual({ html: `<p>a</p>\n<iframe src="https://www.youtube.com/embed/abc" title="t" loading="lazy" allowfullscreen></iframe>`, imagens: 0 });
+    expect(limparColado(`<figure>${video}</figure>`).html).toContain("<iframe");
+    expect(limparColado('<p>a</p><iframe src="https://exemplo.test/x"></iframe><img src="x">')).toEqual({ html: "<p>a</p>", imagens: 2 });
+  });
 });

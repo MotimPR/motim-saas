@@ -75,6 +75,21 @@ function solto(e: Element): string {
   if (!blocos.length) return "";
   return primeiro && (blocos.length === 1 || e.localName === "li") ? [primeiro[1], ...blocos.slice(1)].join("\n") : blocos.join("\n");
 }
+// A lista solta dentro da lista, sem item em volta, é como alguns programas copiam subitens: ela entra no item de cima. O que mais
+// vier solto vira um item, para nada sumir.
+function itensDe(lista: Element): string[] {
+  const itens: string[] = [];
+  for (const x of lista.children) {
+    const subitens = x.localName === "ul" || x.localName === "ol";
+    if (subitens && !itens.length) itens.push(...itensDe(x));
+    else {
+      const t = subitens ? bloco(x).join("\n") : solto(x);
+      if (subitens && t) itens[itens.length - 1] += `\n${t}`;
+      else if (t) itens.push(t);
+    }
+  }
+  return itens;
+}
 function bloco(e: Element): string[] {
   const nome = e.localName;
   if (/^(p|h[2-4])$/.test(nome)) {
@@ -82,7 +97,7 @@ function bloco(e: Element): string[] {
     return dentro.trim() ? [`<${nome}>${dentro}</${nome}>`] : [];
   }
   if (nome === "ul" || nome === "ol") {
-    const itens = [...e.children].filter((x) => x.localName === "li").map((li) => solto(li)).filter(Boolean).map((t) => `<li>${t}</li>`);
+    const itens = itensDe(e).map((t) => `<li>${t}</li>`);
     const inicio = nome === "ol" && /^\d{1,4}$/.test(e.getAttribute("start") ?? "") && e.getAttribute("start") !== "1" ? ` start="${e.getAttribute("start")}"` : "";
     return itens.length ? [`<${nome}${inicio}>\n${itens.join("\n")}\n</${nome}>`] : [];
   }
@@ -154,12 +169,15 @@ function serializarParaLeitura(raiz: Node): string {
 // que foi colado, e a propriedade style vem vazia.
 const doEstilo = (e: Element, nome: string) => e.getAttribute("style")?.match(new RegExp(`(?:^|;)\\s*${nome}\\s*:\\s*([^;!]+)`, "i"))?.[1]?.trim().toLowerCase() ?? "";
 const TROCAS: Record<string, string> = { b: "strong", i: "em", h1: "h2", h5: "h4", h6: "h4" };
-/** O que alguém copiou de outro lugar, só com o que o site aceita. Imagem colada não entra: ela precisa de origem e descrição. */
+/**
+ * O que alguém copiou, de outro lugar ou do próprio editor, só com o que o site aceita. Imagem colada não entra: ela precisa de
+ * origem e descrição. `imagens` conta as imagens e os vídeos que ficaram de fora, para a tela avisar.
+ */
 export function limparColado(html: string): { html: string; imagens: number } {
   const corpo = abrir(html);
   const doc = corpo.ownerDocument;
-  const imagens = corpo.querySelectorAll("img").length;
-  for (const x of corpo.querySelectorAll("style, script, meta, title, link, img, iframe, object, svg, noscript, template")) x.remove();
+  const midias = corpo.querySelectorAll("img, iframe").length;
+  for (const x of corpo.querySelectorAll("style, script, meta, title, link, img, iframe, object, svg, noscript, template")) if (x.localName !== "iframe" || !videoPermitido(x.getAttribute("src") ?? "")) x.remove();
   const trocar = (e: Element, nome: string) => {
     const novo = doc.createElement(nome);
     for (const a of ["href", "rel", "colspan", "rowspan", "start"]) if (e.hasAttribute(a)) novo.setAttribute(a, e.getAttribute(a)!);
@@ -188,7 +206,8 @@ export function limparColado(html: string): { html: string; imagens: number } {
   // Espaço duro no meio da frase vem do programa de origem, não de quem escreveu.
   const andar = doc.createTreeWalker(corpo, 4);
   while (andar.nextNode()) andar.currentNode.nodeValue = (andar.currentNode.nodeValue ?? "").replace(/[\u00a0\s]+/g, " ").replace(/[\u200b\ufeff\u00ad]/g, "");
-  return { html: serializar(corpo), imagens };
+  const limpo = serializar(corpo);
+  return { html: limpo, imagens: midias - (limpo.match(/<iframe /g)?.length ?? 0) };
 }
 
 // O Word cola lista como parágrafos com o marcador escrito no texto. O nível e o marcador vêm no estilo, que o navegador não

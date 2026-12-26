@@ -2,7 +2,7 @@ import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/r
 import { useId, useState } from "react";
 import type { IndiceDoSite } from "./checagem/regras.mjs";
 import { extensoes, htmlDoEditor, type Galeria } from "./editor";
-import { enderecoDeLink, limparColado, paraOEditor } from "./html";
+import { enderecoDeLink, limparColado, paraOEditor, RELS } from "./html";
 import { Entrada } from "./pecas";
 import T from "./textos.json";
 
@@ -101,11 +101,14 @@ function FormularioDeLink({ editor, indice, fechar }: { editor: Editor; indice: 
     const achada = paginas.find((p) => p.titulo === destino.trim());
     const href = enderecoDeLink(achada?.rota ?? destino);
     if (!href) return setErro(L.invalido);
-    editor.chain().focus().extendMarkRange("link").setLink({ href, rel: pago ? "sponsored" : null } as { href: string }).run();
+    // Só a caixa de patrocinado mexe nesta marca: as outras que o link já tinha ficam.
+    const rel = (atual.rel ?? "").split(/\s+/).filter((r) => RELS.includes(r) && r !== "sponsored");
+    if (pago) rel.push("sponsored");
+    editor.chain().focus().extendMarkRange("link").setLink({ href, rel: rel.join(" ") || null } as { href: string }).run();
     fechar();
   }
   return (
-    <div className="blog-form" role="group" aria-label={L.titulo} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), semTexto || por())}>
+    <div className="blog-form" role="group" aria-label={L.titulo} onKeyDown={(e) => e.key === "Enter" && e.target instanceof HTMLInputElement && (e.preventDefault(), semTexto || por())}>
       {semTexto ? <p>{L.sem_selecao}</p> : null}
       <Entrada rotulo={L.destino} valor={destino} mudar={setDestino} ajuda={L.destino_ajuda} lista={lista} largo />
       <datalist id={lista}>

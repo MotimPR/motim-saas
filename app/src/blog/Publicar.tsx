@@ -4,7 +4,7 @@ import type { Campos } from "./fonteBlog";
 import { Entrada, Falha, nomesDe, preencher } from "./pecas";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
-import { CAMPOS, hora, igual, imagemIncompleta } from "./uteis";
+import { hora, imagemIncompleta, mudouOPost } from "./uteis";
 
 const P = T.publicar;
 export interface Falta { frase: string; ir: "checagem" | "links" | "detalhes" | "imagens" | "ficha" | "base" | null }
@@ -18,7 +18,7 @@ export function oQueFalta(t: Pick<Tela, "aberto" | "campos" | "itens" | "modo" |
   if (texto.conferir_com_o_site) return [{ frase: E.MB073, ir: null }];
   // Sem mudança aqui ainda há o que publicar quando um link aceito espera para entrar no texto de origem.
   const levaLink = links.some((l) => l.sentido === "entra" && l.vai_na_publicacao);
-  if (noAr && !levaLink && CAMPOS.every((k) => igual(noAr[k], campos[k]))) return [{ frase: P.igual, ir: null }];
+  if (noAr && !levaLink && !mudouOPost(noAr, campos)) return [{ frase: P.igual, ir: null }];
   const onde: Record<string, Falta["ir"]> = { endereco: "detalhes", autor: "detalhes", entrada: "links", imagem: "imagens" };
   const faltas: Falta[] = itens.filter((i) => i.nivel === "barra").map((i) => ({ frase: i.mensagem, ir: onde[i.regra] ?? "checagem" }));
   if (aberto.base_desatualizada) faltas.push({ frase: E.MB013, ir: "base" });

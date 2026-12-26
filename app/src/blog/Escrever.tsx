@@ -4,6 +4,7 @@ import { checarTexto, semFonte, type Contexto } from "./checar";
 import { Galeria } from "./editor";
 import { CampoDoTexto, useEditorDoBlog } from "./CampoDoTexto";
 import type { Campos, FonteDoBlog, LinkDoTexto, Modo, Numero, Presente, TextoAberto, TextoDaLista, VersaoInteira } from "./fonteBlog";
+import { esquecer, guardadas, saidas, type GuardadaDoTexto } from "./guardadas";
 import { paraOEditor } from "./html";
 import { trazerLinks } from "./links";
 import { PainelChecagem } from "./PainelChecagem";
@@ -15,7 +16,7 @@ import { oQueFalta, Publicar, type Falta } from "./Publicar";
 import { useRascunho } from "./rascunho";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
-import { contarPalavras, emDados, fraseDoErro, hojeEmSaoPaulo, hora, mostrar, soCampos, trocarComSetas } from "./uteis";
+import { contarPalavras, diaEHora, emDados, fraseDoErro, hojeEmSaoPaulo, hora, mostrar, mudaram, soCampos, trocarComSetas } from "./uteis";
 
 const E = T.escrever;
 export const PRESENCA = 45_000;
@@ -36,7 +37,8 @@ export function AbrirTexto({ fonte, id, ...resto }: { fonte: FonteDoBlog; id: nu
   useEffect(() => {
     let vale = true;
     setErro("");
-    lerTudo(fonte, id).then((d) => vale && setDados(d), (e: unknown) => vale && setErro(fraseDoErro(e)));
+    // A gravação de quem acabou de sair deste texto termina antes de ele ser lido de novo.
+    (saidas.get(id) ?? Promise.resolve()).then(() => lerTudo(fonte, id)).then((d) => vale && setDados(d), (e: unknown) => vale && setErro(fraseDoErro(e)));
     return () => void (vale = false);
   }, [fonte, id, vez]);
   if (erro) return <Falha frase={erro} aoTentar={() => setVez((v) => v + 1)} />;
@@ -64,6 +66,9 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
   const [modo, setModo] = useState<Modo>(texto.situacao === "rascunho" || ficha ? "texto" : "correcao");
   const [presentes, setPresentes] = useState<Presente[]>(aberto.editando);
   const [colou, setColou] = useState(false);
+  const [trocando, setTrocando] = useState(false);
+  // O que esta pessoa escreveu aqui antes e não foi salvo. Se o banco já tem igual, não há o que recuperar.
+  const [porRecuperar, setPorRecuperar] = useState(() => guardadas().filter((g): g is GuardadaDoTexto => g.tipo === "texto" && g.id === texto.id && Object.keys(mudaram(soCampos(aberto.versao), g.dados)).length > 0));
   const acao = useAcao();
 
   const editor = useEditorDoBlog({ corpo: campos.corpo ?? "", galeria, aoMudar: (corpo) => mudar({ corpo }), aoColarImagem: () => setColou(true) });
@@ -114,13 +119,27 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
   const abrirAba = (a: Aba) => (setPublicando(false), setAba(a), setChamadas((n) => n + 1));
   const irAFicha = () => ir(ficha ? `/blog/ficha/${ficha.id}` : `/blog/ficha/nova/${texto.id}`);
   const irAFalta = (f: Falta["ir"]) => (f === "ficha" ? irAFicha() : f === "base" ? document.getElementById("blog-base")?.focus() : f && abrirAba(f));
-  const trocarTudo = (c: Campos, trouxeONoAr?: number) =>
-    acao.rodar(async () => {
-      if (!(await rascunho.insistir({ campos: c, trouxeONoAr }))) return;
-      porNoEditor(c);
+  // Até a troca terminar ninguém escreve: o que entrasse no meio iria para o banco sem aparecer na tela, ou o contrário.
+  const trocarTudo = async (c: Campos, trouxeONoAr?: number) => {
+    let trocou = false;
+    await acao.rodar(async () => {
+      setTrocando(true);
+      editor.setEditable(false, false);
+      try {
+        trocou = await rascunho.insistir({ campos: c, trouxeONoAr });
+        if (trocou && !editor.isDestroyed) porNoEditor(c);
+      } finally {
+        editor.setEditable(true, false);
+        setTrocando(false);
+      }
+      if (!trocou) return;
       setVendo(null);
       await recarregar();
     });
+    return trocou;
+  };
+  const resolver = (g: GuardadaDoTexto) => (esquecer(g.chave), setPorRecuperar((l) => l.filter((x) => x !== g)));
+  const salvarAMinha = () => void acao.rodar(async () => (await rascunho.insistir()) && recarregar());
   const salvo = { salvo: preencher(E.salvo, { hora: hora(rascunho.salvaEm) }), por_salvar: E.por_salvar, salvando: E.salvando, erro: E.nao_salvou, conflito: E.nao_salvou }[rascunho.situacao];
 
   return (
@@ -142,12 +161,23 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
 
       <div className="blog-avisos">
         {presentes.length ? <p className="blog-nota">{preencher(presentes.length > 1 ? E.presentes_varios : E.presentes, { quem: nomesDe(presentes.map((p) => p.email)) })}</p> : null}
+        {porRecuperar.map((g) => (
+          <div key={g.chave} className="alerta blog-alerta" role="alert">
+            <p>{preencher(T.guardadas.no_texto, { quando: diaEHora(g.quando) })}</p>
+            <span className="blog-acoes">
+              <button type="button" className="botao" disabled={acao.ocupado} onClick={() => void trocarTudo(soCampos(g.dados)).then((ok) => ok && resolver(g))}>{T.guardadas.usar}</button>
+              <button type="button" className="botao secundario" disabled={acao.ocupado} onClick={() => resolver(g)}>{T.guardadas.descartar}</button>
+            </span>
+            <p className="ajuda">{T.guardadas.ajuda}</p>
+          </div>
+        ))}
+        {rascunho.situacao === "conflito" && rascunho.erro ? <Falha frase={rascunho.erro} aoTentar={salvarAMinha} /> : null}
         {rascunho.situacao === "erro" ? <Falha frase={rascunho.erro} aoTentar={() => void rascunho.salvar()} /> : null}
         {rascunho.situacao === "conflito" ? (
           <div className="alerta blog-alerta" role="alert">
             <p>{E.conflito}</p>
             <span className="blog-acoes">
-              <button type="button" className="botao" disabled={acao.ocupado} onClick={() => void acao.rodar(async () => (await rascunho.insistir(), recarregar()))}>{E.conflito_minha}</button>
+              <button type="button" className="botao" disabled={acao.ocupado} onClick={salvarAMinha}>{E.conflito_minha}</button>
               <button type="button" className="botao secundario" disabled={acao.ocupado} onClick={() => void acao.rodar(async () => setVendo((await fonte.lerTexto(texto.id)).versao))}>{E.conflito_dela}</button>
             </span>
             <p className="ajuda">{E.conflito_ajuda}</p>
@@ -192,7 +222,7 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
         {acao.erro ? <Falha frase={acao.erro} /> : null}
       </div>
 
-      <div className="blog-colunas">
+      <div className="blog-colunas" inert={trocando}>
         <div className="blog-folha" id="blog-folha" tabIndex={-1}>
           {vendo ? (
             <>

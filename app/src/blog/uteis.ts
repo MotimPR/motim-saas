@@ -27,6 +27,9 @@ export const igual = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === J
 /** Só os campos que mudaram desde a última gravação: campo que ninguém tocou não vai ao banco. */
 export const mudaram = (de: Campos, para: Campos): Partial<Campos> => Object.fromEntries(CAMPOS.filter((k) => !igual(de[k], para[k])).map((k) => [k, para[k]]));
 
+/** Se o post mudaria no site. O uso de IA e a relação comercial são controle do time: não entram na conta que o banco faz. */
+export const mudouOPost = (de: Campos, para: Campos): boolean => Object.keys(mudaram(de, para)).some((k) => k !== "teve_ia" && k !== "relacao_comercial");
+
 const fmt = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", ...o });
 export const hora = (quando: string) => fmt({ hour: "2-digit", minute: "2-digit" }).format(new Date(quando));
 export const diaEHora = (quando: string) => fmt({ day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(quando)).replace(",", "");

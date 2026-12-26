@@ -3,11 +3,12 @@ import "./blog.css";
 import type { IndiceDoSite } from "./checagem/regras.mjs";
 import { AbrirTexto } from "./Escrever";
 import type { Ficha, FonteDoBlog, TextoDaLista } from "./fonteBlog";
+import { esquecer, paradas, type Guardada, type GuardadaDaFicha } from "./guardadas";
 import { Lista } from "./Lista";
-import { Falha } from "./pecas";
+import { Falha, preencher } from "./pecas";
 import { TelaDaFicha } from "./TelaDaFicha";
 import T from "./textos.json";
-import { fraseDoErro } from "./uteis";
+import { diaEHora, fraseDoErro } from "./uteis";
 
 // O módulo Blog (MOT-584): a lista, a ficha e a tela de escrever, cada uma com o seu endereço.
 //   /blog · /blog/12 · /blog/ficha/nova · /blog/ficha/nova/12 (atualizar o texto 12) · /blog/ficha/7
@@ -26,6 +27,7 @@ export default function Blog({ fonte }: { fonte: FonteDoBlog }) {
   const [caminho, setCaminho] = useState(() => window.location.pathname);
   const [dados, setDados] = useState<Dados | null>(null);
   const [erro, setErro] = useState("");
+  const [retomada, setRetomada] = useState<GuardadaDaFicha | null>(null); // a ficha sem salvar que a pessoa mandou abrir
 
   const vez = useRef(0);
   const carregar = useCallback(async () => {
@@ -42,14 +44,15 @@ export default function Blog({ fonte }: { fonte: FonteDoBlog }) {
   const recarregar = useCallback(() => void carregar(), [carregar]);
   useEffect(recarregar, [recarregar]);
   useEffect(() => {
-    const voltar = () => (setCaminho(window.location.pathname), recarregar());
+    const voltar = () => (setCaminho(window.location.pathname), setRetomada(null), recarregar());
     window.addEventListener("popstate", voltar);
     return () => window.removeEventListener("popstate", voltar);
   }, [recarregar]);
   const ir = useCallback(
-    (novo: string) => {
+    (novo: string, ficha: GuardadaDaFicha | null = null) => {
       window.history.pushState(null, "", novo);
       setCaminho(novo);
+      setRetomada(ficha);
       recarregar();
       document.getElementById("area-modulo")?.focus();
     },
@@ -62,10 +65,11 @@ export default function Blog({ fonte }: { fonte: FonteDoBlog }) {
   return (
     <div className="blog">
       {erro ? <Falha frase={erro} aoTentar={recarregar} /> : null}
+      <PorSalvar esconder={(g) => g.chave === retomada?.chave || (g.tipo === "texto" && rota.tela === "texto" && g.id === rota.id)} ir={ir} />
       {rota.tela === "texto" ? (
-        <AbrirTexto fonte={fonte} id={rota.id} textos={dados.textos} indice={dados.indice} ir={ir} aoMudar={recarregar} />
+        <AbrirTexto key={rota.id} fonte={fonte} id={rota.id} textos={dados.textos} indice={dados.indice} ir={ir} aoMudar={recarregar} />
       ) : rota.tela === "ficha" ? (
-        <AbrirFicha key={`${rota.id}-${rota.atualizar}`} fonte={fonte} id={rota.id} atualizar={dados.textos.find((t) => t.id === rota.atualizar) ?? null} textos={dados.textos} temAntigos={temAntigos} ir={ir} />
+        <AbrirFicha key={`${rota.id}-${rota.atualizar}-${retomada?.chave}`} guardada={retomada} aoSair={recarregar} fonte={fonte} id={rota.id} atualizar={dados.textos.find((t) => t.id === rota.atualizar) ?? null} textos={dados.textos} temAntigos={temAntigos} ir={ir} />
       ) : (
         <Lista textos={dados.textos} fichas={dados.fichas} ir={ir} />
       )}
@@ -73,7 +77,25 @@ export default function Blog({ fonte }: { fonte: FonteDoBlog }) {
   );
 }
 
-function AbrirFicha({ fonte, id, ...resto }: { fonte: FonteDoBlog; id: number | null; atualizar: TextoDaLista | null; textos: TextoDaLista[]; temAntigos: boolean; ir: (c: string) => void }) {
+/** O que ficou sem salvar numa tela de que a pessoa já saiu. */
+function PorSalvar({ esconder, ir }: { esconder: (g: Guardada) => boolean; ir: (c: string, ficha?: GuardadaDaFicha) => void }) {
+  const [, redesenhar] = useState(0);
+  const G = T.guardadas;
+  const abrir = (g: Guardada) => (g.tipo === "texto" ? ir(`/blog/${g.id}`) : ir(g.id ? `/blog/ficha/${g.id}` : `/blog/ficha/nova${g.atualizar ? `/${g.atualizar}` : ""}`, g));
+  return paradas()
+    .filter((g) => !esconder(g))
+    .map((g) => (
+      <div key={g.chave} className="alerta blog-alerta" role="alert">
+        <p>{preencher(G[g.tipo], { titulo: g.titulo || T.sem_titulo, quando: diaEHora(g.quando) })}</p>
+        <span className="blog-acoes">
+          <button type="button" className="botao" onClick={() => abrir(g)}>{G[`abrir_${g.tipo}`]}</button>
+          <button type="button" className="botao secundario" onClick={() => (esquecer(g.chave), redesenhar((n) => n + 1))}>{G.descartar}</button>
+        </span>
+      </div>
+    ));
+}
+
+function AbrirFicha({ fonte, id, ...resto }: { fonte: FonteDoBlog; id: number | null; atualizar: TextoDaLista | null; textos: TextoDaLista[]; temAntigos: boolean; guardada: GuardadaDaFicha | null; aoSair: () => void; ir: (c: string) => void }) {
   const [ficha, setFicha] = useState<Ficha | null>(null);
   const [erro, setErro] = useState("");
   useEffect(() => {
