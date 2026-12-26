@@ -1,3 +1,4 @@
+import { blogSupabase, type FonteDoBlog } from "./blog/fonteBlog";
 import { relacionamentoCriado, type DadosDaAbertura, type RelacionamentoCriado } from "./cockpit/aberturas";
 import { CONVERSAS_POR_VEZ, type FonteDoChat } from "./cockpit/chat";
 import type { DadosDaConversa, DadosDoRelacionamento } from "./cockpit/edicao";
@@ -173,6 +174,8 @@ export interface Fonte {
   lerSinais(): Promise<unknown | null>;
   // O chat do Cockpit (MOT-552, contrato em cockpit/chat.ts). Opcional: sem ele, a tela não oferece o chat.
   chat?: FonteDoChat;
+  // O módulo Blog (MOT-584, contrato em blog/fonteBlog.ts).
+  blog?: FonteDoBlog;
 }
 
 export class ErroDeLeitura extends Error {
@@ -411,6 +414,10 @@ export const fonteSupabase: Fonte = {
     if (data !== null && !Array.isArray(data)) throw new ErroDeLeitura("cockpit.ler_sinais não devolveu uma lista");
     const linhas = (data ?? []) as Array<{ sinais: unknown }>;
     return linhas[0]?.sinais ?? null;
+  },
+  // Leitura tardia: fonteBlog.ts usa os erros deste arquivo, e um dos dois termina de carregar depois.
+  get blog() {
+    return blogSupabase;
   },
   chat: {
     async perguntar(texto, conversa, sinal) {

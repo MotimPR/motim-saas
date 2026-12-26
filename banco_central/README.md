@@ -175,6 +175,13 @@ bash banco_central/testes/saas_clipping/run_local.sh 4 8      # ensaio 8 (saas_c
 python -I banco_central/testes/saas_clipping/mutantes_8.py    # usa o motor do mutantes_6.py
 ```
 
+**As metas de cada cliente, por ciclo do contrato** (`saas_clipping_9_metas_por_ciclo`, MOT-515; `migracoes/a_aplicar/saas_clipping_9_metas_por_ciclo.sql`, ainda não aplicada). Um ciclo vai do dia 1 de um mês ao último dia de outro, de 1 a 24 meses, e o cliente nunca tem dois ciclos no mesmo mês: quem garante é a chave primária de `clipping.ciclo_meses` (uma linha por mês do ciclo, mantida por gatilho), por qualquer escrita em `clipping.ciclos` (o dono que apagar à mão uma linha de `ciclo_meses` desfaz a garantia naquele mês). `clipping.metas` guarda um número por ciclo e indicador (`total`, `tier_1`, `tier_2`, `tier_2_especializado`, `tier_2_regional`, `tier_3`, `entrevistas`, `backlinks`). A escrita é só pelas rotas, como membro: `definir_ciclo`, `corrigir_ciclo`, `excluir_ciclo` e `definir_meta` (valor nulo tira a meta). Corrigir ou excluir ciclo e trocar ou tirar meta pedem motivo; toda mudança, por qualquer caminho, vira uma linha em `clipping.meta_historico`, que só cresce (não aceita update, delete nem truncate comuns, nem do dono do banco). Motivo só de espaço em branco ou de marcas invisíveis conta como sem motivo. `clipping.listar_metas(marca)` devolve cada meta com o `ritmo_mensal` (meta ÷ meses do ciclo, igual em todos os meses) e `em_contagem` (ritmo abaixo de 2: a tela mostra contagem, e não percentual); `clipping.listar_historico_de_metas(marca)` devolve as mudanças. As duas trazem, só para membro, o e-mail de trabalho de quem cadastrou e de quem corrigiu (`criado_por_email`, `atualizado_por_email`, `mudado_por_email`), lido da conta na hora: conta apagada (removida ou marcada com `deleted_at`) e linha gravada sem conta saem com o e-mail nulo, e as tabelas guardam só o id. Quem corrigiu é quem gravou por último, por qualquer caminho: um gatilho grava a conta da vez, e a correção feita direto no banco, sem conta, sai sem e-mail. O alcançado não se grava: a tela calcula das matérias. Cliente sem ciclo no mês, ou sem meta no indicador, não tem linha, e a tela diz "meta não cadastrada". A chave secreta não lê nem escreve nas 4 tabelas: meta real entra pelo app, como membro, ou por quem é dono do banco, e nunca por este repositório.
+
+```bash
+bash banco_central/testes/saas_clipping/run_local.sh 4 5 6 7 8 9   # ensaio 9 (saas_clipping_9), pede o 4 ao 8 na mesma chamada; roda também as corridas: dois ciclos ao mesmo tempo e as travas de definir_meta e de corrigir_ciclo
+python -I banco_central/testes/saas_clipping/mutantes_9.py         # usa o motor do mutantes_6.py; MUTANTES_FATIA=a:b ou MUTANTES_SO=nome,nome rodam uma parte
+```
+
 **Com a migração aplicada**, o esquema `clipping` entra em "Exposed schemas" nas configurações da API do projeto, e a carga e a checagem rodam pela linha de comando, com `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente. As duas são simulação por padrão:
 
 ```bash
@@ -285,6 +292,25 @@ A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedi
 
 ```bash
 python -I banco_central/testes/coleta/ensaio.py mutantes
+```
+
+## Porta-vozes: eventos corporativos (esquema `eventos`, P-MOT-28)
+
+A `saas_eventos_1_base_porta_e_historico` (em `a_aplicar/`) cria a base de eventos no Brasil do módulo Porta-vozes: o evento, por onde se entra nele, até quando, e a história de cada mudança. Ela não traz nenhum evento: a carga e a releitura semanal vêm em partes próprias. Não tem relação com `coleta.eventos`, que é o histórico da coleta de notícias.
+
+- **Quem entra:** todo membro (`saas.e_membro()`) lê, inclui, corrige, exclui e escolhe os acompanhados. Quem não é membro recebe 42501, e não uma lista vazia.
+- **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas 7 rotas: `listar_eventos`, `listar_mudancas`, `incluir_evento`, `corrigir_evento`, `acompanhar_evento`, `excluir_evento` e `restaurar_evento`.
+- **Nulo é "não encontrado":** evento sem dia certo, sem porta ou sem prazo é aceito. `previsto` guarda o mês ou o ano enquanto o dia não sai. Porta nula com `porta_conferida_em` quer dizer que alguém procurou nesse dia e não achou.
+- **Corrigir manda só o que mudou:** chave ausente em `p_dados` não muda nada, e chave com `null` limpa. Duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu. O que depende do campo limpo sai junto: sem porta não há situação, link nem prazo, e sem início não há fim. O dia publicado aposenta a previsão; o contrário é recusado (23514), e evento adiado sem data nova vai com `inicio` nulo e `previsto` na mesma chamada.
+- **Repetido (23505):** mesmo nome, data e cidade, ou sem cidade em um dos dois. Vale ao incluir, ao corrigir um desses campos e ao restaurar, com o id do outro no detalhe. Quem escreve direto na tabela só tem o índice, que compara a igualdade exata.
+- **Acompanhados:** até 30 ao mesmo tempo. A lista revela a estratégia dos clientes: fica só no banco, nunca no repositório nem no log do GitHub Actions.
+- **História:** `eventos.mudancas` é gravada por gatilho, com o valor de antes e o de depois. Sem nome de quem mudou, a mudança veio de carga, de robô ou de SQL do dono.
+- **Para usar:** pôr o esquema `eventos` nos "Exposed schemas" da API. A migração não faz isso.
+
+**Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações. O ensaio de outro módulo que monta a cadeia sem as `saas_clipping_*` tem de deixar as `saas_eventos_*` de fora também: elas usam a `clipping.nome_limpo`.
+
+```bash
+python -I banco_central/testes/eventos/ensaio.py mutantes
 ```
 
 ## Rotinas (`rotinas/`)
