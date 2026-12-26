@@ -37,8 +37,11 @@ export function parecidos(pedido: { termo: string; texto: string }, textos: Text
 
 export interface Lugar { texto: TextoNoAr; antes: string; depois: string; ancora: string; contexto: [string, string] }
 const vezes = (corpo: string, trecho: string) => corpo.split(trecho).length - 1;
-const semTags = (h: string) => h.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const semTags = (h: string) => h.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const aponta = (corpo: string, endereco: string) => corpo.includes(`/blog/${endereco}/`) || corpo.includes(`/blog/${endereco}"`);
+
+/** O termo como ele está no corpo guardado, que é HTML: o banco compara letra por letra, e "P&D" lá é "P&amp;D". */
+export const termoNoCorpo = (termo: string) => escapar(termo.trim().replace(/\s+/g, " "));
 
 /** O primeiro lugar de cada texto em que um dos termos aparece fora de link, de título e de legenda. */
 export function lugaresParaOLink(textos: TextoNoAr[], termos: string[], endereco: string): Lugar[] {
@@ -70,7 +73,7 @@ function lugarNoTexto(texto: TextoNoAr, termo: string, endereco: string): Lugar 
           const depois = `${antes.slice(0, de)}<a href="/blog/${endereco}/">${achado[0]}</a>${antes.slice(ate)}`;
           const esquerda = semTags(antes.slice(0, de));
           const direita = semTags(antes.slice(ate));
-          return { texto, antes, depois, ancora: achado[0], contexto: [esquerda.slice(-70).trimStart(), direita.slice(0, 70).trimEnd()] };
+          return { texto, antes, depois, ancora: semTags(achado[0]), contexto: [esquerda.slice(-70).trimStart(), direita.slice(0, 70).trimEnd()] };
         }
       }
       posicao += parte.length;

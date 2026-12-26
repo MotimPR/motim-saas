@@ -4,7 +4,7 @@ import { bancoDoBlog, INDICE_DEMO } from "../demo/blog";
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 import { moduloDoCaminho } from "../modulos";
 import Blog, { rotaDo } from "./Blog";
-import { TIPOS_DE_IMAGEM } from "./fonteBlog";
+import { LIMITE_DA_BUSCA, TIPOS_DE_IMAGEM } from "./fonteBlog";
 import { checarTexto, itensParaGravar } from "./checar";
 import { oQueFalta } from "./Publicar";
 import { ESPERA } from "./rascunho";
@@ -263,6 +263,29 @@ describe("da checagem à publicação", () => {
 
     clicar(T.publicar.cancelar);
     await waitFor(async () => expect((await banco.lerTexto(id)).pedido).toBeNull());
+  });
+
+  it("busca com & acha o texto que a tem", async () => {
+    const { banco } = await abrir(RASCUNHO);
+    const buscar = vi.spyOn(banco, "buscarNoAr");
+    aba("links");
+    escrever(T.links.termo, "P&D");
+    clicar(T.links.buscar);
+    fireEvent.click(await screen.findByRole("button", { name: T.links.por }));
+    await screen.findByText(T.links.aceito);
+    expect(buscar).toHaveBeenCalledWith("P&amp;D");
+    expect(screen.getByText("P&D").tagName).toBe("Q");
+  });
+
+  it("busca que bate no teto do banco não diz que nenhum texto tem a expressão", async () => {
+    const { banco } = await abrir(RASCUNHO);
+    const buscar = vi.spyOn(banco, "buscarNoAr").mockResolvedValue(Array.from({ length: LIMITE_DA_BUSCA }, (_, n) => ({ id: 1000 + n, endereco: `t-${n}`, titulo: `T ${n}`, corpo: "<h2>assessoria de imprensa</h2>" })));
+    aba("links");
+    clicar(T.links.buscar);
+    await screen.findByText(T.links.nenhum_nos_novos);
+    buscar.mockResolvedValue([]);
+    clicar(T.links.buscar);
+    await screen.findByText(T.links.nenhum_lugar);
   });
 
   it("'Não serve' tira o lugar da lista e não volta na busca", async () => {

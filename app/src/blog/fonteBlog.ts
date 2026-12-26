@@ -11,6 +11,9 @@ export type Decisao = "novo" | "atualizar" | "juntar";
 
 export interface Pergunta { pergunta: string; resposta: string }
 
+/** O máximo de textos que o banco devolve numa busca. */
+export const LIMITE_DA_BUSCA = 100;
+
 // Os campos que a tela edita. Nulo é vazio; autor nulo quer dizer que a MOTIM assina.
 export interface Campos {
   titulo: string | null;
@@ -190,6 +193,7 @@ export interface FonteDoBlog {
   // O índice do site, que a checagem consulta; nulo enquanto ninguém o gravou.
   lerIndice(): Promise<IndiceDoSite | null>;
   // Textos no ar que citam o termo, com o corpo.
+  /** Os textos no ar, do mais novo ao mais antigo, cujo corpo tem o termo. O termo vai como está no HTML (termoNoCorpo). */
   buscarNoAr(termo: string): Promise<TextoNoAr[]>;
 
   salvarFicha(id: number | null, campos: CamposDaFicha): Promise<number>;
@@ -247,7 +251,7 @@ export const blogSupabase: FonteDoBlog = {
   listarLinks: (texto) => ler("listar_links", { p_texto: texto }),
   listarNumeros: (texto) => ler("listar_numeros", { p_texto: texto }),
   lerIndice: async () => (await ler<{ indice: IndiceDoSite } | null>("ler_indice_do_site"))?.indice ?? null,
-  buscarNoAr: (termo) => ler("buscar_no_ar", { p_termo: termo }),
+  buscarNoAr: (termo) => ler("buscar_no_ar", { p_termo: termo, p_limite: LIMITE_DA_BUSCA }),
 
   salvarFicha: (id, campos) => gravar("salvar_ficha", { p_id: id, p_campos: campos }),
   decidirParecido: (ficha, decisao, texto, parecidos) =>

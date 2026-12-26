@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { conferirHtml } from "./checagem/html.mjs";
 import type { TextoDaLista } from "./fonteBlog";
-import { comFraseNova, enderecoSugerido, lugaresParaOLink, paragrafosDe, parecidos, trazerLinks } from "./links";
+import { comFraseNova, enderecoSugerido, lugaresParaOLink, paragrafosDe, parecidos, termoNoCorpo, trazerLinks } from "./links";
 
 const noAr = (corpo: string, endereco = "outro") => ({ id: 1, endereco, titulo: "Outro", corpo });
 
@@ -28,6 +28,13 @@ describe("lugar do link num texto que está no ar", () => {
   it("pula a que está em link e usa a seguinte, também em item de lista", () => {
     const [l] = achar('<ul><li><a href="/x/">assessoria de imprensa</a> ou assessoria de imprensa</li></ul>');
     expect(l!.depois).toBe('<li><a href="/x/">assessoria de imprensa</a> ou <a href="/blog/meu-texto/">assessoria de imprensa</a></li>');
+  });
+
+  it("termo com & acha o texto, que o guarda como HTML, e mostra a expressão como a pessoa lê", () => {
+    const [l] = achar("<p>A área de P&amp;D tem 1 &lt; 2 dados.</p>", "P&D");
+    expect(l!.depois).toBe('<p>A área de <a href="/blog/meu-texto/">P&amp;D</a> tem 1 &lt; 2 dados.</p>');
+    expect([l!.ancora, ...l!.contexto]).toEqual(["P&D", "A área de ", " tem 1 < 2 dados."]);
+    expect(termoNoCorpo("  P&D  <novo> ")).toBe("P&amp;D &lt;novo&gt;");
   });
 
   it("frase nova: escapa o texto e pede a âncora uma vez só", () => {

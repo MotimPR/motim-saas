@@ -1,4 +1,5 @@
 import type { IndiceDoSite } from "../blog/checagem/regras.mjs";
+import { LIMITE_DA_BUSCA } from "../blog/fonteBlog";
 import type { Campos, CamposDaFicha, Ficha, FonteDoBlog, Imagem, LinkDoTexto, Numero, Pedido, TextoAberto, TextoDaLista, Versao, VersaoInteira } from "../blog/fonteBlog";
 import { faltaNaFicha } from "../blog/regrasDaFicha";
 import { CAMPOS, igual, imagemIncompleta } from "../blog/uteis";
@@ -62,7 +63,7 @@ const NO_AR: { endereco: string; publicado: string; atualizado?: string; campos:
     endereco: "quanto-tempo-leva-para-sair-na-imprensa", publicado: "2026-11-05",
     campos: {
       titulo: "Quanto tempo leva para sair na imprensa", descricao: "A primeira matéria depende da pauta, e não do calendário. Veja o que acelera e o que atrasa a conversa com a redação.",
-      corpo: p("<p>A primeira matéria depende da pauta.</p>", "<h2>O que acelera</h2>", "<p>Um dado próprio acelera a conversa. É ele que a assessoria de imprensa leva para a redação.</p>"),
+      corpo: p("<p>A primeira matéria depende da pauta.</p>", "<h2>O que acelera</h2>", "<p>Um dado próprio acelera a conversa. É ele que a assessoria de imprensa leva para a redação. A área de P&amp;D costuma ter um.</p>"),
     },
   },
 ];
@@ -214,9 +215,14 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
     listarNumeros: (id) => responder(() => numeros.filter((n) => n.usos.some((u) => u.texto === id)).map((n) => ({ ...n, falta: faltaNoNumero(n) }))),
     lerIndice: () => responder(() => indice),
     buscarNoAr: (termo) =>
-      responder(() =>
-        textos.filter((t) => t.versao_no_ar && corpoNoAr(t.id).toLowerCase().includes(termo.toLowerCase())).map((t) => ({ id: t.id, endereco: t.endereco!, titulo: versao(t.versao_no_ar!).titulo ?? "", corpo: corpoNoAr(t.id) })),
-      ),
+      responder(() => {
+        if (termo.length < 3 || termo.length > 200) recusar("22023");
+        return textos
+          .filter((t) => t.versao_no_ar && corpoNoAr(t.id).toLowerCase().includes(termo.toLowerCase()))
+          .sort((a, b) => b.publicado!.localeCompare(a.publicado!))
+          .slice(0, LIMITE_DA_BUSCA)
+          .map((t) => ({ id: t.id, endereco: t.endereco!, titulo: versao(t.versao_no_ar!).titulo ?? "", corpo: corpoNoAr(t.id) }));
+      }),
 
     salvarFicha: (id, campos: CamposDaFicha) =>
       responder(() => {

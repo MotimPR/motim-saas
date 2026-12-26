@@ -322,6 +322,7 @@
     "buscando": "Buscando…",
     "termo": "Expressão a buscar nos outros textos",
     "nenhum_lugar": "Nenhum texto no ar tem esta expressão fora de um link. Tente outra ou escreva uma frase nova.",
+    "nenhum_nos_novos": "Nenhum lugar nos 100 textos mais novos com esta expressão. Tente uma expressão mais específica para chegar aos mais antigos.",
     "por": "Pôr o link",
     "nao_serve": "Não serve",
     "aceito": "Vai junto na publicação",

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { links as linksDoHtml } from "./checagem/html.mjs";
-import type { LinkASugerir, LinkDoTexto } from "./fonteBlog";
-import { comFraseNova, linkDoLugar, lugaresParaOLink, paragrafosDe, type Lugar } from "./links";
+import { LIMITE_DA_BUSCA, type LinkASugerir, type LinkDoTexto } from "./fonteBlog";
+import { comFraseNova, linkDoLugar, lugaresParaOLink, paragrafosDe, termoNoCorpo, type Lugar } from "./links";
 import { Entrada, Escolha, Falha } from "./pecas";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
@@ -24,7 +24,15 @@ export function PainelLinks({ tela }: { tela: Tela }) {
 
   const [termo, setTermo] = useState(aberto.ficha?.termo_principal ?? "");
   const [achados, setAchados] = useState<Lugar[] | null>(null);
+  const [cheia, setCheia] = useState(false); // a busca bateu no teto do banco: há textos mais antigos que não vieram
   const busca = useAcao();
+  const noCorpo = termoNoCorpo(termo);
+  const buscar = () =>
+    busca.rodar(async () => {
+      const textosNoAr = await fonte.buscarNoAr(noCorpo);
+      setCheia(textosNoAr.length >= LIMITE_DA_BUSCA);
+      setAchados(lugaresParaOLink(textosNoAr, [termo], endereco!));
+    });
   const decide = useAcao();
   const entram = links.filter((l) => l.sentido === "entra" && l.situacao !== "recusado");
   const vistos = (l: Lugar) => links.some((x) => x.de_texto === l.texto.id && (x.situacao === "recusado" ? x.trecho_antes === l.antes : true));
@@ -96,13 +104,13 @@ export function PainelLinks({ tela }: { tela: Tela }) {
             <button
               type="button"
               className="botao secundario"
-              disabled={busca.ocupado || termo.trim().length < 3}
-              onClick={() => void busca.rodar(async () => setAchados(lugaresParaOLink(await fonte.buscarNoAr(termo.trim()), [termo], endereco)))}
+              disabled={busca.ocupado || termo.trim().length < 3 || noCorpo.length > 200}
+              onClick={() => void buscar()}
             >
               {busca.ocupado ? L.buscando : L.buscar}
             </button>
             {busca.erro ? <Falha frase={busca.erro} /> : null}
-            {lugares && !lugares.length ? <p>{L.nenhum_lugar}</p> : null}
+            {lugares && !lugares.length ? <p>{cheia ? L.nenhum_nos_novos : L.nenhum_lugar}</p> : null}
             {lugares?.length ? (
               <ul>
                 {lugares.slice(0, 12).map((l) => (
