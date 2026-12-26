@@ -6,7 +6,8 @@ dividem um). PARTES=2 numa máquina ocupada. Cada troca tem de achar o trecho ex
 que aborta o ensaio ou que morre só em outro caso conta como erro do teste. No fim, o arquivo original roda de novo e tem
 de passar em tudo.
 As regras do Storage têm duas camadas, e cada uma tem os seus mutantes: os das regras que abrem morrem no s2, no s3 ou no
-s7 (que roda sem as restritivas), e os das restritivas morrem no s5 (que roda com uma regra larga de outro módulo).
+s7 (que roda sem as restritivas), e os das restritivas morrem no s5 (que roda com uma regra larga de outro módulo). Os da
+operação que a API informa morrem no s8, e os do cadastro do bucket, no s9.
 """
 
 import os
@@ -34,6 +35,24 @@ ORDEM_DE_DENTRO = "             order by t.publicado desc, t.hora desc nulls las
 ORDEM_DE_FORA = "jsonb_agg(x.j order by x.publicado desc, x.hora desc nulls last, x.id desc)"
 LIMITE = "limit least(greatest(coalesce(p_limite, 40), 1), 100)"
 TAMANHO = "    when octet_length(p::text) > 3145728 then 'o índice passa de 3 MB'\n"
+DIRETO = "not in ('storage.object.upload', 'object.upload') then"
+SO_O_DIRETO = ("  if coalesce(current_setting('storage.operation', true), '') " + DIRETO + "\n    return false;\n  end if;\n")
+NAO_E_O_BLOG = "(id is distinct from 'blog-imagens')"
+CADASTRO_MUDA = ("create policy blog_imagens_bucket_nao_muda on storage.buckets as restrictive for update to anon, authenticated\n"
+                 f"  using {NAO_E_O_BLOG} with check {NAO_E_O_BLOG};\n")
+CADASTRO_APAGA = ("create policy blog_imagens_bucket_nao_apaga on storage.buckets as restrictive for delete to anon, authenticated\n"
+                  f"  using {NAO_E_O_BLOG};\n")
+ROTA_TEXTO = ("    when exists (select 1 from jsonb_array_elements(p -> 'rotas') r(item) where jsonb_typeof(r.item) <> 'string')\n"
+              "      then 'cada item da lista rotas do índice tem de ser um texto'\n")
+POST_SLUG = ("    when exists (select 1 from jsonb_array_elements(p -> 'posts') x(item)\n"
+             "                  where coalesce(jsonb_typeof(x.item -> 'slug') <> 'string', true) or x.item ->> 'slug' = '')\n"
+             "      then 'cada item da lista posts do índice pede o slug'\n")
+CONTAS = "'rotas', jsonb_array_length(p_indice -> 'rotas'), 'posts', jsonb_array_length(p_indice -> 'posts'),"
+DEVOLVE = "jsonb_build_object('id', t.id, 'endereco', t.endereco, 'titulo', v.titulo, 'corpo', v.corpo) j"
+
+
+def aceita(operacao):
+    return [(DIRETO, DIRETO.replace("'object.upload')", f"'object.upload', '{operacao}')"))]
 
 
 def cabecalho(nome, resto):
@@ -130,6 +149,42 @@ M = [
     ("a restritiva de anon vale só para ler", "s5", [(ANON, f"as restrictive for select to anon\n  using {SO_BLOG};")]),
     ("sem a restritiva de anon", "s5", [("create policy blog_imagens_fechado_para_anon on storage.objects " + ANON + "\n", "")]),
     ("a restritiva de anon chama função do blog", "s5", [(ANON, ANON.replace(f"using {SO_BLOG} with", "using (bucket_id is distinct from 'blog-imagens' or (select blog.pode_ler_imagem())) with"))]),
+    ("restritiva de leitura alcança objeto sem bucket", "s5", [(LE, LE.replace("is distinct from", "<>"))]),
+    ("restritiva de incluir alcança objeto sem bucket", "s5", [(INCLUI, INCLUI.replace("is distinct from", "<>"))]),
+    ("restritiva de anon alcança objeto sem bucket", "s5", [(ANON, ANON.replace("using (bucket_id is distinct from", "using (bucket_id <>"))]),
+    ("nome só com texto de 1 algarismo", "s3", [(NOME, NOME.replace("{0,17}", "{0,0}"))]),
+    ("nome só com texto de até 17 algarismos", "s3", [(NOME, NOME.replace("{0,17}", "{0,16}"))]),
+    ("nome com texto de 19 algarismos", "s3", [(NOME, NOME.replace("{0,17}", "{0,18}"))]),
+    # só o envio direto inclui (o s8 troca a operação que a API informa)
+    ("inclui sem olhar a operação", "s8", [(SO_O_DIRETO, "")]),
+    ("inclui sem operação informada", "s8", [(DIRETO, DIRETO.replace("'object.upload')", "'object.upload', '')"))]),
+    ("o link de envio assinado inclui", "s8", aceita("storage.object.sign_upload_url")),
+    ("a cópia inclui", "s8", aceita("storage.object.copy")),
+    ("a cópia pelo S3 inclui", "s8", aceita("storage.s3.object.copy")),
+    ("a cópia em partes inclui", "s8", aceita("storage.s3.upload.part_copy")),
+    ("o mover inclui", "s8", aceita("storage.object.move")),
+    ("o PUT inclui", "s8", aceita("storage.object.upload_update")),
+    ("o envio pelo S3 inclui", "s8", aceita("storage.s3.upload")),
+    ("o envio em partes inclui", "s8", aceita("storage.tus.upload.create")),
+    ("só a cópia e o link assinado são recusados", "s8", [(SO_O_DIRETO, SO_O_DIRETO.replace(
+        "'') " + DIRETO, "'') ~ '(object\\.sign_upload_url|object\\.copy|upload\\.part_copy)$' then"))]),
+    ("a operação vale pelo fim do nome", "s8", [(SO_O_DIRETO, SO_O_DIRETO.replace("'') " + DIRETO, "'') !~ 'object\\.upload$' then"))]),
+    ("a operação vale pelo começo do nome", "s8", [(SO_O_DIRETO, SO_O_DIRETO.replace("'') " + DIRETO, "'') !~ '^(storage\\.)?object\\.upload' then"))]),
+    ("a operação sem diferenciar maiúscula", "s8", [(SO_O_DIRETO, SO_O_DIRETO.replace("'') " + DIRETO, "'') !~* '^(storage\\.)?object\\.upload$' then"))]),
+    ("o envio direto sem o prefixo não inclui", "s8", [(DIRETO, "<> 'storage.object.upload' then")]),
+    ("o membro troca pelo upsert do envio direto", "s8", [("create policy blog_imagens_nao_troca on storage.objects " + TROCA + "\n",
+        "create policy blog_imagens_trocar on storage.objects for update to authenticated\n  using (bucket_id = 'blog-imagens') with check (bucket_id = 'blog-imagens');\n")]),
+    # o cadastro do bucket (o s9 roda com uma regra larga de outro módulo em storage.buckets)
+    ("sem a restritiva de mudar o cadastro", "s9", [(CADASTRO_MUDA, "")]),
+    ("sem a restritiva de apagar o cadastro", "s9", [(CADASTRO_APAGA, "")]),
+    ("anon muda o cadastro", "s9", [(CADASTRO_MUDA, CADASTRO_MUDA.replace("to anon, authenticated", "to authenticated"))]),
+    ("a conta logada muda o cadastro", "s9", [(CADASTRO_MUDA, CADASTRO_MUDA.replace("to anon, authenticated", "to anon"))]),
+    ("anon apaga o cadastro", "s9", [(CADASTRO_APAGA, CADASTRO_APAGA.replace("to anon, authenticated", "to authenticated"))]),
+    ("a conta logada apaga o cadastro", "s9", [(CADASTRO_APAGA, CADASTRO_APAGA.replace("to anon, authenticated", "to anon"))]),
+    ("o cadastro muda de qualquer jeito", "s9", [(CADASTRO_MUDA, CADASTRO_MUDA.replace(f"using {NAO_E_O_BLOG} with check {NAO_E_O_BLOG}", "using (true) with check (true)"))]),
+    ("a restritiva de mudar o cadastro fecha os outros buckets", "s9", [(CADASTRO_MUDA, CADASTRO_MUDA.replace(f"using {NAO_E_O_BLOG} with", "using (false) with"))]),
+    ("a restritiva de apagar o cadastro fecha os outros buckets", "s9", [(CADASTRO_APAGA, CADASTRO_APAGA.replace(f"using {NAO_E_O_BLOG}", "using (false)"))]),
+    ("as regras do cadastro não são restritivas", "s1", [(CADASTRO_MUDA, CADASTRO_MUDA.replace(" as restrictive", "")), (CADASTRO_APAGA, CADASTRO_APAGA.replace(" as restrictive", ""))]),
     # as funções das regras, chamadas direto
     ("função de incluir diz se o texto existe a quem não é do time", "s6", [("  if not blog.pode_ler_imagem() then\n    return false;\n  end if;\n", "  if auth.uid() is null then\n    return false;\n  end if;\n")]),
     # o índice
@@ -137,6 +192,21 @@ M = [
     ("índice com rotas vazia", "i1", [("    when jsonb_array_length(p -> 'rotas') = 0 then 'a lista rotas do índice está vazia'\n", "")]),
     ("índice sem a lista posts", "i1", [("    when coalesce(jsonb_typeof(p -> 'posts') <> 'array', true) then 'o índice pede a lista posts'\n    when jsonb_array_length(p -> 'posts') = 0 then 'a lista posts do índice está vazia'\n", "")]),
     ("índice com posts vazia", "i1", [("    when jsonb_array_length(p -> 'posts') = 0 then 'a lista posts do índice está vazia'\n", "")]),
+    ("rota que não é texto passa", "i1", [(ROTA_TEXTO, "")]),
+    ("só a primeira rota é conferida", "i1", [(ROTA_TEXTO, ROTA_TEXTO.replace(
+        "exists (select 1 from jsonb_array_elements(p -> 'rotas') r(item) where jsonb_typeof(r.item) <> 'string')", "jsonb_typeof(p -> 'rotas' -> 0) <> 'string'"))]),
+    ("rota nula passa", "i1", [(ROTA_TEXTO, ROTA_TEXTO.replace("jsonb_typeof(r.item) <> 'string'", "jsonb_typeof(r.item) not in ('string', 'null')"))]),
+    ("post sem slug passa", "i1", [(POST_SLUG, "")]),
+    ("só o primeiro post é conferido", "i1", [(POST_SLUG, "    when coalesce(jsonb_typeof(p -> 'posts' -> 0 -> 'slug') <> 'string', true) or p -> 'posts' -> 0 ->> 'slug' = ''\n"
+                                                         "      then 'cada item da lista posts do índice pede o slug'\n")]),
+    ("slug que não é texto passa", "i1", [(POST_SLUG, POST_SLUG.replace("coalesce(jsonb_typeof(x.item -> 'slug') <> 'string', true)", "x.item -> 'slug' is null"))]),
+    ("slug nulo passa", "i1", [(POST_SLUG, POST_SLUG.replace("coalesce(jsonb_typeof(x.item -> 'slug') <> 'string', true)", "jsonb_typeof(x.item -> 'slug') <> 'string'"))]),
+    ("slug vazio passa", "i1", [(POST_SLUG, POST_SLUG.replace(" or x.item ->> 'slug' = ''", ""))]),
+    ("basta um post com slug", "i1", [(POST_SLUG, POST_SLUG.replace("when exists (select 1 from", "when not exists (select 1 from").replace(
+        "where coalesce(jsonb_typeof(x.item -> 'slug') <> 'string', true) or x.item ->> 'slug' = '')", "where jsonb_typeof(x.item -> 'slug') = 'string' and x.item ->> 'slug' <> '')"))]),
+    ("a tabela aceita a forma que a tela não lê", "i2", [("  constraint indice_do_site_forma check (blog.indice_fora_da_forma(indice) is null),\n",
+        "  constraint indice_do_site_forma check (blog.indice_fora_da_forma(indice) is null or jsonb_typeof(indice -> 'posts') = 'array'),\n")]),
+    ("o registro troca rotas por posts", "i2", [(CONTAS, "'rotas', jsonb_array_length(p_indice -> 'posts'), 'posts', jsonb_array_length(p_indice -> 'rotas'),")]),
     ("gravar sem conferir a forma", "i1", [("  if v_fora is not null then\n    raise exception 'blog: %', v_fora using errcode = '22023';\n  end if;\n", "")]),
     ("gravar sem conferir o commit", "i1", [("  if p_commit is null or p_commit !~ '^[0-9a-f]{40}([0-9a-f]{24})?$' then\n    raise exception 'blog: o índice pede o commit do site de onde saiu' using errcode = '22023';\n  end if;\n", "")]),
     ("commit em maiúscula", "i1", [("  if p_commit is null or p_commit !~ '^[0-9a-f]{40}([0-9a-f]{24})?$' then", "  if p_commit is null or p_commit !~* '^[0-9a-f]{40}([0-9a-f]{24})?$' then"),
@@ -176,8 +246,13 @@ M = [
     ("busca sem a hora na ordem", "b1", [(ORDEM_DE_DENTRO, ORDEM_DE_DENTRO.replace("t.hora desc nulls last, ", "")), (ORDEM_DE_FORA, ORDEM_DE_FORA.replace("x.hora desc nulls last, ", ""))]),
     ("busca com o texto sem hora primeiro", "b1", [(ORDEM_DE_DENTRO, ORDEM_DE_DENTRO.replace(" nulls last", "")), (ORDEM_DE_FORA, ORDEM_DE_FORA.replace(" nulls last", ""))]),
     ("busca do mais antigo para o mais novo", "b1", [(ORDEM_DE_DENTRO, ORDEM_DE_DENTRO.replace("t.publicado desc", "t.publicado")), (ORDEM_DE_FORA, ORDEM_DE_FORA.replace("x.publicado desc", "x.publicado"))]),
-    ("busca não devolve o corpo", "b1", [("jsonb_build_object('id', t.id, 'endereco', t.endereco, 'titulo', v.titulo, 'corpo', v.corpo) j", "jsonb_build_object('id', t.id, 'endereco', t.endereco, 'titulo', v.titulo) j")]),
-    ("busca devolve o número da versão", "b1", [("jsonb_build_object('id', t.id, 'endereco', t.endereco, 'titulo', v.titulo, 'corpo', v.corpo) j", "jsonb_build_object('id', v.id + 1000000, 'endereco', t.endereco, 'titulo', v.titulo, 'corpo', v.corpo) j")]),
+    ("busca não devolve o corpo", "b1", [(DEVOLVE, DEVOLVE.replace(", 'corpo', v.corpo", ""))]),
+    ("busca devolve o número da versão", "b1", [(DEVOLVE, DEVOLVE.replace("'id', t.id", "'id', v.id"))]),
+    ("busca ordena pela data de atualização", "b1", [("from (select t.id, t.publicado, t.hora,", "from (select t.id, coalesce(t.atualizado, t.publicado) publicado, t.hora,"),
+                                                     (ORDEM_DE_DENTRO, ORDEM_DE_DENTRO.replace("t.publicado desc", "coalesce(t.atualizado, t.publicado) desc"))]),
+    ("o corte do limite sem desempate", "b1", [(ORDEM_DE_DENTRO, ORDEM_DE_DENTRO.replace(", t.id desc", ""))]),
+    ("o corte do limite fica com o mais antigo", "b1", [(ORDEM_DE_DENTRO, ORDEM_DE_DENTRO.replace("t.id desc", "t.id"))]),
+    ("tamanho do termo em bytes", "b1", [("length(p_termo) not between 3 and 200", "octet_length(p_termo) not between 3 and 200")]),
     # travas da aplicação
     ("aplica duas vezes", "z1", [("  if exists (select 1 from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace\n              where n.nspname = 'blog' and c.relname = 'indice_do_site') then", "  if false then")]),
     ("aplica sem bypassrls", "z2", [("  if not (select r.rolbypassrls or r.rolsuper from pg_catalog.pg_roles r where r.rolname = current_user) then", "  if false then")]),
@@ -185,6 +260,7 @@ M = [
     ("aplica com outro papel", "z4", [("  if v_dono <> (select r.oid from pg_catalog.pg_roles r where r.rolname = current_user) then", "  if false then")]),
     ("aplica sem o Storage", "z5", [("  if to_regclass('storage.objects') is null or to_regclass('storage.buckets') is null then", "  if false then")]),
     ("aplica com o storage.objects sem RLS", "z6", [("  if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = to_regclass('storage.objects')) then", "  if false then")]),
+    ("aplica com o storage.buckets sem RLS", "z9", [("  if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = to_regclass('storage.buckets')) then", "  if false then")]),
     ("aplica em banco que não põe acento em minúscula", "z8", [("  if pg_catalog.lower('ÁÉÇÃ') <> 'áéçã' then", "  if false then")]),
     ("aproveita um bucket que já existia", "z7", [("  if exists (select 1 from storage.buckets b where b.id = 'blog-imagens' or b.name = 'blog-imagens') then", "  if false then")]),
 ]

@@ -12,15 +12,28 @@
 --      com qualquer outra regra do storage.objects, de hoje ou de depois. Sem as restritivas, uma regra larga de outro
 --      módulo ("toda conta logada lê tudo", por exemplo) abriria este bucket. Para os outros buckets, as restritivas
 --      não mudam nada: todas começam por "o objeto não é do blog-imagens".
---   3. blog.pode_ler_imagem() e blog.pode_incluir_imagem(text), que essas regras chamam. Têm execute para
+--   3. Só o envio direto inclui. Na API do Storage, o link de envio assinado, a cópia, o envio em partes e o protocolo
+--      S3 também passam pela regra de incluir, e por eles a regra não basta: quem tem um link de envio assinado grava
+--      com a chave secreta, e com upsert se pediu, até o link expirar (o que troca o arquivo); a cópia traz o tipo do
+--      arquivo de origem (um SVG com nome de .jpg) e não passa pela lista de tipos do bucket. A API informa ao banco,
+--      na configuração storage.operation, por qual caminho o pedido veio, e blog.pode_incluir_imagem só aceita o do
+--      envio direto, storage.object.upload (lido no código público da API, em operations.ts). Isto depende do nome que
+--      a API dá à operação. Se ela mudar esse nome, ou deixar de informar, o envio para de funcionar, e o bucket não
+--      abre: o conserto é trocar o nome na função. Mover um objeto para dentro do bucket não passa pela regra de
+--      incluir: é uma troca, e quem recusa é a restritiva de trocar.
+--   4. Duas regras restritivas em storage.buckets, para o cadastro deste bucket: conta nenhuma, logada ou não, muda nem
+--      apaga o cadastro, nem com uma regra larga de outro módulo em storage.buckets. A API serve bucket público sem
+--      consultar regra nenhuma: se o cadastro pudesse virar público, as regras do item 2 deixariam de valer. Para os
+--      outros buckets, não mudam nada.
+--   5. blog.pode_ler_imagem() e blog.pode_incluir_imagem(text), que as regras do item 2 chamam. Têm execute para
 --      authenticated porque a regra roda como quem consulta. Tirar o execute delas quebra a leitura do Storage inteiro
 --      para a conta logada, e não só a deste bucket.
---   4. A tabela blog.indice_do_site, de uma linha só, com o índice do site (endereços, títulos, links entre textos,
+--   6. A tabela blog.indice_do_site, de uma linha só, com o índice do site (endereços, títulos, links entre textos,
 --      redirecionamentos, autores e arquivos) que a checagem usa. Linha única, e não histórico: o índice é dado
 --      derivado, que se refaz a partir do repositório do site no commit guardado junto, e cada cópia pode ter até
 --      3 MB. O rastro de cada gravação (quando, de qual commit, quantas rotas e posts, o tamanho) fica no blog.registro.
---   5. blog.ler_indice_do_site(), para a tela, e blog_publicacao.gravar_indice_do_site(jsonb, text), para o robô.
---   6. blog.buscar_no_ar(text, integer): os textos no ar cujo corpo contém um termo, para sugerir links de entrada.
+--   7. blog.ler_indice_do_site(), para a tela, e blog_publicacao.gravar_indice_do_site(jsonb, text), para o robô.
+--   8. blog.buscar_no_ar(text, integer): os textos no ar cujo corpo contém um termo, para sugerir links de entrada.
 --
 -- blog.imagens segue como está: o caminho é o endereço futuro do arquivo no site, e o objeto no Storage se deduz do
 -- texto, do sha256 e do tipo (image/jpeg vira .jpg; os outros, o nome do tipo).
@@ -28,7 +41,14 @@
 -- O que o banco não garante, e quem usa precisa saber:
 --   - que o sha256 do nome é o do arquivo. Quem levar a imagem ao site confere os bytes contra blog.imagens.sha256;
 --   - que o arquivo é do tipo que o nome diz. A API do Storage confere o tipo declarado no envio, e não os bytes;
---   - a chave secreta (service_role) passa por cima de toda regra do Storage, como em todo o projeto.
+--   - a chave secreta (service_role) passa por cima de toda regra do Storage, como em todo o projeto;
+--   - link assinado de leitura que já foi gerado segue abrindo a imagem até expirar, mesmo depois que a pessoa sai do
+--     time: quem confere o link é a API, sem consultar o banco de novo;
+--   - se o envio passa e o registro da imagem em blog.imagens falha, o arquivo fica no bucket sem registro, e o time
+--     não consegue apagá-lo (só a chave secreta apaga). Enviar de novo o mesmo arquivo no mesmo texto dá "já existe",
+--     e a tela segue para o registro;
+--   - nada do que a API do Storage faz fora do banco: o tamanho, o tipo declarado e a ordem entre dois envios do mesmo
+--     nome ao mesmo tempo são dela. O banco só decide a regra por linha.
 --
 -- O que este arquivo não traz, de propósito: conteúdo do índice, título ou conteúdo de texto, nome de cliente e nome de
 -- pessoa. O repositório é público.
@@ -66,16 +86,19 @@ begin
   if to_regclass('storage.objects') is null or to_regclass('storage.buckets') is null then
     raise exception 'saas_blog_2: o Storage não está neste banco (faltam storage.objects e storage.buckets)';
   end if;
-  -- este arquivo não liga a RLS do storage.objects (a tabela não é do papel que aplica): só confere
+  -- este arquivo não liga a RLS do Storage (as tabelas não são do papel que aplica): só confere
   if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = to_regclass('storage.objects')) then
     raise exception 'saas_blog_2: storage.objects está sem RLS ligada, e as regras deste arquivo não valeriam';
+  end if;
+  if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = to_regclass('storage.buckets')) then
+    raise exception 'saas_blog_2: storage.buckets está sem RLS ligada, e as regras deste arquivo não valeriam';
   end if;
   if exists (select 1 from storage.buckets b where b.id = 'blog-imagens' or b.name = 'blog-imagens') then
     raise exception 'saas_blog_2: o bucket blog-imagens já existe; confira de onde veio antes de aplicar';
   end if;
 end $$;
 
--- 1. O arquivo da imagem: bucket privado e regras no storage.objects --------------------------------------------------
+-- 1. O arquivo da imagem: bucket privado, regras no storage.objects e no storage.buckets -----------------------------
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('blog-imagens', 'blog-imagens', false, 5242880,
@@ -95,6 +118,12 @@ begin
   if not blog.pode_ler_imagem() then
     return false;
   end if;
+  -- só o envio direto inclui: o link de envio assinado, a cópia e os outros caminhos da API passam por esta regra e
+  -- depois gravam por fora dela. O nome é o que a API do Storage informa (aceito também sem o prefixo, que é como as
+  -- funções de apoio do próprio Storage o comparam); sem nome, ou com outro, não inclui
+  if coalesce(current_setting('storage.operation', true), '') not in ('storage.object.upload', 'object.upload') then
+    return false;
+  end if;
   -- o número do texto sem zero à esquerda: um texto e um arquivo dão um nome só
   if p_nome is null or p_nome !~ '^[1-9][0-9]{0,17}/[0-9a-f]{64}\.(jpg|png|webp|avif|gif)$' then
     return false;
@@ -103,7 +132,7 @@ begin
 end $$;
 revoke all on function blog.pode_incluir_imagem(text) from public, anon, authenticated, service_role;
 comment on function blog.pode_incluir_imagem(text) is
-  'Verdadeiro se quem consulta é conta do time da MOTIM e o nome do objeto é <número do texto>/<sha256>.<jpg|png|webp|avif|gif>, com o texto existente. Para a regra de incluir do bucket blog-imagens; por isso tem execute para authenticated. Quem não é do time recebe falso, e não fica sabendo se o texto existe. Não confere se o sha256 é o do arquivo.';
+  'Verdadeiro se quem consulta é conta do time da MOTIM, o pedido é o envio direto da API do Storage (storage.operation = storage.object.upload; link de envio assinado, cópia e os outros caminhos recebem falso) e o nome do objeto é <número do texto>/<sha256>.<jpg|png|webp|avif|gif>, com o texto existente. Para a regra de incluir do bucket blog-imagens; por isso tem execute para authenticated. Quem não é do time recebe falso, e não fica sabendo se o texto existe. Não confere se o sha256 é o do arquivo. Chamada fora da API do Storage, devolve falso.';
 
 -- As regras que abrem: só para a conta logada, só neste bucket, só ler e incluir.
 create policy blog_imagens_ler on storage.objects for select to authenticated
@@ -125,11 +154,21 @@ create policy blog_imagens_nao_apaga on storage.objects as restrictive for delet
 create policy blog_imagens_fechado_para_anon on storage.objects as restrictive for all to anon
   using (bucket_id is distinct from 'blog-imagens') with check (bucket_id is distinct from 'blog-imagens');
 
+-- O cadastro do bucket: conta nenhuma o muda nem o apaga, nem com uma regra larga de outro módulo em storage.buckets.
+-- Sem regra que abra, ninguém muda bucket nenhum, e hoje nada no repositório cria regra ali; estas duas valem para o
+-- dia em que criar. Começam por "não é o blog-imagens", e por isso não mudam nada nos outros buckets.
+create policy blog_imagens_bucket_nao_muda on storage.buckets as restrictive for update to anon, authenticated
+  using (id is distinct from 'blog-imagens') with check (id is distinct from 'blog-imagens');
+create policy blog_imagens_bucket_nao_apaga on storage.buckets as restrictive for delete to anon, authenticated
+  using (id is distinct from 'blog-imagens');
+
 -- 2. O índice do site --------------------------------------------------------------------------------------------------
 
 -- O que falta para o jsonb valer como índice. Nulo: vale. Confere o mínimo: um objeto, com as listas rotas e posts não
 -- vazias, de até 3 MB (3.145.728 bytes) no texto que o Postgres dá ao jsonb, que é um pouco maior que o arquivo
--- compacto, porque leva um espaço depois de cada vírgula e de cada dois-pontos.
+-- compacto, porque leva um espaço depois de cada vírgula e de cada dois-pontos. E confere a forma que a checagem da
+-- tela lê: cada item de rotas é um texto (o caminho, como "/blog/exemplo/"), e cada item de posts é um objeto com o
+-- slug em texto não vazio. Um índice em outra forma seria gravado e faria a tela acusar todo link interno.
 create function blog.indice_fora_da_forma(p jsonb) returns text
 language sql immutable set search_path = pg_catalog, pg_temp as $$
   select case
@@ -139,6 +178,11 @@ language sql immutable set search_path = pg_catalog, pg_temp as $$
     when coalesce(jsonb_typeof(p -> 'posts') <> 'array', true) then 'o índice pede a lista posts'
     when jsonb_array_length(p -> 'posts') = 0 then 'a lista posts do índice está vazia'
     when octet_length(p::text) > 3145728 then 'o índice passa de 3 MB'
+    when exists (select 1 from jsonb_array_elements(p -> 'rotas') r(item) where jsonb_typeof(r.item) <> 'string')
+      then 'cada item da lista rotas do índice tem de ser um texto'
+    when exists (select 1 from jsonb_array_elements(p -> 'posts') x(item)
+                  where coalesce(jsonb_typeof(x.item -> 'slug') <> 'string', true) or x.item ->> 'slug' = '')
+      then 'cada item da lista posts do índice pede o slug'
   end;
 $$;
 revoke all on function blog.indice_fora_da_forma(jsonb) from public, anon, authenticated, service_role;
@@ -156,7 +200,7 @@ revoke all on table blog.indice_do_site from public, anon, authenticated, servic
 alter table blog.indice_do_site enable row level security;
 alter table blog.indice_do_site force row level security;
 comment on table blog.indice_do_site is
-  'O índice do site que a checagem dos textos usa: endereços, títulos, links entre textos, redirecionamentos, autores e arquivos. Uma linha só, a mais nova; o commit é o do repositório do site de onde o índice saiu, e basta para refazê-lo. O rastro de cada gravação está no blog.registro (ação indice_gravado). Sem grant e sem regra por linha, como as outras tabelas do esquema.';
+  'O índice do site que a checagem dos textos usa: endereços, títulos, links entre textos, redirecionamentos, autores e arquivos. rotas é a lista dos caminhos, em texto; posts é a lista dos textos, cada um com slug. Uma linha só, a mais nova; o commit é o do repositório do site de onde o índice saiu, e basta para refazê-lo. O rastro de cada gravação está no blog.registro (ação indice_gravado). Sem grant e sem regra por linha, como as outras tabelas do esquema.';
 
 create function blog.ler_indice_do_site() returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $$
@@ -199,7 +243,7 @@ begin
 end $$;
 revoke all on function blog_publicacao.gravar_indice_do_site(jsonb, text) from public, anon, authenticated, service_role;
 comment on function blog_publicacao.gravar_indice_do_site(jsonb, text) is
-  'O robô grava o índice do site, no lugar do anterior: um objeto com as listas rotas e posts não vazias, de até 3 MB, e o commit do repositório do site de onde saiu (22023 fora disso). Devolve {"gravado_em", "commit", "mudou"}; índice e commit iguais aos que já estão não mudam nada, nem a hora. Cada gravação que muda deixa uma linha no blog.registro, só com números. A ordem entre duas execuções é do workflow: vale a última que gravar. Só o papel blog_publicador executa.';
+  'O robô grava o índice do site, no lugar do anterior: um objeto de até 3 MB com as listas rotas e posts não vazias, em que cada item de rotas é um texto (o caminho, como "/blog/exemplo/") e cada item de posts é um objeto com slug em texto não vazio, e o commit do repositório do site de onde saiu (22023 fora disso). As outras chaves do índice entram como vieram, sem conferência. Devolve {"gravado_em", "commit", "mudou"}; índice e commit iguais aos que já estão não mudam nada, nem a hora. Cada gravação que muda deixa uma linha no blog.registro, só com números. A ordem entre duas execuções é do workflow: vale a última que gravar. Só o papel blog_publicador executa.';
 
 -- 3. A busca nos textos no ar ------------------------------------------------------------------------------------------
 
@@ -222,7 +266,7 @@ begin
 end $$;
 revoke all on function blog.buscar_no_ar(text, integer) from public, anon, authenticated, service_role;
 comment on function blog.buscar_no_ar(text, integer) is
-  'Os textos no ar cujo corpo, na versão que está no ar, contém o termo, sem diferenciar maiúscula de minúscula: lista de {"id", "endereco", "titulo", "corpo"}, do publicado há menos tempo para o mais antigo. O termo é texto literal, nunca padrão, e entra como veio, sem tirar espaço; de 3 a 200 caracteres, senão 22023. p_limite de 1 a 100 (40 se não vier). Rascunho e versão que ainda não foi ao ar não entram. Só membro (42501).';
+  'Os textos no ar cujo corpo, na versão que está no ar, contém o termo, sem diferenciar maiúscula de minúscula: lista de {"id", "endereco", "titulo", "corpo"}, do publicado há menos tempo para o mais antigo. O termo é texto literal, nunca padrão, e entra como veio, sem tirar espaço; de 3 a 200 caracteres, senão 22023. A comparação é com o HTML guardado: para achar "&", o termo tem de trazer "&amp;". p_limite de 1 a 100 (40 se não vier). Rascunho e versão que ainda não foi ao ar não entram. Só membro (42501).';
 
 -- 4. Quem executa o quê ------------------------------------------------------------------------------------------------
 

@@ -8,13 +8,15 @@ numa cópia desse segundo modelo, numa transação só, e roda:
   - x1: dois robôs gravam o índice ao mesmo tempo, com a tabela vazia: os dois gravam, fica uma linha, e duas no registro;
   - x2: o robô cria os tipos "text" e "jsonb" no esquema temporário da sessão e chama a função dele: os tipos não são
     usados (o search_path da função tem pg_temp por último) e nenhum código dele roda como o dono;
-  - z1 a z8: as travas da aplicação (aplicar de novo, papel sem bypassrls, sem a saas_blog_1, papel que não é o dono da
+  - z1 a z9: as travas da aplicação (aplicar de novo, papel sem bypassrls, sem a saas_blog_1, papel que não é o dono da
     saas_blog_1, banco sem Storage, storage.objects sem RLS, bucket que já existe, banco que não põe letra com acento
-    em minúscula), e nenhuma recusa deixa resto;
+    em minúscula, storage.buckets sem RLS). Nenhuma recusa deixa resto: nem tabela, nem função, nem regra, nem bucket;
+    e a segunda aplicação (z1) deixa a primeira como estava;
   - d1: os casos de uma sessão com a saas_blog_1 e a saas_blog_2 aplicadas por um dono sem superusuário, como o postgres
     do Supabase. Aqui o dono vira dono também das tabelas do Storage, e no Supabase não é: lá, quem aplica cria regra
-    em storage.objects por uma permissão própria da plataforma, que este ensaio não tem como montar.
-O que este ensaio não prova: nada da API do Storage (tamanho e tipo do arquivo, envio, cópia, link assinado).
+    em storage.objects e em storage.buckets por uma permissão própria da plataforma, que este ensaio não tem como montar.
+O que este ensaio não prova: nada da API do Storage (tamanho e tipo do arquivo, envio, cópia, link assinado). O s8 imita
+o que a API faz no banco em cada caminho (a operação que ela informa e a instrução que ela roda), mas não é a API.
 MIGRACAO=<arquivo> troca a migração ensaiada. Sai 0 só se todos os casos derem "ok". Todo dado do ensaio é inventado.
 """
 
@@ -30,7 +32,7 @@ import ensaio_1 as e1  # noqa: E402
 AQUI = pathlib.Path(__file__).resolve().parent
 MODELO = e1.MODELO            # sem a saas_blog_1
 MODELO_1 = "base_blog_1"      # com a saas_blog_1 aplicada
-CASOS = "a1 a2 a3 a4 s1 s2 s3 s4 s5 s6 s7 i1 i2 b1 x1 x2 z1 z2 z3 z4 z5 z6 z7 z8 d1".split()
+CASOS = "a1 a2 a3 a4 s1 s2 s3 s4 s5 s6 s7 s8 s9 i1 i2 b1 x1 x2 z1 z2 z3 z4 z5 z6 z7 z8 z9 d1".split()
 DE_UMA_SESSAO = CASOS[:CASOS.index("x1")]
 ARQ_1 = e1.achar("saas_blog_1_textos_fichas_e_publicacao")
 ARQ = pathlib.Path(os.environ.get("MIGRACAO") or e1.achar("saas_blog_2_imagens_e_indice"))
@@ -78,7 +80,7 @@ def caso_unico():
     return json.loads(m.group(1)) if m else None
 
 
-INDICE = '{"rotas":[{"caminho":"/blog/texto-de-corrida/"}],"posts":[{"endereco":"texto-de-corrida"}]}'
+INDICE = '{"rotas":["/blog/texto-de-corrida/"],"posts":[{"slug":"texto-de-corrida","titulo":"Texto de corrida"}]}'
 
 
 def simultaneos():
@@ -110,27 +112,36 @@ select 'GRAVOU ' || (blog_publicacao.gravar_indice_do_site('""" + INDICE + """',
 
 
 RESTO = ("select (to_regclass('blog.indice_do_site') is null) || ' ' || (to_regprocedure('blog.buscar_no_ar(text, integer)') is null) || ' ' || "
-         "(select count(*) from pg_policies where policyname like 'blog%')")
+         "(select count(*) from pg_policies where policyname like 'blog%') || ' ' || (select count(*) from storage.buckets where id = 'blog-imagens')")
+# o que a aplicação deixa no banco, para comparar antes e depois de uma segunda aplicação recusada
+RETRATO = ("select (select count(*) from pg_proc where pronamespace in ('blog'::regnamespace, 'blog_publicacao'::regnamespace)) || ' funções, ' || "
+           "(select count(*) from pg_class where relnamespace = 'blog'::regnamespace and relkind = 'r') || ' tabelas, ' || "
+           "(select count(*) from pg_policies where policyname like 'blog%') || ' regras, ' || "
+           "(select count(*) from storage.buckets where id = 'blog-imagens') || ' bucket, ' || (select count(*) from blog.indice_do_site) || ' índice'")
 
 
 def travas(sql):
-    """z1 a z8: cada recusa da seção 0 da migração, pela mensagem dela. Nenhuma pode deixar resto: é uma transação só."""
+    """z1 a z9: cada recusa da seção 0 da migração, pela mensagem dela. Nenhuma pode deixar resto: é uma transação só."""
     papel = "create role {0} {1}; grant create on database ensaio to {0}; set local role {0};\n"
     r = {}
 
-    def tenta(caso, antes, mensagem, modelo=MODELO_1, resto="true true 0"):
+    def tenta(caso, antes, mensagem, modelo=MODELO_1, resto="true true 0 0"):
         s = aplicar(sql, antes, modelo)
         veio = psql(RESTO, "ensaio", "-At").stdout.strip()
         r[caso] = "ok" if s.returncode != 0 and mensagem in s.stderr and veio == resto else f"FALHOU: resto {veio}; {' '.join(s.stderr.split())[:300]}"
 
     aplicar(sql)
+    antes = psql(RETRATO, "ensaio", "-At").stdout.strip()
     s = psql(sql, "ensaio", "-1")
-    r["z1"] = "ok" if s.returncode != 0 and "já aplicada" in s.stderr else f"FALHOU: {' '.join(s.stderr.split())[:300]}"
+    depois = psql(RETRATO, "ensaio", "-At").stdout.strip()
+    r["z1"] = "ok" if s.returncode != 0 and "já aplicada" in s.stderr and antes == depois and antes.endswith("9 regras, 1 bucket, 0 índice") \
+        else f"FALHOU: antes {antes}; depois {depois}; {' '.join(s.stderr.split())[:300]}"
     tenta("z2", papel.format("sem_bypass", ""), "que tenha bypassrls")
     tenta("z3", "", "aplique antes a saas_blog_1", MODELO)
     tenta("z4", papel.format("outro_dono", "bypassrls"), "o mesmo papel que aplicou a saas_blog_1")
     tenta("z5", "drop schema storage cascade;\n", "o Storage não está neste banco")
-    tenta("z6", "alter table storage.objects disable row level security;\n", "sem RLS ligada")
+    tenta("z6", "alter table storage.objects disable row level security;\n", "storage.objects está sem RLS ligada")
+    tenta("z9", "alter table storage.buckets disable row level security;\n", "storage.buckets está sem RLS ligada")
     tenta("z7", "insert into storage.buckets (id, name) values ('blog-imagens', 'blog-imagens');\n", "o bucket blog-imagens já existe")
     # z8: um banco de ordenação C, que só põe em minúscula as letras sem acento. É a primeira trava: basta o banco vazio.
     psql("drop database if exists ensaio (force);\ncreate database ensaio template template0 encoding 'UTF8' locale 'C';", "postgres", checar=True)
