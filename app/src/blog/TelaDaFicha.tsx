@@ -57,7 +57,7 @@ export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, guard
     setC((x) => ({ ...x, natureza: o_que === "novo" ? "novo" : "atualizacao" }));
   }
   useEffect(() => {
-    if (guardada) esquecer(guardada.chave); // já está na tela
+    for (const x of [guardada?.chave, chave]) if (x) esquecer(x); // já está na tela
     saiu.current = false;
     const copiar = () => {
       if (descartada.current || igual(agora.current, salva.current.escrita)) return false;

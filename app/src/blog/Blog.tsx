@@ -82,17 +82,21 @@ function PorSalvar({ esconder, ir }: { esconder: (g: Guardada) => boolean; ir: (
   const [, redesenhar] = useState(0);
   const G = T.guardadas;
   const abrir = (g: Guardada) => (g.tipo === "texto" ? ir(`/blog/${g.id}`) : ir(g.id ? `/blog/ficha/${g.id}` : `/blog/ficha/nova${g.atualizar ? `/${g.atualizar}` : ""}`, g));
-  return paradas()
-    .filter((g) => !esconder(g))
-    .map((g) => (
-      <div key={g.chave} className="alerta blog-alerta" role="alert">
-        <p>{preencher(G[g.tipo], { titulo: g.titulo || T.sem_titulo, quando: diaEHora(g.quando) })}</p>
-        <span className="blog-acoes">
-          <button type="button" className="botao" onClick={() => abrir(g)}>{G[`abrir_${g.tipo}`]}</button>
-          <button type="button" className="botao secundario" onClick={() => (esquecer(g.chave), redesenhar((n) => n + 1))}>{G.descartar}</button>
-        </span>
-      </div>
-    ));
+  const lista = paradas().filter((g) => !esconder(g));
+  if (!lista.length) return null;
+  return (
+    <div className="blog-avisos">
+      {lista.map((g) => (
+        <div key={g.chave} className="alerta blog-alerta" role="alert">
+          <p>{preencher(G[g.tipo], { titulo: g.titulo || T.sem_titulo, quando: diaEHora(g.quando) })}</p>
+          <span className="blog-acoes">
+            <button type="button" className="botao" onClick={() => abrir(g)}>{G[`abrir_${g.tipo}`]}</button>
+            <button type="button" className="botao secundario" onClick={() => (esquecer(g.chave), redesenhar((n) => n + 1))}>{G.descartar}</button>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function AbrirFicha({ fonte, id, ...resto }: { fonte: FonteDoBlog; id: number | null; atualizar: TextoDaLista | null; textos: TextoDaLista[]; temAntigos: boolean; guardada: GuardadaDaFicha | null; aoSair: () => void; ir: (c: string) => void }) {
