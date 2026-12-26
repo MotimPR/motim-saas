@@ -42,7 +42,7 @@ function responde(texto, v) {
   if (/^(rollback to )?savepoint ensaio$/.test(texto)) return [];
   if (texto.includes("a.depois ->> 'nome' = 'ensaio ' || (a.depois ->> 'fonte_ref')")) return noEnsaio;
   if (texto.startsWith("select situacao from banco_central.estrategias where codigo = ")) return situacoes[v[0]] ? [{ situacao: situacoes[v[0]] }] : [];
-  if (texto.includes("from banco_central.toques where id = ")) return noBanco[v[0]] ? [{ dia: noBanco[v[0]] }] : [];
+  if (texto.includes("from banco_central.toques where id = ")) return noBanco[v.join(" ")] ? [{ dia: noBanco[v.join(" ")] }] : [];   // "id envio"
   if (texto.includes("banco_central.abas_fila")) return cadastro;
   if (texto.includes("carga_central_diaria")) return [{ r: { carga_id: 77, contagens: {}, avisos: 1 } }];
   if (texto.includes("fila_grava_time")) return [{ r: { aba: v[0], contagens: { iguais: 1 }, avisos: [] } }];
@@ -237,42 +237,58 @@ const OUTROS = [{ ...aviso("", "inicio"), estrategia: "teste_b", ref: "Estratég
 const cargas = (r) => r.consultas.filter((c) => c.texto.includes("carga_central_diaria")).map((c) => JSON.parse(c.v[0]));
 const daCarga = (r) => cargas(r).at(-1);   // a de verdade: a anterior, quando há, é o ensaio
 const passos = (r) => r.consultas.map((c) => (/savepoint/.test(c.texto) ? c.texto : nomeDa(c)));
-const TOQUE = `${ABA}!C6`;   // a célula do toque que o ensaio procura
+const TOQUE = `${ABA}!C6`, PREVISTO = `${ABA}!E6`;   // as células dos toques que o ensaio procura: o enviado e o que só tem a data prevista
+const oPrevisto = { ref: PREVISTO, id: "502", envio: "planejado", apagou: true, dia: null };
 const doUpdate = (r) => r.consultas.filter((c) => c.texto.startsWith("update banco_central.cargas")).map((c) => [JSON.parse(c.v[0]), ...c.v.slice(1)]);
 
 const ENSAIO = ["savepoint ensaio", "carga_central_diaria", "auditoria", "rollback to savepoint ensaio"];
-noEnsaio = [{ ref: TOQUE, id: "501", apagou: true, dia: null }];
+noEnsaio = [{ ref: TOQUE, id: "501", envio: "enviado", apagou: true, dia: null }, oPrevisto];
 r = await pedir(nova, { grids: comDatas(ERRADA) });
-igual([r.status, passos(r), r.consultas.every((c) => c.dentro), r.travas], [200, [...ENSAIO, "toques", "carga_central_diaria", "cargas"], true, [{ dentro: true, antes: 0 }]],
-  "datas erradas: ensaia e desfaz, procura a data do único envio que ficou sem ela, grava e avisa, na mesma transação");
+igual([r.status, passos(r), r.consultas.every((c) => c.dentro), r.travas], [200, [...ENSAIO, "toques", "toques", "carga_central_diaria", "cargas"], true, [{ dentro: true, antes: 0 }]],
+  "datas erradas: ensaia e desfaz, procura a data dos dois toques que ficaram sem ela, grava e avisa, na mesma transação");
 const [ensaiado, gravado] = cargas(r);
 igual([ensaiado.fotos, gravado.fotos.length], [[], 2], "datas erradas: o ensaio não leva as fotos das abas");
-igual(ensaiado.abas[0].inscricoes.map((i) => i.toques.map((t) => t.nome)), [["Convite"], [`ensaio ${TOQUE}`], [], ["Convite"]], "datas erradas: no ensaio, só o envio procurado leva a célula no nome");
+igual(ensaiado.abas[0].inscricoes.map((i) => i.toques.map((t) => t.nome)), [["Convite"], [`ensaio ${TOQUE}`], [], [`ensaio ${PREVISTO}`]], "datas erradas: no ensaio, só os toques procurados levam a célula no nome");
 gravado.abas[0].inscricoes[1].toques[0].nome = `ensaio ${TOQUE}`;
+gravado.abas[0].inscricoes[3].toques[0].nome = `ensaio ${PREVISTO}`;
 igual({ ...ensaiado, fotos: 0 }, { ...gravado, fotos: 0 }, "datas erradas: fora isso, o ensaio e a carga são iguais");
 igual(daCarga(r).estrategias.map((e) => e.inicio), ["2026-11-01", null, null], "datas erradas: só o início errado fica vazio");
 igual(daCarga(r).abas[0].inscricoes.map((i) => [i.conexao_em, i.toques.map((t) => [t.envio, t.enviado_em, t.resposta?.data ?? null])]),
   [["2026-11-02", [["enviado", "2026-11-03", null]]], [null, [["enviado", null, "2026-11-05"]]], [null, []], [null, [["planejado", null, null]]]], "datas erradas: o resto do contato entra como sempre");
 igual(doUpdate(r), [[[...OUTROS, aviso("C9", "envio", { tipo: "enviado_sem_data" }), aviso("C5", "conexao"), aviso("D9", "envio"), aviso("E9", "envio")], 77]],
-  "datas erradas: um aviso por célula, com a aba e a célula da data, e o envio sem data com tipo próprio");
+  "datas erradas: um aviso por célula, com a aba e a célula da data, e o envio feito sem data com tipo próprio");
 ok(r.consultas.at(-1).texto.includes("case when situacao = 'ok' then 'com_aviso' else situacao end"), "datas erradas: a carga passa a com_aviso, sem esconder uma divergência");
 igual(r.json.resumo.avisos, 7, "datas erradas: a resposta conta os avisos do banco e os daqui");
 ok(!/Fulan|Empresa/.test(JSON.stringify([doUpdate(r), r.json, r.registro])), "datas erradas: nenhum nome no aviso, na resposta nem no registro");
 
 // O envio que o banco já tem com data: a data fica, e o aviso diz qual é
-noBanco = { 501: "2026-11-04" };
+noBanco = { "501 enviado": "2026-11-04" };
 r = await pedir(nova, { grids: comDatas(ERRADA) });
 igual(cargas(r)[0].abas[0].inscricoes[1].toques[0].enviado_em, null, "envio que já tinha data: o ensaio vai sem ela");
 igual(daCarga(r).abas[0].inscricoes[1].toques[0].enviado_em, "2026-11-04", "envio que já tinha data: a do banco continua");
 igual(doUpdate(r)[0][0][2], aviso("C9", "envio", { enviado_em: "2026-11-04" }), "envio que já tinha data: o aviso traz a data que ficou");
+// A data prevista de um toque ainda não enviado: a Fila do Cockpit depende dela. O mesmo caminho
+noBanco = { "502 planejado": "2026-12-10" };
+r = await pedir(nova, { grids: comDatas(ERRADA) });
+igual([daCarga(r).abas[0].inscricoes[3].toques[0].enviado_em, doUpdate(r)[0][0][5]], ["2026-12-10", aviso("E9", "envio", { enviado_em: "2026-12-10" })], "data prevista: a do banco continua, e o aviso a traz");
+// O toque que mudou de envio: a data prevista não vira a do envio feito, nem a do envio feito vira a prevista
+noBanco = { "501 planejado": "2026-11-04", "502 enviado": "2026-11-04" };
+r = await pedir(nova, { grids: comDatas(ERRADA) });
+igual([[1, 3].map((i) => daCarga(r).abas[0].inscricoes[i].toques[0].enviado_em), doUpdate(r)[0][0][2], doUpdate(r)[0][0][5]],
+  [[null, null], aviso("C9", "envio", { tipo: "enviado_sem_data" }), aviso("E9", "envio")], "toque que mudou de envio: não herda a data do envio de antes");
+// A célula diz planejado, e o toque terminou o ensaio como enviado (outra coluna, ou o Cockpit): basta o aviso
+noEnsaio = [{ ...oPrevisto, envio: "enviado", dia: "2026-11-04" }];
+r = await pedir(nova, { grids: comDatas(ERRADA) });
+igual([passos(r), doUpdate(r)[0][0][5]], [[...ENSAIO, "carga_central_diaria", "cargas"], aviso("E9", "envio")], "envio que não vale: só o aviso da data");
+noBanco = { "501 enviado": "2026-11-04" };
 // A data que ficou no banco mesmo no ensaio (o envio da fila, com a repositorio_21): só o aviso a leva
-noEnsaio = [{ ref: TOQUE, id: "501", apagou: false, dia: "2026-11-04" }];
+noEnsaio = [{ ref: TOQUE, id: "501", envio: "enviado", apagou: false, dia: "2026-11-04" }];
 r = await pedir(nova, { grids: comDatas(ERRADA) });
 igual([passos(r), daCarga(r).abas[0].inscricoes[1].toques[0].enviado_em, doUpdate(r)[0][0][2]], [[...ENSAIO, "toques", "carga_central_diaria", "cargas"], null, aviso("C9", "envio", { enviado_em: "2026-11-04" })],
   "envio que o banco guarda sozinho: a data vai no aviso, e não na carga");
 // A mesma pessoa em outra coluna, com a data certa: a célula errada não passa a data para vazia no caminho, e o aviso traz a
 // data com que o toque fica. Se o banco não tinha data nenhuma, ela também é a da outra coluna
-noEnsaio = [{ ref: TOQUE, id: "501", apagou: true, dia: "2026-11-06" }];
+noEnsaio = [{ ref: TOQUE, id: "501", envio: "enviado", apagou: true, dia: "2026-11-06" }];
 r = await pedir(nova, { grids: comDatas(ERRADA) });
 igual([daCarga(r).abas[0].inscricoes[1].toques[0].enviado_em, doUpdate(r)[0][0][2]], ["2026-11-04", aviso("C9", "envio", { enviado_em: "2026-11-06" })], "pessoa em duas colunas: a carga leva a data do banco");
 noBanco = {};
@@ -285,8 +301,8 @@ igual([passos(r), daCarga(r).abas[0].inscricoes[1].toques[0].enviado_em, doUpdat
 r = await pedir(nova, { grids: { [ABA]: comDatas("04/11/2026")[ABA].map((l) => l.map((x) => (x === ERRADA ? "" : x))) } });
 igual([r.status, r.consultas.map(nomeDa), r.json.resumo.avisos], [200, ["carga_central_diaria"], 1], "sem data errada: nenhuma consulta a mais");
 // Data em outro formato: o mesmo caminho da que não existe, com o tipo dela
-noEnsaio = [{ ref: TOQUE, id: "501", apagou: true, dia: null }];
-noBanco = { 501: "2026-11-04" };
+noEnsaio = [{ ref: TOQUE, id: "501", envio: "enviado", apagou: true, dia: null }];
+noBanco = { "501 enviado": "2026-11-04" };
 r = await pedir(nova, { grids: comDatas("4/11/2026") });
 igual([passos(r).slice(0, 4), daCarga(r).abas[0].inscricoes[1].toques[0].enviado_em, doUpdate(r)[0][0][2]],
   [ENSAIO, "2026-11-04", { ...aviso("C9", "envio", { enviado_em: "2026-11-04" }), tipo: "data_em_outro_formato" }], "data em outro formato: a do banco continua, e o aviso tem tipo próprio");
@@ -295,12 +311,15 @@ igual([passos(r).slice(0, 4), daCarga(r).abas[0].inscricoes[1].toques[0].enviado
 const comSituacoes = (...s) => ({ "Estratégias": [["Estratégia"], ["x"], ...s.map(([nome, sit]) => [nome, sit])] });
 r = await pedir(nova, { grids: comSituacoes(["A", "Em andamento"], ["B", "Em pausa"], ["C", "Planejada"], ["D", " Encerrado "], ["E", "Encerrada"]) });
 igual([r.consultas.map(nomeDa), daCarga(r).estrategias.map((e) => e.situacao)], [["carga_central_diaria"], ["em_andamento", "em_pausa", "planejada", "encerrada", "encerrada"]], "situação na lista: entra como antes");
-situacoes = { existe_vazia: "em_pausa", existe_minuscula: "em_andamento", existe_fora: "encerrada" };
-r = await pedir(nova, { grids: comSituacoes(["Existe Vazia", ""], ["Existe Minúscula", "em andamento"], ["Existe Fora", "Pausada"], ["Nova Vazia", " "], ["Certa", "Em pausa"], ["Repetida", ""], ["Repetida", "Encerrada"]) });
-igual([r.status, daCarga(r).estrategias.map((e) => e.situacao)], [200, ["em_pausa", "em_andamento", "encerrada", "planejada", "em_pausa", "encerrada", "encerrada"]],
-  "situação fora da lista: vale a do banco; a nova entra planejada; e, com a estratégia em duas linhas, vale a que está certa");
-igual(doUpdate(r), [[[3, 4, 5, 6, 8].map((n) => ({ tipo: "situacao_nao_reconhecida", ref: `Estratégias!B${n}`, campo: "situacao" })), 77]], "situação fora da lista: um aviso por célula, sem mais nada");
-ok(!/exist|nova|repetid|pausada/i.test(JSON.stringify([doUpdate(r), r.json, r.registro])), "situação fora da lista: nem o nome da estratégia nem o texto da célula no aviso, na resposta e no registro");
+situacoes = { existe_vazia: "em_pausa", existe_minuscula: "em_andamento", existe_fora: "encerrada", duas_linhas: "encerrada" };
+r = await pedir(nova, { grids: { ...comSituacoes(["Existe Vazia", ""], ["Existe Minúscula", "em andamento"], ["Existe Fora", "Pausada"], ["Nova Vazia", " "], ["Certa", "Em pausa"], ["Nova Repetida", ""], ["Nova Repetida", "Encerrada"],
+  ["Duas Linhas", "Em andamento"], ["Duas Linhas", "Encerado"]), "Nova Vazia": [["Aba"], ["Contato", "Fulana"], ["Toque 1", "Convite"], ["Copy", "Olá"]] } });
+igual([r.status, daCarga(r).estrategias.map((e) => [e.codigo, e.situacao])], [200, [["existe_vazia", "em_pausa"], ["existe_minuscula", "em_andamento"], ["existe_fora", "encerrada"], ["certa", "em_pausa"],
+  ["nova_repetida", "encerrada"], ["nova_repetida", "encerrada"], ["duas_linhas", "em_andamento"], ["duas_linhas", "encerrada"]]],
+  "situação fora da lista: vale a do banco, mesmo com outra linha da estratégia na aba; a nova usa a da outra linha; e a nova sem nenhuma fica fora do dia");
+igual([daCarga(r).abas.map((x) => x.estrategia), daCarga(r).fotos.map((f) => f.aba)], [["nova_vazia"], ["Estratégias", "Nova Vazia"]], "estratégia que ficou de fora: a aba dela vai com a foto, e a carga a conta como divergência");
+igual(doUpdate(r), [[[3, 4, 5, 6, 8, 11].map((n) => ({ tipo: "situacao_nao_reconhecida", ref: `Estratégias!B${n}`, campo: "situacao" })), 77]], "situação fora da lista: um aviso por célula, sem mais nada");
+ok(!/exist|nova|repetid|duas|pausada|encerado/i.test(JSON.stringify([doUpdate(r), r.json, r.registro])), "situação fora da lista: nem o nome da estratégia nem o texto da célula no aviso, na resposta e no registro");
 ok(r.consultas.every((c) => c.dentro), "situação fora da lista: tudo na mesma transação");
 
 // 10. O caractere nulo e o meio emoji, que o banco recusa, saem de todos os textos. O emoji inteiro fica

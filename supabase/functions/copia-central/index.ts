@@ -27,12 +27,13 @@
 // tamanho diferente dos cabeçalhos, não recebe nada de volta (aviso).
 //
 // Uma célula errada não derruba o dia (MOT-580): ela vai para os avisos da carga, que passa a "com_aviso", e o resto entra.
-//   - data que não existe no calendário, ou escrita em outro formato: entra como vazia. O toque "enviado" que já tinha data
-//     no banco continua com ela: para saber de que toque é a célula, a carga roda antes uma vez de ensaio, desfeito em
-//     seguida, só nos dias em que há um "enviado" com data errada;
-//   - situação fora da lista na aba Estratégias: a estratégia fica com a que tem no banco, e a nova entra como planejada;
+//   - data que não existe no calendário, ou escrita em outro formato: entra como vazia. O toque que já tinha data de envio no
+//     banco, feita ou prevista, continua com ela: para saber de que toque é a célula, a carga roda antes uma vez de ensaio,
+//     desfeito em seguida, só nos dias em que há uma data de envio errada;
+//   - situação fora da lista na aba Estratégias: a estratégia fica com a que tem no banco. A nova fica fora do dia, com a aba
+//     dela, até alguém corrigir a célula: a cadência nasce com a situação da estratégia, e a carga não a muda depois;
 //   - caractere nulo ou meio emoji: sai do texto, sem aviso, em todas as abas.
-// Uma cópia por vez: a segunda espera a primeira terminar.
+// Uma cópia por vez: a segunda espera a primeira, até o prazo de cada instrução (120 s). Passou dele, responde erro e não grava nada.
 //
 // Não registra conteúdo das abas em log: só tamanhos, contagens e o código do erro.
 
@@ -180,14 +181,16 @@ function etapa(t0: number, texto: string): void {
   console.log(`copia-central: ${texto} (${Date.now() - t0} ms)`);
 }
 
-// A situação que não está na lista não muda nada: vale a de outra linha da mesma estratégia na aba, se houver, ou a do banco.
+// A situação que não está na lista não muda nada: vale a do banco. A estratégia nova fica com a de outra linha dela na aba, se
+// houver, e sem nenhuma fica fora do dia: entrar com uma situação inventada deixaria a cadência com ela para sempre.
 async function manterSituacoes(tx: ReturnType<typeof postgres>, payload: Payload, { semSituacao }: Celulas): Promise<void> {
   for (const linha of semSituacao) {
     const naAba = payload.estrategias.find((e) => e.codigo === linha.codigo && e.situacao);
     const [noBanco] = await tx`
       select situacao from banco_central.estrategias where codigo = ${String(linha.codigo)}::text and excluido_em is null`;
-    linha.situacao = naAba?.situacao ?? noBanco?.situacao ?? "planejada";
+    linha.situacao = noBanco?.situacao ?? naAba?.situacao ?? null;
   }
+  payload.estrategias = payload.estrategias.filter((e) => e.situacao !== null);
 }
 
 // A carga grava a data como vem: vazia, apagaria a do envio, e a pessoa voltaria a contar como nunca abordada. Quem sabe de
@@ -202,25 +205,25 @@ async function devolverDatasDeEnvio(tx: ReturnType<typeof postgres>, payload: Pa
   await tx`select banco_central.carga_central_diaria((${texto}::text)::jsonb, 'ensaio'::text)`;
   // a auditoria tem uma linha por gravação. No toque, só daria para ver a última: a mesma pessoa em duas colunas regrava o
   // mesmo toque. "apagou" é o que esta célula fez com a data; "dia" é a data com que o toque terminou o ensaio
-  const achados: Array<{ ref: string; id: string; apagou: boolean; dia: string | null }> = await tx`
-    select a.depois ->> 'fonte_ref' as ref, t.id, a.depois ->> 'enviado_em' is null as apagou,
+  const achados: Array<{ ref: string; id: string; envio: string; apagou: boolean; dia: string | null }> = await tx`
+    select a.depois ->> 'fonte_ref' as ref, t.id, t.envio, a.depois ->> 'enviado_em' is null as apagou,
            (t.enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
       from banco_central.auditoria a join banco_central.toques t on t.id = (a.depois ->> 'id')::bigint
      where a.feito_em >= now() and a.tabela = 'toques' and a.depois ->> 'nome' = 'ensaio ' || (a.depois ->> 'fonte_ref')
-       and t.envio = 'enviado'
      order by a.id`;
   await tx`rollback to savepoint ensaio`;
   for (const { aviso, toque } of envios) {
-    const achado = achados.find((a) => a.ref === toque.ref);
-    // a carga não usou esta célula (cadência fechada), ou o envio não vale (outra coluna ou o Cockpit diz que não foi
-    // enviado): basta o aviso da data
+    // a carga não usou esta célula (cadência fechada), ou o envio dela não vale (outra coluna ou o Cockpit diz outra coisa):
+    // basta o aviso da data
+    const achado = achados.find((a) => a.ref === toque.ref && a.envio === toque.envio);
     if (!achado) continue;
+    // só vale a data de quando o toque já tinha este envio: a prevista não é a do envio feito, nem o contrário
     const [antes] = await tx`
       select (enviado_em at time zone 'America/Sao_Paulo')::date::text as dia
-        from banco_central.toques where id = ${achado.id}::bigint and envio = 'enviado' and enviado_em is not null`;
+        from banco_central.toques where id = ${achado.id}::bigint and envio = ${toque.envio}::text and enviado_em is not null`;
     const ficou = achado.dia ?? antes?.dia;
     if (ficou) aviso.enviado_em = ficou;
-    else aviso.tipo = "enviado_sem_data";
+    else if (toque.envio === "enviado") aviso.tipo = "enviado_sem_data";
     // a data que o próprio banco guardou (repositorio_21) não vai: chegaria como confirmação da Central
     if (antes && achado.apagou) toque.enviado_em = antes.dia;
   }

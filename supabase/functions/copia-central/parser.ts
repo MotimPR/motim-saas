@@ -23,10 +23,10 @@ function strip(s: unknown): string {
 
 // Célula que a cópia não consegue usar: vira aviso na carga, e o resto do dia entra (MOT-580). O aviso não leva nome de
 // ninguém. A data que não existe no calendário (31/11, 29/02 fora de ano bissexto) e a escrita em outro formato entram
-// como vazias. A situação que não está na lista fica por preencher: quem chama põe a que o banco tem.
+// como vazias. A situação que não está na lista fica por preencher: quem chama põe a que o banco tem, ou tira a linha.
 export type AvisoDeCelula = { tipo: string; estrategia?: string; ref: string; campo: "situacao" | "inicio" | "envio" | "resposta" | "conexao"; enviado_em?: string };
-// O toque "enviado" que ficou sem data: sem ela, a pessoa contaria como nunca abordada.
-export type EnvioSemData = { aviso: AvisoDeCelula; toque: { ref: string; enviado_em: string | null } };
+// O toque que ficou sem a data de envio, feita ou prevista: sem ela, a pessoa contaria como nunca abordada, ou sairia da Fila.
+export type EnvioSemData = { aviso: AvisoDeCelula; toque: { ref: string; envio: string; enviado_em: string | null } };
 export type Celulas = { avisos: AvisoDeCelula[]; envios: EnvioSemData[]; semSituacao: Array<Record<string, Json>> };
 export const semCelulas = (): Celulas => ({ avisos: [], envios: [], semSituacao: [] });
 
@@ -335,7 +335,7 @@ function lerAba(nome: string, rows: string[][], estCod: string, cadPadrao: strin
         resposta: resp ? { texto: resp, data: dr, analise: an || null, interesse: interesse(an) } : null,
       };
       toques.push(toque);
-      if (envioInvalido && e === "enviado") celulas.envios.push({ aviso: envioInvalido, toque });
+      if (envioInvalido) celulas.envios.push({ aviso: envioInvalido, toque });
     });
     const li = c(L("LinkedIn"), j);
     const m = /^https?:\/\/(?:[a-z]+\.)?linkedin\.com\/in\/([^/?#]+)/.exec(li || "");
@@ -374,7 +374,7 @@ export type Payload = {
  * grids: nome da aba -> matriz de células (texto).
  * hoje: data ou instante da leitura (opcional); quando vier, entra como lida_em.
  * celulas: recebe as células que não deu para usar (fora do payload: quem chama põe na carga do dia) e as estratégias que
- * ficaram sem situação, que quem chama tem de preencher.
+ * ficaram sem situação, que quem chama tem de preencher ou tirar.
  */
 export function montarPayload(grids: Grids, hoje?: string, celulas: Celulas = semCelulas()): Payload {
   const nomes = Object.keys(grids).filter((n) => !abaIgnorada(n));
