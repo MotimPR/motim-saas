@@ -49,7 +49,12 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
     const lidas = await ler();
     if (!lidas) throw new Error("sem a lista de agora, gravar poderia desfazer a correção de outra pessoa");
     const atual = { ...p, ...lidas.find((x) => x.id === p.id), ...mudanca };
-    await fonte.corrigirPortaVoz(p.id, atual.nome, atual.cargo, atual.ativo);
+    try {
+      await fonte.corrigirPortaVoz(p.id, atual.nome, atual.cargo, atual.ativo);
+    } catch (e) {
+      if (sumiu(e)) await ler(); // foi apagada entre a leitura e a gravação: sai da lista
+      throw e;
+    }
     await ler();
   }
   async function trocar(p: PortaVoz) {
@@ -60,7 +65,6 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
       await corrigir(p, { ativo: !p.ativo });
       avisar(preencher(p.ativo ? P.foi_desativada : P.foi_reativada, { nome: p.nome }));
     } catch (e) {
-      if (sumiu(e)) void ler();
       setErro(`${p.nome}: ${erroDePessoa(e).frase}`);
     } finally {
       setMexendo(null);

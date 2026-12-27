@@ -52,6 +52,12 @@ const celulas = (nome: string) => [...screen.getByRole("link", { name: nome }).c
 const historico = () => [...document.querySelectorAll("section[aria-labelledby=co-historico] li")].map((l) => l.textContent ?? "");
 const setores = (rotulo: string) => within(screen.getByRole("group", { name: new RegExp(`^${rotulo}`) }));
 const escrever = (rotulo: string, valor: string) => fireEvent.change(screen.getByLabelText(rotulo), { target: { value: valor } });
+/** Alguém apaga a pessoa depois da releitura e antes da gravação. */
+const apagadaAoGravar = (fonte: FonteDeContas) =>
+  vi.spyOn(fonte, "corrigirPortaVoz").mockImplementation(async () => {
+    vi.spyOn(fonte, "portaVozes").mockResolvedValue([]);
+    throw new ErroDeGravacao("x", "P0002");
+  });
 const status = () => screen.getAllByRole("status").map((s) => s.textContent).join("|");
 const hoje = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
 
@@ -397,6 +403,20 @@ describe("US-01-ASSESSOR: o perfil", () => {
     expect(botao(T.formulario.gravar)).toHaveProperty("disabled", false);
   });
 
+  it("a conta que saiu do cadastro no meio da correção não leva o texto junto", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    escrever(T.campos.escopo, "Meu texto");
+    vi.spyOn(fonte, "corrigir").mockImplementation(async () => {
+      vi.spyOn(fonte, "listar").mockResolvedValue([CONTAS[1]]);
+      throw new ErroDeGravacao("x", "P0002");
+    });
+    await clicar(T.formulario.gravar);
+    expect((await screen.findByRole("alert")).textContent).toBe(T.erros.sumiu);
+    await waitFor(() => expect(fonte.listar).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByLabelText<HTMLTextAreaElement>(T.campos.escopo).value).toBe("Meu texto");
+  });
+
   it("dois cliques gravam uma vez", async () => {
     const fonte = await abrir(banco(), ALFA);
     let soltar = () => {};
@@ -502,8 +522,7 @@ describe("o foco depois de gravar", () => {
   it("se a pessoa saiu da lista, o foco vai para o botão de incluir", async () => {
     const fonte = await abrir(banco(), "/porta-vozes/contas/beta");
     await clicar(`${T.pessoas.corrigir}: Carla Exemplo`);
-    vi.spyOn(fonte, "corrigirPortaVoz").mockRejectedValue(new ErroDeGravacao("x", "P0002"));
-    vi.spyOn(fonte, "portaVozes").mockResolvedValue([]);
+    apagadaAoGravar(fonte);
     escrever(T.pessoas.cargo, "Presidente");
     await clicar(T.pessoas.gravar);
     await screen.findByRole("alert");
@@ -594,6 +613,15 @@ describe("US-02-ASSESSOR: os porta-vozes", () => {
     expect(status()).toContain(T.pessoas.foi_corrigida);
   });
 
+  it("sem conseguir reler a lista, não grava por cima do que outra pessoa pode ter mudado", async () => {
+    const fonte = await abrir(banco(), BETA);
+    const corrigir = vi.spyOn(fonte, "corrigirPortaVoz");
+    vi.spyOn(fonte, "portaVozes").mockRejectedValue(new ErroDeLeitura("x"));
+    await clicar(`${T.pessoas.desativar}: Carla Exemplo`);
+    await waitFor(() => expect(texto()).toContain(`Carla Exemplo: ${T.erros.geral}`));
+    expect(corrigir).not.toHaveBeenCalled();
+  });
+
   it("a gravação que falha deixa o nome e o cargo na tela", async () => {
     const fonte = await abrir(banco(), ALFA);
     vi.spyOn(fonte, "incluirPortaVoz").mockRejectedValue(new ErroDeGravacao("texto do banco", "57014"));
@@ -606,8 +634,7 @@ describe("US-02-ASSESSOR: os porta-vozes", () => {
 
   it("quem foi apagado do cadastro no meio some da lista, e a tela diz", async () => {
     const fonte = await abrir(banco(), BETA);
-    vi.spyOn(fonte, "corrigirPortaVoz").mockRejectedValue(new ErroDeGravacao("x", "P0002"));
-    vi.spyOn(fonte, "portaVozes").mockResolvedValue([]);
+    apagadaAoGravar(fonte);
     await clicar(`${T.pessoas.desativar}: Carla Exemplo`);
     expect((await screen.findByRole("alert")).textContent).toBe(`Carla Exemplo: ${T.pessoas.sumiu}`);
     expect(texto()).toContain(T.pessoas.vazio);

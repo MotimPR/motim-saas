@@ -28,7 +28,6 @@ export function Perfil({ conta: c, fonte, ir, avisar, conferir, atender }: {
   useFocoDepoisDeGravar(gravando, nome); // confirmar e se indicar tiram o botão da tela
 
   async function rodar(fazer: () => Promise<void>) {
-    if (gravando) return;
     setErro("");
     setMudou(null);
     setGravando(true);
