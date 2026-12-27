@@ -13,7 +13,8 @@
 //      tira os outros cadastros da mesma pessoa no HubSpot, e para isso todos os contatos vão numa chamada só, com os
 //      que esta mesma pergunta já leu antes (se não cabem, a ferramenta não lê). O que isso não alcança: o cadastro
 //      limpo que foi lido antes do bloqueado, porque o nome já foi ao modelo. Nenhum e-mail ou perfil é
-//      cortado: se os de um contato não cabem na conferência (são muitos, ou longos demais), a ferramenta não lê. E se um dos três sinais nem vem na resposta do HubSpot (propriedade renomeada
+//      cortado nem ignorado: se os de um contato não cabem na conferência (são muitos, ou longos demais), não vieram ou não
+//      dá para ler, a ferramenta não lê. E se um dos três sinais nem vem na resposta do HubSpot (propriedade renomeada
 //      ou arquivada), a ferramenta não lê.
 //   4. Tarefa sem contato nenhum só soma em sem_contato. Tarefa com contato em que não achamos a pessoa no banco (ela não
 //      está lá, ou o contato casa com mais de uma) só soma em sem_pessoa_no_banco. Nenhum dado do contato vai ao modelo.
@@ -39,11 +40,17 @@ export const ETAPAS = [
 export type Etapa = (typeof ETAPAS)[number]["nome"];
 export const DATA_DA_ETAPA = ETAPAS[1].data; // a da reunião realizada
 
+// Os campos de onde saem as chaves do contato: é por elas que o banco acha o bloqueio e o outro cadastro da pessoa.
+const CHAVES = {
+  emails: ["email", "hs_additional_emails"],
+  linkedin: ["hs_linkedin_url", "heyreachliurl", "lemlistlinkedinurl", "linkedin_profile_link"],
+} as const;
+
 // Tudo o que esta function pede ao HubSpot. Nenhuma propriedade de texto livre e nenhuma de e-mail enviado.
 export const PROPRIEDADES = {
   tarefas: ["hs_task_type", "hs_task_status", "hs_timestamp", "hubspot_owner_id", "hs_task_sequence_id"],
   contatos: [
-    "email", "hs_additional_emails", "hs_linkedin_url", "heyreachliurl", "lemlistlinkedinurl", "linkedin_profile_link",
+    ...CHAVES.emails, ...CHAVES.linkedin,
     "hs_email_optout", "quer_conversar_com_a_motim", "rd_base_legal",
   ],
   negocios: ETAPAS.map((e) => e.data),
@@ -245,7 +252,9 @@ export async function contatosDasTarefas(h: Hubspot, tarefas: string[], sinal: A
   return saida;
 }
 
-export type Contato = { id: string; emails: string[]; linkedin: string[]; bloqueadoNoHubspot: boolean };
+// chaveIlegivel = um campo de e-mail ou perfil do contato não veio, não é texto ou tem algo que não dá para separar em
+// e-mails ou perfis: não se sabe que outros cadastros são da mesma pessoa.
+export type Contato = { id: string; emails: string[]; linkedin: string[]; bloqueadoNoHubspot: boolean; chaveIlegivel: boolean };
 
 const texto = (v: unknown, teto: number): string | null => {
   if (typeof v !== "string") return null;
@@ -272,13 +281,32 @@ export function bloqueadoNoHubspot(p: Record<string, unknown>): boolean {
 // O mesmo contato lido de novo na pergunta. Vale o sinal de qualquer uma das leituras, e vão ao banco os e-mails e perfis
 // das duas: é por eles que o banco acha o bloqueio e o outro cadastro da pessoa. Se só os de agora valessem, bastava o
 // HubSpot mudar ou perder o e-mail do bloqueado no meio da pergunta para o outro cadastro dele aparecer.
-// Nada é cortado aqui: se a soma passa do teto do banco, a conferência não é feita (conferir).
+// Nada é cortado aqui: se a soma passa do teto do banco, a conferência não é feita (exigirChaves).
 function unir(antes: Contato | undefined, k: Contato): Contato {
   if (!antes) return k;
   return {
     id: k.id, emails: [...new Set([...k.emails, ...antes.emails])], linkedin: [...new Set([...k.linkedin, ...antes.linkedin])],
-    bloqueadoNoHubspot: k.bloqueadoNoHubspot || antes.bloqueadoNoHubspot,
+    bloqueadoNoHubspot: k.bloqueadoNoHubspot || antes.bloqueadoNoHubspot, chaveIlegivel: k.chaveIlegivel || antes.chaveIlegivel,
   };
+}
+
+// Os e-mails de um campo. O HubSpot separa os adicionais por ";", mas alguém pode ter colado uma lista de outro jeito. O
+// banco lê cada valor como um e-mail só, e uma lista não casa com ninguém. Separa no que um e-mail não pode ter (RFC 5322)
+// e fica com os pedaços que têm "@". null = um deles não tem a forma de um e-mail só ("a@x/b@y", "'a@x'").
+const UM_EMAIL = /^[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u;
+function emailsDe(t: string): string[] | null {
+  const pedacos = t.split(/[\s()<>[\]:;,\\"]+/).filter((v) => v.includes("@"));
+  return pedacos.every((v) => UM_EMAIL.test(v)) ? pedacos : null;
+}
+
+// Os perfis de um campo. O banco só lê o primeiro /in/ de cada valor, então dois endereços colados viram dois valores. Só
+// separa onde começa outro endereço do LinkedIn, porque o nome do perfil pode ter vírgula. Sem nenhum /in/, o valor vai
+// como veio: o banco bloqueia o contato. null = sobrou um pedaço com dois perfis; o endereço repetido dentro dele mesmo
+// ("…/in/https://…/in/ana") conta como um, que é como o banco o lê.
+function perfisDe(t: string): string[] | null {
+  const perfis = t.split(/[\s;,]{1,20}(?=(?:https?:\/\/)?(?:[a-z]{1,10}\.)?linkedin\.com\/)/i).filter((v) => /\/in\//i.test(v));
+  if (perfis.some((v) => (v.replace(/^[^]*\/in\/(?=https?:)/i, "").match(/\/in\/[^/?#\s]/gi) ?? []).length > 1)) return null;
+  return perfis.length > 0 ? perfis : [t];
 }
 
 // Os contatos, com o que serve para casar e para bloquear. Contato pedido que não voltou fica fora do mapa, e quem usa
@@ -294,6 +322,7 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal,
     const { corpo } = await h("lerContatos", { properties: PROPRIEDADES.contatos, propertiesWithHistory: [], inputs: lote.map((id) => ({ id })) }, sinal);
     if (!Array.isArray(corpo.results)) throw invalida();
     let serve = true;
+    const ausentes = new Set<string>();
     for (const x of corpo.results) {
       const r = registro(x);
       if (!r) serve = false;
@@ -302,21 +331,26 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal,
       // Os três sinais têm de vir na resposta, nem que vazios. Propriedade que sumiu do HubSpot (renomeada, arquivada)
       // não é "sem bloqueio": é resposta que não serve, e a ferramenta não lê. O contato fica guardado como bloqueado.
       if (!SINAIS_DE_BLOQUEIO.every((s) => s in p)) serve = false;
-      // Valor que não é texto não dá para conferir no banco, e não é ignorado: o contato sai, como bloqueado. O que é texto
-      // fica inteiro, mesmo que não caiba na conferência: quem para a leitura é a conferir.
-      let semConferencia = false;
-      const limpo = (v: unknown): string => {
-        if (v === undefined || v === null) return "";
-        if (typeof v !== "string") semConferencia = true;
-        return typeof v === "string" ? v.replaceAll("\u0000", "").trim() : "";
-      };
-      const unicos = (vs: unknown[]): string[] => [...new Set(vs.map(limpo).filter((v) => v !== ""))];
-      const emails = unicos([p.email, ...(typeof p.hs_additional_emails === "string" ? p.hs_additional_emails.split(";") : [p.hs_additional_emails])]);
-      const linkedin = unicos([p.hs_linkedin_url, p.heyreachliurl, p.lemlistlinkedinurl, p.linkedin_profile_link]);
-      const k: Contato = { id: r.id, emails, linkedin, bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia };
+      for (const campo of PROPRIEDADES.contatos) if (!(campo in p)) ausentes.add(campo);
+      // As chaves. Campo vazio (null) é contato sem aquela chave. Campo que não veio, que não é texto ou que não dá para
+      // separar é chave perdida, e ela podia ser a que liga o bloqueado ao outro cadastro: só marcar o contato como
+      // bloqueado não basta, e a exigirChaves para a leitura. O que é texto fica inteiro, mesmo que não caiba na conferência.
+      let chaveIlegivel = false;
+      const chaves = (campos: readonly string[], separar: (t: string) => string[] | null): string[] => [...new Set(campos.flatMap((campo) => {
+        const v = p[campo];
+        if (v === null) return [];
+        const t = typeof v === "string" ? v.replaceAll("\u0000", "").trim() : null;
+        const vs = t === null ? null : t === "" ? [] : separar(t);
+        if (vs === null) chaveIlegivel = true;
+        return vs ?? [];
+      }))];
+      const emails = chaves(CHAVES.emails, emailsDe), linkedin = chaves(CHAVES.linkedin, perfisDe);
+      const k: Contato = { id: r.id, emails, linkedin, bloqueadoNoHubspot: bloqueadoNoHubspot(p), chaveIlegivel };
       saida.set(r.id, k);
       lidos.set(r.id, unir(lidos.get(r.id), k));
     }
+    // o nome do campo que não veio, e só ele: é o que diz o que falta na chave de leitura ou no HubSpot
+    if (ausentes.size > 0) console.error(JSON.stringify({ hubspot: "lerContatos", erro: "campo_ausente", campos: [...ausentes] }));
     if (!serve) throw invalida();
   }
   return saida;
@@ -334,6 +368,12 @@ const foraDoFormato = (): ErroRpc => new ErroRpc(200, "conferencia_fora_do_forma
 const cabe = (c: Contato): boolean =>
   c.emails.length <= EMAILS_POR_CONTATO && c.linkedin.length <= PERFIS_POR_CONTATO && [...c.emails, ...c.linkedin].every((v) => v.length <= LETRAS_POR_CHAVE);
 
+// Sem as chaves inteiras de todos os contatos da pergunta não há conferência que valha: a ferramenta não lê.
+function exigirChaves(contatos: Contato[]): void {
+  if (contatos.some((c) => c.chaveIlegivel)) throw new FalhaHubspot("chave_ilegivel");
+  if (!contatos.every(cabe)) throw new FalhaHubspot("chaves_demais");
+}
+
 // O banco diz, de cada contato, se pode aparecer (e quem é, no banco), se está bloqueado ou se não tem par. A resposta
 // tem de trazer exatamente os contatos mandados; qualquer coisa fora disso derruba a ferramenta.
 // Vai tudo numa chamada só, com o sinal do HubSpot de cada contato: é o banco que passa o bloqueio de um cadastro para
@@ -344,7 +384,7 @@ export async function conferir(
   rpc: Rpc, pergunta: number, contatos: Contato[], sinal: AbortSignal,
 ): Promise<{ por: Map<string, Conferido>; casamento: Record<string, number> }> {
   if (contatos.length > TETO_DE_CONTATOS) throw contatosDemais();
-  if (!contatos.every(cabe)) throw new FalhaHubspot("chaves_demais");
+  exigirChaves(contatos);
   const por = new Map<string, Conferido>();
   const casamento: Record<string, number> = Object.fromEntries(CASAMENTO.map((k) => [k, 0]));
   if (contatos.length === 0) return { por, casamento };
@@ -498,6 +538,9 @@ function queCabe(saida: { vencem_no_dia: Secao; atrasadas: Secao } & Record<stri
 }
 
 export async function tarefasDoHubspot(dia: string | null, c: Contexto, teto: number, sinal: AbortSignal): Promise<Saida> {
+  // O contato já lido nesta pergunta segue na conferência até o fim dela. Se as chaves dele não servem, nenhuma leitura
+  // de tarefas serve mais: para aqui, sem gastar chamada do HubSpot.
+  exigirChaves([...c.lidos.values()]);
   const hoje = diaEmSP(c.agora());
   const oDia = dia ?? hoje;
   const inicio = inicioDoDiaSP(oDia);
