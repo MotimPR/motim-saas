@@ -19,7 +19,7 @@
 .contas-pessoas tr.inativa td { color: var(--cinza-legenda); }
 .contas-pessoas td.col-acoes { white-space: nowrap; }
 .contas-pessoas td button { min-height: 32px; margin-right: 8px; padding: 4px 10px; border: 1px solid var(--grafite); border-radius: var(--raio-medio); background: var(--branco); color: var(--tinta); font: 700 13px/18px var(--fonte-lato); cursor: pointer; }
-.contas-pessoas td button[aria-busy="true"] { opacity: 0.6; cursor: progress; }
+.contas-pessoas td button:disabled { opacity: 0.6; cursor: progress; }
 .contas-pessoa { margin-top: 16px; max-width: 760px; }
 .contas-pessoa h4 { margin: 0 0 12px; font: 900 16px/22px var(--fonte-lato); overflow-wrap: anywhere; }
 

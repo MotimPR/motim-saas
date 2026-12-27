@@ -5,7 +5,7 @@ import { preencher } from "../painel/numeros";
 import { useFocoDepoisDeGravar } from "./foco";
 import type { DadosDoPerfil } from "./fonteContas";
 import { OQueMudou } from "./Perfil";
-import { conferir, Conflito, enderecoDa, fraseDoErro, juntar, LIMITES, oQueMudou, rascunhoDe, soQuemAtende, temMudanca, type Conta, type Problemas, type Rascunho } from "./regras";
+import { conferir, Conflito, enderecoDa, fraseDoErro, juntar, LIMITES, mexido, oQueMudou, rascunhoDe, soQuemAtende, temMudanca, type Conta, type Problemas, type Rascunho } from "./regras";
 import { useAvisoAoSair } from "./saida";
 import T from "./textos.json";
 
@@ -26,9 +26,9 @@ export function Correcao({ conta, eu, ir, gravar }: {
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
   useFocoDepoisDeGravar(gravando);
-  const [conflito, setConflito] = useState<{ mudancas: Mudanca[]; nosDois: string[] } | null>(null);
+  const [conflito, setConflito] = useState<{ mudancas: Mudanca[]; nosDois: Array<keyof DadosDoPerfil> } | null>(null);
   const forma = useRef<HTMLFormElement>(null);
-  const podeSair = useAvisoAoSair(temMudanca(r, lida), F.sair);
+  const podeSair = useAvisoAoSair(temMudanca(r, lida), gravando ? F.sair_gravando : F.sair);
   const por = (parte: Partial<Rascunho>) => setR((a) => ({ ...a, ...parte }));
   const voltar = enderecoDa(conta.marca);
 
@@ -64,7 +64,9 @@ export function Correcao({ conta, eu, ir, gravar }: {
         const { rascunho, nosDois } = juntar(r, lida, falha.agora);
         setR(rascunho);
         setLida(falha.agora);
-        setConflito({ mudancas: falha.mudancas, nosDois: nosDois.map((k) => C[k]) });
+        // no segundo conflito seguido, o campo do primeiro ainda está por cima do valor da outra pessoa
+        const ainda = (conflito?.nosDois ?? []).filter((k) => !nosDois.includes(k) && mexido(rascunho, falha.agora, k));
+        setConflito({ mudancas: falha.mudancas, nosDois: [...ainda, ...nosDois] });
       } else setErro(fraseDoErro(falha));
       setGravando(false);
     }
@@ -135,7 +137,7 @@ export function Correcao({ conta, eu, ir, gravar }: {
         {conflito ? (
           <OQueMudou mudancas={conflito.mudancas}>
             <p>{T.conflito.nos_outros}</p>
-            {conflito.nosDois.length ? <p>{preencher(T.conflito.nos_dois, { campos: conflito.nosDois.join("; ") })}</p> : null}
+            {conflito.nosDois.length ? <p>{preencher(T.conflito.nos_dois, { campos: conflito.nosDois.map((k) => C[k]).join("; ") })}</p> : null}
           </OQueMudou>
         ) : null}
         {erro ? <Falha frase={erro} /> : null}

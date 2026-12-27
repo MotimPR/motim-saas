@@ -74,6 +74,9 @@
     "mudou": "O que mudou:",
     "nada": "O histórico não mostra nenhuma mudança. Confira os campos antes de continuar.",
     "confirmar": "O perfil abaixo já é o novo. Leia e confirme de novo.",
+    "ja_conferido": "O perfil abaixo já é o novo, e já está conferido. Se algo estiver errado, corrija o perfil.",
+    "atender": "O perfil abaixo já é o novo. Para ficar como quem atende, clique de novo em \"Eu atendo esta conta\". Isso não confere o perfil.",
+    "outro_atende": "Quem atende esta conta agora é {pessoa}. Para trocar, corrija o perfil.",
     "nos_dois": "Você e a outra pessoa mudaram: {campos}. Aqui ficou o que você escreveu, e gravar de novo troca o valor dela pelo seu.",
     "nos_outros": "Os campos em que você não mexeu já mostram o valor novo.",
     "gravar": "Gravar mesmo assim"
@@ -105,6 +108,7 @@
     "confira": "Confira os campos marcados.",
     "nada_mudou": "Nenhum campo mudou. Não há o que gravar. Se o perfil está certo, volte e confirme.",
     "sair": "Há mudanças que você ainda não gravou. Sair sem gravar?",
+    "sair_gravando": "A gravação ainda não terminou. Se você sair agora, não vai ver se ela deu certo. Sair mesmo assim?",
     "problemas": {
       "cidade": "Não deu para entender \"{linha}\". Escreva a cidade e a UF, como Recife/PE.",
       "muitas": "São no máximo {n} linhas.",
@@ -115,7 +119,7 @@
   "pessoas": {
     "titulo": "Porta-vozes",
     "vazio": "Nenhum porta-voz cadastrado nesta conta.",
-    "convite": "Inclua quem pode falar pela empresa, para a pessoa poder ser indicada em um evento.",
+    "convite": "Inclua quem pode falar pela empresa.",
     "incluir": "Incluir porta-voz",
     "repetida": "Esta pessoa já está na lista.",
     "repetida_quem": "Já cadastrada: {quem}.",
@@ -140,7 +144,7 @@
     "rotulo_tabela": "Porta-vozes da conta",
     "foi_incluida": "{nome} entrou na lista.",
     "foi_corrigida": "Correção gravada.",
-    "foi_desativada": "{nome} não aparece mais nas opções para eventos novos. Os eventos e as matérias em que já está continuam como estão.",
-    "foi_reativada": "{nome} voltou às opções."
+    "foi_desativada": "{nome} ficou como não disponível e continua na lista.",
+    "foi_reativada": "{nome} voltou a ficar disponível."
   }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Falha, LinkInterno, Valor, type Ir } from "../eventos/pecas";
 import type { Mudanca } from "../eventos/regras";
+import { preencher } from "../painel/numeros";
 import { useFocoDepoisDeGravar } from "./foco";
 import type { FonteDeContas } from "./fonteContas";
 import { PortaVozesDaConta } from "./PortaVozesDaConta";
@@ -22,24 +23,28 @@ export function Perfil({ conta: c, fonte, ir, avisar, conferir, atender }: {
 }) {
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
-  const [mudou, setMudou] = useState<Mudanca[] | null>(null);
+  const [conflito, setConflito] = useState<{ pedido: "confirmar" | "atender"; mudancas: Mudanca[] } | null>(null);
   const rascunho = c.conferido_em === null;
   const nome = useRef<HTMLHeadingElement>(null);
   useFocoDepoisDeGravar(gravando, nome); // confirmar e se indicar tiram o botão da tela
 
-  async function rodar(fazer: () => Promise<void>) {
+  async function rodar(pedido: "confirmar" | "atender", fazer: () => Promise<void>) {
     setErro("");
-    setMudou(null);
+    setConflito(null);
     setGravando(true);
     try {
       await fazer();
     } catch (falha) {
-      if (falha instanceof Conflito) setMudou(falha.mudancas);
+      if (falha instanceof Conflito) setConflito({ pedido, mudancas: falha.mudancas });
       else setErro(fraseDoErro(falha));
     } finally {
       setGravando(false);
     }
   }
+
+  // O que ainda dá para fazer depende do que a outra pessoa gravou: o botão do pedido pode ter saído da tela.
+  const N = T.conflito;
+  const eAgora = { confirmar: rascunho ? N.confirmar : N.ja_conferido, atender: c.quem_atende === null ? N.atender : preencher(N.outro_atende, { pessoa: c.quem_atende }) };
 
   return (
     <article>
@@ -53,14 +58,14 @@ export function Perfil({ conta: c, fonte, ir, avisar, conferir, atender }: {
       </h2>
       <p className={rascunho ? "contas-selo rascunho" : "contas-selo"}>{seloDoPerfil(c)}</p>
       {erro ? <Falha frase={erro} /> : null}
-      {mudou ? (
-        <OQueMudou mudancas={mudou}>
-          <p>{T.conflito.confirmar}</p>
+      {conflito ? (
+        <OQueMudou mudancas={conflito.mudancas}>
+          <p>{eAgora[conflito.pedido]}</p>
         </OQueMudou>
       ) : null}
       <p className="eventos-acoes">
         {rascunho ? (
-          <button type="button" className="botao" disabled={gravando} onClick={() => (c.setores ? void rodar(conferir) : setErro(T.perfil.sem_setor))}>
+          <button type="button" className="botao" disabled={gravando} onClick={() => (c.setores ? void rodar("confirmar", conferir) : setErro(T.perfil.sem_setor))}>
             {gravando ? X.gravando : T.perfil.confirmar}
           </button>
         ) : null}
@@ -68,7 +73,7 @@ export function Perfil({ conta: c, fonte, ir, avisar, conferir, atender }: {
           {X.corrigir}
         </button>
         {c.quem_atende === null ? (
-          <button type="button" className="botao secundario" disabled={gravando} onClick={() => void rodar(atender)}>
+          <button type="button" className="botao secundario" disabled={gravando} onClick={() => void rodar("atender", atender)}>
             {gravando ? X.gravando : X.atendo}
           </button>
         ) : null}

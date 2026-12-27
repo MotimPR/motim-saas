@@ -8,14 +8,15 @@ import { conferirPortaVozes, erroDePessoa, sumiu, type PortaVoz } from "./regras
 import T from "./textos.json";
 
 // Quem pode falar pela empresa (MOT-589): só nome e cargo. É o mesmo cadastro que os Links de PR usam. Quem sai fica na lista, marcado,
-// porque os eventos e as matérias dela continuam.
+// porque as matérias dela continuam.
 const P = T.pessoas;
+type Dados = Pick<PortaVoz, "nome" | "cargo">;
 
 export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fonte: FonteDeContas; avisar: (frase: string) => void }) {
   const [pessoas, setPessoas] = useState<PortaVoz[] | null>(null);
   const [falhou, setFalhou] = useState(false);
   const [editando, setEditando] = useState<number | "nova" | null>(null);
-  const [mexendo, setMexendo] = useState<number | null>(null);
+  const [mexendo, setMexendo] = useState<number | "formulario" | null>(null); // uma gravação por vez: os outros botões esperam
   const [erro, setErro] = useState("");
 
   // O formulário que fecha leva o foco com ele: volta para o botão que o abriu, ou para o de incluir se a pessoa saiu da lista.
@@ -25,6 +26,15 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
     if (editando === null && aberto.current !== null) devolverFoco(document.getElementById(`corrigir-pessoa-${aberto.current}`) ?? botaoIncluir.current);
     aberto.current = editando;
   }, [editando]);
+  useFocoDepoisDeGravar(typeof mexendo === "number", botaoIncluir);
+
+  // Quem foi para outra conta não lê nela o aviso desta.
+  const viva = useRef(true);
+  useEffect(() => {
+    viva.current = true;
+    return () => void (viva.current = false);
+  }, []);
+  const dizer = (frase: string) => viva.current && avisar(frase);
 
   const vez = useRef(0);
   const ler = useCallback(async () => {
@@ -43,9 +53,9 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
     return () => void vez.current++;
   }, [ler]);
 
-  const abrir = (qual: number | "nova" | null) => (setErro(""), avisar(""), setEditando(qual));
+  const abrir = (qual: number | "nova" | null) => (setErro(""), dizer(""), setEditando(qual));
   /** Relê antes de gravar e muda só o que a pessoa mudou: a rota grava a linha inteira, e a da tela pode estar velha. */
-  async function corrigir(p: PortaVoz, mudanca: Partial<PortaVoz>) {
+  async function corrigir(p: PortaVoz, mudanca: Partial<Dados & Pick<PortaVoz, "ativo">>) {
     const lidas = await ler();
     if (!lidas) throw new Error("sem a lista de agora, gravar poderia desfazer a correção de outra pessoa");
     const atual = { ...p, ...lidas.find((x) => x.id === p.id), ...mudanca };
@@ -58,12 +68,11 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
     await ler();
   }
   async function trocar(p: PortaVoz) {
-    if (mexendo !== null) return;
     abrir(null);
     setMexendo(p.id);
     try {
       await corrigir(p, { ativo: !p.ativo });
-      avisar(preencher(p.ativo ? P.foi_desativada : P.foi_reativada, { nome: p.nome }));
+      dizer(preencher(p.ativo ? P.foi_desativada : P.foi_reativada, { nome: p.nome }));
     } catch (e) {
       setErro(`${p.nome}: ${erroDePessoa(e).frase}`);
     } finally {
@@ -78,28 +87,29 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
       pessoas={pessoas ?? []}
       reler={ler}
       cancelar={() => abrir(null)}
-      gravar={async (nome, cargo) => {
-        if (p) {
-          try {
-            await corrigir(p, { ...(nome !== p.nome ? { nome } : {}), ...(cargo !== p.cargo ? { cargo } : {}) });
-          } catch (e) {
-            if (!sumiu(e)) throw e;
-            abrir(null);
-            setErro(`${p.nome}: ${P.sumiu}`);
-            return;
+      gravar={async (escrito, mudanca) => {
+        setMexendo("formulario");
+        try {
+          if (p) await corrigir(p, mudanca);
+          else {
+            await fonte.incluirPortaVoz(marca, escrito.nome, escrito.cargo);
+            await ler();
           }
-        } else {
-          await fonte.incluirPortaVoz(marca, nome, cargo);
-          await ler();
+          setEditando(null);
+          dizer(p ? P.foi_corrigida : preencher(P.foi_incluida, { nome: escrito.nome }));
+        } catch (e) {
+          if (!p || !sumiu(e)) throw e;
+          abrir(null);
+          setErro(`${p.nome}: ${P.sumiu}`);
+        } finally {
+          setMexendo(null);
         }
-        setEditando(null);
-        avisar(p ? P.foi_corrigida : preencher(P.foi_incluida, { nome }));
       }}
     />
   );
   const emEdicao = pessoas?.find((p) => p.id === editando);
   const incluir = (
-    <button ref={botaoIncluir} type="button" className="botao secundario eventos-mais" onClick={() => abrir("nova")}>
+    <button ref={botaoIncluir} type="button" className="botao secundario eventos-mais" disabled={mexendo !== null} onClick={() => abrir("nova")}>
       {P.incluir}
     </button>
   );
@@ -137,10 +147,10 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
                       </td>
                       <td>{p.ativo ? P.disponivel : P.inativa}</td>
                       <td className="col-acoes">
-                        <button type="button" id={`corrigir-pessoa-${p.id}`} aria-label={`${P.corrigir}: ${p.nome}`} onClick={() => abrir(p.id)}>
+                        <button type="button" id={`corrigir-pessoa-${p.id}`} aria-label={`${P.corrigir}: ${p.nome}`} disabled={mexendo !== null} onClick={() => abrir(p.id)}>
                           {P.corrigir}
                         </button>
-                        <button type="button" aria-label={`${p.ativo ? P.desativar : P.reativar}: ${p.nome}`} aria-busy={mexendo === p.id} onClick={() => void trocar(p)}>
+                        <button type="button" aria-label={`${p.ativo ? P.desativar : P.reativar}: ${p.nome}`} aria-busy={mexendo === p.id} disabled={mexendo !== null} onClick={() => void trocar(p)}>
                           {p.ativo ? P.desativar : P.reativar}
                         </button>
                       </td>
@@ -161,11 +171,15 @@ function FormularioDaPessoa({ pessoa, pessoas, reler, gravar, cancelar }: {
   pessoa: PortaVoz | null;
   pessoas: PortaVoz[];
   reler: () => Promise<PortaVoz[] | null>;
-  gravar: (nome: string, cargo: string | null) => Promise<void>;
+  gravar: (escrito: Dados, mudanca: Partial<Dados>) => Promise<void>;
   cancelar: () => void;
 }) {
-  const [nome, setNome] = useState(pessoa?.nome ?? "");
-  const [cargo, setCargo] = useState(pessoa?.cargo ?? "");
+  // O que a pessoa escreveu em cada campo e o que ela viu nele antes. A lista é relida a cada tentativa: o campo em que ela não mexeu
+  // mostra o valor novo e não vai ao banco, para não desfazer a correção de outra pessoa.
+  const [mexido, setMexido] = useState<Partial<Record<keyof Dados, { texto: string; antes: string }>>>({});
+  const valor = (c: keyof Dados) => mexido[c]?.texto ?? pessoa?.[c] ?? "";
+  const escrever = (c: keyof Dados, texto: string) =>
+    setMexido((a) => ({ ...a, [c]: texto === (pessoa?.[c] ?? "") ? undefined : { texto, antes: a[c]?.antes ?? pessoa?.[c] ?? "" } }));
   const [problema, setProblema] = useState("");
   const [erro, setErro] = useState<{ frase: string; repetida?: true; id?: number } | null>(null);
   const [gravando, setGravando] = useState(false);
@@ -183,12 +197,13 @@ function FormularioDaPessoa({ pessoa, pessoas, reler, gravar, cancelar }: {
     ev.preventDefault();
     if (gravando) return;
     setErro(null);
-    const escrito = limpo(nome);
-    setProblema(escrito ? "" : P.falta_nome);
-    if (!escrito) return campo.current?.focus();
+    const escrito: Dados = { nome: limpo(valor("nome")), cargo: limpo(valor("cargo")) || null };
+    setProblema(escrito.nome ? "" : P.falta_nome);
+    if (!escrito.nome) return campo.current?.focus();
+    const mudou = (c: keyof Dados) => mexido[c] !== undefined && limpo(mexido[c].texto) !== mexido[c].antes;
     setGravando(true);
     try {
-      await gravar(escrito, limpo(cargo) || null);
+      await gravar(escrito, { ...(mudou("nome") ? { nome: escrito.nome } : {}), ...(mudou("cargo") ? { cargo: escrito.cargo } : {}) });
     } catch (e) {
       const recusa = erroDePessoa(e);
       if (recusa.repetida) await reler(); // quem já está na lista pode ter entrado depois da leitura
@@ -198,16 +213,16 @@ function FormularioDaPessoa({ pessoa, pessoas, reler, gravar, cancelar }: {
     }
   }
   const igual = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  const ja = erro?.repetida ? pessoas.find((p) => (erro.id ? p.id === erro.id : p.id !== pessoa?.id && igual(p.nome, limpo(nome)))) : undefined;
+  const ja = erro?.repetida ? pessoas.find((p) => (erro.id ? p.id === erro.id : p.id !== pessoa?.id && igual(p.nome, limpo(valor("nome"))))) : undefined;
   const titulo = pessoa ? `${P.corrigir}: ${pessoa.nome}` : P.incluir;
   return (
     <form className="formulario-materia contas-pessoa" aria-label={titulo} noValidate onSubmit={(ev) => void enviar(ev)}>
       <h4>{titulo}</h4>
       <div className="campos-materia">
         <Campo rotulo={P.nome} problema={problema || undefined}>
-          {(a) => <input {...a} ref={campo} type="text" autoComplete="off" required maxLength={200} value={nome} onChange={(ev) => setNome(ev.target.value)} />}
+          {(a) => <input {...a} ref={campo} type="text" autoComplete="off" required maxLength={200} value={valor("nome")} onChange={(ev) => escrever("nome", ev.target.value)} />}
         </Campo>
-        <Campo rotulo={P.cargo}>{(a) => <input {...a} type="text" autoComplete="off" maxLength={200} value={cargo} onChange={(ev) => setCargo(ev.target.value)} />}</Campo>
+        <Campo rotulo={P.cargo}>{(a) => <input {...a} type="text" autoComplete="off" maxLength={200} value={valor("cargo")} onChange={(ev) => escrever("cargo", ev.target.value)} />}</Campo>
       </div>
       <p className="pequeno">{P.so_nome_e_cargo}</p>
       {erro ? (

@@ -47,6 +47,7 @@ async function abrir<F extends FonteDeContas>(fonte: F, caminho = "/porta-vozes/
 const texto = () => document.body.textContent ?? "";
 const botao = (nome: string | RegExp) => screen.getByRole("button", { name: nome });
 const clicar = (nome: string | RegExp) => userEvent.click(botao(nome));
+const clicarLink = (nome: string) => userEvent.click(screen.getByRole("link", { name: nome }));
 const dado = (nome: string) => [...document.querySelectorAll("dt")].find((d) => d.textContent === nome)?.nextElementSibling?.textContent;
 const celulas = (nome: string) => [...screen.getByRole("link", { name: nome }).closest("tr")!.children].map((c) => c.textContent);
 const historico = () => [...document.querySelectorAll("section[aria-labelledby=co-historico] li")].map((l) => l.textContent ?? "");
@@ -337,12 +338,30 @@ describe("US-01-ASSESSOR: o perfil", () => {
     expect((await fonte.listar())[0]).toMatchObject({ escopo: "Imprensa e conteúdo", cidades: ["Natal/RN"], concorrentes: ["Concorrente Dois"] });
   });
 
+  it("AC6: no segundo conflito seguido, o campo do primeiro continua na lista dos dois, até eu ficar com o valor dela", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    const conflito = async (dados: object) => {
+      fonte.outraPessoa("alfa", dados);
+      await userEvent.click(document.querySelector<HTMLElement>("form [type=submit]")!);
+      await waitFor(() => expect(botao(T.conflito.gravar)).toHaveProperty("disabled", false));
+      return /mudaram: (.+?)\. Aqui/.exec(texto())?.[1];
+    };
+    escrever(T.campos.escopo, "Meu texto");
+    escrever(T.campos.concorrentes, "Meu concorrente");
+    expect(await conflito({ escopo: "Texto dela" })).toBe(T.campos.escopo);
+    expect(await conflito({ concorrentes: ["Concorrente Dois"] })).toBe(`${T.campos.escopo}; ${T.campos.concorrentes}`);
+    expect(await conflito({ escopo: "Texto dela, de novo" })).toBe(`${T.campos.concorrentes}; ${T.campos.escopo}`); // uma vez cada um
+    escrever(T.campos.escopo, "Texto dela, de novo");
+    expect(await conflito({ cidades: ["Olinda/PE"] })).toBe(T.campos.concorrentes);
+  });
+
   it("AC6: confirmar um perfil que mudou mostra o que mudou e pede para confirmar de novo", async () => {
     const fonte = await abrir(banco(), ALFA);
     fonte.outraPessoa("alfa", { quem_atende: "Colega Exemplo" });
     await clicar(T.perfil.confirmar);
     const aviso = await screen.findByRole("alert");
     expect(aviso.textContent).toContain("Quem atende: de Ninguém indicado para Colega Exemplo");
+    expect(aviso.textContent).toContain(T.conflito.confirmar);
     expect(dado(T.campos.quem_atende)).toBe("Colega Exemplo");
     expect(screen.getByText(T.perfil.nao_conferido)).toBeTruthy();
     await clicar(T.perfil.confirmar);
@@ -356,7 +375,29 @@ describe("US-01-ASSESSOR: o perfil", () => {
     await clicar(T.conta.atendo);
     expect((await screen.findByRole("alert")).textContent).toContain("Colega Exemplo");
     expect(screen.queryByRole("button", { name: T.conta.atendo })).toBeNull();
+    expect(texto()).toContain("Quem atende esta conta agora é Colega Exemplo.");
     expect((await fonte.listar())[0]).toMatchObject({ quem_atende: "Colega Exemplo" });
+  });
+
+  it("AC6: eu me indico em um perfil que mudou, e a tela pede a indicação de novo, e não a conferência", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    fonte.outraPessoa("alfa", { escopo: "Eventos" });
+    await clicar(T.conta.atendo);
+    const aviso = await screen.findByRole("alert");
+    expect(aviso.textContent).toContain(T.conflito.atender);
+    expect(aviso.textContent).not.toContain(T.conflito.confirmar);
+    await clicar(T.conta.atendo);
+    await waitFor(() => expect(dado(T.campos.quem_atende)).toBe(EU));
+  });
+
+  it("AC6: se a outra pessoa já conferiu, a tela não manda confirmar de novo", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    fonte.outraPessoa("alfa", { escopo: "Eventos" }); // corrigir confere
+    await clicar(T.perfil.confirmar);
+    const aviso = await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: T.perfil.confirmar })).toBeNull();
+    expect(aviso.textContent).toContain(T.conflito.ja_conferido);
+    expect(aviso.textContent).not.toContain(T.conflito.confirmar);
   });
 
   describe.each(["listar", "historico"] as const)("conflito em que a leitura de %s falha", (leitura) => {
@@ -456,6 +497,22 @@ describe("sair com mudança sem gravar", () => {
     expect(dado(T.campos.escopo)).toBe("Imprensa");
   });
 
+  it("durante a gravação, a pergunta não diz que nada vai ser gravado", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    let soltar!: () => void;
+    const espera = new Promise<void>((ok) => (soltar = ok));
+    const { corrigir } = fonte;
+    vi.spyOn(fonte, "corrigir").mockImplementation(async (...a) => (await espera, corrigir(...a)));
+    escrever(T.campos.escopo, "Outro escopo");
+    await clicar(T.formulario.gravar);
+    resposta = false;
+    await clicarLink("Empresa Alfa");
+    expect(perguntas).toEqual([T.formulario.sair_gravando]);
+    await act(async () => soltar());
+    await waitFor(() => expect(window.location.pathname).toBe(ALFA));
+    expect(perguntas).toHaveLength(1);
+  });
+
   it("fechar a aba pergunta só com mudança, e sair sem mudança não pergunta", async () => {
     await abrir(banco(), `${ALFA}/corrigir`);
     const fechar = () => {
@@ -536,6 +593,22 @@ describe("o foco depois de gravar", () => {
     await clicar(T.pessoas.gravar);
     await screen.findByRole("alert");
     expect(document.activeElement).toBe(botao(T.pessoas.incluir));
+  });
+
+  it("marcar como não disponível devolve o foco ao botão usado, ou ao de incluir se a pessoa saiu da lista", async () => {
+    const fonte = await abrir(banco(), "/porta-vozes/contas/beta");
+    const { portaVozes } = fonte;
+    vi.spyOn(fonte, "portaVozes").mockImplementation(async (marca) => {
+      await new Promise((ok) => setTimeout(ok));
+      (document.activeElement as HTMLElement).blur(); // o navegador tira o foco do botão desligado
+      return portaVozes(marca);
+    });
+    await clicar(`${T.pessoas.desativar}: Carla Exemplo`);
+    await waitFor(() => expect(document.activeElement).toBe(botao(`${T.pessoas.reativar}: Carla Exemplo`)));
+    apagadaAoGravar(fonte);
+    await clicar(`${T.pessoas.reativar}: Carla Exemplo`);
+    await screen.findByText(T.pessoas.vazio, { exact: false });
+    await waitFor(() => expect(document.activeElement).toBe(botao(T.pessoas.incluir)));
   });
 
   it("a recusa no formulário de porta-voz devolve o foco ao botão de gravar", async () => {
@@ -620,6 +693,160 @@ describe("US-02-ASSESSOR: os porta-vozes", () => {
     await clicar(T.pessoas.gravar);
     await waitFor(() => expect(linhas()).toEqual([["Carla Exemplo Souza", "Presidente", T.pessoas.disponivel]]));
     expect(status()).toContain(T.pessoas.foi_corrigida);
+  });
+
+  describe.each(["23505", "57014"])("depois de uma gravação recusada com %s", (codigo) => {
+    /** Abro com o cargo CEO, um colega grava Presidente, eu mudo o nome, e o banco recusa a primeira vez. */
+    const recusada = async (cargo?: string) => {
+      const fonte = await abrir(banco(), BETA);
+      await clicar(`${T.pessoas.corrigir}: Carla Exemplo`);
+      await fonte.corrigirPortaVoz(7, "Carla Exemplo", "Presidente", true);
+      const corrigir = vi.spyOn(fonte, "corrigirPortaVoz").mockRejectedValueOnce(new ErroDeGravacao("x", codigo));
+      escrever(T.pessoas.nome, "Carla Exemplo Souza");
+      for (const c of cargo === undefined ? [] : ["outro", cargo]) escrever(T.pessoas.cargo, c);
+      await clicar(T.pessoas.gravar);
+      await screen.findByRole("alert");
+      return corrigir;
+    };
+    const cargoNaTela = () => screen.getByLabelText<HTMLInputElement>(T.pessoas.cargo).value;
+
+    it("gravar de novo não desfaz o cargo que outra pessoa corrigiu", async () => {
+      const corrigir = await recusada();
+      expect(cargoNaTela()).toBe("Presidente"); // não mexi nele: mostra o valor novo
+      await clicar(T.pessoas.gravar);
+      await waitFor(() => expect(linhas()).toEqual([["Carla Exemplo Souza", "Presidente", T.pessoas.disponivel]]));
+      expect(corrigir.mock.calls).toEqual(Array(2).fill([7, "Carla Exemplo Souza", "Presidente", true]));
+    });
+
+    it("o cargo que eu mudei e desfiz também não vai, e a tela mostra o novo", async () => {
+      const corrigir = await recusada("CEO");
+      expect(cargoNaTela()).toBe("Presidente");
+      await clicar(T.pessoas.gravar);
+      await waitFor(() => expect(corrigir.mock.calls).toEqual(Array(2).fill([7, "Carla Exemplo Souza", "Presidente", true])));
+    });
+
+    it("espaço a mais não conta como mudança", async () => {
+      const corrigir = await recusada(" CEO ");
+      await clicar(T.pessoas.gravar);
+      await waitFor(() => expect(corrigir.mock.lastCall).toEqual([7, "Carla Exemplo Souza", "Presidente", true]));
+    });
+
+    it("voltar ao cargo que eu tinha visto, sem ter visto o novo, não desfaz o novo", async () => {
+      const corrigir = await recusada("Diretora"); // o meu texto esconde o Presidente
+      escrever(T.pessoas.cargo, "CEO");
+      await clicar(T.pessoas.gravar);
+      await waitFor(() => expect(corrigir.mock.lastCall).toEqual([7, "Carla Exemplo Souza", "Presidente", true]));
+    });
+
+    it("o cargo que eu escrevo depois de ver o novo vai", async () => {
+      const corrigir = await recusada();
+      escrever(T.pessoas.cargo, "CEO");
+      await clicar(T.pessoas.gravar);
+      await waitFor(() => expect(corrigir.mock.lastCall).toEqual([7, "Carla Exemplo Souza", "CEO", true]));
+    });
+
+    it("o que eu escrevi continua na tela e vai na segunda vez", async () => {
+      const corrigir = await recusada("Diretora");
+      expect(cargoNaTela()).toBe("Diretora");
+      await clicar(T.pessoas.gravar);
+      await waitFor(() => expect(corrigir.mock.lastCall).toEqual([7, "Carla Exemplo Souza", "Diretora", true]));
+    });
+  });
+
+  describe("uma gravação por vez", () => {
+    const CARLA = "Carla Exemplo";
+    const DAVI = "Davi Exemplo";
+    const ligados = () => within(document.querySelector<HTMLElement>("section[aria-labelledby=co-pessoas]")!).getAllByRole<HTMLButtonElement>("button").filter((b) => !b.disabled).map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const DA_LISTA = [`${T.pessoas.corrigir}: ${CARLA}`, `${T.pessoas.desativar}: ${CARLA}`, `${T.pessoas.corrigir}: ${DAVI}`, `${T.pessoas.desativar}: ${DAVI}`];
+    /** Duas pessoas na conta, e a gravação da rota dita só termina quando o teste manda. */
+    const presa = async (rota: "corrigirPortaVoz" | "incluirPortaVoz") => {
+      const fonte = banco();
+      await fonte.incluirPortaVoz("beta", DAVI, "Diretor");
+      await abrir(fonte, BETA);
+      const original = fonte[rota] as (...a: unknown[]) => Promise<number>;
+      let soltar!: (erro?: Error) => void;
+      const espera = new Promise<void>((ok, nao) => (soltar = (erro) => (erro ? nao(erro) : ok())));
+      const espia = vi.spyOn(fonte, rota).mockImplementation(async (...a: unknown[]) => (await espera, original(...a)));
+      return { fonte, espia, soltar: (erro?: Error) => act(async () => soltar(erro)) };
+    };
+
+    it("enquanto a correção de uma pessoa grava, não dá para abrir nem marcar outra, e tudo volta depois", async () => {
+      const { espia, soltar } = await presa("corrigirPortaVoz");
+      await clicar(DA_LISTA[0]!);
+      expect(ligados()).toEqual([...DA_LISTA, T.pessoas.gravar, T.pessoas.cancelar]);
+      escrever(T.pessoas.cargo, "Presidente");
+      await clicar(T.pessoas.gravar);
+      expect(ligados()).toEqual([]);
+      await clicar(DA_LISTA[2]!);
+      expect(screen.getByRole("form").getAttribute("aria-label")).toBe(DA_LISTA[0]);
+      await soltar();
+      await waitFor(() => expect(ligados()).toEqual([...DA_LISTA, T.pessoas.incluir]));
+      expect(linhas()[0]).toEqual([CARLA, "Presidente", T.pessoas.disponivel]);
+      expect(espia).toHaveBeenCalledTimes(1);
+    });
+
+    it("se essa gravação falha, o erro aparece no formulário dela, e tudo volta", async () => {
+      const { soltar } = await presa("corrigirPortaVoz");
+      await clicar(DA_LISTA[0]!);
+      escrever(T.pessoas.cargo, "Presidente");
+      await clicar(T.pessoas.gravar);
+      await clicar(DA_LISTA[2]!);
+      await soltar(new ErroDeGravacao("x", "57014"));
+      expect(within(screen.getByRole("form", { name: DA_LISTA[0] })).getByRole("alert").textContent).toBe(T.erros.geral);
+      expect(ligados()).toEqual([...DA_LISTA, T.pessoas.gravar, T.pessoas.cancelar]);
+    });
+
+    it("enquanto uma pessoa é marcada, também não dá para incluir, corrigir nem marcar outra", async () => {
+      const { espia, soltar } = await presa("corrigirPortaVoz");
+      await clicar(DA_LISTA[1]!);
+      await waitFor(() => expect(espia).toHaveBeenCalled());
+      expect(ligados()).toEqual([]);
+      expect(DA_LISTA.map((n) => botao(n).getAttribute("aria-busy"))).toEqual([null, "true", null, "false"]);
+      await clicar(T.pessoas.incluir);
+      expect(screen.queryByRole("form")).toBeNull();
+      await soltar(new ErroDeGravacao("x", "57014"));
+      expect(screen.getByRole("alert").textContent).toBe(`${CARLA}: ${T.erros.geral}`);
+      expect(ligados()).toEqual([...DA_LISTA, T.pessoas.incluir]);
+      expect(espia).toHaveBeenCalledTimes(1);
+    });
+
+    it("quem foi para outra conta antes de terminar não lê nela o aviso desta", async () => {
+      const { fonte, soltar } = await presa("incluirPortaVoz");
+      await clicar(T.pessoas.incluir);
+      preencher("Eva Exemplo");
+      await clicar(T.pessoas.gravar);
+      await clicarLink(T.conta.voltar);
+      await clicarLink("Empresa Alfa");
+      await soltar();
+      await waitFor(async () => expect(await fonte.portaVozes("beta")).toHaveLength(3));
+      await act(async () => new Promise((ok) => setTimeout(ok, 20)));
+      expect(status()).toBe("");
+    });
+
+    it("nem perde o aviso da conta em que está, se a pessoa da outra saiu do cadastro", async () => {
+      const { fonte, soltar } = await presa("corrigirPortaVoz");
+      await clicar(DA_LISTA[0]!);
+      escrever(T.pessoas.cargo, "Presidente");
+      await clicar(T.pessoas.gravar);
+      await clicarLink(T.conta.voltar);
+      await clicarLink("Empresa Alfa");
+      await clicar(T.conta.atendo);
+      await waitFor(() => expect(status()).toBe(T.conta.foi_indicado));
+      const antes = vi.spyOn(fonte, "portaVozes").mock.calls.length;
+      await soltar(new ErroDeGravacao("x", "P0002"));
+      await waitFor(() => expect(vi.mocked(fonte.portaVozes).mock.calls.length).toBeGreaterThan(antes)); // o ramo de quem saiu rodou
+      await act(async () => new Promise((ok) => setTimeout(ok, 20)));
+      expect(status()).toBe(T.conta.foi_indicado);
+    });
+  });
+
+  it("as frases não prometem escolha para eventos, que nenhuma tela oferece ainda", async () => {
+    await abrir(banco(), BETA);
+    await clicar(`${T.pessoas.desativar}: Carla Exemplo`);
+    await waitFor(() => expect(status()).toBe("Carla Exemplo ficou como não disponível e continua na lista."));
+    await clicar(`${T.pessoas.reativar}: Carla Exemplo`);
+    await waitFor(() => expect(status()).toBe("Carla Exemplo voltou a ficar disponível."));
+    expect(JSON.stringify(T.pessoas)).not.toMatch(/evento|opções|indicad/i);
   });
 
   it("sem conseguir reler a lista, não grava por cima do que outra pessoa pode ter mudado", async () => {
