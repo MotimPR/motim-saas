@@ -83,3 +83,26 @@ def test_o_allow_cortado_no_teto_de_bytes_sai_das_duas_leituras():
     for corpo in (cortado, cortado.replace(b"*", f"*{INVISIVEL}".encode())):
         lida = resposta(corpo, tamanho=900_000, truncada=True)
         assert pode(lida) and not pode(lida, "/privado/x")
+
+
+@pytest.mark.parametrize("corpo", [
+    f"\ufeffUser-agent: *{INVISIVEL}\nDisallow: /\n".encode(),
+    f"User-agent: *{INVISIVEL}  # todos\nDisallow: /{INVISIVEL}  # tudo\n".encode(),
+    "User-agent: Motim★News\nDisallow: /\n".encode(),
+], ids=["caso 1", "caso 2", "caso 3"])
+def test_a_proibicao_do_site_inteiro_vale(corpo):
+    """O site proíbe tudo: nenhuma página pode ser pedida."""
+    assert not pode(resposta(corpo)) and not pode(resposta(corpo), "/")
+
+
+def test_caminho_so_com_um_caractere_que_este_python_nao_conhece_proibe_o_site():
+    """Um emoji mais novo que a tabela do Python em uso conta como letra que não se vê, e o caminho vira ``/``.
+
+    Fica assim de propósito. É raro e erra para o lado de não pedir. Deixar no caminho o que a tabela não conhece
+    deixaria também a letra que não se vê e ainda não está nela. O caractere daqui nunca terá nome: é um dos pontos que
+    a Unicode reserva para sempre, então o teste não muda com a versão do Python.
+    """
+    desconhecido = "\U0001ffff"
+    assert not desconhecido.isprintable()
+    assert not pode(resposta(f"User-agent: *\nDisallow: /{desconhecido}\n".encode()))
+    assert pode(resposta(f"User-agent: *\nDisallow: /privado{desconhecido}\n".encode()))
