@@ -254,6 +254,8 @@ A `saas_chat_3_ferramentas_de_leitura` (aplicada em 24/12/2026) cria três leitu
 - **`ler_fila_do_chat(dia)`:** a mesma fila da `ler_fila_do_dia` e, à parte, os ids das pessoas dela, que a `chat_gravar_resposta` exige.
 - **`ler_historico_do_chat(pergunta)`:** as perguntas e respostas anteriores da conversa, só com a pergunta aberta e de quem chama. O par ligado a quem foi bloqueado ou excluído depois não volta.
 
+A `cockpit_11_configuracao_das_funcoes` (aplicada em 26/12/2026) deixa a configuração destas três leituras e de outras dez funções do esquema `cockpit` (Painel, Fila, relacionamentos, taxas e Sinais) igual à das funções mais novas; nenhum corpo muda, e a `ler_sinais` mantém o `TimeZone` de São Paulo. Ela confere as treze antes de mudar: o ensaio que monta a cadeia sem a `cockpit_6`, a `cockpit_8` ou a `saas_chat_3` precisa deixá-la de fora também.
+
 A function `supabase/functions/cockpit-chat` lê com o login de quem pergunta e grava pelo papel `chat_registro`. Ensaios, com Docker e Deno 2 (o CI só roda o `chat_test.ts` e o `hubspot_test.ts` da function):
 
 ```bash
