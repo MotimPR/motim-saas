@@ -752,7 +752,7 @@ teste("hubspot chaves coladas: a lista num campo só vai ao banco separada, e o 
   const perfis: [string, string[]][] = [
     [`${P}, ${PERFIL_DA_UM}`, [P, PERFIL_DA_UM]], [`${P},${PERFIL_DA_UM}`, [P, PERFIL_DA_UM]], [`${P} ${PERFIL_DA_UM}`, [P, PERFIL_DA_UM]], [`${P};\n${PERFIL_DA_UM}`, [P, PERFIL_DA_UM]],
     [`br.linkedin.com/in/inventada-antiga linkedin.com/in/outra ${PERFIL_DA_UM}`, ["br.linkedin.com/in/inventada-antiga", "linkedin.com/in/outra", PERFIL_DA_UM]],
-    [`https://www.linkedin.com/company/inventada, ${PERFIL_DA_UM}`, [PERFIL_DA_UM]], [`${P}, ${PERFIL_DA_UM}, https://www.linkedin.com/company/inventada`, [P, PERFIL_DA_UM]],
+    [`Perfil: ${PERFIL_DA_UM}`, [PERFIL_DA_UM]], [`https://www.linkedin.com/company/inventada, ${PERFIL_DA_UM}`, [PERFIL_DA_UM]], [`${P}, ${PERFIL_DA_UM}, https://www.linkedin.com/company/inventada`, [P, PERFIL_DA_UM]],
   ];
   for (const [nossos, chave, lista] of [[["email", "outros"], "emails", emails], [["linkedin", "heyreach", "lemlist", "perfil"], "linkedin", perfis]] as [string[], string, [string, string[]][]][]) {
     for (const nosso of nossos) for (const [veio, vao] of lista) {
@@ -762,7 +762,7 @@ teste("hubspot chaves coladas: a lista num campo só vai ao banco separada, e o 
     }
   }
   // o que não é uma lista vai como veio: nome de perfil com vírgula, endereço repetido, página que não é perfil, texto solto
-  for (const v of [perfil("inventada-um,-phd-123"), perfil(PERFIL_DA_UM), "https://www.linkedin.com/company/inventada", "não tem", `Perfil: ${P}`, `${P}?a=1,2;b=3 4`, `${P}/in/`, `${P}/in`]) igual((await ligados({ linkedin: v })).doCB.linkedin, [v]);
+  for (const v of [perfil("inventada-um,-phd-123"), perfil(PERFIL_DA_UM), "https://www.linkedin.com/company/inventada", "não tem", `${P}?a=1,2;b=3 4`, `${P}/in/`, `${P}/in`]) igual((await ligados({ linkedin: v })).doCB.linkedin, [v]);
   // texto sem e-mail nenhum não é chave: não vai ao banco e não para a leitura, nem quando é longo
   for (const v of ["não tem", "a confirmar; pedir", "x".repeat(600), " ", ";"]) igual([(await ligados({ email: v, outros: v })).doCB.emails, (await ligados({ email: v }, "false")).r.pessoas], [[], [11, 12]], v.slice(0, 20));
   // os e-mails contam no teto depois de separados
