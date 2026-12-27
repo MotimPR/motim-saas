@@ -10,12 +10,17 @@ ele traz a mais que o ``paginas.transporte`` é
 
 O redirecionamento não é seguido: o 3xx volta como está, e quem chama decide o salto com as regras dele. A conduta
 (robots.txt, ritmo, tetos, host desligado) também é de quem chama. Este módulo não importa nada de ``clipping``.
+
+A trava da casa (``transporte_da_casa``) é para quem só pode abrir o site de uma conta: nenhum pedido sai para fora do
+domínio dela. É outro transporte, e só vale para quem o pede. A checagem de links não o usa, porque link de matéria e
+robots.txt redirecionam para outro domínio sem nada de errado.
 """
 
 from __future__ import annotations
 
 import http.client
 import ipaddress
+import re
 import socket
 import time
 import urllib.error
@@ -23,7 +28,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina
+from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 
 # O prazo do pedido inteiro (MOT-484, ponto 1 da revisão da PR 90). O TIMEOUT_SEGUNDOS vale por operação no socket: um
 # site que manda um byte a cada 19 s segurava o pedido até o teto de bytes. O corpo é lido em pedaços e, passado este
@@ -189,3 +194,86 @@ def transporte_checagem(requisicao: Requisicao) -> RespostaPagina:
         if isinstance(getattr(exc, "reason", None), EnderecoNaoPublico):
             raise EnderecoNaoPublico("endereço que não é público") from None
         raise FalhaRede(nome_da_falha(exc)) from None
+
+
+# O que um site consegue fazer o transporte levantar: falha de rede, protocolo HTTP fora do padrão (IncompleteRead,
+# LineTooLong, cabeçalhos demais, InvalidURL), porta fora da faixa (OverflowError) e texto que não codifica (ValueError).
+_FALHAS_DO_SITE = (FalhaRede, http.client.HTTPException, ValueError, OverflowError)
+
+
+# --- a trava da casa ------------------------------------------------------------------------------------------------
+
+class ForaDaCasa(FalhaRede):
+    """O endereço não é do domínio da conta. O pedido não saiu."""
+
+
+# Domínio com pelo menos um ponto e a última parte começando por letra: IP, em qualquer escrita, não passa.
+_DOMINIO = re.compile(r"(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*")
+# O começo dos sufixos de país em que cada empresa registra o nome um nível abaixo (o ``co`` de ``co.uk``). A
+# biblioteca padrão não traz a lista pública de sufixos, e esta é curta de propósito: não pega o sufixo raro de outro
+# país nem a hospedagem que divide um domínio entre clientes. O cadastro do site é que precisa estar certo.
+_CATEGORIAS = frozenset({"ac", "co", "com", "edu", "go", "gob", "gov", "gub", "ltd", "mil", "ne", "net", "or", "org", "plc"})
+
+
+def _nome_ascii(host: str) -> str:
+    """O host como vai ao DNS: minúsculas, sem o ponto do fim, e o acento na forma ASCII; vazio se não dá."""
+    try:
+        return host.encode("idna").decode("ascii").lower().removesuffix(".")
+    except UnicodeError:  # parte vazia ou comprida demais; a mensagem do erro repete um pedaço do nome
+        return ""
+
+
+def dominio_da_casa(dominio: str) -> str:
+    """O domínio da conta, limpo e sem ``www.``. ``ValueError`` no que abriria mais do que o site de uma empresa: vazio,
+    endereço no lugar do domínio, IP, nome sem ponto e domínio que é só um sufixo.
+
+    Com duas partes, tudo que termina em ``.br`` conta como sufixo: abaixo do ``.br`` ficam as categorias, e as poucas
+    instituições com nome direto ali ficam de fora. Nos outros países, só as categorias de ``_CATEGORIAS``.
+    """
+    nome = _nome_ascii((dominio or "").strip()).removeprefix("www.")
+    if not _DOMINIO.fullmatch(nome):
+        raise ValueError("domínio da conta vazio, ou que não é um domínio")
+    partes = nome.split(".")
+    if len(partes) == 2 and (partes[1] == "br" or (len(partes[1]) == 2 and partes[0] in _CATEGORIAS)):
+        raise ValueError("domínio da conta que é só um sufixo")
+    return nome
+
+
+def _e_da_casa(url: str, casa: str) -> bool:
+    """Se o pedido iria ao domínio ``casa`` ou a um subdomínio dele.
+
+    O host sai do ``urllib.request.Request``, a leitura que o transporte usa para conectar. O ``urlsplit`` lê outro host
+    no mesmo endereço quando há ``%2F``, ``%3A`` ou ``\\`` nele, e a conferência valeria para um e o pedido iria a outro.
+    """
+    try:
+        alvo = urllib.request.Request(url)
+    except ValueError:
+        return False
+    host, _, porta = (alvo.host or "").partition(":")
+    nome = _nome_ascii(host)
+    return (alvo.type in ("http", "https") and (not porta or (porta.isascii() and porta.isdigit()))
+            and _DOMINIO.fullmatch(nome) is not None and (nome == casa or nome.endswith("." + casa)))
+
+
+def transporte_da_casa(dominio: str, transporte: Transporte = transporte_checagem) -> Transporte:
+    """O transporte que só chega ao domínio da conta e aos subdomínios dele. ``ValueError`` se o domínio não serve.
+
+    A conferência é por pedido, e por isso vale igual para a página, para cada salto e para o robots.txt. O endereço de
+    fora vira ``ForaDaCasa`` sem pedido nenhum. Para quem lê o robots.txt isso é falha de rede: o arquivo conta como
+    ilegível, e a página não é pedida.
+
+    O que o site faz o transporte levantar fora do padrão HTTP vira ``FalhaRede`` só com o tipo: a mensagem repete um
+    pedaço da resposta ou do endereço, e o log é público.
+    """
+    casa = dominio_da_casa(dominio)
+
+    def pedir(requisicao: Requisicao) -> RespostaPagina:
+        if not _e_da_casa(requisicao.url, casa):
+            raise ForaDaCasa("endereço fora do domínio da conta")
+        try:
+            return transporte(requisicao)
+        except FalhaRede:
+            raise
+        except _FALHAS_DO_SITE as exc:
+            raise FalhaRede(type(exc).__name__) from None
+    return pedir

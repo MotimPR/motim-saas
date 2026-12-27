@@ -45,7 +45,6 @@ from __future__ import annotations
 
 import hashlib
 import html
-import http.client
 import re
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -63,9 +62,9 @@ from motim_crawler.paginas.robots import ler_robots
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 # Os nomes daqui são reexportados: quem usa a checagem os pega deste módulo, e os testes conferem que são os mesmos.
 from motim_crawler.paginas.transporte_publico import (
-    PEDACO_BYTES, PRAZO_PEDIDO_SEGUNDOS, EnderecoNaoPublico, _ConexaoHttp, _ConexaoHttps, _Http, _Https,
-    _SemRedirecionar, _UNICAST_GLOBAL_V6, abridor, conectar_so_publico, endereco_publico, host_interno, ler_com_prazo,
-    nome_da_falha, transporte_checagem)
+    PEDACO_BYTES, PRAZO_PEDIDO_SEGUNDOS, EnderecoNaoPublico, _ConexaoHttp, _ConexaoHttps,
+    _FALHAS_DO_SITE, _Http, _Https, _SemRedirecionar, _UNICAST_GLOBAL_V6, abridor, conectar_so_publico,
+    endereco_publico, host_interno, ler_com_prazo, nome_da_falha, transporte_checagem)
 from motim_crawler.relogio import Relogio
 
 TIMEOUT_SEGUNDOS = 20.0
@@ -112,11 +111,6 @@ def user_agent(contato: str) -> str:
 # 17/12/2026; o Accept, o Accept-Language e o acento não mudavam nada). A frase nova diz a mesma coisa, só em ASCII (o
 # cabeçalho vai em latin-1), e sem esse padrão. Nome, versão e contato não mudam, e nada aqui imita navegador.
 FINALIDADE = "checagem de materias publicadas da Motim"
-
-
-# O que um site consegue fazer o transporte levantar: falha de rede, protocolo HTTP fora do padrão (IncompleteRead,
-# LineTooLong, cabeçalhos demais, InvalidURL), porta fora da faixa (OverflowError) e texto que não codifica (ValueError).
-_FALHAS_DO_SITE = (FalhaRede, http.client.HTTPException, ValueError, OverflowError)
 
 
 def _falha(exc: BaseException) -> Checagem:
