@@ -99,6 +99,14 @@ test("antes da fila, o texto mexido no repositório e o marcado são acertados; 
   assert.ok(r.chamadas.findIndex((c) => c[0] === "acertar") < r.chamadas.findIndex((c) => c[0] === "pegarProximo"));
 });
 
+test("arquivo de outra origem no endereço de um rascunho: nada muda, e o log diz o número do texto", async (t) => {
+  const m = site(t);
+  const textos = [{ texto: 7, endereco: "texto-um", arquivo_sha: null, situacao: "rascunho", conferir: true }, { texto: 8, endereco: "texto-dois", arquivo_sha: m.sha("texto-dois"), situacao: "no_ar", conferir: false }];
+  const r = await executar(m, { textos, aoAcertar: () => ({ acao: "endereco_ocupado" }) });
+  assert.equal(r.certo, false);
+  assert.match(r.log, /texto 7: o site tem outro arquivo no endereço deste rascunho/);
+});
+
 test("rascunho marcado que nunca chegou ao site: a marca sai", async (t) => {
   const m = site(t);
   const textos = ["texto-um", "texto-dois"].map((e, n) => ({ texto: n + 1, endereco: e, arquivo_sha: m.sha(e), situacao: "no_ar", conferir: false }));

@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zlib
 
@@ -78,7 +79,14 @@ def main():
         git(origem, "update-ref", "refs/heads/publicar-previa", git(origem, "commit-tree", vazio, "-m", "prévia vazia").strip())
         antes = git(origem, "rev-parse", "main").strip()
         shas = {m[1]: m[0] for m in re.findall(r"blob ([0-9a-f]+)\tsrc/data/posts/(.+)\.json", git(origem, "ls-tree", "main", "src/data/posts/"))}
-        posts = {s: json.loads(git(origem, "show", f"main:src/data/posts/{s}.json")) for s in list(shas)}
+        git(origem, "archive", "--output", str(pasta / "posts.tar"), "main", "src/data/posts")
+        with tarfile.open(pasta / "posts.tar") as tar:
+            posts = {pathlib.PurePosixPath(m.name).stem: json.load(tar.extractfile(m)) for m in tar if m.name.endswith(".json")}
+        assert posts.keys() == shas.keys(), "a lista de textos não bate"
+        if construtor != "docker":  # o robô reinstala o que não tem a marca do lockfile, e aqui a pasta é do clone
+            if (clone / "package-lock.json").read_bytes().replace(b"\r\n", b"\n") != git(origem, "show", "main:package-lock.json").encode():
+                raise RuntimeError("rode npm ci no clone do site: o lockfile dele não é o da main")
+            (clone / "node_modules/.pronto").write_bytes(git(origem, "show", "main:package-lock.json").encode())
 
         # o banco com os mesmos textos
         e2.modelo_1()
@@ -143,6 +151,8 @@ update blog.textos set arquivo_sha = repeat('0', 40) where endereco = {lit(velho
 
         saiu, log = robo(1)
         conferir("o robô termina verde", saiu, 0)
+        for motivo in uma("select concat_ws(' ', 'pedido', id, etapa_falha || ':', motivo_falha) from blog.pedidos where situacao = 'falhou' order by id").splitlines():
+            print("    " + motivo, flush=True)  # só aqui: no GitHub o motivo não vai ao log
         conferir("log sem título nem endereço", [x for x in (NOVO, de, corrigido, barrado, velho, campos["titulo"]) if x in log], [])
         ver = lambda e: json.loads(git(origem, "show", f"main:src/data/posts/{e}.json", checar=False) or "{}")  # noqa: E731
         conferir("dois commits na main", git(origem, "rev-list", "--count", f"{antes}..main").strip(), "2")

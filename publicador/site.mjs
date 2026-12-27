@@ -1,6 +1,6 @@
 // O repositório do site: ler, gravar os arquivos do blog na main, gerar o site isolado e publicar a prévia.
 //
-// O código de terceiros do site (npm ci e o build) roda num container, sem segredo nenhum e só com uma cópia dos arquivos.
+// Todo código do site (o índice, o npm ci e o build) roda num container, sem segredo nenhum e só com os arquivos do site.
 // O token do repositório só vai para os comandos do git que falam com o GitHub, pelo ambiente.
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -15,6 +15,16 @@ const IMAGEM = process.env.IMAGEM_DO_NODE ?? "node:24-bookworm@sha256:94e2ee3f50
 // O design system é público e o lockfile o pede por SSH: aqui ele vem por HTTPS, sem chave.
 const SEM_CHAVE = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.https://github.com/.insteadOf", GIT_CONFIG_VALUE_0: "ssh://git@github.com/" };
 const basico = () => ({ PATH: process.env.PATH, HOME: process.env.HOME, SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C.UTF-8" });
+
+/** Um comando do site no container: sem privilégio, sem rede quando não precisa, e só com a pasta pedida. */
+function noContainer(pasta, comando, { variaveis = {}, rede = false, soLer = false, segundos }) {
+  return spawnSync("docker", ["run", "--rm", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=6g", "--pids-limit=2000", ...(rede ? [] : ["--network=none"]),
+    "--user", `${process.getuid()}:${process.getgid()}`, "-v", `${pasta}:/site${soLer ? ":ro" : ""}`, "-w", "/site",
+    ...Object.entries({ ...variaveis, HOME: "/tmp" }).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+    IMAGEM, "timeout", "-k", "10", String(segundos), ...comando], { env: basico(), encoding: "utf8", maxBuffer: 64e6, timeout: (segundos + 120) * 1000 });
+}
+/** O comando não acabou por conta própria: não existe, passou do tempo ou foi morto por falta de memória. */
+const interrompido = (r) => Boolean(r.error || r.signal || [124, 125, 126, 127, 137].includes(r.status));
 
 export function arquivosDe(pasta) {
   return readdirSync(pasta, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => relative(pasta, join(f.parentPath, f.name)).split(sep).join("/"));
@@ -63,9 +73,12 @@ export function site({ origem, token, trabalho, construtor = "docker", dizer = c
       }
       return achados;
     },
-    /** O índice do site, lido dos arquivos, num processo à parte e sem segredo no ambiente. */
+    /** O índice do site, lido dos arquivos. */
     indiceDosArquivos() {
-      const r = spawnSync(process.execPath, ["--input-type=module", "-e", 'import { indiceDoSite } from "./scripts/checagem/indice.mjs"; process.stdout.write(JSON.stringify(indiceDoSite()));'], { cwd: clone, env: basico(), encoding: "utf8", maxBuffer: 64e6, timeout: 60_000 });
+      const ler = ["--input-type=module", "-e", 'import { indiceDoSite } from "./scripts/checagem/indice.mjs"; process.stdout.write(JSON.stringify(indiceDoSite()));'];
+      const r = construtor === "docker"
+        ? noContainer(clone, ["node", ...ler], { soLer: true, segundos: 60 })
+        : spawnSync(process.execPath, ler, { cwd: clone, env: basico(), encoding: "utf8", maxBuffer: 64e6, timeout: 60_000 });
       if (r.status !== 0) throw Object.assign(new Error("indice"), { code: "indice" });
       return JSON.parse(r.stdout);
     },
@@ -78,12 +91,11 @@ export function site({ origem, token, trabalho, construtor = "docker", dizer = c
       mkdirSync(obra, { recursive: true });
       for (const nome of readdirSync(obra)) if (nome !== "node_modules") rmSync(join(obra, nome), { recursive: true, force: true });
       for (const nome of readdirSync(clone)) if (nome !== ".git") cpSync(join(clone, nome), join(obra, nome), { recursive: true });
-      const passos = ["cmp -s package-lock.json node_modules/.pronto || { npm ci --no-audit --no-fund && cp package-lock.json node_modules/.pronto; }", "npm run build", "npm run conferir", "npm run indice -- .indice/indice.json"];
+      const passos = ["cmp -s package-lock.json node_modules/.pronto || { npm ci --no-audit --no-fund && mkdir -p node_modules && cp package-lock.json node_modules/.pronto; }", "npm run build", "npm run conferir", "npm run indice -- .indice/indice.json"];
       const roteiro = `set -e\nfor n in 1 2 3 4; do echo $n > .etapa; case $n in\n${passos.map((p, i) => `${i + 1}) ${p} ;;`).join("\n")}\nesac; done\necho 5 > .etapa`;
       const dentro = { PREVIA: "1", CI: "1", ASTRO_TELEMETRY_DISABLED: "1", ...SEM_CHAVE };
       const r = construtor === "docker"
-        ? spawnSync("docker", ["run", "--rm", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=6g", "--pids-limit=2000", "--user", `${process.getuid()}:${process.getgid()}`,
-            "-v", `${obra}:/site`, "-w", "/site", ...Object.entries({ ...dentro, HOME: "/tmp" }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), IMAGEM, "sh", "-c", roteiro], { env: basico(), encoding: "utf8", maxBuffer: 64e6, timeout: 900_000 })
+        ? noContainer(obra, ["sh", "-c", roteiro], { variaveis: dentro, rede: true, segundos: 840 })
         : spawnSync("sh", ["-c", roteiro], { cwd: obra, env: { ...basico(), ...dentro }, encoding: "utf8", maxBuffer: 64e6, timeout: 900_000 });
       const etapa = existsSync(join(obra, ".etapa")) ? Number(readFileSync(join(obra, ".etapa"), "utf8")) : 0;
       if (r.status !== 0 || etapa !== 5) {
@@ -91,6 +103,8 @@ export function site({ origem, token, trabalho, construtor = "docker", dizer = c
         const apontou = etapa === 3 ? (r.stderr ?? "").split("erros:\n")[1]?.split("\n").slice(0, 3).map((l) => l.trim()).join("; ") : "";
         const nome = ["a preparação", "a instalação", "a geração", "a guarda de SEO e GEO", "o índice"][etapa] ?? "a geração";
         if (etapa <= 1) throw Object.assign(new Error("build"), { code: "preparo_do_build" });
+        // Máquina lenta ou sem memória não é defeito do texto.
+        if (interrompido(r)) throw Object.assign(new Error("build"), { code: `build_interrompido_na_etapa_${etapa}` });
         throw new Falha("build", `O site não ficou pronto com este texto: parou em ${nome}.${apontou ? ` ${apontou}` : ""}`.slice(0, 480));
       }
       const dist = join(obra, "dist");
