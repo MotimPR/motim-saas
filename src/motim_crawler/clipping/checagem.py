@@ -51,14 +51,15 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TextIO
-from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
 from motim_crawler import __version__
 from motim_crawler.clipping.api import ClienteApi
 from motim_crawler.geo.painel import chave_de_url
 from motim_crawler.paginas.cliente import NOME_ROBO
-from motim_crawler.paginas.robots import ler_robots
+from motim_crawler.paginas.robots_por_origem import (
+    MAX_REDIRECIONAMENTOS, Origem, _cabecalho, _limpa, _origem, ler_robots_da_origem, motivo_de_barrar)
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 # Os nomes daqui são reexportados: quem usa a checagem os pega deste módulo, e os testes conferem que são os mesmos.
 from motim_crawler.paginas.transporte_publico import (
@@ -72,10 +73,8 @@ INTERVALO_MINIMO_HOST_SEGUNDOS = 10.0
 INTERVALO_MINIMO_GERAL_SEGUNDOS = 1.0
 CRAWL_DELAY_MAXIMO_SEGUNDOS = 120.0
 TETO_BYTES_PAGINA = 2_000_000
-TETO_BYTES_ROBOTS = 500_000
 TETO_PEDIDOS_RODADA = 3000
 TETO_BYTES_RODADA = 500_000_000
-MAX_REDIRECIONAMENTOS = 5
 ACEITA = "text/html, application/xhtml+xml;q=0.9, */*;q=0.1"
 ROBO = f"{NOME_ROBO}/{__version__}"
 
@@ -132,10 +131,6 @@ class Checagem:
     detalhe: str | None = None
 
 
-def _cabecalho(resposta: RespostaPagina, nome: str) -> str:
-    return next((v for k, v in resposta.cabecalhos.items() if k.lower() == nome), "")
-
-
 def _texto(corpo: bytes, resposta: RespostaPagina) -> str:
     charset = "utf-8"
     for parte in _cabecalho(resposta, "content-type").split(";")[1:]:
@@ -184,37 +179,15 @@ def _trecho_do_titulo(texto: str) -> str | None:
     return None
 
 
-def _limpa(url: str) -> str:
-    """O endereço sem o fragmento, que não vai ao servidor."""
-    partes = urlsplit(url)
-    return urlunsplit((partes.scheme, partes.netloc, partes.path, partes.query, ""))
-
-
 def _e_inicio(original: str, final: str) -> bool:
     fim = urlsplit(final)
     return fim.path in ("", "/") and not fim.query and urlsplit(original).path not in ("", "/")
 
 
-Origem = tuple[str, str, int]
-
-
-def _origem(partes: SplitResult) -> Origem:
-    """(esquema, host, porta) do endereço: a chave do robots.txt. ``ValueError`` se a porta for inválida."""
-    porta = partes.port or (443 if partes.scheme == "https" else 80)
-    return partes.scheme, (partes.hostname or "").lower(), porta
-
-
 def _barrado(partes: SplitResult) -> Checagem | None:
     """O endereço que não sai daqui: esquema que não é http(s), sem host, porta inválida ou host interno."""
-    if partes.scheme not in ("http", "https") or not partes.hostname:
-        return Checagem(NAO_PEDIDA, detalhe="endereço que não é http ou https")
-    try:
-        partes.port
-    except ValueError:
-        return Checagem(NAO_PEDIDA, detalhe="endereço com porta inválida")
-    if host_interno(partes.hostname):
-        return Checagem(NAO_PEDIDA, detalhe="endereço que não é público")
-    return None
+    motivo = motivo_de_barrar(partes)
+    return Checagem(NAO_PEDIDA, detalhe=motivo) if motivo else None
 
 
 class ClienteLinks:
@@ -269,56 +242,10 @@ class ClienteLinks:
         return resposta
 
     def _ler_robots(self, origem: Origem, netloc: str) -> tuple[RobotFileParser | None, str | None]:
-        """O robots.txt da origem, seguindo até 5 redirecionamentos, cada salto com as regras de endereço e de ritmo, e
-        o motivo para o detalhe. Parser ``None`` quando ilegível: falha, 5xx, salto demais, salto barrado, ou 403/429
-        (que também desliga o host). O motivo nunca traz o endereço nem a mensagem do site."""
-        esquema, host, _ = origem
-        alvo = urlunsplit((esquema, netloc, "/robots.txt", "", ""))
-        for _ in range(MAX_REDIRECIONAMENTOS + 1):
-            partes = urlsplit(alvo)
-            salto = (partes.hostname or "").lower()
-            if _barrado(partes) is not None:
-                return None, "redirecionamento para endereço barrado"
-            if salto in self.desligados:
-                return None, "redirecionamento para host desligado"
-            if self.pedidos >= self.teto_pedidos:
-                return None, "teto de pedidos da rodada"
-            try:
-                resposta = self._pedir(alvo, salto, TETO_BYTES_ROBOTS)
-            except FalhaRede as exc:
-                return None, f"falha de rede: {exc}"[:200]
-            except _FALHAS_DO_SITE as exc:
-                return None, f"falha de rede: {type(exc).__name__}"
-            status = resposta.status
-            if 300 <= status < 400:
-                destino = _cabecalho(resposta, "location").strip()
-                if not destino:
-                    return None, f"http {status} sem destino"
-                try:
-                    alvo = _limpa(urljoin(alvo, destino))
-                except ValueError:
-                    return None, f"http {status} com destino que não se lê"
-                continue
-            if status in (403, 429):
-                # Desliga a origem e o host que respondeu, quando o salto levou a outro.
-                for desligar in {host, salto}:
-                    self.desligados.setdefault(desligar, f"http {status} no robots.txt")
-                return None, f"http {status}"
-            parser = RobotFileParser()
-            if status == 200:
-                lido = ler_robots(resposta)
-                if lido is None:
-                    return None, "arquivo cortado ou que não se lê"
-                parser = lido
-            elif status == 401:
-                parser.disallow_all = True
-                return parser, "http 401 no robots.txt"
-            elif 400 <= status < 500:
-                parser.allow_all = True
-            else:
-                return None, f"http {status}"  # 5xx e status fora da faixa: ilegível, conta como proibido
-            return parser, None
-        return None, "redirecionamentos demais"
+        """O robots.txt da origem, com o ritmo, o teto e os hosts desligados desta rodada, e o motivo para o detalhe."""
+        return ler_robots_da_origem(origem, netloc, pedir=self._pedir, desligados=self.desligados,
+                                    desligar=self.desligados.setdefault,
+                                    acabou_o_teto=lambda: self.pedidos >= self.teto_pedidos)
 
     def _robots_da_origem(self, partes: SplitResult) -> RobotFileParser | None:
         origem = _origem(partes)
