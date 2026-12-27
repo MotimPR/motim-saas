@@ -21,7 +21,7 @@ import { site as abrirSite } from "./site.mjs";
 const SEMPRE_CONFERIR = ["blog/index.html", "rss.xml", "sitemap-0.xml"];
 const hojeEmSaoPaulo = (agora = new Date()) => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(agora);
 
-export async function rodar({ banco, site, execucao, storage, buscar = fetch, dizer = console.log, hoje = hojeEmSaoPaulo, conferencia = {}, tempo = 40 * 60_000 }) {
+export async function rodar({ banco, site, execucao, storage, buscar = fetch, dizer = console.log, hoje = hojeEmSaoPaulo, conferencia = {}, tempo = 30 * 60_000 }) {
   const comeco = Date.now();
   let vermelho = false;
   let gerado = null; // { commit, dist, indice } do último site gerado

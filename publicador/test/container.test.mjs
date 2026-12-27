@@ -7,8 +7,19 @@ import { site } from "../site.mjs";
 import { antigo, arquivo, montar } from "./apoio.mjs";
 
 const POST = antigo("Texto um", "<p>Um.</p>");
+const noGitHub = { skip: process.env.GITHUB_ACTIONS ? false : "só no GitHub" };
 
-test("o código do site roda no container: índice, build e as duas falhas", { skip: process.env.GITHUB_ACTIONS ? false : "só no GitHub" }, (t) => {
+test("geração que passa do limite é cortada, e não é defeito do texto", noGitHub, (t) => {
+  const m = montar({ "texto-um": POST }), log = [];
+  t.after(m.apagar);
+  const s = site({ origem: m.origem, trabalho: m.trabalho, limite: 15, dizer: (l) => log.push(l) });
+  s.baixar();
+  s.escrever("src/data/posts/demorado.json", arquivo(POST));
+  assert.throws(() => s.construir(), (e) => !e.motivo && e.code === "build_interrompido_na_etapa_3");
+  assert.match(log.join(), /geração do site: \d+ s/);
+});
+
+test("o código do site roda no container: índice, build e as três falhas", noGitHub, (t) => {
   const m = montar({ "texto-um": POST });
   t.after(m.apagar);
   process.env.VALOR_DO_ROBO = "nao-pode-passar";
@@ -35,4 +46,9 @@ test("o código do site roda no container: índice, build e as duas falhas", { s
   // morto pela máquina: não é defeito do texto
   s.escrever("src/data/posts/sem-memoria.json", arquivo(POST));
   assert.throws(() => s.construir(), (e) => !e.motivo && /^build_/.test(e.code ?? ""));
+  s.atualizar();
+  // instalação que falha para ali, e também não é defeito do texto: o lockfile não tem o pacote pedido
+  s.escrever("package.json", JSON.stringify({ ...JSON.parse(s.ler("package.json")), dependencies: { "pacote-fora-do-lock": "1.0.0" } }));
+  s.escrever("package-lock.json", `${s.ler("package-lock.json")}\n`);
+  assert.throws(() => s.construir(), (e) => !e.motivo && e.code === "preparo_do_build");
 });
