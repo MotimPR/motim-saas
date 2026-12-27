@@ -27,6 +27,8 @@ TIMEOUT = 60.0
 TENTATIVAS = 3
 ESPERA_MAXIMA = 60.0
 POR_PAGINA = 500
+# Erro do Postgres: a transação foi desfeita. O 08 e o 57P são de conexão perdida, que pode vir depois do commit
+DESFEITO_NO_BANCO = re.compile(r" (?!08|57P)[0-9A-Z]{5}$")
 
 
 class ErroApi(Exception):
@@ -83,7 +85,7 @@ class ClienteApi:
                 # 3xx também é erro: o transporte não segue redirecionamento, e a chave não sai do projeto.
                 if (resposta.status != 429 and resposta.status < 500) or motivo.endswith(definitivos):
                     break
-                self.sem_resposta += resposta.status >= 500
+                self.sem_resposta += resposta.status >= 500 and not DESFEITO_NO_BANCO.search(motivo)
                 espera = ler_retry_after(cabecalho(resposta.cabecalhos, "retry-after"))
             if tentativa < TENTATIVAS:
                 self._dormir(min(espera if espera is not None else 2.0 ** tentativa, ESPERA_MAXIMA))

@@ -302,6 +302,7 @@ def test_resposta_que_nao_bate_e_falha_e_diz_se_gravou(tmp_path, opcao, troca, m
 
 @pytest.mark.parametrize("opcao, antes, status, codigo_api, pedidos, fim", [
     ("--gravar", 0, 500, "57014", 1, NAO_GRAVOU),  # passou do limite de tempo: de novo passaria
+    ("--gravar", 0, 500, "55P03", 3, NAO_GRAVOU),  # outra carga ou correção em curso: espera e tenta de novo
     ("--gravar", 0, 503, "PGRST002", 3, NAO_SE_SABE), ("--gravar", 0, 401, "PGRST301", 1, NAO_GRAVOU),
     ("--gravar", 1, 503, "PGRST002", 3, GRAVOU), ("--gravar", 1, 401, "PGRST301", 1, GRAVOU), ("--no-banco", 0, 503, "PGRST002", 3, NAO_GRAVOU),
 ])
@@ -322,7 +323,9 @@ def test_falha_da_api_diz_se_gravou(tmp_path, opcao, antes, status, codigo_api, 
     ([504, (500, "57014")], NAO_SE_SABE), ([504, 401], NAO_SE_SABE), ([None, 404], NAO_SE_SABE), ([429, None, (500, "57014")], NAO_SE_SABE),
     ([None, None, None], NAO_SE_SABE), ([429, 504, 429], NAO_SE_SABE), ([504, 429, 429], NAO_SE_SABE),
     # recusado a cada tentativa
-    ([429, 401], NAO_GRAVOU), ([429, 429, 429], NAO_GRAVOU), ([429, (500, "57014")], NAO_GRAVOU),
+    ([429, 401], NAO_GRAVOU), ([429, 429, 429], NAO_GRAVOU), ([429, (500, "57014")], NAO_GRAVOU), ([(500, "55P03"), 429, (500, "55P03")], NAO_GRAVOU),
+    # a conexão do banco caiu: pode ter sido depois de gravar
+    ([(500, "55P03"), 504, (500, "55P03")], NAO_SE_SABE), ([(503, "08006"), 401], NAO_SE_SABE), ([(500, "57P01"), 401], NAO_SE_SABE),
 ])
 def test_falhas_diferentes_a_cada_tentativa(tmp_path, respostas, fim):
     faltam = list(respostas)
@@ -339,7 +342,7 @@ def test_falhas_diferentes_a_cada_tentativa(tmp_path, respostas, fim):
     assert _rodar(_arquivos(tmp_path, {}), "--no-banco", banco=api)[0] == 1  # simular nunca grava
 
 
-@pytest.mark.parametrize("primeira, avisa", [(504, True), (None, True), (429, False)])
+@pytest.mark.parametrize("primeira, avisa", [(504, True), (None, True), (429, False), ("55P03", False)])
 def test_gravou_so_na_segunda_resposta_avisa_que_os_numeros_podem_ser_da_repeticao(tmp_path, primeira, avisa):
     banco, falhou = BancoFalso(), []
 
@@ -347,11 +350,11 @@ def test_gravou_so_na_segunda_resposta_avisa_que_os_numeros_podem_ser_da_repetic
         if falhou:
             return banco(req)
         falhou.append(req)
-        if primeira != 429:
+        if primeira not in (429, "55P03"):
             banco(req)  # gravou, e a resposta se perdeu
         if primeira is None:
             raise FalhaRede("tempo esgotado")
-        return RespostaHttp(primeira, {}, b"{}")
+        return RespostaHttp(primeira, {}, b"{}") if primeira != "55P03" else RespostaHttp(500, {}, b'{"code": "55P03"}')
     codigo, saida, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=api)
     assert (codigo, erro) == (0, "") and ("uma tentativa anterior ficou sem resposta" in saida) is avisa
     assert ("2 iguais" if avisa else "2 novos") in saida and saida.endswith("conferido: a mesma carga de novo não muda nada\n")
