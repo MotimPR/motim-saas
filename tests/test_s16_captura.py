@@ -405,11 +405,11 @@ def test_vaga_sem_link_segura_as_empresas_do_mesmo_nome(tmp_path, capsys):
 def test_vagas_sem_link_de_empresas_diferentes_nao_se_misturam(numero, tmp_path, capsys):
     def de(nome, **outros):
         return vaga(numero, empresa=nome, link_candidatura="", **outros)
-    com_link = [vaga(n, empresa=nome, link_candidatura=f"https://{nome.lower()}.vagas.solides.com.br/vaga/{n}") for n, nome in enumerate(("Alfa", "Beta", "Gama"), 1)]
-    s = Servico({"marketing": [[*com_link, de("Alfa"), de("Beta"), de("Beta", local="Londrina/PR")]], "mkt": [[de("Alfa")]]})
+    com_link = [vaga(n, empresa=nome, link_candidatura=f"https://{nome.lower()}.vagas.solides.com.br/vaga/{n}") for n, nome in enumerate(("Alfa-Inventada", "Beta-Inventada", "Gama-Inventada"), 1)]
+    s = Servico({"marketing": [[*com_link, de("Alfa-Inventada"), de("Beta-Inventada"), de("Beta-Inventada", local="Londrina/PR")]], "mkt": [[de("Alfa-Inventada")]]})
     assert roda(s, "--saida", str(tmp_path)) == 0
     lote, tela = json.loads((tmp_path / "lote.json").read_text(encoding="utf-8")), capsys.readouterr().out
-    assert [x.get("identificador") for x in lote["leituras"]] == [None, "alfa", "beta"] and lote["contagens"] == {"no_lote": 3, "link_vazio": 3}
+    assert [x.get("identificador") for x in lote["leituras"]] == [None, "alfa-inventada", "beta-inventada"] and lote["contagens"] == {"no_lote": 3, "link_vazio": 3}
     assert linha(tela) == "| marketing | 1 | 6 | 6 | 0 | 6 | não |" and "Vagas diferentes lidas: 6" in tela  # a de outra busca é a mesma
 
 
