@@ -304,7 +304,7 @@ python -I banco_central/testes/coleta/ensaio_2.py mutantes 1/3   # a parte 2; re
 
 ## Porta-vozes: perfil das contas (`eventos.contas`, MOT-587)
 
-A `saas_eventos_3_perfil_das_contas` (em `a_aplicar/`; não depende da `saas_eventos_2`) guarda o perfil de cada cliente de `clipping.clientes` para o módulo Porta-vozes: setores da conta e de quem compra dela, cidades, concorrentes, escopo, renovação e quem atende. Ela não traz nenhuma conta e não muda nada do clipping. Os setores são os 16 segmentos da base de eventos, e não o `setor_id` da régua de tier.
+A `saas_eventos_3_perfil_das_contas` (aplicada em 27/12/2026, versão `20261227125904`; não depende da `saas_eventos_2`) guarda o perfil de cada cliente de `clipping.clientes` para o módulo Porta-vozes: setores da conta e de quem compra dela, cidades, concorrentes, escopo, renovação e quem atende. Ela não traz nenhuma conta e não muda nada do clipping. Os setores são os 16 segmentos da base de eventos, e não o `setor_id` da régua de tier.
 
 - **Rascunho e conferido:** o perfil entra "não conferido". Quem confirma ou corrige passa a responder por ele, com nome e data, e daí em diante a carga não muda mais nada nele, nem o que está vazio: só diz em que campos o arquivo traz outro valor. "Quem atende" anda à parte: trocar o nome não confere o perfil, e a carga só para de mexer nele depois que uma pessoa o troca.
 - **Nulo é "não encontrado".** Só `setores_de_quem_compra` aceita a lista vazia, que é "nenhum". Vazio no arquivo nunca apaga, nem a lista só com item vazio. Sem setor, o perfil não pode ser conferido (23514).
