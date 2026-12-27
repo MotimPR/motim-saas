@@ -362,8 +362,10 @@ export function conferir(r: Rascunho, digitados: readonly string[] = [], antes: 
   return Object.keys(problemas).length ? { ok: false, problemas } : { ok: true, dados };
 }
 
+/** "a" é o que está gravado, e "b" o que sai do formulário, já limpo. A carga
+ * pode gravar texto com espaço sobrando, e isso não é correção de ninguém. */
 const igual = (a: unknown, b: unknown) =>
-  Array.isArray(a) && Array.isArray(b) ? [...a].sort().join("\n") === [...b].sort().join("\n") : a === b;
+  Array.isArray(a) && Array.isArray(b) ? [...a].sort().join("\n") === [...b].sort().join("\n") : (typeof a === "string" ? limpo(a) || null : a) === b;
 
 /** Só o que mudou vai ao banco: assim duas pessoas corrigem campos diferentes sem uma apagar o que a outra escreveu. */
 export function oQueMudou(evento: Evento, dados: DadosDoEvento): Partial<DadosDoEvento> {
@@ -408,8 +410,9 @@ export function erroDeLeitura(e: unknown): EstadoDeErro {
 }
 
 /** O erro da gravação em português. O id vem no evento repetido, para a tela levar até ele; "reler" diz que a lista na tela está velha.
- * Código que a tela não conhece vira a frase geral, e nunca o texto do banco. */
-export function erroDeGravacao(e: unknown): { frase: string; id?: number; reler?: true } {
+ * "corrigindo" muda a frase do check: o formulário já conferiu cada campo, e o que sobra é a combinação com o que outra pessoa gravou
+ * no meio. Código que a tela não conhece vira a frase geral, e nunca o texto do banco. */
+export function erroDeGravacao(e: unknown, corrigindo = false): { frase: string; id?: number; reler?: true } {
   const E = T.erros;
   const codigo = e instanceof ErroDeGravacao ? e.codigo : undefined;
   switch (codigo) {
@@ -429,8 +432,9 @@ export function erroDeGravacao(e: unknown): { frase: string; id?: number; reler?
     case "23502":
       return { frase: E.falta };
     case "22P02":
-    case "23514":
       return { frase: E.regra };
+    case "23514":
+      return { frase: corrigindo ? E.regra_na_correcao : E.regra, reler: true };
     case "PGRST106":
     case "PGRST202":
       return { frase: E.nao_ligado };

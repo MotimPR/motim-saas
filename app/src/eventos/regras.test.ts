@@ -184,6 +184,13 @@ describe("incluir e corrigir", () => {
     expect(mandaria(cheio, { outros_segmentos: ["IA e dados", "Educação"] })).toEqual({});
   });
 
+  it("texto gravado com espaço sobrando ou quebra de linha não vai junto na correção de outro campo", () => {
+    const torto = e(6, { local: "Centro  de\nConvenções", organizador: " Associação Exemplo ", data_origem: " ", observacao: "Linha um.\n\nLinha dois." });
+    expect(mandaria(torto, {})).toEqual({});
+    expect(mandaria(torto, { uf: "PE" })).toEqual({ uf: "PE" });
+    expect(mandaria(torto, { local: "Centro de Eventos", organizador: "" })).toEqual({ local: "Centro de Eventos", organizador: null });
+  });
+
   it("trocar o dia pela previsão limpa o dia junto, como o banco exige", () => {
     expect(mandaria(cheio, { data: "previsto", ano: "2027", mes: "05" })).toEqual({ inicio: null, fim: null, previsto: "2027-05" });
     expect(mandaria(cheio, { data: "nenhuma" })).toEqual({ inicio: null, fim: null });
@@ -257,7 +264,10 @@ describe("erros", () => {
     const frases = ["42501", "P0002", "54000", "22007", "23502", "23514", "PGRST106"].map((c) => de(c).frase);
     expect(new Set(frases).size).toBe(frases.length);
     expect(de("22008")).toEqual(de("22007"));
-    expect(de("22P02")).toEqual(de("23514"));
+    expect(de("23514")).toEqual({ frase: T.erros.regra, reler: true });
+    expect(de("22P02")).toEqual({ frase: T.erros.regra });
+    expect(erroDeGravacao(new ErroDeGravacao("x", "23514"), true)).toEqual({ frase: T.erros.regra_na_correcao, reler: true });
+    expect(erroDeGravacao(new ErroDeGravacao("x", "23502"), true)).toEqual(de("23502")); // só o check muda de frase
     for (const c of ["XX000", "", undefined]) expect(de(c)).toEqual({ frase: T.erros.geral });
     expect(erroDeGravacao(new TypeError("Failed to fetch"))).toEqual({ frase: T.erros.geral });
   });

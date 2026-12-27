@@ -69,7 +69,7 @@ export function Ficha({ evento: e, fonte, ir, acompanhar, excluir, restaurar }: 
           ) : null}
         </Falha>
       ) : null}
-      {excluindo ? (
+      {excluindo && !e.excluido_em ? ( // outra pessoa pode ter excluído com o motivo aberto aqui
         <form
           className="formulario-materia"
           onSubmit={(ev: FormEvent) => {

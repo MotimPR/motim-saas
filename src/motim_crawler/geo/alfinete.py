@@ -85,6 +85,10 @@ _CAUSAS = (
     ("connection reset", "a conexão com o github.com caiu"),
     ("connection closed by", "a conexão com o github.com caiu"),
     ("remote end hung up", "a conexão com o github.com caiu"),
+    # A queda depois de o ssh entrar, com o download já começado.
+    ("closed by remote host", "a conexão com o github.com caiu"),
+    ("unexpected disconnect", "a conexão com o github.com caiu"),
+    ("early eof", "a conexão com o github.com caiu"),
 )
 # As causas de rede, as únicas que valem outra tentativa. Ficam no fim de _CAUSAS: uma recusa do GitHub que também
 # derruba a conexão ("not our ref" seguido de "remote end hung up") casa antes com a causa dela.
@@ -201,6 +205,10 @@ def buscar(alfinete: Alfinete, chave: str, destino: Path, *, git: Git = _git_do_
                     raise ErroAlfinete(f"o cadastro das marcas não foi buscado: {causa}")
                 time.sleep(ESPERAS_DA_BUSCA[tentativa - 1])
                 tentativa += 1
+                # O git morto pelo prazo no meio do download deixa a trava dele (.git/shallow.lock), e o fetch seguinte
+                # pararia nela. A pasta é só desta busca: não há outro git usando a trava.
+                for trava in (destino / ".git").glob("*.lock"):
+                    trava.unlink(missing_ok=True)
         # Só a saída: um aviso do git vai ao erro, e junto do commit reprovaria uma busca certa.
         codigo, saida, _ = git(("-C", onde, "rev-parse", "--verify", "HEAD"), do_git)
         if codigo != 0 or saida.strip() != alfinete.commit:
@@ -208,7 +216,8 @@ def buscar(alfinete: Alfinete, chave: str, destino: Path, *, git: Git = _git_do_
         _apagar(destino / ".git")
         return tentativa
     except BaseException:
-        # BaseException: a interrupção (cancelar o job) também não deixa o cadastro no disco.
+        # BaseException: a interrupção que chega ao Python também não deixa o cadastro no disco. O cancelamento do job
+        # pode não chegar: o GitHub avisa o bash do passo. Aí quem apaga é o descarte da máquina, no fim do job.
         if destino.exists():
             _apagar(destino)
         raise

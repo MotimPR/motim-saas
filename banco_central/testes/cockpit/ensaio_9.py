@@ -360,7 +360,7 @@ def arvore():
     arqs = {}
     for f in sorted((RAIZ / "banco_central").rglob("*")):
         rel = f.relative_to(RAIZ).as_posix()
-        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|saas_eventos_|cockpit_9_)", rel):
+        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|saas_eventos_|cockpit_(9|11)_)", rel):
             continue
         arqs["w/" + rel] = f.read_bytes().replace(b"\r\n", b"\n")
     return tar(arqs)
