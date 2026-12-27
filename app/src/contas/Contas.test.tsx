@@ -318,6 +318,7 @@ describe("US-01-ASSESSOR: o perfil", () => {
     const aviso = await screen.findByRole("alert");
     expect(aviso.textContent).toContain(T.conflito.titulo);
     expect(aviso.textContent).toContain("por colega");
+    expect(aviso.textContent).not.toContain(T.historico.inclusao); // só o que veio depois da minha leitura
     expect(aviso.textContent).toContain("Cidades onde atua: de Recife/PE para Olinda/PE");
     expect(aviso.textContent).toContain("Concorrentes: de Concorrente Um para Concorrente Dois");
     expect(aviso.textContent).toContain("Você e a outra pessoa mudaram: Cidades onde atua.");
