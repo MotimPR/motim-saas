@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Campo, Falha, LinkInterno, type Ir } from "../eventos/pecas";
 import { SEGMENTOS, type Mudanca } from "../eventos/regras";
 import { preencher } from "../painel/numeros";
+import { useFocoDepoisDeGravar } from "./foco";
 import type { DadosDoPerfil } from "./fonteContas";
 import { OQueMudou } from "./Perfil";
 import { conferir, Conflito, enderecoDa, fraseDoErro, juntar, LIMITES, oQueMudou, rascunhoDe, soQuemAtende, temMudanca, type Conta, type Problemas, type Rascunho } from "./regras";
@@ -24,6 +25,7 @@ export function Correcao({ conta, eu, ir, gravar }: {
   const [problemas, setProblemas] = useState<Problemas>({});
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
+  useFocoDepoisDeGravar(gravando);
   const [conflito, setConflito] = useState<{ mudancas: Mudanca[]; nosDois: string[] } | null>(null);
   const forma = useRef<HTMLFormElement>(null);
   const podeSair = useAvisoAoSair(temMudanca(r, lida), F.sair);

@@ -4,6 +4,8 @@
 .contas-partes a:hover { color: var(--tinta); }
 .contas-partes a[aria-current="page"] { border-bottom-color: var(--roxo-motim); color: var(--tinta); }
 
+.contas article > h2:focus { outline: none; } /* só recebe o foco quando o botão usado some */
+
 .contas-tabela { margin-top: 8px; min-width: 860px; }
 .contas-tabela td { overflow-wrap: anywhere; }
 .contas-tabela td.col-conta { width: 22%; font-weight: 700; }

@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Falha, LinkInterno, Valor, type Ir } from "../eventos/pecas";
 import type { Mudanca } from "../eventos/regras";
+import { useFocoDepoisDeGravar } from "./foco";
 import type { FonteDeContas } from "./fonteContas";
 import { PortaVozesDaConta } from "./PortaVozesDaConta";
 import {
@@ -23,6 +24,8 @@ export function Perfil({ conta: c, fonte, ir, avisar, conferir, atender }: {
   const [erro, setErro] = useState("");
   const [mudou, setMudou] = useState<Mudanca[] | null>(null);
   const rascunho = c.conferido_em === null;
+  const nome = useRef<HTMLHeadingElement>(null);
+  useFocoDepoisDeGravar(gravando, nome); // confirmar e se indicar tiram o botão da tela
 
   async function rodar(fazer: () => Promise<void>) {
     if (gravando) return;
@@ -46,7 +49,9 @@ export function Perfil({ conta: c, fonte, ir, avisar, conferir, atender }: {
           {X.voltar}
         </LinkInterno>
       </p>
-      <h2>{c.nome}</h2>
+      <h2 ref={nome} tabIndex={-1}>
+        {c.nome}
+      </h2>
       <p className={rascunho ? "contas-selo rascunho" : "contas-selo"}>{seloDoPerfil(c)}</p>
       {erro ? <Falha frase={erro} /> : null}
       {mudou ? (

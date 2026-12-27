@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Campo, Falha, Valor } from "../eventos/pecas";
 import { Rolagem } from "../painel/comum";
 import { preencher } from "../painel/numeros";
+import { devolverFoco, useFocoDepoisDeGravar } from "./foco";
 import type { FonteDeContas } from "./fonteContas";
 import { conferirPortaVozes, erroDePessoa, sumiu, type PortaVoz } from "./regras";
 import T from "./textos.json";
@@ -16,6 +17,14 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
   const [editando, setEditando] = useState<number | "nova" | null>(null);
   const [mexendo, setMexendo] = useState<number | null>(null);
   const [erro, setErro] = useState("");
+
+  // O formulário que fecha leva o foco com ele: volta para o botão que o abriu, ou para o de incluir se a pessoa saiu da lista.
+  const aberto = useRef<number | "nova" | null>(null);
+  const botaoIncluir = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (editando === null && aberto.current !== null) devolverFoco(document.getElementById(`corrigir-pessoa-${aberto.current}`) ?? botaoIncluir.current);
+    aberto.current = editando;
+  }, [editando]);
 
   const vez = useRef(0);
   const ler = useCallback(async () => {
@@ -86,7 +95,7 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
   );
   const emEdicao = pessoas?.find((p) => p.id === editando);
   const incluir = (
-    <button type="button" className="botao secundario eventos-mais" onClick={() => abrir("nova")}>
+    <button ref={botaoIncluir} type="button" className="botao secundario eventos-mais" onClick={() => abrir("nova")}>
       {P.incluir}
     </button>
   );
@@ -124,7 +133,7 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
                       </td>
                       <td>{p.ativo ? P.disponivel : P.inativa}</td>
                       <td className="col-acoes">
-                        <button type="button" aria-label={`${P.corrigir}: ${p.nome}`} onClick={() => abrir(p.id)}>
+                        <button type="button" id={`corrigir-pessoa-${p.id}`} aria-label={`${P.corrigir}: ${p.nome}`} onClick={() => abrir(p.id)}>
                           {P.corrigir}
                         </button>
                         <button type="button" aria-label={`${p.ativo ? P.desativar : P.reativar}: ${p.nome}`} aria-busy={mexendo === p.id} onClick={() => void trocar(p)}>
@@ -156,6 +165,7 @@ function FormularioDaPessoa({ pessoa, pessoas, reler, gravar, cancelar }: {
   const [problema, setProblema] = useState("");
   const [erro, setErro] = useState<{ frase: string; repetida?: true; id?: number } | null>(null);
   const [gravando, setGravando] = useState(false);
+  useFocoDepoisDeGravar(gravando);
   const campo = useRef<HTMLInputElement>(null);
   const viva = useRef(true);
   useEffect(() => {

@@ -136,6 +136,11 @@ describe("a leitura", () => {
     expect(screen.queryByText("Empresa Beta")).toBeNull();
   });
 
+  it("conferido sem dizer por quem também é erro de formato", async () => {
+    await abrir({ ...banco(), listar: async () => [{ ...CONTAS[1], conferido_por_nome: null }] });
+    expect(screen.getByRole("alert").textContent).toContain(T.leitura.formato);
+  });
+
   it("banco sem nenhuma conta diz que respondeu", async () => {
     await abrir(bancoDeContas([]));
     expect(texto()).toContain(T.lista.base_vazia);
@@ -178,6 +183,8 @@ describe("a lista", () => {
     expect(texto()).toContain(T.lista.nenhuma);
     await clicar(T.lista.limpar);
     expect(nomes()).toHaveLength(3);
+    await userEvent.selectOptions(screen.getByLabelText(T.lista.quem), T.perfil.quem_atende_vazio);
+    expect(nomes()).toEqual(["Empresa Alfa", "Empresa Gama"]);
   });
 
   it("na volta, o foco cai na conta aberta por último e o filtro continua", async () => {
@@ -443,6 +450,73 @@ describe("sair com mudança sem gravar", () => {
     await userEvent.click(screen.getByRole("link", { name: "Empresa Alfa" }));
     expect(perguntas).toEqual([]);
     expect(window.location.pathname).toBe(ALFA);
+  });
+});
+
+// O botão que some, ou que fica desligado enquanto grava, derruba o foco no navegador. O jsdom só derruba quando o botão some.
+describe("o foco depois de gravar", () => {
+  const derruba = () => (document.activeElement as HTMLElement).blur();
+
+  it.each([T.perfil.confirmar, T.conta.atendo])("%s some, e o foco vai para o nome da conta", async (nome) => {
+    await abrir(banco(), ALFA);
+    await clicar(nome);
+    await waitFor(() => expect(screen.queryByRole("button", { name: nome })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Empresa Alfa" }));
+  });
+
+  it("a gravação que falha devolve o foco ao botão usado", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    vi.spyOn(fonte, "corrigir").mockImplementation(async () => (derruba(), Promise.reject(new ErroDeGravacao("x", "57014"))));
+    await clicar(T.conta.atendo);
+    await screen.findByRole("alert");
+    expect(document.activeElement).toBe(botao(T.conta.atendo));
+    await clicar(T.conta.corrigir);
+    escrever(T.campos.escopo, "Meu texto");
+    await clicar(T.formulario.gravar);
+    await screen.findByRole("alert");
+    expect(document.activeElement).toBe(botao(T.formulario.gravar));
+  });
+
+  it("quem já levou o foco para outro lugar fica onde está", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    const { conferir: gravar } = fonte;
+    vi.spyOn(fonte, "conferir").mockImplementation(async (...a) => (screen.getByRole("link", { name: T.conta.voltar }).focus(), gravar(...a)));
+    await clicar(T.perfil.confirmar);
+    await waitFor(() => expect(screen.queryByRole("button", { name: T.perfil.confirmar })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("link", { name: T.conta.voltar }));
+  });
+
+  it("o formulário de porta-voz que fecha devolve o foco ao botão que o abriu", async () => {
+    await abrir(banco(), "/porta-vozes/contas/beta");
+    const carla = `${T.pessoas.corrigir}: Carla Exemplo`;
+    await clicar(carla);
+    await clicar(T.pessoas.cancelar);
+    expect(document.activeElement).toBe(botao(carla));
+    await clicar(T.pessoas.incluir);
+    escrever(T.pessoas.nome, "Davi Exemplo");
+    await clicar(T.pessoas.gravar);
+    await waitFor(() => expect(document.activeElement).toBe(botao(T.pessoas.incluir)));
+  });
+
+  it("se a pessoa saiu da lista, o foco vai para o botão de incluir", async () => {
+    const fonte = await abrir(banco(), "/porta-vozes/contas/beta");
+    await clicar(`${T.pessoas.corrigir}: Carla Exemplo`);
+    vi.spyOn(fonte, "corrigirPortaVoz").mockRejectedValue(new ErroDeGravacao("x", "P0002"));
+    vi.spyOn(fonte, "portaVozes").mockResolvedValue([]);
+    escrever(T.pessoas.cargo, "Presidente");
+    await clicar(T.pessoas.gravar);
+    await screen.findByRole("alert");
+    expect(document.activeElement).toBe(botao(T.pessoas.incluir));
+  });
+
+  it("a recusa no formulário de porta-voz devolve o foco ao botão de gravar", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    vi.spyOn(fonte, "incluirPortaVoz").mockImplementation(async () => (derruba(), Promise.reject(new ErroDeGravacao("x", "57014"))));
+    await clicar(T.pessoas.incluir);
+    escrever(T.pessoas.nome, "Davi Exemplo");
+    await clicar(T.pessoas.gravar);
+    await screen.findByRole("alert");
+    expect(document.activeElement).toBe(botao(T.pessoas.gravar));
   });
 });
 
