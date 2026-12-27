@@ -506,7 +506,11 @@ describe("o foco depois de gravar", () => {
   it("quem já levou o foco para outro lugar fica onde está", async () => {
     const fonte = await abrir(banco(), ALFA);
     const { conferir: gravar } = fonte;
-    vi.spyOn(fonte, "conferir").mockImplementation(async (...a) => (screen.getByRole("link", { name: T.conta.voltar }).focus(), gravar(...a)));
+    vi.spyOn(fonte, "conferir").mockImplementation(async (...a) => {
+      await new Promise((ok) => setTimeout(ok)); // a gravação já começou
+      screen.getByRole("link", { name: T.conta.voltar }).focus();
+      return gravar(...a);
+    });
     await clicar(T.perfil.confirmar);
     await waitFor(() => expect(screen.queryByRole("button", { name: T.perfil.confirmar })).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("link", { name: T.conta.voltar }));
