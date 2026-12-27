@@ -164,8 +164,8 @@ class Solides:
                 com_ele = {k: v["publicado_em"][:10] for k, v in saida.vagas.items() if no_titulo.search(v["titulo"])}
                 if not t.anunciadas and com_ele:
                     raise _Parou("falhou", f"'{t.termo}' voltou vazio, e outra busca trouxe vaga com ele no título")
-                # A busca que parou no prazo só responde pelas vagas de dentro dele
-                faltam = sum(k not in dele and (not t.no_prazo or bool(_DIA.fullmatch(dia)) and dia >= limite) for k, dia in com_ele.items())
+                # O termo responde só pelas vagas de dentro do prazo, até onde toda busca lê
+                faltam = sum(k not in dele and bool(_DIA.fullmatch(dia)) and dia >= limite for k, dia in com_ele.items())
                 if faltam > self._falta_maxima * (t.recebidas + faltam):
                     raise _Parou("falhou", f"'{t.termo}' veio incompleto: outra busca trouxe vaga com ele no título")
         except _Parou as exc:

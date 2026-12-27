@@ -297,15 +297,16 @@ def test_termo_responde_pelas_vagas_com_ele_no_titulo(vieram, situacao, tmp_path
     assert ("falhou ('jornalista' veio incompleto: outra busca trouxe vaga com ele no título)" in capsys.readouterr().out) == (situacao == "falhou")
 
 
-def test_termo_que_parou_no_prazo_so_responde_pelas_vagas_de_dentro_dele(capsys):
-    do_termo = [[*jornalistas([1]), *jornalistas([2], 91)], jornalistas([3], 95)]
-    de_fora = [*jornalistas([3], 95), *jornalistas([4], publicado_em=""), *jornalistas([5], publicado_em="24/12/2026")]
+@pytest.mark.parametrize("do_termo", [[[*jornalistas([1]), *jornalistas([2], 91)], jornalistas([7], 95)], [jornalistas([1])]], ids=["parou no prazo", "lido até o fim"])
+def test_termo_so_responde_pelas_vagas_de_dentro_do_prazo(do_termo, capsys):
+    de_fora = [*jornalistas([3], 91), *jornalistas([4], publicado_em=""), *jornalistas([5], publicado_em="24/12/2026")]
     assert roda(Servico({"marketing": [jornalistas([1]) + de_fora], "jornalista": do_termo})) == 0
-    assert "| jornalista | 1 | 2 | 2 | 0 | 3 | sim |" in capsys.readouterr().out
-    assert roda(Servico({"marketing": [jornalistas([1, 6], 90) + de_fora], "jornalista": do_termo})) == 1
+    assert linha(capsys.readouterr().out, "jornalista").endswith("| sim |" if len(do_termo) > 1 else "| não |")
+    assert roda(Servico({"marketing": [jornalistas([1]) + jornalistas([6], 90) + de_fora], "jornalista": do_termo})) == 1
     assert "'jornalista' veio incompleto" in capsys.readouterr().out  # a 6 é do último dia do prazo
-    assert roda(Servico({"marketing": [jornalistas([1]) + de_fora], "jornalista": [jornalistas([1])]})) == 1  # lido até o fim, responde por todas
-    # Outra busca que traz só o que o termo não tem no título não diz nada
+
+
+def test_vaga_sem_o_termo_no_titulo_nao_cobra_o_termo():
     assert roda(Servico({"marketing": [[vaga(n) for n in range(30)]], "jornalista": [jornalistas([90])]})) == 0
 
 
