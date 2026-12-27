@@ -4,6 +4,7 @@ import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test as um } from "node:test";
 import { antigo, arquivo, executar, git, montar, pedidoDe, PNG, sha256 } from "./apoio.mjs";
+import { servir } from "./servidor.mjs";
 
 // Cada teste tem o próprio repositório; rodam alguns por vez, porque quase todo o tempo é do git.
 const testes = [];
@@ -31,6 +32,21 @@ test("correção pequena: só o arquivo do texto muda, a prévia sai e a página
   assert.deepEqual(r.de("confirmar"), [[9, null]]);
   assert.equal(r.de("gravarIndice")[0][1], commit);
   assert.equal(r.construidos.length, 1, "o site gerado para conferir o texto é o mesmo que vai à prévia");
+});
+
+test("repositório privado: toda conversa com o GitHub leva o token, com a fila vazia e com um pedido", async (t) => {
+  const m = site(t);
+  const { url, parar } = await servir(m.pasta, "token-de-teste");
+  t.after(parar);
+  const remoto = { origem: `${url}/origem.git`, token: "token-de-teste" };
+  const vazia = await executar(m, { remoto });
+  assert.equal(vazia.certo, true, vazia.log);
+  assert.equal(vazia.de("gravarIndice").length, 1);
+  const r = await executar(m, { remoto, fila: [pedidoDe(m, "texto-um", { pedido: 9 }, { corpo: CORRIGIDO })] });
+  assert.equal(r.certo, true, r.log);
+  assert.equal(m.naMain(caminho("texto-um")), arquivo({ ...UM, corpo: CORRIGIDO }));
+  assert.deepEqual(r.de("confirmar"), [[9, null]]);
+  await assert.rejects(executar(m, { remoto: { ...remoto, token: "outro" } }), { code: "git_clone" });
 });
 
 test("o log não traz título, texto nem endereço", async (t) => {
