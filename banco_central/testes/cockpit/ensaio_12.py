@@ -15,7 +15,11 @@ mesmo tempo, a migração e:
   - x5: a marcação chega com a exclusão por LGPD em andamento: espera, é recusada e nada fica;
   - x6: a marcação chega com o opt-out gravado e não confirmado: espera, marca a reunião e não grava o próximo passo;
   - x7: a reunião muda no banco e não foi confirmada: a marcação espera, recebe PT409 e nada fica;
-  - x8: a inscrição e o relacionamento mudam de pessoa enquanto a marcação espera: ela é recusada e nada fica.
+  - x8: a inscrição e o relacionamento mudam de pessoa enquanto a marcação espera: ela é recusada e nada fica;
+  - x9: outra sessão segura o relacionamento e depois mexe na reunião, na ordem da exclusão por LGPD: não há impasse, e a
+    marcação recebe PT409;
+  - x10: a reunião é excluída e não foi confirmada, e a pessoa já voltaria à Fila por outra falta: a marcação espera, é
+    recusada e nada fica.
 Nas corridas, uma sessão espera pelo estado da outra (pg_stat_activity e uma trava consultiva), nunca pelo relógio.
 As travas da migração: já aplicada (t1), função trocada com outro corpo (t2 a t4), função que falta (t5), outro dono (t6) e
 gatilho desligado (t7 e t8).
@@ -39,7 +43,7 @@ _spec = importlib.util.spec_from_file_location("motor", AQUI / "ensaio_9.py")
 motor = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(motor)
 
-CASOS = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 c1 d1 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 m1 m2 m3 m4 m5 m6 m7 r1 r2 t1 u1 u2 x1 x2 x3 x4 x5 x6 x7 x8".split()
+CASOS = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 c1 d1 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 m1 m2 m3 m4 m5 m6 m7 r1 r2 t1 u1 u2 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10".split()
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or motor.achar("cockpit_12_reuniao_nao_realizada")).read_text(encoding="utf-8")
 CASOS_9 = (AQUI / "9_escolher_aberturas.sql").read_text(encoding="utf-8")
 APOIO_9 = CASOS_9[: CASOS_9.index("-- Dados ---")]
@@ -126,11 +130,19 @@ CORRIDAS = [
     motor.corrida(6, ["(select public.marcar_opt_out('linkedin:abr-x6'))"], [MARCAR.format("um", "x6", "nao_compareceu", "SEGREDO-X6")]),
     motor.corrida(7, ["(select public.mexer_na_reuniao())"], [MARCAR.format("um", "x7", "nao_compareceu", "Segundo")]),
     motor.corrida(8, ["(select public.trocar_pessoa())"], [MARCAR.format("um", "x8", "nao_compareceu", "Segundo")]),
+    motor.corrida(9, ["(select public.mexer_no_relacionamento())"], [MARCAR.format("um", "x9", "nao_compareceu", "Segundo")], ["(select public.mexer_na_outra())"]),
+    motor.corrida(10, ["(select public.excluir_a_reuniao())"], [MARCAR.format("um", "x10", "nao_compareceu", "Segundo")]),
 ]
 PREPARO_X = motor.APOIO + """
-select public.montar('x' || n) from generate_series(1, 8) n \\g /dev/null
+select public.montar('x' || n) from generate_series(1, 10) n \\g /dev/null
 select public.nova('x8-nova', 'C-REU2', null) \\g /dev/null
-create table public.alvo as select """ + ", ".join(f"public.reu('x{n}') m_x{n}, public.rel('x{n}') r_x{n}" for n in range(1, 9)) + """;
+create table public.alvo as select """ + ", ".join(f"public.reu('x{n}') m_x{n}, public.rel('x{n}') r_x{n}" for n in range(1, 11)) + """;
+-- a de número 10 tem outra falta, com data: a pessoa já voltaria à Fila por ela
+insert into banco_central.reunioes (inscricao_id, situacao, data_reuniao) values (public.insc('x10'), 'nao_compareceu', '2026-06-10 15:00-03');
+create function public.excluir_a_reuniao() returns text language sql as $$ update banco_central.reunioes set excluido_em = now() where id = (select m_x10 from public.alvo) returning 'excluída' $$;
+-- como a apagar_pessoa_lgpd nas linhas de outras pessoas: primeiro o relacionamento, depois a reunião
+create function public.mexer_no_relacionamento() returns text language sql as $$ update banco_central.relacionamentos set contexto = 'Outro' where id = (select r_x9 from public.alvo) returning 'relacionamento' $$;
+create function public.mexer_na_outra() returns text language sql as $$ update banco_central.reunioes set responsavel = 'Outra pessoa' where id = (select m_x9 from public.alvo) returning 'reunião' $$;
 create function public.marcar_opt_out(k text) returns text language sql as $$ update banco_central.pessoas set opt_out = true where chave = k returning 'opt-out' $$;
 create function public.mexer_na_reuniao() returns text language sql as $$ update banco_central.reunioes set situacao = 'realizada' where id = (select m_x7 from public.alvo) returning 'realizada' $$;
 -- como a juntar_pessoas: segura a pessoa antiga e leva a inscrição e o relacionamento para a nova
@@ -155,7 +167,8 @@ begin
   for v in select * from (values
       ('x1', '^true$', '^PT409[|]', 'nao_compareceu/retomar/Primeiro/1'), ('x2', '^true$', '^PT409[|]', 'nao_compareceu/retomar/Primeiro/1'), ('x3', '^1$', '^PT409[|]', 'marcada/historico/Editado/1'),
       ('x4', '^true$', '^1$', ''), ('x5', '^1$', '^P0002[|]', ''), ('x6', '^opt-out$', '^false$', 'nao_compareceu/retomar/Passo antigo de x6/0'),
-      ('x7', '^realizada$', '^PT409[|]', 'realizada/retomar/Passo antigo de x7/0'), ('x8', '^trocou$', '^P0002[|]', 'marcada/retomar/Passo antigo de x8/1')) z(k, a, b, fica) loop
+      ('x7', '^realizada$', '^PT409[|]', 'realizada/retomar/Passo antigo de x7/0'), ('x8', '^trocou$', '^P0002[|]', 'marcada/retomar/Passo antigo de x8/1'),
+      ('x9', '^relacionamento // reunião$', '^PT409[|]', 'marcada/retomar/Passo antigo de x9/1'), ('x10', '^excluída$', '^P0002[|]', 'marcada/retomar/Passo antigo de x10/0')) z(k, a, b, fica) loop
     r := r || jsonb_build_object(v.k, case when s ->> (v.k || 'a') ~ v.a and s ->> (v.k || 'b') ~ v.b and public.ficou(v.k) = v.fica
       then 'ok' else concat_ws(' ', 'FALHOU', public.ficou(v.k), 'a:', coalesce(s ->> (v.k || 'a'), '-'), 'b:', coalesce(s ->> (v.k || 'b'), '-')) end);
   end loop;
@@ -285,7 +298,7 @@ if $p -d $n -1 -f $d/aplicar.sql > $d/aplicou.txt 2>&1; then
       if $p -d $n -f /e/$f.sql >> $d/saida.txt 2>&1 || [ $f != casos_do_mutante ]; then continue; else break; fi
     fi
     $p -d $n -f /e/preparo_x.sql >> $d/saida.txt 2>&1
-    for c in 1 2 3 4 5 6 7 8; do
+    for c in 1 2 3 4 5 6 7 8 9 10; do
       $p -d $n -f /e/x$c.a.sql >> $d/saida.txt 2>&1 & a=$!
       $p -d $n -f /e/x$c.b.sql >> $d/saida.txt 2>&1
       wait $a

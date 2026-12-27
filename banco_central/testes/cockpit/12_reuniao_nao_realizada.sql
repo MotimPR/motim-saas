@@ -8,19 +8,21 @@
 --   m2  "cancelada" e "não compareceu", de cada situação da reunião e do relacionamento; o mês de retomada sai
 --   m3  valor fora do aceito é 22023, sem o texto digitado, e nada muda; nos limites, grava
 --   m4  situação da reunião ou versão do relacionamento velha é PT409, e nenhuma das duas gravações fica; o segundo envio também
---   m5  reunião ou relacionamento inexistente, nulo, excluído ou de outra inscrição dão o mesmo P0002, e nada muda
+--   m5  reunião ou relacionamento inexistente, nulo, excluído ou de outra inscrição dão o mesmo P0002, e nada muda, também
+--       quando a pessoa do relacionamento já voltaria à Fila por outra falta
 --   m6  quando a pessoa não voltaria à Fila (reunião mais nova, outra em agendamento sem data, inscrição excluída, cadência
 --       excluída, inscrição de outra pessoa), P0002 e nada muda; desfeito o motivo, grava
 --   m7  se uma das duas gravações falha, a outra é desfeita
---   b1 a b7  pessoa bloqueada: a reunião é marcada, o próximo passo não é gravado, e ela não aparece na Fila, nas contagens nem
+--   b1 a b8  pessoa bloqueada: a reunião é marcada, o próximo passo não é gravado, e ela não aparece na Fila, nas contagens nem
 --       no chat; sem o bloqueio, grava e aparece (controle negativo). opt-out, exclusão marcada, descadastro, recusou,
---       eliminação, "não quero" na própria inscrição e "não quero" pela chave, noutra inscrição
+--       eliminação, "não quero" na própria inscrição, "não quero" pela chave, noutra inscrição, e bloqueio de outra
+--       pessoa que é dona da chave de contato da inscrição, como fica depois de uma junção
 --   f1  o item da Fila, chave a chave; os outros itens seguem com as 15 chaves
 --   f2  o dia: na véspera não aparece, no dia vence, depois atrasa; fim de semana e feriado passam para o dia útil seguinte
 --   f3  volta com qualquer andamento e qualquer situação da cadência
 --   f4  o dia marcado vale no lugar do toque da cadência, sem repetir a pessoa; sem ele, o toque volta a valer
 --   f5  sai da Fila quando o relacionamento muda de situação, perde o dia, fica só com o mês ou é excluído, e quando a reunião
---       muda ou há uma mais nova; com outro dia, aparece no outro dia
+--       muda ou há uma mais nova; sai também da contagem das ativas; com outro dia, aparece no outro dia
 --   f10 quem já tem outra reunião em agendamento ou marcada, com ou sem data, ou realizada depois, não volta pela antiga; volta
 --       quando a nova também não acontece. A realizada de antes e a excluída não tiram
 --   f6  as contagens fecham: ativas = vence_hoje + atrasadas + sem_data + depois_do_dia, e sem_data é a soma dos motivos
@@ -78,7 +80,9 @@ create function public.marcar(p_sub text, p_rotulo text, p_motivo text default '
   select public.como(p_sub, format('select cockpit.marcar_reuniao_nao_realizada(%s, %L, %L, %s, %s, %L, %L)', coalesce(p_reuniao, public.reu(p_rotulo)::text, 'null'), coalesce(p_lida, public.sit(p_rotulo)), p_motivo,
     coalesce(p_rel, public.rel(p_rotulo)::text, 'null'), coalesce(p_versao, (select r.versao from banco_central.relacionamentos r where r.id = (select public.rel(p_rotulo))), 0), p_passo, p_dia)) $$;
 create function public.recuar(p_rotulo text, p_dia date) returns void language sql as $$ update banco_central.relacionamentos set retomar_em = p_dia where id = (select public.rel(p_rotulo)) $$;
-create function public.fila(p_dia date) returns jsonb language sql as $$ select public.como(public.um(), format('select fila from cockpit.ler_fila_do_dia(%L)', p_dia))::jsonb $$;
+-- a leitura recusada vira um caso que falha, e não um arquivo que para
+create function public.json_ou_erro(p text) returns jsonb language sql as $$ select case when left(p, 1) = '{' then p::jsonb else jsonb_build_object('erro', p) end $$;
+create function public.fila(p_dia date) returns jsonb language sql as $$ select public.json_ou_erro(public.como(public.um(), format('select fila from cockpit.ler_fila_do_dia(%L)', p_dia))) $$;
 create function public.item(p_rotulo text, p_dia date) returns jsonb language sql as $$
   select x from public.fila(p_dia) f, jsonb_array_elements((f -> 'vence_hoje') || (f -> 'atrasadas')) x where x ->> 'inscricao' = (select public.insc(p_rotulo)::text) $$;
 -- onde a pessoa está na Fila de um dia: fora, hoje ou os dias de atraso
@@ -179,17 +183,20 @@ end $$;
 do $$
 declare f text := ''; v record; t text; foto text; unico text; b_reu bigint; b_rel bigint;
 begin
-  perform public.montar('par-a'), public.montar('par-b'), public.montar('rel-ex'), public.montar('reu-ex'), public.montar('sem-insc');
+  perform public.montar('par-a'), public.montar('par-c', 'nao_compareceu', p_em => '2026-06-10 15:00-03'), public.montar('par-b'), public.montar('rel-ex'), public.montar('reu-ex'), public.montar('sem-insc');
   b_reu := public.reu('par-b'); b_rel := public.rel('par-b');
   update banco_central.relacionamentos set inscricao_id = null where id = (select public.rel('sem-insc'));
-  create temp table ids as select public.rel('rel-ex') rel_ex, public.reu('rel-ex') reu_do_rel_ex, public.rel('reu-ex') rel_da_reu_ex, public.reu('reu-ex') reu_ex, (select id from banco_central.relacionamentos where contexto = 'Contexto de sem-insc') sem_insc;
+  insert into banco_central.reunioes (inscricao_id, situacao, data_reuniao, excluido_em) values (public.insc('par-c'), 'marcada', '2026-06-01 15:00-03', now());
+  if public.onde('par-c') <> 'hoje' then f := f || ' a que já faltou não estava na Fila;'; end if;
+  create temp table ids as select (select m.id from banco_central.reunioes m where m.inscricao_id = (select public.insc('par-c')) and m.excluido_em is not null) reu_ex_c, public.rel('rel-ex') rel_ex, public.reu('rel-ex') reu_do_rel_ex, public.rel('reu-ex') rel_da_reu_ex, public.reu('reu-ex') reu_ex, (select id from banco_central.relacionamentos where contexto = 'Contexto de sem-insc') sem_insc;
   update banco_central.relacionamentos set excluido_em = now() where id = (select rel_ex from ids);
   update banco_central.reunioes set excluido_em = now() where id = (select reu_ex from ids);
   foto := public.fotos();
   for v in select * from (values ('reunião inexistente', '999999', public.rel('par-a')::text), ('reunião nula', 'null', public.rel('par-a')::text), ('relacionamento inexistente', public.reu('par-a')::text, '999999'),
       ('relacionamento nulo', public.reu('par-a')::text, 'null'), ('reunião de outra', b_reu::text, public.rel('par-a')::text), ('relacionamento de outra', public.reu('par-a')::text, b_rel::text),
       ('relacionamento sem inscrição', public.reu('sem-insc')::text, (select sem_insc::text from ids)), ('relacionamento excluído', (select reu_do_rel_ex::text from ids), (select rel_ex::text from ids)),
-      ('reunião excluída', (select reu_ex::text from ids), (select rel_da_reu_ex::text from ids))) z(k, reu, rel) loop
+      ('reunião excluída', (select reu_ex::text from ids), (select rel_da_reu_ex::text from ids)), ('reunião de outra, para quem já faltou', b_reu::text, public.rel('par-c')::text),
+      ('reunião excluída, para quem já faltou', (select reu_ex_c::text from ids), public.rel('par-c')::text)) z(k, reu, rel) loop
     t := public.marcar(public.um(), 'par-a', p_lida => 'marcada', p_versao => 0, p_reuniao => v.reu, p_rel => v.rel);
     unico := coalesce(unico, regexp_replace(t, 'line \d+.*', ''));
     if t not like 'P0002|cockpit: esta reunião não está mais disponível|||%' or regexp_replace(t, 'line \d+.*', '') <> unico then f := f || ' [' || v.k || ']: ' || coalesce(t, 'nulo'); end if;
@@ -232,7 +239,7 @@ begin
   call public.caso('m7', f);
 end $$;
 
--- b1 a b7 -----------------------------------------------------------------------------------------------------------
+-- b1 a b8 -----------------------------------------------------------------------------------------------------------
 create procedure public.bloqueio_reuniao(p_k text, p_rotulo text, p_por text, p_tirar text) language plpgsql as $$
 declare f text := ''; v_id bigint; antes jsonb; t text; n int; pes text;
 begin
@@ -276,6 +283,9 @@ declare v record; begin
   perform public.montar('bloq-b7');
   insert into banco_central.inscricoes (cadencia_id, chave_contato, fonte_ref) select c.id, 'linkedin:abr-bloq-b7', 'n-bloq-b7' from banco_central.cadencias c where c.codigo = 'C-REU2';
   call public.bloqueio_reuniao('b7', 'bloq-b7', public.dizer('n-bloq-b7'), public.desdizer('n-bloq-b7'));
+  perform public.montar('bloq-b8'); insert into banco_central.pessoas (chave, nome) values ('linkedin:abr-dona-b8', 'Dona da chave');
+  update banco_central.inscricoes set chave_contato = 'linkedin:abr-dona-b8' where id = (select public.insc('bloq-b8'));
+  call public.bloqueio_reuniao('b8', 'bloq-b8', $q$update banco_central.pessoas set opt_out = true where chave = 'linkedin:abr-dona-b8'$q$, $q$update banco_central.pessoas set opt_out = false where chave = 'linkedin:abr-dona-b8'$q$);
 end $$;
 
 -- f1 a f10, c1, r1 e r2 ------------------------------------------------------------------------------------------------
@@ -333,8 +343,9 @@ begin
       ('só o mês', $q$retomar_em = null, retomar_mes = '2026-06-01'$q$), ('excluído', 'excluido_em = now()')) z(k, muda) loop
     begin
       if public.onde('sai') <> 'hoje' then f := f || ' ' || v.k || ' não estava;'; end if;
+      n := (public.fila('2026-06-15') #>> '{contagens,ativas}')::int;
       execute format('update banco_central.relacionamentos set %s where id = %s', v.muda, public.rel('sai'));
-      if public.onde('sai') <> 'fora' then f := f || ' ' || v.k || ' segue na Fila;'; end if;
+      if public.onde('sai') <> 'fora' or (public.fila('2026-06-15') #>> '{contagens,ativas}')::int <> n - 1 then f := f || ' ' || v.k || ' segue na Fila ou nas ativas;'; end if;
       raise exception using errcode = 'P0099';
     exception when sqlstate 'P0099' then null; end;
   end loop;
@@ -415,7 +426,7 @@ declare f text := ''; d date; a jsonb; b jsonb; n int := 0; l text; voltas text[
 begin
   select array_agg(v.inscricao_id::text) into voltas from cockpit.voltas_a_fila() v;
   for d in select g::date from generate_series('2026-06-08'::date, '2026-06-24', '1 day') g union all select public.hoje() loop
-    a := public.fila(d); b := public.como(public.um(), format('select fila from public.fila_antes(%L)', d))::jsonb;
+    a := public.fila(d); b := public.json_ou_erro(public.como(public.um(), format('select fila from public.fila_antes(%L)', d)));
     foreach l in array array['vence_hoje', 'atrasadas'] loop
       if (select jsonb_agg(z.v order by z.o) from jsonb_array_elements(a -> l) with ordinality z(v, o) where not z.v ? 'reuniao_nao_realizada')
          is distinct from (select jsonb_agg(z.v order by z.o) from jsonb_array_elements(b -> l) with ordinality z(v, o) where not z.v ->> 'inscricao' = any (voltas)) then f := f || ' com retornos, ' || l || ' de ' || d || ';'; end if;
@@ -425,8 +436,8 @@ begin
   if n < 30 or cardinality(voltas) < 20 then f := f || ' a comparação ficou quase vazia: ' || n || ' itens e ' || cardinality(voltas) || ' retornos;'; end if;
 
   perform public.montar('segue com vendas', 'realizada', 'com_vendas');  -- quem foi marcado voltou para "retomar"
-  a := public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)')::jsonb;
-  b := public.como(public.um(), 'select relacionamentos from public.rel_antes(null)')::jsonb;
+  a := public.json_ou_erro(public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)'));
+  b := public.json_ou_erro(public.como(public.um(), 'select relacionamentos from public.rel_antes(null)'));
   foreach l in array array['retomar', 'com_vendas', 'historico'] loop
     if exists (select 1 from jsonb_array_elements(a -> l) y where not y ? 'reuniao') or jsonb_array_length(a -> l) < 1 then f := f || ' item sem a chave reuniao em ' || l || ';'; end if;
     a := jsonb_set(a, array[l], coalesce((select jsonb_agg(z.v - 'reuniao' order by z.o) from jsonb_array_elements(a -> l) with ordinality z(v, o)), '[]'));
@@ -445,7 +456,7 @@ begin
 
   f := '';
   foreach d in array array['2026-06-15', '2026-06-16', '2026-06-24']::date[] loop
-    a := public.fila(d); b := public.como(public.um(), format('select fila from cockpit.ler_fila_do_chat(%L)', d))::jsonb;
+    a := public.fila(d); b := public.json_ou_erro(public.como(public.um(), format('select fila from cockpit.ler_fila_do_chat(%L)', d)));
     if b::text like '%SEGREDO%' or b::text like '%proximo_passo%' or b::text not like '%"reuniao_nao_realizada": "nao_compareceu"%' then f := f || ' texto ou motivo em ' || d || ';'; end if;
     foreach l in array array['vence_hoje', 'atrasadas'] loop
       a := jsonb_set(a, array[l], coalesce((select jsonb_agg(z.v - 'proximo_passo' order by z.o) from jsonb_array_elements(a -> l) with ordinality z(v, o)), '[]'));
@@ -456,13 +467,13 @@ begin
   end loop;
   call public.caso('c1', f);
 
-  f := ''; b := public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)')::jsonb;
+  f := ''; b := public.json_ou_erro(public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)'));
   for x in select y from jsonb_array_elements((b -> 'retomar') || (b -> 'com_vendas') || (b -> 'historico')) y loop
     if (x ->> 'reuniao')::bigint is distinct from (select m.id from banco_central.v_reunioes m where m.inscricao_id = (x ->> 'inscricao')::bigint order by m.data_reuniao desc nulls last, m.id desc limit 1)
        or (x ->> 'reuniao' is null) <> (x ->> 'reuniao_situacao' is null) then f := f || ' ' || x::text; end if;
   end loop;
   update banco_central.reunioes set excluido_em = now() where id = (select public.reu('cad-enviado'));
-  b := public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)')::jsonb;
+  b := public.json_ou_erro(public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)'));
   if (select y -> 'reuniao' from jsonb_array_elements(b -> 'historico') y where y ->> 'inscricao' = (select public.insc('cad-enviado')::text)) is distinct from 'null'::jsonb then f := f || ' sem reunião não veio nulo;'; end if;
   update banco_central.reunioes set excluido_em = null where inscricao_id = (select public.insc('cad-enviado'));
   call public.caso('r1', left(f, 900));
@@ -471,7 +482,7 @@ begin
   insert into banco_central.respostas (inscricao_id, tipo, interesse, analise) values (public.insc('semrel'), 'humana', 'interessado', 'Aceitou a reunião.');
   t := public.marcar(public.um(), 'semrel');
   if t not like 'P0002|%' then f := f || ' sem relacionamento: ' || t; end if;
-  t := public.criar(public.um(), 'semrel', 'retomar', 'pediu_reuniao'); b := public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)')::jsonb;
+  t := public.criar(public.um(), 'semrel', 'retomar', 'pediu_reuniao'); b := public.json_ou_erro(public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)'));
   if t not like '{%"criado": true%' or not exists (select 1 from jsonb_array_elements(b -> 'retomar') y where y ->> 'relacionamento' = (select public.rel('semrel')::text) and y ->> 'reuniao' = (select public.reu('semrel')::text)) then f := f || ' criou: ' || t; end if;
   t := public.marcar(public.um(), 'semrel'); perform public.recuar('semrel', '2026-06-15');
   if t is distinct from 'true' or public.onde('semrel') <> 'hoje' then f := f || ' marcou: ' || t; end if;
