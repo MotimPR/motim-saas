@@ -622,6 +622,14 @@ do $c$ declare f text := ''; s text; antes text; v bigint; w bigint; sd jsonb :=
   perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', teste.id('Evento 1')));
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": null}')));
   f := f || teste.v(teste.disse(s, 'atualizado') = 'id ' || w || ': link', 'a linha ficou com o excluído: ' || s);
+  -- a linha mudou para o dia de um incluído à mão: fica com o evento dela, com aviso. Muda também de link, e passa para o incluído
+  perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1)));
+  v := teste.id('Evento 1'); w := teste.inclui('{"nome": "Evento 1", "inicio": "2027-05-20", "cidade": "Recife"}');
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"inicio": "2027-05-20", "fim": null}')));
+  f := f || teste.v(teste.conta(s) = 'repetido 1' and s::jsonb -> 'fora_do_arquivo' = '[]', 'de dia para dia, a linha não ficou: ' || s);
+  s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-05-20", "fim": null}')));
+  f := f || teste.v(teste.conta(s) = 'atualizado 1' and teste.disse(s, 'atualizado') like 'id ' || w || ': %' and s::jsonb -> 'fora_do_arquivo' = to_jsonb(array[v]), 'com outro link, não passou: ' || s);
   -- quem ocupa a data vai sair dela nesta carga: a linha espera, e fica com o evento que já era o dela
   perform teste.zera();
   perform teste.carrega(jsonb_build_array(teste.linha(1, sd), teste.linha(1, '{"link": "https://exemplo.com/b"}')));
