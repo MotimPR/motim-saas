@@ -333,6 +333,12 @@ DE_REDE = [
     ("Connection reset by 140.82.112.3 port 22", "a conexão com o github.com caiu"),
     ("kex_exchange_identification: Connection closed by remote host", "a conexão com o github.com caiu"),
     ("fatal: the remote end hung up unexpectedly", "a conexão com o github.com caiu"),
+    # A queda com o download já começado: cada texto sozinho, porque o que vem junto muda com o ponto da queda.
+    ("Connection to github.com closed by remote host.\nfatal: Could not read from remote repository.",
+     "a conexão com o github.com caiu"),
+    ("fetch-pack: unexpected disconnect while reading sideband packet\nfatal: protocol error: bad pack header",
+     "a conexão com o github.com caiu"),
+    ("fatal: early EOF\nfatal: unpack-objects failed", "a conexão com o github.com caiu"),
 ]
 
 
@@ -372,6 +378,8 @@ def test_falha_de_rede_que_nao_passa_para_na_ultima_tentativa(tmp_path: Path, es
     # A recusa do GitHub que também derruba a conexão: vale a causa dela, que vem antes na lista.
     "fatal: remote error: upload-pack: not our ref " + COMMIT + "\nfatal: the remote end hung up unexpectedly",
     "Host key verification failed.\nfatal: Could not read from remote repository.",
+    "git@github.com: Permission denied (publickey).\nConnection to github.com closed by remote host.",
+    "fatal: remote error: upload-pack: not our ref " + COMMIT + "\nfetch-pack: unexpected disconnect\nfatal: early EOF",
     "error: qualquer outra coisa",
     "",
 ])
@@ -396,7 +404,8 @@ def test_so_o_fetch_e_tentado_de_novo(tmp_path: Path, esperas, passo: str):
 @pytest.mark.parametrize("passo", ["init", "fetch", "checkout", "rev-parse"])
 @pytest.mark.parametrize("interrupcao", [KeyboardInterrupt, SystemExit, RecursionError])
 def test_interrupcao_no_meio_da_busca_nao_deixa_chave_nem_cadastro(tmp_path: Path, passo: str, interrupcao):
-    # Cancelar o job no meio da busca: nem a pasta do cadastro, já com os arquivos no checkout, nem a da chave.
+    # A interrupção que chega ao Python no meio da busca: nem a pasta do cadastro, já com os arquivos no checkout, nem a
+    # da chave.
     destino, git = tmp_path / "temp" / "geo-cadastro", GitFalso(levanta={passo: interrupcao()})
     with pytest.raises(interrupcao):
         alfinete.buscar(Alfinete(REPOSITORIO, COMMIT), CHAVE, destino, git=git, ambiente={})
@@ -536,6 +545,49 @@ def test_com_o_git_de_verdade_a_sequencia_busca_um_commit_que_nao_e_a_ponta(tmp_
     outro = tmp_path / "temp" / "outro"
     with pytest.raises(ErroAlfinete, match="não foi buscado"):
         alfinete.buscar(Alfinete(REPOSITORIO, OUTRO_COMMIT), CHAVE, outro, git=git_local, ambiente=os.environ)
+    assert [p.name for p in destino.parent.iterdir()] == ["geo-cadastro"]
+
+
+@pytest.mark.skipif(_GIT is None, reason="sem git")
+def test_a_trava_do_fetch_morto_pelo_prazo_nao_para_a_tentativa_seguinte(tmp_path: Path, esperas):
+    """O git morto no meio do download deixa ``.git/shallow.lock``, e o git de verdade recusa o fetch que a encontra.
+
+    A primeira tentativa só deixa a trava e devolve o que o prazo devolve; a segunda é o git de verdade.
+    """
+    origem = tmp_path / "origem"
+    origem.mkdir()
+
+    def no_origem(*argumentos: str) -> str:
+        feito = subprocess.run([_GIT, "-C", str(origem), "-c", "user.name=Teste", "-c", "user.email=teste@example.com",
+                                "-c", "commit.gpgsign=false", *argumentos], capture_output=True, text=True, check=True)
+        return feito.stdout.strip()
+
+    no_origem("init", "--quiet", "--initial-branch=main")
+    for nome, texto in _arquivos_do_cadastro(("cajarana",)).items():
+        (origem / nome).write_text(texto, encoding="utf-8")
+    no_origem("add", "-A")
+    no_origem("commit", "--quiet", "-m", "primeiro")
+    commit = no_origem("rev-parse", "HEAD")
+    destino, buscas = tmp_path / "temp" / "geo-cadastro", []
+
+    def git_local(argumentos, ambiente):
+        trocados = [origem.as_uri() if a == f"git@github.com:{REPOSITORIO}.git" else a for a in argumentos]
+        if "fetch" not in argumentos:
+            return alfinete._git_do_sistema(trocados, ambiente)
+        if not buscas:
+            (destino / ".git" / "shallow.lock").write_text("", encoding="utf-8")
+            # O git de verdade para na trava: é o que a tentativa seguinte veria sem a limpeza.
+            codigo, _, avisos = alfinete._git_do_sistema(trocados, ambiente)
+            assert codigo == 128 and "shallow.lock" in avisos, avisos
+            buscas.append(124)
+            return 124, "", "connection timed out"
+        codigo, saida, avisos = alfinete._git_do_sistema(trocados, ambiente)
+        buscas.append(codigo)
+        return codigo, saida, avisos
+
+    assert alfinete.buscar(Alfinete(REPOSITORIO, commit), CHAVE, destino, git=git_local, ambiente=os.environ) == 2
+    assert buscas == [124, 0] and esperas == [5]
+    assert sorted(p.name for p in destino.iterdir()) == ["cadastro.toml", "cajarana.toml"]
     assert [p.name for p in destino.parent.iterdir()] == ["geo-cadastro"]
 
 
