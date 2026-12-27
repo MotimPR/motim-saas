@@ -94,6 +94,10 @@ do $c$ declare f text := ''; q text; s text; p text; begin perform teste.zera();
   end loop;
   f := f || teste.v(teste.carrega('[]', true, 'ana@motim.cc') = '42501' and teste.carrega('[]', true, 'anon') = '42501', 'a conta logada ou o anon carrega');
   f := f || teste.v(teste.faz('bia@motim.cc', $q$select nome || ' ' || versao from eventos.listar_contas()$q$) = 'Conta 1 ' || teste.versao(1), 'o membro não lê a conta com a versão');
+  -- a do porta-voz chama a do clipping, que também recusa: aqui se confere que ela não depende disso
+  select string_agg(p.proname, ',') into s from pg_proc p where p.pronamespace = 'eventos'::regnamespace and has_function_privilege('authenticated', p.oid, 'execute')
+     and p.prosrc not like '%perform eventos.exigir_membro();%';
+  f := f || teste.v(s is null, 'rota que não confere o acesso ela mesma: ' || s);
   perform teste.anota('a3', f);
 end $c$;
 
@@ -220,6 +224,8 @@ do $c$ declare f text := ''; s text; begin perform teste.zera();
   perform teste.confere(1);
   s := teste.disse(teste.carrega(teste.linha(1, '{"quem_atende": "Pessoa B"}')));
   f := f || teste.v(s = 'atualizada mudaram quem_atende' and teste.conferida(1) = 'Ana Exemplo', 'troca na lista, perfil conferido: ' || s);
+  s := teste.disse(teste.carrega(teste.linha(1, '{"quem_atende": "Pessoa E"}')));
+  f := f || teste.v(s = 'atualizada mudaram quem_atende', 'a troca feita pela carga não prende a seguinte: ' || s);
   perform teste.muda(1, '{"quem_atende": "Pessoa C"}');
   s := teste.disse(teste.carrega(jsonb_build_array(teste.linha(1), teste.linha(2, '{"escopo": "Novo"}'))));
   f := f || teste.v(s = 'mantida mantidos quem_atende, atualizada mudaram escopo mantidos quem_atende', 'depois da pessoa: ' || s);
@@ -249,6 +255,7 @@ do $c$ declare f text := ''; s text; x text; begin perform teste.zera();
   perform teste.carrega(teste.linha(1));
   s := teste.muda(1, '{"setores": ["Saúde", "IA e dados", "Saúde"], "cidades": [" Natal/RN ", "natal/rn", "Olinda/PE"], "concorrentes": ["Rival  B", "Rival A", "rival b"], "escopo": " Uma\nlinha "}');
   f := f || teste.v(s = 'ok' and teste.perfil(1) @> '{"setores": ["IA e dados", "Saúde"], "cidades": ["Natal/RN", "Olinda/PE"], "concorrentes": ["Rival B", "Rival A"], "escopo": "Uma linha"}', s || ' gravou: ' || teste.perfil(1)::text);
+  f := f || teste.v(teste.perfil(1) -> 'concorrentes' = '["Rival B", "Rival A"]' and teste.perfil(1) -> 'setores' = '["IA e dados", "Saúde"]', 'as listas fora de ordem: ' || teste.perfil(1)::text);
   foreach x in array array['cidades = ''{Natal}''', 'cidades = ''{Natal/XX}''', 'cidades = ''{"Natal /RN"}''', 'cidades = ''{/RN}''', 'cidades = ''{}''', 'cidades = array[null]', 'setores = ''{}''', 'setores = array[null]', 'setores = ''{SaaS}''',
       'concorrentes = ''{""}''', 'concorrentes = ''{" A"}''', 'concorrentes = array[repeat(''a'', 121)]', 'concorrentes = array_fill(''A''::text, array[51])', 'escopo = ''''', 'escopo = '' a''', 'escopo = repeat(''a'', 1001)',
       'quem_atende = repeat(''a'', 121)', 'quem_atende = ''a ''', 'setor_na_ficha = '' a''', 'renovacao = ''2207-01-01''', 'renovacao = ''infinity''', 'setores = null', 'conferido_por = null'] loop
@@ -281,6 +288,14 @@ do $c$ declare f text := ''; s text; p jsonb; begin perform teste.zera();
   f := f || teste.v(s = 'ok' and teste.conferida(1) = 'bia@motim.cc', 'quem não tem nome no Google fica com o e-mail: ' || teste.conferida(1));
   s := teste.confere(2);
   f := f || teste.v(s = '23514' and teste.conferida(2) = 'ninguém', 'confirmou sem setor: ' || s);
+  p := to_jsonb(teste.versao(2));
+  begin
+    perform teste.sou('ana@motim.cc');
+    perform eventos.conferir_conta('conta-2', (p #>> '{}')::bigint);
+  exception when others then s := sqlerrm;
+  end;
+  perform teste.dono();
+  f := f || teste.v(s = 'eventos: a conta precisa de pelo menos um setor', 'a recusa sem setor não diz o motivo: ' || s);
   s := teste.faz('ana@motim.cc', $q$select eventos.conferir_conta('conta-9', 1)$q$);
   f := f || teste.v(s = 'P0002', 'conta inexistente: ' || s);
   perform teste.anota('d1', f);
@@ -312,7 +327,7 @@ do $c$ declare f text := ''; s text; v bigint; p jsonb; begin perform teste.zera
   p := teste.perfil(1);
   s := teste.muda(1, '{"escopo": "Da Ana"}', p_versao => v) || ' ' || teste.muda(1, '{"cidades": ["Natal/RN"]}', p_versao => v) || ' ' || teste.muda(1, '{"quem_atende": "Ana"}', p_versao => v) || ' ' || teste.confere(1, p_versao => v);
   f := f || teste.v(s = 'PT409 PT409 PT409 PT409' and teste.perfil(1) = p and teste.conferida(1) = 'bia@motim.cc', 'gravou por cima: ' || s);
-  s := teste.faz('ana@motim.cc', format('select string_agg(m.por_email || (m.campos - %L::text[])::text, %L) from eventos.listar_mudancas_da_conta(%L, %s) m', '{conferido_em,conferido_por,conferido_por_nome}', '|', 'conta-1', v));
+  s := teste.faz('ana@motim.cc', format('select string_agg(coalesce(m.por_email, ''carga'') || (m.campos - %L::text[])::text, %L) from eventos.listar_mudancas_da_conta(%L, %s) m', '{conferido_em,conferido_por,conferido_por_nome}', '|', 'conta-1', v));
   f := f || teste.v(s = 'bia@motim.cc{"escopo": {"de": "Assessoria de imprensa. Não cobre eventos", "para": "Da Bia"}, "renovacao": {"de": "2027-05-10", "para": null}}', 'o que mudou: ' || s);
   s := teste.muda(1, '{"escopo": "Da Ana"}');
   f := f || teste.v(s = 'ok' and teste.perfil(1) ->> 'escopo' = 'Da Ana', 'com a versão nova: ' || s);
