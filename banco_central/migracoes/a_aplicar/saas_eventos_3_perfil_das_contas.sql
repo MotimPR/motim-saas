@@ -55,19 +55,23 @@
 --   4. Corrigir a conta, só nas marcas conferidas, uma vez para cada grafia, da mais longa para a mais curta, ou a curta deixa o sobrenome para
 --      trás. O <achado> é o texto como está na linha, com o apóstrofo dobrado. Quem conferiu vira 'removido', e não nulo: nulo só nesse campo a
 --      contas_conferido recusa, e nulo nos três devolveria a conta a rascunho, e a carga gravaria por cima. Quem não tem nome no cadastro
---      confere com o e-mail, e por isso o e-mail também é uma grafia, aqui e no passo 5:
+--      confere com o e-mail, e por isso o e-mail também é uma grafia, aqui e no passo 5. A cidade de mesmo nome fica:
 --        update eventos.contas set quem_atende = nullif(quem_atende, '<achado>'), escopo = replace(escopo, '<achado>', 'removido'),
+--               setor_na_ficha = replace(setor_na_ficha, '<achado>', 'removido'), concorrentes = nullif(array_remove(concorrentes, '<achado>'), '{}'),
 --               conferido_por_nome = case conferido_por_nome when '<achado>' then 'removido' else conferido_por_nome end
 --         where marca in (<marcas conferidas>);
 --   5. O passo 4 deixou o nome antigo na história: repetir a busca do passo 2, conferir as linhas novas e trocar só nas que são dela, na mesma
 --      ordem de grafias. No jsonb, o <achado> leva \" no lugar de cada aspa e \\ no de cada barra; no motivo, vai como a pessoa o escreve.
 --      A <troca> é removido. Quando o nome é o valor inteiro, levar as aspas de fora nos dois, "Vitória" por "removido", com elas: sem elas,
---      o "Vitória/ES" da mesma linha também mudaria. Depois do commit não há como desfazer:
+--      o "Vitória/ES" da mesma linha também mudaria. Quando a mesma linha tem o nome no meio de uma frase e também numa cidade ou no nome de
+--      outra pessoa, o replace pega os dois: aqui e no passo 4, editar esse texto à mão. Tabela sem nenhum id conferido: pular o comando,
+--      porque "in ()" é erro de sintaxe e aborta a transação. Depois do commit não há como desfazer:
 --        update eventos.contas_mudancas set campos = replace(campos::text, '<achado no jsonb>', '<troca>')::jsonb where id in (<ids conferidos>);
 --        update eventos.porta_vozes_mudancas set campos = replace(campos::text, '<achado no jsonb>', '<troca>')::jsonb where id in (<ids conferidos>);
 --        update eventos.contas_cargas set motivo = replace(motivo, '<achado>', 'removido') where id in (<ids conferidos>);
 --   6. Tirar o e-mail de quem mudou, também da história dos eventos, que é da saas_eventos_1. Vira 'removido', porque nulo quer dizer que não foi
---      uma pessoa. Os uuids em por e conferido_por ficam: são a chave do cadastro de acesso, e sozinhos não dizem quem é:
+--      uma pessoa. Os uuids em por e conferido_por ficam: são a chave do cadastro de acesso, e sozinhos não dizem quem é. O <e-mail> vai
+--      em minúsculas, como as rotas o gravam: com maiúscula, a troca não acha linha nenhuma e não avisa:
 --        update eventos.contas_mudancas set por_email = 'removido' where por_email = '<e-mail>';
 --        update eventos.porta_vozes_mudancas set por_email = 'removido' where por_email = '<e-mail>';
 --        update eventos.mudancas set por_email = 'removido' where por_email = '<e-mail>';

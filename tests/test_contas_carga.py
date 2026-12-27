@@ -236,6 +236,7 @@ def test_conta_sem_dizer_se_saiu_para_a_carga(tmp_path):
     ([ALFA], "conta,quem atende\nConta Alfa,Pessoa A\n", "faltam as colunas"),
     ([ALFA], "conta;quem atende;quem atende\nConta Alfa;Pessoa A;Pessoa B\n", "atendimento.csv: coluna repetida"),
     ([ALFA], "conta;quem atende;;conta\nConta Alfa;Pessoa A;;Conta Beta\n", "atendimento.csv: coluna repetida"),
+    ([ALFA], "conta;quem atende;;\nConta;Alfa;Pessoa A;\n", "atendimento.csv, linha 2: sem conta ou com número de colunas errado"),
     ([ALFA], 'conta;quem atende\nConta Alfa;"Pessoa A\nConta Beta;Pessoa B"\n', "linha 3: quebra de linha dentro do campo"),
     ([ALFA], "conta;quem atende\nConta Alfa\n", "linha 2: sem conta ou com número de colunas errado"),
     ([ALFA], "conta;quem atende\n;Pessoa A\n", "linha 2: sem conta"),
@@ -288,6 +289,27 @@ def test_saida_que_fecha_diz_se_pode_ter_gravado(tmp_path, quebra, codigo, aviso
                   transporte=BancoFalso([{}], [{}], [{"em": "igual"}]), dormir=lambda s: None)
     assert achado == codigo and aviso in erro.getvalue()
     assert saida.closed  # aberta, o Python tentaria esvaziar de novo ao terminar, e o código viraria 120
+
+
+def test_saida_e_erro_no_mesmo_cano_fechado_nao_mudam_o_codigo(tmp_path):
+    """Com ``--gravar > log 2>&1``, dizer o erro também falha."""
+    class Cano(io.StringIO):
+        def write(self, texto):
+            if "gravado, igual" in texto:
+                raise BrokenPipeError("cano fechado")
+            return super().write(texto)
+
+    (tmp_path / "c.json").write_text(json.dumps([BETA]), encoding="utf-8")
+    (tmp_path / "a.csv").write_text("conta;quem atende\n", encoding="utf-8")
+
+    class Erro(io.StringIO):
+        def write(self, texto):
+            raise BrokenPipeError("cano fechado")
+
+    saida, erro = Cano(), Erro()
+    achado = main(["carregar", "--contas", str(tmp_path / "c.json"), "--atendimento", str(tmp_path / "a.csv"), "--gravar"], ambiente=AMBIENTE, saida=saida, erro=erro,
+                  transporte=BancoFalso([{}], [{}], [{"em": "igual"}]), dormir=lambda s: None)
+    assert achado == 3 and saida.closed and erro.closed
 
 
 def test_nome_que_a_saida_nao_sabe_escrever_nao_derruba_a_carga(tmp_path):

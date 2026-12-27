@@ -92,16 +92,17 @@ def _ler_atendimento(caminho: Path) -> dict[str, tuple[str, str]]:
     """``{conta sem caixa: (conta, quem atende)}``."""
     with caminho.open(encoding="utf-8-sig", newline="") as arquivo:
         leitor = csv.DictReader(arquivo, delimiter=";", strict=True)
-        colunas = leitor.fieldnames or []
+        # O Excel salva também as colunas vazias do fim: cada uma leva um número, e tem de vir sem nada
+        leitor.fieldnames = colunas = [c if c.strip() else n for n, c in enumerate(leitor.fieldnames or [])]
         if not {"conta", "quem atende"} <= set(colunas):
             raise ErroArquivo(f"{caminho.name}: faltam as colunas conta e quem atende, separadas por ponto e vírgula")
-        com_nome = [c for c in colunas if c.strip()]  # o Excel salva também as colunas vazias do fim
-        if len(set(com_nome)) < len(com_nome):
+        if len(set(colunas)) < len(colunas):
             raise ErroArquivo(f"{caminho.name}: coluna repetida")
         lista: dict[str, tuple[str, str]] = {}
         for linha in leitor:
             conta, pessoa = linha["conta"], linha["quem atende"]
-            if any(linha.get(None, ())) or not _chave(conta or "") or pessoa is None:
+            sem_nome = [*linha.get(None, ()), *(v or "" for c, v in linha.items() if isinstance(c, int))]
+            if "".join(sem_nome).strip() or not _chave(conta or "") or pessoa is None:
                 raise ErroArquivo(f"{caminho.name}, linha {leitor.line_num}: sem conta ou com número de colunas errado")
             if len((conta + pessoa).splitlines()) > 1:
                 raise ErroArquivo(f"{caminho.name}, linha {leitor.line_num}: quebra de linha dentro do campo. Confira as aspas")
@@ -250,11 +251,16 @@ def _carregar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte:
             print("conferido: a mesma carga de novo não muda nada", file=saida)
         saida.flush()
     except (ErroApi, OSError) as exc:  # OSError: a saída fechou ou o disco encheu, e o relatório não saiu inteiro
+        # Fechado, o Python não tenta de novo ao terminar: falharia, e trocaria o código por 120
         if isinstance(exc, OSError):
             with contextlib.suppress(OSError):
-                saida.close()  # senão o Python tenta de novo ao terminar, falha, e troca o código por 120
-        print(f"erro: {exc}", file=erro)
-        print("a carga pode ter sido gravada. Confira com --no-banco" if pediu else "nada foi gravado", file=erro)
+                saida.close()
+        try:
+            print(f"erro: {exc}", file=erro)
+            print("a carga pode ter sido gravada. Confira com --no-banco" if pediu else "nada foi gravado", file=erro, flush=True)
+        except OSError:  # com 2>&1, o cano é o mesmo
+            with contextlib.suppress(OSError):
+                erro.close()
         return SAIDA_GRAVOU_OU_NAO_SE_SABE if pediu else SAIDA_FALHA
     return SAIDA_OK
 

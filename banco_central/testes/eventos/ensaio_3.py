@@ -297,8 +297,12 @@ M = [
       for x in ("contas_mudancas", "porta_vozes_mudancas")),
     ("a receita da LGPD troca em toda a contas_cargas", "e2", None, "'<achado>', 'removido') where id in (<ids conferidos>);", "'<achado>', 'removido');"),
     ("a receita da LGPD deixa o nome que o porta-voz já teve", "e2", None, f"eventos.porta_vozes_mudancas{TROCA}", "eventos.porta_vozes_mudancas set campos = campos"),
-    *((f"a receita da LGPD deixa o e-mail na {x}", "e2", None, f"eventos.{x}{SEM_EMAIL}", f"eventos.{x} set por_email = por_email;")
-      for x in ("contas_mudancas", "porta_vozes_mudancas", "mudancas")),
+    *((f"a receita da LGPD {dano} na {x}", "e2", None, f"eventos.{x}{SEM_EMAIL}", f"eventos.{x} set por_email = {troca};")
+      for x in ("contas_mudancas", "porta_vozes_mudancas", "mudancas")
+      for dano, troca in (("deixa o e-mail", "por_email"), ("tira o e-mail de todos", "'removido'"), ("anula o e-mail", "null where por_email = '<e-mail>'"))),
+    ("a receita da LGPD deixa o setor na ficha", "e2", None, "replace(setor_na_ficha, '<achado>', 'removido')", "setor_na_ficha"),
+    ("a receita da LGPD deixa os concorrentes", "e2", None, "nullif(array_remove(concorrentes, '<achado>'), '{}')", "concorrentes"),
+    ("a receita da LGPD deixa a lista vazia", "e2", None, "nullif(array_remove(concorrentes, '<achado>'), '{}')", "array_remove(concorrentes, '<achado>')"),
     ("a carga não espera a correção nem a outra carga", "x1", ROTA, "  lock table eventos.contas in exclusive mode;\n", ""),
     ("a carga não espera a correção aberta", "x2", ROTA, "in exclusive mode", "in share update exclusive mode"),
     ("a confirmação não espera a carga", "x3", TRAVAR, " for update;", ";"),
