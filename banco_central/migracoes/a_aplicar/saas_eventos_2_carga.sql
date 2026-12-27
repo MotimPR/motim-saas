@@ -53,7 +53,8 @@
 -- privilégio de tabela. As rotas da conta logada não mudam.
 --
 -- Tempo: a API corta em 8 s o comando de quem não tem limite próprio, e a base inteira passa disso. Por isso a rota traz o dela, de
--- 45 s, que o PostgREST aplica antes de chamar a função.
+-- 45 s, que o PostgREST aplica antes de chamar a função. E ela procura sempre pelo índice (enable_seqscan = off): depois de uma
+-- simulação, o vacuum anota as tabelas como vazias, e o banco escolheria ler a tabela inteira a cada linha e guardaria esse plano.
 --
 -- Aplicar numa transação só (apply_migration do Supabase, ou psql -1 -v ON_ERROR_STOP=1). A carga pela API pede o esquema eventos
 -- nos "Exposed schemas".
@@ -339,7 +340,7 @@ end $$;
 -- 2. A rota ----------------------------------------------------------------------------------------------------------
 
 create function eventos.carregar_eventos(p_eventos jsonb, p_gravar boolean default false) returns jsonb
-language plpgsql volatile security definer set search_path = pg_catalog, pg_temp set statement_timeout = '45s' as $$
+language plpgsql volatile security definer set search_path = pg_catalog, pg_temp set statement_timeout = '45s' set enable_seqscan = off as $$
 declare
   v_saida jsonb := '{"novo": [], "atualizado": [], "igual": [], "mantido": [], "excluido": [], "repetido": [], "recusado": []}';
   v_dados jsonb; i int; r record; v_estado text; v_regra text;

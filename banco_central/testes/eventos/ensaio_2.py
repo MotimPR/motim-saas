@@ -130,6 +130,7 @@ M = [
     ("a rota sem security definer", "a2", ROTA, " security definer", ""),
     ("a rota sem search_path", "a2", ROTA, SEARCH, ""),
     ("a rota sem limite de tempo próprio", "a2", ROTA, " set statement_timeout = '45s'", ""),
+    ("a rota pode ler a tabela inteira a cada linha", "a2", ROTA, " set enable_seqscan = off", ""),
     ("a peça de uma linha sem search_path", "a2", UM, SEARCH, ""),
     ("a service_role não entra no esquema", "a2", None, "grant usage on schema eventos to service_role;", ""),
     ("a service_role não executa a rota", "a2", None, "grant execute on function eventos.carregar_eventos(jsonb, boolean) to service_role;", ""),
