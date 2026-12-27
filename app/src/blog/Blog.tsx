@@ -3,7 +3,7 @@ import "./blog.css";
 import type { IndiceDoSite } from "./checagem/regras.mjs";
 import { AbrirTexto } from "./Escrever";
 import type { Ficha, FonteDoBlog, TextoDaLista } from "./fonteBlog";
-import { esquecer, paradas, type Guardada, type GuardadaDaFicha } from "./guardadas";
+import { esquecer, esquecerAsGravadas, paradas, type Guardada, type GuardadaDaFicha } from "./guardadas";
 import { Lista } from "./Lista";
 import { Falha, preencher } from "./pecas";
 import { TelaDaFicha } from "./TelaDaFicha";
@@ -35,7 +35,7 @@ export default function Blog({ fonte }: { fonte: FonteDoBlog }) {
     setErro("");
     try {
       // Sem o índice dá para escrever e salvar; só a checagem fica parada, e a tela diz isso.
-      const [textos, fichas, indice] = await Promise.all([fonte.listarTextos(), fonte.listarFichas(), fonte.lerIndice().catch(() => null)]);
+      const [textos, fichas, indice] = await Promise.all([fonte.listarTextos(), fonte.listarFichas(), fonte.lerIndice().catch(() => null), esquecerAsGravadas(fonte)]);
       if (esta === vez.current) setDados({ textos, fichas: fichas.filter((f) => !f.fechada_em), indice });
     } catch (e) {
       if (esta === vez.current) setErro(fraseDoErro(e));

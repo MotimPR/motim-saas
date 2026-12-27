@@ -89,6 +89,19 @@ describe("sair do texto com mudança por salvar", () => {
     expect(fechar()).toBe(true);
   });
 
+  it("a gravação chegou ao banco e só a resposta se perdeu: o aviso some assim que a tela consegue ler o banco", async () => {
+    const { banco } = await abrir(RASCUNHO);
+    const gravar = banco.salvarRascunho;
+    vi.spyOn(banco, "salvarRascunho").mockImplementation(async (...a) => (await gravar(...a), Promise.reject(new ErroDeGravacao("rede"))));
+    vi.spyOn(banco, "lerTexto").mockRejectedValueOnce(new ErroDeLeitura("rede"));
+    escrever(T.escrever.titulo, MEU);
+    clicar(T.escrever.voltar);
+    expect((await screen.findByRole("alert")).textContent).toContain(MEU);
+    irPara("/blog");
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(guardadas()).toEqual([]);
+  });
+
   it("reabrir logo depois de sair espera a gravação da saída", async () => {
     const { banco, id } = await abrir(RASCUNHO);
     const gravar = banco.salvarRascunho;
@@ -146,6 +159,21 @@ describe("trocar o texto inteiro", () => {
     await waitFor(async () => expect((await banco.lerTexto(id)).versao.titulo).toBe(MEU));
     await waitFor(() => expect(screen.queryByText(T.escrever.conflito)).toBeNull());
   });
+
+  it.each(["a leitura do banco", "a gravação da troca"])("voltar à versão dela falha (%s): tentar de novo repete a troca", async (onde) => {
+    const { banco, id } = await conflito();
+    clicar(T.escrever.conflito_dela);
+    const voltar = await screen.findByRole("button", { name: T.versoes.voltar });
+    const gravar = banco.salvarRascunho;
+    if (onde === "a leitura do banco") vi.spyOn(banco, "lerTexto").mockRejectedValueOnce(new ErroDeLeitura("rede"));
+    else vi.spyOn(banco, "salvarRascunho").mockImplementationOnce(gravar).mockRejectedValueOnce(new ErroDeGravacao("rede"));
+    fireEvent.click(voltar);
+    fireEvent.click(await screen.findByRole("button", { name: T.tentar_de_novo }));
+    await waitFor(() => expect((screen.getByLabelText(T.escrever.titulo) as HTMLInputElement).value).toBe(DELA));
+    expect((await banco.lerTexto(id)).versao.titulo).toBe(DELA);
+    expect((await titulos(banco, id)).filter((t) => t === MEU)).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByText(T.escrever.conflito)).toBeNull());
+  });
 });
 
 it("de um texto direto para outro pelo histórico: cada um com o seu conteúdo", async () => {
@@ -186,6 +214,30 @@ describe("ficha", () => {
     await screen.findByRole("table");
     await pausa();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("o que foi escrito durante a gravação, antes de sair, continua guardado e volta para a mesma ficha", async () => {
+    const banco = await nova();
+    const antes = (await banco.listarFichas()).length;
+    const salvar = banco.salvarFicha;
+    let soltar = () => {};
+    vi.spyOn(banco, "salvarFicha").mockImplementationOnce(async (...a) => (await new Promise<void>((ok) => (soltar = ok)), salvar(...a)));
+    escrever(F.titulo_provisorio, "Primeira escrita");
+    clicar(F.salvar);
+    escrever(F.titulo_provisorio, "Segunda escrita");
+    clicar(F.voltar);
+    await screen.findByRole("alert");
+    await act(async () => soltar());
+    await pausa();
+    expect(screen.getByRole("alert").textContent).toContain("Segunda escrita");
+    clicar(G.abrir_ficha);
+    await screen.findByRole("heading", { name: F.titulo });
+    clicar(F.salvar);
+    await screen.findByText(new RegExp(F.salva));
+    const fichas = await banco.listarFichas();
+    expect(fichas).toHaveLength(antes + 1);
+    expect(fichas.at(-1)!.titulo_provisorio).toBe("Segunda escrita");
+    expect(guardadas()).toEqual([]);
   });
 
   it("sair sem mexer não avisa", async () => {

@@ -55,12 +55,16 @@ function emLinha(n: Node): string {
   if (n.localName === "img") return imagemEmHtml(n);
   if (n.localName === "strong" || n.localName === "em") return dentro.trim() ? `<${n.localName}>${dentro}</${n.localName}>` : dentro;
   if (n.localName === "a") {
-    const href = enderecoDeLink(n.getAttribute("href") ?? "");
-    const rel = (n.getAttribute("rel") ?? "").split(/\s+/).filter((r) => RELS.includes(r)).join(" ");
-    if (!href || !dentro.trim()) return dentro;
-    return `<a href="${noAtributo(href)}"${rel ? ` rel="${rel}"` : ""}>${dentro}</a>`;
+    const link = aberturaDoLink(n);
+    return link && dentro.trim() ? `${link}${dentro}</a>` : dentro;
   }
   return dentro;
+}
+/** O <a> com o endereço e as marcas que o site aceita; vazio quando o endereço não serve. */
+function aberturaDoLink(a: Element): string {
+  const href = enderecoDeLink(a.getAttribute("href") ?? "");
+  const rel = (a.getAttribute("rel") ?? "").split(/\s+/).filter((r) => RELS.includes(r)).join(" ");
+  return href && `<a href="${noAtributo(href)}"${rel ? ` rel="${rel}"` : ""}>`;
 }
 function imagemEmHtml(e: Element): string {
   const src = e.getAttribute("src") ?? "";
@@ -117,9 +121,9 @@ function bloco(e: Element): string[] {
     const embrulho = midia?.closest("a");
     const alvo = midia ? (midia.localName === "img" ? imagemEmHtml(midia) : bloco(midia)[0]) : "";
     if (!alvo) return legenda ? blocosDe(legenda) : [];
-    const href = embrulho && e.contains(embrulho) ? enderecoDeLink(embrulho.getAttribute("href") ?? "") : "";
+    const link = embrulho && e.contains(embrulho) ? aberturaDoLink(embrulho) : "";
     const texto = legenda ? dentroDe(legenda) : "";
-    return [`<figure>\n${href ? `<a href="${noAtributo(href)}">\n${alvo}\n</a>` : alvo}\n${texto ? `<figcaption>${texto}</figcaption>\n` : ""}</figure>`];
+    return [`<figure>\n${link ? `${link}\n${alvo}\n</a>` : alvo}\n${texto ? `<figcaption>${texto}</figcaption>\n` : ""}</figure>`];
   }
   return blocosDe(e); // div, section e o que mais vier: fica o que está dentro
 }
@@ -139,12 +143,13 @@ function tabela(e: Element): string[] {
   return [`<table>\n${cabeca ? `<thead>${emHtml(linhas[0]!)}</thead>\n` : ""}${corpo.length ? `<tbody>\n${corpo.join("\n")}\n</tbody>\n` : ""}</table>`];
 }
 
-/** O HTML do arquivo como o editor o lê: sem a quebra de linha entre blocos, e com o link da imagem guardado nela. */
+/** O HTML do arquivo como o editor o lê: sem a quebra de linha entre blocos, e com o link da imagem, e as marcas dele, guardados nela. */
 export function paraOEditor(html: string): string {
   const corpo = abrir(html);
   for (const img of corpo.querySelectorAll("a img")) {
     const a = img.closest("a")!;
     img.setAttribute("data-href", a.getAttribute("href") ?? "");
+    if (a.hasAttribute("rel")) img.setAttribute("data-rel", a.getAttribute("rel")!);
     if (!a.textContent?.trim()) a.replaceWith(...a.childNodes);
   }
   return serializarParaLeitura(corpo);
