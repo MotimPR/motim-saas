@@ -612,6 +612,7 @@ describe("quando a pessoa anda mais rápido que o banco", () => {
     await abrir({ ...bancoDeEventos(BASE), incluir: () => Promise.reject(new ErroDeGravacao("x", "23514")) }, "/porta-vozes/novo");
     digitar("Nome do evento", "Seminário Delta");
     digitar("Página do evento", "https://exemplo.test/delta");
+    digitar("Começa em", "2027-05-05");
     await clicar(T.formulario.gravar_incluir);
     expect((await screen.findByRole("alert")).textContent).toContain(T.erros.regra);
   });
