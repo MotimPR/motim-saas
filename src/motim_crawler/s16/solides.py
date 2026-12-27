@@ -22,6 +22,7 @@ from motim_crawler.s10.cliente import BLOQUEADA, LIDA, REDIRECIONADA, ClienteFee
 # Controle e meio emoji viram espaço: com um só, o lote.json não é escrito ou o Postgres recusa o lote inteiro
 _SUJO = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 _CAMPOS = ("id", "titulo", "empresa", "local", "publicado_em", "link_candidatura")
+_DIA = re.compile(r"20[0-9]{2}-[01][0-9]-[0-3][0-9]")
 
 
 def post_urllib(requisicao: Requisicao, corpo: bytes) -> RespostaPagina:
@@ -56,8 +57,14 @@ class Leitura:
     """O que a rodada leu. situacao: lida, recusou (403 ou 429) ou falhou; só a lida diz que uma vaga saiu do ar."""
     situacao: str = "lida"
     detalhe: str = ""
-    vagas: dict[tuple[str, str], dict] = field(default_factory=dict)  # por id e link: o mesmo id em duas empresas são duas vagas
+    vagas: dict[tuple[str, ...], dict] = field(default_factory=dict)  # pela _chave
     termos: list[Termo] = field(default_factory=list)
+
+
+def _chave(v: dict) -> tuple[str, ...]:
+    """O número e o link: o mesmo número em duas empresas são duas vagas. Sem link, só a vaga inteira diz qual ela é."""
+    link = v["link_candidatura"].split("?")[0]
+    return (v["id"], link) if link else tuple(v.values())
 
 
 def cabem(total: int, paginas: int, lidas: int, por_pagina: int) -> int:
@@ -112,6 +119,7 @@ class Solides:
 
         Com tudo lido, a leitura incompleta também é falhou: as vagas que vieram entram no lote, e nenhum sinal encerra."""
         saida, limite = Leitura(), (hoje - timedelta(days=dias)).isoformat()
+        por_termo: list[set[tuple[str, ...]]] = []
         try:
             self._chama("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
                                        "clientInfo": {"name": NOME_ROBO, "version": __version__}})
@@ -123,6 +131,8 @@ class Solides:
                         raise _Parou("falhou", "teto de páginas de um termo")
                     r = self._chama("tools/call", {"name": "buscar_vagas", "arguments": {"title": termo, "take": self._por_pagina, "page": pagina}})
                     try:
+                        if r.get("isError"):
+                            raise _Parou("falhou", "o serviço respondeu com erro")
                         bloco = json.loads(r["content"][0]["text"])
                         # O maior total visto: uma página que diga menos não encurta a busca
                         paginas, total = max(paginas, int(bloco["total_paginas"])), max(total, int(bloco["total_vagas"]))
@@ -133,25 +143,31 @@ class Solides:
                         raise _Parou("falhou", "resposta fora do formato") from None
                     if not lidas and pagina < paginas:
                         raise _Parou("falhou", "página vazia no meio da busca")
-                    novas = {(v["id"], v["link_candidatura"].split("?")[0]): v for v in lidas}
+                    novas = {_chave(v): v for v in lidas}
                     saida.vagas.update(novas)
                     vieram, recebidas = vieram + len(lidas), recebidas | novas.keys()
                     datas = [v["publicado_em"][:10] for v in lidas]
-                    # Só para antes do fim se a página veio mesmo em ordem de data, e a última já passou do prazo.
-                    if datas and all(datas) and datas == sorted(datas, reverse=True) and datas[-1] < limite:
+                    # Só para antes do fim se todas as datas são ano-mês-dia, a página veio mesmo em ordem, e a última já passou do prazo.
+                    if datas and all(map(_DIA.fullmatch, datas)) and datas == sorted(datas, reverse=True) and datas[-1] < limite:
                         no_prazo = True
                         break
                 saida.termos.append(Termo(termo, pagina, len(recebidas), cabem(total, paginas, pagina, self._por_pagina), total,
                                           vieram - len(recebidas), no_prazo))
+                por_termo.append(recebidas)
             if not saida.vagas:
                 raise _Parou("falhou", "a busca inteira voltou vazia")
-            for t in saida.termos:  # o nome do termo é da nossa configuração, não da resposta
+            for t, dele in zip(saida.termos, por_termo, strict=True):  # o nome do termo é da nossa configuração, não da resposta
                 if t.esperadas - t.recebidas > self._falta_maxima * t.esperadas:
                     raise _Parou("falhou", f"leitura incompleta em '{t.termo}'")
                 # Com o acento que o termo tem: a busca pode não achar "midias" quando se pede "mídias"
                 no_titulo = re.compile(rf"\b{re.escape(t.termo)}\b", re.I)
-                if not t.anunciadas and any(no_titulo.search(v["titulo"]) for v in saida.vagas.values()):
+                com_ele = {k: v["publicado_em"][:10] for k, v in saida.vagas.items() if no_titulo.search(v["titulo"])}
+                if not t.anunciadas and com_ele:
                     raise _Parou("falhou", f"'{t.termo}' voltou vazio, e outra busca trouxe vaga com ele no título")
+                # A busca que parou no prazo só responde pelas vagas de dentro dele
+                faltam = sum(k not in dele and (not t.no_prazo or bool(_DIA.fullmatch(dia)) and dia >= limite) for k, dia in com_ele.items())
+                if faltam > self._falta_maxima * (t.recebidas + faltam):
+                    raise _Parou("falhou", f"'{t.termo}' veio incompleto: outra busca trouxe vaga com ele no título")
         except _Parou as exc:
             saida.situacao, saida.detalhe = exc.args
         return saida

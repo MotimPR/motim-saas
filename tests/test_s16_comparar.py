@@ -35,7 +35,7 @@ def roda(tmp_path, capsys):
 
 def test_separa_a_vaga_que_acabou_da_que_a_leitura_perdeu(roda, tmp_path):
     antes = lote("2026-12-24", vaga(1), vaga(2), vaga(3, publicada="2026-09-26"), vaga(4, "outra"), vaga(5, "torta"), vaga(6, titulo="Contador"), vaga(7, titulo="Redator"))
-    depois = lote("2026-12-31", vaga(1), vaga(40, "outra"), vaga(50, titulo="Jornalista", publicada="2026-12-28"), vaga(51, titulo="Copywriter", publicada="2026-12-10"),
+    depois = lote("2026-12-31", vaga(1), vaga(40, "outra", publicada="2026-12-28"), vaga(50, titulo="Jornalista", publicada="2026-12-28"), vaga(51, titulo="Copywriter", publicada="2026-12-10"),
                   vaga(52, titulo="Copywriter", publicada="2026-12-24", cidade="Londrina"), tortas=["torta"])
     codigo, linhas, tela = roda(antes, depois, "--saida", str(tmp_path / "s"))
     assert codigo == 0 and linhas["Vagas no lote"] == "7 na primeira, 5 na segunda" and linhas["Nas duas"] == "1"
@@ -46,6 +46,53 @@ def test_separa_a_vaga_que_acabou_da_que_a_leitura_perdeu(roda, tmp_path):
     assert not any(x in tela for x in ("inventada", "Inventada", "outra-", "https:", "Analista"))
     conferir = (tmp_path / "s/conferir.txt").read_text(encoding="utf-8").splitlines()
     assert conferir[:3] == ["# sumiram", vaga(2)["link"], vaga(7)["link"]] and conferir[3:] == ["# publicadas antes e só na segunda", vaga(51)["link"]]
+
+
+def contas(linhas):
+    """Cada vaga da primeira ou está nas duas ou saiu por um motivo; cada uma da segunda ou está nas duas ou veio por um."""
+    def n(campo):
+        return int(linhas[campo].split(".")[0])
+    a, d = (int(x.split()[0]) for x in linhas["Vagas no lote"].split(", "))
+    motivos = [n(c) for c in linhas if c.startswith("Sumiram")]
+    voltas, novas, antigas = n("Sumiram, republicada com outro número"), n("Novas"), n("Só na segunda, mas publicadas antes da primeira")
+    assert (a, d) == (n("Nas duas") + sum(motivos), n("Nas duas") + voltas + novas + antigas)
+    return n("Sumiram sem motivo conhecido"), voltas, novas, antigas
+
+
+def sem_data(numero):
+    return {k: v for k, v in vaga(numero).items() if k != "publicada_em"}
+
+
+@pytest.mark.parametrize(("antes", "depois", "esperado", "sumiram"), [
+    # De duas iguais que saíram, uma voltou: falta uma, e não dá para saber qual das duas
+    ([vaga(1), vaga(2)], [vaga(3, publicada="2026-12-28")], (1, 1, 0, 0), [1, 2]),
+    ([vaga(1), vaga(2)], [vaga(3, publicada="2026-12-28"), vaga(4, publicada="2026-12-29")], (0, 2, 0, 0), []),
+    # Saiu uma e vieram duas iguais: a segunda é vaga nova
+    ([vaga(1)], [vaga(3, publicada="2026-12-28"), vaga(4, publicada="2026-12-29")], (0, 1, 1, 0), []),
+    # Publicada no dia da primeira leitura, ou sem data, pode ter voltado; antes dela, já estava no ar
+    ([vaga(1)], [vaga(3, publicada="2026-12-24")], (0, 1, 0, 0), []), ([vaga(1)], [sem_data(3)], (0, 1, 0, 0), []),
+    ([vaga(1)], [vaga(3, publicada="2026-12-23")], (1, 0, 0, 1), [1]),
+    ([sem_data(1)], [vaga(3, publicada="2026-12-28")], (0, 1, 0, 0), []), ([sem_data(1)], [], (1, 0, 0, 0), [1]),
+    # No último dia do prazo ainda vale; a que saiu pelo prazo não gasta a volta da outra
+    ([vaga(1, publicada="2026-10-02")], [vaga(3, publicada="2026-12-28")], (0, 1, 0, 0), []),
+    ([vaga(1, publicada="2026-09-26"), vaga(2)], [vaga(3, publicada="2026-12-28")], (0, 1, 0, 0), []),
+    # Outra cidade, outro título ou outra empresa é outra vaga
+    ([vaga(1)], [vaga(3, publicada="2026-12-28", cidade="Londrina"), vaga(4, publicada="2026-12-28", titulo="Redator"), vaga(5, "outra", publicada="2026-12-28")], (1, 0, 3, 0), [1]),
+    # A dúvida de um par não leva o link de outro
+    ([vaga(1), vaga(2), vaga(6, "outra")], [vaga(3, publicada="2026-12-28"), vaga(7, "outra", publicada="2026-12-28")], (1, 2, 0, 0), [1, 2]),
+])
+def test_cada_volta_explica_uma_saida_so(antes, depois, esperado, sumiram, roda, tmp_path):
+    _, linhas, _ = roda(lote("2026-12-24", *antes), lote("2026-12-31", *depois), "--saida", str(tmp_path / "s"))
+    assert contas(linhas) == esperado
+    conferir = (tmp_path / "s/conferir.txt").read_text(encoding="utf-8").splitlines()
+    assert conferir[1:conferir.index("# publicadas antes e só na segunda")] == [vaga(n)["link"] for n in sumiram]
+
+
+def test_vaga_que_sobra_num_termo_nao_cobre_a_que_falta_em_outro(roda):
+    def termos(*pares):
+        return {"termos": [leitura(r, e, 0, 0)["termos"][0] | {"termo": str(n)} for n, (r, e) in enumerate(pares)]}
+    _, linhas, _ = roda(lote("2026-12-24", vaga(1), **termos((1400, 1372), (72, 100))), lote("2026-12-31", vaga(1), **termos((95, 100), (98, 100))))
+    assert linhas["Faltaram nas páginas lidas"] == "28 na primeira, 7 na segunda"
 
 
 def test_mostra_repetidas_faltas_e_o_outro_dominio(roda):
