@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { X509Certificate } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { ambienteDoBanco, banco, literal } from "../banco.mjs";
 import { Falha, semConteudo } from "../falha.mjs";
 import { baixarImagem, conferirNoAr, paraEndereco } from "../no-ar.mjs";
 import { aplicarLink, caminhoDoPost, camposDoArquivo, faltaNaPagina, imagensDoPost, montarArquivo } from "../post.mjs";
-import { conferirPrevia, semAtalhos, site } from "../site.mjs";
+import { conferirPrevia, site, soArquivosDoSite } from "../site.mjs";
 import { antigo, arquivo, git, montar, pagina, PNG, sha256 } from "./apoio.mjs";
 
 const falha = (etapa) => (e) => e instanceof Falha && e.etapa === etapa;
@@ -90,9 +91,14 @@ test("literal: aspas, barra, dois-pontos e quebra de linha entram como texto", (
   assert.throws(() => literal(1.5));
 });
 
-test("a senha do banco vai pelo ambiente, e a conexão pede TLS", () => {
+test("a senha do banco vai pelo ambiente, e a conexão confere o certificado da Supabase", () => {
   const e = ambienteDoBanco("postgresql://blog_publicador.projeto:s%40nha@pooler.test:5432/postgres");
-  assert.deepEqual([e.PGUSER, e.PGPASSWORD, e.PGHOST, e.PGSSLMODE], ["blog_publicador.projeto", "s@nha", "pooler.test", "require"]);
+  assert.deepEqual([e.PGUSER, e.PGPASSWORD, e.PGHOST, e.PGSSLMODE], ["blog_publicador.projeto", "s@nha", "pooler.test", "verify-full"]);
+  const raiz = new X509Certificate(readFileSync(e.PGSSLROOTCERT));
+  assert.equal(raiz.fingerprint256, "80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA");
+  assert.ok(Date.parse(raiz.validTo) > Date.now() + 90 * 86400_000, "a raiz vence em menos de 90 dias: baixe a nova no painel da Supabase");
+  // o endereço não afrouxa a conferência; só o banco do ensaio, na própria máquina, dispensa
+  assert.deepEqual(["pooler.test", "localhost"].map((h) => ambienteDoBanco(`postgresql://u:s@${h}/x?sslmode=disable`).PGSSLMODE), ["verify-full", "disable"]);
   for (const ruim of ["https://x.test/", "postgresql://so-servidor/"]) assert.throws(() => ambienteDoBanco(ruim));
   assert.throws(() => banco("postgresql://u:segredo@h.test/x", ["comando-que-nao-existe"]).estado(), (x) => x.code === "sem_conexao" && !String(x.stack).includes("segredo"));
 });
@@ -112,10 +118,10 @@ test("a prévia não sai aberta aos buscadores, com Tag Manager nem com atalho",
     certo(); por(f, t);
     assert.throws(() => conferirPrevia(dist), (e) => e.code === code, f);
   }
-  semAtalhos(dist);
+  soArquivosDoSite(dist);
   mkdirSync(join(dist, "alvo"));
   symlinkSync(join(dist, "alvo"), join(dist, "atalho"), "junction");
-  assert.throws(() => semAtalhos(dist), (e) => e.code === "atalho_no_site_gerado");
+  assert.throws(() => soArquivosDoSite(dist), (e) => e.code === "item_estranho_no_site_gerado");
   rmSync(dist, { recursive: true, force: true });
 });
 
@@ -129,5 +135,62 @@ test("gravar recusa caminho fora do blog e mudança que ninguém pediu", () => {
   s.escrever("package.json", "{}");
   assert.throws(() => s.gravar(["src/data/posts/texto-um.json"], "x"), (e) => e.code === "mudanca_inesperada");
   assert.equal(git(m.origem, "log", "--format=%s", "main"), "site");
+  m.apagar();
+});
+
+test("recusa pasta de controle no que sai do container, e a prévia leva só os arquivos do site", () => {
+  const m = montar({ "texto-um": POST });
+  const s = site({ origem: m.origem, trabalho: m.trabalho, dizer: () => {} });
+  s.baixar();
+  const dist = join(m.pasta, "dist"), rodou = join(m.pasta, "rodou").replaceAll("\\", "/");
+  const por = (c, t) => (mkdirSync(dirname(join(dist, c)), { recursive: true }), writeFileSync(join(dist, c), t, { mode: 0o755 }));
+  const gancho = `#!/bin/sh\ntouch "${rodou}"\n`;
+  const topoDaPrevia = () => git(m.origem, "rev-parse", "publicar-previa");
+  const antes = topoDaPrevia();
+  for (const pedaco of [{ ".git/hooks/pre-push": gancho, ".git/hooks/pre-commit": gancho }, { ".git/config": `[core]\n\tfsmonitor = "touch '${rodou}'"\n` }, { "blog/.GIT/config": "" }, { "blog/.git": "gitdir: ../fora\n" }]) {
+    rmSync(dist, { recursive: true, force: true });
+    por("index.html", "<p>novo</p>");
+    for (const [c, t] of Object.entries(pedaco)) por(c, t);
+    assert.throws(() => s.publicarPrevia(dist, s.topo()), (e) => e.code === "item_estranho_no_site_gerado", Object.keys(pedaco)[0]);
+  }
+  assert.deepEqual([topoDaPrevia(), existsSync(rodou)], [antes, false]);
+
+  // o caminho certo: a prévia fica com os arquivos do dist e mais nada
+  rmSync(dist, { recursive: true, force: true });
+  por("index.html", "<p>novo</p>"); por(".htaccess", "x"); por(".gitignore", "*\n");
+  assert.deepEqual(s.publicarPrevia(dist, s.topo()).sort(), [".gitignore", ".htaccess", "index.html"]);
+  assert.deepEqual(git(m.origem, "ls-tree", "-r", "--name-only", "publicar-previa").split("\n").sort(), [".gitignore", ".htaccess", "index.html"]);
+  assert.equal(git(m.origem, "rev-parse", "publicar-previa~1"), antes, "histórico em linha, sem force");
+  for (const g of ["pre-push", "post-commit"]) writeFileSync(join(s.clone, ".git/hooks", g), gancho, { mode: 0o755 });
+  s.escrever("src/data/posts/texto-um.json", arquivo({ ...POST, titulo: "Outro" }));
+  assert.equal(s.gravar(["src/data/posts/texto-um.json"], "x"), git(m.origem, "rev-parse", "main"));
+  assert.equal(existsSync(rodou), false);
+  m.apagar();
+});
+
+test("envio que chegou com a resposta perdida: a main diz que o commit está lá", () => {
+  const m = montar({ "texto-um": POST });
+  const s = site({ origem: m.origem, trabalho: m.trabalho, pausa: 1, dizer: () => {} });
+  s.baixar();
+  const recebe = join(m.pasta, "recebe.sh").replaceAll("\\", "/");
+  writeFileSync(recebe, 'git receive-pack "$@"\nexit 1\n');
+  git(s.clone, "config", "remote.origin.receivepack", `sh '${recebe}'`);
+  s.escrever("src/data/posts/texto-um.json", arquivo({ ...POST, titulo: "Outro" }));
+  assert.equal(s.gravar(["src/data/posts/texto-um.json"], "x"), git(m.origem, "rev-parse", "main"));
+  m.apagar();
+});
+
+test("a prévia não volta a uma main mais antiga do que a que alguém já publicou", () => {
+  const m = montar({ "texto-um": POST });
+  const s = site({ origem: m.origem, trabalho: m.trabalho, dizer: () => {} });
+  s.baixar();
+  const antiga = s.topo(), nova = m.mexer("src/outro.txt", "x\n");
+  const previa = m.previaDeFora(nova);
+  const dist = join(m.pasta, "dist");
+  mkdirSync(dist);
+  writeFileSync(join(dist, "index.html"), "<p>oi</p>");
+  assert.throws(() => s.publicarPrevia(dist, antiga), (e) => e.code === "previa_mais_nova");
+  assert.equal(git(m.origem, "rev-parse", "publicar-previa"), previa);
+  assert.deepEqual(s.publicarPrevia(dist, nova), ["index.html"]);
   m.apagar();
 });

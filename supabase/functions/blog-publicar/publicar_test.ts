@@ -56,6 +56,15 @@ Deno.test("sem nada na fila, não chama o robô", async () => {
   igual([r.corpo, r.pedidos.length], [{ chamado: false }, 1]);
 });
 
+Deno.test("muitas imagens: assina e guarda em lotes de até 200, sem perder nenhuma", async () => {
+  const imagens = Array.from({ length: 450 }, (_, n) => ({ id: n + 1, objeto: `7/${String(n).padStart(64, "0")}.png` }));
+  const r = await rodar({ ...tudoCerto, preparar_publicacao: { corpo: { chamar: true, imagens } } });
+  const nome = (p: { url: string }) => p.url.split("/").pop();
+  igual(r.pedidos.filter((p) => nome(p) === "blog-imagens").map((p) => (p.corpo as { paths: string[] }).paths.length), [200, 200, 50]);
+  igual(r.pedidos.filter((p) => nome(p) === "blog-imagens").flatMap((p) => (p.corpo as { paths: string[] }).paths), imagens.map((i) => i.objeto));
+  igual([r.status, nome(r.pedidos.at(-1)!)], [200, "dispatches"]);
+});
+
 Deno.test("imagem sem assinatura não segura os outros textos", async () => {
   const r = await rodar({ ...tudoCerto, "blog-imagens": { corpo: [{ error: "sumiu", path: OBJETO, signedURL: null }] } });
   igual([r.status, r.pedidos.map((p) => p.url.split("/").pop())], [200, ["preparar_publicacao", "blog-imagens", "dispatches"]]);

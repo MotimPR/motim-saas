@@ -10,7 +10,7 @@ const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 /** A imagem do Storage, pelo link assinado que veio do banco. Os bytes têm de ser os que o banco registrou. */
 export async function baixarImagem(imagem, storage, buscar = fetch) {
-  if (!imagem.baixar) throw new Falha("imagem", "O acesso do robô a uma imagem deste texto venceu. Peça a publicação de novo.");
+  if (!imagem.baixar) throw new Falha("imagem", "O acesso do robô a uma imagem deste texto venceu, ou ainda não tinha sido criado. Peça a publicação de novo.");
   if (!/^\/object\/sign\/blog-imagens\/[0-9]+\/[0-9a-f]{64}\.[a-z]+\?token=[\w.-]+$/.test(imagem.baixar)) throw new Falha("imagem", "O link de uma imagem está fora do formato.");
   for (let vez = 1; ; vez++) {
     try {

@@ -1,6 +1,6 @@
 // O post: do banco para o arquivo do site, e do arquivo para o banco. Só contas, sem rede e sem disco.
 import { blocos, imagens, links, semEntidades, texto } from "../app/src/blog/checagem/html.mjs";
-import { checarTexto } from "../app/src/blog/checar.ts";
+import { checarTexto, defeitosDoLink } from "../app/src/blog/checar.ts";
 import { Falha } from "./falha.mjs";
 
 // [no arquivo do site, no banco], na ordem em que o site escreve.
@@ -18,15 +18,17 @@ export const caminhoDoPost = (endereco) => {
   return `src/data/posts/${endereco}.json`;
 };
 
-/** O arquivo do post. Com o arquivo que já está no site, a ordem dos campos fica e só muda o que mudou. */
+/** O arquivo do post. Com o arquivo que já está no site, a ordem dos campos fica e só muda o que mudou.
+ * A data e a hora de publicação de um texto que já está lá são as do site: alguém pode tê-las corrigido direto no arquivo. */
 export function montarArquivo(post, atual) {
   const antes = atual ? JSON.parse(atual) : {};
   const conhecidos = new Map(CAMPOS);
   const estranho = Object.keys(antes).find((k) => !conhecidos.has(k));
   if (estranho) throw new Falha("campo_desconhecido", `O arquivo deste texto no site tem um campo que o SaaS não conhece (${estranho.slice(0, 40)}). Nada foi gravado.`);
+  const valores = atual ? { ...post, publicado: antes.publicado, hora: antes.hora } : post;
   const novo = {};
   for (const chave of [...Object.keys(antes), ...CAMPOS.map(([c]) => c).filter((c) => !(c in antes))]) {
-    const valor = post[conhecidos.get(chave)];
+    const valor = valores[conhecidos.get(chave)];
     if (!vazio(valor)) novo[chave] = chave === "faq" ? valor.map((f) => ({ pergunta: f.pergunta, resposta: f.resposta })) : valor;
     else if (SEMPRE.has(chave)) novo[chave] = "";
   }
@@ -61,7 +63,7 @@ export function checarPost(pedido, arquivoAtual, indice, hoje) {
   const noAr = arquivoAtual ? { ...vazios, ...camposDoArquivo(arquivoAtual), relacao_comercial: checagem.relacao_no_ar } : null;
   const barra = queBarram(checarTexto({ ...post, relacao_comercial: checagem.relacao_comercial }, pedido.modo, {
     aberto: {
-      texto: { endereco: pedido.endereco, situacao: noAr ? "no_ar" : "rascunho", publicado: post.publicado, hora: post.hora, atualizado: noAr?.atualizado ?? null },
+      texto: { endereco: pedido.endereco, situacao: noAr ? "no_ar" : "rascunho", publicado: (noAr ?? post).publicado, hora: (noAr ?? post).hora, atualizado: noAr?.atualizado ?? null },
       ficha: checagem.tipo_texto ? { tipo_texto: checagem.tipo_texto } : null,
       imagens: registradas,
       autorizacoes: checagem.autor_ok ? [{ autor: post.autor }] : [],
@@ -79,16 +81,8 @@ const vazios = Object.fromEntries(CAMPOS.map(([, b]) => [b, null]));
 
 /** O texto de origem, já com a troca: não pode ganhar nenhum defeito que não tinha. */
 export function checarOrigem(endereco, antes, depois, indice, destino, hoje) {
-  const [noAr, campos] = [antes, depois].map((a) => ({ ...vazios, ...camposDoArquivo(a), relacao_comercial: null }));
-  const rota = `/blog/${destino.endereco}/`;
-  const comDestino = indice.posts.some((p) => p.slug === destino.endereco) ? indice : {
-    ...indice, rotas: [...indice.rotas, rota],
-    posts: [...indice.posts, { slug: destino.endereco, titulo: destino.titulo, tituloSeo: destino.titulo_seo ?? "", descricao: destino.descricao ?? "", publicado: hoje, atualizado: hoje, links: [] }],
-  };
-  const barra = queBarram(checarTexto(campos, "correcao", {
-    aberto: { texto: { endereco, situacao: "no_ar", publicado: noAr.publicado, hora: noAr.hora, atualizado: noAr.atualizado }, ficha: null, imagens: [], autorizacoes: campos.autor ? [{ autor: campos.autor }] : [] },
-    noAr, links: [], numeros: [], indice: comDestino, enderecos: new Map(), hoje,
-  }));
+  const [noAr, campos] = [antes, depois].map((a) => ({ ...vazios, ...camposDoArquivo(a) }));
+  const barra = defeitosDoLink({ ...noAr, endereco }, noAr, campos, destino, indice, hoje);
   if (barra.length) throw motivoDa(barra, "O link criaria um problema no texto de origem");
 }
 

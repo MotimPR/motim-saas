@@ -4,6 +4,7 @@
 // vai só "rode o workflow", sem nada do texto: o robô lê a fila no banco.
 
 export const DISPARO = "https://api.github.com/repos/MotimPR/motim-saas/actions/workflows/publicar-blog.yml/dispatches";
+const LOTE = 200; // o banco não guarda mais links do que isto numa chamada
 const VALE = 24 * 60 * 60; // segundos que o robô tem para baixar cada imagem
 
 export interface Meio {
@@ -49,11 +50,12 @@ export async function chamarORobo(m: Meio, registrar: (onde: string) => void): P
   try {
     const { chamar, imagens } = (await banco("preparar_publicacao", {})) as { chamar: boolean; imagens: { id: number; objeto: string }[] };
     if (!chamar) return { status: 200, corpo: { chamado: false } };
-    if (imagens.length) {
-      const r = await pedir(m, "storage", `${m.base}/storage/v1/object/sign/blog-imagens`, { expiresIn: VALE, paths: imagens.map((i) => i.objeto) }, comLogin);
+    for (let n = 0; n < imagens.length; n += LOTE) {
+      const lote = imagens.slice(n, n + LOTE);
+      const r = await pedir(m, "storage", `${m.base}/storage/v1/object/sign/blog-imagens`, { expiresIn: VALE, paths: lote.map((i) => i.objeto) }, comLogin);
       const assinados = new Map(((await r.json()) as { path: string; signedURL: string | null }[]).map((a) => [a.path, a.signedURL]));
       // Imagem que não deu para assinar fica sem link: o robô diz qual texto parou por causa dela, e os outros seguem.
-      const links = imagens.flatMap((i) => (assinados.get(i.objeto) ? [{ id: i.id, caminho: assinados.get(i.objeto) }] : []));
+      const links = lote.flatMap((i) => (assinados.get(i.objeto) ? [{ id: i.id, caminho: assinados.get(i.objeto) }] : []));
       if (links.length) await banco("guardar_links_de_imagem", { p_links: links });
     }
     if (!m.token) throw new Parou(503, "não deu para chamar o robô", "sem token");

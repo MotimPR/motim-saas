@@ -62,7 +62,11 @@ function modelo(posts) {
   for (const [nome, codigo] of Object.entries(GERAR)) por(`scripts/${nome}.mjs`, codigo);
   git(semente, "add", "--all");
   git(semente, "commit", "--quiet", "-m", "site");
-  git(semente, "push", "--quiet", "origin", "main", "main:publicar-previa");
+  git(semente, "push", "--quiet", "origin", "main");
+  const base = git(semente, "rev-parse", "HEAD");
+  git(semente, "commit", "--quiet", "--allow-empty", "-m", `Site gerado a partir de ${base}`);
+  git(semente, "push", "--quiet", "origin", "HEAD:publicar-previa");
+  git(semente, "reset", "--quiet", "--hard", base);
   modelos.set(chave, pasta);
   return pasta;
 }
@@ -85,6 +89,14 @@ export function montar(posts) {
       git(semente, "push", "--quiet", "origin", "main");
       return git(semente, "rev-parse", "HEAD");
     },
+    /** Uma pessoa publicou a prévia a partir deste commit da main. */
+    previaDeFora(commit) {
+      git(semente, "fetch", "--quiet", "origin", "publicar-previa");
+      const previa = git(semente, "commit-tree", "FETCH_HEAD^{tree}", "-p", "FETCH_HEAD", "-m", `Site gerado a partir de ${commit}`);
+      git(semente, "push", "--quiet", "origin", `${previa}:refs/heads/publicar-previa`);
+      return previa;
+    },
+    naPrevia: (caminho) => git(origem, "show", `publicar-previa:${caminho}`),
     naMain: (caminho) => git(origem, "show", `main:${caminho}`) + "\n",
     sha: (slug, ref = "main") => git(origem, "rev-parse", `${ref}:src/data/posts/${slug}.json`),
     commits: () => git(origem, "log", "--format=%B%x1e", "main").split("\x1e").map((c) => c.trim()).filter(Boolean),
@@ -107,24 +119,25 @@ export const pedidoDe = (m, slug, mudar = {}, post = {}) => {
   };
 };
 
-export async function executar(m, { fila = [], publicando = [], conferir = [], textos, indiceEm = "x", semConfirmar = [], trocarPagina = (h) => h, aoConstruir = () => {}, noAr = {}, baixar, aoAcertar = () => ({ acao: "sha" }) } = {}) {
+export async function executar(m, { fila = [], publicando = [], conferir = [], textos, indiceEm = "x", semConfirmar = [], trocarPagina = (h) => h, aoConstruir = () => {}, noAr = {}, baixar, aoAcertar = () => ({ acao: "sha" }), aoConcluir = () => {} } = {}) {
   const chamadas = [], log = [], construidos = [];
   const abertos = [...fila], confirmar = [...semConfirmar];
+  let atual = null; // o pedido que esta execução pegou
   const anotar = (nome, resposta) => (...a) => (chamadas.push([nome, ...a]), typeof resposta === "function" ? resposta(...a) : resposta);
   const pedidos = new Map(fila.map((p) => [p.pedido, p]));
   const banco = {
     estado: () => ({
       textos: textos ?? Object.keys(m.noAr ?? {}).map((e, n) => ({ texto: n + 1, endereco: e, arquivo_sha: m.shasDoBanco?.[e] ?? m.sha(e), situacao: "no_ar", conferir: conferir.includes(e) })),
-      publicando: publicando.splice(0), sem_confirmar: confirmar, na_fila: abertos.length, commit_do_indice: indiceEm,
+      publicando: [...publicando.splice(0), ...(atual && !m.cancelado ? [{ pedido: atual.pedido, endereco: atual.endereco }] : [])], sem_confirmar: confirmar, na_fila: abertos.length, commit_do_indice: indiceEm,
     }),
-    pegarProximo: anotar("pegarProximo", () => { const p = abertos.shift(); return typeof p === "function" ? p() : p ?? null; }),
-    concluir: anotar("concluir", (id) => { const p = pedidos.get(id); if (p) confirmar.push({ pedido: id, endereco: p.endereco, origens: p.links_de_entrada.map((l) => l.de_endereco) }); }),
-    falhar: anotar("falhar"),
+    pegarProximo: anotar("pegarProximo", () => { const p = abertos.shift(); return (atual = typeof p === "function" ? p() : p ?? null); }),
+    concluir: anotar("concluir", (id) => { atual = null; aoConcluir(id); const p = pedidos.get(id); if (p) confirmar.push({ pedido: id, endereco: p.endereco, origens: p.links_de_entrada.map((l) => l.de_endereco) }); }),
+    falhar: anotar("falhar", () => { atual = null; }),
     acertar: anotar("acertar", aoAcertar),
     confirmar: anotar("confirmar", true),
     gravarIndice: anotar("gravarIndice"),
   };
-  const real = abrirSite({ origem: m.origem, trabalho: mkdtempSync(join(m.trabalho, "e-")), construtor: "local", dizer: (l) => log.push(l) });
+  const real = abrirSite({ origem: m.origem, trabalho: mkdtempSync(join(m.trabalho, "e-")), construtor: "local", pausa: 1, dizer: (l) => log.push(l) });
   const site = {
     ...real,
     construir() {
@@ -145,6 +158,8 @@ export async function executar(m, { fila = [], publicando = [], conferir = [], t
     if (nome in noAr) return new Response(noAr[nome], { headers: { "x-robots-tag": "noindex, nofollow" } });
     return new Response(git(m.origem, "show", `publicar-previa:${nome}`), { headers: { "x-robots-tag": "noindex, nofollow" } });
   };
+  m.log = log;
+  m.chamadas = chamadas;
   const certo = await rodar({ banco, site, execucao: "teste/1", storage: "https://storage.test", buscar, dizer: (l) => log.push(l), hoje: () => "2026-12-26", conferencia: { minutos: 0, pausa: 1 } });
   return { certo, chamadas, log: log.join("\n"), construidos, de: (nome) => chamadas.filter((c) => c[0] === nome).map((c) => c.slice(1)) };
 }

@@ -1,5 +1,7 @@
 // O robô inteiro, com git de verdade em pastas temporárias. O banco, o build do site e a prévia são simulados.
 import assert from "node:assert/strict";
+import { renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, test as um } from "node:test";
 import { antigo, arquivo, executar, git, montar, pedidoDe, PNG, sha256 } from "./apoio.mjs";
 
@@ -150,6 +152,85 @@ test("a prévia não ficou igual: o pedido segue sem confirmação, com aviso", 
   assert.equal(r.de("concluir").length, 1);
   assert.match(r.de("confirmar")[0][1], /ainda não apareceu/);
   assert.equal(r.certo, false);
+});
+
+test("texto mexido no repositório: o acerto também leva a mudança à prévia, mesmo com a fila vazia", async (t) => {
+  const m = site(t);
+  const commit = m.mexer(caminho("texto-um"), arquivo({ ...UM, corpo: "<p>Mexido no repositório.</p>" }));
+  const r = await executar(m, { indiceEm: commit });
+  assert.equal(r.certo, true, r.log);
+  assert.match(m.naPrevia("blog/texto-um/index.html"), /Mexido no repositório/);
+  assert.equal(git(m.origem, "log", "-1", "--format=%s", "publicar-previa"), `Site gerado a partir de ${commit}`);
+  const outra = await executar(m, { indiceEm: commit });
+  assert.equal(outra.construidos.length, 0, "a prévia já saiu desta main");
+});
+
+test("prévia mais nova que a deste robô: não volta atrás, e a execução seguinte gera da main nova e confirma o pedido", async (t) => {
+  const m = site(t);
+  const pedido = { pedido: 3, endereco: "texto-um", origens: [] };
+  let previa;
+  const r = await executar(m, { semConfirmar: [pedido], aoConstruir: () => { previa = m.previaDeFora(m.mexer(caminho("texto-dois"), arquivo({ ...DOIS, corpo: "<p>Texto dois mexido.</p>" }))); } });
+  assert.equal(git(m.origem, "rev-parse", "publicar-previa"), previa);
+  assert.match(r.log, /previa_mais_nova/);
+  assert.match(r.de("confirmar")[0][1], /Chame o robô de novo/);
+  assert.equal(r.certo, false);
+  const seguinte = await executar(m, { semConfirmar: [pedido] });
+  assert.equal(seguinte.certo, true, seguinte.log);
+  assert.deepEqual(seguinte.de("confirmar"), [[3, null]]);
+  assert.match(m.naPrevia("blog/texto-dois/index.html"), /Texto dois mexido/);
+});
+
+test("mudança do site fora do blog não gera a prévia sozinha", async (t) => {
+  const m = site(t);
+  const r = await executar(m, { indiceEm: m.mexer("src/outro.txt", "x\n") });
+  assert.equal(r.construidos.length, 0);
+});
+
+test("pedido cancelado enquanto o site era gerado: nada vai à main nem à prévia", async (t) => {
+  const m = site(t);
+  const antes = m.commits().length;
+  const r = await executar(m, { fila: [pedidoDe(m, "texto-um", {}, { corpo: CORRIGIDO })], aoConstruir: () => { m.cancelado = true; }, indiceEm: git(m.origem, "rev-parse", "main") });
+  assert.deepEqual([m.commits().length, r.de("concluir").length, r.de("falhar")[0][1]], [antes, 0, "cancelado"]);
+  assert.throws(() => m.naPrevia("blog/texto-um/index.html"));
+  assert.equal(r.certo, true);
+});
+
+test("pedido cancelado no instante do envio: o banco é acertado, a prévia sai e o próximo pedido anda", async (t) => {
+  const m = site(t);
+  const r = await executar(m, {
+    fila: [pedidoDe(m, "texto-um", { pedido: 1 }, { corpo: CORRIGIDO }), pedidoDe(m, "texto-dois", { pedido: 2 }, { corpo: "<p>Texto dois corrigido.</p>" })],
+    aoConcluir: (id) => { if (id === 1) { m.shasDoBanco = { "texto-um": "0".repeat(40) }; throw Object.assign(new Error("x"), { code: "MB072" }); } },
+  });
+  assert.equal(r.certo, true, r.log);
+  assert.deepEqual(r.de("concluir").map((c) => c[0]), [1, 2]);
+  assert.deepEqual(r.de("acertar").map((a) => [a[0], a[1].corpo, a[2]]), [["texto-um", CORRIGIDO, m.sha("texto-um")]]);
+  assert.match(m.naPrevia("blog/texto-um/index.html"), /Primeiro parágrafo corrigido/);
+  assert.deepEqual(r.de("confirmar"), [[2, null]]);
+});
+
+test("envio recusado pelo GitHub: um motivo só, sem gerar de novo, e a execução fica vermelha", async (t) => {
+  const m = site(t);
+  writeFileSync(join(m.origem, "hooks/pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const r = await executar(m, { fila: [pedidoDe(m, "texto-um", {}, { corpo: CORRIGIDO })], indiceEm: git(m.origem, "rev-parse", "main") });
+  assert.deepEqual([r.construidos.length, r.de("falhar").map((f) => f[1]), r.certo], [1, ["robo"], false]);
+  assert.match(r.log, /falhou em envio_recusado/);
+});
+
+test("data de publicação corrigida direto no site: a publicação seguinte não volta à do banco", async (t) => {
+  const m = site(t);
+  m.mexer(caminho("texto-um"), arquivo({ ...UM, publicado: "2024-01-15" }));
+  const r = await executar(m, { fila: [pedidoDe(m, "texto-um", {}, { corpo: CORRIGIDO, publicado: "2025-03-10", hora: "10:00" })] });
+  assert.equal(r.certo, true, `${r.log} ${JSON.stringify(r.de("falhar"))}`);
+  assert.equal(m.naMain(caminho("texto-um")), arquivo({ ...UM, publicado: "2024-01-15", corpo: CORRIGIDO }));
+});
+
+test("envio sem resposta: o pedido não é fechado como falha, porque pode estar no site", async (t) => {
+  const m = site(t);
+  m.shasDoBanco = { "texto-um": m.sha("texto-um"), "texto-dois": m.sha("texto-dois") }; // o repositório sai do ar no meio
+  const fila = [pedidoDe(m, "texto-um", { pedido: 4 }, { corpo: CORRIGIDO }), pedidoDe(m, "texto-dois", { pedido: 5 })];
+  await assert.rejects(executar(m, { fila, aoConstruir: () => renameSync(m.origem, `${m.origem}-fora`) }), (e) => e.code === "envio_sem_resposta");
+  assert.deepEqual(m.chamadas.map((c) => c[0]), ["pegarProximo"], "nem falhar, nem concluir, nem o pedido seguinte");
+  assert.match(m.log.join("\n"), /::warning::O pedido 4 pode ter chegado ao site/);
 });
 
 test("fila vazia e índice em dia: nada é gerado nem publicado", async (t) => {

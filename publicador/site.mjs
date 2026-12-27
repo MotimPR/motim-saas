@@ -10,6 +10,10 @@ import { caminhoDoPost } from "./post.mjs";
 
 const AUTOR = ["-c", "user.name=SaaS da MOTIM", "-c", "user.email=saas@motim.cc"];
 const PASTA = "src/data/posts/";
+const IMAGENS = "public/wp-content/uploads/";
+// O git do robô só roda o que o robô pede.
+const SEM_GANCHOS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // A imagem oficial do Node 24, pelo resumo: a etiqueta pode mudar de dono, o resumo não.
 const IMAGEM = process.env.IMAGEM_DO_NODE ?? "node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f";
 // O design system é público e o lockfile o pede por SSH: aqui ele vem por HTTPS, sem chave.
@@ -30,15 +34,23 @@ export function arquivosDe(pasta) {
   return readdirSync(pasta, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => relative(pasta, join(f.parentPath, f.name)).split(sep).join("/"));
 }
 
-export function site({ origem, token, trabalho, construtor = "docker", limite = 840, dizer = console.log }) {
+export function site({ origem, token, trabalho, construtor = "docker", limite = 840, dizer = console.log, pausa = 5_000 }) {
   const clone = join(trabalho, "site"), obra = join(trabalho, "obra"), pronto = join(trabalho, "pronto");
   const comToken = () => (token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `http.${origem}.extraheader`, GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` } : {});
 
   function git(pasta, args, { rede = false, bruto = false, aceitar = false } = {}) {
-    const r = spawnSync("git", ["-c", "core.autocrlf=false", "-c", "core.quotepath=false", "-c", "core.longpaths=true", ...args], { cwd: pasta, env: { ...basico(), ...(rede ? comToken() : {}) }, encoding: bruto ? "buffer" : "utf8", maxBuffer: 256e6, timeout: 300_000 });
+    const r = spawnSync("git", [...SEM_GANCHOS, "-c", "core.autocrlf=false", "-c", "core.quotepath=false", "-c", "core.longpaths=true", ...args], { cwd: pasta, env: { ...basico(), ...(rede ? comToken() : {}) }, encoding: bruto ? "buffer" : "utf8", maxBuffer: 256e6, timeout: 300_000 });
     if (aceitar) return r.status === 0;
-    if (r.error || r.status !== 0) throw Object.assign(new Error("git"), { code: `git_${args.find((a) => /^[a-z-]+$/.test(a))}` });
+    if (r.error || r.status !== 0) throw Object.assign(new Error("git"), { code: `git_${args.find((a) => /^[a-z][a-z-]*$/.test(a))}` });
     return bruto ? r.stdout : r.stdout.trimEnd();
+  }
+
+  /** O branch da prévia, só o git, sem os arquivos abertos. */
+  function baixarPrevia(...mais) {
+    rmSync(pronto, { recursive: true, force: true });
+    git(trabalho, ["clone", "--quiet", "--bare", "--depth", "1", ...mais, "--single-branch", "--branch", "publicar-previa", origem, pronto], { rede: true });
+    // o commit da main de que ela saiu
+    return git(trabalho, [`--git-dir=${pronto}`, "log", "-1", "--format=%s"]).match(/^Site gerado a partir de ([0-9a-f]{40,64})$/)?.[1];
   }
 
   const topo = () => git(clone, ["rev-parse", "HEAD"]);
@@ -58,7 +70,7 @@ export function site({ origem, token, trabalho, construtor = "docker", limite = 
     /** Endereço de cada post e o sha do arquivo dele no git. */
     posts(commit = "HEAD") {
       const linhas = git(clone, ["ls-tree", commit, PASTA]).split("\n").filter(Boolean);
-      return new Map(linhas.map((l) => l.match(/^\d+ blob ([0-9a-f]+)\t(.+)\.json$/)).filter(Boolean).map((m) => [m[2].slice(PASTA.length), m[1]]));
+      return new Map(linhas.map((l) => l.match(/^100\d{3} blob ([0-9a-f]+)\t(.+)\.json$/)).filter(Boolean).map((m) => [m[2].slice(PASTA.length), m[1]]));
     },
     /** Os pedidos que já estão na main: o commit de cada um e os links que levou. */
     pedidosGravados() {
@@ -100,7 +112,8 @@ export function site({ origem, token, trabalho, construtor = "docker", limite = 
         ? noContainer(obra, ["sh", "-c", roteiro], { variaveis: dentro, rede: true, segundos: limite })
         : spawnSync("sh", ["-c", roteiro], { cwd: obra, env: { ...basico(), ...dentro }, encoding: "utf8", maxBuffer: 64e6, timeout: limite * 1000 });
       dizer(`  geração do site: ${Math.round((Date.now() - comeco) / 1000)} s`);
-      const etapa = existsSync(join(obra, ".etapa")) ? Number(readFileSync(join(obra, ".etapa"), "utf8")) : 0;
+      const marca = join(obra, ".etapa");
+      const etapa = lstatSync(marca, { throwIfNoEntry: false })?.isFile() ? Number(readFileSync(marca, "utf8")) : 0;
       if (r.status !== 0 || etapa !== 5) {
         // A saída do build não vai ao log, que é público. O que a guarda apontou vai no motivo, que só o time lê.
         const apontou = etapa === 3 ? (r.stderr ?? "").split("erros:\n")[1]?.split("\n").slice(0, 3).map((l) => l.trim()).join("; ") : "";
@@ -111,14 +124,17 @@ export function site({ origem, token, trabalho, construtor = "docker", limite = 
         throw new Falha("build", `O site não ficou pronto com este texto: parou em ${nome}.${apontou ? ` ${apontou}` : ""}`.slice(0, 480));
       }
       const dist = join(obra, "dist");
-      semAtalhos(dist);
-      semAtalhos(join(obra, ".indice"));
+      soArquivosDoSite(dist);
+      soArquivosDoSite(join(obra, ".indice"));
       conferirPrevia(dist);
-      return { dist, indice: JSON.parse(readFileSync(join(obra, ".indice/indice.json"), "utf8")) };
+      const indice = JSON.parse(readFileSync(join(obra, ".indice/indice.json"), "utf8"));
+      if (!Array.isArray(indice?.rotas) || !Array.isArray(indice.posts)) throw Object.assign(new Error("indice"), { code: "indice" });
+      return { dist, indice };
     },
     /**
      * Grava na main. Só os caminhos pedidos podem ter mudado, e só os do blog. Devolve o commit, ou null se a main andou no
-     * meio: aí quem chamou recomeça da main nova.
+     * meio: aí quem chamou recomeça da main nova. O erro com "incerto" diz que o envio pode ter chegado: quem decide é a
+     * próxima execução, pela main.
      */
     gravar(caminhos, mensagem) {
       const fora = caminhos.find((c) => !/^src\/data\/posts\/[a-z0-9-]+\.json$/.test(c) && !/^public\/wp-content\/uploads\/20\d{2}\/\d{2}\/[a-z0-9-]+\.(jpg|png|webp|avif|gif)$/.test(c));
@@ -126,12 +142,26 @@ export function site({ origem, token, trabalho, construtor = "docker", limite = 
       git(clone, ["add", "--", ...caminhos]);
       const mudou = git(clone, ["status", "--porcelain", "-z"]).split("\0").filter(Boolean);
       if (!mudou.length || mudou.some((l) => !/^[AM] {2}/.test(l) || !caminhos.includes(l.slice(3)))) throw Object.assign(new Error("mudanca"), { code: "mudanca_inesperada" });
+      const antes = git(clone, ["rev-parse", "origin/main"]);
+      let recusado = false;
       git(clone, [...AUTOR, "commit", "--quiet", "--no-verify", "--message", mensagem]);
-      const commit = topo();
-      if (git(clone, ["push", "--quiet", "origin", "HEAD:refs/heads/main"], { rede: true, aceitar: true })) return commit;
-      // A resposta pode ter se perdido com o envio feito: quem diz é a main.
-      git(clone, ["fetch", "--quiet", "origin", "main"], { rede: true });
-      return git(clone, ["merge-base", "--is-ancestor", commit, "origin/main"], { aceitar: true }) ? commit : null;
+      try {
+        const commit = topo();
+        if (git(clone, ["push", "--quiet", "origin", "HEAD:refs/heads/main"], { rede: true, aceitar: true })) return commit;
+        // A resposta pode ter se perdido com o envio feito: quem diz é a main.
+        for (let vez = 1; vez <= 3; vez++) {
+          if (git(clone, ["fetch", "--quiet", "origin", "main"], { rede: true, aceitar: true })) {
+            if (!git(clone, ["rev-list", "-1", commit, "^origin/main"])) return commit;
+            if (git(clone, ["rev-parse", "origin/main"]) !== antes) return null;
+            recusado = true;
+            break;
+          }
+          dormir(pausa * vez);
+        }
+      } catch { /* cai no erro abaixo */ }
+      // A main está onde estava: quem recusou foi o GitHub, por uma regra ou uma permissão. Gerar de novo não resolve.
+      if (recusado) throw Object.assign(new Error("envio"), { code: "envio_recusado" });
+      throw Object.assign(new Error("envio"), { code: "envio_sem_resposta", incerto: true });
     },
     lerGerado: (dist, arquivo) => (existsSync(join(dist, arquivo)) ? readFileSync(join(dist, arquivo), "utf8") : ""),
     shaDe: (commit, endereco) => git(clone, ["rev-parse", `${commit}:${caminhoDoPost(endereco)}`]),
@@ -140,28 +170,38 @@ export function site({ origem, token, trabalho, construtor = "docker", limite = 
       if (!url) throw Object.assign(new Error("previa"), { code: "endereco_da_previa" });
       return url;
     },
+    /** O blog da main mudou depois da prévia que está no ar: um texto cancelado no meio que chegou ao site, por exemplo. */
+    previaAtrasada() {
+      const base = baixarPrevia("--filter=tree:0");
+      // Base que a main não tem também conta como atraso: o diff falha.
+      return !base || !git(clone, ["diff", "--quiet", base, "HEAD", "--", PASTA, IMAGENS], { aceitar: true });
+    },
     /** O dist no branch da prévia, como o publicar:previa do site faz. Devolve os arquivos que mudaram. */
     publicarPrevia(dist, commit) {
-      rmSync(pronto, { recursive: true, force: true });
-      git(trabalho, ["clone", "--quiet", "--depth", "1", "--single-branch", "--branch", "publicar-previa", origem, pronto], { rede: true });
-      for (const item of readdirSync(pronto)) if (item !== ".git") rmSync(join(pronto, item), { recursive: true, force: true });
-      cpSync(dist, pronto, { recursive: true });
-      git(pronto, ["add", "--all", "--force"]);
-      const mudou = git(pronto, ["diff", "--cached", "--name-only", "-z", "--diff-filter=AM"]).split("\0").filter(Boolean);
-      if (git(pronto, ["diff", "--cached", "--quiet"], { aceitar: true })) return [];
-      git(pronto, [...AUTOR, "commit", "--quiet", "--no-verify", "--message", `Site gerado a partir de ${commit}`]);
+      soArquivosDoSite(dist);
+      const base = baixarPrevia();
+      // Alguém publicou a prévia de uma main mais nova enquanto o robô gerava: enviar esta seria voltar atrás.
+      git(clone, ["fetch", "--quiet", "origin", "main"], { rede: true });
+      if (base && base !== commit && git(clone, ["merge-base", "--is-ancestor", commit, base], { aceitar: true })) throw Object.assign(new Error("previa"), { code: "previa_mais_nova" });
+      // O dist entra só como arquivos a gravar.
+      const previa = (args, opcoes) => git(trabalho, [`--git-dir=${pronto}`, `--work-tree=${dist}`, ...args], opcoes);
+      previa(["add", "--all", "--force"]);
+      const mudou = previa(["diff", "--cached", "--name-only", "-z", "--diff-filter=AM"]).split("\0").filter(Boolean);
+      // Mesmo sem arquivo mudado: a mensagem guarda de que commit da main a prévia saiu, e o envio acorda a hospedagem.
+      previa([...AUTOR, "commit", "--quiet", "--no-verify", "--allow-empty", "--message", `Site gerado a partir de ${commit}`]);
       // Sem --force: a Hostinger atualiza com git pull e precisa de histórico em linha.
-      git(pronto, ["push", "--quiet", "origin", "HEAD:refs/heads/publicar-previa"], { rede: true });
+      previa(["push", "--quiet", "origin", "HEAD:refs/heads/publicar-previa"], { rede: true });
       dizer(`  prévia enviada: ${mudou.length} arquivos mudaram`);
       return mudou;
     },
   };
 }
 
-/** O build roda código de terceiros. Um atalho no que ele entrega faria o robô ler, e publicar, um arquivo da máquina. */
-export function semAtalhos(pasta) {
-  if (lstatSync(pasta).isSymbolicLink() || readdirSync(pasta, { recursive: true, withFileTypes: true }).some((f) => !f.isFile() && !f.isDirectory()))
-    throw Object.assign(new Error("atalho"), { code: "atalho_no_site_gerado" });
+/** O build roda código de terceiros: o que ele entrega são só arquivos e pastas comuns, sem atalho e sem nada do git. */
+export function soArquivosDoSite(pasta) {
+  const ruim = (f) => (!f.isFile() && !f.isDirectory()) || f.name.toLowerCase() === ".git";
+  if (!lstatSync(pasta).isDirectory() || readdirSync(pasta, { recursive: true, withFileTypes: true }).some(ruim))
+    throw Object.assign(new Error("item"), { code: "item_estranho_no_site_gerado" });
 }
 
 /** A prévia não pode sair aberta aos buscadores nem com o Tag Manager ligado. As mesmas travas do publicar.mjs do site. */
