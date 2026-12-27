@@ -258,6 +258,31 @@ describe("US-01-ASSESSOR: o perfil", () => {
     expect(celulas("Empresa Beta")[3]).toBe(EU);
   });
 
+  it("AC4: na conta sem setor, trocar só quem atende grava, e mexer em mais alguma coisa pede o setor", async () => {
+    const fonte = await abrir(bancoDeContas([{ ...CONTAS[2]!, quem_atende: "Bruno Exemplo" }], {}, { nome: EU, email: "ana@motim.cc" }), "/porta-vozes/contas/gama/corrigir");
+    const corrigir = vi.spyOn(fonte, "corrigir");
+    await clicar(T.formulario.sou_eu);
+    escrever(T.campos.escopo, "Imprensa");
+    await clicar(T.formulario.gravar);
+    expect(texto()).toContain(T.perfil.sem_setor);
+    expect(corrigir).not.toHaveBeenCalled();
+    escrever(T.campos.escopo, "");
+    await clicar(T.formulario.gravar);
+    await waitFor(() => expect(dado(T.campos.quem_atende)).toBe(EU));
+    expect(corrigir.mock.calls).toEqual([["gama", 1, { quem_atende: EU }]]);
+    expect(screen.getByText(T.perfil.nao_conferido)).toBeTruthy();
+  });
+
+  it("AC5: tirar o setor e trocar quem atende também não grava", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    const corrigir = vi.spyOn(fonte, "corrigir");
+    await clicar(T.formulario.sou_eu);
+    await userEvent.click(setores(T.campos.setores).getByLabelText("Saúde"));
+    await clicar(T.formulario.gravar);
+    expect(texto()).toContain(T.perfil.sem_setor);
+    expect(corrigir).not.toHaveBeenCalled();
+  });
+
   it("AC5: sem setor nenhum, nada é gravado e a mensagem diz por quê", async () => {
     const fonte = await abrir(banco(), `${ALFA}/corrigir`);
     const corrigir = vi.spyOn(fonte, "corrigir");
@@ -320,14 +345,30 @@ describe("US-01-ASSESSOR: o perfil", () => {
     expect((await fonte.listar())[0]).toMatchObject({ quem_atende: "Colega Exemplo" });
   });
 
-  it("conflito sem conseguir ler o que mudou: nada gravado, o texto fica e a frase diz isso", async () => {
-    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
-    escrever(T.campos.escopo, "Meu texto");
-    fonte.outraPessoa("alfa", { escopo: "Texto dela" });
-    vi.spyOn(fonte, "listar").mockRejectedValueOnce(new ErroDeLeitura("x"));
-    await clicar(T.formulario.gravar);
-    await waitFor(() => expect(screen.getAllByRole("alert").map((a) => a.textContent).join()).toContain(T.erros.conflito_sem_leitura));
-    expect(screen.getByLabelText<HTMLTextAreaElement>(T.campos.escopo).value).toBe("Meu texto");
+  describe.each(["listar", "historico"] as const)("conflito em que a leitura de %s falha", (leitura) => {
+    it("na correção, o texto fica, e gravar de novo volta a mostrar o que mudou", async () => {
+      const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+      escrever(T.campos.escopo, "Meu texto");
+      fonte.outraPessoa("alfa", { escopo: "Texto dela" });
+      vi.spyOn(fonte, leitura).mockRejectedValueOnce(new ErroDeLeitura("x"));
+      await clicar(T.formulario.gravar);
+      expect((await screen.findByRole("alert")).textContent).toBe(T.erros.conflito_sem_leitura);
+      expect(screen.getByLabelText<HTMLTextAreaElement>(T.campos.escopo).value).toBe("Meu texto");
+      await clicar(T.formulario.gravar);
+      expect((await screen.findByRole("alert")).textContent).toContain("Escopo do contrato: de Imprensa para Texto dela");
+      expect((await fonte.listar())[0]).toMatchObject({ escopo: "Texto dela" });
+    });
+
+    it("na confirmação, o segundo clique não confirma o que a pessoa não viu", async () => {
+      const fonte = await abrir(banco(), ALFA);
+      fonte.outraPessoa("alfa", { quem_atende: "Colega Exemplo" });
+      vi.spyOn(fonte, leitura).mockRejectedValueOnce(new ErroDeLeitura("x"));
+      await clicar(T.perfil.confirmar);
+      expect((await screen.findByRole("alert")).textContent).toBe(T.erros.conflito_sem_leitura);
+      await clicar(T.perfil.confirmar);
+      expect((await screen.findByRole("alert")).textContent).toContain("Quem atende: de Ninguém indicado para Colega Exemplo");
+      expect((await fonte.listar())[0]).toMatchObject({ conferido_em: null });
+    });
   });
 
   it.each([

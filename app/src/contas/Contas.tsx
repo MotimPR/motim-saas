@@ -52,6 +52,23 @@ export function Contas({ fonte, eu }: { fonte: FonteDeContas; eu: string }) {
   const visita = useRef(0);
   useEffect(() => () => void visita.current++, [caminho]);
 
+  /** A conta como está agora e o que mudou nela. Se uma das duas leituras falha, a tela fica na versão que a pessoa leu: gravar de novo
+   * continua dando conflito, em vez de passar por cima de uma mudança que ninguém mostrou. */
+  const oQueHouve = async (conta: Conta): Promise<Conflito | null> => {
+    try {
+      // primeiro a conta, depois a história: uma gravação entre as duas aparece na história e volta a dar conflito
+      const lidas = conferirContas(await fonte.listar());
+      const mudancas = conferirHistorico(await fonte.historico(conta.marca, conta.versao));
+      const agora = lidas.find((c) => c.marca === conta.marca);
+      vez.current++; // a leitura mais nova é esta
+      setContas(lidas);
+      setFalha(null);
+      return agora ? new Conflito(agora, mudancas) : null;
+    } catch {
+      return null;
+    }
+  };
+
   /** Grava, relê e avisa. No conflito, lê o que mudou e entrega a quem pediu, que decide se grava de novo. */
   const gravar = async (conta: Conta, acao: () => Promise<number>, frase: string, para?: string) => {
     const esta = visita.current;
@@ -63,10 +80,7 @@ export function Contas({ fonte, eu }: { fonte: FonteDeContas; eu: string }) {
         if (sumiu(e)) void recarregar();
         throw e;
       }
-      // primeiro a conta, depois a história: uma gravação entre as duas aparece na história e volta a dar conflito
-      const agora = (await recarregar())?.find((c) => c.marca === conta.marca);
-      if (!agora) throw e;
-      throw new Conflito(agora, conferirHistorico(await fonte.historico(conta.marca, conta.versao)));
+      throw (await oQueHouve(conta)) ?? e;
     }
     await recarregar();
     if (esta !== visita.current) return;

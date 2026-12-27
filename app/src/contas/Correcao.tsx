@@ -4,7 +4,7 @@ import { SEGMENTOS, type Mudanca } from "../eventos/regras";
 import { preencher } from "../painel/numeros";
 import type { DadosDoPerfil } from "./fonteContas";
 import { OQueMudou } from "./Perfil";
-import { conferir, Conflito, enderecoDa, fraseDoErro, juntar, LIMITES, oQueMudou, rascunhoDe, temMudanca, type Conta, type Problemas, type Rascunho } from "./regras";
+import { conferir, Conflito, enderecoDa, fraseDoErro, juntar, LIMITES, oQueMudou, rascunhoDe, soQuemAtende, temMudanca, type Conta, type Problemas, type Rascunho } from "./regras";
 import { useAvisoAoSair } from "./saida";
 import T from "./textos.json";
 
@@ -42,7 +42,7 @@ export function Correcao({ conta, eu, ir, gravar }: {
     ev.preventDefault();
     if (gravando) return;
     setErro("");
-    const c = conferir(r, forma.current!.querySelector<HTMLInputElement>('input[type="date"]')!.validity.badInput);
+    const c = conferir(r, forma.current!.querySelector<HTMLInputElement>('input[type="date"]')!.validity.badInput, soQuemAtende(r, lida));
     if (!c.ok) {
       setProblemas(c.problemas);
       setErro(F.confira);

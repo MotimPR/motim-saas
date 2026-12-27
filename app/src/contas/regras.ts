@@ -177,11 +177,12 @@ export function cidadeDe(linha: string): string | null {
 export type Problemas = Partial<Record<keyof DadosDoPerfil, string>>;
 export type Conferencia = { ok: true; dados: DadosDoPerfil } | { ok: false; problemas: Problemas };
 
-/** Confere antes de mandar. "dataPelaMetade": o navegador entrega vazia a data digitada pela metade, e sem isto ela seria apagada. */
-export function conferir(r: Rascunho, dataPelaMetade = false): Conferencia {
+/** Confere antes de mandar. "dataPelaMetade": o navegador entrega vazia a data digitada pela metade, e sem isto ela seria apagada.
+ * "semSetor": a conta pode continuar sem setor, porque só muda quem atende. */
+export function conferir(r: Rascunho, dataPelaMetade = false, semSetor = false): Conferencia {
   const P = T.formulario.problemas;
   const problemas: Problemas = {};
-  if (!r.setores.length) problemas.setores = T.perfil.sem_setor;
+  if (!r.setores.length && !semSetor) problemas.setores = T.perfil.sem_setor;
   const texto = (c: "quem_atende" | "escopo"): string | null => {
     const v = limpo(r[c]);
     if (v.length > LIMITES[c]) problemas[c] = P.longo;
@@ -202,7 +203,7 @@ export function conferir(r: Rascunho, dataPelaMetade = false): Conferencia {
   if (dataPelaMetade || (r.renovacao && (r.renovacao < "2020-01-01" || r.renovacao > "2039-12-31"))) problemas.renovacao = P.data;
   const dados: DadosDoPerfil = {
     quem_atende: texto("quem_atende"),
-    setores: naOrdem(r.setores),
+    setores: r.setores.length ? naOrdem(r.setores) : null,
     setores_de_quem_compra: r.compra.length ? naOrdem(r.compra) : r.compra_nenhum ? [] : null,
     cidades,
     concorrentes: lista("concorrentes", LIMITES.concorrente),
@@ -229,6 +230,10 @@ const DA_TELA: Record<keyof DadosDoPerfil, Array<keyof Rascunho>> = {
 };
 export const mexido = (r: Rascunho, antes: Conta, campo: keyof DadosDoPerfil) => DA_TELA[campo].some((k) => !igual("setores", r[k], rascunhoDe(antes)[k]));
 export const temMudanca = (r: Rascunho, antes: Conta) => (Object.keys(DA_TELA) as Array<keyof DadosDoPerfil>).some((c) => mexido(r, antes, c));
+
+/** Só mudou quem atende. Isso não confere o perfil, e o banco aceita mesmo na conta que ainda está sem setor. */
+export const soQuemAtende = (r: Rascunho, antes: Conta) =>
+  mexido(r, antes, "quem_atende") && !(Object.keys(DA_TELA) as Array<keyof DadosDoPerfil>).some((c) => c !== "quem_atende" && mexido(r, antes, c));
 
 /** Outra pessoa gravou no meio: o que a pessoa escreveu fica, e o resto passa a mostrar o valor novo. "nosDois" são os campos que as
  * duas mudaram, para valores diferentes. */
