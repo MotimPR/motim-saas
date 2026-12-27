@@ -4,6 +4,7 @@
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
 import { bancoDoBlog } from "./blog";
+import { bancoDeContas } from "./contas";
 import { bancoDeEventos } from "./eventos";
 import { CHAT_DEMO, COCKPIT_DEMO, FILA_DEMO, TAXAS_DEMO } from "./cockpit";
 import { AUDIENCIAS_DEMO, CADASTRO_DEMO, MATERIAS_DEMO, TIERS_DEMO } from "./materias";
@@ -97,4 +98,5 @@ export const fonteDemo: Fonte = {
   chat: CHAT_DEMO,
   blog: bancoDoBlog(),
   eventos: bancoDeEventos(),
+  contas: bancoDeContas(),
 };

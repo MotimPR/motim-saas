@@ -1,0 +1,41 @@
+/* Contas do módulo Porta-vozes (MOT-588 e MOT-589). O resto vem de eventos/eventos.css e de estilo.css. */
+.contas-partes { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 0 24px; border-bottom: 1px solid var(--cinza-claro); }
+.contas-partes a { padding: 12px 0 9px; border-bottom: 3px solid transparent; color: var(--grafite); font: 700 15px/22px var(--fonte-lato); text-decoration: none; }
+.contas-partes a:hover { color: var(--tinta); }
+.contas-partes a[aria-current="page"] { border-bottom-color: var(--roxo-motim); color: var(--tinta); }
+
+.contas article > h2:focus { outline: none; } /* só recebe o foco quando o botão usado some */
+
+.contas-tabela { margin-top: 8px; min-width: 860px; }
+.contas-tabela td { overflow-wrap: anywhere; }
+.contas-tabela td.col-conta { width: 22%; font-weight: 700; }
+.contas-tabela td.col-perfil { width: 20%; }
+.contas-rascunho { font-weight: 700; color: var(--painel-queda); }
+.contas-selo { margin: 4px 0 16px; font: var(--t-corpo); color: var(--grafite); }
+.contas-selo.rascunho { display: inline-block; padding: 6px 12px; background: var(--fundo-cinza); border-left: 4px solid var(--painel-queda); color: var(--tinta); font-weight: 700; }
+
+.contas-pessoas { margin-top: 8px; min-width: 640px; max-width: 900px; }
+.contas-pessoas td { overflow-wrap: anywhere; }
+.contas-pessoas tr.inativa td { color: var(--cinza-legenda); }
+.contas-pessoas td.col-acoes { white-space: nowrap; }
+.contas-pessoas td button { min-height: 32px; margin-right: 8px; padding: 4px 10px; border: 1px solid var(--grafite); border-radius: var(--raio-medio); background: var(--branco); color: var(--tinta); font: 700 13px/18px var(--fonte-lato); cursor: pointer; }
+.contas-pessoas td button:disabled { opacity: 0.6; cursor: progress; }
+.contas-pessoa { margin-top: 16px; max-width: 760px; }
+.contas-pessoa h4 { margin: 0 0 12px; font: 900 16px/22px var(--fonte-lato); overflow-wrap: anywhere; }
+
+.contas-campos { gap: 22px 16px; margin-top: 20px; }
+.contas-setores legend { color: var(--grafite); }
+.contas-setores label { color: var(--tinta); }
+.contas-sou-eu { margin: 22px 0 0; } /* a altura do rótulo: o botão fica na linha do campo */
+.contas-sou-eu .botao { min-height: 40px; padding: 0 16px; font-size: 15px; }
+.contas-conflito { margin: 16px 0; padding: 14px 18px; border-left: 4px solid var(--painel-queda); background: var(--lilas-faixa); font: var(--t-corpo); }
+.contas-conflito p { margin: 0 0 8px; }
+.contas-conflito > p:last-child { margin-bottom: 0; }
+.contas-conflito .eventos-historico { margin-bottom: 12px; }
+
+@media (max-width: 531px) { .contas-sou-eu { margin-top: 0; } } /* uma coluna só: o botão desce para baixo do campo */
+@media (max-width: 767px) {
+  .contas-partes { padding: 0 16px; }
+  .contas-tabela { min-width: 720px; }
+  .contas-tabela th.col-conta, .contas-tabela td.col-conta { position: sticky; left: 0; width: 150px; background: var(--branco); }
+}
