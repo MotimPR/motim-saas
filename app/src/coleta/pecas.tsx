@@ -148,7 +148,7 @@ export function Selo({ e, robo }: { e: Estudo; robo: boolean }) {
   const [classe, texto] = ((): [string, string] => {
     const fase = faseDo(e);
     if (e.situacao === "cancelado") return ["", S.cancelado];
-    if (e.situacao === "concluido") return e.buscas_com_problema || e.materias === null ? ["atencao", S.com_falhas] : ["", S.concluido];
+    if (e.situacao === "concluido") return e.buscas_com_falha ? ["atencao", S.com_falhas] : e.completo ? ["", S.concluido] : ["atencao", S.incompleto];
     if (e.situacao === "rodando") return robo ? ["andando", S.rodando] : ["contorno", S.sem_robo];
     if (e.situacao === "parado") {
       if (fase !== "pode_comecar") return ["pede", S.parado_pede_ok];

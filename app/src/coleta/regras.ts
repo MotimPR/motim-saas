@@ -1,5 +1,5 @@
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
-import type { Achado, Consulta, Estudo, GastoDoMes, Nivel, Pedido } from "./fonteColeta";
+import type { Achado, Consulta, Estudo, GastoDoMes, Leitura, Nivel, Pedido } from "./fonteColeta";
 import T from "./textos.json";
 
 // As contas e as regras da tela da Coleta (MOT-533), sem React.
@@ -216,6 +216,9 @@ export function fraseDoErro(e: unknown, proprias: Record<string, string> = {}): 
   const codigo = codigoDe(e);
   return codigo && Object.hasOwn(frases, codigo) ? frases[codigo]! : T.erros.sem_confirmacao;
 }
+
+/** A lista de matérias junta os três grupos. Ela só está fechada se o banco diz que está completo e nenhuma busca, de grupo nenhum, falhou. */
+export const faltouLer = (l: Pick<Leitura, "completo" | "buscas_com_falha">): boolean => !l.completo || l.buscas_com_falha > 0;
 
 export type Rota = { tela: "lista" } | { tela: "novo"; igual: number | null; troca: number | null } | { tela: "estudo"; id: number };
 /** /coleta · /coleta/31 · /coleta/novo · /coleta/novo/31 (um igual) · /coleta/corrigir/31 */

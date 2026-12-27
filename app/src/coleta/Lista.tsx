@@ -135,16 +135,23 @@ function Linha({ e, ctx }: { e: Estudo; ctx: Contexto }) {
 function ResultadoCurto({ e }: { e: Estudo }) {
   const L = T.lista;
   if (e.situacao === "cancelado") return <span className="apagado">{L.cancelado}</span>;
-  if (e.situacao === "concluido")
-    return e.materias === null ? (
+  if (e.situacao === "concluido") {
+    // Nada achado com busca que falhou não é zero: o número só aparece quando há o que contar, ou com a falha escrita ao lado.
+    const [numero, nota] =
+      e.materias === null
+        ? e.materias_parciais
+          ? [preencher(L.ate_agora, { n: inteiro(e.materias_parciais) }), L.incompleta]
+          : [T.resultado.incompleto, T.resultado.nada_ainda]
+        : [e.materias || !(e.materias_total || e.buscas_com_falha) ? contar(e.materias, L.materias_conta) : L.zero_por_nome, ""];
+    const outras = e.materias_total - e.materias_parciais;
+    const notas = [nota, outras ? preencher(L.a_mais, { n: inteiro(outras) }) : "", e.buscas_com_falha ? contar(e.buscas_com_falha, T.resultado.falharam) : ""].filter(Boolean);
+    return (
       <>
-        {/* Nada achado com busca que falhou não é zero: o número só aparece quando há o que contar. */}
-        <strong>{e.materias_parciais ? preencher(L.ate_agora, { n: inteiro(e.materias_parciais) }) : T.resultado.incompleto}</strong>{" "}
-        <span className="pequeno">{e.materias_parciais ? L.incompleta : T.resultado.nada_ainda}</span>
+        <strong>{numero}</strong>
+        {notas.length ? <span className="pequeno"> {notas.join(", ")}</span> : null}
       </>
-    ) : (
-      <strong>{contar(e.materias, L.materias_conta)}</strong>
     );
+  }
   if (!e.buscas_encerradas && e.situacao !== "rodando") return <span className="apagado">{L.nao_buscou}</span>;
   return <>{preencher(L.buscas, { n: inteiro(e.buscas_encerradas), total: inteiro(e.buscas) })}</>;
 }

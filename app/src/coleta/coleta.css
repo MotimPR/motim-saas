@@ -95,7 +95,8 @@
 .coleta-marcas { max-width: 820px; margin-top: 12px; }
 .coleta-marcas .numero { font: 900 20px/26px var(--fonte-lato); }
 .coleta-marcas .incompleto { color: var(--painel-queda); font-weight: 700; }
-.coleta-problemas { min-width: 620px; }
+.coleta-marcas .coleta-grupo { display: block; }
+.coleta-problemas { min-width: 700px; }
 .coleta .filtros-links { border-top: 0; margin-top: 0; padding-top: 12px; }
 .coleta .materias { list-style: none; padding: 0; margin: 12px 0 0; border-top: 1px solid var(--cinza-claro); }
 .coleta .materias li { display: grid; grid-template-columns: 96px minmax(0, 1fr) 190px; gap: 2px 20px; padding: 12px 0; border-bottom: 1px solid var(--fundo-cinza); }

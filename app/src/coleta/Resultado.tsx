@@ -1,13 +1,14 @@
 import { useCallback, useId, useMemo, useState } from "react";
 
 import { ddmmaaaa, doDicionario } from "../painel/numeros";
-import type { Achado, Estudo, FonteDaColeta, ResultadoDaMarca, Tarefa } from "./fonteColeta";
+import { GRUPOS, type Achado, type Estudo, type FonteDaColeta, type ResultadoDaMarca, type Tarefa } from "./fonteColeta";
 import { Acoes, Aviso, Cifra, DetalheQueLe, preencher, Tentar, useLeitura, usd } from "./pecas";
-import { contar, inteiro, linkSeguro, porData } from "./regras";
+import { contar, faltouLer, inteiro, linkSeguro, porData } from "./regras";
 import T from "./textos.json";
 
-// O resultado do estudo concluído: a contagem por marca e a lista das matérias. Marca com busca que não foi lida fica sem
-// número final, com o que já foi achado ao lado: uma falha nunca parece pouca cobertura.
+// O resultado do estudo concluído: a contagem por marca e a lista das matérias. O que é completo, quem decide é o banco (Felipe,
+// 27/12/2026): só as notícias por nome e por variação. A busca geral e os porta-vozes aparecem ao lado, com até onde foram lidos.
+// Marca incompleta fica sem número final, e falha aparece em qualquer grupo: ela nunca parece pouca cobertura.
 
 const R = T.resultado;
 const POR_VEZ = 200;
@@ -15,11 +16,8 @@ const POR_VEZ = 200;
 export function Resultado({ fonte, e }: { fonte: FonteDaColeta; e: Estudo }) {
   const [marcas, tentarMarcas] = useLeitura(useCallback(() => fonte.resultado(e.id), [fonte, e.id]));
   const [achados, tentarAchados] = useLeitura(useCallback(() => fonte.listarAchados(e.id), [fonte, e.id]));
-  // Faltou ler alguma busca da marca escolhida (ou, sem marca, do estudo)? Sem a contagem por marca, vale a resposta do estudo.
-  const faltouLer = (marca: number | null): boolean => {
-    const linha = marcas.tipo === "pronto" ? marcas.dado.find((m) => m.marca_ordem === marca) : undefined;
-    return (linha ?? e).materias === null;
-  };
+  // Da marca escolhida ou, sem marca, do estudo. Sem a contagem por marca, vale a resposta do estudo.
+  const aberta = (marca: number | null): boolean => faltouLer((marcas.tipo === "pronto" ? marcas.dado.find((m) => m.marca_ordem === marca) : undefined) ?? e);
   const problema = (tipo: "erro" | "nao_ligado", tentar: () => void) =>
     tipo === "erro" ? <Aviso tipo="falha" {...R.falha} alerta><Tentar aoTentar={tentar} /></Aviso> : <Aviso tipo="espera" {...R.nao_ligado} alerta />;
   return (
@@ -34,33 +32,36 @@ export function Resultado({ fonte, e }: { fonte: FonteDaColeta; e: Estudo }) {
       </section>
       <section className="coleta-secao" aria-labelledby="coleta-materias">
         <h2 id="coleta-materias">{T.materias.titulo}</h2>
-        {achados.tipo === "pronto" ? <Materias achados={achados.dado} marcas={e.marcas} faltouLer={faltouLer} /> : achados.tipo === "carregando" ? <p>{T.carregando}</p> : problema(achados.tipo, tentarAchados)}
+        {achados.tipo === "pronto" ? <Materias achados={achados.dado} marcas={e.marcas} aberta={aberta} /> : achados.tipo === "carregando" ? <p>{T.carregando}</p> : problema(achados.tipo, tentarAchados)}
       </section>
     </>
   );
 }
 
-const oQueFaltou = (m: ResultadoDaMarca): string =>
-  (
-    [
-      [m.falhas, R.falharam],
-      [m.recusadas, R.recusadas],
-      [m.suspeitas, R.suspeitas],
-      [m.cortadas, R.cortadas],
-      [m.pendentes, R.pendentes],
-    ] as Array<[number, string[]]>
-  )
-    .filter(([n]) => n > 0)
-    .map(([n, unidade]) => contar(n, unidade))
+/** Até onde as buscas de um grupo foram lidas. Cortada: nas notícias por nome importa quantas foram; nos outros grupos, até que página. */
+function comoLeu(m: ResultadoDaMarca, grupo: (typeof GRUPOS)[number]): string {
+  const g = m[grupo];
+  if (!g.buscas) return R.sem_busca;
+  const quantas = (n: number, unidade: string[]) => (n ? contar(n, unidade) : "");
+  return [
+    g.lido_ate_o_fim ? R.ate_o_fim : "",
+    grupo === "nome" || g.ate_a_pagina === null ? quantas(g.cortadas, R.cortadas) : preencher(R.ate_a_pagina, { n: inteiro(g.ate_a_pagina) }),
+    quantas(g.com_falha, R.falharam),
+    quantas(g.pendentes, R.pendentes),
+    quantas(g.canceladas, R.canceladas),
+  ]
+    .filter(Boolean)
     .join(", ");
+}
 
 function PorMarca({ marcas, e, fonte }: { marcas: ResultadoDaMarca[]; e: Estudo; fonte: FonteDaColeta }) {
-  const aberto = marcas.some((m) => m.materias === null);
-  // Só as que deram problema; as divididas viraram outras buscas.
-  const ler = useCallback(async () => (await fonte.listarTarefas(e.id)).filter((t) => t.cortada || !["lido", "vazio_confirmado", "dividida", "cancelada"].includes(t.desfecho ?? "")), [fonte, e.id]);
+  const ler = useCallback(async () => (await fonte.listarTarefas(e.id)).filter((t) => t.problema), [fonte, e.id]);
   return (
     <>
-      {aberto ? <p>{R.aberto}</p> : null}
+      <p>{R.regra}</p>
+      {marcas.some((m) => !m.completo && m.nome.buscas) ? <p>{R.aberto}</p> : null}
+      {e.marcas_sem_busca_por_nome ? <p>{preencher(R.sem_nome, { n: contar(e.marcas_sem_busca_por_nome, R.marcas_sem_nome) })}</p> : null}
+      {e.completo && e.buscas_com_falha ? <p>{preencher(R.falha_a_parte, { n: contar(e.buscas_com_falha, R.falharam) })}</p> : null}
       <table className="coleta-marcas">
         <thead>
           <tr>
@@ -88,19 +89,25 @@ function PorMarca({ marcas, e, fonte }: { marcas: ResultadoDaMarca[]; e: Estudo;
                 ) : (
                   <>
                     <strong className="numero">{inteiro(m.materias)}</strong>
-                    {m.materias === 0 ? <span className="pequeno">{R.zero}</span> : null}
+                    {m.materias === 0 ? <span className="pequeno">{m.materias_total || faltouLer(m) ? R.zero_por_nome : R.zero}</span> : null}
                   </>
                 )}
+                {m.geral.a_mais ? <span className="pequeno">{preencher(R.a_mais.geral, { n: inteiro(m.geral.a_mais) })}</span> : null}
+                {m.porta_voz.a_mais ? <span className="pequeno">{preencher(R.a_mais.porta_voz, { n: inteiro(m.porta_voz.a_mais) })}</span> : null}
               </td>
               <td>
-                {m.materias === null ? oQueFaltou(m) : R.todas_lidas}
+                {GRUPOS.filter((g) => g === "nome" || m[g].buscas).map((g) => (
+                  <span key={g} className="coleta-grupo">
+                    {R.grupos[g]}: {comoLeu(m, g)}
+                  </span>
+                ))}
                 {m.sem_link ? <span className="pequeno">{contar(m.sem_link, R.sem_link)}</span> : null}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      {aberto ? (
+      {e.buscas_com_problema ? (
         <DetalheQueLe titulo={R.ver_problemas} ler={ler} falha={R.falha.titulo}>
           {(tarefas) => <Problemas tarefas={tarefas} marcas={e.marcas} />}
         </DetalheQueLe>
@@ -128,8 +135,9 @@ function Problemas({ tarefas, marcas }: { tarefas: Tarefa[]; marcas: string[] })
             <tr key={t.id}>
               <td>{marcas[t.marca_ordem]}</td>
               <td>{t.termo}</td>
+              <td>{R.grupos_curtos[t.grupo]}</td>
               <td className="num">{periodo(t)}</td>
-              <td>{t.desfecho === "lido" ? R.desfechos.cortada : (doDicionario<string>(R.desfechos, t.desfecho ?? "") ?? R.incompleto)}</td>
+              <td>{t.leitura === "cortada" ? R.desfechos.cortada : (doDicionario<string>(R.desfechos, t.desfecho ?? "") ?? R.incompleto)}</td>
             </tr>
           ))}
         </tbody>
@@ -138,7 +146,7 @@ function Problemas({ tarefas, marcas }: { tarefas: Tarefa[]; marcas: string[] })
   );
 }
 
-function Materias({ achados, marcas, faltouLer }: { achados: Achado[]; marcas: string[]; faltouLer: (marca: number | null) => boolean }) {
+function Materias({ achados, marcas, aberta }: { achados: Achado[]; marcas: string[]; aberta: (marca: number | null) => boolean }) {
   const M = T.materias;
   const [marca, setMarca] = useState("");
   const [semLink, setSemLink] = useState(false);
@@ -149,8 +157,8 @@ function Materias({ achados, marcas, faltouLer }: { achados: Achado[]; marcas: s
   const serve = (a: Achado) => (marca === "" || a.marcas.includes(Number(marca))) && (!semLink || !linkSeguro(a.url));
   const noPeriodo = dentro.filter(serve);
   const visiveis = [...noPeriodo, ...fora.filter(serve)];
-  // Com busca que não foi lida, nem a lista vazia nem a contagem são o número final: a tela não afirma que não há matéria.
-  const incompleto = faltouLer(marca === "" ? null : Number(marca));
+  // Com busca que falhou ou não foi lida, nem a lista vazia nem a contagem são o número final: a tela não afirma que não há matéria.
+  const incompleto = aberta(marca === "" ? null : Number(marca));
   if (!achados.length) return <p className="sem-dado">{incompleto ? M.nenhuma_incompleto : M.nenhuma}</p>;
   return (
     <>

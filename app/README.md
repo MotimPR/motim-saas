@@ -1,6 +1,6 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 26/12/2026, módulo Coleta de notícias (MOT-533): seção "Coleta de notícias" e a linha dela em "Segurança".
+> Última atualização: 27/12/2026, módulo Coleta de notícias (MOT-533): seção "Coleta de notícias" e a linha dela em "Segurança".
 > 26/12/2026, módulo Porta-vozes (P-MOT-28): duas pessoas corrigindo o mesmo evento.
 > 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
 > 25/12/2026, módulo Blog (MOT-584): seção "Blog" e a linha dele em "Segurança".
@@ -102,9 +102,10 @@ O time escreve, confere e pede a publicação dos textos do blog. Código em `sr
 
 O time pede um estudo de marca, vê o custo, autoriza o gasto, acompanha a busca e lê as matérias. Código em `src/coleta/`; frases em `src/coleta/textos.json`.
 
-- **Precisa do banco.** O módulo só funciona com o esquema `coleta` em "Exposed schemas" no Supabase e com as leituras da tela: `prontidao()`, `resumo_dos_estudos()`, `ler_pedido()` e o campo `fora_do_periodo` de `listar_achados()`. O resultado e as buscas vêm da `saas_coleta_2`. Sem as leituras, a tela diz que a Coleta ainda não está ligada, e o resto do app segue igual.
+- **Precisa do banco.** O módulo só funciona com o esquema `coleta` em "Exposed schemas" no Supabase e com as leituras da tela, da `saas_coleta_3`: `prontidao()`, `resumo_dos_estudos()`, `ler_pedido()`, `resultado()`, `listar_achados()` e `listar_tarefas()`. Sem as leituras, a tela diz que a Coleta ainda não está ligada, e o resto do app segue igual.
 - **Quem decide é o banco.** O nível de acesso, o limite do mês, o teto e o preço são conferidos lá. A tela esconde o que ele recusaria e mostra o motivo quando ele recusa.
-- **Falha nunca vira zero.** Campo que falta ou veio com outro tipo é erro de leitura. Marca com busca que não foi lida aparece como "Incompleto", e "zero confirmado" só quando todas as buscas foram lidas. A lista de matérias segue a mesma regra, também no filtro por marca: com busca que não foi lida, ela diz que nada foi achado até agora. A lista de estudos também: sem nada achado, mostra "Incompleto" no lugar do zero. Sem o gasto do mês lido, a tela não deixa autorizar.
+- **O que é completo, quem diz é o banco** (Felipe, 27/12/2026). Só as notícias por nome e por variação do nome, lidas até o fim. A busca geral é complementar e os porta-vozes vêm à parte: cortados, não mudam o completo, e a tela mostra até que página foram lidos e o que só eles acharam. A tela usa `completo`, `problema` e os três grupos (`nome`, `geral`, `porta_voz`) como vêm, sem refazer a regra.
+- **Falha nunca vira zero.** Campo que falta ou veio com outro tipo é erro de leitura. Marca incompleta, ou sem busca por nome, aparece como "Incompleto". Falha aparece em qualquer grupo, também no estudo completo, e com ela a tela não diz "zero confirmado" nem "nenhuma matéria", na lista de estudos, na tabela ou no filtro por marca. Sem o gasto do mês lido, a tela não deixa autorizar.
 - **Autorizar e começar são duas chamadas.** Se a segunda falhar, a tela diz que o gasto foi autorizado e que o começo não foi confirmado.
 - **Mês no limite, duas saídas:** esperar o mês virar ou refazer a conta com um valor que caiba no que resta, já sem o reservado para outros estudos. O valor menor só aparece se pagar ao menos uma página da próxima busca (`proxima_reserva_usd`, em `resumo_dos_estudos()`). Refazer a conta cancela o OK, e a tela avisa antes do clique.
 - **Refazer a conta relê o estudo antes**, porque isso para o estudo e cancela o OK: se ele mudou desde que a tela o leu, nada é feito. Isso encurta a janela entre duas pessoas, mas não a fecha; só o banco pode fechar.

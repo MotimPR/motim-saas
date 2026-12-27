@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { bancoDaColeta, type OpcoesDaColeta } from "../demo/coleta";
+import { bancoDaColeta, grupo, marca, type OpcoesDaColeta } from "../demo/coleta";
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 import { acessoFixo, fonteCom } from "../testes_apoio";
 import { Coleta } from "./Coleta";
-import { lerResposta, type Estudo, type FonteDaColeta } from "./fonteColeta";
+import { lerResposta, type Estudo, type FonteDaColeta, type ResultadoDaMarca } from "./fonteColeta";
 import T from "./textos.json";
 
 beforeAll(() => {
@@ -683,53 +683,150 @@ it("o que resta no mês não aparece maior do que é", async () => {
 
 // Resultado ------------------------------------------------------------------------------------------------------------
 
-it("resultado: incompleto não vira número, e zero só aparece confirmado", async () => {
+// Os estados da regra de 27/12/2026: só as notícias por nome e por variação decidem o completo. Cada caso é um estudo de uma marca só.
+const pagina3 = { cortadas: 5, ate_a_pagina: 3 };
+interface Caso {
+  marca: ResultadoDaMarca;
+  achados: number; // quantas matérias a lista recebe
+  selo: string;
+  lista: string; // o resultado, na lista de estudos
+  numero: string; // a coluna Matérias
+  buscas: string[]; // a coluna As buscas, uma frase por grupo
+  aviso?: RegExp;
+  aberta: boolean; // a lista de matérias avisa que não está fechada
+  problemas?: string[]; // o que aparece em "Ver as buscas com problema"
+}
+const N = "Marca Exemplo Seis";
+const CASOS: Record<string, Caso> = {
+  completo: {
+    marca: marca(0, N, grupo(12, { materias: 3 }), grupo(12, { materias: 2, a_mais: 1 }), grupo(1)),
+    achados: 4, selo: T.selos.concluido, lista: "3 matérias mais 1 em outras buscas", numero: "3mais 1 na busca geral",
+    buscas: ["Por nome: lida até o fim", "Busca geral, complementar: lida até o fim", "Porta-voz, à parte: lida até o fim"], aberta: false,
+  },
+  "completo com zero confirmado": {
+    marca: marca(0, N, grupo(12), grupo(12)),
+    achados: 0, selo: T.selos.concluido, lista: "0 matérias", numero: "0zero confirmado", buscas: ["Por nome: lida até o fim", "Busca geral, complementar: lida até o fim"], aberta: false,
+  },
+  "completo, e só a geral achou": {
+    marca: marca(0, N, grupo(12), grupo(12, { materias: 2 })),
+    achados: 2, selo: T.selos.concluido, lista: "0 por nome mais 2 em outras buscas", numero: "0nas notícias por nomemais 2 na busca geral", buscas: ["Por nome: lida até o fim", "Busca geral, complementar: lida até o fim"], aberta: false,
+  },
+  "completo com a geral cortada": {
+    marca: marca(0, N, grupo(12, { materias: 3 }), grupo(12, pagina3)),
+    achados: 3, selo: T.selos.concluido, lista: "3 matérias", numero: "3", buscas: ["Por nome: lida até o fim", "Busca geral, complementar: lida até a página 3"], aberta: false,
+  },
+  "completo com falha na geral": {
+    marca: marca(0, N, grupo(12, { materias: 3 }), grupo(12, { ...pagina3, com_falha: 2 })),
+    achados: 3, selo: T.selos.com_falhas, lista: "3 matérias 2 buscas falharam", numero: "3",
+    buscas: ["Por nome: lida até o fim", "Busca geral, complementar: lida até a página 3, 2 buscas falharam"], aviso: /^As notícias por nome foram lidas até o fim\. Fora delas, 2 buscas falharam/, aberta: true, problemas: ["Geral"],
+  },
+  "completo com falha na geral e nada achado": {
+    marca: marca(0, N, grupo(12), grupo(12, { com_falha: 1 })),
+    achados: 0, selo: T.selos.com_falhas, lista: "0 por nome 1 busca falhou", numero: "0nas notícias por nome",
+    buscas: ["Por nome: lida até o fim", "Busca geral, complementar: 1 busca falhou"], aviso: /^As notícias por nome foram lidas até o fim/, aberta: true, problemas: ["Geral"],
+  },
+  "variação cortada": {
+    marca: marca(0, N, grupo(24, { cortadas: 1, ate_a_pagina: 10, materias: 3 }), grupo(24)),
+    achados: 3, selo: T.selos.incompleto, lista: "3 até agora contagem incompleta", numero: "Incompleto3 matérias até agora",
+    buscas: ["Por nome: 1 busca foi cortada antes do fim", "Busca geral, complementar: lida até o fim"], aviso: /^Uma parte das notícias por nome não foi lida até o fim/, aberta: true, problemas: ["Por nome"],
+  },
+  "porta-voz cortado": {
+    marca: marca(0, N, grupo(12, { materias: 3 }), grupo(0), grupo(1, { cortadas: 1, ate_a_pagina: 5, materias: 2, a_mais: 2 })),
+    achados: 5, selo: T.selos.concluido, lista: "3 matérias mais 2 em outras buscas", numero: "3mais 2 por porta-voz", buscas: ["Por nome: lida até o fim", "Porta-voz, à parte: lida até a página 5"], aberta: false,
+  },
+  "completo com falha no porta-voz": {
+    marca: marca(0, N, grupo(12, { materias: 3 }), grupo(0), grupo(1, { com_falha: 1 })),
+    achados: 3, selo: T.selos.com_falhas, lista: "3 matérias 1 busca falhou", numero: "3", buscas: ["Por nome: lida até o fim", "Porta-voz, à parte: 1 busca falhou"], aviso: /^As notícias por nome foram lidas até o fim/, aberta: true, problemas: ["Porta-voz"],
+  },
+  "marca sem busca por nome": {
+    marca: marca(0, N, grupo(0), grupo(12, { materias: 2 })),
+    achados: 2, selo: T.selos.incompleto, lista: "Incompleto nada por nome até agora, e a leitura não está completa, mais 2 em outras buscas",
+    numero: "Incompletonada por nome até agora, e a leitura não está completamais 2 na busca geral", buscas: ["Por nome: nenhuma busca pedida", "Busca geral, complementar: lida até o fim"], aviso: /^1 marca não teve busca de notícias por nome/, aberta: true,
+  },
+  "tudo com falha e nada achado": {
+    marca: marca(0, N, grupo(12, { com_falha: 12 }), grupo(12, { com_falha: 12 }), grupo(1, { com_falha: 1 })),
+    achados: 0, selo: T.selos.com_falhas, lista: "Incompleto nada por nome até agora, e a leitura não está completa, 25 buscas falharam",
+    numero: "Incompletonada por nome até agora, e a leitura não está completa", buscas: ["Por nome: 12 buscas falharam", "Busca geral, complementar: 12 buscas falharam", "Porta-voz, à parte: 1 busca falhou"],
+    aviso: /^Uma parte das notícias por nome não foi lida até o fim/, aberta: true, problemas: ["Por nome", "Geral", "Porta-voz"],
+  },
+};
+const AVISOS = /^(As notícias por nome foram lidas até o fim|Uma parte das notícias por nome|\d+ marcas? não (teve|tiveram) busca)/;
+
+it.each(Object.entries(CASOS))("resultado, %s: a lista, a tabela e as matérias dizem a mesma coisa", async (_nome, c) => {
+  const opcoes = { resultados: { 28: [c.marca] }, estudos: { 28: { marcas: [N] } } };
+  const materias = (await bancoDaColeta().listarAchados(28)).filter((a) => !a.fora_do_periodo);
+  const problema = (g: "nome" | "geral" | "porta_voz", id: number) => {
+    const { cortadas, com_falha } = c.marca[g];
+    const leitura = com_falha ? ("falha" as const) : cortadas ? ("cortada" as const) : ("inteira" as const);
+    return { id, marca_ordem: 0, termo: N, de: null, ate: null, desfecho: com_falha ? "falhou" : "lido", grupo: g, leitura, problema: leitura === "falha" || (leitura === "cortada" && g === "nome") };
+  };
+  const trocar = { listarAchados: async () => materias.slice(0, c.achados), listarTarefas: async () => [problema("nome", 1), problema("geral", 2), problema("porta_voz", 3)] };
+  expect(materias.length + 1).toBeGreaterThanOrEqual(c.achados);
+  if (c.achados > materias.length) trocar.listarAchados = async () => [...materias, { ...materias[0]!, id: 90 }];
+
+  abrir(opcoes, trocar);
+  const linha = (await screen.findByRole("link", { name: /^Marca Exemplo Seis/ })).closest("li")!;
+  expect(linha.querySelector(".num:last-child")!.textContent).toBe(`${T.lista.colunas[3]}: ${c.lista}`);
+  expect(within(linha).getByText(c.selo)).toBeTruthy();
+  cleanup();
+
+  abrir(opcoes, trocar, "/coleta/28");
+  const [, numero, buscas] = [...(await screen.findByRole("cell", { name: new RegExp(`^${N}`) })).closest("tr")!.querySelectorAll("td")];
+  expect(numero!.textContent).toBe(`${T.resultado.colunas[1]}: ${c.numero}`);
+  expect([...buscas!.querySelectorAll(".coleta-grupo")].map((x) => x.textContent)).toEqual(c.buscas);
+  const avisos = screen.queryAllByText(AVISOS).map((x) => x.textContent!);
+  expect(avisos).toHaveLength(c.aviso ? 1 : 0);
+  if (c.aviso) expect(avisos[0]).toMatch(c.aviso);
+  if (c.achados) {
+    const frase = (await screen.findByText(new RegExp(`${c.achados} de ${c.achados} matérias no período`))).textContent!;
+    expect(/^Até agora, .*Há busca que falhou/.test(frase)).toBe(c.aberta);
+  } else {
+    expect(await screen.findByText(c.aberta ? T.materias.nenhuma_incompleto : T.materias.nenhuma)).toBeTruthy();
+    expect(screen.queryByText(c.aberta ? T.materias.nenhuma : T.materias.nenhuma_incompleto)).toBeNull();
+  }
+  if (!c.problemas) return expect(screen.queryByText(T.resultado.ver_problemas)).toBeNull();
+  abrirDetalhe(T.resultado.ver_problemas);
+  const tabela = await screen.findByRole("region", { name: T.resultado.ver_problemas });
+  expect(within(tabela).getAllByRole("row").slice(1).map((r) => r.querySelectorAll("td")[2]!.textContent)).toEqual(c.problemas);
+});
+
+it("cada marca tem o próprio estado, e as buscas com problema dizem qual e por quê", async () => {
   abrir({}, {}, "/coleta/27");
   const linha = (await screen.findByText(T.resultado.incompleto)).closest("tr")!;
   expect(linha.textContent).toContain("1 matéria até agora");
-  expect(linha.textContent).toContain("2 buscas falharam, 1 busca foi cortada antes do fim");
+  expect(linha.textContent).toContain("Por nome: 1 busca foi cortada antes do fim, 2 buscas falharam");
+  const daMarca = screen.getByRole("cell", { name: /^Marca Exemplo Sete/ }).closest("tr")!;
+  expect(daMarca.querySelector(".numero")!.textContent).toBe("3");
+  expect(daMarca.textContent).toContain("lida até a página 3, 1 busca falhou");
+  expect(screen.getByText("45 de 49")).toBeTruthy();
   expect(screen.queryByText(T.resultado.zero)).toBeNull();
   abrirDetalhe(T.resultado.ver_problemas);
   const tabela = await screen.findByRole("region", { name: T.resultado.ver_problemas });
-  expect(within(tabela).getAllByRole("row")).toHaveLength(4);
-  expect(within(tabela).getByText(T.resultado.desfechos.cortada)).toBeTruthy();
-  cleanup();
-  abrir({}, {}, "/coleta/28");
-  expect(await screen.findByText(T.resultado.zero)).toBeTruthy();
-  expect(screen.queryByText(T.resultado.incompleto)).toBeNull();
+  const linhas = within(tabela).getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((d) => d.textContent));
+  expect(linhas.map((l) => [l[0], l[2], l[4]])).toEqual([
+    ["Concorrente Seis", "Por nome", T.resultado.desfechos.falhou],
+    ["Concorrente Seis", "Por nome", T.resultado.desfechos.falhou],
+    ["Concorrente Seis", "Por nome", T.resultado.desfechos.cortada],
+    ["Marca Exemplo Sete", "Geral", T.resultado.desfechos.recusado],
+  ]);
 });
 
-it("nada achado com busca não lida não vira 'nenhuma matéria', nem no filtro por marca", async () => {
-  abrir({}, { listarAchados: async () => [] }, "/coleta/27");
-  expect(await screen.findByText(T.materias.nenhuma_incompleto)).toBeTruthy();
-  expect(screen.queryByText(T.materias.nenhuma)).toBeNull();
-  cleanup();
-  // No estudo 27, só o concorrente ficou incompleto. Os achados de exemplo são todos da marca do estudo.
-  abrir({}, {}, "/coleta/27");
+it("no filtro por marca, a lista de matérias segue o estado daquela marca", async () => {
+  const opcoes = { resultados: { 28: [marca(0, N, grupo(12, { materias: 3 }), grupo(12, { ...pagina3, a_mais: 1 })), marca(1, "Concorrente Cinco", grupo(12, { com_falha: 1 }))] } };
+  abrir(opcoes, {}, "/coleta/28");
   const filtro = await screen.findByLabelText(T.materias.marca);
   await screen.findByText(T.resultado.incompleto);
-  expect(screen.getByText(/3 de 3 matérias no período/).textContent).toMatch(/^Até agora, .*há buscas não lidas/);
+  expect(screen.getByText(/4 de 4 matérias no período/).textContent).toMatch(/^Até agora, /);
   fireEvent.change(filtro, { target: { value: "1" } });
   expect(screen.getByText(T.materias.nenhuma_filtro_incompleto)).toBeTruthy();
-  expect(screen.getByText(/0 de 3 matérias no período/).textContent).toMatch(/^Até agora, .*há buscas não lidas/);
+  expect(screen.getByText(/0 de 4 matérias no período/).textContent).toMatch(/^Até agora, /);
   fireEvent.change(filtro, { target: { value: "0" } });
-  expect(screen.getByText(/3 de 3 matérias no período/).textContent).toMatch(/^3 de 3/);
+  expect(screen.getByText(/4 de 4 matérias no período/).textContent).toMatch(/^4 de 4/);
   cleanup();
   // Sem a contagem por marca, vale a resposta do estudo inteiro.
-  abrir({}, { resultado: falha() }, "/coleta/27");
+  abrir(opcoes, { resultado: falha() }, "/coleta/28");
   fireEvent.change(await screen.findByLabelText(T.materias.marca), { target: { value: "0" } });
-  expect(screen.getByText(/3 de 3 matérias no período/).textContent).toMatch(/^Até agora, .*há buscas não lidas/);
-  cleanup();
-  // Tudo lido e nada achado: aí sim é zero.
-  abrir({}, { listarAchados: async () => [] }, "/coleta/28");
-  expect(await screen.findByText(T.materias.nenhuma)).toBeTruthy();
-});
-
-it("na lista, estudo com busca não lida e nada achado não mostra zero", async () => {
-  abrir({ estudos: { 27: { buscas_com_problema: 49, materias: null, materias_parciais: 0 } } });
-  const linha = (await screen.findByRole("link", { name: /^Marca Exemplo Sete/ })).closest("li")!;
-  expect(linha.textContent).toContain(`${T.resultado.incompleto} ${T.resultado.nada_ainda}`);
-  expect(linha.textContent).not.toMatch(/\b0\b(?! de)(?!,)/);
+  expect(screen.getByText(/4 de 4 matérias no período/).textContent).toMatch(/^Até agora, /);
 });
 
 it("resultado que não foi lido não vira zero", async () => {
@@ -746,7 +843,7 @@ it("matérias: link seguro, link a completar, fora do período à parte e filtro
   const link = await screen.findByRole("link", { name: /abre unidade nova/ });
   expect([link.getAttribute("rel"), link.getAttribute("target")]).toEqual(["noopener noreferrer", "_blank"]);
   expect(screen.queryByRole("link", { name: "Endereço estranho" })).toBeNull();
-  expect(screen.getByText(/4 de 4 matérias no período\. Fora do período, sem entrar na conta: 1 matéria\./)).toBeTruthy();
+  expect(screen.getByText(/^5 de 5 matérias no período, somando todas as buscas\. Fora do período, sem entrar na conta: 1 matéria\./)).toBeTruthy();
   fireEvent.change(screen.getByLabelText(T.materias.link), { target: { value: "sem" } });
   expect(screen.getAllByText(T.materias.completar)).toHaveLength(2);
   fireEvent.change(screen.getByLabelText(T.materias.marca), { target: { value: "1" } });

@@ -29,7 +29,32 @@ export interface Conta {
   chamadas_max: number;
 }
 
-export interface Estudo {
+// Cada busca é de um grupo só, e quem diz é o banco. nome (notícias por nome ou por variação do nome) é o único que decide o completo;
+// geral é complementar; porta_voz fica à parte. As cinco contagens depois de buscas somam buscas.
+export const GRUPOS = ["nome", "geral", "porta_voz"] as const;
+export interface Grupo {
+  buscas: number;
+  inteiras: number;
+  cortadas: number;
+  com_falha: number;
+  pendentes: number;
+  canceladas: number;
+  lido_ate_o_fim: boolean;
+  ate_a_pagina: number | null; // a menor última página entre as cortadas; nulo se nenhuma foi
+  materias: number;
+  a_mais: number; // as que os grupos anteriores não acharam
+}
+
+/** O que foi lido e achado, no estudo ou numa marca. Completo pode vir com buscas_com_falha: a falha foi na geral ou no porta-voz. */
+export interface Leitura extends Record<(typeof GRUPOS)[number], Grupo> {
+  completo: boolean;
+  materias: number | null; // as do grupo nome; nulo se não está completo: falha nunca vira zero
+  materias_parciais: number; // as mesmas, achadas até agora
+  materias_total: number; // com as da geral e as de porta-voz
+  buscas_com_falha: number;
+}
+
+export interface Estudo extends Leitura {
   id: number;
   titulo: string;
   situacao: Situacao;
@@ -48,9 +73,8 @@ export interface Estudo {
   gasto_usd: number;
   buscas: number;
   buscas_encerradas: number;
-  buscas_com_problema: number;
-  materias: number | null; // nulo se alguma busca não terminou lida: falha nunca vira zero
-  materias_parciais: number;
+  buscas_com_problema: number; // falha em qualquer grupo, ou cortada no grupo nome
+  marcas_sem_busca_por_nome: number;
   proxima_reserva_usd: number | null; // o que a próxima busca da fila reserva, por uma página; zero se segue sem reserva nova; nulo se não se sabe ou não há
 }
 
@@ -71,17 +95,10 @@ export interface Pedido {
   consultas: Consulta[];
 }
 
-export interface ResultadoDaMarca {
+export interface ResultadoDaMarca extends Leitura {
   marca_ordem: number;
   marca: string;
-  materias: number | null;
-  materias_parciais: number;
   sem_link: number;
-  falhas: number;
-  suspeitas: number;
-  recusadas: number;
-  pendentes: number;
-  cortadas: number;
 }
 
 export interface Achado {
@@ -99,12 +116,14 @@ export interface Tarefa {
   id: number;
   marca_ordem: number;
   termo: string;
-  busca: string;
   de: string | null;
   ate: string | null;
   desfecho: string | null;
-  cortada: boolean;
+  grupo: (typeof GRUPOS)[number];
+  leitura: (typeof LEITURAS)[number];
+  problema: boolean; // é o banco que diz, com a mesma regra de buscas_com_problema
 }
+const LEITURAS = ["inteira", "cortada", "falha", "pendente", "cancelada", "dividida"] as const;
 
 export interface Evento {
   quando: string;
@@ -168,6 +187,37 @@ export function lerGasto(v: unknown): GastoDoMes {
   };
 }
 
+function lerGrupo(l: Linha, k: string): Grupo {
+  const g = objeto(l[k], k);
+  return {
+    buscas: numero(g, "buscas"),
+    inteiras: numero(g, "inteiras"),
+    cortadas: numero(g, "cortadas"),
+    com_falha: numero(g, "com_falha"),
+    pendentes: numero(g, "pendentes"),
+    canceladas: numero(g, "canceladas"),
+    lido_ate_o_fim: logico(g, "lido_ate_o_fim"),
+    ate_a_pagina: numeroOuNulo(g, "ate_a_pagina"),
+    materias: numero(g, "materias"),
+    a_mais: numero(g, "a_mais"),
+  };
+}
+function lerLeitura(l: Linha): Leitura {
+  const completo = logico(l, "completo");
+  const materias = numeroOuNulo(l, "materias");
+  if (completo !== (materias !== null)) ruim("completo e materias"); // o número final só existe no completo
+  return {
+    completo,
+    materias,
+    materias_parciais: numero(l, "materias_parciais"),
+    materias_total: numero(l, "materias_total"),
+    buscas_com_falha: numero(l, "buscas_com_falha"),
+    nome: lerGrupo(l, "nome"),
+    geral: lerGrupo(l, "geral"),
+    porta_voz: lerGrupo(l, "porta_voz"),
+  };
+}
+
 export function lerEstudo(v: unknown): Estudo {
   const l = objeto(v, "resumo_dos_estudos");
   const estimativa = numeroOuNulo(l, "estimativa_id");
@@ -200,8 +250,8 @@ export function lerEstudo(v: unknown): Estudo {
     buscas: numero(l, "buscas"),
     buscas_encerradas: numero(l, "buscas_encerradas"),
     buscas_com_problema: numero(l, "buscas_com_problema"),
-    materias: numeroOuNulo(l, "materias"),
-    materias_parciais: numero(l, "materias_parciais"),
+    marcas_sem_busca_por_nome: numero(l, "marcas_sem_busca_por_nome"),
+    ...lerLeitura(l),
     proxima_reserva_usd: l.proxima_reserva_usd === undefined ? null : numeroOuNulo(l, "proxima_reserva_usd"), // sem ele, a tela só deixa de oferecer o valor menor
   };
 }
@@ -233,14 +283,8 @@ export function lerResultado(v: unknown): ResultadoDaMarca {
   return {
     marca_ordem: numero(l, "marca_ordem"),
     marca: texto(l, "marca"),
-    materias: numeroOuNulo(l, "materias"),
-    materias_parciais: numero(l, "materias_parciais"),
     sem_link: numero(l, "sem_link"),
-    falhas: numero(l, "falhas"),
-    suspeitas: numero(l, "suspeitas"),
-    recusadas: numero(l, "recusadas"),
-    pendentes: numero(l, "pendentes"),
-    cortadas: numero(l, "cortadas"),
+    ...lerLeitura(l),
   };
 }
 
@@ -264,11 +308,12 @@ function lerTarefa(v: unknown): Tarefa {
     id: numero(l, "id"),
     marca_ordem: numero(l, "marca_ordem"),
     termo: texto(l, "termo"),
-    busca: texto(l, "busca"),
     de: textoOuNulo(l, "de"),
     ate: textoOuNulo(l, "ate"),
     desfecho: textoOuNulo(l, "desfecho"),
-    cortada: logico(l, "cortada"),
+    grupo: umDe(l, "grupo", GRUPOS),
+    leitura: umDe(l, "leitura", LEITURAS),
+    problema: logico(l, "problema"),
   };
 }
 

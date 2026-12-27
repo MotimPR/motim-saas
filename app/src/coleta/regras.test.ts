@@ -7,7 +7,10 @@ import {
 } from "./regras";
 import T from "./textos.json";
 
+const GRUPO = { buscas: 12, inteiras: 12, cortadas: 0, com_falha: 0, pendentes: 0, canceladas: 0, lido_ate_o_fim: true, ate_a_pagina: null, materias: 2, a_mais: 2 };
+const LEITURA = { completo: true, materias: 2, materias_parciais: 2, materias_total: "3", buscas_com_falha: 1, nome: GRUPO, geral: { ...GRUPO, inteiras: 10, cortadas: 1, com_falha: 1, lido_ate_o_fim: false, ate_a_pagina: 3, a_mais: 1 }, porta_voz: { ...GRUPO, buscas: 0, inteiras: 0, lido_ate_o_fim: false, materias: 0, a_mais: 0 } };
 const LINHA = {
+  ...LEITURA, completo: false, marcas_sem_busca_por_nome: 0,
   id: 7, titulo: "Marca Exemplo", situacao: "estimado", parada_motivo: null, pedido_por_email: "voce@exemplo.test", pedido_em: "2026-12-20T10:00:00Z", meu: true,
   inicio: "2025-12-01", fim: "2026-11-30", marcas: ["Marca Exemplo"], estimativa_id: 3, custo_esperado_usd: "0.1200", custo_maximo_usd: 1.5, tarefas_da_conta: 24, chamadas_max: 300,
   estimativa_aprovada: false, precisa_de_conta_nova: false, precisa_de_ok: true, autorizado_usd: null, gasto_usd: 0, buscas: 24, buscas_encerradas: 0, buscas_com_problema: 0, materias: null, materias_parciais: 0, proxima_reserva_usd: "0.003000",
@@ -38,9 +41,18 @@ describe("leitura do banco: o que falta é erro, nunca zero", () => {
     expect(() => lerEstudo({ ...LINHA, proxima_reserva_usd: "x" })).toThrow(ErroDeLeitura);
     expect(lerEstudo({ ...LINHA, estimativa_id: null, custo_esperado_usd: null }).conta).toBeNull();
   });
-  it.each(["materias", "autorizado_usd", "gasto_usd", "meu", "marcas", "precisa_de_conta_nova", "precisa_de_ok", "estimativa_id"])("estudo sem %s é erro", (campo) => {
+  it.each(["materias", "completo", "buscas_com_falha", "marcas_sem_busca_por_nome", "materias_total", "nome", "geral", "porta_voz", "autorizado_usd", "gasto_usd", "meu", "marcas", "precisa_de_conta_nova", "precisa_de_ok", "estimativa_id"])("estudo sem %s é erro", (campo) => {
     const { [campo as keyof typeof LINHA]: _fora, ...resto } = LINHA;
     expect(() => lerEstudo(resto)).toThrow(ErroDeLeitura);
+  });
+  it("tarefa: grupo, leitura e problema vêm do banco, e valor desconhecido é erro", async () => {
+    const t = { id: 1, marca_ordem: 0, termo: "Marca Exemplo", de: null, ate: null, desfecho: "falhou", grupo: "geral", leitura: "falha", problema: true };
+    Object.assign(resposta, { data: [t], error: null });
+    expect(await coletaSupabase.listarTarefas(7)).toEqual([t]);
+    for (const x of [{ grupo: "outro" }, { leitura: undefined }, { problema: null }]) {
+      Object.assign(resposta, { data: [{ ...t, ...x }], error: null });
+      await expect(coletaSupabase.listarTarefas(7)).rejects.toThrow(ErroDeLeitura);
+    }
   });
   it("mudou: a situação, a conta ou o OK de outra pessoa, cada um sozinho", () => {
     const e = lerEstudo(LINHA);
@@ -53,10 +65,13 @@ describe("leitura do banco: o que falta é erro, nunca zero", () => {
   it("gasto, resultado e matéria", () => {
     expect(() => lerGasto(null)).toThrow(ErroDeLeitura);
     expect(() => lerGasto({ mes: "2026-12-01", limite_usd: 150, gasto_usd: 1, fixos_usd: 0 })).toThrow(ErroDeLeitura);
-    const m = { marca_ordem: 0, marca: "A", materias: null, materias_parciais: 2, sem_link: 0, falhas: 1, suspeitas: 0, recusadas: 0, pendentes: 0, cortadas: 0 };
-    expect(lerResultado(m).materias).toBeNull();
-    const { materias: _m, ...sem } = m;
-    expect(() => lerResultado(sem)).toThrow(ErroDeLeitura);
+    const m = { marca_ordem: 0, marca: "A", sem_link: 0, ...LEITURA };
+    expect(lerResultado(m)).toEqual({ ...m, materias_total: 3 });
+    expect(lerResultado({ ...m, completo: false, materias: null }).materias).toBeNull();
+    // O número final só existe no completo: resposta que se contradiz não vira número nem "incompleto".
+    for (const x of [{ completo: false }, { materias: null }]) expect(() => lerResultado({ ...m, ...x })).toThrow(ErroDeLeitura);
+    for (const k of ["sem_link", ...Object.keys(LEITURA)]) expect(() => lerResultado({ ...m, [k]: undefined }), k).toThrow(ErroDeLeitura);
+    for (const k of Object.keys(GRUPO)) expect(() => lerResultado({ ...m, geral: { ...GRUPO, [k]: undefined } }), k).toThrow(ErroDeLeitura);
     const a = { id: 1, veiculo: null, titulo: null, publicado_em: null, data_texto: null, url: null, marcas: [0], fora_do_periodo: false };
     expect(lerAchado(a).marcas).toEqual([0]);
     expect(() => lerAchado({ ...a, fora_do_periodo: undefined })).toThrow(ErroDeLeitura);
