@@ -25,6 +25,7 @@ import {
 // do Painel, com leitura e estado próprios (cockpit/FilaDeHoje.tsx). A etapa 3 (MOT-496) põe Relacionamentos logo abaixo
 // da Fila, também com leitura e estado próprios (cockpit/RelacionamentosEmAbas.tsx). As taxas (MOT-522) ficam abaixo do Painel, no dia
 // escolhido nele, com leitura e estado próprios (cockpit/TaxasDoPeriodo.tsx). Copies fica para a próxima etapa.
+// Gravar em Relacionamentos relê a Fila, o Painel e as taxas (MOT-569): marcar a reunião que não aconteceu muda os três.
 // O chat (MOT-552) abre pelo botão do cabeçalho, com leitura e estado próprios (cockpit/ChatDoCockpit.tsx).
 
 type Carga =
@@ -42,12 +43,16 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
   const [carga, setCarga] = useState<Carga>({ tipo: "carregando" });
   const idDia = useId();
   const idChat = useId();
+  const [gravacoes, setGravacoes] = useState(0);
+  const lidas = useRef(gravacoes);
   const [chatAberto, setChatAberto] = useState(false);
   const botaoDoChat = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let vivo = true;
-    setCarga({ tipo: "carregando" });
+    // relendo depois de uma gravação, os números de antes ficam na tela até os novos chegarem
+    if (lidas.current === gravacoes) setCarga({ tipo: "carregando" });
+    lidas.current = gravacoes;
     fonte.lerCockpit(dia || null).then(
       (bruto) => {
         if (!vivo) return;
@@ -68,7 +73,7 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
     return () => {
       vivo = false;
     };
-  }, [fonte, dia]);
+  }, [fonte, dia, gravacoes]);
 
   const cabecalho = (
     <div className="linha-modulo">
@@ -129,11 +134,11 @@ export function Cockpit({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; texto
         </LimiteDeErro>
       ) : null}
       <div className="cockpit-topo">
-        <Fila fonte={fonte} T={T} />
-        <Relacionamentos fonte={fonte} T={T} />
+        <Fila fonte={fonte} T={T} releitura={gravacoes} />
+        <Relacionamentos fonte={fonte} T={T} aoGravar={() => setGravacoes((n) => n + 1)} />
       </div>
       {corpo}
-      <Taxas fonte={fonte} T={T} dia={dia || null} />
+      <Taxas fonte={fonte} T={T} dia={dia || null} releitura={gravacoes} />
     </>
   );
 }

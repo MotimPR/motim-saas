@@ -73,7 +73,7 @@ describe("as três abas", () => {
     await pronto();
     expect(linhas(R.grupo_ate_hoje)).toEqual([
       [
-        "Pessoa Exemplo CincoCargo de exemploexemplo_alfa · pediu materialEditarRegistrar conversa",
+        "Pessoa Exemplo CincoCargo de exemploexemplo_alfa · pediu materialEditarRegistrar conversaReunião não realizada",
         "Empresa Exemplo Alfa",
         "pessoa.cinco@exemplo.test+55 11 0000-0005LinkedIn",
         "12/12/20263 dias de atrasoatualizado em 10/12/2026",

@@ -2,13 +2,16 @@ import { useEffect, useState } from "react";
 import { ErroDeLeitura, type Fonte } from "../fonte";
 import { Detalhe, Rolagem, Tabela } from "../painel/comum";
 import { ddmmaaaa, preencher } from "../painel/numeros";
+import { rotuloDe } from "./celulas";
 import { lerFilaDoDia, linkDoEmail, linkDoLinkedin, linkDoTelefone, separarParadas, type FilaDoDia, type ItemDaFila } from "./fila";
 import { numero, type Textos } from "./painel";
 
 // A Fila de hoje do Cockpit de pré-vendas, etapa 2 (MOT-477): quem o qualificador toca hoje, com nome, empresa e
 // contato. Lê só por cockpit.ler_fila_do_dia (migração cockpit_2), sempre para hoje em São Paulo (o padrão da função):
 // o dia escolhido no Painel não muda a Fila. Tem o próprio estado de carga, então "não liberado" na Fila não derruba o
-// Painel, e o contrário também não. Campo vazio aparece como "falta: …", nunca em branco.
+// Painel, e o contrário também não. Campo vazio aparece como "falta: …", nunca em branco. Quem faltou à reunião, ou teve a
+// reunião cancelada, volta no dia marcado em Relacionamentos (MOT-569), com o próximo passo no lugar do toque. O número em
+// releitura sobe a cada gravação feita lá: a Fila relê e troca a lista quando a nova chega.
 
 type Carga =
   | { tipo: "carregando" }
@@ -18,7 +21,7 @@ type Carga =
   | { tipo: "vazio" }
   | { tipo: "pronto"; fila: FilaDoDia };
 
-export function Fila({ fonte, T }: { fonte: Fonte; T: Textos }) {
+export function Fila({ fonte, T, releitura = 0 }: { fonte: Fonte; T: Textos; releitura?: number }) {
   const F = T.fila;
   const [carga, setCarga] = useState<Carga>({ tipo: "carregando" });
 
@@ -44,7 +47,7 @@ export function Fila({ fonte, T }: { fonte: Fonte; T: Textos }) {
     return () => {
       vivo = false;
     };
-  }, [fonte]);
+  }, [fonte, releitura]);
 
   if (carga.tipo !== "pronto") {
     const aviso = carga.tipo !== "carregando" && carga.tipo !== "vazio";
@@ -85,6 +88,7 @@ export function Fila({ fonte, T }: { fonte: Fonte; T: Textos }) {
         {cifra(c.ativas, F.ativa, F.ativas)}
       </p>
       <p className="sem-dado">{motivo ? F.explica : F.explica_sem_calculo}</p>
+      {[...f.vence_hoje, ...f.atrasadas].some((x) => x.reuniao_nao_realizada !== undefined) ? <p className="sem-dado">{F.explica_reuniao}</p> : null}
       {motivo ? (
         <>
           <p className="linha-sem-dado">
@@ -141,19 +145,30 @@ function Lista({ T, itens, rotulo, vazio }: { T: Textos; itens: ItemDaFila[]; ro
               <Contato valor={x.linkedin} falta={F.falta_linkedin} link={linkDoLinkedin} texto={F.linkedin} />
             </td>
             <td>
-              {x.passo === null
-                ? preencher(F.cadencia_sem_passo, {
+              {x.reuniao_nao_realizada !== undefined
+                ? preencher(F.cadencia_reuniao, {
                     estrategia: x.estrategia ?? T.atividades.sem_estrategia,
                     cadencia: String(x.cadencia),
-                    sem_passo: F.sem_passo,
+                    motivo: rotuloDe(F.reunioes, x.reuniao_nao_realizada) ?? F.sem_passo,
                   })
-                : preencher(F.cadencia_passo, {
-                    estrategia: x.estrategia ?? T.atividades.sem_estrategia,
-                    cadencia: String(x.cadencia),
-                    passo: String(x.passo),
-                  })}
+                : x.passo === null
+                  ? preencher(F.cadencia_sem_passo, {
+                      estrategia: x.estrategia ?? T.atividades.sem_estrategia,
+                      cadencia: String(x.cadencia),
+                      sem_passo: F.sem_passo,
+                    })
+                  : preencher(F.cadencia_passo, {
+                      estrategia: x.estrategia ?? T.atividades.sem_estrategia,
+                      cadencia: String(x.cadencia),
+                      passo: String(x.passo),
+                    })}
               {/* O banco já troca canal nulo ou em branco por "sem canal" (cockpit_4); a tela repete a regra. */}
               <span className="pequeno">{x.canal.trim() || F.sem_canal}</span>
+              {x.reuniao_nao_realizada === undefined ? null : (
+                <span className={x.proximo_passo ? "pequeno" : "pequeno sem-dado-celula"}>
+                  {x.proximo_passo ? preencher(F.proximo_passo, { texto: x.proximo_passo }) : T.relacionamentos.falta_proximo_passo}
+                </span>
+              )}
             </td>
             <td className="num">
               {ddmmaaaa(x.vence_em)}

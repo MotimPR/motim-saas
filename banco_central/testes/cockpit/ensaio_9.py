@@ -49,6 +49,9 @@ def achar(nome):
 
 
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or achar("cockpit_9_escolher_aberturas")).read_text(encoding="utf-8")
+# O que fica fora da cadeia, e o grant a mais que a migração tem de tirar do filtro que ela troca. O ensaio_12.py usa este motor com os dele
+FORA = r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|saas_eventos_|cockpit_(9|11|12)_)"
+DERIVA = "grant execute on function cockpit.relacionamentos_bloqueados() to public, anon, authenticated, service_role;\n"
 REGIOES = {"con": "create function cockpit.contatos_bloqueados(", "insc": "create function cockpit.inscricoes_bloqueadas(", "rel": "create or replace function cockpit.relacionamentos_bloqueados(",
            "abr": "create function cockpit.aberturas(", "ler": "create function cockpit.ler_aberturas(",
            "criar": "create function cockpit.criar_relacionamento(", None: None}
@@ -356,11 +359,11 @@ def tar(arqs):
 
 
 def arvore():
-    """A pasta banco_central com LF, sem os casos do S01, sem a cockpit_9 e sem as saas_clipping_* nem as saas_eventos_*, que precisam delas."""
+    """A pasta banco_central com LF, sem os casos do S01 e sem as migrações do FORA: a ensaiada, as que precisam dela e as que o Cockpit não usa."""
     arqs = {}
     for f in sorted((RAIZ / "banco_central").rglob("*")):
         rel = f.relative_to(RAIZ).as_posix()
-        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(r"testes/s01/[1-9]\d*_|migracoes/.*(saas_clipping_|saas_eventos_|cockpit_(9|11)_)", rel):
+        if not f.is_file() or f.suffix not in (".sql", ".sh") or re.search(FORA, rel):
             continue
         arqs["w/" + rel] = f.read_bytes().replace(b"\r\n", b"\n")
     return tar(arqs)
@@ -383,8 +386,7 @@ def subir():
         raise RuntimeError("a cadeia não subiu")
     hostil = "".join((RAIZ / "banco_central/testes" / a).read_text(encoding="utf-8")
                      for a in ("saas_clipping/0_privilegio_padrao_hostil.sql", "saas_geo/5_privilegio_padrao_hostil_service_role.sql"))
-    # a deriva de grant: a migração tem de tirar o que alguém tenha dado a mais no filtro que ela troca
-    hostil += "grant execute on function cockpit.relacionamentos_bloqueados() to public, anon, authenticated, service_role;\ncreate role outro_dono;\n"
+    hostil += DERIVA + "create role outro_dono;\n"
     docker("exec", "-i", NOME, "psql", "-U", "postgres", "-d", "s01_teste_base", "-v", "ON_ERROR_STOP=1", "-q", entrada=LER_ANTES + hostil)
     docker("exec", NOME, "touch", "/pronto")
 

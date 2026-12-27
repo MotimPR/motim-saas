@@ -5,10 +5,12 @@ import { preencher } from "../painel/numeros";
 import {
   conferirConversa,
   conferirEdicao,
+  conferirReuniao,
   erroDaEdicao,
   LIMITES,
   rascunhoDoItem,
   type DadosDaConversa,
+  type DadosDaReuniao,
   type ErroDaEdicao,
   type RascunhoDaEdicao,
 } from "./edicao";
@@ -17,8 +19,9 @@ import type { Textos } from "./painel";
 import type { ItemDeRelacionamento } from "./relacionamentos";
 
 // Os formulários dos Relacionamentos: editar próximo passo, promessa, dono, retomada e situação, registrar uma conversa
-// (MOT-510) e criar o relacionamento de uma abertura (MOT-561). Conflito de versão e relacionamento indisponível oferecem recarregar a lista; o que a pessoa escreveu fica
-// no formulário até ela decidir.
+// (MOT-510), criar o relacionamento de uma abertura (MOT-561) e marcar a reunião que não aconteceu (MOT-569). Conflito de
+// versão e relacionamento indisponível oferecem recarregar a lista; o que a pessoa escreveu fica no formulário até ela
+// decidir.
 
 type E = Textos["relacionamentos"]["edicao"];
 type Problemas = Record<string, keyof E["problemas"] | undefined>;
@@ -95,6 +98,50 @@ export function FormularioDeConversa({ aoGravar, ...p }: DoItem & { aoGravar: ()
   );
 }
 
+// A reunião que não aconteceu (MOT-569). O próximo passo começa vazio de propósito: o de antes era o da reunião, e a ajuda
+// mostra o que vai ser trocado. O banco devolve false quando marcou a reunião e não gravou o próximo passo (a pessoa pediu
+// para sair no meio): o aviso não diz o motivo.
+export function FormularioDaReuniao({ aoGravar, lida, ...p }: DoItem & { lida: Pick<DadosDaReuniao, "reuniao" | "situacao_lida">; aoGravar: (dia: string | null) => void }) {
+  const R = p.T.relacionamentos;
+  const E = R.edicao;
+  const N = R.reuniao_nao;
+  const [r, setR] = useState<DadosDaReuniao>(() => ({ ...lida, motivo: "", proximo_passo: "", retomar_em: "" }));
+  const mudar = (campo: "motivo" | "proximo_passo" | "retomar_em") => (valor: string) => setR((atual) => ({ ...atual, [campo]: valor }));
+  const antes = p.item.proximo_passo;
+  return (
+    <Moldura
+      {...p}
+      nome={p.item.nome}
+      titulo={N.titulo}
+      indisponivel={N.indisponivel}
+      enviar={() => {
+        const c = conferirReuniao(r, hojeEmSaoPaulo());
+        if (!c.ok) return c.problemas;
+        return async () => {
+          const voltou = await p.fonte.marcarReuniaoNaoRealizada(p.item.relacionamento, p.item.versao_do_registro!, c.dados);
+          aoGravar(voltou ? c.dados.retomar_em : null);
+        };
+      }}
+    >
+      {(problemas) => (
+        <>
+          <Escolha E={E} rotulo={N.motivo} opcoes={[["", N.motivo_vazio], ...N.motivos]} valor={r.motivo} mudar={mudar("motivo")} problema={problemas.motivo} />
+          <Entrada E={E} tipo="date" rotulo={E.dia} ajuda={N.dia_ajuda} valor={r.retomar_em} mudar={mudar("retomar_em")} problema={problemas.retomar_em} />
+          <Texto
+            E={E}
+            rotulo={E.proximo_passo}
+            ajuda={antes === null ? undefined : preencher(N.passo_ajuda, { texto: antes })}
+            valor={r.proximo_passo}
+            mudar={mudar("proximo_passo")}
+            max={LIMITES.proximo_passo}
+            problema={problemas.proximo_passo}
+          />
+        </>
+      )}
+    </Moldura>
+  );
+}
+
 // O motivo é opcional e já vem em "indicou" quando a resposta foi uma indicação (decisão do Felipe, 24/12/2026).
 export function FormularioDaAbertura({
   aoGravar,
@@ -118,7 +165,7 @@ export function FormularioDaAbertura({
   );
 }
 
-// O que os três têm em comum: conferir, gravar uma vez só, mostrar a recusa e levar o foco ao formulário quando ele abre.
+// O que os quatro têm em comum: conferir, gravar uma vez só, mostrar a recusa e levar o foco ao formulário quando ele abre.
 function Moldura({
   T,
   nome: pessoa,

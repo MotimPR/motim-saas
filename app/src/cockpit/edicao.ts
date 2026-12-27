@@ -1,6 +1,7 @@
-// As regras da escrita nos Relacionamentos (MOT-510): o que a tela manda para cockpit.gravar_relacionamento e
-// cockpit.registrar_interacao (migração cockpit_8), o que ela confere antes e como traduz a recusa do banco. Quem decide é
-// sempre o banco: membro, versão, LGPD e limites são conferidos lá de novo. O autor sai do login, nunca daqui.
+// As regras da escrita nos Relacionamentos (MOT-510 e MOT-569): o que a tela manda para cockpit.gravar_relacionamento e
+// cockpit.registrar_interacao (migração cockpit_8) e para cockpit.marcar_reuniao_nao_realizada (cockpit_12), o que ela
+// confere antes e como traduz a recusa do banco. Quem decide é sempre o banco: membro, versão, LGPD e limites são
+// conferidos lá de novo. O autor sai do login, nunca daqui.
 import { ErroDeGravacao } from "../fonte";
 import type { ItemDeRelacionamento } from "./relacionamentos";
 
@@ -17,6 +18,15 @@ export interface DadosDaConversa {
   dia: string; // AAAA-MM-DD
   canal: string;
   resumo: string;
+}
+
+// A reunião que não aconteceu (MOT-569): a situação dela e o próximo passo com dia entram juntos no banco.
+export interface DadosDaReuniao {
+  reuniao: number;
+  situacao_lida: string; // a que esta tela mostrou: se mudou depois, o banco recusa
+  motivo: string;
+  proximo_passo: string;
+  retomar_em: string; // AAAA-MM-DD, hoje ou depois
 }
 
 export const LIMITES = { proximo_passo: 2000, prometido: 2000, responsavel: 200, resumo: 4000 } as const;
@@ -43,7 +53,7 @@ export function rascunhoDoItem(x: ItemDeRelacionamento): RascunhoDaEdicao {
   };
 }
 
-type Problemas<K extends string> = Partial<Record<K, "dia" | "mes" | "conversa_dia" | "canal" | "resumo" | "longo">>;
+type Problemas<K extends string> = Partial<Record<K, "dia" | "mes" | "conversa_dia" | "canal" | "resumo" | "longo" | "motivo_reuniao" | "passo" | "dia_retomada">>;
 export type Conferido<D, K extends string> = { ok: true; dados: D } | { ok: false; problemas: Problemas<K> };
 
 const textoOuNulo = (t: string) => t.trim() || null;
@@ -83,6 +93,23 @@ export function conferirConversa(c: DadosDaConversa, hoje: string): Conferido<Da
   if (!resumo) problemas.resumo = "resumo";
   else if (resumo.length > LIMITES.resumo) problemas.resumo = "longo";
   return Object.keys(problemas).length ? { ok: false, problemas } : { ok: true, dados: { ...c, resumo } };
+}
+
+// Só a reunião que ainda não foi marcada como não realizada, e só com o que a gravação devolve ao banco.
+export function reuniaoParaMarcar(x: ItemDeRelacionamento): { reuniao: number; situacao_lida: string } | null {
+  const { reuniao, reuniao_situacao: s } = x;
+  if (x.versao_do_registro === undefined || typeof reuniao !== "number") return null;
+  return s === "em_agendamento" || s === "marcada" || s === "realizada" ? { reuniao, situacao_lida: s } : null;
+}
+
+export function conferirReuniao(r: DadosDaReuniao, hoje: string): Conferido<DadosDaReuniao, keyof DadosDaReuniao> {
+  const problemas: Problemas<keyof DadosDaReuniao> = {};
+  const proximo_passo = r.proximo_passo.trim();
+  if (!r.motivo) problemas.motivo = "motivo_reuniao";
+  if (!proximo_passo) problemas.proximo_passo = "passo";
+  else if (proximo_passo.length > LIMITES.proximo_passo) problemas.proximo_passo = "longo";
+  if (!eDia(r.retomar_em) || r.retomar_em < hoje) problemas.retomar_em = "dia_retomada";
+  return Object.keys(problemas).length ? { ok: false, problemas } : { ok: true, dados: { ...r, proximo_passo } };
 }
 
 export type ErroDaEdicao = "conflito" | "indisponivel" | "sem_permissao" | "recusado" | "nao_liberado" | "sem_login" | "outro";

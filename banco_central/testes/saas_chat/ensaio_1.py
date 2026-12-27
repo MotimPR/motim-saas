@@ -73,12 +73,12 @@ def psql(sql, banco="ensaio", *extra, checar=False):
 
 def arvore():
     """A pasta banco_central em tar, com LF, sem as saas_chat_*, sem a lgpd_2 (que vem depois delas e confere a versão que
-    a saas_chat_2 deixa), sem a cockpit_10 (MOT-563, que exige a saas_chat_1), sem a cockpit_11 (que ajusta também as funções da saas_chat_3) e sem os casos do S01 (só o preparo da cadeia)."""
+    a saas_chat_2 deixa), sem a cockpit_10 (MOT-563, que exige a saas_chat_1), sem a cockpit_11 e a cockpit_12 (que mexem também nas funções da saas_chat_3) e sem os casos do S01 (só o preparo da cadeia)."""
     saida = io.BytesIO()
     with tarfile.open(fileobj=saida, mode="w") as t:
         for f in sorted((RAIZ / "banco_central").rglob("*")):
             rel = f.relative_to(RAIZ).as_posix()
-            if not f.is_file() or "saas_chat" in rel or "migracoes/" in rel and ("lgpd_2_" in rel or "cockpit_10_" in rel or "cockpit_11_" in rel) or re.search(r"testes/s01/[1-9]\d*_", rel):
+            if not f.is_file() or "saas_chat" in rel or "migracoes/" in rel and ("lgpd_2_" in rel or "cockpit_10_" in rel or "cockpit_11_" in rel or "cockpit_12_" in rel) or re.search(r"testes/s01/[1-9]\d*_", rel):
                 continue
             dado = f.read_bytes()
             if f.suffix in (".sql", ".sh"):
