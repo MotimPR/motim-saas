@@ -1,4 +1,5 @@
 import { blogSupabase, type FonteDoBlog } from "./blog/fonteBlog";
+import { contasSupabase, type FonteDeContas } from "./contas/fonteContas";
 import { eventosSupabase, type FonteDeEventos } from "./eventos/fonteEventos";
 import { relacionamentoCriado, type DadosDaAbertura, type RelacionamentoCriado } from "./cockpit/aberturas";
 import { CONVERSAS_POR_VEZ, type FonteDoChat } from "./cockpit/chat";
@@ -179,6 +180,8 @@ export interface Fonte {
   blog?: FonteDoBlog;
   // A agenda de eventos do módulo Porta-vozes (P-MOT-28, contrato em eventos/fonteEventos.ts).
   eventos?: FonteDeEventos;
+  // As contas do mesmo módulo: perfil e porta-vozes (MOT-586, contrato em contas/fonteContas.ts).
+  contas?: FonteDeContas;
 }
 
 export class ErroDeLeitura extends Error {
@@ -424,6 +427,9 @@ export const fonteSupabase: Fonte = {
   },
   get eventos() {
     return eventosSupabase;
+  },
+  get contas() {
+    return contasSupabase;
   },
   chat: {
     async perguntar(texto, conversa, sinal) {

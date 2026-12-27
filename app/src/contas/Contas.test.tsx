@@ -1,0 +1,545 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { bancoDeContas, contaDe } from "../demo/contas";
+import { LEITURA_DEMO } from "../demo/dados";
+import { bancoDeEventos, eventoDe } from "../demo/eventos";
+import { SEGMENTOS } from "../eventos/regras";
+import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
+import { acessoFixo, fonteCom } from "../testes_apoio";
+import { Contas } from "./Contas";
+import type { FonteDeContas } from "./fonteContas";
+import { cidadeDe, conferir, LIMITES, rascunhoDe, rotaDo, type Conta } from "./regras";
+import T from "./textos.json";
+
+// As contas do Porta-vozes (MOT-588 e MOT-589), com o banco em memória da demonstração. Empresas e pessoas INVENTADAS.
+const EU = "Ana Exemplo";
+const ALFA = "/porta-vozes/contas/alfa";
+const CONTAS: Conta[] = [
+  contaDe("alfa", "Empresa Alfa", { setores: ["Saúde"], setor_na_ficha: "Healthtech", setores_de_quem_compra: ["Educação"], cidades: ["Recife/PE"], concorrentes: ["Concorrente Um"], escopo: "Imprensa" }),
+  contaDe("beta", "Empresa Beta", { setores: ["Educação"], quem_atende: "Bruno Exemplo", conferido_em: "2026-12-20T14:30:00Z", conferido_por_nome: "Bruno Exemplo", setores_de_quem_compra: [] }),
+  contaDe("gama", "Empresa Gama", { setor_na_ficha: "Deep tech" }),
+];
+const PESSOAS = { beta: [{ id: 7, nome: "Carla Exemplo", cargo: "CEO", ativo: true }] };
+const banco = () => bancoDeContas(CONTAS, PESSOAS, { nome: EU, email: "ana@motim.cc" });
+
+let perguntas: string[];
+let resposta: boolean;
+beforeEach(() => {
+  perguntas = [];
+  resposta = true;
+  vi.spyOn(window, "confirm").mockImplementation((frase) => (perguntas.push(String(frase)), resposta));
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function abrir<F extends FonteDeContas>(fonte: F, caminho = "/porta-vozes/contas"): Promise<F> {
+  window.history.replaceState(null, "", caminho);
+  render(<Contas fonte={fonte} eu={EU} />);
+  await waitFor(() => {
+    for (const espera of [T.carregando, T.pessoas.carregando, T.historico.carregando]) expect(screen.queryByText(espera)).toBeNull();
+  });
+  return fonte;
+}
+const texto = () => document.body.textContent ?? "";
+const botao = (nome: string | RegExp) => screen.getByRole("button", { name: nome });
+const clicar = (nome: string | RegExp) => userEvent.click(botao(nome));
+const dado = (nome: string) => [...document.querySelectorAll("dt")].find((d) => d.textContent === nome)?.nextElementSibling?.textContent;
+const celulas = (nome: string) => [...screen.getByRole("link", { name: nome }).closest("tr")!.children].map((c) => c.textContent);
+const historico = () => [...document.querySelectorAll("section[aria-labelledby=co-historico] li")].map((l) => l.textContent ?? "");
+const setores = (rotulo: string) => within(screen.getByRole("group", { name: new RegExp(`^${rotulo}`) }));
+const escrever = (rotulo: string, valor: string) => fireEvent.change(screen.getByLabelText(rotulo), { target: { value: valor } });
+const status = () => screen.getAllByRole("status").map((s) => s.textContent).join("|");
+const hoje = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
+
+describe("no módulo", () => {
+  const app = async (caminho: string) => {
+    window.history.replaceState(null, "", caminho);
+    const eventos = bancoDeEventos([eventoDe(1, { nome: "Congresso Alfa", inicio: "2099-04-10" })]);
+    render(<App acesso={acessoFixo({ tipo: "membro", nome: EU, email: "ana@motim.cc" })} fonte={{ ...fonteCom(LEITURA_DEMO), eventos, contas: banco() }} />);
+    await screen.findByRole("navigation", { name: T.partes.rotulo });
+  };
+  const aqui = () => within(screen.getByRole("navigation", { name: T.partes.rotulo })).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
+
+  it("a agenda e as contas trocam pelo menu do módulo, cada uma com o seu endereço", async () => {
+    await app("/porta-vozes");
+    expect(aqui()).toEqual([T.partes.agenda]);
+    expect(await screen.findByRole("link", { name: "Congresso Alfa" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: T.partes.contas }));
+    expect(window.location.pathname).toBe("/porta-vozes/contas");
+    expect(aqui()).toEqual([T.partes.contas]);
+    expect(await screen.findByRole("link", { name: "Empresa Alfa" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: T.partes.agenda }));
+    expect(await screen.findByRole("link", { name: "Congresso Alfa" })).toBeTruthy();
+    await act(async () => window.history.back());
+    expect(await screen.findByRole("link", { name: "Empresa Alfa" })).toBeTruthy();
+  });
+
+  it("o link de uma conta abre nela, e o nome do módulo no menu volta para a agenda", async () => {
+    await app(ALFA);
+    expect(await screen.findByRole("heading", { name: "Empresa Alfa" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: "Porta-vozes" }));
+    expect(window.location.pathname).toBe("/porta-vozes");
+    expect(await screen.findByRole("link", { name: "Congresso Alfa" })).toBeTruthy();
+  });
+
+  it("com correção sem gravar, o menu pergunta antes de sair, e uma vez só", async () => {
+    await app(`${ALFA}/corrigir`);
+    await screen.findByRole("form");
+    escrever(T.campos.escopo, "Outro escopo");
+    resposta = false;
+    await userEvent.click(screen.getByRole("link", { name: "Cockpit de pré-vendas" }));
+    expect(perguntas).toEqual([T.formulario.sair]);
+    expect(window.location.pathname).toBe(`${ALFA}/corrigir`);
+    expect(screen.getByLabelText<HTMLTextAreaElement>(T.campos.escopo).value).toBe("Outro escopo");
+    resposta = true;
+    await userEvent.click(screen.getByRole("link", { name: T.partes.agenda }));
+    expect(perguntas).toHaveLength(2);
+    expect(window.location.pathname).toBe("/porta-vozes");
+    expect(await screen.findByRole("link", { name: "Congresso Alfa" })).toBeTruthy();
+  });
+
+  it("cada endereço abre a sua tela", () => {
+    const r = (c: string) => rotaDo(`/porta-vozes/contas${c}`);
+    expect([r(""), r("/"), r("/%")]).toEqual(Array(3).fill({ tela: "lista" }));
+    expect([r("/alfa"), r("/alfa/"), r("/alfa/x"), r("/a%20b")]).toEqual([{ tela: "conta", marca: "alfa" }, { tela: "conta", marca: "alfa" }, { tela: "conta", marca: "alfa" }, { tela: "conta", marca: "a b" }]);
+    expect(r("/alfa/corrigir")).toEqual({ tela: "corrigir", marca: "alfa" });
+  });
+});
+
+describe("a leitura", () => {
+  const quebrada = (e: unknown): FonteDeContas => ({ ...banco(), listar: async () => Promise.reject(e) });
+
+  it("falha aparece como falha, e nunca como lista vazia nem com o texto do banco", async () => {
+    await abrir(quebrada(new ErroDeLeitura("statement timeout", "57014")));
+    expect(screen.getByRole("alert").textContent).toContain(T.leitura.falhou);
+    expect(texto()).not.toContain(T.lista.base_vazia);
+    expect(texto()).not.toContain("statement timeout");
+  });
+
+  it.each([
+    ["PGRST106", T.leitura.nao_ligado],
+    ["PGRST202", T.leitura.nao_ligado],
+    ["42501", T.leitura.sem_acesso],
+  ])("%s diz o que é", async (codigo, frase) => {
+    await abrir(quebrada(new ErroDeLeitura("x", codigo)));
+    expect(screen.getByRole("alert").textContent).toContain(frase);
+  });
+
+  it("coluna que não veio é erro de formato, e nada aparece", async () => {
+    const { quem_atende: _, ...semColuna } = CONTAS[0]!;
+    await abrir({ ...banco(), listar: async () => [CONTAS[1], semColuna] });
+    expect(screen.getByRole("alert").textContent).toContain(T.leitura.formato);
+    expect(screen.queryByText("Empresa Beta")).toBeNull();
+  });
+
+  it("banco sem nenhuma conta diz que respondeu", async () => {
+    await abrir(bancoDeContas([]));
+    expect(texto()).toContain(T.lista.base_vazia);
+  });
+
+  it("a falha dos porta-vozes e a do histórico não viram lista vazia, e dá para tentar de novo", async () => {
+    const fonte = banco();
+    const { portaVozes, historico: ler } = fonte;
+    fonte.portaVozes = fonte.historico = async () => Promise.reject(new ErroDeLeitura("x"));
+    await abrir(fonte, ALFA);
+    expect(screen.getAllByRole("alert").map((a) => a.querySelector("p")?.textContent)).toEqual([T.pessoas.falhou, T.historico.falhou]);
+    expect(texto()).not.toContain(T.pessoas.vazio);
+    expect(texto()).not.toContain(T.historico.nenhuma);
+    Object.assign(fonte, { portaVozes, historico: ler });
+    for (const b of screen.getAllByRole("button", { name: "Tentar de novo" })) await userEvent.click(b);
+    await waitFor(() => expect(screen.queryAllByRole("alert")).toEqual([]));
+    expect(texto()).toContain(T.pessoas.vazio);
+  });
+});
+
+describe("a lista", () => {
+  it("mostra quem atende e se o perfil foi conferido, e o que falta como não encontrado", async () => {
+    await abrir(banco());
+    expect(celulas("Empresa Alfa")).toEqual(["Empresa Alfa", "Saúde", "Recife/PE", T.perfil.quem_atende_vazio, T.lista.rascunho]);
+    expect(celulas("Empresa Beta")).toEqual(["Empresa Beta", "Educação", T.vazio, "Bruno Exemplo", "Conferido por Bruno Exemplo em 20/12/2026"]);
+    expect(celulas("Empresa Gama")).toEqual(["Empresa Gama", T.vazio, T.vazio, T.perfil.quem_atende_vazio, T.lista.rascunho]);
+    expect(texto()).toContain("3 contas2 ainda não conferidas2 sem quem atende");
+  });
+
+  it("os filtros somam, e limpar volta a mostrar tudo", async () => {
+    await abrir(banco());
+    const nomes = () => [...document.querySelectorAll("tbody a")].map((a) => a.textContent);
+    escrever(T.lista.busca, "saude");
+    expect(nomes()).toEqual(["Empresa Alfa"]);
+    escrever(T.lista.busca, "");
+    fireEvent.change(screen.getByLabelText(T.lista.situacao), { target: { value: "rascunho" } });
+    expect(nomes()).toEqual(["Empresa Alfa", "Empresa Gama"]);
+    fireEvent.change(screen.getByLabelText(T.lista.quem), { target: { value: "Bruno Exemplo" } });
+    expect(nomes()).toEqual([]);
+    expect(texto()).toContain(T.lista.nenhuma);
+    await clicar(T.lista.limpar);
+    expect(nomes()).toHaveLength(3);
+  });
+
+  it("na volta, o foco cai na conta aberta por último e o filtro continua", async () => {
+    await abrir(banco());
+    escrever(T.lista.busca, "empresa g");
+    await userEvent.click(screen.getByRole("link", { name: "Empresa Gama" }));
+    await userEvent.click(screen.getByRole("link", { name: T.conta.voltar }));
+    expect(document.activeElement?.textContent).toBe("Empresa Gama");
+    expect(screen.getByLabelText<HTMLInputElement>(T.lista.busca).value).toBe("empresa g");
+  });
+
+  it("endereço de conta que não existe diz isso", async () => {
+    await abrir(banco(), "/porta-vozes/contas/nada");
+    expect(status()).toContain(T.conta.nao_existe);
+  });
+});
+
+describe("US-01-ASSESSOR: o perfil", () => {
+  it("AC1: o rascunho mostra o aviso, e cada campo tem o valor ou não encontrado", async () => {
+    await abrir(banco(), ALFA);
+    expect(screen.getByText(T.perfil.nao_conferido)).toBeTruthy();
+    expect(Object.values(T.campos).map((nome) => [nome, dado(nome)])).toEqual([
+      ["Quem atende", "Ninguém indicado"], ["Setores da conta", "Saúde"], ["Setor como estava na ficha", "Healthtech"], ["Setores de quem compra dela", "Educação"],
+      ["Cidades onde atua", "Recife/PE"], ["Concorrentes", "Concorrente Um"], ["Escopo do contrato", "Imprensa"], ["Renovação do contrato", "não encontrada"],
+    ]);
+  });
+
+  it("a lista vazia de quem compra é nenhum, e não não encontrado", async () => {
+    await abrir(banco(), "/porta-vozes/contas/beta");
+    expect(dado(T.campos.setores_de_quem_compra)).toBe("nenhum");
+  });
+
+  it("AC2: confirmar mostra o meu nome e a data de hoje, e o aviso some", async () => {
+    await abrir(banco(), ALFA);
+    await clicar(T.perfil.confirmar);
+    expect(await screen.findByText(`Conferido por ${EU} em ${hoje}`)).toBeTruthy();
+    expect(screen.queryByText(T.perfil.nao_conferido)).toBeNull();
+    expect(screen.queryByRole("button", { name: T.perfil.confirmar })).toBeNull();
+    expect(status()).toContain(T.conta.foi_conferido);
+    await waitFor(() => expect(historico()[0]).toMatch(/por ana(?=Perfil conferido$)/));
+  });
+
+  it("AC3: a correção manda só o que mudou, volta para a conta e fica conferida por mim", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    const corrigir = vi.spyOn(fonte, "corrigir");
+    await clicar(T.conta.corrigir);
+    await userEvent.click(setores(T.campos.setores_de_quem_compra).getByLabelText("Educação"));
+    await userEvent.click(setores(T.campos.setores_de_quem_compra).getByLabelText("Varejo e e-commerce"));
+    await clicar(T.formulario.gravar);
+    expect(await screen.findByText(`Conferido por ${EU} em ${hoje}`)).toBeTruthy();
+    expect(corrigir.mock.calls).toEqual([["alfa", 1, { setores_de_quem_compra: ["Varejo e e-commerce"] }]]);
+    expect(window.location.pathname).toBe(ALFA);
+    expect(dado(T.campos.setores_de_quem_compra)).toBe("Varejo e e-commerce");
+    expect(status()).toContain(T.conta.foi_corrigido);
+    await waitFor(() => expect(historico()[0]).toContain("Setores de quem compra dela: de Educação para Varejo e e-commerce"));
+    expect(perguntas).toEqual([]);
+  });
+
+  it("AC4: eu me indico em uma conta sem ninguém, e apareço no perfil e na lista", async () => {
+    await abrir(banco(), ALFA);
+    await clicar(T.conta.atendo);
+    await waitFor(() => expect(dado(T.campos.quem_atende)).toBe(EU));
+    expect(screen.getByText(T.perfil.nao_conferido)).toBeTruthy(); // indicar alguém não confere o resto
+    expect(screen.queryByRole("button", { name: T.conta.atendo })).toBeNull();
+    await userEvent.click(screen.getByRole("link", { name: T.conta.voltar }));
+    expect(celulas("Empresa Alfa")[3]).toBe(EU);
+  });
+
+  it("AC4: a conta mudou de mãos, e o anterior continua no histórico", async () => {
+    await abrir(banco(), "/porta-vozes/contas/beta");
+    expect(screen.queryByRole("button", { name: T.conta.atendo })).toBeNull(); // já há alguém: a troca é pela correção
+    await clicar(T.conta.corrigir);
+    await clicar(T.formulario.sou_eu);
+    await clicar(T.formulario.gravar);
+    await waitFor(() => expect(dado(T.campos.quem_atende)).toBe(EU));
+    await waitFor(() => expect(historico()[0]).toContain(`Quem atende: de Bruno Exemplo para ${EU}`));
+    await userEvent.click(screen.getByRole("link", { name: T.conta.voltar }));
+    expect(celulas("Empresa Beta")[3]).toBe(EU);
+  });
+
+  it("AC5: sem setor nenhum, nada é gravado e a mensagem diz por quê", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    const corrigir = vi.spyOn(fonte, "corrigir");
+    await userEvent.click(setores(T.campos.setores).getByLabelText("Saúde"));
+    await clicar(T.formulario.gravar);
+    expect(texto()).toContain("Escolha pelo menos um setor. Sem ele, a conta não recebe sugestões.");
+    expect(corrigir).not.toHaveBeenCalled();
+    expect(document.activeElement?.getAttribute("type")).toBe("checkbox");
+  });
+
+  it("AC5: o perfil que veio sem setor não é confirmado", async () => {
+    const fonte = await abrir(banco(), "/porta-vozes/contas/gama");
+    const ida = vi.spyOn(fonte, "conferir");
+    await clicar(T.perfil.confirmar);
+    expect(screen.getByRole("alert").textContent).toContain(T.perfil.sem_setor);
+    expect(ida).not.toHaveBeenCalled();
+  });
+
+  it("AC6: outra pessoa gravou antes; vejo o que mudou, o meu texto fica e a mudança dela também", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    const corrigir = vi.spyOn(fonte, "corrigir");
+    escrever(T.campos.escopo, "Imprensa e conteúdo");
+    escrever(T.campos.cidades, "Natal/RN");
+    fonte.outraPessoa("alfa", { cidades: ["Olinda/PE"], concorrentes: ["Concorrente Dois"] });
+    await clicar(T.formulario.gravar);
+    const aviso = await screen.findByRole("alert");
+    expect(aviso.textContent).toContain(T.conflito.titulo);
+    expect(aviso.textContent).toContain("por colega");
+    expect(aviso.textContent).toContain("Cidades onde atua: de Recife/PE para Olinda/PE");
+    expect(aviso.textContent).toContain("Concorrentes: de Concorrente Um para Concorrente Dois");
+    expect(aviso.textContent).toContain("Você e a outra pessoa mudaram: Cidades onde atua.");
+    const valor = (rotulo: string) => screen.getByLabelText<HTMLTextAreaElement>(rotulo).value;
+    expect([valor(T.campos.escopo), valor(T.campos.cidades), valor(T.campos.concorrentes)]).toEqual(["Imprensa e conteúdo", "Natal/RN", "Concorrente Dois"]);
+    expect((await fonte.listar())[0]).toMatchObject({ escopo: "Imprensa", cidades: ["Olinda/PE"] }); // nada meu foi gravado ainda
+    await clicar(T.conflito.gravar);
+    await waitFor(() => expect(window.location.pathname).toBe(ALFA));
+    expect(corrigir.mock.calls[1]).toEqual(["alfa", 4, { escopo: "Imprensa e conteúdo", cidades: ["Natal/RN"] }]);
+    expect((await fonte.listar())[0]).toMatchObject({ escopo: "Imprensa e conteúdo", cidades: ["Natal/RN"], concorrentes: ["Concorrente Dois"] });
+  });
+
+  it("AC6: confirmar um perfil que mudou mostra o que mudou e pede para confirmar de novo", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    fonte.outraPessoa("alfa", { quem_atende: "Colega Exemplo" });
+    await clicar(T.perfil.confirmar);
+    const aviso = await screen.findByRole("alert");
+    expect(aviso.textContent).toContain("Quem atende: de Ninguém indicado para Colega Exemplo");
+    expect(dado(T.campos.quem_atende)).toBe("Colega Exemplo");
+    expect(screen.getByText(T.perfil.nao_conferido)).toBeTruthy();
+    await clicar(T.perfil.confirmar);
+    expect(await screen.findByText(`Conferido por ${EU} em ${hoje}`)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("AC6: dois se indicam ao mesmo tempo, e o segundo não apaga o primeiro", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    fonte.outraPessoa("alfa", { quem_atende: "Colega Exemplo" });
+    await clicar(T.conta.atendo);
+    expect((await screen.findByRole("alert")).textContent).toContain("Colega Exemplo");
+    expect(screen.queryByRole("button", { name: T.conta.atendo })).toBeNull();
+    expect((await fonte.listar())[0]).toMatchObject({ quem_atende: "Colega Exemplo" });
+  });
+
+  it("conflito sem conseguir ler o que mudou: nada gravado, o texto fica e a frase diz isso", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    escrever(T.campos.escopo, "Meu texto");
+    fonte.outraPessoa("alfa", { escopo: "Texto dela" });
+    vi.spyOn(fonte, "listar").mockRejectedValueOnce(new ErroDeLeitura("x"));
+    await clicar(T.formulario.gravar);
+    await waitFor(() => expect(screen.getAllByRole("alert").map((a) => a.textContent).join()).toContain(T.erros.conflito_sem_leitura));
+    expect(screen.getByLabelText<HTMLTextAreaElement>(T.campos.escopo).value).toBe("Meu texto");
+  });
+
+  it.each([
+    ["42501", T.erros.sem_acesso],
+    ["P0002", T.erros.sumiu],
+    ["23514", T.erros.regra],
+    ["22007", T.erros.regra],
+    ["PGRST202", T.erros.nao_ligado],
+    ["57014", T.erros.geral],
+    [undefined, T.erros.geral],
+  ])("a gravação que falha com %s fica na tela com o que foi escrito", async (codigo, frase) => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    vi.spyOn(fonte, "corrigir").mockRejectedValue(new ErroDeGravacao("texto do banco", codigo));
+    escrever(T.campos.escopo, "Meu texto");
+    await clicar(T.formulario.gravar);
+    expect((await screen.findByRole("alert")).textContent).toBe(frase);
+    expect(screen.getByLabelText<HTMLTextAreaElement>(T.campos.escopo).value).toBe("Meu texto");
+    expect(botao(T.formulario.gravar)).toHaveProperty("disabled", false);
+  });
+
+  it("dois cliques gravam uma vez", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    let soltar = () => {};
+    const ida = vi.spyOn(fonte, "conferir").mockImplementation(() => new Promise((ok) => (soltar = () => ok(9))));
+    fireEvent.click(botao(T.perfil.confirmar));
+    fireEvent.click(screen.getAllByRole("button", { name: T.conta.gravando })[0]!);
+    expect(ida).toHaveBeenCalledTimes(1);
+    await act(async () => soltar());
+  });
+
+  it("sem mudança, não grava", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    const corrigir = vi.spyOn(fonte, "corrigir");
+    escrever(T.campos.cidades, "Recife - PE\n");
+    await clicar(T.formulario.gravar);
+    expect(screen.getByRole("alert").textContent).toBe(T.formulario.nada_mudou);
+    expect(corrigir).not.toHaveBeenCalled();
+  });
+});
+
+describe("sair com mudança sem gravar", () => {
+  it("o voltar do navegador pergunta; ficar mantém o texto e o endereço", async () => {
+    await abrir(banco(), ALFA);
+    await clicar(T.conta.corrigir);
+    escrever(T.campos.escopo, "Meu texto");
+    resposta = false;
+    await act(async () => {
+      window.history.back();
+      await new Promise((ok) => setTimeout(ok, 50));
+    });
+    expect(perguntas).toEqual([T.formulario.sair]);
+    expect(window.location.pathname).toBe(`${ALFA}/corrigir`);
+    expect(screen.getByLabelText<HTMLTextAreaElement>(T.campos.escopo).value).toBe("Meu texto");
+    resposta = true;
+    await clicar(T.formulario.cancelar);
+    expect(perguntas).toHaveLength(2);
+    expect(dado(T.campos.escopo)).toBe("Imprensa");
+  });
+
+  it("fechar a aba pergunta só com mudança, e sair sem mudança não pergunta", async () => {
+    await abrir(banco(), `${ALFA}/corrigir`);
+    const fechar = () => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(fechar()).toBe(false);
+    escrever(T.campos.escopo, "Meu texto");
+    expect(fechar()).toBe(true);
+    escrever(T.campos.escopo, "Imprensa");
+    expect(fechar()).toBe(false);
+    await userEvent.click(screen.getByRole("link", { name: "Empresa Alfa" }));
+    expect(perguntas).toEqual([]);
+    expect(window.location.pathname).toBe(ALFA);
+  });
+});
+
+describe("US-02-ASSESSOR: os porta-vozes", () => {
+  const BETA = "/porta-vozes/contas/beta";
+  const linhas = () => [...document.querySelectorAll(".contas-pessoas tbody tr")].map((l) => [...l.children].slice(0, 3).map((c) => c.textContent));
+  const preencher = (nome: string, cargo = "") => (escrever(T.pessoas.nome, nome), escrever(T.pessoas.cargo, cargo));
+
+  it("AC1 e AC2: a conta sem ninguém convida, e a pessoa incluída aparece na lista", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    const incluir = vi.spyOn(fonte, "incluirPortaVoz");
+    expect(texto()).toContain("Nenhum porta-voz cadastrado nesta conta.");
+    await clicar(T.pessoas.incluir);
+    expect(texto()).toContain(T.pessoas.so_nome_e_cargo);
+    expect(within(screen.getByRole("form")).getAllByRole("textbox")).toHaveLength(2); // só nome e cargo
+    preencher("  Davi   Exemplo ", "Diretor");
+    await clicar(T.pessoas.gravar);
+    await waitFor(() => expect(linhas()).toEqual([["Davi Exemplo", "Diretor", T.pessoas.disponivel]]));
+    expect(incluir.mock.calls).toEqual([["alfa", "Davi Exemplo", "Diretor"]]);
+    expect(status()).toContain("Davi Exemplo entrou na lista.");
+    expect(window.location.pathname).toBe(ALFA);
+  });
+
+  it("sem cargo, aparece não encontrado; sem nome, não grava", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    const incluir = vi.spyOn(fonte, "incluirPortaVoz");
+    await clicar(T.pessoas.incluir);
+    await clicar(T.pessoas.gravar);
+    expect(texto()).toContain(T.pessoas.falta_nome);
+    expect(incluir).not.toHaveBeenCalled();
+    preencher("Davi Exemplo");
+    await clicar(T.pessoas.gravar);
+    await waitFor(() => expect(linhas()).toEqual([["Davi Exemplo", T.vazio, T.pessoas.disponivel]]));
+    expect(incluir.mock.calls[0]![2]).toBeNull();
+  });
+
+  it("AC3: o nome repetido não grava e mostra quem já está cadastrado", async () => {
+    const fonte = await abrir(banco(), BETA);
+    await clicar(T.pessoas.incluir);
+    preencher("carla exemplo", "Diretora");
+    await clicar(T.pessoas.gravar);
+    const aviso = await screen.findByRole("alert");
+    expect(aviso.textContent).toBe("Esta pessoa já está na lista.Já cadastrada: Carla Exemplo, CEO.");
+    expect(await fonte.portaVozes("beta")).toHaveLength(1);
+    expect(screen.getByLabelText<HTMLInputElement>(T.pessoas.nome).value).toBe("carla exemplo");
+  });
+
+  it("AC3: repetido com quem entrou depois da leitura também mostra a pessoa", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    await fonte.incluirPortaVoz("alfa", "Davi Exemplo", "Diretor");
+    await clicar(T.pessoas.incluir);
+    preencher("Davi Exemplo");
+    await clicar(T.pessoas.gravar);
+    expect((await screen.findByRole("alert")).textContent).toContain("Já cadastrada: Davi Exemplo, Diretor.");
+  });
+
+  it("AC4: a pessoa inativa continua na lista, marcada, e pode voltar", async () => {
+    const fonte = await abrir(banco(), BETA);
+    const corrigir = vi.spyOn(fonte, "corrigirPortaVoz");
+    await clicar(`${T.pessoas.desativar}: Carla Exemplo`);
+    await waitFor(() => expect(linhas()).toEqual([["Carla Exemplo", "CEO", "Não está mais disponível"]]));
+    expect(corrigir.mock.calls).toEqual([[7, "Carla Exemplo", "CEO", false]]);
+    await clicar(`${T.pessoas.reativar}: Carla Exemplo`);
+    await waitFor(() => expect(linhas()[0]![2]).toBe(T.pessoas.disponivel));
+  });
+
+  it("a correção muda só o que a pessoa mudou, por cima do que outra gravou no meio", async () => {
+    const fonte = await abrir(banco(), BETA);
+    await fonte.corrigirPortaVoz(7, "Carla Exemplo", "Presidente", true);
+    await clicar(`${T.pessoas.corrigir}: Carla Exemplo`);
+    escrever(T.pessoas.nome, "Carla Exemplo Souza");
+    await clicar(T.pessoas.gravar);
+    await waitFor(() => expect(linhas()).toEqual([["Carla Exemplo Souza", "Presidente", T.pessoas.disponivel]]));
+    expect(status()).toContain(T.pessoas.foi_corrigida);
+  });
+
+  it("a gravação que falha deixa o nome e o cargo na tela", async () => {
+    const fonte = await abrir(banco(), ALFA);
+    vi.spyOn(fonte, "incluirPortaVoz").mockRejectedValue(new ErroDeGravacao("texto do banco", "57014"));
+    await clicar(T.pessoas.incluir);
+    preencher("Davi Exemplo", "Diretor");
+    await clicar(T.pessoas.gravar);
+    expect((await screen.findByRole("alert")).textContent).toBe(T.erros.geral);
+    expect([T.pessoas.nome, T.pessoas.cargo].map((r) => screen.getByLabelText<HTMLInputElement>(r).value)).toEqual(["Davi Exemplo", "Diretor"]);
+  });
+
+  it("quem foi apagado do cadastro no meio some da lista, e a tela diz", async () => {
+    const fonte = await abrir(banco(), BETA);
+    vi.spyOn(fonte, "corrigirPortaVoz").mockRejectedValue(new ErroDeGravacao("x", "P0002"));
+    vi.spyOn(fonte, "portaVozes").mockResolvedValue([]);
+    await clicar(`${T.pessoas.desativar}: Carla Exemplo`);
+    expect((await screen.findByRole("alert")).textContent).toBe(`Carla Exemplo: ${T.pessoas.sumiu}`);
+    expect(texto()).toContain(T.pessoas.vazio);
+  });
+});
+
+describe("as regras", () => {
+  it("a cidade entra com a UF, de vários jeitos", () => {
+    expect(["Recife/PE", "Recife, pe", " Recife - PE ", "Mogi-Guaçu/SP", "Guarujá-SP"].map(cidadeDe)).toEqual(["Recife/PE", "Recife/PE", "Recife/PE", "Mogi-Guaçu/SP", "Guarujá/SP"]);
+    expect(["Recife", "Recife/XX", "/PE", "Recife PE", "a/b/PE", "Lisboa/PT"].map(cidadeDe)).toEqual(Array(6).fill(null));
+  });
+
+  it("cada campo recusado diz o que fazer", () => {
+    const r = rascunhoDe(CONTAS[0]!);
+    const problemas = (x: object, pelaMetade = false) => {
+      const c = conferir({ ...r, ...x }, pelaMetade);
+      return c.ok ? {} : c.problemas;
+    };
+    const F = T.formulario.problemas;
+    expect(problemas({})).toEqual({});
+    expect(problemas({ cidades: "Recife/PE\nLisboa" })).toEqual({ cidades: 'Não deu para entender "Lisboa". Escreva a cidade e a UF, como Recife/PE.' });
+    expect(problemas({ concorrentes: Array.from({ length: LIMITES.linhas + 1 }, (_, i) => `c${i}`).join("\n") })).toEqual({ concorrentes: "São no máximo 50 linhas." });
+    expect(problemas({ concorrentes: "x".repeat(LIMITES.concorrente + 1), escopo: "x".repeat(LIMITES.escopo + 1) })).toEqual({ concorrentes: F.longo, escopo: F.longo });
+    expect(problemas({ renovacao: "2019-12-31" })).toEqual({ renovacao: F.data });
+    expect(problemas({}, true)).toEqual({ renovacao: F.data });
+  });
+
+  it("de quem compra: nada marcado é não encontrado, e nenhum é a lista vazia", async () => {
+    const fonte = await abrir(banco(), `${ALFA}/corrigir`);
+    const corrigir = vi.spyOn(fonte, "corrigir");
+    const compra = setores(T.campos.setores_de_quem_compra);
+    await userEvent.click(compra.getByLabelText(T.formulario.compra_nenhum));
+    expect(compra.getByLabelText<HTMLInputElement>("Educação").checked).toBe(false);
+    await userEvent.click(compra.getByLabelText("Saúde"));
+    expect(compra.getByLabelText<HTMLInputElement>(T.formulario.compra_nenhum).checked).toBe(false);
+    await userEvent.click(compra.getByLabelText(T.formulario.compra_nenhum));
+    await clicar(T.formulario.gravar);
+    await waitFor(() => expect(corrigir.mock.calls[0]![2]).toEqual({ setores_de_quem_compra: [] }));
+    const c = conferir({ ...rascunhoDe(CONTAS[0]!), compra: [] });
+    expect(c.ok && c.dados.setores_de_quem_compra).toBeNull();
+  });
+
+  it("os setores do formulário são os 16 da base de eventos", async () => {
+    await abrir(banco(), `${ALFA}/corrigir`);
+    expect(setores(T.campos.setores).getAllByRole("checkbox")).toHaveLength(SEGMENTOS.length);
+  });
+
+  it("nenhuma frase da tela tem travessão", () => {
+    expect(JSON.stringify(T)).not.toMatch(/[\u2013\u2014]/);
+  });
+});
