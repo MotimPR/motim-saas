@@ -616,7 +616,8 @@ it("depois de agir, o foco fica na tela: no título se o botão sumiu, no botão
     onde().focus();
     await clicar(T.ok.so_autorizar);
     await screen.findByRole("button", { name: T.acoes.comecar });
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Marca Exemplo e 2 concorrentes" }));
+    // O botão novo aparece com a releitura, um passo antes de a ação terminar e o foco mudar.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Marca Exemplo e 2 concorrentes" })));
     cleanup();
   }
   // O navegador larga o foco do botão que desliga; o jsdom não, e por isso o teste larga por ele.
@@ -627,7 +628,7 @@ it("depois de agir, o foco fica na tela: no título se o botão sumiu, no botão
   await clicar(T.acoes.parar);
   (document.activeElement as HTMLElement).blur();
   await act(async () => soltar());
-  expect(document.activeElement).toBe(botao(T.acoes.parar));
+  await waitFor(() => expect(document.activeElement).toBe(botao(T.acoes.parar)));
   await clicar(T.acoes.parar);
   const detalhe = screen.getByText(T.historia.titulo, { selector: "summary" });
   detalhe.tabIndex = 0;
