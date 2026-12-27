@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 26/12/2026, módulo Porta-vozes (P-MOT-28): duas pessoas corrigindo o mesmo evento.
+> Última atualização: 26/12/2026, metas por ciclo nos Links de PR (MOT-515): seções "Segurança" e "Links de PR".
+> 26/12/2026, módulo Porta-vozes (P-MOT-28): duas pessoas corrigindo o mesmo evento.
 > 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
 > 25/12/2026, módulo Blog (MOT-584): seção "Blog" e a linha dele em "Segurança".
 > 24/12/2026, módulo Sinais (MOT-558): a tela lê `cockpit.ler_sinais`; seção "Segurança".
@@ -19,8 +20,8 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
 - A única configuração no navegador é o endereço do Supabase e a **chave pública** (`src/config.ts`). Nenhuma chave secreta entra aqui.
 - Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, as funções do Cockpit (`cockpit.ler_*` e `saas.chat_abrir_pergunta()`) e estas, por módulo (quem é membro: `saas_geo_4`, MOT-424, na seção abaixo):
   - **Presença em IA**, só leitura: `geo.listar_rodadas()` e `geo.ler_painel()` (`saas_geo_1` e `saas_geo_3`, MOT-422).
-  - **Links de PR, leitura:** `clipping.listar_materias()` (`saas_clipping_1`, MOT-430), `listar_clientes()` (`saas_clipping_2`, MOT-479), `listar_audiencias()` (`saas_clipping_6`, MOT-514), `listar_tiers()` (`saas_clipping_8`, MOT-519), `listar_porta_vozes()`, `listar_pautas()` e `listar_participacoes()` (`saas_clipping_5`, MOT-512) e, ainda sem tela, `tier_efetivo()` (`saas_clipping_4`, MOT-511).
-  - **Links de PR, escrita do membro:** `clipping.incluir_materia()` e `corrigir_materia()` (`saas_clipping_2`, recriadas na `saas_clipping_5`) e, ainda sem tela, `corrigir_site_do_veiculo()` (`saas_clipping_7`, MOT-541), `incluir_porta_voz()`, `corrigir_porta_voz()`, `incluir_pauta()` e `corrigir_pauta()` (`saas_clipping_5`).
+  - **Links de PR, leitura:** `clipping.listar_materias()` (`saas_clipping_1`, MOT-430), `listar_clientes()` (`saas_clipping_2`, MOT-479), `listar_audiencias()` (`saas_clipping_6`, MOT-514), `listar_tiers()` (`saas_clipping_8`, MOT-519), `listar_porta_vozes()`, `listar_pautas()` e `listar_participacoes()` (`saas_clipping_5`, MOT-512), `listar_metas()` e `listar_historico_de_metas()` (`saas_clipping_9`, MOT-515; trazem o e-mail de trabalho de quem cadastrou e corrigiu, só para membro) e, ainda sem tela, `tier_efetivo()` (`saas_clipping_4`, MOT-511).
+  - **Links de PR, escrita do membro:** `clipping.incluir_materia()` e `corrigir_materia()` (`saas_clipping_2`, recriadas na `saas_clipping_5`), `definir_ciclo()`, `corrigir_ciclo()` e `definir_meta()` (`saas_clipping_9`, MOT-515) e, ainda sem tela, `excluir_ciclo()` (`saas_clipping_9`), `corrigir_site_do_veiculo()` (`saas_clipping_7`, MOT-541), `incluir_porta_voz()`, `corrigir_porta_voz()`, `incluir_pauta()` e `corrigir_pauta()` (`saas_clipping_5`).
   - **Links de PR, escrita só do curador**, ainda sem tela: `clipping.definir_setor()`, `definir_setor_do_cliente()`, `definir_tier_veiculo()`, `definir_tier_setor()` e `definir_tier_cliente()` (`saas_clipping_4`).
   - **Blog**, leitura e escrita do membro: só as funções do esquema `blog` (`saas_blog_1`, `saas_blog_2` e `saas_blog_3`, MOT-584), o balde privado `blog-imagens`, em que o membro lê e inclui, e a function `blog-publicar`. Nenhuma delas publica: a tela deixa um pedido na fila, e a function chama o robô.
   - **Porta-vozes**, leitura e escrita do membro: as sete funções do esquema `eventos` (`saas_eventos_1`, P-MOT-28). Quem não é membro recebe 42501 também na leitura, e não uma lista vazia.
@@ -83,6 +84,12 @@ Os dados de `src/demo/` são inventados (marca fictícia "Marca Exemplo") e só 
 ## Links de PR (MOT-465)
 
 A tela `/links-de-pr` lista as matérias da MOTIM (slug `motim`, constante `MARCA_LINKS_DE_PR` em `src/links/LinksDePr.tsx`), lidas só por `clipping.listar_materias`, que já traz a última checagem de link vivo de cada uma. Mostra o selo da situação do link (cada valor de `clipping.checagens.resultado`, mais "nunca checado" e um selo neutro para valor desconhecido), o título como texto do link (título vazio ou só de espaços cai para "veículo, data"), filtros por veículo, tipo, situação e período, busca no título e no veículo, e o resumo do topo, que segue os filtros. Só lê: gravar pelo app é outro card. As frases da tela estão em `src/links/textos.json`; o teste `src/LinksDePr.test.tsx` marca todas e confere que nenhuma frase está escrita no código.
+
+**Metas por ciclo (MOT-515).** O mês pronto abre com o alcançado ao lado do ritmo da meta, e abaixo dele ficam os ciclos do cliente, com cadastro, correção com motivo, retirada de meta e o histórico. As regras estão em `src/links/metas.ts`:
+- O alcançado sai das matérias, com as contas de `mes.ts`; nunca é gravado.
+- O ritmo e a escolha entre percentual e contagem vêm de `listar_metas()`.
+- Sem meta, a tela diz "meta não cadastrada". Leitura que falhou ou não terminou tem outro texto.
+- No banco, valor nulo tira a meta: por isso só o botão Retirar manda nulo, e campo vazio é recusado na tela.
 
 ## Blog (MOT-584)
 

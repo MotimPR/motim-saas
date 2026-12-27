@@ -31,7 +31,7 @@ describe("MesPronto", () => {
     expect(valor("insercoes")).toBe("2");
     expect(valor("veiculos")).toBe("2");
     expect(valor("links_vivos")).toBe("1");
-    for (const c of ["tier1", "tier2_especializado", "tier2_regional", "entrevistas", "backlinks", "audiencia", "meta", "porta_voz", "pauta"]) {
+    for (const c of ["tier1", "tier2_especializado", "tier2_regional", "entrevistas", "backlinks", "audiencia", "porta_voz", "pauta"]) {
       expect(valor(c)).toBe(T.sem_dado);
       expect(document.querySelector(`[data-indicador="${c}"]`)!.className).toBe("linha-sem-dado");
     }
@@ -54,7 +54,6 @@ describe("MesPronto", () => {
     render(<MesPronto materias={ms} />);
     expect(valor("backlinks")).toBe("1");
     expect(document.querySelector('[data-indicador="backlinks"]')!.textContent).toContain("1 de 2 matérias com o dado");
-    expect(valor("meta")).toBe(T.sem_dado);
   });
 
   it("links vivos de um mês sem checagem aparece como sem dado, com o motivo", () => {
