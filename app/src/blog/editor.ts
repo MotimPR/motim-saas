@@ -35,15 +35,15 @@ const Figura = Node.create<{ galeria: Galeria; semPrevia: string }>({
   isolating: true,
   draggable: true,
   addOptions: () => ({ galeria: new Galeria(), semPrevia: "" }),
-  addAttributes: () => ({ ...atributo("src"), ...atributo("alt"), ...atributo("width"), ...atributo("height"), ...atributo("href", "data-href"), solta: { default: false, rendered: false } }),
+  addAttributes: () => ({ ...atributo("src"), ...atributo("alt"), ...atributo("width"), ...atributo("height"), ...atributo("href", "data-href"), ...atributo("rel", "data-rel"), solta: { default: false, rendered: false } }),
   parseHTML: () => [
     { tag: "figure", getAttrs: (e) => (imagemDoSite(e.querySelector("img")?.getAttribute("src") ?? "") ? null : false), contentElement: (e) => (e as HTMLElement).querySelector("figcaption") ?? document.createElement("figcaption") },
     { tag: "img[src]", getAttrs: (e) => (imagemDoSite(e.getAttribute("src") ?? "") ? { solta: true } : false), contentElement: () => document.createElement("figcaption") },
   ],
   renderHTML({ HTMLAttributes, node }) {
-    const { href, src, alt, width, height } = HTMLAttributes;
+    const { href, rel, src, alt, width, height } = HTMLAttributes;
     const img = ["img", { src, alt: alt ?? "", width, height }] as const;
-    const midia = href ? (["a", { href }, img] as const) : img;
+    const midia = href ? (["a", { href, rel }, img] as const) : img;
     return node.attrs.solta && !node.content.size && !href ? ["div", img, ["span", 0]] : ["figure", midia, ["figcaption", 0]];
   },
   addNodeView() {

@@ -8,6 +8,7 @@ import { LIMITE_DA_BUSCA, TIPOS_DE_IMAGEM } from "./fonteBlog";
 import { checarTexto, itensParaGravar } from "./checar";
 import { oQueFalta } from "./Publicar";
 import { ACOMPANHAR } from "./Escrever";
+import { FICHA_VAZIA } from "./TelaDaFicha";
 import { ESPERA } from "./rascunho";
 import T from "./textos.json";
 import { datasVisiveis, fraseDoErro } from "./uteis";
@@ -97,6 +98,29 @@ describe("ficha", () => {
     const novo = (await banco.listarTextos()).find((t) => t.titulo === "Como treinar um porta-voz")!;
     expect(window.location.pathname).toBe(`/blog/${novo.id}`);
     expect(novo.ficha!.perguntas).toEqual(["Como treinar um porta-voz?", "Como preparar o porta-voz?"]);
+  });
+
+  it("o banco cria o texto vazio, e a tela leva o título provisório; se o título falhar, o texto abre assim mesmo", async () => {
+    const banco = bancoDoBlog();
+    const completa = async (titulo: string) => {
+      const id = await banco.salvarFicha(null, { ...FICHA_VAZIA, tipo_texto: "noticia_da_casa", titulo_provisorio: titulo, angulo: "Um ângulo.", prova: "Uma prova.", perguntas: ["Uma pergunta?"] });
+      await banco.decidirParecido(id, "novo", null, []);
+      return id;
+    };
+    const criado = await banco.criarTexto(await completa("Direto no banco"));
+    expect((await banco.lerTexto(criado.texto)).versao).toMatchObject({ titulo: null, id: criado.versao, revisao: criado.revisao });
+    const abrirDaFicha = async (titulo: string) => {
+      window.history.replaceState(null, "", `/blog/ficha/${await completa(titulo)}`);
+      render(<Blog fonte={banco} />);
+      fireEvent.click(await screen.findByRole("button", { name: T.ficha.abrir }));
+      await screen.findByRole("textbox", { name: T.escrever.corpo });
+      return (screen.getByLabelText(T.escrever.titulo) as HTMLInputElement).value;
+    };
+    expect(await abrirDaFicha(" Título da ficha ")).toBe("Título da ficha");
+    expect(await banco.listarVersoes(Number(window.location.pathname.split("/").at(-1)))).toMatchObject([{ numero: 1, titulo: "Título da ficha" }]);
+    cleanup();
+    vi.spyOn(banco, "salvarRascunho").mockRejectedValueOnce(new ErroDeGravacao("rede"));
+    expect(await abrirDaFicha("Outro título")).toBe("");
   });
 
   it("atualizar um texto parecido leva a ele, sem criar outro", async () => {
