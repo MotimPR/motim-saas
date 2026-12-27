@@ -609,13 +609,16 @@ it("a história diz por que a conta antiga foi recusada", async () => {
 });
 
 it("depois de agir, o foco fica na tela: no título se o botão sumiu, no botão se ele ficou, e onde a pessoa estiver", async () => {
-  abrir({}, {}, "/coleta/33");
-  await screen.findByText(T.ok.titulo);
-  botao(T.ok.so_autorizar).focus();
-  await clicar(T.ok.so_autorizar);
-  await screen.findByRole("button", { name: T.acoes.comecar });
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Marca Exemplo e 2 concorrentes" }));
-  cleanup();
+  // Quem age pode estar no botão ou, com o mouse, ainda no campo do valor. Os dois somem.
+  for (const onde of [() => botao(T.ok.so_autorizar), () => screen.getByLabelText(T.ok.campo)]) {
+    abrir({}, {}, "/coleta/33");
+    await screen.findByText(T.ok.titulo);
+    onde().focus();
+    await clicar(T.ok.so_autorizar);
+    await screen.findByRole("button", { name: T.acoes.comecar });
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Marca Exemplo e 2 concorrentes" }));
+    cleanup();
+  }
   // O navegador larga o foco do botão que desliga; o jsdom não, e por isso o teste larga por ele.
   let soltar!: () => void;
   abrir({}, { parar: () => new Promise<void>((_, nao) => (soltar = () => nao(new Error("rede")))) }, "/coleta/32");
