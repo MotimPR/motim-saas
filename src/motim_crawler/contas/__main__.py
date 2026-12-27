@@ -17,8 +17,8 @@ Os dois ficam fora do repositório, que é público, e a saída traz nome de con
 ``--no-banco`` e ``--gravar`` pedem ``SUPABASE_URL`` e ``SUPABASE_SECRET_KEY`` no ambiente, a saas_eventos_3 aplicada e o esquema
 ``eventos`` nos "Exposed schemas". As regras da gravação estão na ``eventos.carregar_contas``.
 
-Saídas: 0 certo; 1 falha, e nada foi gravado; 2 argumento ou arquivo fora do formato; 3 falha depois de gravar, ou sem resposta que diga
-se gravou; 7 ambiente.
+Saídas: 0 certo; 1 falha, e nada foi gravado; 2 argumento ou arquivo fora do formato; 3 falha depois de gravar, ou sem saber se uma das
+tentativas gravou; 7 ambiente.
 """
 
 from __future__ import annotations
@@ -27,21 +27,28 @@ import argparse
 import csv
 import json
 import os
+import re
 import sys
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
 from motim_crawler.clipping.api import ClienteApi, ErroApi, conferir_ambiente
-from motim_crawler.http import Transporte, transporte_urllib
+from motim_crawler.http import Requisicao, RespostaHttp, Transporte, transporte_urllib
 
 SAIDA_OK, SAIDA_FALHA, SAIDA_ARGUMENTO, SAIDA_GRAVOU_OU_NAO_SE_SABE, SAIDA_AMBIENTE = 0, 1, 2, 3, 7
 LISTAS = {"setores": "setores", "setores_de_quem_compra": "setores de quem compra", "cidades": "cidades", "concorrentes": "concorrentes"}
 CAMPOS = {**LISTAS, "setor_na_ficha": "setor na ficha", "escopo": "escopo", "renovacao": "próxima renovação", "quem_atende": "quem atende"}
 RESULTADOS = {"nova": "novas", "atualizada": "atualizadas", "igual": "iguais", "mantida": "mantidas como a pessoa deixou",
               "fora": "de fora, com saída", "com_erro": "com erro"}
+# O que a resposta traz de cada conta, além de linha e em
+DO_PERFIL = {"ja_no_saas", "conferida", "nao_encontrados", "mudaram", "mantidos"}
+DA_RESPOSTA = {**dict.fromkeys(RESULTADOS, DO_PERFIL), "fora": {"ja_no_saas"}, "com_erro": {"erro"}}
+# Os sinais que não aparecem na tela, os mesmos que a clipping.nome_limpo tira
+INVISIVEIS = re.compile("[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
 
 
 class ErroArquivo(Exception):
@@ -57,7 +64,8 @@ class ApiContas(ClienteApi):
                                 {"content-type": "application/json", "content-profile": "eventos"}, onde)
         try:
             dados = json.loads(resposta.corpo.decode("utf-8"))
-            certa = [c["linha"] for c in dados["contas"]] == list(range(1, len(contas) + 1)) and all(c["em"] in RESULTADOS for c in dados["contas"])
+            certa = ([c["linha"] for c in dados["contas"]] == list(range(1, len(contas) + 1))
+                     and all(DA_RESPOSTA[c["em"]] <= c.keys() for c in dados["contas"]))
         except (UnicodeDecodeError, ValueError, KeyError, TypeError):
             certa = False
         if not certa:
@@ -66,20 +74,35 @@ class ApiContas(ClienteApi):
 
 
 def _chave(texto: str) -> str:
-    return " ".join(texto.split()).casefold()
+    """O nome como o banco o compara: sem olhar caixa, espaço a mais, acento em duas partes nem sinal invisível."""
+    return " ".join(unicodedata.normalize("NFC", INVISIVEIS.sub("", texto)).split()).casefold()
+
+
+def _sem_repetir(pares: list[tuple[str, object]], arquivo: str) -> dict:
+    """Um objeto do JSON. Com a chave repetida valeria a última, e um "saida": null no fim traria de volta a conta que saiu."""
+    objeto = dict(pares)
+    if len(objeto) < len(pares):
+        repetidas = [c for c, vezes in Counter(c for c, _ in pares).items() if vezes > 1]
+        raise ErroArquivo(f"{arquivo}, conta {objeto.get('marca', 'sem marca')}: chave repetida: {', '.join(repetidas)}")
+    return objeto
 
 
 def _ler_atendimento(caminho: Path) -> dict[str, tuple[str, str]]:
     """``{conta sem caixa: (conta, quem atende)}``."""
     with caminho.open(encoding="utf-8-sig", newline="") as arquivo:
         leitor = csv.DictReader(arquivo, delimiter=";", strict=True)
-        if not {"conta", "quem atende"} <= set(leitor.fieldnames or ()):
+        colunas = leitor.fieldnames or []
+        if not {"conta", "quem atende"} <= set(colunas):
             raise ErroArquivo(f"{caminho.name}: faltam as colunas conta e quem atende, separadas por ponto e vírgula")
+        if len(set(colunas)) < len(colunas):
+            raise ErroArquivo(f"{caminho.name}: coluna repetida")
         lista: dict[str, tuple[str, str]] = {}
         for linha in leitor:
             conta, pessoa = linha["conta"], linha["quem atende"]
             if None in linha or not _chave(conta or "") or pessoa is None:
                 raise ErroArquivo(f"{caminho.name}, linha {leitor.line_num}: sem conta ou com número de colunas errado")
+            if len((conta + pessoa).splitlines()) > 1:
+                raise ErroArquivo(f"{caminho.name}, linha {leitor.line_num}: quebra de linha dentro do campo. Confira as aspas")
             if _chave(conta) in lista:
                 raise ErroArquivo(f"{caminho.name}, linha {leitor.line_num}: conta repetida")
             lista[_chave(conta)] = conta.strip(), pessoa.strip()
@@ -88,7 +111,7 @@ def _ler_atendimento(caminho: Path) -> dict[str, tuple[str, str]]:
 
 def _ler_conta(conta: object) -> dict:
     """Uma conta do JSON no formato do banco, ainda sem quem atende."""
-    if not isinstance(conta, dict) or not all(isinstance(conta.get(c), str) and conta[c].strip() for c in ("marca", "nome")):
+    if not isinstance(conta, dict) or not all(isinstance(conta.get(c), str) and _chave(conta[c]) for c in ("marca", "nome")):
         raise ErroArquivo("sem marca ou nome")
     if "saida" not in conta or not (conta["saida"] is None or isinstance(conta["saida"], str) and conta["saida"].strip()):
         raise ErroArquivo("saida tem de ser null, na conta ativa, ou o motivo")
@@ -107,20 +130,27 @@ def ler(caminho_contas: Path, caminho_atendimento: Path, saida: TextIO) -> list[
     try:
         atendimento = _ler_atendimento(caminho)
         caminho = caminho_contas
-        brutas = json.loads(caminho.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError, csv.Error) as exc:
+        brutas = json.loads(caminho.read_text(encoding="utf-8-sig"), object_pairs_hook=lambda pares: _sem_repetir(pares, caminho_contas.name))
+    except (OSError, ValueError, RecursionError, csv.Error) as exc:
         raise ErroArquivo(f"{caminho.name}: não deu para ler o arquivo ({type(exc).__name__})") from None
     if not isinstance(brutas, list) or not brutas:
         raise ErroArquivo(f"{caminho.name}: esperava uma lista com pelo menos uma conta")
-    contas, sem_linha, usadas = [], [], set()
+    contas, sem_linha, usadas, vistas = [], [], set(), set()
     for n, bruta in enumerate(brutas, 1):
         try:
             conta = _ler_conta(bruta)
         except ErroArquivo as exc:
             raise ErroArquivo(f"{caminho.name}, conta {n}: {exc}") from None
+        nomes = {(campo, _chave(conta[campo])) for campo in ("marca", "nome")}
+        if nomes & vistas:
+            raise ErroArquivo(f"{caminho.name}, conta {n}: marca ou nome repetido, já é de outra conta do arquivo")
+        vistas |= nomes
         achadas = {_chave(conta["marca"]), _chave(conta["nome"])} & atendimento.keys()
         if len(achadas) > 1:
             raise ErroArquivo(f"{caminho.name}, conta {n}: duas linhas na lista do atendimento, uma pela marca e outra pelo nome")
+        if achadas & usadas:
+            raise ErroArquivo(f"{caminho.name}, conta {n}: a linha dela na lista do atendimento já serviu a outra conta. "
+                              "Use na lista a marca de uma e o nome da outra")
         usadas |= achadas
         for chave in achadas:
             conta["perfil"]["quem_atende"] = atendimento[chave][1]
@@ -184,7 +214,14 @@ def _carregar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte:
     if isinstance(conferido, str):
         print(conferido, file=erro)
         return SAIDA_AMBIENTE
-    api = ApiContas(*conferido, transporte, dormir, agente="motim-contas")
+    chamadas = 0
+
+    def contado(pedido: Requisicao) -> RespostaHttp:
+        nonlocal chamadas
+        chamadas += 1
+        return transporte(pedido)
+
+    api = ApiContas(*conferido, contado, dormir, agente="motim-contas")
     pediu = False
     try:
         simulada = api.carregar(contas, False)
@@ -194,9 +231,12 @@ def _carregar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte:
             print("erro: com uma conta recusada, nenhuma é gravada", file=erro)
             return SAIDA_FALHA
         if args.gravar:
-            pediu = True
+            pediu, antes = True, chamadas
             gravada = api.carregar(contas, True)
             if gravada.get("gravado") is not True:
+                print("o banco recusou a gravação, e esta tentativa não gravou nada:", file=saida)
+                _relatar(contas, gravada, saida)
+                pediu = chamadas - antes > 1  # só houve outra tentativa se a primeira ficou sem resposta certa
                 raise ErroApi("o banco não gravou o que simulou")
             if gravada["contas"] == simulada["contas"]:
                 print("gravado, igual à simulação", file=saida)
@@ -222,11 +262,15 @@ def main(argv: Sequence[str] | None = None, *, transporte: Transporte = transpor
     modo = p.add_mutually_exclusive_group()
     modo.add_argument("--no-banco", action="store_true", help="simula no banco, sem gravar")
     modo.add_argument("--gravar", action="store_true", help="grava no banco e confere")
+    saida, erro = saida or sys.stdout, erro or sys.stderr
+    for fluxo in (saida, erro):
+        if hasattr(fluxo, "reconfigure"):
+            fluxo.reconfigure(errors="backslashreplace")  # no Windows, a saída redirecionada não tem todas as letras
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return SAIDA_OK if exc.code in (0, None) else SAIDA_ARGUMENTO
-    return _carregar(args, os.environ if ambiente is None else ambiente, transporte, dormir, saida or sys.stdout, erro or sys.stderr)
+    return _carregar(args, os.environ if ambiente is None else ambiente, transporte, dormir, saida, erro)
 
 
 if __name__ == "__main__":

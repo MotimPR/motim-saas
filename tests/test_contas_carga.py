@@ -40,8 +40,9 @@ class BancoFalso:
             raise vez
         if isinstance(vez, RespostaHttp):
             return vez
-        contas = [{**ITEM, **item, "linha": n} for n, item in enumerate(vez, 1)]
-        return RespostaHttp(200, {}, json.dumps({"gravado": corpo["p_gravar"], "contas": contas, **self.troca}).encode())
+        contas = [{**ITEM, "linha": n, **item} for n, item in enumerate(vez, 1)]
+        gravado = corpo["p_gravar"] and all(c["em"] != "com_erro" for c in contas)
+        return RespostaHttp(200, {}, json.dumps({"gravado": gravado, "contas": contas, **self.troca}).encode())
 
 
 def _rodar(pasta: Path, *opcoes: str, contas: object = (ALFA, BETA, GAMA), atendimento: str = ATENDIMENTO, banco=None, ambiente=AMBIENTE):
@@ -128,6 +129,28 @@ def test_conta_recusada_para_antes_de_gravar(tmp_path):
     assert "nenhuma é gravada" in erro
 
 
+RECUSADA = [{}, {"em": "com_erro", "erro": "nome_com_outra_marca"}, {"em": "fora"}]
+
+
+@pytest.mark.parametrize("antes, codigo, aviso, outro", [
+    ([], 1, "nada foi gravado", "pode ter sido gravada"),
+    ([FalhaRede("caiu")], 3, "pode ter sido gravada", "nada foi gravado"),  # a primeira tentativa pode ter gravado
+    ([RespostaHttp(500, {}, b"{}")], 3, "pode ter sido gravada", "nada foi gravado"),
+])
+def test_recusada_na_gravacao_diz_qual_conta_e_se_gravou(tmp_path, antes, codigo, aviso, outro):
+    """Entre a simulação e a gravação, alguém criou o mesmo cliente com outra marca."""
+    banco = BancoFalso(TRES, *antes, RECUSADA)
+    achado, saida, erro = _rodar(tmp_path, "--gravar", banco=banco)
+    assert [p["p_gravar"] for p in banco.pedidos] == [False, True] + [True] * len(antes)
+    assert "Conta Beta (conta-beta): com erro\n    recusada pelo banco: nome_com_outra_marca" in saida[saida.index("o banco recusou a gravação"):]
+    assert achado == codigo and "não gravou o que simulou" in erro and aviso in erro and outro not in erro
+
+
+def test_falha_na_simulacao_nao_conta_como_tentativa_de_gravar(tmp_path):
+    codigo, _, erro = _rodar(tmp_path, "--gravar", banco=BancoFalso(FalhaRede("caiu"), TRES, RECUSADA))
+    assert codigo == 1 and "nada foi gravado" in erro
+
+
 RECUSA = RespostaHttp(404, {}, b'{"code": "PGRST202", "message": "sem a rota"}')
 
 
@@ -136,9 +159,14 @@ RECUSA = RespostaHttp(404, {}, b'{"code": "PGRST202", "message": "sem a rota"}')
     ([FalhaRede("caiu")], {}, 1, "nada foi gravado"),
     ([TRES[:2]], {}, 1, "resposta fora do formato"),
     ([[{"em": "outra"}] * 3], {}, 1, "resposta fora do formato"),
+    ([[{"linha": 2}, {"linha": 1}, {}]], {}, 1, "resposta fora do formato"),
+    ([RespostaHttp(200, {}, b"<html>")], {}, 1, "resposta fora do formato"),
+    ([RespostaHttp(200, {}, json.dumps({"contas": [{"linha": n, "em": "nova"} for n in (1, 2, 3)]}).encode())], {}, 1, "resposta fora do formato"),
+    ([RespostaHttp(200, {}, json.dumps({"contas": [{"linha": n, "em": "com_erro"} for n in (1, 2, 3)]}).encode())], {}, 1, "resposta fora do formato"),
+    ([TRES, RespostaHttp(200, {}, b"<html>")], {}, 3, "pode ter sido gravada"),
     ([TRES, FalhaRede("caiu")], {}, 3, "pode ter sido gravada"),
     ([TRES, TRES, FalhaRede("caiu")], {}, 3, "pode ter sido gravada"),
-    ([TRES], {"gravado": False}, 3, "não gravou o que simulou"),
+    ([TRES], {"gravado": False}, 1, "não gravou o que simulou"),
     ([TRES], {}, 3, "ainda teria o que gravar"),
 ])
 def test_falha_diz_se_pode_ter_gravado(tmp_path, vezes, troca, codigo, aviso):
@@ -147,7 +175,7 @@ def test_falha_diz_se_pode_ter_gravado(tmp_path, vezes, troca, codigo, aviso):
 
 
 @pytest.mark.parametrize("troca, motivo", [
-    ({"nome": " "}, "sem marca ou nome"), ({"marca": None}, "sem marca ou nome"),
+    ({"nome": " "}, "sem marca ou nome"), ({"nome": "\u200b"}, "sem marca ou nome"), ({"marca": None}, "sem marca ou nome"),
     ({"saida": ""}, "saida tem de ser null"), ({"saida": False}, "saida tem de ser null"),
     ({"cidade": "Recife/PE"}, "campo desconhecido: cidade"), ({"quem_atende": "Pessoa A"}, "campo desconhecido: quem_atende"),
     ({"setores": "Saúde"}, "setores com valor de outro tipo"), ({"cidades": [7]}, "cidades com valor de outro tipo"), ({"escopo": ["X"]}, "escopo com valor de outro tipo"),
@@ -155,6 +183,46 @@ def test_falha_diz_se_pode_ter_gravado(tmp_path, vezes, troca, codigo, aviso):
 def test_conta_fora_do_formato_para_a_carga(tmp_path, troca, motivo):
     codigo, _, erro = _rodar(tmp_path, "--gravar", contas=[ALFA, {**BETA, **troca}])
     assert codigo == 2 and f"contas.json, conta 2: {motivo}" in erro
+
+
+@pytest.mark.parametrize("campo", ["cidade", "setores", "saida"])
+def test_o_valor_recusado_nao_sai_na_mensagem(tmp_path, campo):
+    codigo, saida, erro = _rodar(tmp_path, contas=[{**ALFA, campo: {"a": "Texto Reservado"}}])
+    assert codigo == 2 and "Reservado" not in saida + erro
+
+
+@pytest.mark.parametrize("fim, repetidas", [
+    ('"saida": "Contrato encerrado", "saida": null', "saida"),
+    ('"saida": null, "escopo": "um", "escopo": "dois", "saida": null', "saida, escopo"),
+])
+def test_chave_repetida_no_json_para_a_carga(tmp_path, fim, repetidas):
+    """Valeria a última: a conta que saiu entraria como ativa."""
+    codigo, _, erro = _rodar(tmp_path, "--gravar", contas='[{"marca": "conta-alfa", "nome": "Conta Alfa", ' + fim + "}]")
+    assert codigo == 2 and f"contas.json, conta conta-alfa: chave repetida: {repetidas}\n" in erro
+
+
+@pytest.mark.parametrize("outra", [
+    {**BETA, "marca": "Conta-Alfa"}, {**BETA, "nome": "conta  alfa"}, {**BETA, "nome": "Conta Alfa", "saida": "Encerrou"},
+])
+def test_marca_ou_nome_repetido_no_json_para_a_carga(tmp_path, outra):
+    codigo, _, erro = _rodar(tmp_path, "--gravar", contas=[ALFA, outra], atendimento="conta;quem atende\n")
+    assert codigo == 2 and "contas.json, conta 2: marca ou nome repetido" in erro
+
+
+def test_uma_linha_do_atendimento_nao_serve_a_duas_contas(tmp_path):
+    """A marca de uma é o nome da outra: quem atende uma iria para as duas, sem aviso."""
+    contas = [{"marca": "alfa", "nome": "Alfa Brasil", "saida": None}, {"marca": "alfa-educa", "nome": "Alfa", "saida": None}]
+    codigo, _, erro = _rodar(tmp_path, "--gravar", contas=contas, atendimento="conta;quem atende\nAlfa;Pessoa A\n")
+    assert codigo == 2 and "contas.json, conta 2: a linha dela na lista do atendimento já serviu a outra conta" in erro
+    banco = BancoFalso([{}, {}])
+    codigo, _, _ = _rodar(tmp_path, "--no-banco", contas=contas, atendimento="conta;quem atende\nAlfa Brasil;Pessoa A\nalfa-educa;Pessoa B\n", banco=banco)
+    assert codigo == 0 and [c["perfil"]["quem_atende"] for c in banco.pedidos[0]["p_contas"]] == ["Pessoa A", "Pessoa B"]
+
+
+@pytest.mark.parametrize("na_lista", ["E\u0301psilon", "\u00c9psi\u200blon", "\u00e9PSILON\u00a0"])
+def test_a_conta_casa_mesmo_com_o_nome_escrito_de_outro_jeito(tmp_path, na_lista):
+    codigo, saida, _ = _rodar(tmp_path, contas=[{**BETA, "nome": "\u00c9psilon"}], atendimento=f"conta;quem atende\n{na_lista};Pessoa A\n")
+    assert codigo == 0 and "sem linha" not in saida and "sem conta" not in saida
 
 
 def test_conta_sem_dizer_se_saiu_para_a_carga(tmp_path):
@@ -166,6 +234,8 @@ def test_conta_sem_dizer_se_saiu_para_a_carga(tmp_path):
     ("{", ATENDIMENTO, "contas.json: não deu para ler o arquivo"),
     ("[]", ATENDIMENTO, "contas.json: esperava uma lista"),
     ([ALFA], "conta,quem atende\nConta Alfa,Pessoa A\n", "faltam as colunas"),
+    ([ALFA], "conta;quem atende;quem atende\nConta Alfa;Pessoa A;Pessoa B\n", "atendimento.csv: coluna repetida"),
+    ([ALFA], 'conta;quem atende\nConta Alfa;"Pessoa A\nConta Beta;Pessoa B"\n', "linha 3: quebra de linha dentro do campo"),
     ([ALFA], "conta;quem atende\nConta Alfa\n", "linha 2: sem conta ou com número de colunas errado"),
     ([ALFA], "conta;quem atende\n;Pessoa A\n", "linha 2: sem conta"),
     ([ALFA], "conta;quem atende\nConta Alfa;Pessoa A;Pessoa B\n", "linha 2: sem conta ou com número de colunas errado"),
@@ -177,11 +247,27 @@ def test_arquivo_fora_do_formato(tmp_path, contas, atendimento, motivo):
     assert codigo == 2 and motivo in erro
 
 
+def test_json_aninhado_demais_nao_derruba_o_programa(tmp_path):
+    codigo, _, erro = _rodar(tmp_path, contas="[" * 200_000)
+    assert codigo == 2 and "contas.json: não deu para ler o arquivo (RecursionError)" in erro
+
+
 def test_arquivo_que_nao_existe_e_argumento_errado(tmp_path, capsys):
     erro = io.StringIO()
     assert main(["carregar", "--contas", str(tmp_path / "x.json"), "--atendimento", str(tmp_path / "x.csv")], ambiente={}, erro=erro) == 2
     assert "x.csv: não deu para ler o arquivo (FileNotFoundError)" in erro.getvalue()
     assert main(["carregar"]) == 2 and main(["--help"]) == 0
+
+
+def test_nome_que_a_saida_nao_sabe_escrever_nao_derruba_a_carga(tmp_path):
+    """A saída redirecionada no Windows é cp1252."""
+    (tmp_path / "c.json").write_text(json.dumps([{**BETA, "nome": "E\u0301psilon"}]), encoding="utf-8")
+    (tmp_path / "a.csv").write_text("conta;quem atende\n", encoding="utf-8")
+    saida = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    codigo = main(["carregar", "--contas", str(tmp_path / "c.json"), "--atendimento", str(tmp_path / "a.csv"), "--gravar"], ambiente=AMBIENTE, saida=saida,
+                  transporte=BancoFalso([{}], [{}], [{"em": "igual"}]), dormir=lambda s: None)
+    saida.flush()
+    assert codigo == 0 and b"psilon (conta-beta): nova" in saida.buffer.getvalue()
 
 
 def test_nao_roda_no_actions_nem_sem_a_chave(tmp_path):
