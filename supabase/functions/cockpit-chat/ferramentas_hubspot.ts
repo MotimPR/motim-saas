@@ -12,7 +12,8 @@
 //      tarefa não existisse. O contato que o HubSpot bloqueia também vai ao banco, com o sinal: é o banco que
 //      tira os outros cadastros da mesma pessoa no HubSpot, e para isso todos os contatos vão numa chamada só, com os
 //      que esta mesma pergunta já leu antes (se não cabem, a ferramenta não lê). O que isso não alcança: o cadastro
-//      limpo que foi lido antes do bloqueado, porque o nome já foi ao modelo. E se um dos três sinais nem vem na resposta do HubSpot (propriedade renomeada
+//      limpo que foi lido antes do bloqueado, porque o nome já foi ao modelo. Nenhum e-mail ou perfil é
+//      cortado: se os de um contato não cabem na conferência (são muitos, ou longos demais), a ferramenta não lê. E se um dos três sinais nem vem na resposta do HubSpot (propriedade renomeada
 //      ou arquivada), a ferramenta não lê.
 //   4. Tarefa sem contato nenhum só soma em sem_contato. Tarefa com contato em que não achamos a pessoa no banco (ela não
 //      está lá, ou o contato casa com mais de uma) só soma em sem_pessoa_no_banco. Nenhum dado do contato vai ao modelo.
@@ -58,8 +59,9 @@ export const TETO_CONTATOS_POR_TAREFA = 5;
 export const LOTE_ASSOCIACOES = 1000;
 export const LOTE_CONTATOS = 100;
 export const TETO_DE_CONTATOS = 1000; // o teto da função do banco: todos os contatos vão numa chamada só
-export const EMAILS_POR_CONTATO = 50; // também o teto da função do banco; contato com mais que isso sai
+export const EMAILS_POR_CONTATO = 50; // também o teto da função do banco; se um contato soma mais que isso, a ferramenta não lê
 export const PERFIS_POR_CONTATO = 10; // também o teto da função do banco: uma leitura traz até 4
+export const LETRAS_POR_CHAVE = 500; // também o teto da função do banco, para cada e-mail e cada perfil
 
 const DIA = { type: "string", description: "Dia no formato AAAA-MM-DD, no horário de São Paulo." };
 
@@ -270,15 +272,12 @@ export function bloqueadoNoHubspot(p: Record<string, unknown>): boolean {
 // O mesmo contato lido de novo na pergunta. Vale o sinal de qualquer uma das leituras, e vão ao banco os e-mails e perfis
 // das duas: é por eles que o banco acha o bloqueio e o outro cadastro da pessoa. Se só os de agora valessem, bastava o
 // HubSpot mudar ou perder o e-mail do bloqueado no meio da pergunta para o outro cadastro dele aparecer.
-// O que passa do teto do banco não dá para conferir: o contato sai, como bloqueado, igual ao que já vem com e-mails demais.
+// Nada é cortado aqui: se a soma passa do teto do banco, a conferência não é feita (conferir).
 function unir(antes: Contato | undefined, k: Contato): Contato {
   if (!antes) return k;
-  const emails = [...new Set([...k.emails, ...antes.emails])];
-  const linkedin = [...new Set([...k.linkedin, ...antes.linkedin])];
-  const cabe = emails.length <= EMAILS_POR_CONTATO && linkedin.length <= PERFIS_POR_CONTATO;
   return {
-    id: k.id, emails: emails.slice(0, EMAILS_POR_CONTATO), linkedin: linkedin.slice(0, PERFIS_POR_CONTATO),
-    bloqueadoNoHubspot: k.bloqueadoNoHubspot || antes.bloqueadoNoHubspot || !cabe,
+    id: k.id, emails: [...new Set([...k.emails, ...antes.emails])], linkedin: [...new Set([...k.linkedin, ...antes.linkedin])],
+    bloqueadoNoHubspot: k.bloqueadoNoHubspot || antes.bloqueadoNoHubspot,
   };
 }
 
@@ -303,20 +302,18 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal,
       // Os três sinais têm de vir na resposta, nem que vazios. Propriedade que sumiu do HubSpot (renomeada, arquivada)
       // não é "sem bloqueio": é resposta que não serve, e a ferramenta não lê. O contato fica guardado como bloqueado.
       if (!SINAIS_DE_BLOQUEIO.every((s) => s in p)) serve = false;
-      // Valor que não dá para conferir no banco (não é texto, é longo demais, ou são e-mails demais) não é ignorado:
-      // o contato sai, como bloqueado.
+      // Valor que não é texto não dá para conferir no banco, e não é ignorado: o contato sai, como bloqueado. O que é texto
+      // fica inteiro, mesmo que não caiba na conferência: quem para a leitura é a conferir.
       let semConferencia = false;
-      const limpo = (v: unknown, teto: number): string | null => {
-        if (v === undefined || v === null) return null;
-        const t = typeof v === "string" ? v.replaceAll("\u0000", "").trim() : null;
-        if (t === null || t.length > teto) semConferencia = true;
-        return t !== null && t !== "" && t.length <= teto ? t : null;
+      const limpo = (v: unknown): string => {
+        if (v === undefined || v === null) return "";
+        if (typeof v !== "string") semConferencia = true;
+        return typeof v === "string" ? v.replaceAll("\u0000", "").trim() : "";
       };
-      const unicos = (vs: unknown[], teto: number): string[] => [...new Set(vs.map((v) => limpo(v, teto)).filter((v): v is string => v !== null))];
-      const emails = unicos([p.email, ...(typeof p.hs_additional_emails === "string" ? p.hs_additional_emails.split(";") : [p.hs_additional_emails])], 254);
-      const linkedin = unicos([p.hs_linkedin_url, p.heyreachliurl, p.lemlistlinkedinurl, p.linkedin_profile_link], 400);
-      if (emails.length > EMAILS_POR_CONTATO) semConferencia = true;
-      const k: Contato = { id: r.id, emails: emails.slice(0, EMAILS_POR_CONTATO), linkedin, bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia };
+      const unicos = (vs: unknown[]): string[] => [...new Set(vs.map(limpo).filter((v) => v !== ""))];
+      const emails = unicos([p.email, ...(typeof p.hs_additional_emails === "string" ? p.hs_additional_emails.split(";") : [p.hs_additional_emails])]);
+      const linkedin = unicos([p.hs_linkedin_url, p.heyreachliurl, p.lemlistlinkedinurl, p.linkedin_profile_link]);
+      const k: Contato = { id: r.id, emails, linkedin, bloqueadoNoHubspot: bloqueadoNoHubspot(p) || semConferencia };
       saida.set(r.id, k);
       lidos.set(r.id, unir(lidos.get(r.id), k));
     }
@@ -331,16 +328,23 @@ export type Conferido = { situacao: "pode"; pessoa: Pessoa } | { situacao: "bloq
 const CASAMENTO = ["por_hubspot_id", "por_email", "por_linkedin", "por_email_e_linkedin", "sem_par", "mais_de_uma_pessoa"] as const;
 const foraDoFormato = (): ErroRpc => new ErroRpc(200, "conferencia_fora_do_formato");
 
+// As chaves do contato cabem inteiras na conferência? Contato com mais e-mails ou perfis do que o banco aceita, ou com um
+// longo demais, não vai pela metade: a chave que ficasse de fora podia ser a que liga o bloqueado ao outro cadastro da
+// pessoa, e o nome dela apareceria.
+const cabe = (c: Contato): boolean =>
+  c.emails.length <= EMAILS_POR_CONTATO && c.linkedin.length <= PERFIS_POR_CONTATO && [...c.emails, ...c.linkedin].every((v) => v.length <= LETRAS_POR_CHAVE);
+
 // O banco diz, de cada contato, se pode aparecer (e quem é, no banco), se está bloqueado ou se não tem par. A resposta
 // tem de trazer exatamente os contatos mandados; qualquer coisa fora disso derruba a ferramenta.
 // Vai tudo numa chamada só, com o sinal do HubSpot de cada contato: é o banco que passa o bloqueio de um cadastro para
 // o outro cadastro da mesma pessoa, e ele só enxerga os contatos da mesma chamada. Por isso não há lotes: o que não
-// cabe numa chamada não é lido. E o contato mandado com o sinal tem de voltar bloqueado: se não volta, o banco não é
+// cabe numa chamada, em contatos ou nas chaves de um deles, não é lido. E o contato mandado com o sinal tem de voltar bloqueado: se não volta, o banco não é
 // o que esta function espera, e a ferramenta não lê.
 export async function conferir(
   rpc: Rpc, pergunta: number, contatos: Contato[], sinal: AbortSignal,
 ): Promise<{ por: Map<string, Conferido>; casamento: Record<string, number> }> {
   if (contatos.length > TETO_DE_CONTATOS) throw contatosDemais();
+  if (!contatos.every(cabe)) throw new FalhaHubspot("chaves_demais");
   const por = new Map<string, Conferido>();
   const casamento: Record<string, number> = Object.fromEntries(CASAMENTO.map((k) => [k, 0]));
   if (contatos.length === 0) return { por, casamento };
