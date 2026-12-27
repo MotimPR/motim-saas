@@ -1,6 +1,10 @@
 // O banco, pelo psql, com o papel blog_publicador. Só as funções do esquema blog_publicacao. Nenhuma mensagem do banco sai
 // daqui: só o código. O endereço da conexão vai pelo ambiente do psql, e não pela linha de comando.
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+// A raiz que assina o certificado dos bancos da Supabase: a mesma para todos os projetos e para o pooler.
+const RAIZ = fileURLToPath(new URL("supabase-raiz-2021.crt", import.meta.url));
 
 export class ErroDoBanco extends Error {
   constructor(codigo) { super(`banco ${codigo}`); this.name = "ErroDoBanco"; this.code = codigo; }
@@ -18,9 +22,11 @@ export function literal(v) {
 export function ambienteDoBanco(url) {
   const u = new URL(url);
   if (!/^postgres(ql)?:$/.test(u.protocol) || !u.hostname || !u.username) throw new ErroDoBanco("endereco");
+  // Só o banco descartável do ensaio, nesta máquina, dispensa o certificado.
+  const semTls = u.hostname === "localhost" && u.searchParams.get("sslmode") === "disable";
   return {
     PGHOST: u.hostname, PGPORT: u.port || "5432", PGUSER: decodeURIComponent(u.username), PGPASSWORD: decodeURIComponent(u.password),
-    PGDATABASE: u.pathname.slice(1) || "postgres", PGSSLMODE: u.searchParams.get("sslmode") ?? "require", PGCONNECT_TIMEOUT: "15",
+    PGDATABASE: u.pathname.slice(1) || "postgres", PGSSLMODE: semTls ? "disable" : "verify-full", PGSSLROOTCERT: RAIZ, PGCONNECT_TIMEOUT: "15",
     PGAPPNAME: "publicador-do-blog",
   };
 }

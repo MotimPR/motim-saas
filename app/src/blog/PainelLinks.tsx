@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { links as linksDoHtml } from "./checagem/html.mjs";
+import { defeitosDoLink } from "./checar";
 import { LIMITE_DA_BUSCA, type LinkASugerir, type LinkDoTexto } from "./fonteBlog";
 import { comFraseNova, linkDoLugar, lugaresParaOLink, paragrafosDe, termoNoCorpo, type Lugar } from "./links";
-import { Entrada, Escolha, Falha } from "./pecas";
+import { Entrada, Escolha, Falha, preencher } from "./pecas";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
 
@@ -38,11 +39,34 @@ export function PainelLinks({ tela }: { tela: Tela }) {
   const vistos = (l: Lugar) => links.some((x) => x.de_texto === l.texto.id && (x.situacao === "recusado" ? x.trecho_antes === l.antes : true));
   const lugares = achados?.filter((l) => !vistos(l)) ?? null;
 
-  const decidir = (l: LinkASugerir, aceita: boolean) =>
-    decide.rodar(async () => {
-      await fonte.decidirLink(await fonte.sugerirLink(l), aceita);
+  /** O que o link estragaria no outro texto. O robô faz a mesma conferência e pararia a publicação. */
+  async function defeito(l: Pick<LinkDoTexto, "de_texto" | "trecho_antes" | "trecho_depois">) {
+    const { texto, no_ar } = await fonte.lerTexto(l.de_texto);
+    if (!indice || !endereco || !no_ar || !l.trecho_antes || !l.trecho_depois) return "";
+    const antes = await fonte.lerVersao(no_ar.id);
+    const partes = (antes.corpo ?? "").split(l.trecho_antes);
+    if (partes.length !== 2) return ""; // o outro texto mudou: o banco recusa, com a frase dele
+    const itens = defeitosDoLink(texto, antes, { ...antes, corpo: partes.join(l.trecho_depois) }, { ...campos, endereco }, indice, tela.hoje);
+    return itens.map((i) => i.mensagem).join(" ");
+  }
+  async function aceitar(l: Pick<LinkDoTexto, "de_texto" | "trecho_antes" | "trecho_depois">, numero: () => Promise<number>) {
+    let motivo = "";
+    const certo = await decide.rodar(async () => {
+      motivo = await defeito(l);
+      if (motivo) return;
+      await fonte.decidirLink(await numero(), true);
       await tela.recarregar();
     });
+    if (motivo) decide.setErro(preencher(L.estraga, { motivo }));
+    return certo && !motivo;
+  }
+  const decidir = (l: LinkASugerir, aceita: boolean) =>
+    aceita
+      ? aceitar(l, () => fonte.sugerirLink(l))
+      : decide.rodar(async () => {
+          await fonte.decidirLink(await fonte.sugerirLink(l), false);
+          await tela.recarregar();
+        });
   const situacao = (l: LinkDoTexto) => (l.aplicado_em ? L.no_site : l.vai_na_publicacao ? L.aceito : l.situacao === "aceito" ? L.aceito_parado : null);
 
   return (
@@ -84,7 +108,7 @@ export function PainelLinks({ tela }: { tela: Tela }) {
                 {L.em} <b>{nome(l.de_texto, l.de_endereco)}</b>{l.ancora ? <>: <q>{l.ancora}</q></> : null}
                 <span className="blog-acoes">
                   {situacao(l) ? <span className={`blog-selo ${l.vai_na_publicacao || l.aplicado_em ? "no_ar" : "falhou"}`}>{situacao(l)}</span> : null}
-                  {l.situacao === "sugerido" ? <button type="button" disabled={decide.ocupado} onClick={() => void decide.rodar(async () => (await fonte.decidirLink(l.id, true), tela.recarregar()))}>{L.por}</button> : null}
+                  {l.situacao === "sugerido" ? <button type="button" disabled={decide.ocupado} onClick={() => void aceitar(l, () => Promise.resolve(l.id))}>{L.por}</button> : null}
                   {l.aplicado_em ? null : (
                     <button type="button" disabled={decide.ocupado} onClick={() => void decide.rodar(async () => (await fonte.decidirLink(l.id, false), tela.recarregar()))}>
                       {l.situacao === "sugerido" ? L.nao_serve : L.desfazer}

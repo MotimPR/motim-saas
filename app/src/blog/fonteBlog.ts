@@ -81,6 +81,7 @@ export interface Pedido {
   pedido_em: string;
   motivo_falha: string | null;
   iniciado_em: string | null;
+  concluido_em: string | null; // em "no_ar", quando foi gravado no site
   confirmado_em: string | null; // nulo em "no_ar": gravado no site, e a página ainda não foi vista
   aviso: string | null; // por que a página ainda não foi confirmada
 }

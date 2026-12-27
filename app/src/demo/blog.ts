@@ -361,7 +361,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         if (noAr && !links.some((l) => l.para_texto === id && vai(l)) && !mudouOPost(noAr, atual)) recusar("MB012");
         if (imagens.some((i) => i.texto === id && imagemIncompleta(i))) recusar("MB015");
         if (atual.imagem && atual.imagem !== noAr?.imagem && (!atual.imagem_descricao || !imagens.some((i) => i.texto === id && i.caminho === atual.imagem))) recusar("MB015");
-        pedidos.push({ id: novoId(), texto: id, versao: v, tipo: t.situacao === "no_ar" ? "atualizar" : "publicar", modo, situacao: "na_fila", pedido_por: EU, pedido_em: quando(), motivo_falha: null, iniciado_em: null, confirmado_em: null, aviso: null });
+        pedidos.push({ id: novoId(), texto: id, versao: v, tipo: t.situacao === "no_ar" ? "atualizar" : "publicar", modo, situacao: "na_fila", pedido_por: EU, pedido_em: quando(), motivo_falha: null, iniciado_em: null, concluido_em: null, confirmado_em: null, aviso: null });
       }),
     cancelarPedido: (id) =>
       responder(() => {
@@ -376,7 +376,7 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
     // Só para os testes: o que o robô da publicação faz com o último pedido do texto.
     robo(id, mudar) {
       const p = pedidos.filter((x) => x.texto === id).at(-1);
-      if (p) Object.assign(p, mudar);
+      if (p) Object.assign(p, mudar.situacao === "no_ar" ? { concluido_em: quando() } : {}, mudar);
       const t = texto(id);
       if (mudar.situacao === "no_ar" && p) Object.assign(t, { situacao: "no_ar", versao_no_ar: p.versao, publicado: t.publicado ?? "2026-12-26" });
     },

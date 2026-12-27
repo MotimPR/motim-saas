@@ -12,7 +12,7 @@ const DEMORA = 5 * MINUTO; // na fila há mais que isto, a chamada ao robô pode
 const PARADO = 30 * MINUTO; // o mesmo prazo em que o banco deixa cancelar uma publicação em andamento
 const passou = (desde: string | null, prazo: number) => desde !== null && Date.now() - Date.parse(desde) > prazo;
 /** O pedido ainda vai mudar sozinho: a tela acompanha até a página aparecer ou o robô dizer por que não apareceu. */
-export const emAndamento = (p: Pedido | null) => p?.situacao === "na_fila" || p?.situacao === "publicando" || (p?.situacao === "no_ar" && p.confirmado_em === null && !p.aviso);
+export const emAndamento = (p: Pedido | null) => p?.situacao === "na_fila" || p?.situacao === "publicando" || (p?.situacao === "no_ar" && p.confirmado_em === null);
 export interface Falta { frase: string; ir: "checagem" | "links" | "detalhes" | "imagens" | "ficha" | "base" | null }
 
 /** Tudo o que o banco e o site vão exigir, dito antes de a pessoa tentar. */
@@ -53,7 +53,8 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
   const [nome, setNome] = useState("");
   const [mudou, setMudou] = useState("");
   const { ocupado, erro, setErro, rodar } = useAcao();
-  const [chamado, setChamado] = useState(false);
+  const [chamadoEm, setChamadoEm] = useState<string | null>(null);
+  const chamado = chamadoEm !== null && !passou(chamadoEm, PARADO);
   const [, setRelogio] = useState(0); // o prazo passa com a tela parada
   useEffect(() => {
     const r = setInterval(() => setRelogio((n) => n + 1), MINUTO);
@@ -62,10 +63,10 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
   // A situação é lida de novo mesmo se a chamada falhar: outra pessoa pode ter chamado o robô antes.
   const chamar = () =>
     rodar(async () => {
-      setChamado(false);
+      setChamadoEm(null);
       try {
         await fonte.chamarRobo();
-        setChamado(true);
+        setChamadoEm(new Date().toISOString());
       } finally {
         await tela.recarregar();
       }
@@ -76,6 +77,9 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
   // A marca vale para o que a pessoa leu: se a frase muda, ela lê de novo.
   const chave = (i: { regra: string; mensagem: string }) => `${i.regra}|${i.mensagem}`;
   const lido = leitura.every((i) => marcados.includes(chave(i)));
+
+  // Gravado no site, sem confirmação e sem aviso: a execução foi cortada antes de conferir a página.
+  const semConferir = pedido?.situacao === "no_ar" && !pedido.aviso && passou(pedido.concluido_em, PARADO);
 
   if (pedido?.situacao === "na_fila" || pedido?.situacao === "publicando") {
     const naFila = pedido.situacao === "na_fila";
@@ -142,8 +146,10 @@ export function Publicar({ tela, contexto, lerCampos, faltas, ir, salvar }: {
       {pedido?.situacao === "no_ar" && pedido.confirmado_em ? <p className="ajuda">{preencher(P.no_ar, { hora: diaEHora(pedido.confirmado_em) })}</p> : null}
       {pedido?.situacao === "no_ar" && pedido.confirmado_em === null ? (
         <div className="blog-nota">
-          <p role="status">{pedido.aviso ?? P.conferindo}</p>
-          {pedido.aviso ? botaoDoRobo(P.chamar) : null}
+          <p role="status">{pedido.aviso ?? (semConferir ? P.conferencia_parada : P.conferindo)}</p>
+          {chamado ? <p className="ajuda" role="status">{P.chamado}</p> : null}
+          {erro && faltas.length ? <Falha frase={erro} /> : null}
+          {pedido.aviso || semConferir ? botaoDoRobo(P.chamar) : null}
         </div>
       ) : null}
       {pedido?.situacao === "falhou" ? <p className="blog-nota">{preencher(P.falhou, { motivo: pedido.motivo_falha ?? "" })}</p> : null}

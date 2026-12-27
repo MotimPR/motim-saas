@@ -23,8 +23,8 @@ const buscar = async (url) => {
 try {
   const certo = await rodar({
     banco: banco(c.url, c.comando), storage: c.storage, buscar, execucao: `ensaio/${process.pid}`, conferencia: { minutos: 0, pausa: 1 },
-    tempo: 4 * 3600_000, // a máquina de quem ensaia pode estar cheia: o limite de tempo é do workflow, e não do que se prova aqui
-    site: site({ origem: c.origem, trabalho: c.trabalho, construtor: c.construtor, limite: 2400 }),
+    tempo: 12 * 3600_000, // a máquina de quem ensaia pode estar cheia: o limite de tempo é do workflow, e não do que se prova aqui
+    site: site({ origem: c.origem, trabalho: c.trabalho, construtor: c.construtor, limite: 3 * 3600 }),
   });
   process.exitCode = certo ? 0 : 1;
 } finally {

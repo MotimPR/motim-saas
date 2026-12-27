@@ -326,9 +326,26 @@ describe("da checagem à publicação", () => {
 
     it("a página não apareceu: mostra o motivo do robô e o botão, e dá para publicar de novo", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      const { banco, id } = await pedir();
+      const { banco, id, robo } = await pedir();
       await passo(() => banco.robo(id, { situacao: "no_ar", aviso: "A página ainda não apareceu." }));
       await within(painel()).findByText("A página ainda não apareceu.");
+      clicar(T.publicar.chamar, painel());
+      await within(painel()).findByText(T.publicar.chamado);
+      expect(robo).toHaveBeenCalledTimes(2);
+      // a nova conferência chega à tela sozinha
+      await passo(() => banco.robo(id, { confirmado_em: AGORA, aviso: null }));
+      await within(painel()).findByText(/a página foi conferida em/);
+      expect(within(painel()).queryByText(T.publicar.chamado)).toBeNull();
+    });
+
+    it("gravado no site e a conferência não terminou em 30 minutos: chamar o robô de novo", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { banco, id } = await pedir();
+      await passo(() => banco.robo(id, { situacao: "no_ar" }));
+      await within(painel()).findByText(T.publicar.conferindo);
+      expect(within(painel()).queryByRole("button", { name: T.publicar.chamar })).toBeNull();
+      await passo(() => banco.robo(id, { concluido_em: new Date(Date.now() - 31 * 60_000).toISOString() }));
+      await within(painel()).findByText(T.publicar.conferencia_parada);
       within(painel()).getByRole("button", { name: T.publicar.chamar });
     });
 
@@ -346,6 +363,23 @@ describe("da checagem à publicação", () => {
       await passo(() => banco.marcarParaConferir(id, false));
       await waitFor(() => expect(within(painel()).queryByText(T.publicar.conferir)).toBeNull());
     });
+  });
+
+  it("link que o robô barraria no outro texto não é aceito, e a tela diz por quê", async () => {
+    const banco = bancoDoBlog();
+    const lista = await banco.listarTextos();
+    const este = lista.find((t) => t.titulo === RASCUNHO)!;
+    const outro = lista.find((t) => t.situacao === "no_ar")!;
+    const antes = /<p>[^<]*<\/p>/.exec((await banco.lerTexto(outro.id)).versao.corpo!)![0];
+    const sugerir = (frase: string) =>
+      banco.sugerirLink({ de_texto: outro.id, para_texto: este.id, ancora: "veja", trecho_antes: antes, trecho_depois: antes.replace("</p>", ` ${frase} <a href="/blog/${este.endereco}/">veja</a></p>`), frase_nova: true, por_maquina: false });
+    await sugerir("Uma pesquisa mostrou que 73% das empresas fazem isso:");
+    const decidir = vi.spyOn(banco, "decidirLink");
+    await abrir(RASCUNHO, banco);
+    aba("links");
+    fireEvent.click(await screen.findByRole("button", { name: T.links.por }));
+    expect((await screen.findByRole("alert")).textContent).toContain(T.links.estraga.split(" {")[0]);
+    expect(decidir).not.toHaveBeenCalled();
   });
 
   it("busca com & acha o texto que a tem", async () => {

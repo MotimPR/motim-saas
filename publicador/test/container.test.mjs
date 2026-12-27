@@ -52,3 +52,12 @@ test("o código do site roda no container: índice, build e as três falhas", no
   s.escrever("package-lock.json", `${s.ler("package-lock.json")}\n`);
   assert.throws(() => s.construir(), (e) => !e.motivo && e.code === "preparo_do_build");
 });
+
+test("a marca de etapa que não é arquivo comum não prende o robô", noGitHub, (t) => {
+  const m = montar({ "texto-um": POST });
+  t.after(m.apagar);
+  const s = site({ origem: m.origem, trabalho: m.trabalho, limite: 20, dizer: () => {} });
+  s.baixar();
+  s.escrever("scripts/gravar-indice.mjs", 'import { execSync } from "node:child_process";\nexecSync("rm .etapa && mkfifo .etapa");\n');
+  assert.throws(() => s.construir(), (e) => !e.motivo && e.code === "preparo_do_build");
+});
