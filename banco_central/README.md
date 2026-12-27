@@ -298,6 +298,33 @@ A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedi
 python -I banco_central/testes/coleta/ensaio.py mutantes
 ```
 
+## Porta-vozes: perfil das contas (`eventos.contas`, MOT-587)
+
+A `saas_eventos_3_perfil_das_contas` (em `a_aplicar/`; não depende da `saas_eventos_2`) guarda o perfil de cada cliente de `clipping.clientes` para o módulo Porta-vozes: setores da conta e de quem compra dela, cidades, concorrentes, escopo, renovação e quem atende. Ela não traz nenhuma conta e não muda nada do clipping. Os setores são os 16 segmentos da base de eventos, e não o `setor_id` da régua de tier.
+
+- **Rascunho e conferido:** o perfil entra "não conferido". Quem confirma ou corrige passa a responder por ele, com nome e data, e daí em diante a carga não muda mais nada nele, nem o que está vazio: só diz em que campos o arquivo traz outro valor. "Quem atende" anda à parte: trocar o nome não confere o perfil, e a carga só para de mexer nele depois que uma pessoa o troca.
+- **Nulo é "não encontrado".** Só `setores_de_quem_compra` aceita a lista vazia, que é "nenhum". Vazio no arquivo nunca apaga. Sem setor, o perfil não pode ser conferido (23514).
+- **Duas pessoas ao mesmo tempo:** `conferir_conta` e `corrigir_conta` pedem a versão lida na `listar_contas`. Se o perfil mudou depois dela, dão `PT409` e não gravam nada, e a `listar_mudancas_da_conta`, com a mesma versão, diz o que mudou.
+- **Porta-vozes da conta:** continuam em `clipping.porta_vozes`. A `eventos.corrigir_porta_voz` é a do clipping com a história do que mudou.
+- **Acesso:** todo membro lê, confere e corrige qualquer conta. Ninguém tem privilégio de tabela; a `service_role` só executa a carga.
+
+**A carga** lê dois arquivos de fora do repositório, que é público: o JSON das contas e o CSV de quem atende (o formato está em `python -m motim_crawler.contas` e no topo do módulo).
+
+```bash
+python -m motim_crawler.contas carregar --contas <fora-do-repo>/contas.json --atendimento <fora-do-repo>/atendimento.csv    # só lê os arquivos
+python -m motim_crawler.contas carregar --contas ... --atendimento ... --no-banco    # simula no banco, conta por conta
+python -m motim_crawler.contas carregar --contas ... --atendimento ... --gravar      # simula, grava e confere
+```
+
+- **Tudo ou nada:** uma conta recusada, e nenhuma é gravada. A conta que falta em `clipping.clientes` é criada, e por isso passa a aparecer também na lista de clientes do clipping. A que já existe só ganha o perfil. Marca com outro nome, ou nome com outra marca, é recusado.
+- **Conta com saída não entra**, e o relatório diz o motivo. A que já estava no SaaS continua lá, com aviso.
+- **O relatório traz nome de conta:** o programa não roda no GitHub Actions. Código 1 é falha sem nada gravado; código 3, falha que pode ter gravado: confira com `--no-banco`.
+- **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
+
+```bash
+python -I banco_central/testes/eventos/ensaio_3.py mutantes
+```
+
 ## Porta-vozes: eventos corporativos (esquema `eventos`, P-MOT-28)
 
 A `saas_eventos_1_base_porta_e_historico` (aplicada em 26/12/2026, versão `20261226135013`) cria a base de eventos no Brasil do módulo Porta-vozes: o evento, por onde se entra nele, até quando, e a história de cada mudança. Ela não traz nenhum evento: a carga e a releitura semanal vêm em partes próprias. Não tem relação com `coleta.eventos`, que é o histórico da coleta de notícias.
