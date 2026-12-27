@@ -30,7 +30,7 @@ export function arquivosDe(pasta) {
   return readdirSync(pasta, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => relative(pasta, join(f.parentPath, f.name)).split(sep).join("/"));
 }
 
-export function site({ origem, token, trabalho, construtor = "docker", dizer = console.log }) {
+export function site({ origem, token, trabalho, construtor = "docker", limite = 840, dizer = console.log }) {
   const clone = join(trabalho, "site"), obra = join(trabalho, "obra"), pronto = join(trabalho, "pronto");
   const comToken = () => (token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `http.${origem}.extraheader`, GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` } : {});
 
@@ -95,9 +95,11 @@ export function site({ origem, token, trabalho, construtor = "docker", dizer = c
       const passos = ["if ! cmp -s package-lock.json node_modules/.pronto; then npm ci --no-audit --no-fund; mkdir -p node_modules; cp package-lock.json node_modules/.pronto; fi", "npm run build", "npm run conferir", "npm run indice -- .indice/indice.json"];
       const roteiro = `set -e\nfor n in 1 2 3 4; do echo $n > .etapa; case $n in\n${passos.map((p, i) => `${i + 1}) ${p} ;;`).join("\n")}\nesac; done\necho 5 > .etapa`;
       const dentro = { PREVIA: "1", CI: "1", ASTRO_TELEMETRY_DISABLED: "1", ...SEM_CHAVE };
+      const comeco = Date.now();
       const r = construtor === "docker"
-        ? noContainer(obra, ["sh", "-c", roteiro], { variaveis: dentro, rede: true, segundos: 840 })
-        : spawnSync("sh", ["-c", roteiro], { cwd: obra, env: { ...basico(), ...dentro }, encoding: "utf8", maxBuffer: 64e6, timeout: 900_000 });
+        ? noContainer(obra, ["sh", "-c", roteiro], { variaveis: dentro, rede: true, segundos: limite })
+        : spawnSync("sh", ["-c", roteiro], { cwd: obra, env: { ...basico(), ...dentro }, encoding: "utf8", maxBuffer: 64e6, timeout: limite * 1000 });
+      dizer(`  geração do site: ${Math.round((Date.now() - comeco) / 1000)} s`);
       const etapa = existsSync(join(obra, ".etapa")) ? Number(readFileSync(join(obra, ".etapa"), "utf8")) : 0;
       if (r.status !== 0 || etapa !== 5) {
         // A saída do build não vai ao log, que é público. O que a guarda apontou vai no motivo, que só o time lê.

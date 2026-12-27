@@ -35,6 +35,7 @@ writeFileSync("dist/robots.txt", "User-agent: *\\nDisallow: /\\n");
   conferir: `import { readdirSync } from "node:fs";
 if (readdirSync("src/data/posts").includes("com-defeito.json")) { console.error("erros:\\n  /blog/com-defeito/: sem canonical"); process.exit(1); }
 if (readdirSync("src/data/posts").includes("sem-memoria.json")) process.exit(137);
+if (readdirSync("src/data/posts").includes("demorado.json")) setTimeout(() => {}, 120_000);
 `,
   "gravar-indice": `import { mkdirSync, writeFileSync } from "node:fs";
 import { indiceDoSite } from "./checagem/indice.mjs";

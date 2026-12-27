@@ -7,8 +7,19 @@ import { site } from "../site.mjs";
 import { antigo, arquivo, montar } from "./apoio.mjs";
 
 const POST = antigo("Texto um", "<p>Um.</p>");
+const noGitHub = { skip: process.env.GITHUB_ACTIONS ? false : "só no GitHub" };
 
-test("o código do site roda no container: índice, build e as três falhas", { skip: process.env.GITHUB_ACTIONS ? false : "só no GitHub" }, (t) => {
+test("geração que passa do limite é cortada, e não é defeito do texto", noGitHub, (t) => {
+  const m = montar({ "texto-um": POST }), log = [];
+  t.after(m.apagar);
+  const s = site({ origem: m.origem, trabalho: m.trabalho, limite: 15, dizer: (l) => log.push(l) });
+  s.baixar();
+  s.escrever("src/data/posts/demorado.json", arquivo(POST));
+  assert.throws(() => s.construir(), (e) => !e.motivo && e.code === "build_interrompido_na_etapa_3");
+  assert.match(log.join(), /geração do site: \d+ s/);
+});
+
+test("o código do site roda no container: índice, build e as três falhas", noGitHub, (t) => {
   const m = montar({ "texto-um": POST });
   t.after(m.apagar);
   process.env.VALOR_DO_ROBO = "nao-pode-passar";
