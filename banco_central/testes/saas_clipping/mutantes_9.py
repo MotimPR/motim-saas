@@ -329,6 +329,7 @@ M += [
 M += [
     ('metas_sem_gatilho_de_quem_mudou', 'create trigger metas_quem_mudou before update on clipping.metas\n  for each row execute function clipping.marcar_quem_mudou();\n', ''),
     ('ciclos_sem_gatilho_de_quem_mudou', 'create trigger ciclos_quem_mudou before update on clipping.ciclos\n  for each row execute function clipping.marcar_quem_mudou();\n', ''),
+    ('ciclos_quem_mudou_so_no_fim', 'create trigger ciclos_quem_mudou before update on clipping.ciclos\n  for each row execute function clipping.marcar_quem_mudou();\n', 'create trigger ciclos_quem_mudou before update of fim on clipping.ciclos\n  for each row execute function clipping.marcar_quem_mudou();\n'),
     ('quem_mudou_so_se_vazio', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := coalesce(new.atualizado_por, auth.uid());'),
     ('quem_mudou_guarda_o_anterior_sem_conta', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := coalesce(auth.uid(), new.atualizado_por);'),
     ('quem_mudou_e_o_que_veio_na_escrita', '  new.atualizado_por := auth.uid();', '  new.atualizado_por := coalesce(auth.uid(), old.atualizado_por);'),
@@ -383,6 +384,9 @@ motor.EQUIVALENTES = {
                                 "truncar ciclos obriga a truncar ciclo_meses e metas juntos (chave estrangeira), e os gatilhos delas recusam"),
     "sem_trava_do_cliente": ("  perform 1 from clipping.clientes c where c.marca = new.marca for no key update;\n", "",
                              "evita travamento mútuo (40P01) entre correções quase juntas de ciclos do mesmo cliente; o ensaio roda numa transação só, e só uma rajada de corridas mostra a diferença"),
+    "trava_do_cliente_for_update": ("  perform 1 from clipping.clientes c where c.marca = new.marca for no key update;\n",
+                                    "  perform 1 from clipping.clientes c where c.marca = new.marca for update;\n",
+                                    "o modo mais forte só atrapalha quem grava ao mesmo tempo no mesmo cliente (40P01); o ensaio roda numa transação só, e só uma rajada de corridas mostra a diferença"),
     "meses_sem_a_volta_antecipada": ("    if new.inicio = old.inicio and new.fim = old.fim then\n      return null;\n    end if;\n    delete from clipping.ciclo_meses where ciclo_id = old.id;",
                                      "    delete from clipping.ciclo_meses where ciclo_id = old.id;", "sem ela, o gatilho apaga e regrava os mesmos meses: o resultado é igual"),
 }
