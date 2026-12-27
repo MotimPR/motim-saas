@@ -3,6 +3,10 @@ import type { Audiencia, CadastroDoCliente, Materia, TierDaMateria } from "../fo
 import { doDicionario, num, preencher } from "../painel/numeros";
 import { indicadoresDoMes, MESES_DE_VIGENCIA, mesesComMateria, type Coberto, type ContagemDeTier, type MateriaDoMes } from "./mes";
 import { TEXTOS_PADRAO, type Textos } from "./materias";
+import { hojeEmSaoPaulo } from "./lancamento";
+import { ciclosDe, mesesDosCiclos } from "./metas";
+import { MetasDoMes, type CargaDasMetas } from "./MetasDoMes";
+import { rotuloDoMes } from "./rotulos";
 
 // O mês pronto (MOT-485): os indicadores do relatório mensal de um mês, calculados no app das matérias que a lista já
 // leu (clipping.listar_materias), das medições de audiência dos veículos (clipping.listar_audiencias, MOT-514), do tier
@@ -16,6 +20,7 @@ export type CargaDaAudiencia = CargaDe<Audiencia[]>;
 export type CargaDosTiers = CargaDe<TierDaMateria[]> | { tipo: "pronto"; valor: TierDaMateria[]; relendo: boolean };
 export type CargaDoCadastro = CargaDe<CadastroDoCliente>;
 const NENHUMA: CargaDe<never[]> = { tipo: "pronto", valor: [] };
+const SEM_METAS: CargaDasMetas = { tipo: "pronto", valor: { linhas: [], historico: [] } };
 const SEM_CADASTRO: CargaDoCadastro = { tipo: "pronto", valor: { participacoes: [], portaVozes: [], pautas: [] } };
 
 export type TextosMes = Textos["mes"];
@@ -32,30 +37,35 @@ const LISTA = { margin: 0, padding: 0, listStyle: "none" } as const;
 // semValor: o que o lugar do número diz quando não é "sem dado" (a leitura ainda não veio ou falhou)
 type Linha = { chave: string; nome: string; valor: string | null; semValor?: string; nota: ReactNode };
 
-export function rotuloDoMes(T: TextosMes, mes: string): string {
-  const i = Number(mes.slice(5, 7)) - 1;
-  return preencher(T.rotulo_mes, { mes: T.meses[i] ?? mes.slice(5, 7), ano: mes.slice(0, 4) });
-}
+export { rotuloDoMes };
 
 export function MesPronto({
   materias,
-  textos = TEXTOS_MES_PADRAO,
-  tipos = TEXTOS_PADRAO.tipos,
+  textos = TEXTOS_PADRAO,
   audiencias = NENHUMA,
   tiers = NENHUMA,
   cadastro = SEM_CADASTRO,
+  metas = SEM_METAS,
+  hoje = hojeEmSaoPaulo(),
 }: {
   materias: Materia[];
   audiencias?: CargaDaAudiencia;
   tiers?: CargaDosTiers;
   cadastro?: CargaDoCadastro;
-  textos?: TextosMes;
-  tipos?: Record<string, string>;
+  metas?: CargaDasMetas;
+  textos?: Textos;
+  hoje?: string; // AAAA-MM-DD
 }) {
-  const T = textos;
-  const meses = useMemo(() => mesesComMateria(materias), [materias]);
+  const T = textos.mes;
+  const tipos: Record<string, string> = textos.tipos;
+  // Os meses com matéria e, para o ritmo aparecer mesmo sem nenhuma, os dos ciclos já começados. Abre no mais novo com matéria.
+  const comMateria = useMemo(() => mesesComMateria(materias), [materias]);
+  const meses = useMemo(
+    () => [...new Set([...comMateria, ...(metas.tipo === "pronto" ? mesesDosCiclos(ciclosDe(metas.valor.linhas), hoje) : [])])].sort().reverse(),
+    [comMateria, metas, hoje],
+  );
   const [escolhido, setEscolhido] = useState<string>("");
-  const mes = meses.includes(escolhido) ? escolhido : (meses[0] ?? "");
+  const mes = meses.includes(escolhido) ? escolhido : (comMateria[0] ?? meses[0] ?? "");
   const id = useId();
   const ind = useMemo(() => (mes ? indicadoresDoMes(materias as MateriaDoMes[], mes, audiencias.tipo === "pronto" ? audiencias.valor : [], tiers.tipo === "pronto" ? tiers.valor : [], cadastro.tipo === "pronto" ? cadastro.valor : undefined) : null), [materias, mes, audiencias, tiers, cadastro]);
   if (!ind) return null;
@@ -185,7 +195,6 @@ export function MesPronto({
       semValor: audiencias.tipo === "carregando" ? T.carregando : audiencias.tipo === "erro" ? T.nao_lido : undefined,
       nota: <span aria-live="polite">{notaDaAudiencia()}</span>,
     },
-    { chave: "meta", nome: I.meta, valor: null, nota: N.meta_sem },
     linhaDoCadastro("porta_voz", I.porta_voz, vozes.valor === null ? null : textoDasVozes, notaDasVozes),
     linhaDoCadastro("pauta", I.pauta, ind.porPauta.valor === null ? null : preencher(N.pautas, { n: num(ind.porPauta.valor.length) }), notaDasPautas),
   ];
@@ -207,6 +216,14 @@ export function MesPronto({
           </select>
         </span>
       </fieldset>
+      <MetasDoMes
+        T={textos}
+        metas={metas}
+        ind={ind}
+        hoje={hoje}
+        tiers={{ estado: tiers.tipo, relendo: "relendo" in tiers && tiers.relendo }}
+        cadastro={cadastro.tipo}
+      />
       <dl className="mes-indicadores" aria-label={T.tabela} style={GRADE}>
         {linhas.map((l) => (
           <div key={l.chave} data-indicador={l.chave} style={LINHA} className={l.valor === null ? "linha-sem-dado" : undefined}>

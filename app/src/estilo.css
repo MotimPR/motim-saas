@@ -413,6 +413,38 @@ h4.ia { font: 700 15px/22px var(--fonte-lato); margin: 24px 0 8px; }
   .filtros-links input, .filtros-links select { max-width: 100%; }
 }
 
+/* Metas dos Links de PR (MOT-515): o ritmo dentro do mês pronto, e os ciclos com as metas. */
+.metas-do-mes { margin: 20px 0 0; }
+.metas-do-mes h3, .ciclo h3 { font: 900 18px/24px var(--fonte-lato); margin: 0 0 4px; }
+.metas-do-mes > p { margin: 4px 0 0; color: var(--grafite); max-width: 72ch; }
+.tabela-metas { margin-top: 8px; width: 100%; max-width: 720px; border-collapse: collapse; }
+.tabela-metas th, .tabela-metas td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--fundo-cinza); text-align: left; vertical-align: top; font: var(--t-corpo); }
+.tabela-metas thead th { font: var(--t-pequeno); color: var(--grafite); border-bottom: 2px solid var(--tinta); }
+.tabela-metas tbody th { color: var(--tinta); }
+.tabela-metas .num { text-align: right; }
+.tabela-metas .resultado { font-weight: 900; }
+.metas-cliente { padding-bottom: 32px; margin-top: 40px; }
+.metas-cliente .barra-lancar { margin-top: 16px; }
+.metas-cliente .aviso-gravado:focus, .metas-cliente h4:focus { outline: none; }
+.metas-cliente .formulario-materia { margin-top: 16px; }
+.metas-cliente .formulario-materia h4 { font: 900 18px/24px var(--fonte-lato); margin: 0 0 8px; }
+.metas-cliente .formulario-materia > p:not(.erro-formulario) { margin: 0 0 12px; max-width: 72ch; }
+.ciclo { margin-top: 24px; padding-top: 16px; border-top: 2px solid var(--tinta); }
+.ciclo > p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.metas-do-ciclo { list-style: none; margin: 12px 0; padding: 0; }
+.metas-do-ciclo li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 24px; padding: 10px 0; border-top: 1px solid var(--fundo-cinza); }
+.metas-do-ciclo li > div:first-child { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.metas-do-ciclo .formulario-materia { flex: 1 1 100%; margin-top: 4px; }
+.metas-do-ciclo strong { margin-right: 8px; }
+.acoes-da-meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.acoes-da-meta .botao { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.ponta-do-ciclo { border: 0; margin: 0; padding: 0; }
+.ponta-do-ciclo legend { padding: 0; margin-bottom: 4px; }
+.ponta-do-ciclo > span:first-of-type { display: flex; gap: 8px; }
+.historico-metas { margin-top: 24px; }
+.historico-metas summary { font-weight: 700; text-decoration: underline; min-height: 36px; }
+.historico-metas ul { margin: 8px 0 0; padding-left: 20px; overflow-wrap: anywhere; }
+
 /* Cockpit de pré-vendas, etapa 1 (MOT-455): estado do dia, Atividades e Painel, só contagens. */
 .escolha-dia { display: inline-flex; align-items: center; gap: 8px; }
 .escolha-dia input { font: inherit; font-size: 14px; color: var(--tinta); min-height: 36px; }
