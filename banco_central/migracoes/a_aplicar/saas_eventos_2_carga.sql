@@ -88,6 +88,9 @@ comment on column eventos.cargas.data is 'O dia ou a previsão no arquivo. Nulo:
 comment on column eventos.cargas.cidade is 'md5 da cidade no arquivo.';
 comment on column eventos.cargas.vez is 'A ordem em que as linhas se ligaram. Das que estão no arquivo, a primeira muda o evento.';
 
+-- a carga procura o evento igual a cada linha nova, também entre os excluídos, que o eventos_sem_repetir não tem
+create index eventos_nome on eventos.eventos (lower(nome));
+
 create table eventos.marcas (
   evento_id  bigint primary key references eventos.eventos (id),
   marcas     jsonb not null
@@ -104,42 +107,31 @@ revoke all on table eventos.cargas, eventos.marcas from public, anon, authentica
 revoke all on sequence eventos.cargas_vez_seq from public, anon, authenticated, service_role;
 
 -- 1. Peças internas: ninguém executa por fora ------------------------------------------------------------------------
+-- Em plpgsql, e não em sql, porque com search_path fixo a função em sql é planejada de novo a cada chamada, e são três por linha.
 
 -- Em que grupos de campos o que vem é de outro dia, outro lugar, outro segmento ou outra porta. Cada grupo tem o nome do campo
 -- principal. A UF sozinha só é outro lugar quando falta a cidade: com a cidade igual, é correção.
 create function eventos.grupos_que_mudam(p_tem jsonb, p_vem jsonb) returns text[]
-language sql immutable set search_path = pg_catalog, pg_temp as $$
-  select array_remove(array[
+language plpgsql immutable set search_path = pg_catalog, pg_temp as $$
+begin
+  return array_remove(array[
     case when coalesce(p_vem ->> 'inicio', p_vem ->> 'previsto') <> coalesce(p_tem ->> 'inicio', p_tem ->> 'previsto', '') then 'inicio' end,
     case when lower(p_vem ->> 'cidade') <> lower(p_tem ->> 'cidade')
            or p_vem ->> 'uf' <> p_tem ->> 'uf' and (p_vem ->> 'cidade' is null or p_tem ->> 'cidade' is null) then 'cidade' end,
     case when p_vem ->> 'segmento' <> p_tem ->> 'segmento' then 'segmento' end,
     case when p_vem ->> 'porta' <> p_tem ->> 'porta' or p_vem ->> 'porta_link' <> p_tem ->> 'porta_link' then 'porta' end], null);
-$$;
+end $$;
 
--- A com_dados da saas_eventos_1, mais as fontes, que só a carga escreve, e com o grupo mudando inteiro: o que a linha não traz dele é
--- do valor antigo, e sai.
-create function eventos.com_carga(p_evento eventos.eventos, p_dados jsonb) returns eventos.eventos
-language plpgsql stable set search_path = pg_catalog, pg_temp as $$
-declare v eventos.eventos; v_mudam text[] := eventos.grupos_que_mudam(to_jsonb(p_evento), p_dados); v_saem jsonb := '{}';
+-- O evento com os dados de uma linha já lida. O grupo que muda, muda inteiro: o que a linha não traz dele é do valor antigo, e sai.
+create function eventos.com_carga(p_tem jsonb, p_vem jsonb, p_mudam text[]) returns jsonb
+language plpgsql immutable set search_path = pg_catalog, pg_temp as $$
 begin
-  if 'inicio' = any (v_mudam) then
-    v_saem := v_saem || '{"fim": null, "data_origem": null}';
-  end if;
-  if 'cidade' = any (v_mudam) then
-    v_saem := v_saem || '{"uf": null, "local": null}';
-  end if;
-  if 'segmento' = any (v_mudam) then
-    v_saem := v_saem || '{"outros_segmentos": null}';
-  end if;
-  if 'porta' = any (v_mudam) then
-    v_saem := v_saem || '{"porta_situacao": null, "porta_link": null, "prazo": null, "porta_conferida_em": null}';
-  end if;
-  v := eventos.com_dados(p_evento, v_saem || (p_dados - 'fontes'));
-  if p_dados ? 'fontes' then
-    v.fontes := array(select jsonb_array_elements_text(p_dados -> 'fontes'));
-  end if;
-  return v;
+  return p_tem || case when 'inicio' = any (p_mudam) then '{"fim": null, "data_origem": null}'::jsonb else '{}' end
+               || case when p_vem ? 'inicio' then '{"previsto": null}'::jsonb else '{}' end  -- o dia publicado apaga a previsão
+               || case when 'cidade' = any (p_mudam) then '{"uf": null, "local": null}'::jsonb else '{}' end
+               || case when 'segmento' = any (p_mudam) then '{"outros_segmentos": []}'::jsonb else '{}' end
+               || case when 'porta' = any (p_mudam) then '{"porta_situacao": null, "porta_link": null, "prazo": null, "porta_conferida_em": null}'::jsonb else '{}' end
+               || p_vem;
 end $$;
 
 -- O que a linha traz, limpo e sem o vazio, e o que a identifica, no formato da eventos.cargas. sem_ano é a chave que ela teria sem data.
@@ -149,7 +141,11 @@ declare v eventos.eventos; j jsonb; v_data text;
 begin
   v.perfil := 'mercado';
   v.fontes := '{}';
-  j := to_jsonb(eventos.com_carga(v, p_dados));
+  v := eventos.com_dados(v, p_dados - 'fontes');
+  if p_dados ? 'fontes' then  -- só a carga escreve as fontes, e a com_dados não as conhece
+    v.fontes := array(select jsonb_array_elements_text(p_dados -> 'fontes'));
+  end if;
+  j := to_jsonb(v);
   v_data := coalesce(j ->> 'inicio', j ->> 'previsto');
   return jsonb_build_object(
     'dados', (select coalesce(jsonb_object_agg(d.key, d.value), '{}') from jsonb_each(j) d where p_dados ? d.key and d.value not in ('null', '[]')),
@@ -160,13 +156,14 @@ end $$;
 -- O evento igual a uma linha: mesmo nome, data e cidade, e a cidade não informada casa com qualquer uma. O em uso vem antes do
 -- excluído, e o da mesma cidade antes do que não tem cidade.
 create function eventos.achar_igual(p_dados jsonb, out p_id bigint, out p_em_uso boolean)
-language sql stable set search_path = pg_catalog, pg_temp as $$
-  select e.id, e.excluido_em is null from eventos.eventos e
+language plpgsql stable set search_path = pg_catalog, pg_temp as $$
+begin
+  select e.id, e.excluido_em is null into p_id, p_em_uso from eventos.eventos e
    where lower(e.nome) = lower(p_dados ->> 'nome')
      and e.inicio is not distinct from (p_dados ->> 'inicio')::date and e.previsto is not distinct from p_dados ->> 'previsto'
      and (e.cidade is null or p_dados ->> 'cidade' is null or lower(e.cidade) = lower(p_dados ->> 'cidade'))
    order by e.excluido_em is not null, lower(e.cidade) is distinct from lower(p_dados ->> 'cidade'), e.id limit 1;
-$$;
+end $$;
 
 -- Põe em dia a data e a cidade das linhas já conhecidas, e liga a linha de chave nova ao evento da que saiu do arquivo, se é a
 -- continuação dela. A data mais exata vem antes, depois a cidade e a data que o evento tem hoje e o mesmo link: assim a mesma data
@@ -178,8 +175,8 @@ begin
   update eventos.cargas c set data = l ->> 'data', cidade = l ->> 'cidade' from unnest(p_linhas) l
    where c.chave = l ->> 'chave' and (c.data, c.cidade) is distinct from (l ->> 'data', l ->> 'cidade');
   for r in
-    with linhas as (select i, l ->> 'chave' as chave, l ->> 'sem_ano' as sem_ano, l ->> 'nome' as nome, l ->> 'data' as data, l ->> 'cidade' as cidade
-                      from (select i, p_linhas[i] as l from generate_subscripts(p_linhas, 1) i) x where l is not null),
+    with linhas as (select i::int as i, l ->> 'chave' as chave, l ->> 'sem_ano' as sem_ano, l ->> 'nome' as nome, l ->> 'data' as data, l ->> 'cidade' as cidade
+                      from unnest(p_linhas) with ordinality x(l, i) where l is not null),
          antigas as (select c.*, md5(lower(e.cidade)) as cidade_hoje, coalesce(e.inicio::text, e.previsto) as data_hoje
                        from eventos.cargas c join eventos.eventos e on e.id = c.evento_id
                       where not exists (select 1 from linhas x where x.chave = c.chave))
@@ -209,9 +206,9 @@ declare v_soltas int[] := '{}'; r record;
 begin
   for r in
     with linhas as materialized (
-      select i, c.chave, c.evento_id, c.data, c.cidade, p_linhas[i] as l, p_itens[i] ->> 'em' as em, first_value(c.data) over w as data_dona,
+      select u.i::int as i, c.chave, c.evento_id, c.data, c.cidade, u.l, u.item ->> 'em' as em, first_value(c.data) over w as data_dona,
              first_value(c.cidade) over w as cidade_dona, e.excluido_em is null as em_uso, coalesce(e.inicio::text, e.previsto) as data_hoje, md5(lower(e.cidade)) as cidade_hoje
-        from generate_subscripts(p_linhas, 1) i join eventos.cargas c on c.chave = p_linhas[i] ->> 'chave' join eventos.eventos e on e.id = c.evento_id
+        from unnest(p_linhas, p_itens) with ordinality u(l, item, i) join eventos.cargas c on c.chave = u.l ->> 'chave' join eventos.eventos e on e.id = c.evento_id
       window w as (partition by c.evento_id order by c.vez))
     select x.i, x.chave, x.em, x.l -> 'antes' as antes from linhas x
      where x.em_uso and (x.data is distinct from x.data_dona or x.cidade <> x.cidade_dona) and (x.data is distinct from x.data_hoje or x.cidade <> x.cidade_hoje)
@@ -248,7 +245,8 @@ begin
     if p_id is null then
       v.perfil := 'mercado';
       v.fontes := '{}';
-      v_novo := eventos.com_carga(v, v_dados);
+      v.outros_segmentos := '{}';
+      v_novo := jsonb_populate_record(v, v_dados);
       insert into eventos.eventos (nome, inicio, fim, previsto, cidade, uf, local, modalidade, segmento, outros_segmentos, formato,
           perfil, organizador, link, data_origem, fontes, observacao, porta, porta_situacao, porta_link, prazo, porta_conferida_em)
       values (v_novo.nome, v_novo.inicio, v_novo.fim, v_novo.previsto, v_novo.cidade, v_novo.uf, v_novo.local, v_novo.modalidade,
@@ -280,6 +278,12 @@ begin
     return;
   end if;
 
+  if v_atual || v_dados = v_atual then  -- nada novo na linha, que é o caso comum
+    p_resultado := 'igual';
+    p_ficou := '{}';
+    return;
+  end if;
+
   v_dona := not exists (select 1 from eventos.cargas c where c.evento_id = p_id and c.vez < v_vez and c.chave = any (p_chaves));
   v_pessoa := array(select jsonb_object_keys(m.campos) from eventos.mudancas m where m.evento_id = p_id and m.por is not null);
   v_mudam := eventos.grupos_que_mudam(v_atual, v_dados);
@@ -300,13 +304,15 @@ begin
      and case when v_atual ->> c.grupo is null then p.livre or not v_dados ? c.grupo else v_dados ? c.grupo end
      and not (c.grupo = any (v_mudam) and exists (select 1 from campos x where x.grupo = c.grupo and not x.livre));
 
-  v_novo := eventos.com_carga(v, (select coalesce(jsonb_object_agg(d.key, d.value), '{}') from jsonb_each(v_dados) d where d.key = any (v_livres)));
-  v_depois := to_jsonb(v_novo);
-  p_ficou := array(select d.key from jsonb_each(to_jsonb(eventos.com_carga(v, v_dados))) d where d.value <> v_depois -> d.key order by d.key);
-  if v_novo is not distinct from v then
-    p_resultado := case when p_ficou = '{}' then 'igual' else 'mantido' end;
+  -- o grupo que muda, e não está preso, tem o principal entre os livres
+  v_depois := eventos.com_carga(v_atual, (select coalesce(jsonb_object_agg(d.key, d.value), '{}') from jsonb_each(v_dados) d where d.key = any (v_livres)),
+                                array(select m from unnest(v_mudam) m where m = any (v_livres)));
+  p_ficou := array(select d.key from jsonb_each(eventos.com_carga(v_atual, v_dados, v_mudam)) d where d.value <> v_depois -> d.key order by d.key);
+  if v_depois = v_atual then
+    p_resultado := 'mantido';
     return;
   end if;
+  v_novo := jsonb_populate_record(v, v_depois);
   begin
     -- a regra da corrigir_evento: um par que já estava na base não trava os outros campos
     if (lower(v_novo.nome), v_novo.inicio, v_novo.previsto, lower(v_novo.cidade))
@@ -421,7 +427,7 @@ comment on function eventos.carregar_eventos(jsonb, boolean) is
 -- 3. Quem executa o quê ----------------------------------------------------------------------------------------------
 
 revoke all on function eventos.grupos_que_mudam(jsonb, jsonb) from public, anon, authenticated, service_role;
-revoke all on function eventos.com_carga(eventos.eventos, jsonb) from public, anon, authenticated, service_role;
+revoke all on function eventos.com_carga(jsonb, jsonb, text[]) from public, anon, authenticated, service_role;
 revoke all on function eventos.ler_linha(jsonb) from public, anon, authenticated, service_role;
 revoke all on function eventos.achar_igual(jsonb) from public, anon, authenticated, service_role;
 revoke all on function eventos.religar(jsonb[]) from public, anon, authenticated, service_role;

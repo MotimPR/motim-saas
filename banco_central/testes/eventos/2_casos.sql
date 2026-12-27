@@ -286,7 +286,7 @@ do $c$ declare f text := ''; s text; j jsonb; begin
   perform teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife", "observacao": "Fala de Fulana"}');
   perform teste.carrega(jsonb_build_array(teste.linha(2)));
   perform teste.apaga('Evento ' || n, 'observacao') from generate_series(1, 2) n;
-  insert into eventos.marcas select teste.id('Evento ' || n)::bigint, '{"observacao": ""}' from generate_series(1, 2) n
+  insert into eventos.marcas select teste.id('Evento ' || n)::bigint, '{"observacao": ""}' from generate_series(1, 2) n where teste.id('Evento ' || n) is not null
     on conflict (evento_id) do update set marcas = marcas.marcas || excluded.marcas;
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"observacao": "Palestra de Fulana"}'), teste.linha(2, '{"observacao": "Palestra de Fulana", "local": "Centro B"}')));
   f := f || teste.v(teste.conta(s) = 'atualizado 2' and teste.campo('Evento 1', 'observacao') = 'nulo' and teste.campo('Evento 2', 'observacao') = 'nulo' and teste.campo('Evento 2', 'local') = 'Centro B', 'o passo da marca não segurou, ou soltou os outros campos: ' || s);
