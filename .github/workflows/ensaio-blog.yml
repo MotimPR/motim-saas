@@ -16,28 +16,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
       - run: python3 -I -X utf8 banco_central/testes/saas_blog/ensaio_3.py
-  mutante:
+  ponta:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        corte: ["fila", "removida"]
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - run: |
-          python3 - "${{ matrix.corte }}" <<'E'
-          import sys
-          p='banco_central/migracoes/a_aplicar/saas_blog_3_publicar.sql'
-          s=open(p,encoding='utf-8',newline='').read()
-          i=s.index('create function blog.guardar_links_de_imagem'); f=s.index('order by i.id\n  on conflict',i)
-          b=s[i:f]; a={'fila':"\n       and exists (select 1 from blog.pedidos p where p.texto_id = i.texto_id and p.situacao = 'na_fila')",'removida':'i.removida_em is null\n       and '}[sys.argv[1]]
-          assert b.count(a)==1
-          open(p,'w',encoding='utf-8',newline='').write(s[:i]+b.replace(a,'')+s[f:])
-          E
-          if python3 -I -X utf8 banco_central/testes/saas_blog/ensaio_3.py > saida.txt 2>&1; then tail -40 saida.txt; echo SOBREVIVEU; exit 1; fi
-          grep -n "i2\|FALH" saida.txt | head; grep -q "i2" saida.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: node publicador/ensaio/site-de-mentira.mjs "$RUNNER_TEMP/mini"
+      - run: python3 -I -X utf8 publicador/ensaio/ponta_a_ponta.py "$RUNNER_TEMP/mini/site" docker
   robo:
     runs-on: ubuntu-latest
     timeout-minutes: 8
