@@ -119,7 +119,7 @@ export const pedidoDe = (m, slug, mudar = {}, post = {}) => {
   };
 };
 
-export async function executar(m, { fila = [], publicando = [], conferir = [], textos, indiceEm = "x", semConfirmar = [], trocarPagina = (h) => h, aoConstruir = () => {}, noAr = {}, baixar, aoAcertar = () => ({ acao: "sha" }), aoConcluir = () => {} } = {}) {
+export async function executar(m, { fila = [], publicando = [], conferir = [], textos, indiceEm = "x", semConfirmar = [], trocarPagina = (h) => h, aoConstruir = () => {}, noAr = {}, baixar, aoAcertar = () => ({ acao: "sha" }), aoConcluir = () => {}, remoto = { origem: m.origem } } = {}) {
   const chamadas = [], log = [], construidos = [];
   const abertos = [...fila], confirmar = [...semConfirmar];
   let atual = null; // o pedido que esta execução pegou
@@ -137,7 +137,7 @@ export async function executar(m, { fila = [], publicando = [], conferir = [], t
     confirmar: anotar("confirmar", true),
     gravarIndice: anotar("gravarIndice"),
   };
-  const real = abrirSite({ origem: m.origem, trabalho: mkdtempSync(join(m.trabalho, "e-")), construtor: "local", pausa: 1, dizer: (l) => log.push(l) });
+  const real = abrirSite({ ...remoto, trabalho: mkdtempSync(join(m.trabalho, "e-")), construtor: "local", pausa: 1, dizer: (l) => log.push(l) });
   const site = {
     ...real,
     construir() {

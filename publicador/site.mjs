@@ -18,6 +18,8 @@ const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0,
 const IMAGEM = process.env.IMAGEM_DO_NODE ?? "node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f";
 // O design system é público e o lockfile o pede por SSH: aqui ele vem por HTTPS, sem chave.
 const SEM_CHAVE = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.https://github.com/.insteadOf", GIT_CONFIG_VALUE_0: "ssh://git@github.com/" };
+// Num clone parcial, o git busca sozinho o que falta. Sem o token o GitHub recusa: nos comandos que não usam a rede, a busca fica desligada.
+const SEM_BUSCA = { GIT_NO_LAZY_FETCH: "1" };
 const basico = () => ({ PATH: process.env.PATH, HOME: process.env.HOME, SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C.UTF-8" });
 
 /** Um comando do site no container: sem privilégio, sem rede quando não precisa, e só com a pasta pedida. */
@@ -39,7 +41,7 @@ export function site({ origem, token, trabalho, construtor = "docker", limite = 
   const comToken = () => (token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `http.${origem}.extraheader`, GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` } : {});
 
   function git(pasta, args, { rede = false, bruto = false, aceitar = false } = {}) {
-    const r = spawnSync("git", [...SEM_GANCHOS, "-c", "core.autocrlf=false", "-c", "core.quotepath=false", "-c", "core.longpaths=true", ...args], { cwd: pasta, env: { ...basico(), ...(rede ? comToken() : {}) }, encoding: bruto ? "buffer" : "utf8", maxBuffer: 256e6, timeout: 300_000 });
+    const r = spawnSync("git", [...SEM_GANCHOS, "-c", "core.autocrlf=false", "-c", "core.quotepath=false", "-c", "core.longpaths=true", ...args], { cwd: pasta, env: { ...basico(), ...(rede ? comToken() : SEM_BUSCA) }, encoding: bruto ? "buffer" : "utf8", maxBuffer: 256e6, timeout: 300_000 });
     if (aceitar) return r.status === 0;
     if (r.error || r.status !== 0) throw Object.assign(new Error("git"), { code: `git_${args.find((a) => /^[a-z][a-z-]*$/.test(a))}` });
     return bruto ? r.stdout : r.stdout.trimEnd();
@@ -49,8 +51,8 @@ export function site({ origem, token, trabalho, construtor = "docker", limite = 
   function baixarPrevia(...mais) {
     rmSync(pronto, { recursive: true, force: true });
     git(trabalho, ["clone", "--quiet", "--bare", "--depth", "1", ...mais, "--single-branch", "--branch", "publicar-previa", origem, pronto], { rede: true });
-    // o commit da main de que ela saiu
-    return git(trabalho, [`--git-dir=${pronto}`, "log", "-1", "--format=%s"]).match(/^Site gerado a partir de ([0-9a-f]{40,64})$/)?.[1];
+    // O commit da main de que ela saiu. Sem o --no-mailmap, o log procura um .mailmap nos arquivos, que este clone não tem.
+    return git(trabalho, [`--git-dir=${pronto}`, "log", "-1", "--no-mailmap", "--format=%s"]).match(/^Site gerado a partir de ([0-9a-f]{40,64})$/)?.[1];
   }
 
   const topo = () => git(clone, ["rev-parse", "HEAD"]);
