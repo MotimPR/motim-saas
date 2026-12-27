@@ -24,13 +24,14 @@
 .contas-campos { gap: 22px 16px; margin-top: 20px; }
 .contas-setores legend { color: var(--grafite); }
 .contas-setores label { color: var(--tinta); }
-.contas-sou-eu { align-self: center; margin: 0; }
+.contas-sou-eu { margin: 22px 0 0; } /* a altura do rótulo: o botão fica na linha do campo */
 .contas-sou-eu .botao { min-height: 40px; padding: 0 16px; font-size: 15px; }
 .contas-conflito { margin: 16px 0; padding: 14px 18px; border-left: 4px solid var(--painel-queda); background: var(--lilas-faixa); font: var(--t-corpo); }
 .contas-conflito p { margin: 0 0 8px; }
 .contas-conflito > p:last-child { margin-bottom: 0; }
 .contas-conflito .eventos-historico { margin-bottom: 12px; }
 
+@media (max-width: 531px) { .contas-sou-eu { margin-top: 0; } } /* uma coluna só: o botão desce para baixo do campo */
 @media (max-width: 767px) {
   .contas-partes { padding: 0 16px; }
   .contas-tabela { min-width: 720px; }
