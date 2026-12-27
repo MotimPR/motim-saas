@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from clipping_falso import AMBIENTE, CHAVE, URL
+from motim_crawler.clipping.api import ClienteApi, ErroApi, PedidoRecusado
 from motim_crawler.eventos import carga
 from motim_crawler.eventos.__main__ import main
 from motim_crawler.http import FalhaRede, RespostaHttp
@@ -147,7 +148,7 @@ def test_so_a_edicao_seguinte_responde_pela_lista_sem_data(tmp_path, data, junto
 
 
 @pytest.mark.parametrize("edicao, conhecida", [
-    ("3 e 4/05/26, Recife", 2026), ("05/26", 2026), ("maio de 2026", 2026), ("Rua A, 9000, 1/05/2026", 2026), ("1/05/2026, sala 2719", 2026),
+    ("3 e 4/05/26, Recife", 2026), ("05/26", 2026), ("maio de 2026", 2026), ("Rua A, 9000, 1/05/2026", 2026), ("1/05/2026, sala 2799, CEP 52030-000", 2026),
     ("30/12/25 a 2/01/26", 2026), ("1/12/2025 e 05/26", 2026), ("26/05/2025", 2025),
 ])
 def test_o_ano_da_ultima_edicao_sai_de_qualquer_formato(tmp_path, edicao, conhecida):
@@ -354,6 +355,19 @@ def test_gravou_so_na_segunda_resposta_avisa_que_os_numeros_podem_ser_da_repetic
     codigo, saida, erro = _rodar(_arquivos(tmp_path, {}), "--gravar", banco=api)
     assert (codigo, erro) == (0, "") and ("uma tentativa anterior ficou sem resposta" in saida) is avisa
     assert ("2 iguais" if avisa else "2 novos") in saida and saida.endswith("conferido: a mesma carga de novo não muda nada\n")
+    falhou.clear()
+    assert "uma tentativa anterior" not in _rodar(_arquivos(tmp_path, {}), "--no-banco", banco=api)[1]  # simular nunca grava
+
+
+def test_a_recusa_so_e_certa_se_nenhuma_tentativa_do_mesmo_pedido_ficou_sem_resposta():
+    respostas = [504, 200, 401, 504, 401]
+    api = ClienteApi(URL, CHAVE, lambda req: RespostaHttp(respostas.pop(0), {}, b"{}"), lambda s: None)
+    api.executar("f", {}, "x")
+    with pytest.raises(PedidoRecusado):  # a tentativa perdida era do pedido anterior
+        api.executar("f", {}, "x")
+    with pytest.raises(ErroApi) as falha:
+        api.executar("f", {}, "x")
+    assert type(falha.value) is ErroApi and not respostas
 
 
 def test_erro_da_api_sai_so_com_o_codigo(tmp_path):

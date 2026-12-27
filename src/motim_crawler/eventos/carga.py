@@ -104,7 +104,7 @@ def evento_da_base(linha: dict[str, str]) -> dict:
     return {campo: valor for campo, valor in evento.items() if valor}
 
 
-_ANO = re.compile(r"\b20([0-9]{2})\b|/([0-9]{2})\b(?!/)")  # 3/05/2026, maio de 2026 e 05/26
+_ANO = re.compile(r"\b20([0-9]{2})\b|/([0-9]{2})\b")  # 3/05/2026, maio de 2026 e 05/26. O mês de 3/05/2026 sai como 2005, e o maior vence
 
 
 def _edicao_seguinte(evento: dict, edicao: str) -> bool:
