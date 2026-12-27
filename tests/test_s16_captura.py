@@ -177,6 +177,8 @@ def test_so_para_no_prazo_com_a_pagina_inteira_datada(ultima):
     assert roda(s) == 0 and ("marketing", 2) in s.lidos
     s = Servico({"marketing": [[vaga(1, publicado_em=ultima), vaga(2, publicado_em=ultima)], [vaga(3), vaga(4, 91)], [vaga(5, 92)]]})
     assert roda(s) == 0 and [p for t, p in s.lidos if t == "marketing"] == [1, 2]  # a página 2, toda datada, já pode parar
+    s = Servico({"marketing": [[vaga(1, publicado_em=ultima), vaga(2, 91)], [vaga(3, 92)]]})  # só a última tem data
+    assert roda(s) == 0 and ("marketing", 2) in s.lidos
 
 
 def test_so_os_campos_usados_saem_da_leitura():
@@ -366,6 +368,11 @@ def test_o_mesmo_id_em_duas_empresas_sao_duas_vagas(tmp_path):
     s = Servico({"marketing": [[vaga(1), outra]], "mkt": [[vaga(1, link_candidatura=vaga(1)["link_candidatura"].replace("=x", "=y"))]]})
     assert roda(s, "--saida", str(tmp_path)) == 0
     assert [v["identificador"] for v in json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))["vagas"]] == ["empresa-inventada", "outra-inventada"]
+
+
+def test_dois_ids_com_o_mesmo_link_contam_como_duas_vagas(capsys):
+    assert roda(Servico({"marketing": [[vaga(1), vaga(2, link_candidatura=vaga(1)["link_candidatura"])]]})) == 0
+    assert linha(capsys.readouterr().out).startswith("| marketing | 1 | 2 | 2 |")
 
 
 def test_vaga_que_nao_deu_para_ler_segura_a_empresa(tmp_path, capsys):

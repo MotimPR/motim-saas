@@ -107,6 +107,7 @@ def test_mostra_repetidas_faltas_e_o_outro_dominio(roda):
 def test_lote_antigo_sem_contagens_e_leitura_que_nao_foi_inteira(roda):
     codigo, linhas, _ = roda(lote("2026-12-24", vaga(1)), lote("2026-12-31", vaga(1), situacao="falhou", **leitura(98, 100, 1, 36)))
     assert codigo == 0 and linhas["Com link em outro domínio"] == "sem contagem na primeira, 36 na segunda"
+    assert linhas["Faltaram nas páginas lidas"] == "sem contagem na primeira, 4 na segunda"
     assert linhas["Situação"] == "lida e falhou. Leitura que não foi inteira não diz quem sumiu"
 
 
