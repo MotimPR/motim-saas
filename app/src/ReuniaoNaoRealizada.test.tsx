@@ -80,6 +80,80 @@ describe("marcar a reunião que não aconteceu", () => {
     expect(foi).toBe(0);
   });
 
+  // a reunião de Oito em outro dia, ou sem data
+  const comReuniaoEm = (dia: string | null, gravados: string[] = []) => (f: FonteDeTeste) => {
+    f.lerRelacionamentos = async () => {
+      const d = structuredClone(RELACIONAMENTOS_DEMO);
+      d.com_vendas[0]!.reuniao_em = dia;
+      return d;
+    };
+    f.marcarReuniaoNaoRealizada = async (_id, _versao, dados) => (gravados.push(dados.motivo), true);
+  };
+
+  it("numa reunião que ainda não aconteceu, \"não compareceu\" é recusado no campo e nada é gravado; \"cancelada\" grava", async () => {
+    const gravados: string[] = [];
+    await abrir(comReuniaoEm(amanha(), gravados));
+    aba(/Com Vendas/);
+    fireEvent.click(botao(doOito));
+    expect(secao().getByText(`Dia da reunião: ${brasileiro(amanha())}.`)).toBeTruthy();
+    preencherTudo();
+    fireEvent.click(botao(E.gravar));
+    const motivo = secao().getByLabelText(N.motivo);
+    const problema = secao().getByText(E.problemas.reuniao_futura);
+    expect(motivo.getAttribute("aria-invalid")).toBe("true");
+    expect(motivo.getAttribute("aria-describedby")).toContain(problema.id);
+    expect(gravados).toEqual([]);
+    escrever(N.motivo, "cancelada");
+    fireEvent.click(botao(E.gravar));
+    await secao().findByText(/^Gravado:/);
+    expect(gravados).toEqual(["cancelada"]);
+  });
+
+  it.each([
+    ["de hoje", () => hojeEmSaoPaulo(), () => `Dia da reunião: ${brasileiro(hojeEmSaoPaulo())}.`],
+    ["sem data", () => null, () => N.reuniao_sem_data],
+  ])("na reunião %s, \"não compareceu\" grava", async (_, dia, texto) => {
+    const gravados: string[] = [];
+    await abrir(comReuniaoEm(dia(), gravados));
+    aba(/Com Vendas/);
+    fireEvent.click(botao(doOito));
+    expect(secao().getByText(texto())).toBeTruthy();
+    preencherTudo();
+    fireEvent.click(botao(E.gravar));
+    await secao().findByText(/^Gravado:/);
+    expect(gravados).toEqual(["nao_compareceu"]);
+  });
+
+  it("a gravação entrou e a resposta se perdeu: a segunda tentativa dá conflito, e recarregar relê a lista, a Fila, o Painel e as taxas", async () => {
+    let perdeu = false;
+    const { fonte } = await abrir((f) => {
+      const marcar = f.marcarReuniaoNaoRealizada;
+      f.marcarReuniaoNaoRealizada = async (id, versao, dados) => {
+        const voltou = await marcar(id, versao, dados);
+        if (!perdeu) {
+          perdeu = true;
+          throw new ErroDeGravacao("a rede caiu");
+        }
+        return voltou;
+      };
+    });
+    const pedidos = () => [fonte.pedidosFila.length, fonte.pedidos.filter((p) => p.startsWith("cockpit")).length, fonte.pedidosTaxas.length];
+    const antes = pedidos();
+    aba(/Com Vendas/);
+    fireEvent.click(botao(doOito));
+    preencherTudo();
+    fireEvent.click(botao(E.gravar));
+    expect((await secao().findByRole("alert")).textContent).toBe(E.erros.outro);
+    fireEvent.click(botao(E.gravar));
+    await waitFor(() => expect(secao().getByRole("alert").textContent).toBe(E.erros.conflito));
+    expect(pedidos()).toEqual(antes);
+    fireEvent.click(botao(E.recarregar));
+    await secao().findByText(R.ninguem_com_vendas);
+    await waitFor(() => expect(pedidos()).toEqual(antes.map((n) => n + 1)));
+    expect(secao().queryByRole("form")).toBeNull();
+    expect(secao().queryByText(/^Gravado:/)).toBeNull();
+  });
+
   it("grava o que a tela leu e o que foi escrito, avisa, muda a aba, e relê a Fila, o Painel e as taxas", async () => {
     let gravado: unknown;
     const { fonte } = await abrir((f) => {
@@ -239,15 +313,22 @@ describe("as regras da tela", () => {
 
   it("conferirReuniao: hoje vale, ontem não; dia que não existe, texto longo e em branco são recusados", () => {
     const r: DadosDaReuniao = { reuniao: 1, situacao_lida: "marcada", motivo: "cancelada", proximo_passo: " x ", retomar_em: "2026-12-26" };
-    expect(conferirReuniao(r, "2026-12-26")).toEqual({ ok: true, dados: { ...r, proximo_passo: "x" } });
-    expect(conferirReuniao({ ...r, proximo_passo: "x".repeat(2000), retomar_em: "2099-12-31" }, "2026-12-26").ok).toBe(true);
-    const problemas = (x: Partial<DadosDaReuniao>) => {
-      const c = conferirReuniao({ ...r, ...x }, "2026-12-26");
+    expect(conferirReuniao(r, "2026-12-26", null)).toEqual({ ok: true, dados: { ...r, proximo_passo: "x" } });
+    expect(conferirReuniao({ ...r, proximo_passo: "x".repeat(2000), retomar_em: "2099-12-31" }, "2026-12-26", null).ok).toBe(true);
+    const problemas = (x: Partial<DadosDaReuniao>, reuniaoEm: string | null = null) => {
+      const c = conferirReuniao({ ...r, ...x }, "2026-12-26", reuniaoEm);
       return c.ok ? {} : c.problemas;
     };
     for (const dia of ["", "2026-12-25", "2027-02-30", "2100-01-01", "amanhã"]) expect(problemas({ retomar_em: dia })).toEqual({ retomar_em: "dia_retomada" });
     expect(problemas({ motivo: "", proximo_passo: " \n " })).toEqual({ motivo: "motivo_reuniao", proximo_passo: "passo" });
     expect(problemas({ proximo_passo: "x".repeat(2001) })).toEqual({ proximo_passo: "longo" });
+    // quem não apareceu: só na reunião de hoje, de antes ou sem data; a cancelada, em qualquer dia
+    for (const dia of ["2026-12-27", "2027-01-05"]) {
+      expect(problemas({ motivo: "nao_compareceu" }, dia)).toEqual({ motivo: "reuniao_futura" });
+      expect(problemas({ motivo: "cancelada" }, dia)).toEqual({});
+      expect(problemas({ motivo: "" }, dia)).toEqual({ motivo: "motivo_reuniao" });
+    }
+    for (const dia of ["2026-12-26", "2026-12-25", null]) expect(problemas({ motivo: "nao_compareceu" }, dia)).toEqual({});
   });
 
   it("os campos novos fora do formato derrubam a leitura; ausentes, passam", () => {

@@ -13,6 +13,8 @@
 --   m6  quando a pessoa não voltaria à Fila (reunião mais nova, outra em agendamento sem data, inscrição excluída, cadência
 --       excluída, inscrição de outra pessoa), P0002 e nada muda; desfeito o motivo, grava
 --   m7  se uma das duas gravações falha, a outra é desfeita
+--   m8  "não compareceu" numa reunião de um dia que ainda não chegou, em Brasília, é 22023 e nada muda, também para a pessoa
+--       bloqueada; a de hoje até as 23h59, a sem data e a "cancelada" de qualquer dia gravam; com a situação velha, PT409
 --   b1 a b8  pessoa bloqueada: a reunião é marcada, o próximo passo não é gravado, e ela não aparece na Fila, nas contagens nem
 --       no chat; sem o bloqueio, grava e aparece (controle negativo). opt-out, exclusão marcada, descadastro, recusou,
 --       eliminação, "não quero" na própria inscrição, "não quero" pela chave, noutra inscrição, e bloqueio de outra
@@ -88,6 +90,7 @@ create function public.item(p_rotulo text, p_dia date) returns jsonb language sq
 -- onde a pessoa está na Fila de um dia: fora, hoje ou os dias de atraso
 create function public.onde(p_rotulo text, p_dia date default '2026-06-15') returns text language plpgsql as $$
 declare f jsonb := public.fila(p_dia); v text; begin
+  if f ? 'erro' then return 'leitura recusada'; end if;
   select string_agg(case when l.k = 'vence_hoje' then 'hoje' else x ->> 'dias_de_atraso' end, '+') into v
   from (values ('vence_hoje'), ('atrasadas')) l(k), jsonb_array_elements(f -> l.k) x where x ->> 'inscricao' = (select public.insc(p_rotulo)::text);
   return coalesce(v, 'fora');
@@ -115,7 +118,7 @@ end $$;
 -- daqui em diante, um caso que der erro não esconde os outros: ele fica sem resultado, e o ensaio_12.py o conta como falha
 \set ON_ERROR_STOP off
 
--- m1 a m7 -----------------------------------------------------------------------------------------------------------
+-- m1 a m8 -----------------------------------------------------------------------------------------------------------
 do $$
 declare f text := ''; r banco_central.relacionamentos; r0 banco_central.relacionamentos; m banco_central.reunioes; m0 banco_central.reunioes; resto text; t text; amanha date := public.hoje() + 1;
 begin
@@ -237,6 +240,31 @@ begin
   end loop;
   if public.marcar(public.um(), 'quebra') is distinct from 'true' then f := f || ' sem a quebra não gravou;'; end if;
   call public.caso('m7', f);
+end $$;
+
+do $$
+declare f text := ''; v record; t text; foto text; dia0 timestamp := public.hoje();
+begin
+  for v in select * from (values  -- os horários são os de Brasília
+      ('amanhã, no primeiro minuto', 'nao_compareceu', dia0 + interval '1 day 1 minute', '22023'), ('daqui a 10 dias', 'nao_compareceu', dia0 + interval '10 days 15 hours', '22023'),
+      ('hoje, no último minuto', 'nao_compareceu', dia0 + interval '23 hours 59 minutes', 'true'), ('hoje, no primeiro minuto', 'nao_compareceu', dia0 + interval '1 minute', 'true'), ('ontem', 'nao_compareceu', dia0 - interval '9 hours', 'true'),
+      ('sem data', 'nao_compareceu', null, 'true'), ('cancelada de amanhã', 'cancelada', dia0 + interval '1 day 15 hours', 'true'), ('cancelada daqui a 10 dias', 'cancelada', dia0 + interval '10 days 15 hours', 'true')) z(k, motivo, em, sai) loop
+    perform public.montar('m8 ' || v.k, p_em => v.em at time zone 'America/Sao_Paulo'); foto := public.fotos();
+    t := public.marcar(public.um(), 'm8 ' || v.k, v.motivo);
+    if v.sai = 'true' and (t is distinct from 'true' or public.sit('m8 ' || v.k) <> v.motivo) or v.sai <> 'true' and (t not like '22023|cockpit: a reunião ainda não aconteceu|||%' or foto <> public.fotos()) then
+      f := f || ' [' || v.k || ']: ' || coalesce(t, 'nulo') || ' ' || public.sit('m8 ' || v.k); end if;
+  end loop;
+  -- a mesma pessoa recusada acima: a situação velha segue PT409, a bloqueada também é recusada, e a cancelada grava
+  foto := public.fotos();
+  t := public.marcar(public.um(), 'm8 daqui a 10 dias', p_lida => 'realizada');
+  if t not like 'PT409|%' or foto <> public.fotos() then f := f || ' situação velha: ' || t; end if;
+  update banco_central.pessoas set opt_out = true where chave = 'linkedin:abr-m8 daqui a 10 dias';
+  t := public.marcar(public.um(), 'm8 daqui a 10 dias');
+  if t not like '22023|%' or foto <> public.fotos() then f := f || ' bloqueada: ' || t; end if;
+  update banco_central.pessoas set opt_out = false where chave = 'linkedin:abr-m8 daqui a 10 dias';
+  t := public.marcar(public.um(), 'm8 daqui a 10 dias', 'cancelada');
+  if t is distinct from 'true' then f := f || ' a cancelada, depois da recusa: ' || t; end if;
+  call public.caso('m8', f);
 end $$;
 
 -- b1 a b8 -----------------------------------------------------------------------------------------------------------
@@ -398,6 +426,7 @@ begin
   f := '';
   for d in select g::date from generate_series('2026-06-01'::date, '2026-06-30', '1 day') g union all select public.hoje() loop
     j := public.fila(d);
+    if coalesce(jsonb_typeof(j #> '{contagens,ativas}'), '') <> 'number' then f := f || ' ' || d || ': ' || j::text; continue; end if;
     if (j #>> '{contagens,ativas}')::int <> (j #>> '{contagens,vence_hoje}')::int + (j #>> '{contagens,atrasadas}')::int + (j #>> '{contagens,sem_data}')::int + (j #>> '{contagens,depois_do_dia}')::int
        or (j #>> '{contagens,sem_data}')::int <> (j #>> '{sem_data_por_motivo,nenhum_toque}')::int + (j #>> '{sem_data_por_motivo,cadencia_terminada}')::int
        or (j #>> '{contagens,vence_hoje}')::int <> jsonb_array_length(j -> 'vence_hoje') or (j #>> '{contagens,atrasadas}')::int <> jsonb_array_length(j -> 'atrasadas')
@@ -433,7 +462,7 @@ begin
       n := n + jsonb_array_length(b -> l);
     end loop;
   end loop;
-  if n < 30 or cardinality(voltas) < 20 then f := f || ' a comparação ficou quase vazia: ' || n || ' itens e ' || cardinality(voltas) || ' retornos;'; end if;
+  if coalesce(n, 0) < 30 or cardinality(voltas) < 20 then f := f || ' a comparação ficou quase vazia: ' || coalesce(n, 0) || ' itens e ' || cardinality(voltas) || ' retornos;'; end if;
 
   perform public.montar('segue com vendas', 'realizada', 'com_vendas');  -- quem foi marcado voltou para "retomar"
   a := public.json_ou_erro(public.como(public.um(), 'select relacionamentos from cockpit.ler_relacionamentos(null)'));

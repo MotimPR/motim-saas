@@ -18,7 +18,8 @@ import { lerRelacionamentos, mesAno, type ItemDeRelacionamento, type Relacioname
 // (EditarRelacionamento.tsx), só nos itens com versao_do_registro (migração cockpit_8); sem ela, a tela avisa e segue lendo.
 // Campo vazio aparece como "falta: …", nunca em branco. A quarta aba (MOT-561, ListaDeAberturas.tsx) lista quem deu
 // abertura e ainda não virou relacionamento; criar um recarrega as quatro. A reunião que não aconteceu (MOT-569) se marca
-// daqui, junto com o próximo passo. Toda gravação avisa o Cockpit (aoGravar), que relê a Fila e os números.
+// daqui, junto com o próximo passo. Toda gravação avisa o Cockpit (aoGravar), que relê a Fila e os números; recarregar a
+// lista depois de uma recusa também, porque a gravação pode ter entrado, ou outra pessoa gravou antes.
 
 type Carga =
   | { tipo: "carregando" }
@@ -141,6 +142,7 @@ export function Relacionamentos({ fonte, T, aoGravar }: { fonte: Fonte; T: Texto
   const recarregar = () => {
     cancelar();
     reler();
+    aoGravar?.();
   };
   const semEscrita = [...d.retomar, ...d.com_vendas, ...d.historico].some((x) => x.versao_do_registro === undefined);
   const ocupado = edicao !== null || releitura !== "em_dia";

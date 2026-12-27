@@ -70,6 +70,7 @@ export function relacionamentosEmMemoria(): Pick<
       const x = achar(id);
       if (x.reuniao !== reuniao) throw new ErroDeGravacao("indisponível", "P0002");
       if (x.versao_do_registro !== versao || x.reuniao_situacao !== situacao_lida) throw new ErroDeGravacao("outra pessoa gravou antes", "PT409");
+      if (motivo === "nao_compareceu" && x.reuniao_em !== null && x.reuniao_em > hojeEmSaoPaulo()) throw new ErroDeGravacao("a reunião ainda não aconteceu", "22023");
       Object.assign(x, { situacao: "retomar", reuniao_situacao: motivo, proximo_passo, retomar_em, retomar_mes: null, versao_do_registro: versao + 1, atualizado_em: base.dia });
       return true;
     },

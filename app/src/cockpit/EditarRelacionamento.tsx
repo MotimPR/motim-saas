@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Fonte } from "../fonte";
 import { hojeEmSaoPaulo } from "../links/lancamento";
-import { preencher } from "../painel/numeros";
+import { ddmmaaaa, preencher } from "../painel/numeros";
 import {
   conferirConversa,
   conferirEdicao,
@@ -115,7 +115,7 @@ export function FormularioDaReuniao({ aoGravar, lida, ...p }: DoItem & { lida: P
       titulo={N.titulo}
       indisponivel={N.indisponivel}
       enviar={() => {
-        const c = conferirReuniao(r, hojeEmSaoPaulo());
+        const c = conferirReuniao(r, hojeEmSaoPaulo(), p.item.reuniao_em);
         if (!c.ok) return c.problemas;
         return async () => {
           const voltou = await p.fonte.marcarReuniaoNaoRealizada(p.item.relacionamento, p.item.versao_do_registro!, c.dados);
@@ -125,7 +125,15 @@ export function FormularioDaReuniao({ aoGravar, lida, ...p }: DoItem & { lida: P
     >
       {(problemas) => (
         <>
-          <Escolha E={E} rotulo={N.motivo} opcoes={[["", N.motivo_vazio], ...N.motivos]} valor={r.motivo} mudar={mudar("motivo")} problema={problemas.motivo} />
+          <Escolha
+            E={E}
+            rotulo={N.motivo}
+            ajuda={p.item.reuniao_em ? preencher(N.dia_da_reuniao, { dia: ddmmaaaa(p.item.reuniao_em) }) : N.reuniao_sem_data}
+            opcoes={[["", N.motivo_vazio], ...N.motivos]}
+            valor={r.motivo}
+            mudar={mudar("motivo")}
+            problema={problemas.motivo}
+          />
           <Entrada E={E} tipo="date" rotulo={E.dia} ajuda={N.dia_ajuda} valor={r.retomar_em} mudar={mudar("retomar_em")} problema={problemas.retomar_em} />
           <Texto
             E={E}

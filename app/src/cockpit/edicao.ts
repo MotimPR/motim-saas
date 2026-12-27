@@ -53,7 +53,7 @@ export function rascunhoDoItem(x: ItemDeRelacionamento): RascunhoDaEdicao {
   };
 }
 
-type Problemas<K extends string> = Partial<Record<K, "dia" | "mes" | "conversa_dia" | "canal" | "resumo" | "longo" | "motivo_reuniao" | "passo" | "dia_retomada">>;
+type Problemas<K extends string> = Partial<Record<K, "dia" | "mes" | "conversa_dia" | "canal" | "resumo" | "longo" | "motivo_reuniao" | "reuniao_futura" | "passo" | "dia_retomada">>;
 export type Conferido<D, K extends string> = { ok: true; dados: D } | { ok: false; problemas: Problemas<K> };
 
 const textoOuNulo = (t: string) => t.trim() || null;
@@ -102,10 +102,13 @@ export function reuniaoParaMarcar(x: ItemDeRelacionamento): { reuniao: number; s
   return s === "em_agendamento" || s === "marcada" || s === "realizada" ? { reuniao, situacao_lida: s } : null;
 }
 
-export function conferirReuniao(r: DadosDaReuniao, hoje: string): Conferido<DadosDaReuniao, keyof DadosDaReuniao> {
+// Não se falta a uma reunião que ainda não aconteceu (decisão do Felipe, 27/12/2026). A regra é por dia, porque a tela só
+// recebe o dia; a de hoje, a sem data e a cancelada valem. O banco confere de novo.
+export function conferirReuniao(r: DadosDaReuniao, hoje: string, reuniaoEm: string | null): Conferido<DadosDaReuniao, keyof DadosDaReuniao> {
   const problemas: Problemas<keyof DadosDaReuniao> = {};
   const proximo_passo = r.proximo_passo.trim();
   if (!r.motivo) problemas.motivo = "motivo_reuniao";
+  else if (r.motivo === "nao_compareceu" && reuniaoEm !== null && reuniaoEm > hoje) problemas.motivo = "reuniao_futura";
   if (!proximo_passo) problemas.proximo_passo = "passo";
   else if (proximo_passo.length > LIMITES.proximo_passo) problemas.proximo_passo = "longo";
   if (!eDia(r.retomar_em) || r.retomar_em < hoje) problemas.retomar_em = "dia_retomada";

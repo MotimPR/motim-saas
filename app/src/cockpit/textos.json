@@ -197,6 +197,8 @@
       "motivo": "O que aconteceu",
       "motivo_vazio": "Escolha",
       "motivos": [["nao_compareceu", "Não compareceu"], ["cancelada", "A reunião foi cancelada"]],
+      "dia_da_reuniao": "Dia da reunião: {dia}.",
+      "reuniao_sem_data": "A reunião está sem data.",
       "dia_ajuda": "A pessoa volta à Fila nesse dia. Se não for dia útil, no dia útil seguinte.",
       "passo_ajuda": "Troca o de agora: {texto}",
       "em": "Reunião {situacao} em {dia}",
@@ -336,6 +338,7 @@
         "canal": "Escolha o canal.",
         "resumo": "Escreva o resumo da conversa.",
         "motivo_reuniao": "Escolha o que aconteceu.",
+        "reuniao_futura": "A reunião ainda não aconteceu. Se ela não vai mais acontecer, escolha que foi cancelada.",
         "passo": "Escreva o próximo passo.",
         "dia_retomada": "Escolha um dia de hoje em diante, até 2099.",
         "longo": "Texto longo demais."

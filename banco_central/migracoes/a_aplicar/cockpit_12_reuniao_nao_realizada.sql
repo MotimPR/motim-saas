@@ -17,6 +17,8 @@
 --   2. cockpit.marcar_reuniao_nao_realizada(...): a situação da reunião (o motivo é a própria situação) e, na mesma
 --      transação, o próximo passo e o dia da retomada no relacionamento, que volta para "retomar" de qualquer situação. Os
 --      dois campos são obrigatórios, e o dia é hoje ou depois.
+--        - "Não compareceu" não vale para a reunião de um dia que ainda não chegou, em Brasília (decisão do Felipe,
+--          27/12/2026: "Bloquear já"). A de hoje, a que não tem data e a "cancelada" de qualquer dia valem.
 --        - Trava a pessoa, o relacionamento e a reunião, nessa ordem, a mesma da cockpit_8 e da apagar_pessoa_lgpd, que
 --          começa com for update na pessoa e, nas linhas de outras pessoas, também mexe no relacionamento antes da reunião:
 --          uma espera a outra, sem impasse. Só grava se a situação da reunião e a versão do relacionamento forem as que a
@@ -134,6 +136,7 @@ declare
   v_passo text := nullif(btrim(p_proximo_passo, E' \t\r\n'), '');
   v_pessoa bigint;
   v_inscricao bigint;
+  v_quando timestamptz;
   v_email text;
 begin
   if not coalesce((select saas.e_membro()), false) then
@@ -168,9 +171,14 @@ begin
   select lower(u.email) into strict v_email from auth.users u where u.id = (select auth.uid());
   perform set_config('app.usuario', v_email, true), set_config('app.origem', 'cockpit', true);
 
-  update banco_central.reunioes m set situacao = p_motivo where m.id = p_reuniao and m.situacao = p_situacao_lida;
+  update banco_central.reunioes m set situacao = p_motivo where m.id = p_reuniao and m.situacao = p_situacao_lida
+  returning m.data_reuniao into v_quando;
   if not found then
     raise exception 'cockpit: outra pessoa gravou antes; recarregue' using errcode = 'PT409';
+  end if;
+  -- a data é a de depois das travas; a recusa desfaz a gravação de cima
+  if p_motivo = 'nao_compareceu' and (v_quando at time zone 'America/Sao_Paulo')::date > v_hoje then
+    raise exception 'cockpit: a reunião ainda não aconteceu' using errcode = '22023';
   end if;
   -- o bloqueio, numa consulta nova, depois das travas: vê o que foi confirmado enquanto esta escrita esperava
   if exists (select 1 from cockpit.relacionamentos_bloqueados() b where b.relacionamento_id = p_relacionamento) then
@@ -191,7 +199,7 @@ end;
 $f$;
 
 comment on function cockpit.marcar_reuniao_nao_realizada(bigint, text, text, bigint, integer, text, date) is
-  'Marca uma reunião como não realizada (nao_compareceu ou cancelada) e grava, na mesma transação, o próximo passo e o dia da retomada no relacionamento da mesma inscrição, que volta para "retomar"; a pessoa volta à Fila de hoje nesse dia. Só para membro (saas.e_membro). p_situacao_lida e p_versao são a situação da reunião e o versao_do_registro que a tela leu: se algum mudou, recusa com PT409 e nada muda. Recusa com P0002 a reunião ou o relacionamento inexistente ou excluído, os que não são da mesma inscrição e o caso em que a pessoa não voltaria à Fila. Se o relacionamento está em cockpit.relacionamentos_bloqueados(), marca só a reunião e devolve false; senão, true. Quem gravou sai do login, na auditoria. Rota de escrita do app do SaaS (MOT-569).';
+  'Marca uma reunião como não realizada (nao_compareceu ou cancelada) e grava, na mesma transação, o próximo passo e o dia da retomada no relacionamento da mesma inscrição, que volta para "retomar"; a pessoa volta à Fila de hoje nesse dia. Só para membro (saas.e_membro). p_situacao_lida e p_versao são a situação da reunião e o versao_do_registro que a tela leu: se algum mudou, recusa com PT409 e nada muda. Recusa com 22023 o nao_compareceu de uma reunião de dia depois de hoje, em Brasília. Recusa com P0002 a reunião ou o relacionamento inexistente ou excluído, os que não são da mesma inscrição e o caso em que a pessoa não voltaria à Fila. Se o relacionamento está em cockpit.relacionamentos_bloqueados(), marca só a reunião e devolve false; senão, true. Quem gravou sai do login, na auditoria. Rota de escrita do app do SaaS (MOT-569).';
 
 revoke all on function cockpit.marcar_reuniao_nao_realizada(bigint, text, text, bigint, integer, text, date)
   from public, anon, authenticated, service_role;

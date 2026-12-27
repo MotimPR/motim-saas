@@ -19,10 +19,13 @@ mesmo tempo, a migração e:
   - x9: outra sessão segura o relacionamento e depois mexe na reunião, na ordem da exclusão por LGPD: não há impasse, e a
     marcação recebe PT409;
   - x10: a reunião é excluída e não foi confirmada, e a pessoa já voltaria à Fila por outra falta: a marcação espera, é
-    recusada e nada fica.
+    recusada e nada fica;
+  - x11: a reunião vai para um dia que ainda não chegou, e a mudança não foi confirmada: quem marca "não compareceu"
+    espera, é recusada e nada fica.
 Nas corridas, uma sessão espera pelo estado da outra (pg_stat_activity e uma trava consultiva), nunca pelo relógio.
 As travas da migração: já aplicada (t1), função trocada com outro corpo (t2 a t4), função que falta (t5), outro dono (t6) e
 gatilho desligado (t7 e t8).
+A leitura recusada: os mesmos casos, num banco em que o time não pode ler a Fila. Todo caso que a lê tem de falhar.
 Os ensaios de antes rodam num banco sem a cockpit_12 e noutro com ela, e têm de dar o mesmo resultado, todo ele "ok": os
 casos das escritas (8) e das aberturas (9) na cadeia inteira; os da Fila (2 e 6) e dos Relacionamentos (3) na base mínima do
 run_local_2.sh, que é a deles, com a cockpit_7 e as funções da cockpit_12 (sem as conferências do começo, que são da cadeia).
@@ -43,8 +46,10 @@ _spec = importlib.util.spec_from_file_location("motor", AQUI / "ensaio_9.py")
 motor = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(motor)
 
-CASOS = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 c1 d1 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 m1 m2 m3 m4 m5 m6 m7 r1 r2 t1 u1 u2 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10".split()
+CASOS = "a1 a2 a3 b1 b2 b3 b4 b5 b6 b7 b8 c1 d1 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 m1 m2 m3 m4 m5 m6 m7 m8 r1 r2 t1 u1 u2 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11".split()
 SQL = pathlib.Path(os.environ.get("MIGRACAO") or motor.achar("cockpit_12_reuniao_nao_realizada")).read_text(encoding="utf-8")
+# os que leem a Fila: com a leitura recusada, nenhum deles pode dar "ok"
+LEEM_A_FILA = "b1 b2 b3 b4 b5 b6 b7 b8 c1 d1 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 m5 r2 t1".split()
 CASOS_9 = (AQUI / "9_escolher_aberturas.sql").read_text(encoding="utf-8")
 APOIO_9 = CASOS_9[: CASOS_9.index("-- Dados ---")]
 ANTIGOS = {"2": "2_fila_do_dia.sql", "3": "3_relacionamentos.sql", "6": "6_data_do_proximo_toque.sql",
@@ -132,14 +137,16 @@ CORRIDAS = [
     motor.corrida(8, ["(select public.trocar_pessoa())"], [MARCAR.format("um", "x8", "nao_compareceu", "Segundo")]),
     motor.corrida(9, ["(select public.mexer_no_relacionamento())"], [MARCAR.format("um", "x9", "nao_compareceu", "Segundo")], ["(select public.mexer_na_outra())"]),
     motor.corrida(10, ["(select public.excluir_a_reuniao())"], [MARCAR.format("um", "x10", "nao_compareceu", "Segundo")]),
+    motor.corrida(11, ["(select public.adiar_a_reuniao())"], [MARCAR.format("um", "x11", "nao_compareceu", "Segundo")]),
 ]
 PREPARO_X = motor.APOIO + """
-select public.montar('x' || n) from generate_series(1, 10) n \\g /dev/null
+select public.montar('x' || n) from generate_series(1, 11) n \\g /dev/null
 select public.nova('x8-nova', 'C-REU2', null) \\g /dev/null
-create table public.alvo as select """ + ", ".join(f"public.reu('x{n}') m_x{n}, public.rel('x{n}') r_x{n}" for n in range(1, 11)) + """;
+create table public.alvo as select """ + ", ".join(f"public.reu('x{n}') m_x{n}, public.rel('x{n}') r_x{n}" for n in range(1, 12)) + """;
 -- a de número 10 tem outra falta, com data: a pessoa já voltaria à Fila por ela
 insert into banco_central.reunioes (inscricao_id, situacao, data_reuniao) values (public.insc('x10'), 'nao_compareceu', '2026-06-10 15:00-03');
 create function public.excluir_a_reuniao() returns text language sql as $$ update banco_central.reunioes set excluido_em = now() where id = (select m_x10 from public.alvo) returning 'excluída' $$;
+create function public.adiar_a_reuniao() returns text language sql as $$ update banco_central.reunioes set data_reuniao = now() + interval '5 days' where id = (select m_x11 from public.alvo) returning 'adiada' $$;
 -- como a apagar_pessoa_lgpd nas linhas de outras pessoas: primeiro o relacionamento, depois a reunião
 create function public.mexer_no_relacionamento() returns text language sql as $$ update banco_central.relacionamentos set contexto = 'Outro' where id = (select r_x9 from public.alvo) returning 'relacionamento' $$;
 create function public.mexer_na_outra() returns text language sql as $$ update banco_central.reunioes set responsavel = 'Outra pessoa' where id = (select m_x9 from public.alvo) returning 'reunião' $$;
@@ -168,7 +175,8 @@ begin
       ('x1', '^true$', '^PT409[|]', 'nao_compareceu/retomar/Primeiro/1'), ('x2', '^true$', '^PT409[|]', 'nao_compareceu/retomar/Primeiro/1'), ('x3', '^1$', '^PT409[|]', 'marcada/historico/Editado/1'),
       ('x4', '^true$', '^1$', ''), ('x5', '^1$', '^P0002[|]', ''), ('x6', '^opt-out$', '^false$', 'nao_compareceu/retomar/Passo antigo de x6/0'),
       ('x7', '^realizada$', '^PT409[|]', 'realizada/retomar/Passo antigo de x7/0'), ('x8', '^trocou$', '^P0002[|]', 'marcada/retomar/Passo antigo de x8/1'),
-      ('x9', '^relacionamento // reunião$', '^PT409[|]', 'marcada/retomar/Passo antigo de x9/1'), ('x10', '^excluída$', '^P0002[|]', 'marcada/retomar/Passo antigo de x10/0')) z(k, a, b, fica) loop
+      ('x9', '^relacionamento // reunião$', '^PT409[|]', 'marcada/retomar/Passo antigo de x9/1'), ('x10', '^excluída$', '^P0002[|]', 'marcada/retomar/Passo antigo de x10/0'),
+      ('x11', '^adiada$', '^22023[|]', 'marcada/retomar/Passo antigo de x11/0')) z(k, a, b, fica) loop
     r := r || jsonb_build_object(v.k, case when s ->> (v.k || 'a') ~ v.a and s ->> (v.k || 'b') ~ v.b and public.ficou(v.k) = v.fica
       then 'ok' else concat_ws(' ', 'FALHOU', public.ficou(v.k), 'a:', coalesce(s ->> (v.k || 'a'), '-'), 'b:', coalesce(s ->> (v.k || 'b'), '-')) end);
   end loop;
@@ -185,7 +193,8 @@ motor.REGIOES = {V: "create function cockpit.voltas_a_fila(", M: "create functio
 ASSIN = {V: "voltas_a_fila()", M: "marcar_reuniao_nao_realizada(bigint, text, text, bigint, integer, text, date)", F: "ler_fila_do_dia(date)", C: "ler_fila_do_chat(date)", L: "ler_relacionamentos(date)"}
 MEMBRO = "  if not coalesce((select saas.e_membro()), false) then\n    raise exception 'cockpit: só para membro do SaaS' using errcode = '42501';\n  end if;\n"
 BLOQUEIO = "  if exists (select 1 from cockpit.relacionamentos_bloqueados() b where b.relacionamento_id = p_relacionamento) then\n    return false;\n  end if;\n"
-REUNIAO = "  update banco_central.reunioes m set situacao = p_motivo where m.id = p_reuniao and m.situacao = p_situacao_lida;\n  if not found then\n    raise exception 'cockpit: outra pessoa gravou antes; recarregue' using errcode = 'PT409';\n  end if;\n"
+REUNIAO = "  update banco_central.reunioes m set situacao = p_motivo where m.id = p_reuniao and m.situacao = p_situacao_lida\n  returning m.data_reuniao into v_quando;\n  if not found then\n    raise exception 'cockpit: outra pessoa gravou antes; recarregue' using errcode = 'PT409';\n  end if;\n"
+FUTURA = "  if p_motivo = 'nao_compareceu' and (v_quando at time zone 'America/Sao_Paulo')::date > v_hoje then\n    raise exception 'cockpit: a reunião ainda não aconteceu' using errcode = '22023';\n  end if;\n"
 PROMESSA = "  if not exists (select 1 from cockpit.voltas_a_fila() v where v.inscricao_id = v_inscricao) then\n    raise exception 'cockpit: esta reunião não está mais disponível' using errcode = 'P0002';\n  end if;\n"
 TRAVA_P = "  perform 1 from banco_central.pessoas p where p.id = v_pessoa for share;\n"
 EMAIL = "  select lower(u.email) into strict v_email from auth.users u where u.id = (select auth.uid());\n"
@@ -255,6 +264,10 @@ MUTANTES = [
     ("m_sem_mudar_a_situacao", M, "set situacao = 'retomar', proximo_passo", "set proximo_passo"), ("m_sem_gravar_o_passo", M, " proximo_passo = v_passo,", ""),
     ("m_passo_cru", M, "proximo_passo = v_passo", "proximo_passo = p_proximo_passo"), ("m_sem_gravar_o_dia", M, " retomar_em = p_retomar_em,", ""), ("m_deixa_o_mes", M, ", retomar_mes = null", ""),
     ("m_versao_nao_trava", M, " and r.versao = p_versao", ""),
+    ("m_futura_passa", M, FUTURA, ""), ("m_futura_recusa_hoje", M, "::date > v_hoje then", "::date >= v_hoje then"), ("m_futura_so_depois_de_amanha", M, "::date > v_hoje then", "::date > v_hoje + 1 then"),
+    ("m_futura_no_dia_de_londres", M, "(v_quando at time zone 'America/Sao_Paulo')", "(v_quando at time zone 'UTC')"), ("m_futura_recusa_cancelada", M, "p_motivo = 'nao_compareceu' and (v_quando", "(v_quando"),
+    ("m_futura_sem_data_recusa", M, "::date > v_hoje then", "::date > v_hoje is not false then"), ("m_futura_so_para_quem_nao_esta_bloqueado", M, FUTURA, "", "    return false;\n  end if;\n", "    return false;\n  end if;\n" + FUTURA),
+    ("m_futura_com_a_data_de_antes_das_travas", M, "\n  returning m.data_reuniao into v_quando;", ";", "\n  -- as travas da", "\n  select m.data_reuniao into v_quando from banco_central.reunioes m where m.id = p_reuniao;\n  -- as travas da"),
     ("m_sem_a_promessa", M, PROMESSA, ""), ("m_promessa_de_qualquer_um", M, " where v.inscricao_id = v_inscricao)", ")"),
 
     ("f_volta_nao_entra", F, "(v.inscricao_id is not null\n", "(false\n"),
@@ -298,7 +311,7 @@ if $p -d $n -1 -f $d/aplicar.sql > $d/aplicou.txt 2>&1; then
       if $p -d $n -f /e/$f.sql >> $d/saida.txt 2>&1 || [ $f != casos_do_mutante ]; then continue; else break; fi
     fi
     $p -d $n -f /e/preparo_x.sql >> $d/saida.txt 2>&1
-    for c in 1 2 3 4 5 6 7 8 9 10; do
+    for c in 1 2 3 4 5 6 7 8 9 10 11; do
       $p -d $n -f /e/x$c.a.sql >> $d/saida.txt 2>&1 & a=$!
       $p -d $n -f /e/x$c.b.sql >> $d/saida.txt 2>&1
       wait $a
@@ -370,7 +383,8 @@ def main():
                   "t6": (papel + SQL, "cockpit_12: aplique como o dono"),
                   "t7": ("alter table banco_central.reunioes disable trigger zz_auditoria;\n" + SQL, "falta um gatilho"),
                   "t8": ("alter table banco_central.relacionamentos disable trigger d_versao;\n" + SQL, "falta um gatilho")}
-        bancos = {"original": (SQL, "casos corridas"), **{k: (v[0], "") for k, v in travas.items()}, **{f"m_{i}": (motor.mutar(m)[0], "casos_do_mutante corridas") for i, m in enumerate(trocas)}}
+        recusa = SQL + "revoke execute on function cockpit.ler_fila_do_dia(date) from authenticated;\n"
+        bancos = {"original": (SQL, "casos corridas"), "recusada": (recusa, "casos"), **{k: (v[0], "") for k, v in travas.items()}, **{f"m_{i}": (motor.mutar(m)[0], "casos_do_mutante corridas") for i, m in enumerate(trocas)}}
         for k in ANTIGOS:
             antes, depois = par_antigo(k)
             bancos |= {f"antes_{k}": (antes, f"c{k}_antes"), f"depois_{k}": (depois, f"c{k}_depois")}
@@ -390,6 +404,11 @@ def main():
         for k in travas:
             if k not in boas:
                 print(f"  {k}: {saida[k][:300]}")
+        falha_r, lidos = ler(saida["recusada"])
+        passaram = [k for k in LEEM_A_FILA if lidos.get(k) == "ok"]
+        outros = [k for k in ("m1", "m4", "m8") if lidos.get(k) != "ok"]  # o resto do banco segue de pé: a falha é da leitura
+        ok = ok and not falha_r and not passaram and not outros
+        print(f"  com a leitura da Fila recusada: {len(LEEM_A_FILA) - len(passaram)} de {len(LEEM_A_FILA)} casos que a leem falham" + (f"; passaram: {passaram}; {falha_r} {outros}" if falha_r or passaram or outros else ""))
         for k, arq in ANTIGOS.items():
             (fa, a), (fd, d) = ler(saida[f"antes_{k}"], None), ler(saida[f"depois_{k}"], None)
             igual = not fa and not fd and a == d and all(str(v).startswith("ok") for v in a.values())
