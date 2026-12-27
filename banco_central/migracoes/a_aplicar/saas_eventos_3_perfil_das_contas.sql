@@ -408,8 +408,9 @@ begin
                             'nao_encontrados', v_faltam, 'mudaram', v_mudam, 'mantidos', v_ficam);
 end $$;
 
+-- A API corta em 8 s o comando sem limite próprio; o PostgREST aplica o da função antes de chamá-la. Passou de 45 s, nada fica gravado.
 create function eventos.carregar_contas(p_contas jsonb, p_gravar boolean default false) returns jsonb
-language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
+language plpgsql volatile security definer set search_path = pg_catalog, pg_temp set statement_timeout = '45s' as $$
 declare v_linha jsonb; i int; v_itens jsonb := '[]'; v_marcas text[] := '{}'; v_erros int := 0; v_estado text; v_regra text;
 begin
   if jsonb_typeof(p_contas) is distinct from 'array' then

@@ -190,6 +190,7 @@ M = [
     ("a conta logada carrega", "a2", None, "carregar_contas(jsonb, boolean) to service_role;", "carregar_contas(jsonb, boolean) to service_role, authenticated;"),
     ("a service_role não entra no esquema", "a2", None, "grant usage on schema eventos to service_role;", ""),
     ("peça sem search_path", "a2", COM, SEARCH, ""),
+    ("a carga sem limite de tempo próprio", "a2", ROTA, " set statement_timeout = '45s'", ""),
     ("rota sem security definer", "a2", "eventos.listar_contas", " security definer", ""),
     *((f"{r} não confere o acesso", "a3", f"eventos.{r}", MEMBRO, "")
       for r in ("listar_contas", "listar_mudancas_da_conta", "conferir_conta", "corrigir_conta", "corrigir_porta_voz")),

@@ -319,6 +319,7 @@ python -m motim_crawler.contas carregar --contas ... --atendimento ... --gravar 
 - **Tudo ou nada:** uma conta recusada, e nenhuma é gravada. A conta que falta em `clipping.clientes` é criada, e por isso passa a aparecer também na lista de clientes do clipping. A que já existe só ganha o perfil. Marca com outro nome, ou nome com outra marca, é recusado. O nome só casa sem olhar caixa e espaço: "Conta X" e "Conta X S.A." são dois clientes, e por isso o relatório marca cada cliente novo, para conferir na simulação.
 - **Conta com saída não entra**, e o relatório diz o motivo. A que já estava no SaaS, com a mesma marca ou o mesmo nome, continua lá, com aviso.
 - **Repetir a carga não muda nada**, nem em `eventos.contas_cargas`: a mesma saída só entra de novo se o motivo mudar.
+- **Tempo:** a API corta em 8 s o comando sem limite próprio, e a rota tem o dela, de 45 s. Se passar disso, a saída diz `57014` e nada fica gravado: rode de novo, ou divida o arquivo das contas.
 - **O relatório traz nome de conta:** o programa não roda no GitHub Actions. Código 1 é falha sem nada gravado; código 3, falha que pode ter gravado: confira com `--no-banco`.
 - **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
 

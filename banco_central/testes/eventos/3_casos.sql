@@ -75,6 +75,7 @@ do $c$ declare f text := ''; n int; s text; begin
      and (not coalesce('search_path=pg_catalog, pg_temp' = any (p.proconfig), false)
           or p.prosecdef <> (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute')));
   f := f || teste.v(s is null, 'sem o search_path fixo, rota sem security definer ou peça interna com ele: ' || s);
+  f := f || teste.v((select 'statement_timeout=45s' = any (p.proconfig) from pg_proc p where p.oid = 'eventos.carregar_contas(jsonb, boolean)'::regprocedure), 'a carga ficou sem o limite de tempo dela');
   f := f || teste.v(has_schema_privilege('service_role', 'eventos', 'USAGE') and not has_schema_privilege('service_role', 'eventos', 'CREATE'), 'a service_role não entra, ou cria, no esquema');
   f := f || teste.v(not (has_schema_privilege('anon', 'eventos', 'USAGE') or has_schema_privilege('public', 'eventos', 'USAGE')), 'anon ou public entra no esquema');
   perform teste.anota('a2', f);
