@@ -8,7 +8,8 @@
 --   a3 conta de fora e service_role não executam as da tela; o membro não executa as do robô; o robô não lê a tabela
 --   i1 preparar_publicacao: nada a fazer sem pedido; com pedido, a imagem sem link; com link válido, não pede de novo
 --   i2 guardar_links_de_imagem: só o caminho do objeto da própria imagem, de texto com pedido na fila; outro servidor,
---      outro objeto, sem assinatura e formato errado não entram; o robô recebe o link, e o vencido não
+--      outro objeto, sem assinatura, imagem removida, pedido já pego e formato errado não entram; o robô recebe o link, e
+--      o vencido não
 --   p1 pegar_proximo segue a ordem da fila e devolve nulo com ela vazia
 --   p2 pegar devolve o que a checagem precisa: tipo, relação comercial, OK de autoria e números com a fonte
 --   p3 o pedido só para levar link: se o link deixa de valer na fila, fecha como nada_a_publicar; se vale, a data não anda
@@ -38,7 +39,7 @@ declare
   do_robo constant text[] := array['blog_publicacao.pegar_proximo(text)', 'blog_publicacao.estado_do_banco()',
     'blog_publicacao.acertar_texto(text,jsonb,text)', 'blog_publicacao.confirmar_no_ar(bigint,text)'];
   nova text;
-  o1 bigint; o2 bigint; n1 bigint; n2 bigint; lk bigint; lk2 bigint; im bigint; p1 bigint; p2 bigint; v bigint; obj text; nu bigint;
+  o1 bigint; o2 bigint; n1 bigint; n2 bigint; lk bigint; lk2 bigint; im bigint; im2 bigint; p1 bigint; p2 bigint; v bigint; obj text; nu bigint;
 begin
   insert into auth.users (id, email, email_confirmed_at, aud, role) values
     (u_m1, 'teste-blog-um@motim.cc', now(), 'authenticated', 'authenticated'),
@@ -102,6 +103,12 @@ begin
         'descricao', 'Foto de teste', 'origem_tipo', 'propria', 'largura', 1200, 'altura', 630, 'bytes', 1000, 'sha256', repeat('5', 64), 'tipo_mime', 'image/jpeg')::text)));
   obj := n1 || '/' || repeat('5', 64) || '.jpg';
   f := f || pg_temp.eh('sem pedido, imagem não conta', pg_temp.m1('select blog.preparar_publicacao()'), '{"chamar": false, "imagens": []}');
+  -- outra imagem, que o texto deixa de ter antes do pedido: não entra na lista do 'com pedido' nem aceita link
+  im2 := pg_temp.n(pg_temp.m1(format('select blog.registrar_imagem(%s, %L)', n1, jsonb_build_object('caminho', '/wp-content/uploads/2026/12/foto-77777777.jpg',
+        'descricao', 'Outra foto de teste', 'origem_tipo', 'propria', 'largura', 1200, 'altura', 630, 'bytes', 1000, 'sha256', repeat('7', 64), 'tipo_mime', 'image/jpeg')::text)));
+  perform pg_temp.m1(format('select blog.remover_imagem(%s)', im2));
+  select count(*)::text into x from blog.imagens i where i.id = im2 and i.removida_em is not null;
+  f := f || pg_temp.eh('a outra imagem foi removida', x, '1');
   p1 := (pg_temp.js(pg_temp.pedir(n1, 'texto', '{"titulo":"Texto com imagem","corpo":"<p>Corpo um.</p>"}')) ->> 'pedido')::bigint;
   j := pg_temp.js(pg_temp.m2('select blog.preparar_publicacao()'));
   f := f || pg_temp.eh('com pedido', j::text, jsonb_build_object('chamar', true, 'imagens', jsonb_build_array(jsonb_build_object('id', im, 'objeto', obj)))::text);
@@ -122,6 +129,8 @@ begin
     || pg_temp.eh('formato', pg_temp.m1($q$select blog.guardar_links_de_imagem('[{"id":"um","caminho":"x"}]')$q$), 'ERRO 22023')
     || pg_temp.eh('não é lista', pg_temp.m1($q$select blog.guardar_links_de_imagem('{}')$q$), 'ERRO 22023')
     || pg_temp.eh('o certo', pg_temp.m1(format('select blog.guardar_links_de_imagem(%L)', jsonb_build_array(jsonb_build_object('id', im, 'caminho', '/object/sign/blog-imagens/' || obj || tok))::text)), '1');
+  x := x || pg_temp.eh('imagem removida', pg_temp.m1(format('select blog.guardar_links_de_imagem(%L)', jsonb_build_array(jsonb_build_object('id', im2,
+         'caminho', '/object/sign/blog-imagens/' || n1 || '/' || repeat('7', 64) || '.jpg' || tok))::text)), '0');
   f := f || pg_temp.eh('com link válido não pede de novo', pg_temp.m1('select blog.preparar_publicacao()'), '{"chamar": true, "imagens": []}');
   r := r || jsonb_build_object('i1', pg_temp.fim(f));
 
@@ -138,7 +147,9 @@ begin
   x := x || pg_temp.eh('o robô recebe o link', j -> 'imagens' -> 0 ->> 'baixar', '/object/sign/blog-imagens/' || obj || tok);
   update blog.imagem_links set expira_em = clock_timestamp() - interval '1 second';
   j := pg_temp.pegar(n1, 'execucao-1');
-  x := x || pg_temp.eh('link vencido não vai', (j -> 'imagens' -> 0 -> 'baixar')::text, 'null');
+  x := x || pg_temp.eh('link vencido não vai', (j -> 'imagens' -> 0 -> 'baixar')::text, 'null')
+    || pg_temp.eh('o pedido já saiu da fila', pg_temp.m1(format('select blog.guardar_links_de_imagem(%L)', jsonb_build_array(jsonb_build_object('id', im,
+         'caminho', '/object/sign/blog-imagens/' || obj || tok))::text)), '0');
   r := r || jsonb_build_object('i2', pg_temp.fim(x));
   j := pg_temp.js(pg_temp.robo($q$select blog_publicacao.pegar_proximo('execucao-1')$q$));
   f := f || pg_temp.eh('segundo da fila', j ->> 'pedido', p2::text)
