@@ -14,6 +14,8 @@
 --   p2 pegar devolve o que a checagem precisa: tipo, relação comercial, OK de autoria e números com a fonte
 --   p3 o pedido só para levar link: se o link deixa de valer na fila, fecha como nada_a_publicar; se vale, a data não anda
 --   p4 texto marcado, ou origem marcada: o pedido fecha como conferir
+--   p5 pedido de publicar um texto que o acerto já pôs no ar: igual, fecha como nada_a_publicar, com o motivo certo;
+--      mudado, segue sem pedir outro link de entrada
 --   c1 cancelar com a publicação em andamento marca o texto e as origens; na fila, nenhum
 --   s1 acertar: só o sha mudou; o mesmo conteúdo não abre versão, e a marca sai
 --   s2 acertar: o arquivo mexido no repositório vira versão nova no ar; o rascunho aberto fica, atrasado
@@ -278,6 +280,32 @@ begin
   f := f || pg_temp.eh('a origem recebe a troca', concat_ws(' ', j ->> 'acao', j ->> 'links'), 'versao_do_site 1')
     || pg_temp.eh('link aplicado no pedido', (select aplicado_no_pedido_id::text from blog.links where id = lk2), p2::text);
   r := r || jsonb_build_object('s3', pg_temp.fim(f));
+
+  -- p5: o mesmo caminho do s3, com um pedido novo na fila antes de o robô acertar
+  f := '';
+  for k in select * from jsonb_array_elements('[["igual", "{}", "falhou nada_a_publicar"], ["mudado", "{\"corpo\":\"<p>Corpo mudado.</p>\"}", "publicando"]]') loop
+    papel := 'no-ar-' || (k ->> 0);
+    o2 := pg_temp.imp('origem-' || papel, '<p>Trecho que recebe o link. Fim.</p>');
+    n2 := pg_temp.novo(papel, 'definicao');
+    lk2 := pg_temp.link(o2, n2, 'Trecho que recebe', '<a href="/blog/' || papel || '/">Trecho que recebe</a>');
+    perform pg_temp.m1(format('select blog.decidir_link(%s, true)', lk2));
+    p2 := (pg_temp.js(pg_temp.pedir(n2, 'texto', jsonb_build_object('titulo', papel, 'corpo', '<p>Corpo de antes.</p>')::text)) ->> 'pedido')::bigint;
+    j := pg_temp.pegar(n2, 'execucao-7');
+    update blog.pedidos set iniciado_em = clock_timestamp() - interval '31 minutes' where id = p2;
+    perform pg_temp.m1(format('select blog.cancelar_pedido(%s)', p2));
+    p2 := (pg_temp.js(pg_temp.pedir(n2, 'texto', k ->> 1)) ->> 'pedido')::bigint;
+    perform pg_temp.robo(format($q$select blog_publicacao.acertar_texto(%L, %L, %L)$q$, papel,
+      jsonb_build_object('titulo', papel, 'corpo', '<p>Corpo de antes.</p>', 'publicado', '2026-12-26', 'atualizado', '2026-12-26', 'hora', '09:15')::text, sha_b));
+    perform pg_temp.robo(format($q$select blog_publicacao.acertar_texto(%L, %L, %L)$q$, 'origem-' || papel,
+      jsonb_build_object('titulo', 'Texto origem-' || papel, 'corpo', '<p><a href="/blog/' || papel || '/">Trecho que recebe</a> o link. Fim.</p>', 'publicado', '2025-03-10')::text, sha_b));
+    f := f || pg_temp.eh(papel || ': no ar, com pedido de publicar e sem link', (select concat_ws(' ', t.situacao, p.situacao, p.tipo, (select count(*) from blog.links_de_entrada(t.id)))
+                           from blog.textos t join blog.pedidos p on p.id = p2 where t.id = n2), 'no_ar na_fila publicar 0');
+    j := pg_temp.pegar(n2, 'execucao-8');
+    f := f || pg_temp.eh(papel, concat_ws(' ', j ->> 'situacao', j ->> 'etapa'), k ->> 2)
+      || pg_temp.eh(papel || ': motivo', (select coalesce(motivo_falha, 'sem falha') from blog.pedidos where id = p2),
+                    case k ->> 0 when 'igual' then 'O texto já está no ar, igual a este pedido. Não há mais o que publicar.' else 'sem falha' end);
+  end loop;
+  r := r || jsonb_build_object('p5', pg_temp.fim(f));
 
   -- s4
   n1 := pg_temp.novo('endereco-disputado', 'noticia_da_casa');

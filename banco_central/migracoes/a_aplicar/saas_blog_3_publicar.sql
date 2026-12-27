@@ -236,7 +236,8 @@ begin
   else
     -- o que está no ar mudou depois do pedido (a troca de frase de um link, por exemplo): gravar esta versão no site
     -- apagaria a mudança. E o texto de origem do link pode ter mudado no ar com o pedido na fila: sem link de entrada,
-    -- texto novo não vai ao ar. Nos dois casos o pedido fecha aqui, e a pessoa acerta e pede de novo.
+    -- texto novo não vai ao ar. Nos dois casos o pedido fecha aqui, e a pessoa acerta e pede de novo. O pedido de publicar
+    -- também pode ser de texto que já está no ar: o cancelado no meio que o robô achou no site e acertou. Esse não pede link.
     select * into v from blog.versoes x where x.id = p.versao_id;
     v_igual := t.versao_no_ar_id is not null
       and v.conteudo_sha256 = (select a.conteudo_sha256 from blog.versoes a where a.id = t.versao_no_ar_id);
@@ -245,17 +246,18 @@ begin
            or exists (select 1 from blog.links_de_entrada(t.id) l join blog.textos d on d.id = l.de_texto_id
                        where d.conferir_com_o_site) then 'conferir'
       when not blog.rascunho_em_dia(v, t.versao_no_ar_id) then 'base_desatualizada'
-      when p.tipo = 'publicar'
+      when t.versao_no_ar_id is null
            and (select f.tipo_texto from blog.fichas f where f.id = p.ficha_id) is distinct from 'noticia_da_casa'
            and not exists (select 1 from blog.links_de_entrada(t.id)) then 'sem_link'
-      when p.tipo = 'atualizar' and v_igual and not exists (select 1 from blog.links_de_entrada(t.id)) then 'nada_a_publicar'
+      when v_igual and not exists (select 1 from blog.links_de_entrada(t.id)) then 'nada_a_publicar'
     end;
     if v_etapa is not null then
       update blog.pedidos x set
         situacao = 'falhou', concluido_em = clock_timestamp(), etapa_falha = v_etapa,
         motivo_falha = case v_etapa
           when 'conferir' then 'O texto, ou um texto que recebe link nesta publicação, está diferente do site e o robô não conseguiu acertar sozinho.'
-          when 'nada_a_publicar' then 'Não há mais o que publicar: o texto está igual ao que está no ar, e o link que ia junto deixou de valer.'
+          when 'nada_a_publicar' then case when p.tipo = 'publicar' then 'O texto já está no ar, igual a este pedido. Não há mais o que publicar.'
+            else 'Não há mais o que publicar: o texto está igual ao que está no ar, e o link que ia junto deixou de valer.' end
           when 'base_desatualizada' then 'O texto no ar mudou depois deste pedido. Abra o texto, traga a mudança e peça de novo.'
           else 'O link de entrada deixou de valer: o texto de origem mudou no ar depois do pedido. Aceite um link de novo e peça outra vez.'
         end
@@ -312,16 +314,22 @@ comment on function blog_publicacao.pegar_pedido(bigint, text) is
 
 create function blog_publicacao.pegar_proximo(p_execucao text) returns jsonb
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
-declare v_texto bigint;
+declare v_texto bigint; v_pedido bigint := 0;
 begin
-  select p.texto_id into v_texto from blog.pedidos p where p.situacao = 'na_fila' order by p.id limit 1;
-  if not found then
-    return null;
-  end if;
-  return blog_publicacao.pegar_pedido(v_texto, p_execucao);
+  loop
+    select p.texto_id, p.id into v_texto, v_pedido from blog.pedidos p where p.situacao = 'na_fila' and p.id > v_pedido order by p.id limit 1;
+    if not found then
+      return null;
+    end if;
+    begin
+      return blog_publicacao.pegar_pedido(v_texto, p_execucao);
+    exception when no_data_found then
+      null;  -- alguém cancelou este pedido entre a escolha e a trava: vai para o seguinte
+    end;
+  end loop;
 end $$;
 comment on function blog_publicacao.pegar_proximo(text) is
-  'O pedido mais antigo da fila, pego como em pegar_pedido. Nulo quando a fila está vazia. Só o papel blog_publicador executa.';
+  'O pedido mais antigo da fila, pego como em pegar_pedido. O que for cancelado nesse instante é pulado. Nulo quando a fila está vazia. Só o papel blog_publicador executa.';
 
 -- 5. O banco e o site ---------------------------------------------------------------------------------------------------
 
