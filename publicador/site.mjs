@@ -91,7 +91,8 @@ export function site({ origem, token, trabalho, construtor = "docker", dizer = c
       mkdirSync(obra, { recursive: true });
       for (const nome of readdirSync(obra)) if (nome !== "node_modules") rmSync(join(obra, nome), { recursive: true, force: true });
       for (const nome of readdirSync(clone)) if (nome !== ".git") cpSync(join(clone, nome), join(obra, nome), { recursive: true });
-      const passos = ["cmp -s package-lock.json node_modules/.pronto || { npm ci --no-audit --no-fund && mkdir -p node_modules && cp package-lock.json node_modules/.pronto; }", "npm run build", "npm run conferir", "npm run indice -- .indice/indice.json"];
+      // Com "if", e não "||": o set -e ignora a falha dentro de uma lista, e o build seguiria sem os pacotes.
+      const passos = ["if ! cmp -s package-lock.json node_modules/.pronto; then npm ci --no-audit --no-fund; mkdir -p node_modules; cp package-lock.json node_modules/.pronto; fi", "npm run build", "npm run conferir", "npm run indice -- .indice/indice.json"];
       const roteiro = `set -e\nfor n in 1 2 3 4; do echo $n > .etapa; case $n in\n${passos.map((p, i) => `${i + 1}) ${p} ;;`).join("\n")}\nesac; done\necho 5 > .etapa`;
       const dentro = { PREVIA: "1", CI: "1", ASTRO_TELEMETRY_DISABLED: "1", ...SEM_CHAVE };
       const r = construtor === "docker"

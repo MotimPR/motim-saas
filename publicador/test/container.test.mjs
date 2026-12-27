@@ -8,7 +8,7 @@ import { antigo, arquivo, montar } from "./apoio.mjs";
 
 const POST = antigo("Texto um", "<p>Um.</p>");
 
-test("o código do site roda no container: índice, build e as duas falhas", { skip: process.env.GITHUB_ACTIONS ? false : "só no GitHub" }, (t) => {
+test("o código do site roda no container: índice, build e as três falhas", { skip: process.env.GITHUB_ACTIONS ? false : "só no GitHub" }, (t) => {
   const m = montar({ "texto-um": POST });
   t.after(m.apagar);
   process.env.VALOR_DO_ROBO = "nao-pode-passar";
@@ -35,4 +35,9 @@ test("o código do site roda no container: índice, build e as duas falhas", { s
   // morto pela máquina: não é defeito do texto
   s.escrever("src/data/posts/sem-memoria.json", arquivo(POST));
   assert.throws(() => s.construir(), (e) => !e.motivo && /^build_/.test(e.code ?? ""));
+  s.atualizar();
+  // instalação que falha para ali, e também não é defeito do texto: o lockfile não tem o pacote pedido
+  s.escrever("package.json", JSON.stringify({ ...JSON.parse(s.ler("package.json")), dependencies: { "pacote-fora-do-lock": "1.0.0" } }));
+  s.escrever("package-lock.json", `${s.ler("package-lock.json")}\n`);
+  assert.throws(() => s.construir(), (e) => !e.motivo && e.code === "preparo_do_build");
 });
