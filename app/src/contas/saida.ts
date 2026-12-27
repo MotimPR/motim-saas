@@ -21,14 +21,12 @@ export function useAvisoAoSair(sujo: boolean, pergunta: string): () => boolean {
         e.stopPropagation();
       }
     };
-    const voltar = (e: PopStateEvent) => {
-      if (pode()) return;
-      e.stopImmediatePropagation(); // antes do módulo e do app, que trocariam de tela
-      window.history.pushState(null, "", aqui);
+    const voltar = () => {
+      if (!pode()) window.history.pushState(null, "", aqui);
     };
     window.addEventListener("beforeunload", fechar);
     document.addEventListener("click", clicar, true);
-    window.addEventListener("popstate", voltar, true);
+    window.addEventListener("popstate", voltar, true); // na captura: o endereço volta antes de o módulo e o app o lerem
     return () => {
       window.removeEventListener("beforeunload", fechar);
       document.removeEventListener("click", clicar, true);
