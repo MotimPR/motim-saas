@@ -200,7 +200,14 @@ export function bancoDaColeta({ nivel = 3, prontidao, gasto, estudos = {} }: Opc
     async iniciar(id) {
       exigir(2);
       const g = achar(id);
-      if (!["aprovado", "parado"].includes(g.e.situacao)) throw estado();
+      if (!["estimado", "aprovado", "parado"].includes(g.e.situacao)) throw estado();
+      // Sem nada por buscar não há gasto a conferir: conclui, como no banco.
+      if (g.e.conta && g.e.buscas_encerradas >= g.e.buscas) {
+        reservar(g, "concluido");
+        Object.assign(g.e, { parada_motivo: null, proxima_reserva_usd: null, materias: g.e.buscas_com_problema ? null : g.e.materias_parciais });
+        registrar(g, "concluido");
+        return { ok: true, concluido: true };
+      }
       if (g.e.precisa_de_ok || g.e.precisa_de_conta_nova) return { ok: false, motivo: "sem_aprovacao", livre_usd: null, teto_usd: null };
       const recusa = g.e.situacao === "parado" ? naoCabe(resta(g.e)) : null;
       if (recusa) return recusa;
@@ -212,7 +219,7 @@ export function bancoDaColeta({ nivel = 3, prontidao, gasto, estudos = {} }: Opc
     async parar(id) {
       exigir(2);
       const g = achar(id);
-      if (!["aprovado", "rodando"].includes(g.e.situacao)) throw estado();
+      if (!["aprovado", "rodando"].includes(g.e.situacao)) return; // o banco também não muda nada, e não dá erro
       reservar(g, "parado");
       g.e.parada_motivo = "pedido";
       registrar(g, "parado", { motivo: "pedido" });

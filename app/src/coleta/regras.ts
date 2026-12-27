@@ -6,6 +6,13 @@ import T from "./textos.json";
 
 export const usd = (v: number): string =>
   v > 0 && v < 0.005 ? T.menos_de_um_centavo : `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** O que resta no mês, para baixo no centavo: a tela nunca mostra um valor que não cabe. */
+export function usdLivre(v: number): string {
+  const centavos = Math.floor(v * 100 + 1e-6); // 0,21 menos 0,20 dá 0,0099999: a folga é do ponto flutuante
+  return centavos > 0 || v < 1e-9 ? usd(centavos / 100) : T.menos_de_um_centavo;
+}
+/** Teto e pior caso, com as 4 casas do banco quando elas existem: arredondar mudaria o valor autorizado. */
+export const usdExato = (v: number): string => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 export const inteiro = (n: number): string => n.toLocaleString("pt-BR");
 export const contar = (n: number, [um, muitos]: string[]): string => `${inteiro(n)} ${n === 1 ? um : muitos}`;
 
@@ -41,6 +48,17 @@ export function faseDo(e: Estudo): Fase {
   if (!e.conta || e.situacao === "rascunho") return "sem_conta";
   if (e.precisa_de_conta_nova) return "conta_vencida";
   return e.precisa_de_ok ? "espera_ok" : "pode_comecar";
+}
+/** Outra pessoa mexeu no estudo depois que a tela o leu: refazer a conta agora derrubaria a parada, a conta ou o OK dela. */
+export const mudou = (naTela: Estudo, agora: Estudo | undefined): boolean =>
+  !agora || agora.situacao !== naTela.situacao || agora.conta?.estimativa !== naTela.conta?.estimativa || agora.conta_aprovada !== naTela.conta_aprovada;
+/** Parar um estudo que não anda não faz nada no banco e não dá erro: a frase sai da situação relida, e não do pedido. */
+export function reciboDeParar(agora: Estudo | null): string {
+  const R = T.recibos;
+  if (agora?.situacao === "concluido") return R.parar_concluido;
+  if (agora?.situacao === "cancelado") return R.parar_cancelado;
+  if (agora?.situacao !== "parado") return R.parar_a_conferir;
+  return agora.parada_motivo === "pedido" ? R.parou : R.parar_ja_parado;
 }
 /** Espera uma pessoa decidir sobre dinheiro: sobe para o topo da lista. */
 export const esperaDecisao = (e: Estudo): boolean => ["sem_conta", "conta_vencida", "espera_ok"].includes(faseDo(e));
@@ -193,8 +211,8 @@ export const codigoDe = (e: unknown): string => (e instanceof ErroDeLeitura || e
 /** O banco ainda não tem a função ou o esquema: o app foi ao ar antes da migração. */
 export const naoLigado = (e: unknown): boolean => ["PGRST106", "PGRST202"].includes(codigoDe(e));
 /** A frase do erro de gravação. Sem código conhecido, a tela não sabe se gravou, e diz isso. */
-export function fraseDoErro(e: unknown): string {
-  const frases = T.erros as Record<string, string>;
+export function fraseDoErro(e: unknown, proprias: Record<string, string> = {}): string {
+  const frases: Record<string, string> = { ...T.erros, ...proprias };
   const codigo = codigoDe(e);
   return codigo && Object.hasOwn(frases, codigo) ? frases[codigo]! : T.erros.sem_confirmacao;
 }

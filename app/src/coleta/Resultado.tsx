@@ -15,6 +15,11 @@ const POR_VEZ = 200;
 export function Resultado({ fonte, e }: { fonte: FonteDaColeta; e: Estudo }) {
   const [marcas, tentarMarcas] = useLeitura(useCallback(() => fonte.resultado(e.id), [fonte, e.id]));
   const [achados, tentarAchados] = useLeitura(useCallback(() => fonte.listarAchados(e.id), [fonte, e.id]));
+  // Faltou ler alguma busca da marca escolhida (ou, sem marca, do estudo)? Sem a contagem por marca, vale a resposta do estudo.
+  const faltouLer = (marca: number | null): boolean => {
+    const linha = marcas.tipo === "pronto" ? marcas.dado.find((m) => m.marca_ordem === marca) : undefined;
+    return (linha ?? e).materias === null;
+  };
   const problema = (tipo: "erro" | "nao_ligado", tentar: () => void) =>
     tipo === "erro" ? <Aviso tipo="falha" {...R.falha} alerta><Tentar aoTentar={tentar} /></Aviso> : <Aviso tipo="espera" {...R.nao_ligado} alerta />;
   return (
@@ -29,7 +34,7 @@ export function Resultado({ fonte, e }: { fonte: FonteDaColeta; e: Estudo }) {
       </section>
       <section className="coleta-secao" aria-labelledby="coleta-materias">
         <h2 id="coleta-materias">{T.materias.titulo}</h2>
-        {achados.tipo === "pronto" ? <Materias achados={achados.dado} marcas={e.marcas} /> : achados.tipo === "carregando" ? <p>{T.carregando}</p> : problema(achados.tipo, tentarAchados)}
+        {achados.tipo === "pronto" ? <Materias achados={achados.dado} marcas={e.marcas} faltouLer={faltouLer} /> : achados.tipo === "carregando" ? <p>{T.carregando}</p> : problema(achados.tipo, tentarAchados)}
       </section>
     </>
   );
@@ -74,6 +79,7 @@ function PorMarca({ marcas, e, fonte }: { marcas: ResultadoDaMarca[]; e: Estudo;
                 <span className="pequeno">{m.marca_ordem === 0 ? R.principal : R.concorrente}</span>
               </td>
               <td className="num">
+                <span className="nome-coluna">{R.colunas[1]}: </span>
                 {m.materias === null ? (
                   <>
                     <span className="incompleto">{R.incompleto}</span>
@@ -132,7 +138,7 @@ function Problemas({ tarefas, marcas }: { tarefas: Tarefa[]; marcas: string[] })
   );
 }
 
-function Materias({ achados, marcas }: { achados: Achado[]; marcas: string[] }) {
+function Materias({ achados, marcas, faltouLer }: { achados: Achado[]; marcas: string[]; faltouLer: (marca: number | null) => boolean }) {
   const M = T.materias;
   const [marca, setMarca] = useState("");
   const [semLink, setSemLink] = useState(false);
@@ -143,7 +149,9 @@ function Materias({ achados, marcas }: { achados: Achado[]; marcas: string[] }) 
   const serve = (a: Achado) => (marca === "" || a.marcas.includes(Number(marca))) && (!semLink || !linkSeguro(a.url));
   const noPeriodo = dentro.filter(serve);
   const visiveis = [...noPeriodo, ...fora.filter(serve)];
-  if (!achados.length) return <p className="sem-dado">{M.nenhuma}</p>;
+  // Com busca que não foi lida, nem a lista vazia nem a contagem são o número final: a tela não afirma que não há matéria.
+  const incompleto = faltouLer(marca === "" ? null : Number(marca));
+  if (!achados.length) return <p className="sem-dado">{incompleto ? M.nenhuma_incompleto : M.nenhuma}</p>;
   return (
     <>
       <div className="filtros-links" role="group" aria-label={M.filtros}>
@@ -167,7 +175,7 @@ function Materias({ achados, marcas }: { achados: Achado[]; marcas: string[] }) 
         </span>
       </div>
       <p className="nota" role="status">
-        {preencher(M.mostrando, { n: inteiro(noPeriodo.length), total: contar(dentro.length, T.lista.materias_conta) })}
+        {preencher(incompleto ? M.mostrando_incompleto : M.mostrando, { n: inteiro(noPeriodo.length), total: contar(dentro.length, T.lista.materias_conta) })}
         {fora.length ? ` ${preencher(M.fora, { n: contar(fora.length, T.lista.materias_conta) })}` : ""}
       </p>
       {visiveis.length ? (
@@ -177,7 +185,7 @@ function Materias({ achados, marcas }: { achados: Achado[]; marcas: string[] }) 
           ))}
         </ul>
       ) : (
-        <p className="sem-dado">{M.nenhuma_filtro}</p>
+        <p className="sem-dado">{incompleto ? M.nenhuma_filtro_incompleto : M.nenhuma_filtro}</p>
       )}
       {visiveis.length > quantas ? (
         <Acoes>

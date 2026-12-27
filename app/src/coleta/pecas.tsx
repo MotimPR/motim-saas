@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { doDicionario, preencher } from "../painel/numeros";
 import type { Estudo, FonteDaColeta, GastoDoMes, Nivel, Prontidao } from "./fonteColeta";
-import { faseDo, fraseDoErro, naoLigado, usd } from "./regras";
+import { faseDo, fraseDoErro, naoLigado, usd, usdExato, usdLivre } from "./regras";
 import T from "./textos.json";
 
 // As peças que as telas da Coleta repetem.
@@ -63,25 +63,45 @@ export function Ligacao({ para, ir, className, children }: { para: string; ir: C
   );
 }
 
-/** Uma ação por vez. A frase do erro fica até a próxima ação. */
-export function useAcao() {
+/** Falso depois que a pessoa saiu da tela: uma resposta lenta não fala nem navega por cima de outra. */
+export function useNaTela(): RefObject<boolean> {
+  const naTela = useRef(true);
+  useEffect(() => {
+    naTela.current = true;
+    return () => void (naTela.current = false);
+  }, []);
+  return naTela;
+}
+
+/** Uma ação por vez. A frase do erro fica até a próxima ação. O botão que agiu desliga ou some, e o navegador larga o foco no
+ * começo da página: no fim, ele volta para o botão ou, se ele não existe mais, para a reserva. */
+export function useAcao({ reserva, frases }: { reserva?: RefObject<HTMLElement | null>; frases?: Record<string, string> } = {}) {
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
   const correndo = useRef(false);
+  const quem = useRef<Element | null>(null);
+  useEffect(() => {
+    const antes = quem.current;
+    if (ocupado || !antes) return;
+    quem.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return; // a pessoa já foi para outro lugar
+    (antes instanceof HTMLElement && antes !== document.body && antes.isConnected && !antes.matches(":disabled") ? antes : reserva?.current)?.focus();
+  }, [ocupado, reserva]);
   const rodar = useCallback(async (fazer: () => Promise<void>) => {
     if (correndo.current) return; // o segundo clique chega antes de o botão desligar
     correndo.current = true;
+    quem.current = document.activeElement;
     setErro("");
     setOcupado(true);
     try {
       await fazer();
     } catch (e) {
-      setErro(fraseDoErro(e));
+      setErro(fraseDoErro(e, frases));
     } finally {
       correndo.current = false;
       setOcupado(false);
     }
-  }, []);
+  }, [frases]);
   return { ocupado, erro, setErro, rodar };
 }
 
@@ -148,4 +168,4 @@ export const Cifra = ({ valor, texto, menor }: { valor: string; texto: string; m
     {texto}
   </div>
 );
-export { preencher, usd };
+export { preencher, usd, usdExato, usdLivre };

@@ -16,7 +16,7 @@
 .coleta-secao > .coleta-acoes:first-child { margin-top: 0; }
 .coleta-secao > p { margin-top: 6px; max-width: 72ch; }
 .coleta .coleta-recibo { font-weight: 700; color: var(--roxo-motim); margin-top: 16px; }
-.coleta .coleta-recibo:empty { display: none; }
+.coleta .coleta-recibo:empty { margin-top: 0; } /* sem display: none: o leitor de tela só anuncia a região que já estava na página */
 .coleta .coleta-problema { color: var(--painel-queda); font-weight: 700; margin-top: 8px; }
 
 /* O gasto do mês */
@@ -39,7 +39,7 @@
 .coleta .estudo { padding: 14px 0; border-bottom: 1px solid var(--fundo-cinza); align-items: start; }
 .coleta .estudo .abrir { font: 700 16px/24px var(--fonte-lato); text-underline-offset: 3px; overflow-wrap: anywhere; }
 .coleta .pequeno { font: var(--t-pequeno); overflow-wrap: anywhere; }
-.coleta .estudo .nome-coluna { display: none; color: var(--cinza-legenda); }
+.coleta .nome-coluna { display: none; color: var(--cinza-legenda); }
 .coleta .apagado { color: var(--cinza-legenda); }
 .coleta-selo { display: inline-block; font: 700 13px/18px var(--fonte-lato); border-radius: 12px; padding: 2px 10px; background: var(--fundo-cinza); color: var(--grafite); }
 .coleta-selo.andando { background: var(--lilas-faixa); color: var(--roxo-motim); }
@@ -68,6 +68,8 @@
 /* Um estudo */
 .coleta-titulo { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 8px; }
 .coleta .coleta-titulo h2 { font: 900 24px/30px var(--fonte-lato); overflow-wrap: anywhere; }
+.coleta .coleta-titulo h2:focus-visible { outline-offset: 0; }
+.coleta .coleta-titulo + .pequeno { margin-top: 4px; }
 .coleta-cifras { display: flex; flex-wrap: wrap; gap: 16px 48px; margin-top: 14px; }
 .coleta-cifras strong { display: block; font: 900 28px/34px var(--fonte-lato); }
 .coleta-cifras .menor strong { font: 700 20px/34px var(--fonte-lato); }
@@ -132,7 +134,7 @@
   .coleta .cabeca-estudos { display: none; }
   .coleta .estudos { margin-top: 16px; }
   .coleta .estudo { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .coleta .estudo .nome-coluna { display: inline; }
+  .coleta .nome-coluna { display: inline; }
   .coleta .estudo .num .pequeno { display: inline; }
   .coleta-aviso { grid-template-columns: minmax(0, 1fr); padding: 14px; }
   .coleta-aviso > .marca { margin-bottom: 4px; }

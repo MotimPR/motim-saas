@@ -2,9 +2,9 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { doDicionario } from "../painel/numeros";
 import type { Conta, Estudo, Evento, Resposta } from "./fonteColeta";
 import { Mes } from "./Lista";
-import { Acoes, Aviso, Cifra, DetalheQueLe, Ligacao, motivoDe, preencher, quemPediu, Selo, useAcao, usd, type Contexto, type TipoDeAviso } from "./pecas";
+import { Acoes, Aviso, Cifra, DetalheQueLe, Ligacao, motivoDe, preencher, quemPediu, Selo, useAcao, useNaTela, usd, usdExato, usdLivre, type Contexto, type TipoDeAviso } from "./pecas";
 import {
-  cabeNoTeto, diaDe, escreverTeto, faltaGastar, faseDo, formularioDe, inteiro, lerTeto, livreNoMes, mesAno, nomeDoMes, podeAutorizar, podeCancelar, podePedir, reservaDaProxima, separar, tetoSugerido, valorMenor, viradaDoMes,
+  cabeNoTeto, diaDe, escreverTeto, faltaGastar, faseDo, formularioDe, inteiro, lerTeto, livreNoMes, mesAno, mudou, nomeDoMes, podeAutorizar, podeCancelar, podePedir, reciboDeParar, reservaDaProxima, separar, tetoSugerido, valorMenor, viradaDoMes,
 } from "./regras";
 import { Resultado } from "./Resultado";
 import T from "./textos.json";
@@ -15,7 +15,9 @@ type Recusa = Extract<Resposta, { ok: false }> & { aoComecar?: boolean };
 
 export function TelaDoEstudo({ ctx, e, recibo, setRecibo }: { ctx: Contexto; e: Estudo; recibo: string; setRecibo: (t: string) => void }) {
   const { fonte, nivel, prontidao, recarregar } = ctx;
-  const { ocupado, erro, setErro, rodar } = useAcao();
+  const titulo = useRef<HTMLHeadingElement>(null);
+  const { ocupado, erro, setErro, rodar } = useAcao({ reserva: titulo });
+  const naTela = useNaTela();
   const [recusa, setRecusa] = useState<Recusa | null>(null);
   const [cancelando, setCancelando] = useState(false);
   const fase = faseDo(e);
@@ -27,7 +29,8 @@ export function TelaDoEstudo({ ctx, e, recibo, setRecibo }: { ctx: Contexto; e: 
       setRecibo("");
       setRecusa(null);
       try {
-        setRecibo(await fazer());
+        const frase = await fazer();
+        if (naTela.current) setRecibo(frase);
       } finally {
         await recarregar();
       }
@@ -35,14 +38,40 @@ export function TelaDoEstudo({ ctx, e, recibo, setRecibo }: { ctx: Contexto; e: 
   const comecou = () => (prontidao.robo_ligado ? T.recibos.comecou : T.recibos.espera_robo);
   const comecar = async () => {
     const r = await fonte.iniciar(e.id);
-    if (r.ok) return comecou();
+    if (r.ok) return r.concluido ? T.recibos.concluiu : comecou();
     setRecusa({ ...r, aoComecar: true });
     return "";
   };
+  const relido = async () => (await fonte.listarEstudos()).find((x) => x.id === e.id);
   const refazer = async () => {
-    if (e.situacao === "aprovado") await fonte.parar(e.id); // o banco só refaz a conta de estudo que não está liberado
-    await fonte.planejar(e.id);
+    // Refazer a conta para o estudo e derruba o OK: antes, confere se outra pessoa não mexeu nele. Isto encurta a janela; quem a fecha é o banco.
+    let agora: Estudo | undefined;
+    try {
+      agora = await relido();
+    } catch {
+      setErro(T.erros.nao_conferido);
+      return "";
+    }
+    if (mudou(e, agora)) {
+      setErro(T.erros.mudou);
+      return "";
+    }
+    if (e.situacao !== "aprovado") {
+      await fonte.planejar(e.id);
+      return T.recibos.calculado;
+    }
+    await fonte.parar(e.id); // o banco só refaz a conta de estudo que não está liberado
+    try {
+      await fonte.planejar(e.id);
+    } catch {
+      setErro(T.erros.parado_sem_conta); // a parada já valeu: "nada foi feito" seria mentira
+      return "";
+    }
     return T.recibos.calculado;
+  };
+  const parar = async () => {
+    await fonte.parar(e.id);
+    return reciboDeParar(await relido().then((x) => x ?? null, () => null));
   };
   const autorizar = (teto: number, eComecar: boolean) =>
     agir(async () => {
@@ -51,7 +80,7 @@ export function TelaDoEstudo({ ctx, e, recibo, setRecibo }: { ctx: Contexto; e: 
         setRecusa(r);
         return "";
       }
-      const autorizado = preencher(T.recibos.autorizado, { teto: usd(teto) });
+      const autorizado = preencher(T.recibos.autorizado, { teto: usdExato(teto) });
       if (!eComecar) return autorizado;
       // São duas chamadas ao banco. Se a segunda falhar, o OK já vale, e a tela não pode dizer que nada aconteceu.
       try {
@@ -75,6 +104,13 @@ export function TelaDoEstudo({ ctx, e, recibo, setRecibo }: { ctx: Contexto; e: 
   const livre = !g ? 0 : e.situacao === "aprovado" ? (recusa?.livre_usd ?? 0) : livreNoMes(g);
   const parouPeloMes = g !== null && e.parada_motivo === "limite_mensal" && e.buscas_encerradas < e.buscas && faltaGastar(e) > livre + 1e-9;
   const saidas = g && pede && (parouPeloMes || recusou) ? <SaidasDoMes e={e} livre={livre} mes={g.mes} refazer={botao(A.refazer_menor, refazer, "botao secundario")} /> : null;
+  // Parou no teto e a conta ainda vale: o resto do OK paga a próxima busca, mas talvez não termine. Dá para usar o resto ou pedir mais.
+  const noTeto = pede && fase === "pode_comecar" && e.parada_motivo === "teto_do_estudo" && !saidas ? (
+    <>
+      <p>{preencher(T.no_teto, { resta: usdLivre(faltaGastar(e)) })}</p>
+      <Acoes>{botao(A.refazer, refazer, "botao secundario")}</Acoes>
+    </>
+  ) : null;
   const acaoDaFase = !pede ? null : fase === "sem_conta" ? botao(A.calcular, refazer) : fase === "conta_vencida" ? botao(A.refazer, refazer) : fase === "pode_comecar" ? botao(e.situacao === "parado" ? A.retomar : A.comecar, comecar, saidas ? "botao secundario" : "botao") : null;
   const cancela = podeCancelar(nivel, e);
   const naoComecou = e.situacao === "rascunho" || e.situacao === "estimado";
@@ -83,7 +119,9 @@ export function TelaDoEstudo({ ctx, e, recibo, setRecibo }: { ctx: Contexto; e: 
   return (
     <>
       <div className="coleta-titulo">
-        <h2>{e.titulo}</h2>
+        <h2 ref={titulo} tabIndex={-1}>
+          {e.titulo}
+        </h2>
         <Selo e={e} robo={prontidao.robo_ligado} />
       </div>
       <p className="pequeno">{preencher(T.lista.pedido_por, { de: mesAno(e.inicio), ate: mesAno(e.fim), quem: quemPediu(e), dia: diaDe(e.pedido_em) })}</p>
@@ -101,6 +139,7 @@ export function TelaDoEstudo({ ctx, e, recibo, setRecibo }: { ctx: Contexto; e: 
       <Situacao ctx={ctx} e={e}>
         {parouPeloMes ? saidas : null}
         {acaoDaFase ? <Acoes>{acaoDaFase}</Acoes> : null}
+        {noTeto}
       </Situacao>
 
       {fase === "espera_ok" ? (
@@ -116,10 +155,7 @@ export function TelaDoEstudo({ ctx, e, recibo, setRecibo }: { ctx: Contexto; e: 
         <div className="coleta-secao">
           <Acoes>
             {freia
-              ? botao(A.parar, async () => {
-                  await fonte.parar(e.id);
-                  return T.recibos.parou;
-                }, "botao secundario")
+              ? botao(A.parar, parar, "botao secundario")
               : null}
             {naoComecou && cancela ? (
               <Ligacao para={`/coleta/corrigir/${e.id}`} ir={ctx.ir} className="coleta-link">
@@ -164,14 +200,16 @@ function Situacao({ ctx, e, children }: { ctx: Contexto; e: Estudo; children: Re
   const fase = faseDo(e);
   if (e.situacao === "parado") {
     const motivo = e.parada_motivo ?? "";
-    const texto = doDicionario<{ titulo: string; texto: string }>(T.paradas, motivo) ?? T.paradas.outro;
+    // No teto, com a conta ainda valendo, não é verdade que falta autorizar: os passos não se aplicam.
+    const comResto = motivo === "teto_do_estudo" && fase === "pode_comecar";
+    const texto = comResto ? T.parada_no_teto_com_resto : (doDicionario<{ titulo: string; texto: string }>(T.paradas, motivo) ?? T.paradas.outro);
     const tipo: TipoDeAviso = motivo === "pedido" ? "neutro" : motivo === "limite_mensal" ? "barrado" : motivo === "operacao_desligada" ? "espera" : doDicionario(T.motivos, motivo) ? "decide" : "barrado";
     const feitos = { sem_conta: 0, conta_vencida: 0, espera_ok: 1, pode_comecar: 2 }[fase as string] ?? 0;
-    const pedeDinheiro = fase !== "pode_comecar" || tipo === "decide";
+    const pedeDinheiro = !comResto && (fase !== "pode_comecar" || tipo === "decide");
     // Parou por outro motivo e, além disso, a conta venceu: sem dizer isso, o botão de refazer a conta fica sem explicação.
     const venceu = fase === "conta_vencida" && tipo !== "decide" ? ` ${V.conta_vencida.titulo}. ${V.conta_vencida.texto}` : "";
     return (
-      <Aviso tipo={tipo} titulo={texto.titulo} texto={motivo === "limite_mensal" && ctx.gasto ? `${texto.texto} ${preencher(T.restam, { livre: usd(livreNoMes(ctx.gasto)) })}${venceu}` : texto.texto + venceu}>
+      <Aviso tipo={tipo} titulo={texto.titulo} texto={motivo === "limite_mensal" && ctx.gasto ? `${texto.texto} ${preencher(T.restam, { livre: usdLivre(livreNoMes(ctx.gasto)) })}${venceu}` : texto.texto + venceu}>
         {pedeDinheiro ? (
           <ol className="passos">
             {T.passos.map((p, i) => (
@@ -190,7 +228,7 @@ function Situacao({ ctx, e, children }: { ctx: Contexto; e: Estudo; children: Re
   if (fase === "conta_vencida") return <Aviso tipo="decide" {...V.conta_vencida}>{children}</Aviso>;
   if (fase === "pode_comecar") {
     if (!e.conta_aprovada) return <Aviso tipo="feito" {...V.sem_custo}>{children}</Aviso>;
-    return <Aviso tipo="feito" titulo={preencher(V.aprovado.titulo, { teto: usd(e.autorizado_usd ?? 0) })} texto={V.aprovado.texto}>{children}</Aviso>;
+    return <Aviso tipo="feito" titulo={preencher(V.aprovado.titulo, { teto: usdExato(e.autorizado_usd ?? 0) })} texto={V.aprovado.texto}>{children}</Aviso>;
   }
   if (fase === "buscando" && !ctx.prontidao.robo_ligado) return <Aviso tipo="espera" {...(e.buscas_encerradas || e.gasto_usd ? V.sem_robo_no_meio : V.sem_robo)} />;
   if (e.situacao === "cancelado")
@@ -232,7 +270,7 @@ function AvisoDaRecusa({ r, children }: { r: Recusa; children?: ReactNode }) {
   const R = T.recusas;
   const texto = { limite_mensal: r.aoComecar ? R.limite_ao_comecar : R.limite_mensal, preco_mudou: R.preco_mudou, estimativa_antiga: R.estimativa_antiga, sem_aprovacao: R.sem_aprovacao }[r.motivo] ?? R.outro;
   const { livre_usd: livre, teto_usd: teto } = r;
-  const numeros = r.motivo !== "limite_mensal" || livre === null ? "" : ` ${teto === null ? preencher(T.restam, { livre: usd(livre) }) : preencher(R.limite_numeros, { livre: usd(livre), teto: usd(teto) })}`;
+  const numeros = r.motivo !== "limite_mensal" || livre === null ? "" : ` ${teto === null ? preencher(T.restam, { livre: usdLivre(livre) }) : preencher(R.limite_numeros, { livre: usdLivre(livre), teto: usdExato(teto) })}`;
   return <Aviso tipo="barrado" titulo={texto.titulo} texto={texto.texto + numeros} alerta>{children}</Aviso>;
 }
 
@@ -269,6 +307,9 @@ function Autorizar({ ctx, e, conta, retoma, ocupado, autorizar }: { ctx: Context
   const soEsperar = cabeNoTeto(livre) < proxima;
   const naoPaga = teto !== null && teto < proxima;
   const mes = nomeDoMes(g.mes);
+  const problema = teto === null ? preencher(K.invalido, { maximo: usdExato(conta.maximo_usd) }) : naoPaga && !soEsperar ? preencher(K.nao_paga, { proxima: escreverTeto(proxima) }) : "";
+  // Com teto de fração de centavo, a conta de menos aparece inteira: em centavos ela não fecharia.
+  const resto = teto !== null && usdExato(teto) !== usd(teto) ? (v: number) => usdExato(cabeNoTeto(v)) : usdLivre;
   return (
     <section className="coleta-ok" aria-labelledby={`${id}-t`}>
       <h2 id={`${id}-t`}>{K.titulo}</h2>
@@ -277,14 +318,14 @@ function Autorizar({ ctx, e, conta, retoma, ocupado, autorizar }: { ctx: Context
           <label htmlFor={id}>{K.campo}</label>
           <span className="dinheiro">
             <span aria-hidden="true">{K.moeda}</span>
-            <input id={id} inputMode="decimal" autoComplete="off" value={digitado} aria-invalid={teto === null} aria-describedby={`${id}-a`} onChange={(ev) => setDigitado(ev.target.value)} />
+            <input id={id} inputMode="decimal" autoComplete="off" value={digitado} aria-invalid={problema !== ""} aria-describedby={problema ? `${id}-e ${id}-a` : `${id}-a`} onChange={(ev) => setDigitado(ev.target.value)} />
           </span>
         </div>
         <button type="button" className="atalho" onClick={() => setDigitado(escreverTeto(dobro))}>
-          {preencher(K.dobro, { valor: usd(dobro) })}
+          {preencher(K.dobro, { valor: usdExato(dobro) })}
         </button>
         <button type="button" className="atalho" onClick={() => setDigitado(escreverTeto(conta.maximo_usd))}>
-          {preencher(K.pior, { valor: usd(conta.maximo_usd) })}
+          {preencher(K.pior, { valor: usdExato(conta.maximo_usd) })}
         </button>
         {resta !== null ? (
           <button type="button" className="atalho" onClick={() => setDigitado(escreverTeto(resta))}>
@@ -295,30 +336,26 @@ function Autorizar({ ctx, e, conta, retoma, ocupado, autorizar }: { ctx: Context
       <p className="nota" id={`${id}-a`}>
         {resta !== null ? preencher(K.menor, { mes }) : K.ajuda}
       </p>
-      {teto === null ? (
-        <p className="coleta-problema" role="alert">
-          {preencher(K.invalido, { maximo: usd(conta.maximo_usd) })}
-        </p>
-      ) : (
+      {teto === null ? null : (
         <dl className="antes-depois num">
           <dt>{preencher(K.antes, { mes })}</dt>
-          <dd>{usd(livre)}</dd>
+          <dd>{resto(livre)}</dd>
           <dt>{K.reserva}</dt>
-          <dd>{usd(teto)}</dd>
+          <dd>{usdExato(teto)}</dd>
           <dt className="total">{K.depois}</dt>
-          <dd className="total">{cabe ? usd(Math.max(livre - teto, 0)) : K.nao_cabe}</dd>
+          <dd className="total">{cabe ? resto(Math.max(livre - teto, 0)) : K.nao_cabe}</dd>
         </dl>
       )}
-      {naoPaga && !soEsperar ? (
-        <p className="coleta-problema" role="alert">
-          {preencher(K.nao_paga, { proxima: escreverTeto(proxima) })}
+      {problema ? (
+        <p className="coleta-problema" role="alert" id={`${id}-e`}>
+          {problema}
         </p>
       ) : null}
       {teto !== null && (!cabe || soEsperar) ? (
         <Aviso
           tipo="barrado"
           titulo={K.limite.titulo}
-          texto={preencher(soEsperar ? K.limite.so_esperar : K.limite.texto, { livre: soEsperar ? escreverTeto(cabeNoTeto(livre)) : usd(livre), proxima: escreverTeto(proxima), mes, teto: usd(teto), virada: viradaDoMes(g.mes) })}
+          texto={preencher(soEsperar ? K.limite.so_esperar : K.limite.texto, { livre: soEsperar ? escreverTeto(cabeNoTeto(livre)) : usdLivre(livre), proxima: escreverTeto(proxima), mes, teto: usdExato(teto), virada: viradaDoMes(g.mes) })}
           nivel="h3"
         >
           <Acoes>
@@ -330,7 +367,7 @@ function Autorizar({ ctx, e, conta, retoma, ocupado, autorizar }: { ctx: Context
       ) : null}
       <Acoes>
         <button type="button" className="botao" disabled={!cabe || naoPaga || ocupado} onClick={() => teto !== null && void autorizar(teto, true)}>
-          {teto === null ? K.sem_valor : preencher(retoma ? K.e_retomar : K.e_comecar, { teto: usd(teto) })}
+          {teto === null ? K.sem_valor : preencher(retoma ? K.e_retomar : K.e_comecar, { teto: usdExato(teto) })}
         </button>
         {/* Estudo parado não reserva valor no mês: um OK sem retomar não guardaria nada, e por isso não se oferece. */}
         {retoma ? null : (

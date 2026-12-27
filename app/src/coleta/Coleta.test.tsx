@@ -5,7 +5,7 @@ import { bancoDaColeta, type OpcoesDaColeta } from "../demo/coleta";
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 import { acessoFixo, fonteCom } from "../testes_apoio";
 import { Coleta } from "./Coleta";
-import type { Estudo, FonteDaColeta } from "./fonteColeta";
+import { lerResposta, type Estudo, type FonteDaColeta } from "./fonteColeta";
 import T from "./textos.json";
 
 beforeAll(() => {
@@ -281,7 +281,7 @@ it.each([
     semBotao(T.acoes.refazer_menor);
     await clicar(T.acoes.retomar);
     expect(await screen.findByText(T.recusas.limite_ao_comecar.titulo)).toBeTruthy();
-    expect(screen.getByText(/Agora restam US\$ 0,46 no mês, e este estudo pede US\$ 0,70\./)).toBeTruthy();
+    expect(screen.getByText(/Agora restam US\$ 0,45 no mês, e este estudo pede US\$ 0,70\./)).toBeTruthy();
   }
   expect(screen.getByText(/Esperar 01\/01\/2027.*O OK de agora continua valendo\./)).toBeTruthy();
   expect(screen.getByText(MENOR).textContent).toMatch(/OK novo do aprovador.*pode parar antes do fim, e o que já foi achado fica guardado/);
@@ -455,6 +455,229 @@ it("relê sozinha só o estudo que está rodando com o robô ligado", async () =
   expect(listarEstudos).toHaveBeenCalledTimes(1);
 });
 
+// A tela velha, a resposta lenta e o foco -----------------------------------------------------------------------------
+
+const noBanco = async (banco: FonteDaColeta, id: number) => (await banco.listarEstudos()).find((e) => e.id === id)!;
+const recibo = () => document.querySelector(".coleta-recibo")!.textContent;
+
+it("refazer a conta com a tela velha não derruba o que outra pessoa já resolveu", async () => {
+  const banco = bancoDaColeta({ estudos: { 30: { situacao: "aprovado", parada_motivo: null, precisa_de_conta_nova: true } } });
+  abrir({}, banco, "/coleta/30");
+  await screen.findByRole("button", { name: T.acoes.refazer });
+  await banco.parar(30);
+  await banco.planejar(30);
+  await banco.aprovar(30, 301, 0.5);
+  await banco.iniciar(30);
+  await clicar(T.acoes.refazer);
+  expect(await noBanco(banco, 30)).toMatchObject({ situacao: "rodando", conta_aprovada: true });
+  expect(screen.getByText(T.erros.mudou)).toBeTruthy();
+  expect(botao(T.acoes.parar)).toBeTruthy(); // a tela já mostra o estudo como ele está
+  cleanup();
+  // Parado, com a conta refeita e o OK novo dados por outra pessoa: a situação é a mesma, a conta não.
+  const outro = bancoDaColeta();
+  abrir({}, outro, "/coleta/31");
+  await screen.findByRole("button", { name: T.acoes.refazer });
+  await outro.planejar(31);
+  await outro.aprovar(31, 311, 0.5);
+  await clicar(T.acoes.refazer);
+  expect((await noBanco(outro, 31)).conta_aprovada).toBe(true);
+});
+
+it("refazer com valor menor, depois da recusa do mês, não derruba o estudo que outra pessoa já pôs para rodar", async () => {
+  const banco = bancoDaColeta({ estudos: { 30: { situacao: "aprovado", parada_motivo: null } } });
+  abrir({}, { ...banco, iniciar: async () => ({ ok: false, motivo: "limite_mensal", livre_usd: 0.45, teto_usd: 0.7 }) }, "/coleta/30");
+  await screen.findByRole("button", { name: T.acoes.comecar });
+  await clicar(T.acoes.comecar);
+  await banco.iniciar(30);
+  await clicar(T.acoes.refazer_menor);
+  expect(await noBanco(banco, 30)).toMatchObject({ situacao: "rodando", conta_aprovada: true });
+});
+
+it("dois aprovadores: a tela velha do segundo não grava outro OK nem muda o teto", async () => {
+  const banco = bancoDaColeta();
+  abrir({}, banco, "/coleta/33");
+  await screen.findByText(T.ok.titulo);
+  await banco.aprovar(33, 330, 0.5);
+  await banco.iniciar(33);
+  await clicar(/e começar$/);
+  expect(await noBanco(banco, 33)).toMatchObject({ situacao: "rodando", autorizado_usd: 0.5 });
+  expect(screen.getByText(T.erros["55000"])).toBeTruthy();
+});
+
+it("dois cliques no mesmo instante em refazer e em corrigir valem um", async () => {
+  const banco = bancoDaColeta();
+  const [planejar, pedir, cancelar] = [vi.fn(banco.planejar), vi.fn(banco.pedir), vi.fn(banco.cancelar)];
+  const duasVezes = async (b: HTMLElement) => act(async () => (b.click(), b.click()));
+  abrir({}, { ...banco, planejar }, "/coleta/31");
+  await duasVezes(await screen.findByRole("button", { name: T.acoes.refazer }));
+  expect(planejar).toHaveBeenCalledTimes(1);
+  cleanup();
+  abrir({}, { ...banco, pedir, cancelar }, "/coleta/corrigir/33");
+  await duasVezes(await screen.findByRole("button", { name: T.pedido.calcular }));
+  expect([pedir.mock.calls.length, cancelar.mock.calls.length]).toEqual([1, 1]);
+});
+
+it("parar sem resposta do banco não diz que nada foi feito", async () => {
+  abrir({}, { parar: async () => Promise.reject(new ErroDeGravacao("fetch failed")) }, "/coleta/32");
+  await screen.findByText(T.andamento.titulo);
+  await clicar(T.acoes.parar);
+  expect(screen.getByText(T.erros.sem_confirmacao)).toBeTruthy();
+  expect(recibo()).toBe("");
+});
+
+it("refazer sem conseguir reler o estudo não faz nada, e diz isso", async () => {
+  const banco = bancoDaColeta();
+  const planejar = vi.fn(banco.planejar);
+  let cair = false;
+  abrir({}, { ...banco, planejar, listarEstudos: async () => (cair ? falha()() : banco.listarEstudos()) }, "/coleta/31");
+  await screen.findByRole("button", { name: T.acoes.refazer });
+  cair = true;
+  await clicar(T.acoes.refazer);
+  expect(screen.getByText(T.erros.nao_conferido)).toBeTruthy();
+  expect(planejar).not.toHaveBeenCalled();
+});
+
+it("a conta que falha depois da parada não diz que nada foi feito", async () => {
+  const banco = bancoDaColeta({ estudos: { 30: { situacao: "aprovado", parada_motivo: null, precisa_de_conta_nova: true } } });
+  abrir({}, { ...banco, planejar: async () => Promise.reject(new ErroDeGravacao("ocupado", "55P03")) }, "/coleta/30");
+  await screen.findByRole("button", { name: T.acoes.refazer });
+  await clicar(T.acoes.refazer);
+  expect((await noBanco(banco, 30)).situacao).toBe("parado");
+  expect(screen.getByText(T.erros.parado_sem_conta)).toBeTruthy();
+  expect(document.body.textContent).not.toContain("Nada foi feito");
+});
+
+it.each<[string, Partial<Estudo>, string]>([
+  ["já tinha terminado", { situacao: "concluido", materias: 41 }, T.recibos.parar_concluido],
+  ["já tinha sido cancelado", { situacao: "cancelado" }, T.recibos.parar_cancelado],
+  ["já tinha parado pelo limite", { situacao: "parado", parada_motivo: "limite_mensal" }, T.recibos.parar_ja_parado],
+  ["voltou a buscar", {}, T.recibos.parar_a_conferir],
+])("parar um estudo que %s não diz que ele parou agora", async (_, depois, frase) => {
+  // No banco, parar o que não anda não muda nada e não dá erro.
+  const banco = bancoDaColeta();
+  let mudado = false;
+  const listarEstudos = async () => (await banco.listarEstudos()).map((e) => (e.id === 32 && mudado ? { ...e, ...depois } : e));
+  abrir({}, { ...banco, listarEstudos, parar: async () => void (mudado = true) }, "/coleta/32");
+  await screen.findByText(T.andamento.titulo);
+  await clicar(T.acoes.parar);
+  await waitFor(() => expect(recibo()).toBe(frase));
+});
+
+it("na demonstração, como no banco, parar o que não anda não muda nada nem dá erro", async () => {
+  const banco = bancoDaColeta();
+  const antes = await banco.listarEstudos();
+  for (const id of [33, 31, 28, 26]) await banco.parar(id);
+  expect(await banco.listarEstudos()).toEqual(antes);
+});
+
+it("retomar o que só faltava concluir diz que concluiu, com o robô ligado ou não", async () => {
+  const opcoes = { estudos: { 30: { parada_motivo: "limite_mensal", buscas_encerradas: 49, proxima_reserva_usd: null } } };
+  const banco = bancoDaColeta();
+  for (const robo_ligado of [true, false]) {
+    abrir({ ...opcoes, prontidao: { robo_ligado } }, {}, "/coleta/30");
+    await screen.findByRole("button", { name: T.acoes.retomar });
+    await clicar(T.acoes.retomar);
+    expect(await screen.findByText(T.resultado.por_marca)).toBeTruthy();
+    expect(recibo()).toBe(T.recibos.concluiu);
+    cleanup();
+  }
+  abrir({}, { ...banco, iniciar: async () => lerResposta({ ok: true, concluido: true }) }, "/coleta/33");
+  await screen.findByText(T.ok.titulo);
+  await clicar(/e começar$/);
+  await waitFor(() => expect(recibo()).toBe(`Autorizado: até US$ 0,71. ${T.recibos.concluiu}`));
+});
+
+it("parado no próprio teto, com resto do OK: retoma com o resto ou refaz a conta para pedir mais", async () => {
+  const estudos = { 30: { parada_motivo: "teto_do_estudo", autorizado_usd: 0.21, gasto_usd: 0.2 } };
+  abrir({ estudos }, {}, "/coleta/30");
+  expect(await screen.findByText(/Restam US\$ 0,01 do valor autorizado\..*o OK de agora deixa de valer/)).toBeTruthy();
+  expect(botao(T.acoes.retomar)).toBeTruthy();
+  expect(screen.queryByText(T.passos[0]!, { exact: false })).toBeNull(); // nenhum passo de OK novo foi feito
+  await clicar(T.acoes.refazer);
+  expect(await screen.findByText(T.ok.titulo)).toBeTruthy();
+  cleanup();
+  abrir({ nivel: 1, estudos }, {}, "/coleta/30");
+  await screen.findByText(T.paradas.teto_do_estudo.titulo);
+  semBotao(T.acoes.refazer);
+});
+
+it("a história diz por que a conta antiga foi recusada", async () => {
+  abrir({}, { listarEventos: async () => [{ quando: "2026-12-20T13:00:00Z", tipo: "recusado", detalhe: { motivo: "estimativa_antiga" }, por_email: null }] }, "/coleta/30");
+  await screen.findByRole("button", { name: T.acoes.retomar });
+  abrirDetalhe(T.historia.titulo);
+  expect((await screen.findByText(/O banco recusou:/)).textContent).toContain(T.motivos.estimativa_antiga);
+});
+
+it("depois de agir, o foco fica na tela: no título se o botão sumiu, no botão se ele ficou, e onde a pessoa estiver", async () => {
+  abrir({}, {}, "/coleta/33");
+  await screen.findByText(T.ok.titulo);
+  botao(T.ok.so_autorizar).focus();
+  await clicar(T.ok.so_autorizar);
+  await screen.findByRole("button", { name: T.acoes.comecar });
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Marca Exemplo e 2 concorrentes" }));
+  cleanup();
+  // O navegador larga o foco do botão que desliga; o jsdom não, e por isso o teste larga por ele.
+  let soltar!: () => void;
+  abrir({}, { parar: () => new Promise<void>((_, nao) => (soltar = () => nao(new Error("rede")))) }, "/coleta/32");
+  await screen.findByText(T.andamento.titulo);
+  botao(T.acoes.parar).focus();
+  await clicar(T.acoes.parar);
+  (document.activeElement as HTMLElement).blur();
+  await act(async () => soltar());
+  expect(document.activeElement).toBe(botao(T.acoes.parar));
+  await clicar(T.acoes.parar);
+  const detalhe = screen.getByText(T.historia.titulo, { selector: "summary" });
+  detalhe.tabIndex = 0;
+  detalhe.focus();
+  await act(async () => soltar());
+  expect(document.activeElement).toBe(detalhe);
+});
+
+it("o erro do valor está ligado ao campo", async () => {
+  abrir({}, {}, "/coleta/33");
+  await screen.findByText(T.ok.titulo);
+  const campo = screen.getByLabelText(T.ok.campo);
+  const descricao = () => campo.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" ");
+  expect(descricao()).toBe(T.ok.ajuda);
+  for (const [v, frase] of [["abc", /Escreva um valor maior que zero/], ["0,0029", /não paga a próxima busca/]] as const) {
+    fireEvent.change(campo, { target: { value: v } });
+    expect(descricao()).toMatch(frase);
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+  }
+});
+
+it("resposta que chega depois que a pessoa saiu não fala nem navega por cima da outra tela", async () => {
+  const banco = bancoDaColeta();
+  let soltar!: () => void;
+  const espera = () => new Promise<void>((ok) => (soltar = ok));
+  abrir({}, { ...banco, parar: async (id) => (await espera(), banco.parar(id)) }, "/coleta/32");
+  await screen.findByText(T.andamento.titulo);
+  await clicar(T.acoes.parar);
+  await act(async () => void fireEvent.click(screen.getByRole("link", { name: new RegExp(T.voltar) })));
+  await screen.findByText(T.lista.titulo);
+  await act(async () => soltar());
+  expect(recibo()).toBe("");
+  cleanup();
+  abrir({}, { ...banco, pedir: async (p) => (await espera(), banco.pedir(p)) }, "/coleta/novo");
+  fireEvent.change(await screen.findByLabelText(T.pedido.nome), { target: { value: "Marca Exemplo Nove" } });
+  await clicar(T.pedido.calcular);
+  await act(async () => void fireEvent.click(screen.getByRole("link", { name: new RegExp(T.voltar) })));
+  await act(async () => soltar());
+  expect(window.location.pathname).toBe("/coleta");
+  expect(await screen.findByRole("link", { name: "Marca Exemplo Nove" })).toBeTruthy(); // mas o pedido feito aparece
+});
+
+it("o que resta no mês não aparece maior do que é", async () => {
+  abrir({ gasto: mesCom(0.4567) }, {}, "/coleta/33");
+  await screen.findByText(T.ok.titulo);
+  const campo = screen.getByLabelText(T.ok.campo);
+  fireEvent.change(campo, { target: { value: "0,46" } });
+  expect(screen.getByText(/Restam US\$ 0,45 em dezembro, e o teto pedido é US\$ 0,46\./)).toBeTruthy();
+  fireEvent.change(campo, { target: { value: "0,4567" } });
+  expect(botao("Autorizar até US$ 0,4567 e começar").hasAttribute("disabled")).toBe(false);
+  expect([...document.querySelectorAll(".antes-depois dd")].map((d) => d.textContent)).toEqual(["US$ 0,4567", "US$ 0,4567", "US$ 0,00"]);
+});
+
 // Resultado ------------------------------------------------------------------------------------------------------------
 
 it("resultado: incompleto não vira número, e zero só aparece confirmado", async () => {
@@ -471,6 +694,39 @@ it("resultado: incompleto não vira número, e zero só aparece confirmado", asy
   abrir({}, {}, "/coleta/28");
   expect(await screen.findByText(T.resultado.zero)).toBeTruthy();
   expect(screen.queryByText(T.resultado.incompleto)).toBeNull();
+});
+
+it("nada achado com busca não lida não vira 'nenhuma matéria', nem no filtro por marca", async () => {
+  abrir({}, { listarAchados: async () => [] }, "/coleta/27");
+  expect(await screen.findByText(T.materias.nenhuma_incompleto)).toBeTruthy();
+  expect(screen.queryByText(T.materias.nenhuma)).toBeNull();
+  cleanup();
+  // No estudo 27, só o concorrente ficou incompleto. Os achados de exemplo são todos da marca do estudo.
+  abrir({}, {}, "/coleta/27");
+  const filtro = await screen.findByLabelText(T.materias.marca);
+  await screen.findByText(T.resultado.incompleto);
+  expect(screen.getByText(/3 de 3 matérias no período/).textContent).toMatch(/^Até agora, .*há buscas não lidas/);
+  fireEvent.change(filtro, { target: { value: "1" } });
+  expect(screen.getByText(T.materias.nenhuma_filtro_incompleto)).toBeTruthy();
+  expect(screen.getByText(/0 de 3 matérias no período/).textContent).toMatch(/^Até agora, .*há buscas não lidas/);
+  fireEvent.change(filtro, { target: { value: "0" } });
+  expect(screen.getByText(/3 de 3 matérias no período/).textContent).toMatch(/^3 de 3/);
+  cleanup();
+  // Sem a contagem por marca, vale a resposta do estudo inteiro.
+  abrir({}, { resultado: falha() }, "/coleta/27");
+  fireEvent.change(await screen.findByLabelText(T.materias.marca), { target: { value: "0" } });
+  expect(screen.getByText(/3 de 3 matérias no período/).textContent).toMatch(/^Até agora, .*há buscas não lidas/);
+  cleanup();
+  // Tudo lido e nada achado: aí sim é zero.
+  abrir({}, { listarAchados: async () => [] }, "/coleta/28");
+  expect(await screen.findByText(T.materias.nenhuma)).toBeTruthy();
+});
+
+it("na lista, estudo com busca não lida e nada achado não mostra zero", async () => {
+  abrir({ estudos: { 27: { buscas_com_problema: 49, materias: null, materias_parciais: 0 } } });
+  const linha = (await screen.findByRole("link", { name: /^Marca Exemplo Sete/ })).closest("li")!;
+  expect(linha.textContent).toContain(`${T.resultado.incompleto} ${T.resultado.nada_ainda}`);
+  expect(linha.textContent).not.toMatch(/\b0\b(?! de)(?!,)/);
 });
 
 it("resultado que não foi lido não vira zero", async () => {
@@ -520,6 +776,13 @@ it("a conta falhou: o pedido não se perde nem se repete", async () => {
   await clicar(T.pedido.calcular);
   expect(await screen.findByText(T.recibos.sem_custo)).toBeTruthy();
   expect(botao(T.acoes.calcular)).toBeTruthy();
+});
+
+it("o pedido que o banco recusa não fala de estudo que mudou", async () => {
+  abrir({}, { pedir: async () => Promise.reject(new ErroDeGravacao("sem fornecedor", "55000")) }, "/coleta/novo");
+  fireEvent.change(await screen.findByLabelText(T.pedido.nome), { target: { value: "Marca Exemplo Nove" } });
+  await clicar(T.pedido.calcular);
+  expect(await screen.findByText(T.erros_do_pedido["55000"])).toBeTruthy();
 });
 
 it("até 10 concorrentes; tirar um não mexe nos outros", async () => {

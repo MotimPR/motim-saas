@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Estudo, GastoDoMes } from "./fonteColeta";
-import { Aviso, Ligacao, motivoDe, preencher, quemPediu, Selo, Tentar, usd, type Contexto } from "./pecas";
+import { Aviso, Ligacao, motivoDe, preencher, quemPediu, Selo, Tentar, usd, usdLivre, type Contexto } from "./pecas";
 import { contar, diaDe, esperaDecisao, inteiro, livreNoMes, mesAno, nomeDoMes, podePedir } from "./regras";
 import T from "./textos.json";
 
@@ -9,7 +9,7 @@ import T from "./textos.json";
 export function Mes({ gasto: g, aoTentar }: { gasto: GastoDoMes | null; aoTentar: () => void }) {
   const M = T.mes;
   if (!g) return <Aviso tipo="falha" {...M.falha} alerta><Tentar aoTentar={aoTentar} /></Aviso>;
-  const v = { limite: usd(g.limite_usd), gasto: usd(g.gasto_usd), reserva: usd(g.comprometido_usd), livre: usd(livreNoMes(g)), fixos: usd(g.fixos_usd) };
+  const v = { limite: usd(g.limite_usd), gasto: usd(g.gasto_usd), reserva: usd(g.comprometido_usd), livre: usdLivre(livreNoMes(g)), fixos: usd(g.fixos_usd) };
   // Limite zero não divide, e o que passa do limite não estoura a barra.
   const parte = (n: number) => `${g.limite_usd > 0 ? Math.min((n / g.limite_usd) * 100, 100) : 0}%`;
   return (
@@ -138,7 +138,9 @@ function ResultadoCurto({ e }: { e: Estudo }) {
   if (e.situacao === "concluido")
     return e.materias === null ? (
       <>
-        <strong>{preencher(L.ate_agora, { n: inteiro(e.materias_parciais) })}</strong> <span className="pequeno">{L.incompleta}</span>
+        {/* Nada achado com busca que falhou não é zero: o número só aparece quando há o que contar. */}
+        <strong>{e.materias_parciais ? preencher(L.ate_agora, { n: inteiro(e.materias_parciais) }) : T.resultado.incompleto}</strong>{" "}
+        <span className="pequeno">{e.materias_parciais ? L.incompleta : T.resultado.nada_ainda}</span>
       </>
     ) : (
       <strong>{contar(e.materias, L.materias_conta)}</strong>

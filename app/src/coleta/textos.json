@@ -66,7 +66,8 @@
     "sem_aprovacao": "faltou o OK do gasto",
     "preco_mudou": "o preço da busca subiu",
     "custo_acima_da_reserva": "uma busca custou mais do que o previsto",
-    "operacao_desligada": "a busca foi desligada"
+    "operacao_desligada": "a busca foi desligada",
+    "estimativa_antiga": "a conta é de antes de uma busca que custou mais do que o previsto"
   },
   "motivo_outro": "o banco mandou parar",
   "paradas": {
@@ -79,6 +80,8 @@
     "operacao_desligada": { "titulo": "A busca foi desligada por quem cuida do sistema", "texto": "O estudo parou sem perder nada. Quando a busca voltar, retome do mesmo ponto." },
     "outro": { "titulo": "O estudo está parado", "texto": "O banco parou o estudo por um motivo que esta tela ainda não conhece. O que já foi achado está guardado. Avise o growth." }
   },
+  "parada_no_teto_com_resto": { "titulo": "Chegou ao valor autorizado", "texto": "O estudo parou antes de passar do teto. O que já foi achado está guardado." },
+  "no_teto": "Restam {resta} do valor autorizado. Retomar usa esse resto, e o estudo pode parar de novo antes do fim. Para autorizar mais, refaça a conta: o OK de agora deixa de valer, e é preciso um OK novo do aprovador.",
   "restam": "Restam {livre} no mês agora.",
   "saidas": {
     "esperar": "Esperar {virada}, quando o mês recomeça, e tentar de novo.",
@@ -157,6 +160,10 @@
     "espera_robo": "O estudo espera o robô.",
     "concluiu": "Não faltava nada para buscar: o estudo foi concluído.",
     "parou": "Estudo parado. Uma busca que já tinha saído ainda pode fechar e entrar na conta.",
+    "parar_ja_parado": "O estudo já estava parado. Nada mudou.",
+    "parar_concluido": "O estudo já tinha terminado: não havia o que parar.",
+    "parar_cancelado": "O estudo já tinha sido cancelado: não havia o que parar.",
+    "parar_a_conferir": "O banco aceitou o pedido de parar. Confira abaixo como o estudo está agora.",
     "cancelado": "Estudo cancelado.",
     "sem_custo": "O pedido foi guardado, mas a conta não saiu. Tente calcular de novo.",
     "antigo_ficou": "O pedido novo foi guardado, mas o antigo não foi cancelado. Cancele o antigo na lista.",
@@ -204,6 +211,7 @@
     "com_e_sem": "Com e sem link",
     "so_sem": "Só as sem link",
     "mostrando": "{n} de {total} no período.",
+    "mostrando_incompleto": "Até agora, {n} de {total} no período, e há buscas não lidas.",
     "fora": "Fora do período, sem entrar na conta: {n}.",
     "sem_data": "sem data",
     "sem_titulo": "Matéria sem título",
@@ -211,7 +219,9 @@
     "completar": "link a completar",
     "fora_do_periodo": "fora do período",
     "nenhuma": "Nenhuma matéria no período.",
+    "nenhuma_incompleto": "Nada achado até agora, e há buscas não lidas. Isso não quer dizer que não saiu matéria no período.",
     "nenhuma_filtro": "Nenhuma matéria com esses filtros.",
+    "nenhuma_filtro_incompleto": "Nada achado com esses filtros até agora, e há buscas não lidas.",
     "mais": "Mostrar mais"
   },
   "busca": {
@@ -305,6 +315,13 @@
     "23514": "O banco não aceitou um dos campos. Nada foi feito.",
     "PGRST106": "O banco ainda não abriu este módulo para o app. Nada foi feito.",
     "PGRST202": "O banco ainda não abriu esta ação para o app. Nada foi feito.",
+    "nao_conferido": "Não deu para ler como o estudo está agora, e por isso nada foi feito. Tente de novo.",
+    "mudou": "O estudo mudou enquanto você olhava, e por isso nada foi feito. Confira como ele está agora.",
+    "parado_sem_conta": "O estudo parou, mas não deu para confirmar a conta nova. Confira abaixo e, se for preciso, refaça a conta.",
     "aprovado_sem_comecar": "O gasto foi autorizado, mas não deu para confirmar o começo. Confira a situação abaixo."
+  },
+  "erros_do_pedido": {
+    "22023": "O banco não aceitou o pedido: há marcas ou nomes demais. Nada foi feito.",
+    "55000": "Falta escolher o fornecedor da busca, e por isso o pedido não foi guardado. Avise o growth."
   }
 }

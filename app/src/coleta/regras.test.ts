@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ErroDeGravacao, ErroDeLeitura } from "../fonte";
 import { bancoDaColeta } from "../demo/coleta";
-import { lerAchado, lerEstudo, lerGasto, lerPedido, lerResposta, lerResultado } from "./fonteColeta";
+import { coletaSupabase, lerAchado, lerEstudo, lerGasto, lerPedido, lerResposta, lerResultado } from "./fonteColeta";
 import {
-  cabeNoTeto, contar, escreverTeto, faltaGastar, faseDo, formularioDe, formularioVazio, fraseDoErro, lerTeto, linkSeguro, livreNoMes, marcaVazia, montarPedido, naoLigado, podeCancelar, quantosMeses, rotaDo, separar, somarMeses, tetoSugerido, usd, valorMenor, viradaDoMes, type Formulario,
+  cabeNoTeto, contar, escreverTeto, faltaGastar, faseDo, formularioDe, formularioVazio, fraseDoErro, lerTeto, linkSeguro, livreNoMes, marcaVazia, montarPedido, mudou, naoLigado, podeCancelar, quantosMeses, rotaDo, separar, somarMeses, tetoSugerido, usd, usdExato, usdLivre, valorMenor, viradaDoMes, type Formulario,
 } from "./regras";
 import T from "./textos.json";
 
@@ -13,7 +13,20 @@ const LINHA = {
   estimativa_aprovada: false, precisa_de_conta_nova: false, precisa_de_ok: true, autorizado_usd: null, gasto_usd: 0, buscas: 24, buscas_encerradas: 0, buscas_com_problema: 0, materias: null, materias_parciais: 0, proxima_reserva_usd: "0.003000",
 };
 
+const resposta = vi.hoisted(() => ({ data: null as unknown, error: null as { message: string; code?: string } | null }));
+vi.mock("../supabase", () => ({ supabase: () => ({ schema: () => ({ rpc: () => ({ range: async (de: number) => (de ? { data: [], error: null } : { ...resposta })})})})}));
+
 describe("leitura do banco: o que falta é erro, nunca zero", () => {
+  it("resposta sem corpo ou com erro não é lista vazia", async () => {
+    for (const ler of [() => coletaSupabase.listarAchados(7), () => coletaSupabase.resultado(7), () => coletaSupabase.listarEstudos(), () => coletaSupabase.listarTarefas(7)]) {
+      Object.assign(resposta, { data: null, error: null });
+      await expect(ler()).rejects.toThrow(/não devolveu uma lista/);
+      Object.assign(resposta, { data: null, error: { message: "fora do ar" } });
+      await expect(ler()).rejects.toThrow("fora do ar");
+      Object.assign(resposta, { data: [], error: null });
+      expect(await ler()).toEqual([]);
+    }
+  });
   it("estudo: número em texto vira número, e nulo continua nulo", () => {
     const e = lerEstudo(LINHA);
     expect(e.conta).toEqual({ estimativa: 3, esperado_usd: 0.12, maximo_usd: 1.5, buscas: 24, chamadas_max: 300 });
@@ -28,6 +41,11 @@ describe("leitura do banco: o que falta é erro, nunca zero", () => {
   it.each(["materias", "autorizado_usd", "gasto_usd", "meu", "marcas", "precisa_de_conta_nova", "precisa_de_ok", "estimativa_id"])("estudo sem %s é erro", (campo) => {
     const { [campo as keyof typeof LINHA]: _fora, ...resto } = LINHA;
     expect(() => lerEstudo(resto)).toThrow(ErroDeLeitura);
+  });
+  it("mudou: a situação, a conta ou o OK de outra pessoa, cada um sozinho", () => {
+    const e = lerEstudo(LINHA);
+    expect(mudou(e, { ...e, gasto_usd: 1, buscas_encerradas: 3 })).toBe(false);
+    for (const x of [undefined, { ...e, situacao: "parado" as const }, { ...e, conta: { ...e.conta!, estimativa: 4 } }, { ...e, conta: null }, { ...e, conta_aprovada: true }]) expect(mudou(e, x)).toBe(true);
   });
   it.each([["situacao", "nova"], ["gasto_usd", ""], ["gasto_usd", "NaN"], ["inicio", "01/12/2025"], ["meu", "true"]])("estudo com %s = %j é erro", (campo, valor) => {
     expect(() => lerEstudo({ ...LINHA, [campo]: valor })).toThrow(ErroDeLeitura);
@@ -45,6 +63,7 @@ describe("leitura do banco: o que falta é erro, nunca zero", () => {
   });
   it("resposta de aprovar e iniciar: só ok verdadeiro é ok", () => {
     expect(lerResposta({ ok: true })).toEqual({ ok: true });
+    expect(lerResposta({ ok: true, concluido: true })).toEqual({ ok: true, concluido: true });
     expect(lerResposta({ ok: false, motivo: "limite_mensal", limite_usd: 150, gasto_do_mes_usd: 149, comprometido_usd: 0.5, teto_pedido_usd: 2 })).toEqual({ ok: false, motivo: "limite_mensal", livre_usd: 0.5, teto_usd: 2 });
     // Ao retomar, o banco manda o que falta gastar do OK, e não um teto pedido; com o mês acima do limite, nem o comprometido.
     expect(lerResposta({ ok: false, motivo: "limite_mensal", limite_usd: 5, gasto_do_mes_usd: 2, comprometido_usd: 0, falta_gastar_usd: 4.8 })).toEqual({ ok: false, motivo: "limite_mensal", livre_usd: 3, teto_usd: 4.8 });
@@ -78,6 +97,9 @@ describe("dinheiro", () => {
     expect(usd(0)).toBe("US$ 0,00");
     expect(usd(0.0012)).toBe(T.menos_de_um_centavo);
     expect(usd(1234.5)).toBe("US$ 1.234,50");
+    // O que resta nunca aparece maior do que é, e o teto aparece como o banco o grava.
+    expect([0.4567, 0.45, 0.29, 0.21 - 0.2, 1234.569, 0.0067, 0.3 - 0.1 - 0.2, 0].map(usdLivre)).toEqual(["US$ 0,45", "US$ 0,45", "US$ 0,29", "US$ 0,01", "US$ 1.234,56", T.menos_de_um_centavo, "US$ 0,00", "US$ 0,00"]);
+    expect([0.4567, 0.7, 1234.5, 0.003, 0].map(usdExato)).toEqual(["US$ 0,4567", "US$ 0,70", "US$ 1.234,50", "US$ 0,003", "US$ 0,00"]);
     expect(contar(1, ["um", "muitos"])).toBe("1 um");
   });
   it("valor menor: o que resta no mês, para baixo, e só se paga a próxima busca", () => {

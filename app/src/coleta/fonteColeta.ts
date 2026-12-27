@@ -114,7 +114,8 @@ export interface Evento {
 }
 
 // A resposta de aprovar e de iniciar: a recusa por dinheiro não é erro, vem com o motivo e os números do banco.
-export type Resposta = { ok: true } | { ok: false; motivo: string; livre_usd: number | null; teto_usd: number | null };
+// Iniciar um estudo sem nada por buscar não começa: conclui.
+export type Resposta = { ok: true; concluido?: true } | { ok: false; motivo: string; livre_usd: number | null; teto_usd: number | null };
 
 export interface FonteDaColeta {
   nivel(): Promise<Nivel>;
@@ -280,7 +281,7 @@ function lerEvento(v: unknown): Evento {
  * iniciar, o que falta gastar do OK). Com o mês já acima do limite ele não manda o comprometido. Fora do formato é erro, nunca "ok". */
 export function lerResposta(v: unknown): Resposta {
   const l = objeto(v, "resposta");
-  if (l.ok === true) return { ok: true };
+  if (l.ok === true) return l.concluido === true ? { ok: true, concluido: true } : { ok: true };
   if (l.ok !== false) return ruim("ok");
   const n = (k: string) => (Number.isFinite(paraNumero(l[k])) ? paraNumero(l[k]) : null);
   const [limite, gasto, comprometido] = [n("limite_usd"), n("gasto_do_mes_usd"), n("comprometido_usd")];
@@ -304,8 +305,12 @@ async function gravar(funcao: string, args: Linha): Promise<unknown> {
   if (error) throw new ErroDeGravacao(error.message, error.code, error.details ?? undefined);
   return data;
 }
+// Lista vazia só com a lista vazia do banco: resposta sem corpo não é lista, e o leitor de páginas a recusa.
 const emPaginas = async <T>(funcao: string, conferir: (v: unknown) => T, args?: Linha): Promise<T[]> =>
-  (await lerEmPaginas<unknown>(`coleta.${funcao}`, (de, ate) => banco().rpc(funcao, args).range(de, ate))).map(conferir);
+  (await lerEmPaginas<unknown>(`coleta.${funcao}`, async (de, ate) => {
+    const { data, error } = await banco().rpc(funcao, args).range(de, ate);
+    return { data: data ?? false, error };
+  })).map(conferir);
 
 export const coletaSupabase: FonteDaColeta = {
   async nivel() {

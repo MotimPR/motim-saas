@@ -1,6 +1,6 @@
 import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Estudo, FonteDaColeta } from "./fonteColeta";
-import { Acoes, Aviso, preencher, Tentar, useAcao, useLeitura, type Contexto } from "./pecas";
+import { Acoes, Aviso, preencher, Tentar, useAcao, useLeitura, useNaTela, type Contexto } from "./pecas";
 import { faseDo, formularioDe, formularioVazio, hojeEmSaoPaulo, marcaVazia, MAX_MARCAS, montarPedido, podeCancelar, podePedir, type Formulario, type MarcaDoPedido, type Problemas } from "./regras";
 import T from "./textos.json";
 
@@ -41,8 +41,9 @@ async function cancelarAntigo(fonte: FonteDaColeta, id: number): Promise<boolean
 type MarcaNaTela = MarcaDoPedido & { chave: number };
 
 function Formular({ ctx, inicial, troca }: { ctx: Contexto; inicial: Formulario; troca: number | null }) {
-  const { fonte, ir } = ctx;
-  const { ocupado, erro, rodar } = useAcao();
+  const { fonte, ir, recarregar } = ctx;
+  const { ocupado, erro, rodar } = useAcao({ frases: T.erros_do_pedido });
+  const naTela = useNaTela();
   const proxima = useRef(inicial.marcas.length);
   const [marcas, setMarcas] = useState<MarcaNaTela[]>(() => inicial.marcas.map((m, chave) => ({ ...m, chave })));
   const [f, setF] = useState(inicial);
@@ -76,7 +77,9 @@ function Formular({ ctx, inicial, troca }: { ctx: Contexto; inicial: Formulario;
       }
       if (troca !== null) avisos.push((await cancelarAntigo(fonte, troca)) ? T.recibos.corrigido : T.recibos.antigo_ficou);
       if (calculado) avisos.push(T.recibos.calculado);
-      ir(`/coleta/${novo}`, avisos.join(" "));
+      // Quem já saiu do formulário não é levado de volta: o estudo novo aparece na lista.
+      if (naTela.current) ir(`/coleta/${novo}`, avisos.join(" "));
+      else await recarregar();
     });
   };
 
