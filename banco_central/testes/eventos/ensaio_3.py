@@ -193,9 +193,10 @@ SEM_REPETIR = """distinct on (lower(l.item)) l.item, l.n
                 from (select clipping.nome_limpo(i.item) as item, i.n from jsonb_array_elements_text(j) with ordinality i(item, n)) l
                where l.item <> '' order by lower(l.item), l.n"""
 PROCURA_PORTA_VOZ = ("\n--        union all select 'porta_vozes_mudancas', p.id::text, to_jsonb(p) from eventos.porta_vozes_mudancas p "
-                     "where to_jsonb(p)::text ilike '%<padrão>%';")
-TROCA_PORTA_VOZ = ("--        update eventos.porta_vozes_mudancas set campos = replace(campos::text, '<achado>', 'removido')::jsonb, "
-                   "por_email = nullif(por_email, '<achado>');\n")
+                     "where to_jsonb(p)::text ilike '%<padrão>%'")
+PROCURA_EVENTOS = "\n--        union all select 'mudancas', d.id::text, to_jsonb(d) from eventos.mudancas d where d.por_email ilike '%<padrão>%';"
+TROCA = " set campos = replace(campos::text, '<achado no jsonb>', '<troca>')::jsonb"
+SEM_EMAIL = " set por_email = 'removido' where por_email = '<e-mail>';"
 LIVRE = "and m.por is not null and m.campos ? 'quem_atende')"
 M = [
     ("a conta logada fica com as tabelas", "a1", None, REVOGA_TABELA, REVOGA_TABELA.replace("authenticated, ", "")),
@@ -287,9 +288,17 @@ M = [
     ("a história do porta-voz grava sem mudança", "e1", "eventos.corrigir_porta_voz", "if v_campos <> '{}' then", "if true then"),
     ("a história do porta-voz não diz quem", "e1", "eventos.corrigir_porta_voz", QUEM, "null"),
     ("a história prende o porta-voz apagado", "e1", None, " on delete cascade", ""),
-    ("a receita da LGPD não procura na história do porta-voz", "e2", None, PROCURA_PORTA_VOZ, ";"),
-    ("a receita da LGPD deixa o nome que o porta-voz já teve", "e2", None, TROCA_PORTA_VOZ, ""),
-    ("a receita da LGPD deixa o e-mail", "e2", None, TROCA_PORTA_VOZ, TROCA_PORTA_VOZ.replace(", por_email = nullif(por_email, '<achado>')", "")),
+    ("a receita da LGPD não procura na história do porta-voz", "e2", None, PROCURA_PORTA_VOZ, ""),
+    ("a receita da LGPD não procura na história dos eventos", "e2", None, PROCURA_EVENTOS, ";"),
+    ("a receita da LGPD deixa o nome de quem conferiu", "e2", None, "when '<achado>' then 'removido' else", "when '<achado>' then conferido_por_nome else"),
+    ("a receita da LGPD anula o nome de quem conferiu", "e2", None, "when '<achado>' then 'removido' else", "when '<achado>' then null else"),
+    ("a receita da LGPD corrige outra conta", "e2", None, " where marca in (<marcas conferidas>);", " where '' not in (<marcas conferidas>);"),
+    *((f"a receita da LGPD troca em toda a {x}", "e2", None, f"eventos.{x}{TROCA} where id in (<ids conferidos>);", f"eventos.{x}{TROCA};")
+      for x in ("contas_mudancas", "porta_vozes_mudancas")),
+    ("a receita da LGPD troca em toda a contas_cargas", "e2", None, "'<achado>', 'removido') where id in (<ids conferidos>);", "'<achado>', 'removido');"),
+    ("a receita da LGPD deixa o nome que o porta-voz já teve", "e2", None, f"eventos.porta_vozes_mudancas{TROCA}", "eventos.porta_vozes_mudancas set campos = campos"),
+    *((f"a receita da LGPD deixa o e-mail na {x}", "e2", None, f"eventos.{x}{SEM_EMAIL}", f"eventos.{x} set por_email = por_email;")
+      for x in ("contas_mudancas", "porta_vozes_mudancas", "mudancas")),
     ("a carga não espera a correção nem a outra carga", "x1", ROTA, "  lock table eventos.contas in exclusive mode;\n", ""),
     ("a carga não espera a correção aberta", "x2", ROTA, "in exclusive mode", "in share update exclusive mode"),
     ("a confirmação não espera a carga", "x3", TRAVAR, " for update;", ";"),

@@ -40,20 +40,38 @@
 -- e na porta_vozes_mudancas o nome e o cargo do porta-voz, de antes e de agora. A banco_central.apagar_pessoa_lgpd não olha este esquema.
 -- A pedido da pessoa, como dono do banco, numa transação:
 --   1. Tirar o nome do arquivo da carga, ou a próxima o traz de volta.
---   2. Antes de apagar qualquer porta-voz, procurar com o <padrão> que a saas_clipping_5 explica, uma vez para cada nome e para o e-mail:
+--   2. Antes de apagar qualquer porta-voz, procurar uma vez para cada nome por que ela é conhecida, do completo ao mais curto, e para o e-mail.
+--      O <padrão> é o que a saas_clipping_5 explica, com % também no lugar de aspas, apóstrofo e barra: a busca olha o texto do jsonb, em que
+--      as aspas saem como \", e com elas no <padrão> não acharia nada, sem avisar:
 --        select 'contas' as tabela, c.marca as qual, to_jsonb(c) as linha from eventos.contas c where to_jsonb(c)::text ilike '%<padrão>%'
 --        union all select 'contas_mudancas', m.id::text, to_jsonb(m) from eventos.contas_mudancas m where to_jsonb(m)::text ilike '%<padrão>%'
 --        union all select 'contas_cargas', g.id::text, to_jsonb(g) from eventos.contas_cargas g where to_jsonb(g)::text ilike '%<padrão>%'
---        union all select 'porta_vozes_mudancas', p.id::text, to_jsonb(p) from eventos.porta_vozes_mudancas p where to_jsonb(p)::text ilike '%<padrão>%';
+--        union all select 'porta_vozes_mudancas', p.id::text, to_jsonb(p) from eventos.porta_vozes_mudancas p where to_jsonb(p)::text ilike '%<padrão>%'
+--        union all select 'mudancas', d.id::text, to_jsonb(d) from eventos.mudancas d where d.por_email ilike '%<padrão>%';
+--      Conferir as linhas uma a uma: a busca traz também o homônimo, quem tem esse nome dentro do próprio e a cidade de mesmo nome.
 --   3. O cadastro de porta-voz que é dela sai pela receita da saas_clipping_5, e a história dele sai junto, por cascata. Aquela receita só
 --      procura o nome de agora. O cadastro que já teve o nome dela aparece aqui, na porta_vozes_mudancas: se ainda é dela, com outra
 --      grafia, sai pela mesma receita; se hoje é de outra pessoa, fica, e o nome antigo não some por cascata: sai no passo 5.
---   4. Corrigir a linha de eventos.contas. A correção entra na história com o nome antigo, e por isso o passo 5 vem depois.
---   5. Trocar o texto na história, com o <achado> inteiro e escrito como está lá, uma vez para cada grafia e para o e-mail:
---        update eventos.contas_mudancas set campos = replace(campos::text, '<achado>', 'removido')::jsonb, por_email = nullif(por_email, '<achado>');
---        update eventos.porta_vozes_mudancas set campos = replace(campos::text, '<achado>', 'removido')::jsonb, por_email = nullif(por_email, '<achado>');
---        update eventos.contas_cargas set motivo = replace(motivo, '<achado>', 'removido');
---   6. Repetir o passo 2, que tem de vir vazio.
+--   4. Corrigir a conta, só nas marcas conferidas, uma vez para cada grafia, da mais longa para a mais curta, ou a curta deixa o sobrenome para
+--      trás. O <achado> é o texto como está na linha, com o apóstrofo dobrado. Quem conferiu vira 'removido', e não nulo: nulo só nesse campo a
+--      contas_conferido recusa, e nulo nos três devolveria a conta a rascunho, e a carga gravaria por cima. Quem não tem nome no cadastro
+--      confere com o e-mail, e por isso o e-mail também é uma grafia, aqui e no passo 5:
+--        update eventos.contas set quem_atende = nullif(quem_atende, '<achado>'), escopo = replace(escopo, '<achado>', 'removido'),
+--               conferido_por_nome = case conferido_por_nome when '<achado>' then 'removido' else conferido_por_nome end
+--         where marca in (<marcas conferidas>);
+--   5. O passo 4 deixou o nome antigo na história: repetir a busca do passo 2, conferir as linhas novas e trocar só nas que são dela, na mesma
+--      ordem de grafias. No jsonb, o <achado> leva \" no lugar de cada aspa e \\ no de cada barra; no motivo, vai como a pessoa o escreve.
+--      A <troca> é removido. Quando o nome é o valor inteiro, levar as aspas de fora nos dois, "Vitória" por "removido", com elas: sem elas,
+--      o "Vitória/ES" da mesma linha também mudaria. Depois do commit não há como desfazer:
+--        update eventos.contas_mudancas set campos = replace(campos::text, '<achado no jsonb>', '<troca>')::jsonb where id in (<ids conferidos>);
+--        update eventos.porta_vozes_mudancas set campos = replace(campos::text, '<achado no jsonb>', '<troca>')::jsonb where id in (<ids conferidos>);
+--        update eventos.contas_cargas set motivo = replace(motivo, '<achado>', 'removido') where id in (<ids conferidos>);
+--   6. Tirar o e-mail de quem mudou, também da história dos eventos, que é da saas_eventos_1. Vira 'removido', porque nulo quer dizer que não foi
+--      uma pessoa. Os uuids em por e conferido_por ficam: são a chave do cadastro de acesso, e sozinhos não dizem quem é:
+--        update eventos.contas_mudancas set por_email = 'removido' where por_email = '<e-mail>';
+--        update eventos.porta_vozes_mudancas set por_email = 'removido' where por_email = '<e-mail>';
+--        update eventos.mudancas set por_email = 'removido' where por_email = '<e-mail>';
+--   7. Antes do commit, reler as linhas trocadas e repetir o passo 2: só pode sobrar linha que a conferência disse não ser dela.
 --
 -- Quem lê e quem escreve: anon, nada; authenticated, só execute nas rotas, que recusam com 42501 quem não é membro; service_role, a
 -- entrada no esquema e o execute na carregar_contas. Ninguém tem privilégio de tabela.

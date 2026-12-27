@@ -378,30 +378,75 @@ do $c$ declare f text := ''; s text; a text; b text; h text := $q$select string_
   perform teste.anota('e1', f);
 end $c$;
 
--- e2: a receita da LGPD, lida do cabeçalho da migração (teste.receita), acha a pessoa nas quatro tabelas, também no nome que um porta-voz já teve,
--- e no fim não sobra nada dela, nem o e-mail, e o que é de outra pessoa fica
-do $c$ declare f text := ''; s text; r text[] := teste.receita(); a text; x text; i int; n bigint; begin perform teste.zera();
-  perform teste.carrega(jsonb_build_array(teste.linha(1, '{"quem_atende": "Zélia Exemplo", "escopo": "Falar com Zélia Exemplo"}'), teste.linha(2, '{}', '{"saida": "Pedido de Zélia Exemplo"}')));
-  perform teste.muda(1, '{"escopo": "Não cobre eventos"}', 'bia@motim.cc');
-  a := teste.faz('ana@motim.cc', $q$select clipping.incluir_porta_voz('conta-1', 'Zélia Exemplo', 'CEO')$q$);
+-- e2: a receita da LGPD, lida do cabeçalho da migração (teste.receita), com o que ela manda conferir feito aqui. A pessoa é a dona do bia@motim.cc:
+-- tem aspas no nome, aparece também só como Zélia, já foi porta-voz com outro nome, conferiu antes de ter nome no cadastro e incluiu um evento.
+-- No fim não sobra nada dela, e ficam inteiros a homônima, Zélia Exemplo Souza, também chamada só de Zélia, e a cidade Zélia/ES, na mesma linha da história.
+create function teste.busca(p_padrao text) returns table (tabela text, qual text, linha text) language plpgsql as $$
+begin
+  return query execute 'select t.tabela, t.qual, t.linha::text from (' || replace((teste.receita())[1], '<padrão>', p_padrao) || ') t';
+end $$;
+do $c$ declare f text := ''; s text; r text[] := teste.receita(); a text; x text; i int; v_ids text; v_homonima text; v_linhas text;
+  v_nome text := 'Zélia "Zezé" Exemplo'; v_grafias text[] := array[v_nome, 'bia@motim.cc', 'Zélia'];
+  v_tabelas text[] := '{contas_mudancas,porta_vozes_mudancas,contas_cargas}';
+begin perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1, jsonb_build_object('quem_atende', v_nome, 'escopo', 'Falar com ' || v_nome)),
+    teste.linha(2, '{}', jsonb_build_object('saida', 'Pedido de ' || v_nome || ', a Zélia')), teste.linha(3, '{"quem_atende": "Zélia Exemplo Souza", "escopo": "Falar com Zélia Exemplo Souza"}'),
+    teste.linha(4, '{}', '{"saida": "Pedido de Zélia Exemplo Souza"}')));
+  perform teste.muda(1, '{"renovacao": "2027-06-01"}', 'bia@motim.cc');  -- ainda sem nome no cadastro: confere com o e-mail
+  update auth.identities j set identity_data = j.identity_data || jsonb_build_object('full_name', v_nome) from auth.users u where u.id = j.user_id and u.email = 'bia@motim.cc';
+  perform teste.muda(1, '{"quem_atende": "Zélia", "cidades": ["Zélia/ES"]}', 'bia@motim.cc');
+  perform teste.muda(3, '{"quem_atende": "Zélia"}');
+  a := teste.faz('ana@motim.cc', format('select clipping.incluir_porta_voz(%L, %L, %L)', 'conta-1', v_nome, 'CEO'));
   perform teste.faz('bia@motim.cc', format('select eventos.corrigir_porta_voz(%s, %L, %L, true)', a, 'Outra Pessoa', 'CEO'));
-  perform teste.faz('ana@motim.cc', $q$select clipping.incluir_porta_voz('conta-1', 'Zélia Exemplo', 'CTO')$q$);
-  execute 'select string_agg(distinct t.tabela, '','') from (' || replace(r[1], '<padrão>', 'Z_lia%Exemplo') || ') t' into s;
-  f := f || teste.v(s = 'contas,contas_cargas,contas_mudancas,porta_vozes_mudancas', 'a busca achou em: ' || s);
-  select count(*) into n from eventos.contas_mudancas;
-  delete from clipping.porta_vozes p where p.nome ilike 'Z_lia%Exemplo';
-  update eventos.contas set quem_atende = null, conferido_por_nome = case when conferido_por_nome is not null then 'removido' end where marca = 'conta-1';
-  foreach x in array array['Zélia Exemplo', 'bia@motim.cc'] loop
-    for i in 2..cardinality(r) loop
-      execute replace(r[i], '<achado>', x);
+  perform teste.faz('ana@motim.cc', format('select clipping.incluir_porta_voz(%L, %L, %L)', 'conta-1', v_nome, 'CTO'));
+  a := teste.faz('ana@motim.cc', $q$select clipping.incluir_porta_voz('conta-3', 'Zélia Exemplo Souza', 'CEO')$q$);
+  perform teste.faz('ana@motim.cc', format('select eventos.corrigir_porta_voz(%s, %L, %L, true)', a, 'Zélia', 'CEO'));
+  s := teste.inclui('{"nome": "Evento Alfa"}', 'bia@motim.cc');
+  f := f || teste.v(s ~ '^\d+$' and teste.conferida(1) = v_nome and exists (select 1 from eventos.contas_mudancas m where m.campos #>> '{conferido_por_nome,para}' = 'bia@motim.cc'),
+                    'o preparo: ' || s || ' ' || teste.conferida(1));
+  -- O passo 2: a busca acha a pessoa em todo lugar
+  select string_agg(distinct b.tabela, ',' order by b.tabela) into s from teste.busca('Z_lia%Zez_%Exemplo') b;
+  f := f || teste.v(s = 'contas,contas_cargas,contas_mudancas,porta_vozes_mudancas', 'pelo nome, a busca achou em: ' || coalesce(s, 'nada'));
+  select string_agg(distinct b.tabela, ',' order by b.tabela) into s from teste.busca('bia@motim.cc') b;
+  f := f || teste.v(s = 'contas_mudancas,mudancas,porta_vozes_mudancas', 'pelo e-mail, a busca achou em: ' || coalesce(s, 'nada'));
+  select string_agg(b.tabela || ' ' || b.linha, ' | ' order by b.tabela, b.qual) into v_homonima from teste.busca('Z_lia%Souza') b;
+  select string_agg(l.id, ',' order by l.id) into v_linhas from (select 'c' || m.id from eventos.contas_mudancas m union all select 'p' || p.id from eventos.porta_vozes_mudancas p
+    union all select 'g' || g.id from eventos.contas_cargas g) l(id);
+  begin
+    delete from clipping.porta_vozes p where p.nome = v_nome;
+    foreach x in array v_grafias loop
+      execute replace(replace(r[2], '<achado>', x), '<marcas conferidas>', quote_literal('conta-1'));
     end loop;
-  end loop;
-  foreach x in array array['Z_lia%Exemplo', 'bia@motim.cc'] loop
-    execute 'select string_agg(t.tabela || '' '' || t.linha, '' | '') from (' || replace(r[1], '<padrão>', x) || ') t' into s;
-    f := f || teste.v(s is null, 'sobrou: ' || s);
-  end loop;
-  f := f || teste.v((select count(*) from eventos.contas_mudancas) = n + 1 and (select string_agg(p.nome, ',') from clipping.porta_vozes p) = 'Outra Pessoa'
-                    and (select jsonb_agg(m.campos) from eventos.porta_vozes_mudancas m) = '[{"nome": {"de": "removido", "para": "Outra Pessoa"}}]', 'a receita levou o que é de outra pessoa');
+    foreach x in array v_grafias loop
+      for i in 1..3 loop
+        -- A conferência: tudo o que a busca traz, menos a homônima
+        select coalesce(string_agg(b.qual, ','), '0') into v_ids from teste.busca('%') b where b.tabela = v_tabelas[i] and b.linha ~ 'Zélia|bia@motim.cc' and b.linha not like '%Souza%';
+        s := case x when v_nome then 'Zélia \"Zezé\" Exemplo' else '"' || x || '"' end;
+        execute replace(replace(replace(replace(r[i + 2], '<achado no jsonb>', s), '<troca>', case x when v_nome then 'removido' else '"removido"' end), '<achado>', x), '<ids conferidos>', v_ids);
+      end loop;
+    end loop;
+    for i in 6..cardinality(r) loop
+      execute replace(r[i], '<e-mail>', 'bia@motim.cc');
+    end loop;
+  exception when others then
+    f := f || ' a receita parou: ' || sqlerrm;
+  end;
+  -- O passo 7
+  select string_agg(b.tabela || ' ' || b.linha, ' | ') into s from (select * from teste.busca('Z_lia%Zez_') union all select * from teste.busca('bia@motim.cc') union all
+    select * from teste.busca('Z_lia') z where z.linha not like '%Souza%' and replace(z.linha, 'Zélia/ES', '') ilike '%Z_lia%') b;
+  f := f || teste.v(s is null, 'sobrou: ' || s);
+  select string_agg(b.tabela || ' ' || b.linha, ' | ' order by b.tabela, b.qual) into s from teste.busca('Z_lia%Souza') b;
+  f := f || teste.v(s = v_homonima, 'a homônima mudou: ' || coalesce(s, 'sumiu'));
+  select jsonb_agg(m.campos - 'conferido_em')::text into s from eventos.contas_mudancas m where m.campos ? 'cidades';
+  f := f || teste.v(s::jsonb = '[{"cidades": {"de": ["Recife/PE", "São Paulo/SP"], "para": ["Zélia/ES"]}, "quem_atende": {"de": "removido", "para": "removido"}, "conferido_por_nome": {"de": "removido", "para": "removido"}}]',
+                    'a linha da cidade: ' || coalesce(s, 'sumiu'));
+  select string_agg(g.motivo, ' | ' order by g.id) into s from eventos.contas_cargas g where g.motivo is not null;
+  f := f || teste.v(s = 'Pedido de removido, a removido | Pedido de Zélia Exemplo Souza', 'os motivos: ' || coalesce(s, 'sumiram'));
+  f := f || teste.v(exists (select 1 from eventos.contas c where c.marca = 'conta-1' and c.quem_atende is null and c.conferido_por_nome = 'removido' and c.conferido_por is not null
+                             and c.escopo = 'Falar com removido' and c.cidades = '{Zélia/ES}'), 'a conta não ficou como a receita diz');
+  select string_agg(l.id, ',' order by l.id) into s from (select 'c' || m.id from eventos.contas_mudancas m union all select 'p' || p.id from eventos.porta_vozes_mudancas p
+    union all select 'g' || g.id from eventos.contas_cargas g) l(id) where l.id = any (string_to_array(v_linhas, ','));
+  f := f || teste.v(s = v_linhas and (select string_agg(p.nome, ',' order by p.nome) from clipping.porta_vozes p) = 'Outra Pessoa,Zélia', 'a receita apagou linha: ' || coalesce(s, 'todas'));
   perform teste.anota('e2', f);
 end $c$;
 

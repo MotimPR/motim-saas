@@ -322,7 +322,7 @@ python -m motim_crawler.contas carregar --contas ... --atendimento ... --gravar 
 - **Arquivo ambíguo para a carga antes do banco**, com código 2: chave ou coluna repetida, marca ou nome repetido, e a linha do atendimento que serviria a duas contas (a marca de uma igual ao nome da outra).
 - **Tempo:** a API corta em 8 s o comando sem limite próprio, e a rota tem o dela, de 45 s. O banco desfaz a tentativa que passa disso, com `57014`, e o programa tenta 3 vezes. Se todas falharem, ele sai com código 3, porque não separa esse caso da resposta que se perdeu: confira com `--no-banco`, e divida o arquivo das contas se preciso.
 - **O relatório traz nome de conta:** o programa não roda no GitHub Actions. Código 1 é falha sem nada gravado, e a conta que o banco recusou na hora de gravar sai no relatório; código 3, falha que pode ter gravado: confira com `--no-banco`.
-- **Pedido de exclusão de dado pessoal:** a receita está no cabeçalho da migração, e o ensaio a segue. Ela procura também o nome que um porta-voz já teve, que a receita da `saas_clipping_5` não acha.
+- **Pedido de exclusão de dado pessoal:** a receita está no cabeçalho da migração, e o ensaio a segue. Uma pessoa confere cada linha achada antes da troca, porque a busca traz também o homônimo. Ela procura também o nome que um porta-voz já teve, que a receita da `saas_clipping_5` não acha.
 - **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
 
 ```bash

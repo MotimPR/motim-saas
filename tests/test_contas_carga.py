@@ -213,7 +213,7 @@ def test_uma_linha_do_atendimento_nao_serve_a_duas_contas(tmp_path):
     """A marca de uma é o nome da outra: quem atende uma iria para as duas, sem aviso."""
     contas = [{"marca": "alfa", "nome": "Alfa Brasil", "saida": None}, {"marca": "alfa-educa", "nome": "Alfa", "saida": None}]
     codigo, _, erro = _rodar(tmp_path, "--gravar", contas=contas, atendimento="conta;quem atende\nAlfa;Pessoa A\n")
-    assert codigo == 2 and "contas.json, conta 2: a linha dela na lista do atendimento já serviu a outra conta" in erro
+    assert codigo == 2 and "contas.json, conta 2: a linha Alfa da lista do atendimento já serviu a outra conta" in erro
     banco = BancoFalso([{}, {}])
     codigo, _, _ = _rodar(tmp_path, "--no-banco", contas=contas, atendimento="conta;quem atende\nAlfa Brasil;Pessoa A\nalfa-educa;Pessoa B\n", banco=banco)
     assert codigo == 0 and [c["perfil"]["quem_atende"] for c in banco.pedidos[0]["p_contas"]] == ["Pessoa A", "Pessoa B"]
@@ -235,6 +235,7 @@ def test_conta_sem_dizer_se_saiu_para_a_carga(tmp_path):
     ("[]", ATENDIMENTO, "contas.json: esperava uma lista"),
     ([ALFA], "conta,quem atende\nConta Alfa,Pessoa A\n", "faltam as colunas"),
     ([ALFA], "conta;quem atende;quem atende\nConta Alfa;Pessoa A;Pessoa B\n", "atendimento.csv: coluna repetida"),
+    ([ALFA], "conta;quem atende;;conta\nConta Alfa;Pessoa A;;Conta Beta\n", "atendimento.csv: coluna repetida"),
     ([ALFA], 'conta;quem atende\nConta Alfa;"Pessoa A\nConta Beta;Pessoa B"\n', "linha 3: quebra de linha dentro do campo"),
     ([ALFA], "conta;quem atende\nConta Alfa\n", "linha 2: sem conta ou com número de colunas errado"),
     ([ALFA], "conta;quem atende\n;Pessoa A\n", "linha 2: sem conta"),
@@ -257,6 +258,36 @@ def test_arquivo_que_nao_existe_e_argumento_errado(tmp_path, capsys):
     assert main(["carregar", "--contas", str(tmp_path / "x.json"), "--atendimento", str(tmp_path / "x.csv")], ambiente={}, erro=erro) == 2
     assert "x.csv: não deu para ler o arquivo (FileNotFoundError)" in erro.getvalue()
     assert main(["carregar"]) == 2 and main(["--help"]) == 0
+
+
+@pytest.mark.parametrize("atendimento", ["conta;quem atende;;\nConta Alfa;Pessoa A;;\n", "conta;quem atende; ;\nConta Alfa;Pessoa A\n",
+                                         "conta;quem atende\nConta Alfa;Pessoa A;;\n"])
+def test_colunas_vazias_do_excel_nao_param_a_carga(tmp_path, atendimento):
+    banco = BancoFalso([{}])
+    codigo, _, _ = _rodar(tmp_path, "--no-banco", contas=[ALFA], atendimento=atendimento, banco=banco)
+    assert codigo == 0 and banco.pedidos[0]["p_contas"][0]["perfil"]["quem_atende"] == "Pessoa A"
+
+
+@pytest.mark.parametrize("quebra, codigo, aviso", [("simulação no banco", 1, "nada foi gravado"), ("gravado, igual", 3, "pode ter sido gravada"), (None, 3, "pode ter sido gravada")])
+def test_saida_que_fecha_diz_se_pode_ter_gravado(tmp_path, quebra, codigo, aviso):
+    """Cano fechado ou disco cheio: ao escrever, ou só no fim, ao esvaziar o que ficou na memória."""
+    class Saida(io.StringIO):
+        def write(self, texto):
+            if quebra and quebra in texto:
+                raise BrokenPipeError("cano fechado")
+            return super().write(texto)
+
+        def flush(self):
+            if quebra is None:
+                raise BrokenPipeError("cano fechado")
+
+    (tmp_path / "c.json").write_text(json.dumps([BETA]), encoding="utf-8")
+    (tmp_path / "a.csv").write_text("conta;quem atende\n", encoding="utf-8")
+    saida, erro = Saida(), io.StringIO()
+    achado = main(["carregar", "--contas", str(tmp_path / "c.json"), "--atendimento", str(tmp_path / "a.csv"), "--gravar"], ambiente=AMBIENTE, saida=saida, erro=erro,
+                  transporte=BancoFalso([{}], [{}], [{"em": "igual"}]), dormir=lambda s: None)
+    assert achado == codigo and aviso in erro.getvalue()
+    assert saida.closed  # aberta, o Python tentaria esvaziar de novo ao terminar, e o código viraria 120
 
 
 def test_nome_que_a_saida_nao_sabe_escrever_nao_derruba_a_carga(tmp_path):

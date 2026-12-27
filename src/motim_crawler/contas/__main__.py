@@ -24,6 +24,7 @@ tentativas gravou; 7 ambiente.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import json
 import os
@@ -94,12 +95,13 @@ def _ler_atendimento(caminho: Path) -> dict[str, tuple[str, str]]:
         colunas = leitor.fieldnames or []
         if not {"conta", "quem atende"} <= set(colunas):
             raise ErroArquivo(f"{caminho.name}: faltam as colunas conta e quem atende, separadas por ponto e vírgula")
-        if len(set(colunas)) < len(colunas):
+        com_nome = [c for c in colunas if c.strip()]  # o Excel salva também as colunas vazias do fim
+        if len(set(com_nome)) < len(com_nome):
             raise ErroArquivo(f"{caminho.name}: coluna repetida")
         lista: dict[str, tuple[str, str]] = {}
         for linha in leitor:
             conta, pessoa = linha["conta"], linha["quem atende"]
-            if None in linha or not _chave(conta or "") or pessoa is None:
+            if any(linha.get(None, ())) or not _chave(conta or "") or pessoa is None:
                 raise ErroArquivo(f"{caminho.name}, linha {leitor.line_num}: sem conta ou com número de colunas errado")
             if len((conta + pessoa).splitlines()) > 1:
                 raise ErroArquivo(f"{caminho.name}, linha {leitor.line_num}: quebra de linha dentro do campo. Confira as aspas")
@@ -149,7 +151,7 @@ def ler(caminho_contas: Path, caminho_atendimento: Path, saida: TextIO) -> list[
         if len(achadas) > 1:
             raise ErroArquivo(f"{caminho.name}, conta {n}: duas linhas na lista do atendimento, uma pela marca e outra pelo nome")
         if achadas & usadas:
-            raise ErroArquivo(f"{caminho.name}, conta {n}: a linha dela na lista do atendimento já serviu a outra conta. "
+            raise ErroArquivo(f"{caminho.name}, conta {n}: a linha {atendimento[min(achadas)][0]} da lista do atendimento já serviu a outra conta. "
                               "Use na lista a marca de uma e o nome da outra")
         usadas |= achadas
         for chave in achadas:
@@ -246,7 +248,11 @@ def _carregar(args: argparse.Namespace, ambiente: Mapping[str, str], transporte:
             if any(c["em"] in ("nova", "atualizada", "com_erro") for c in api.carregar(contas, False)["contas"]):
                 raise ErroApi("conferência: a mesma carga ainda teria o que gravar")
             print("conferido: a mesma carga de novo não muda nada", file=saida)
-    except ErroApi as exc:
+        saida.flush()
+    except (ErroApi, OSError) as exc:  # OSError: a saída fechou ou o disco encheu, e o relatório não saiu inteiro
+        if isinstance(exc, OSError):
+            with contextlib.suppress(OSError):
+                saida.close()  # senão o Python tenta de novo ao terminar, falha, e troca o código por 120
         print(f"erro: {exc}", file=erro)
         print("a carga pode ter sido gravada. Confira com --no-banco" if pediu else "nada foi gravado", file=erro)
         return SAIDA_GRAVOU_OU_NAO_SE_SABE if pediu else SAIDA_FALHA
