@@ -391,8 +391,9 @@ do $c$ declare f text := ''; s text; r text[] := teste.receita(); a text; x text
 begin perform teste.zera();
   perform teste.carrega(jsonb_build_array(teste.linha(1, jsonb_build_object('quem_atende', v_nome, 'escopo', 'Falar com ' || v_nome)),
     teste.linha(2, '{}', jsonb_build_object('saida', 'Pedido de ' || v_nome || ', a Zélia')), teste.linha(3, '{"quem_atende": "Zélia Exemplo Souza", "escopo": "Falar com Zélia Exemplo Souza"}'),
-    teste.linha(4, '{}', '{"saida": "Pedido de Zélia Exemplo Souza"}')));
-  perform teste.muda(1, '{"renovacao": "2027-06-01"}', 'bia@motim.cc');  -- ainda sem nome no cadastro: confere com o e-mail
+    teste.linha(4, '{}', '{"saida": "Pedido de Zélia Exemplo Souza"}'), teste.linha(5)));
+  perform teste.muda(1, '{"renovacao": "2027-06-01"}', 'bia@motim.cc');  -- ainda sem nome no cadastro: confere com o e-mail, e a conta 5 fica assim
+  perform teste.confere(5, 'bia@motim.cc');
   update auth.identities j set identity_data = j.identity_data || jsonb_build_object('full_name', v_nome) from auth.users u where u.id = j.user_id and u.email = 'bia@motim.cc';
   perform teste.muda(1, '{"quem_atende": "Zélia", "cidades": ["Zélia/ES"]}', 'bia@motim.cc');
   perform teste.muda(3, '{"quem_atende": "Zélia"}');
@@ -402,20 +403,21 @@ begin perform teste.zera();
   a := teste.faz('ana@motim.cc', $q$select clipping.incluir_porta_voz('conta-3', 'Zélia Exemplo Souza', 'CEO')$q$);
   perform teste.faz('ana@motim.cc', format('select eventos.corrigir_porta_voz(%s, %L, %L, true)', a, 'Zélia', 'CEO'));
   s := teste.inclui('{"nome": "Evento Alfa"}', 'bia@motim.cc');
-  f := f || teste.v(s ~ '^\d+$' and teste.conferida(1) = v_nome and exists (select 1 from eventos.contas_mudancas m where m.campos #>> '{conferido_por_nome,para}' = 'bia@motim.cc'),
-                    'o preparo: ' || s || ' ' || teste.conferida(1));
+  f := f || teste.v(s ~ '^\d+$' and teste.conferida(1) = v_nome and teste.conferida(5) = 'bia@motim.cc'
+                    and (select count(*) from eventos.contas_mudancas m where m.campos #>> '{conferido_por_nome,para}' = 'bia@motim.cc') = 2,
+                    'o preparo: ' || s || ' ' || teste.conferida(1) || ' ' || teste.conferida(5));
   -- O passo 2: a busca acha a pessoa em todo lugar
   select string_agg(distinct b.tabela, ',' order by b.tabela) into s from teste.busca('Z_lia%Zez_%Exemplo') b;
   f := f || teste.v(s = 'contas,contas_cargas,contas_mudancas,porta_vozes_mudancas', 'pelo nome, a busca achou em: ' || coalesce(s, 'nada'));
   select string_agg(distinct b.tabela, ',' order by b.tabela) into s from teste.busca('bia@motim.cc') b;
-  f := f || teste.v(s = 'contas_mudancas,mudancas,porta_vozes_mudancas', 'pelo e-mail, a busca achou em: ' || coalesce(s, 'nada'));
+  f := f || teste.v(s = 'contas,contas_mudancas,mudancas,porta_vozes_mudancas', 'pelo e-mail, a busca achou em: ' || coalesce(s, 'nada'));
   select string_agg(b.tabela || ' ' || b.linha, ' | ' order by b.tabela, b.qual) into v_homonima from teste.busca('Z_lia%Souza') b;
   select string_agg(l.id, ',' order by l.id) into v_linhas from (select 'c' || m.id from eventos.contas_mudancas m union all select 'p' || p.id from eventos.porta_vozes_mudancas p
     union all select 'g' || g.id from eventos.contas_cargas g) l(id);
   begin
     delete from clipping.porta_vozes p where p.nome = v_nome;
     foreach x in array v_grafias loop
-      execute replace(replace(r[2], '<achado>', x), '<marcas conferidas>', quote_literal('conta-1'));
+      execute replace(replace(r[2], '<achado>', x), '<marcas conferidas>', $q$'conta-1', 'conta-5'$q$);
     end loop;
     foreach x in array v_grafias loop
       for i in 1..3 loop
@@ -444,6 +446,7 @@ begin perform teste.zera();
   f := f || teste.v(s = 'Pedido de removido, a removido | Pedido de Zélia Exemplo Souza', 'os motivos: ' || coalesce(s, 'sumiram'));
   f := f || teste.v(exists (select 1 from eventos.contas c where c.marca = 'conta-1' and c.quem_atende is null and c.conferido_por_nome = 'removido' and c.conferido_por is not null
                              and c.escopo = 'Falar com removido' and c.cidades = '{Zélia/ES}'), 'a conta não ficou como a receita diz');
+  f := f || teste.v(teste.conferida(5) = 'removido' and teste.perfil(5) ->> 'quem_atende' = 'Pessoa A', 'a conta conferida pelo e-mail: ' || teste.conferida(5) || ' ' || teste.perfil(5)::text);
   select string_agg(l.id, ',' order by l.id) into s from (select 'c' || m.id from eventos.contas_mudancas m union all select 'p' || p.id from eventos.porta_vozes_mudancas p
     union all select 'g' || g.id from eventos.contas_cargas g) l(id) where l.id = any (string_to_array(v_linhas, ','));
   f := f || teste.v(s = v_linhas and (select string_agg(p.nome, ',' order by p.nome) from clipping.porta_vozes p) = 'Outra Pessoa,Zélia', 'a receita apagou linha: ' || coalesce(s, 'todas'));
