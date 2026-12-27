@@ -10,8 +10,9 @@
 --        ilegível. Se era a prova da tela e o lote não trouxe outra, a tela passa para outra que siga guardada e o sinal
 --        conta como não visto, mesmo que a carga anterior seja do mesmo dia. Sem outra, encerra nesta carga;
 --     2. depois de juntar duas contas, a mesma vaga pode ter dois sinais: ela atualiza o que pode ser atualizado e, desses,
---        o que guarda a decisão de uma pessoa (enviado, em acompanhar, ou que estava em acompanhar ao sair de vigor). Sem
---        decisão em nenhum, o que está em vigor. Não mais o mais antigo;
+--        o que guarda o trabalho de uma pessoa (o enviado; depois, o que está ou estava em acompanhar e o que tem rascunho).
+--        Sem isso em nenhum, o que está em vigor. Não mais o mais antigo. E a vaga de um sinal que uma pessoa excluiu
+--        continua sendo dele: não vira prova de outro sinal da conta com o mesmo título;
 --     3. o endereço guardado no sinal acompanha o endereço de onde a vaga da tela veio no lote, também quando o link é o
 --        mesmo: é por ele que a s16_decide_ligacao tira o sinal de vigor na hora da recusa;
 --     4. a vaga que volta num lote já vencido não apaga mais o dia em que o sinal encerrou: um lote antigo que chegue depois
@@ -167,13 +168,18 @@ begin
        and (g.chave_dedup = v_chave or e.data_lida is not null
             or (s10_nome_chave(g.detalhes ->> 'titulo') = r.titulo_chave and s10_nome_chave(g.detalhes ->> 'cidade') = r.cidade_chave
                 and (g.detalhes ->> 'uf' <> r.uf) is not true and abs(g.data - coalesce(r.publicada::date, v_lido)) <= 90))
-     -- Depois de juntar duas contas, a mesma vaga pode ter dois sinais. Entre os que são dela, fica o que ela pode atualizar
-     -- (sem a prova excluída e sem o descarte de uma pessoa); desses, o que guarda a decisão de uma pessoa (enviado, em
-     -- acompanhar, ou que estava em acompanhar ao sair de vigor): o outro sai de vigor quando a leitura for completa, e o
-     -- que já foi tratado não reaparece como novo. Sem decisão em nenhum, o que está em vigor.
-     order by g.excluido_em is null desc, (g.chave_dedup = v_chave or e.data_lida is not null) desc,
-              (e.prova_excluida is true or g.situacao = 'descartado'),
-              (g.situacao in ('enviado', 'acompanhar') or g.detalhes ? 'acompanhava') desc,
+     -- Depois de juntar duas contas, a mesma vaga pode ter dois sinais. Primeiro os que são dela, mesmo que uma pessoa tenha
+     -- excluído: a vaga não passa para um vizinho de mesmo título. Desses, o que ela pode atualizar: sem a prova excluída, sem o
+     -- descarte de uma pessoa e sem uma leitura mais nova que este lote já o ter encerrado. Depois, o que guarda o trabalho de
+     -- uma pessoa: o outro sai de vigor quando a leitura for completa, e o que já foi tratado não reaparece como novo. O
+     -- enviado vem antes de todos: a empresa já foi abordada por esta vaga. Em seguida, sem diferença entre eles, quem está ou
+     -- estava em acompanhar e quem tem rascunho, de qualquer situação: o cortado também guarda o texto e o porquê do corte.
+     -- No empate, o que está em vigor.
+     order by (g.chave_dedup = v_chave or e.data_lida is not null) desc, g.excluido_em is null desc,
+              (e.prova_excluida is true or g.situacao = 'descartado' or (v_lido < (g.detalhes ->> 'encerrada_em')::date) is true),
+              (g.situacao = 'enviado') desc,
+              (g.situacao = 'acompanhar' or g.detalhes ? 'acompanhava'
+               or exists (select 1 from sinal_rascunhos w where w.sinal_id = g.id and w.excluido_em is null)) desc,
               (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id
      limit 1;
     v_id := s.id;

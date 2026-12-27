@@ -289,8 +289,13 @@ TROCA = " and g.situacao <> 'descartado'\n     and (g.detalhes ->> 'ultima_vez_v
 SEM = "and g.excluido_em is null and g.situacao not in ('descartado', 'expirado') and g.valido_ate >= v_hoje\n"
 DA_CONTA = "on l.empresa_id = p.empresa_id and l.fonte = x.fonte and l.situacao = 'confirmada' and l.excluido_em is null\n"
 NUMERO = "case when e.fonte = 'portal_solides' then regexp_replace(e.url, '^.*/', '') end"
-DECISAO = "(g.situacao in ('enviado', 'acompanhar') or g.detalhes ? 'acompanhava') desc,"
-ORDEM = "(e.prova_excluida is true or g.situacao = 'descartado'),\n              " + DECISAO + "\n              (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id"
+DELA = "(g.chave_dedup = v_chave or e.data_lida is not null) desc, g.excluido_em is null desc,\n"
+BARRADO = "(e.prova_excluida is true or g.situacao = 'descartado' or (v_lido < (g.detalhes ->> 'encerrada_em')::date) is true),"
+ENVIADO = "(g.situacao = 'enviado') desc,"
+RASCUNHO = "\n               or exists (select 1 from sinal_rascunhos w where w.sinal_id = g.id and w.excluido_em is null)"
+DECISAO = "(g.situacao = 'acompanhar' or g.detalhes ? 'acompanhava'" + RASCUNHO + ") desc,"
+PULA = "\n              "
+ORDEM = BARRADO + PULA + ENVIADO + PULA + DECISAO + PULA + "(g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id"
 FORA = "jsonb_build_object('encerrada_em', v_lido)\n   where g.id = any (v_fim) and g.excluido_em is null and g.situacao <> 'descartado' and not g.detalhes ? 'encerrada_em';"
 TRAVA_DA_ROTINA = "  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('s16_carga', 0));\n"
 EXPIRA = "set detalhes = case when situacao = 'acompanhar' and jsonb_typeof(detalhes) = 'object' then"
@@ -500,13 +505,27 @@ M = [
     ("depois da junção, a vaga é do sinal descartado", "j3", ORDEM, ORDEM.replace(" or g.situacao = 'descartado'", "")),
     ("depois da junção, a vaga é do sinal que a rotina venceu", "j4", ORDEM, ORDEM.replace("g.situacao = 'expirado' or ", "")),
     ("depois da junção, a vaga é do sinal vencido", "j4", ORDEM, ORDEM.replace(" or g.valido_ate < v_hoje", "")),
-    ("depois da junção, a vaga é do sinal em vigor e não do que tem a decisão", "j7", DECISAO + "\n              ", ""),
-    ("depois da junção, o enviado não conta como decisão", "j7", DECISAO, DECISAO.replace("'enviado', ", "")),
-    ("depois da junção, o acompanhar não conta como decisão", "j7", DECISAO, DECISAO.replace(", 'acompanhar'", "")),
+    ("depois da junção, a vaga é do sinal em vigor e não do que tem a decisão", "j7", ENVIADO + PULA + DECISAO + PULA, ""),
+    ("depois da junção, o enviado não conta como decisão", "j7", ENVIADO + PULA, ""),
+    ("depois da junção, o enviado fica por último", "j7", ENVIADO, ENVIADO.replace(" desc", "")),
+    ("depois da junção, o acompanhar não conta como decisão", "j7", DECISAO, DECISAO.replace("g.situacao = 'acompanhar' or ", "")),
     ("depois da junção, a marca do acompanhar não conta como decisão", "j7", DECISAO, DECISAO.replace(" or g.detalhes ? 'acompanhava'", "")),
     ("depois da junção, quem tem a decisão fica por último", "j7", DECISAO, DECISAO.replace(") desc,", "),")),
-    ("depois da junção, a decisão vale mais que poder atualizar", "j7", ORDEM,
-     DECISAO + "\n              (e.prova_excluida is true or g.situacao = 'descartado'),\n              (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id"),
+    ("depois da junção, a decisão vale mais que poder atualizar", "j7", ORDEM, ORDEM.replace(BARRADO + PULA, "").replace(DECISAO, DECISAO + PULA + BARRADO)),
+    ("depois da junção, o rascunho não conta como decisão", "j8", DECISAO, DECISAO.replace(RASCUNHO, "")),
+    ("depois da junção, o rascunho não conta, com os dois em vigor", "j9", DECISAO, DECISAO.replace(RASCUNHO, "")),
+    ("depois da junção, só o rascunho aprovado conta", "j8", DECISAO, DECISAO.replace("w.excluido_em is null", "w.excluido_em is null and w.status = 'aprovado'")),
+    ("depois da junção, o rascunho excluído conta", "j8", DECISAO, DECISAO.replace(" and w.excluido_em is null", "")),
+    ("depois da junção, o rascunho de outro sinal conta", "j8", DECISAO, DECISAO.replace("w.sinal_id = g.id and ", "")),
+    ("depois da junção, o enviado vale o mesmo que o rascunho", "j8", ENVIADO + PULA + DECISAO, DECISAO.replace("g.situacao = 'acompanhar'", "g.situacao in ('enviado', 'acompanhar')")),
+    ("depois da junção, o enviado vale o mesmo, com os dois em vigor", "j9", ENVIADO + PULA + DECISAO, DECISAO.replace("g.situacao = 'acompanhar'", "g.situacao in ('enviado', 'acompanhar')")),
+    ("depois da junção, o sinal excluído fica com a vaga", "j8", DELA, DELA.replace(" g.excluido_em is null desc,", "")),
+    ("quem nunca encerrou perde para quem já encerrou", "j8", BARRADO, BARRADO.replace("(v_lido < (g.detalhes ->> 'encerrada_em')::date) is true", "v_lido < (g.detalhes ->> 'encerrada_em')::date")),
+    ("o lote atrasado escolhe o sinal que não pode atualizar", "ja", BARRADO, BARRADO.replace(" or (v_lido < (g.detalhes ->> 'encerrada_em')::date) is true", "")),
+    ("a vaga do excluído vira prova do vizinho", "eg", DELA, "g.excluido_em is null desc, (g.chave_dedup = v_chave or e.data_lida is not null) desc,\n"),
+    ("quem a rotina venceu não guarda o dia da leitura completa", "eh", FORA, FORA.replace("<> 'descartado'", "not in ('descartado', 'expirado')")),
+    ("a troca da prova excluída mexe no sinal excluído", "qb", SEM, SEM.replace("and g.excluido_em is null ", "")),
+    ("a troca de link mexe no sinal excluído", "qb", " and g.excluido_em is null" + TROCA, TROCA),
     ("quem já saiu de vigor não guarda o dia da leitura completa", "ef", FORA, FORA.replace("where g.id = any (v_fim)", "where false and g.id = any (v_fim)")),
     ("o dia guardado é o de hoje, não o da leitura", "ef", FORA, FORA.replace("v_lido)", "v_hoje)")),
     ("o descartado também guarda o dia da leitura", "ef", FORA, FORA.replace(" and g.situacao <> 'descartado'", "")),
@@ -514,7 +533,7 @@ M = [
     ("a rotina não espera a carga", "s3", TRAVA_DA_ROTINA, ""),
     ("a rotina pega outra trava", "s3", TRAVA_DA_ROTINA, TRAVA_DA_ROTINA.replace("'s16_carga'", "'s16_rotina'")),
     ("a rotina só guarda o acompanhar do S16", "x2", EXPIRA, EXPIRA.replace("situacao = 'acompanhar'", "situacao = 'acompanhar' and codigo_sinal = 'S16'")),
-    ("a vaga do descartado vira prova do vizinho", "j5", "(g.chave_dedup = v_chave or e.data_lida is not null) desc,\n", "\n"),
+    ("a vaga do descartado vira prova do vizinho", "j5", DELA, "g.excluido_em is null desc,\n"),
     ("o endereço do sinal não acompanha o da vaga", "v9", TROCA, TROCA.replace(" or e.origem ->> 'identificador' is distinct from g.detalhes ->> 'identificador'", "")),
     ("vindo por dois endereços, troca o que guardava", "v9", "order by (t.o ->> 'identificador' = y.detalhes ->> 'identificador') desc nulls last, t.n limit 1) origem", "order by t.n limit 1) origem"),
     ("o lote vencido apaga o dia do fim", "ea", "case when v_ate < v_hoje then '{}' else", "case when v_ate < v_hoje then '{encerrada_em}' else"),
