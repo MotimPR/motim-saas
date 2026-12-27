@@ -170,6 +170,17 @@ def test_pagina_fora_de_ordem_ou_no_ultimo_dia_do_prazo_nao_para_antes_do_fim(pr
     assert roda(s) == 0 and ("marketing", 2) in s.lidos
 
 
+@pytest.mark.parametrize("ultima", ["", "23/09/2026", "2026/09/23", "0001-01-01", "20260923", "ontem"])
+def test_so_para_no_prazo_com_a_pagina_inteira_datada(ultima):
+    """Para antes do fim só a página em que toda vaga tem data, em ano-mês-dia."""
+    s = Servico({"marketing": [[vaga(1), vaga(2, publicado_em=ultima)], [vaga(3, 90)]]})
+    assert roda(s) == 0 and ("marketing", 2) in s.lidos
+    s = Servico({"marketing": [[vaga(1, publicado_em=ultima), vaga(2, publicado_em=ultima)], [vaga(3), vaga(4, 91)], [vaga(5, 92)]]})
+    assert roda(s) == 0 and [p for t, p in s.lidos if t == "marketing"] == [1, 2]  # a página 2, toda datada, já pode parar
+    s = Servico({"marketing": [[vaga(1, publicado_em=ultima), vaga(2, 91)], [vaga(3, 92)]]})  # só a última tem data
+    assert roda(s) == 0 and ("marketing", 2) in s.lidos
+
+
 def test_so_os_campos_usados_saem_da_leitura():
     s = Servico({"marketing": [[vaga(1)]]})
     lida = Solides("https://exemplo.test/busca", contato="ola@motim.cc", por_pagina=50, teto_paginas=5, falta_maxima=0.1, get=s.get, post=s.post, dormir=lambda x: None).ler(["marketing"], hoje=HOJE, dias=90)
@@ -274,6 +285,33 @@ def test_termo_vazio_que_aparece_em_outra_busca_e_falha(capsys):
     assert roda(Servico({"marketing": [[vaga(1, titulo="Marketing e midias sociais"), vaga(2, titulo="Jornalistas e Marketing")]]})) == 0
 
 
+def jornalistas(numeros, dias=1, **outros):
+    return [vaga(n, dias, titulo="Jornalista de Marketing", **outros) for n in numeros]
+
+
+@pytest.mark.parametrize(("vieram", "situacao"), [(18, "lida"), (17, "falhou"), (1, "falhou")])
+def test_termo_responde_pelas_vagas_com_ele_no_titulo(vieram, situacao, tmp_path, capsys):
+    """O mesmo limite de 10%, contado nas vagas que outra busca trouxe com o termo no título. As vagas lidas entram."""
+    s = Servico({"marketing": [jornalistas(range(20))], "jornalista": [jornalistas(x) for x in (range(vieram)[:10], range(vieram)[10:]) if x]})
+    assert roda(s, "--saida", str(tmp_path)) == (situacao != "lida") and ("social mídia", 1) in s.lidos
+    lote = json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))
+    assert lote["leituras"] == [{"fonte": "portal_solides", "situacao": situacao}] and len(lote["vagas"]) == 20
+    assert ("falhou ('jornalista' veio incompleto: outra busca trouxe vaga com ele no título)" in capsys.readouterr().out) == (situacao == "falhou")
+
+
+@pytest.mark.parametrize("do_termo", [[[*jornalistas([1]), *jornalistas([2], 91)], jornalistas([7], 95)], [jornalistas([1])]], ids=["parou no prazo", "lido até o fim"])
+def test_termo_so_responde_pelas_vagas_de_dentro_do_prazo(do_termo, capsys):
+    de_fora = [*jornalistas([3], 91), *jornalistas([4], publicado_em=""), *jornalistas([5], publicado_em="24/12/2026")]
+    assert roda(Servico({"marketing": [jornalistas([1]) + de_fora], "jornalista": do_termo})) == 0
+    assert linha(capsys.readouterr().out, "jornalista").endswith("| sim |" if len(do_termo) > 1 else "| não |")
+    assert roda(Servico({"marketing": [jornalistas([1]) + jornalistas([6], 90) + de_fora], "jornalista": do_termo})) == 1
+    assert "'jornalista' veio incompleto" in capsys.readouterr().out  # a 6 é do último dia do prazo
+
+
+def test_vaga_sem_o_termo_no_titulo_nao_cobra_o_termo():
+    assert roda(Servico({"marketing": [[vaga(n) for n in range(30)]], "jornalista": [jornalistas([90])]})) == 0
+
+
 @pytest.mark.parametrize("limite", ["10", "1", "-0.1"])
 def test_limite_da_leitura_incompleta_e_fracao(limite, tmp_path, capsys):
     config = tmp_path / "s16.toml"
@@ -297,6 +335,26 @@ def test_resposta_fora_do_formato(bloco, capsys):
     assert "falhou (resposta fora do formato)" in tela and "SENTINELA" not in tela
 
 
+@pytest.mark.parametrize(("aviso", "codigo"), [({"isError": True}, 1), ({"isError": False}, 0), ({"isError": None}, 0), ({}, 0)])
+def test_resposta_de_erro_do_servico_para_a_rodada(aviso, codigo, tmp_path, capsys):
+    """Marcada como erro, a resposta não é lida, nem com um bloco no formato certo."""
+    bloco = {"total_paginas": 0, "total_vagas": 0, "vagas": []}
+    corpo = b"data: " + json.dumps({"result": {"content": [{"text": json.dumps(bloco)}]} | aviso}).encode()
+    s = Servico({"marketing": [[vaga(1)]]}, falha=(3, 200, corpo))
+    assert roda(s, "--saida", str(tmp_path)) == codigo and s.pedidos == (3 if codigo else 26)
+    lote = json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))
+    assert lote["leituras"][0]["situacao"] == ("falhou" if codigo else "lida") and len(lote["vagas"]) == 1
+    assert ("falhou (o serviço respondeu com erro)" in capsys.readouterr().out) == bool(codigo)
+
+
+@pytest.mark.parametrize("resultado", [None, [], "SENTINELA", 1])
+def test_resultado_que_nao_e_objeto_e_resposta_fora_do_formato(resultado, capsys):
+    s = Servico({"marketing": [[vaga(1)]]}, falha=(3, 200, b"data: " + json.dumps({"result": resultado}).encode()))
+    assert roda(s) == 1
+    tela = "".join(capsys.readouterr())
+    assert "falhou (resposta fora do formato)" in tela and "SENTINELA" not in tela
+
+
 def test_campo_vazio_e_caractere_ruim_nao_derrubam_a_rodada(tmp_path):
     ruins = [vaga(1, titulo="Analista de Marketing \ud83d"), vaga(2, titulo="Analista\x00de\nMarketing"), vaga(3, local=None), vaga(4, titulo="Marketing \U0001f600")]
     assert roda(Servico({"marketing": [ruins]}), "--saida", str(tmp_path)) == 0
@@ -310,6 +368,11 @@ def test_o_mesmo_id_em_duas_empresas_sao_duas_vagas(tmp_path):
     s = Servico({"marketing": [[vaga(1), outra]], "mkt": [[vaga(1, link_candidatura=vaga(1)["link_candidatura"].replace("=x", "=y"))]]})
     assert roda(s, "--saida", str(tmp_path)) == 0
     assert [v["identificador"] for v in json.loads((tmp_path / "lote.json").read_text(encoding="utf-8"))["vagas"]] == ["empresa-inventada", "outra-inventada"]
+
+
+def test_dois_ids_com_o_mesmo_link_contam_como_duas_vagas(capsys):
+    assert roda(Servico({"marketing": [[vaga(1), vaga(2, link_candidatura=vaga(1)["link_candidatura"])]]})) == 0
+    assert linha(capsys.readouterr().out).startswith("| marketing | 1 | 2 | 2 |")
 
 
 def test_vaga_que_nao_deu_para_ler_segura_a_empresa(tmp_path, capsys):
@@ -344,6 +407,18 @@ def test_vaga_sem_link_segura_as_empresas_do_mesmo_nome(tmp_path, capsys):
     assert leituras(outra, sem_link) == (1, [(None, "falhou")]) and "vaga sem link" in capsys.readouterr().out
     assert leituras(outra, vaga(2, link_candidatura="", empresa="")) == (1, [(None, "falhou")])
     assert leituras(outra, sem_link | {"titulo": "Contador"}) == (0, [(None, "lida")])  # a que não é da área não segura nada
+
+
+@pytest.mark.parametrize("numero", ["", "7"])
+def test_vagas_sem_link_de_empresas_diferentes_nao_se_misturam(numero, tmp_path, capsys):
+    def de(nome, **outros):
+        return vaga(numero, empresa=nome, link_candidatura="", **outros)
+    com_link = [vaga(n, empresa=nome, link_candidatura=f"https://{nome.lower()}.vagas.solides.com.br/vaga/{n}") for n, nome in enumerate(("Alfa-Inventada", "Beta-Inventada", "Gama-Inventada"), 1)]
+    s = Servico({"marketing": [[*com_link, de("Alfa-Inventada"), de("Beta-Inventada"), de("Beta-Inventada", local="Londrina/PR")]], "mkt": [[de("Alfa-Inventada")]]})
+    assert roda(s, "--saida", str(tmp_path)) == 0
+    lote, tela = json.loads((tmp_path / "lote.json").read_text(encoding="utf-8")), capsys.readouterr().out
+    assert [x.get("identificador") for x in lote["leituras"]] == [None, "alfa-inventada", "beta-inventada"] and lote["contagens"] == {"no_lote": 3, "link_vazio": 3}
+    assert linha(tela) == "| marketing | 1 | 6 | 6 | 0 | 6 | não |" and "Vagas diferentes lidas: 6" in tela  # a de outra busca é a mesma
 
 
 @pytest.mark.parametrize("tipo", [LookupError, ValueError, KeyError, RuntimeError, OSError, UnicodeEncodeError])
