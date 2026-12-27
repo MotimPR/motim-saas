@@ -303,7 +303,7 @@ python -I banco_central/testes/coleta/ensaio.py mutantes
 A `saas_eventos_3_perfil_das_contas` (em `a_aplicar/`; não depende da `saas_eventos_2`) guarda o perfil de cada cliente de `clipping.clientes` para o módulo Porta-vozes: setores da conta e de quem compra dela, cidades, concorrentes, escopo, renovação e quem atende. Ela não traz nenhuma conta e não muda nada do clipping. Os setores são os 16 segmentos da base de eventos, e não o `setor_id` da régua de tier.
 
 - **Rascunho e conferido:** o perfil entra "não conferido". Quem confirma ou corrige passa a responder por ele, com nome e data, e daí em diante a carga não muda mais nada nele, nem o que está vazio: só diz em que campos o arquivo traz outro valor. "Quem atende" anda à parte: trocar o nome não confere o perfil, e a carga só para de mexer nele depois que uma pessoa o troca.
-- **Nulo é "não encontrado".** Só `setores_de_quem_compra` aceita a lista vazia, que é "nenhum". Vazio no arquivo nunca apaga. Sem setor, o perfil não pode ser conferido (23514).
+- **Nulo é "não encontrado".** Só `setores_de_quem_compra` aceita a lista vazia, que é "nenhum". Vazio no arquivo nunca apaga, nem a lista só com item vazio. Sem setor, o perfil não pode ser conferido (23514).
 - **Duas pessoas ao mesmo tempo:** `conferir_conta` e `corrigir_conta` pedem a versão lida na `listar_contas`. Se o perfil mudou depois dela, dão `PT409` e não gravam nada, e a `listar_mudancas_da_conta`, com a mesma versão, diz o que mudou.
 - **Porta-vozes da conta:** continuam em `clipping.porta_vozes`. A `eventos.corrigir_porta_voz` é a do clipping com a história do que mudou.
 - **Acesso:** todo membro lê, confere e corrige qualquer conta. Ninguém tem privilégio de tabela; a `service_role` só executa a carga.
@@ -319,8 +319,10 @@ python -m motim_crawler.contas carregar --contas ... --atendimento ... --gravar 
 - **Tudo ou nada:** uma conta recusada, e nenhuma é gravada. A conta que falta em `clipping.clientes` é criada, e por isso passa a aparecer também na lista de clientes do clipping. A que já existe só ganha o perfil. Marca com outro nome, ou nome com outra marca, é recusado. O nome só casa sem olhar caixa e espaço: "Conta X" e "Conta X S.A." são dois clientes, e por isso o relatório marca cada cliente novo, para conferir na simulação.
 - **Conta com saída não entra**, e o relatório diz o motivo. A que já estava no SaaS, com a mesma marca ou o mesmo nome, continua lá, com aviso.
 - **Repetir a carga não muda nada**, nem em `eventos.contas_cargas`: a mesma saída só entra de novo se o motivo mudar.
-- **Tempo:** a API corta em 8 s o comando sem limite próprio, e a rota tem o dela, de 45 s. Se passar disso, a saída diz `57014` e nada fica gravado: rode de novo, ou divida o arquivo das contas.
-- **O relatório traz nome de conta:** o programa não roda no GitHub Actions. Código 1 é falha sem nada gravado; código 3, falha que pode ter gravado: confira com `--no-banco`.
+- **Arquivo ambíguo para a carga antes do banco**, com código 2: chave ou coluna repetida, marca ou nome repetido, e a linha do atendimento que serviria a duas contas (a marca de uma igual ao nome da outra).
+- **Tempo:** a API corta em 8 s o comando sem limite próprio, e a rota tem o dela, de 45 s. O banco desfaz a tentativa que passa disso, com `57014`, e o programa tenta 3 vezes. Se todas falharem, ele sai com código 3, porque não separa esse caso da resposta que se perdeu: confira com `--no-banco`, e divida o arquivo das contas se preciso.
+- **O relatório traz nome de conta:** o programa não roda no GitHub Actions. Código 1 é falha sem nada gravado, e a conta que o banco recusou na hora de gravar sai no relatório; código 3, falha que pode ter gravado: confira com `--no-banco`.
+- **Pedido de exclusão de dado pessoal:** a receita está no cabeçalho da migração, e o ensaio a segue. Ela procura também o nome que um porta-voz já teve, que a receita da `saas_clipping_5` não acha.
 - **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
 
 ```bash

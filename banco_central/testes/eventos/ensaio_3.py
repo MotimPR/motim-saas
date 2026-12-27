@@ -9,6 +9,7 @@ Aplica a saas_eventos_1 e a 3, cada uma na sua transação, e roda o 3_casos.sql
   - x2: a carga chega com a correção de uma pessoa ainda aberta: espera, e a correção fica;
   - x3: a pessoa confirma com a carga ainda aberta: espera, e é avisada de que o perfil mudou;
   - x4: duas pessoas corrigem a mesma versão ao mesmo tempo: a segunda é avisada, e nada dela é gravado;
+  - x5: duas pessoas corrigem o mesmo porta-voz ao mesmo tempo: a segunda espera, e a história dela parte do que a primeira gravou;
   - p1: o programa de verdade, python -m motim_crawler.contas, contra a rota de verdade: duas cargas, com uma correção no meio;
   - t1 a t3: as travas da aplicação (sem a saas_eventos_1, já aplicada, sem bypassrls);
   - o1: os casos de uma sessão com as migrações aplicadas por um dono sem superusuário, como o postgres do Supabase.
@@ -34,8 +35,8 @@ SQL_1 = t.SQL
 SQL_3 = pathlib.Path(e.achar("saas_eventos_3_perfil_das_contas")).read_text(encoding="utf-8")
 TESTE = (AQUI / "3_casos.sql").read_text(encoding="utf-8")
 APOIO = t.APOIO + TESTE[:TESTE.index("-- a1:")]
-UNICOS = "a1 a2 a3 a4 b1 b2 b3 b4 b5 b6 b7 b8 b9 c1 c2 d1 d2 d3 d4 e1".split()
-SIMULTANEOS = "x1 x2 x3 x4".split()
+UNICOS = "a1 a2 a3 a4 b1 b2 b3 b4 b5 b6 b7 b8 b9 c1 c2 d1 d2 d3 d4 e1 e2".split()
+SIMULTANEOS = "x1 x2 x3 x4 x5".split()
 CASOS = [*UNICOS, *SIMULTANEOS, "p1", "t1", "t2", "t3", "o1"]
 
 
@@ -43,8 +44,14 @@ def transacao(sql):
     return f"begin;\n{sql}\ncommit;"
 
 
+def receita(sql):
+    """Os comandos da receita da LGPD, do cabeçalho da migração, na teste.receita(): o e2 roda o que está escrito lá."""
+    comandos = "\n".join(re.findall(r"(?m)^--        (.+)$", sql)).split(";")
+    return "create function teste.receita() returns text[] language sql as $f$ select array[" + ", ".join(f"$r${c.strip()}$r$" for c in comandos if c.strip()) + "] $f$;"
+
+
 def unicos(sql, b, dono="postgres"):
-    s = t.novo(b, transacao(SQL_1), transacao(sql), f"\\c {b} postgres", t.APOIO, "set statement_timeout = '120s';", TESTE, dono=dono)
+    s = t.novo(b, transacao(SQL_1), transacao(sql), f"\\c {b} postgres", t.APOIO, receita(sql), "set statement_timeout = '120s';", TESTE, dono=dono)
     m = re.search(r"ENSAIO eventos_3: (\{.*\})", s.stdout)
     return json.loads(m.group(1)) if m else {"abortou": (s.stderr or s.stdout)[-900:]}
 
@@ -85,6 +92,13 @@ def simultaneos(sql, b, quais=SIMULTANEOS):
                           f"""teste.muda(1, '{{"concorrentes": ["Da Bia"]}}', 'bia@motim.cc', {lida})""",
                           "select concat_ws(' ', escopo, concorrentes, teste.conferida(1)) from eventos.contas",
                           'ok / PT409 / Da Ana {"Rival A","Rival B"} Ana Exemplo')
+    if "x5" in quais:
+        def cargo(novo):
+            corrigir = "'select eventos.corrigir_porta_voz(%s, %L, %L, true)', (select id from clipping.porta_vozes), 'Porta-voz A'"
+            return f"regexp_replace(teste.faz('ana@motim.cc', format({corrigir}, '{novo}')), '^[0-9]+$', 'ok')"
+        r["x5"] = corrida(semear + " select teste.faz('ana@motim.cc', $q$select clipping.incluir_porta_voz('conta-1', 'Porta-voz A', 'CEO')$q$);", cargo("CTO"), cargo("CFO"),
+                          "select string_agg(concat_ws('>', m.campos #>> '{cargo,de}', m.campos #>> '{cargo,para}'), ', ' order by m.id) from eventos.porta_vozes_mudancas m",
+                          "ok / ok / CEO>CTO, CTO>CFO")
     t.apagar(b)
     return r
 
@@ -178,6 +192,10 @@ QUEM = "(select lower(u.email) from auth.users u where u.id = auth.uid())"
 SEM_REPETIR = """distinct on (lower(l.item)) l.item, l.n
                 from (select clipping.nome_limpo(i.item) as item, i.n from jsonb_array_elements_text(j) with ordinality i(item, n)) l
                where l.item <> '' order by lower(l.item), l.n"""
+PROCURA_PORTA_VOZ = ("\n--        union all select 'porta_vozes_mudancas', p.id::text, to_jsonb(p) from eventos.porta_vozes_mudancas p "
+                     "where to_jsonb(p)::text ilike '%<padrão>%';")
+TROCA_PORTA_VOZ = ("--        update eventos.porta_vozes_mudancas set campos = replace(campos::text, '<achado>', 'removido')::jsonb, "
+                   "por_email = nullif(por_email, '<achado>');\n")
 LIVRE = "and m.por is not null and m.campos ? 'quem_atende')"
 M = [
     ("a conta logada fica com as tabelas", "a1", None, REVOGA_TABELA, REVOGA_TABELA.replace("authenticated, ", "")),
@@ -202,8 +220,9 @@ M = [
     ("setor fora da lista", "b2", None, "check (setores <@ eventos.segmentos() and ", "check ("),
     ("setor de quem compra fora da lista", "b2", None, "check (setores_de_quem_compra <@ eventos.segmentos() and ", "check ("),
     ("o que faltou não é dito", "b3", UMA, "where to_jsonb(v) -> c = 'null'", "where false"),
-    ("nenhum vira não encontrado", "b3", COM, "case when k = 'setores_de_quem_compra' then '[]'::jsonb end, ", ""),
-    ("toda lista vazia vira nenhum", "b3", COM, "case when k = 'setores_de_quem_compra' then '[]'::jsonb end", "'[]'::jsonb"),
+    ("nenhum vira não encontrado", "b3", COM, "case when k = 'setores_de_quem_compra' and j = '[]' then j end, ", ""),
+    ("toda lista vazia vira nenhum", "b3", COM, "case when k = 'setores_de_quem_compra' and j = '[]' then", "case when j = '[]' then"),
+    ("item vazio vira nenhum", "b3", COM, " and j = '[]' then j end", " then '[]'::jsonb end"),
     ("o cliente entra com outra marca", "b4", UMA, "if exists (select 1 from clipping.clientes k where", "if exists (select 1 from clipping.clientes k where false and"),
     ("o perfil vai para outro cliente", "b4", UMA, "if v_no_saas is not null and lower(", "if false and lower("),
     ("a caixa do nome vira outro cliente", "b4", UMA, "lower(clipping.nome_limpo(v_no_saas)) is distinct from lower(v_nome)", "v_no_saas is distinct from v_nome"),
@@ -230,6 +249,7 @@ M = [
     ("p_gravar nulo grava", "b9", ROTA, "p_gravar is not true", "p_gravar is false"),
     ("grava as certas e deixa as erradas", "b9", ROTA, " or v_erros > 0 then", " then"),
     ("a mesma conta duas vezes na carga", "b9", ROTA, "if v_linha ->> 'marca' = any (v_marcas) then", "if false then"),
+    ("chave desconhecida na linha passa calada", "b9", UMA, "if p_linha - '{marca,nome,saida,perfil}'::text[] <> '{}' then", "if false then"),
     ("a data em outro formato entra", "b9", COM, "if k = 'renovacao' and", "if false and"),
     ("carga que não é lista", "b9", ROTA, "if jsonb_typeof(p_contas) is distinct from 'array' then", "if false then"),
     ("cidade sem UF", "c1", None, "check (eventos.lista_certa(cidades, 100, true) and", "check (eventos.lista_certa(cidades, 100) and"),
@@ -267,10 +287,14 @@ M = [
     ("a história do porta-voz grava sem mudança", "e1", "eventos.corrigir_porta_voz", "if v_campos <> '{}' then", "if true then"),
     ("a história do porta-voz não diz quem", "e1", "eventos.corrigir_porta_voz", QUEM, "null"),
     ("a história prende o porta-voz apagado", "e1", None, " on delete cascade", ""),
+    ("a receita da LGPD não procura na história do porta-voz", "e2", None, PROCURA_PORTA_VOZ, ";"),
+    ("a receita da LGPD deixa o nome que o porta-voz já teve", "e2", None, TROCA_PORTA_VOZ, ""),
+    ("a receita da LGPD deixa o e-mail", "e2", None, TROCA_PORTA_VOZ, TROCA_PORTA_VOZ.replace(", por_email = nullif(por_email, '<achado>')", "")),
     ("a carga não espera a correção nem a outra carga", "x1", ROTA, "  lock table eventos.contas in exclusive mode;\n", ""),
     ("a carga não espera a correção aberta", "x2", ROTA, "in exclusive mode", "in share update exclusive mode"),
     ("a confirmação não espera a carga", "x3", TRAVAR, " for update;", ";"),
     ("a correção não trava a linha", "x4", TRAVAR, " for update;", ";"),
+    ("a correção do porta-voz não espera a outra", "x5", "eventos.corrigir_porta_voz", " for update;", ";"),
     ("aplica sem a saas_eventos_1", "t1", None, "if to_regprocedure('eventos.exigir_membro()') is null then", "if false then"),
     ("aplica de novo sem a trava", "t2", None, "if to_regclass('eventos.contas') is not null then", "if false then"),
     ("aplica sem bypassrls", "t3", None, "if not (select r.rolbypassrls or r.rolsuper from", "if false and not (select r.rolbypassrls or r.rolsuper from"),

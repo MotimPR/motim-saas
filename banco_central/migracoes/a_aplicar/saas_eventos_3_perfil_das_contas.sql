@@ -33,13 +33,27 @@
 -- porta-voz incluído, de clipping.porta_vozes.criado_em.
 --
 -- Erros: 42501 sem acesso; P0002 conta ou porta-voz inexistente; PT409 outra pessoa gravou antes; 22P02, 22007, 22008 e 23514 dado fora
--- da regra, e entre eles o perfil sem setor; 23505 nome repetido de porta-voz.
+-- da regra, e entre eles o perfil sem setor; 23505 nome repetido de porta-voz; 57014 passou do limite de tempo, o que quem corrige pode
+-- receber enquanto uma carga longa não acaba.
 --
--- Dado pessoal: o nome de quem atende, o nome e o e-mail de quem conferiu ou mudou, o que alguém escrever no escopo, e na
--- porta_vozes_mudancas o nome e o cargo do porta-voz. A banco_central.apagar_pessoa_lgpd não olha este esquema. A pedido da pessoa, como
--- dono do banco: tirar o nome do arquivo da carga; achar com ilike na linha inteira, to_jsonb(x)::text, de eventos.contas, de
--- eventos.contas_mudancas e, no motivo, de eventos.contas_cargas; corrigir a linha da conta; e por último, na história, trocar o texto
--- nas linhas que o guardam. O porta-voz sai pela receita da saas_clipping_5, e a história dele sai junto, por cascata.
+-- Dado pessoal: o nome de quem atende, o nome e o e-mail de quem conferiu ou mudou, o que alguém escrever no escopo ou no motivo da saída,
+-- e na porta_vozes_mudancas o nome e o cargo do porta-voz, de antes e de agora. A banco_central.apagar_pessoa_lgpd não olha este esquema.
+-- A pedido da pessoa, como dono do banco, numa transação:
+--   1. Tirar o nome do arquivo da carga, ou a próxima o traz de volta.
+--   2. Antes de apagar qualquer porta-voz, procurar com o <padrão> que a saas_clipping_5 explica, uma vez para cada nome e para o e-mail:
+--        select 'contas' as tabela, c.marca as qual, to_jsonb(c) as linha from eventos.contas c where to_jsonb(c)::text ilike '%<padrão>%'
+--        union all select 'contas_mudancas', m.id::text, to_jsonb(m) from eventos.contas_mudancas m where to_jsonb(m)::text ilike '%<padrão>%'
+--        union all select 'contas_cargas', g.id::text, to_jsonb(g) from eventos.contas_cargas g where to_jsonb(g)::text ilike '%<padrão>%'
+--        union all select 'porta_vozes_mudancas', p.id::text, to_jsonb(p) from eventos.porta_vozes_mudancas p where to_jsonb(p)::text ilike '%<padrão>%';
+--   3. O cadastro de porta-voz que é dela sai pela receita da saas_clipping_5, e a história dele sai junto, por cascata. Aquela receita só
+--      procura o nome de agora. O cadastro que já teve o nome dela aparece aqui, na porta_vozes_mudancas: se ainda é dela, com outra
+--      grafia, sai pela mesma receita; se hoje é de outra pessoa, fica, e o nome antigo não some por cascata: sai no passo 5.
+--   4. Corrigir a linha de eventos.contas. A correção entra na história com o nome antigo, e por isso o passo 5 vem depois.
+--   5. Trocar o texto na história, com o <achado> inteiro e escrito como está lá, uma vez para cada grafia e para o e-mail:
+--        update eventos.contas_mudancas set campos = replace(campos::text, '<achado>', 'removido')::jsonb, por_email = nullif(por_email, '<achado>');
+--        update eventos.porta_vozes_mudancas set campos = replace(campos::text, '<achado>', 'removido')::jsonb, por_email = nullif(por_email, '<achado>');
+--        update eventos.contas_cargas set motivo = replace(motivo, '<achado>', 'removido');
+--   6. Repetir o passo 2, que tem de vir vazio.
 --
 -- Quem lê e quem escreve: anon, nada; authenticated, só execute nas rotas, que recusam com 42501 quem não é membro; service_role, a
 -- entrada no esquema e o execute na carregar_contas. Ninguém tem privilégio de tabela.
@@ -221,8 +235,8 @@ begin
         from (select distinct on (lower(l.item)) l.item, l.n
                 from (select clipping.nome_limpo(i.item) as item, i.n from jsonb_array_elements_text(j) with ordinality i(item, n)) l
                where l.item <> '' order by lower(l.item), l.n) x;
-      -- "nenhum" só existe para quem compra
-      j := coalesce(to_jsonb(v_lista), case when k = 'setores_de_quem_compra' then '[]'::jsonb end, 'null');
+      -- "nenhum" só existe para quem compra, e escrito como []: a lista só com item vazio é "não encontrado"
+      j := coalesce(to_jsonb(v_lista), case when k = 'setores_de_quem_compra' and j = '[]' then j end, 'null');
     elsif jsonb_typeof(j) = 'string' then
       j := coalesce(to_jsonb(nullif(clipping.nome_limpo(j #>> '{}'), '')), 'null');
       -- sem isto, "10/04/2027" entraria como 4 de outubro
@@ -352,6 +366,9 @@ declare
 begin
   if p_linha ? 'saida' and v_saida is null or jsonb_typeof(p_linha -> 'perfil') is distinct from 'object' then
     raise exception 'eventos: saída sem motivo, ou linha sem perfil' using errcode = '22P02';
+  end if;
+  if p_linha - '{marca,nome,saida,perfil}'::text[] <> '{}' then  -- com "Saida" no lugar de "saida", a conta que saiu entraria
+    raise exception 'eventos: linha com chave desconhecida' using errcode = '22P02';
   end if;
   select k.nome into v_no_saas from clipping.clientes k where k.marca = v_marca;
   if v_saida is not null then

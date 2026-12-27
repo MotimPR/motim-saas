@@ -141,6 +141,8 @@ do $c$ declare f text := ''; s text; begin perform teste.zera();
   f := f || teste.v(s::jsonb #> '{contas,0,nao_encontrados}' = '[]' and teste.perfil(2) -> 'setores_de_quem_compra' = '[]', 'nenhum virou não encontrado: ' || s);
   s := teste.carrega('{"marca": "conta-3", "nome": "Conta 3", "perfil": {"setores": [], "cidades": [" "], "escopo": "  "}}');
   f := f || teste.v(jsonb_array_length(s::jsonb #> '{contas,0,nao_encontrados}') = 7 and jsonb_strip_nulls(teste.perfil(3)) = '{}', 'vazio escrito não virou nulo: ' || s);
+  s := teste.carrega(teste.linha(4, '{"setores_de_quem_compra": ["", " "]}'));
+  f := f || teste.v(s::jsonb #> '{contas,0,nao_encontrados}' = '["setores_de_quem_compra"]' and teste.perfil(4) -> 'setores_de_quem_compra' = 'null', 'item vazio virou "nenhum": ' || s);
   perform teste.anota('b3', f);
 end $c$;
 
@@ -170,7 +172,7 @@ do $c$ declare f text := ''; s text; a text; begin perform teste.zera();
   a := teste.foto();
   s := teste.disse(teste.carrega(jsonb_build_array(teste.linha(1, '{"setores_de_quem_compra": ["Educação", "Saúde", "saúde"]}'), teste.linha(2))));
   f := f || teste.v(s = 'igual, igual' and teste.foto() = a, 'a segunda carga: ' || s);
-  s := teste.disse(teste.carrega(teste.linha(1, '{"setores": [], "cidades": null, "concorrentes": ["", " "], "escopo": " ", "renovacao": null, "quem_atende": ""}')));
+  s := teste.disse(teste.carrega(teste.linha(1, '{"setores": [], "setores_de_quem_compra": [""], "cidades": null, "concorrentes": ["", " "], "escopo": " ", "renovacao": null, "quem_atende": ""}')));
   f := f || teste.v(s = 'igual' and teste.foto() = a, 'o vazio apagou: ' || s);
   s := teste.disse(teste.carrega(teste.linha(1, '{"escopo": "Cobre eventos", "setores": ["IA e dados"], "quem_atende": "Pessoa B"}')));
   f := f || teste.v(s = 'atualizada mudaram escopo+quem_atende+setores' and teste.perfil(1) @> '{"escopo": "Cobre eventos", "setores": ["IA e dados"], "quem_atende": "Pessoa B", "cidades": ["Recife/PE", "São Paulo/SP"]}'
@@ -245,6 +247,8 @@ do $c$ declare f text := ''; s text; a text; begin perform teste.zera();
   f := f || teste.v(teste.disse(s) = 'nova, com_erro 22007, com_erro conta_repetida, nova' and s::jsonb -> 'gravado' = 'false' and s::jsonb #> '{contas,2,linha}' = '3' and coalesce(teste.foto(), 'vazia') = a, 'com erro: ' || s);
   s := teste.disse(teste.carrega('[7, {"marca": "conta-1", "nome": "Conta 1"}, {"nome": "Conta 1", "perfil": {}}, {"marca": "conta-1", "nome": "Conta 1", "perfil": {"cor": "azul"}}]'));
   f := f || teste.v(s = 'com_erro 22P02, com_erro 22P02, com_erro 23502, com_erro conta_repetida', 'linha fora do formato: ' || s);
+  s := teste.disse(teste.carrega(teste.linha(1, '{}', '{"Saida": "Encerrou"}')));
+  f := f || teste.v(s = 'com_erro 22P02', 'chave desconhecida na linha: ' || s);
   s := teste.carrega('"x"');
   f := f || teste.v(s = '22P02', 'sem lista: ' || s);
   perform teste.anota('b9', f);
@@ -256,6 +260,8 @@ do $c$ declare f text := ''; s text; x text; begin perform teste.zera();
   s := teste.muda(1, '{"setores": ["Saúde", "IA e dados", "Saúde"], "cidades": [" Natal/RN ", "natal/rn", "Olinda/PE"], "concorrentes": ["Rival  B", "Rival A", "rival b"], "escopo": " Uma\nlinha "}');
   f := f || teste.v(s = 'ok' and teste.perfil(1) @> '{"setores": ["IA e dados", "Saúde"], "cidades": ["Natal/RN", "Olinda/PE"], "concorrentes": ["Rival B", "Rival A"], "escopo": "Uma linha"}', s || ' gravou: ' || teste.perfil(1)::text);
   f := f || teste.v(teste.perfil(1) -> 'concorrentes' = '["Rival B", "Rival A"]' and teste.perfil(1) -> 'setores' = '["IA e dados", "Saúde"]', 'as listas fora de ordem: ' || teste.perfil(1)::text);
+  s := teste.muda(1, '{"setores_de_quem_compra": []}') || ' ' || (teste.perfil(1) -> 'setores_de_quem_compra') || ' ' || teste.muda(1, '{"setores_de_quem_compra": [" "]}') || ' ' || (teste.perfil(1) -> 'setores_de_quem_compra');
+  f := f || teste.v(s = 'ok [] ok null', 'nenhum e vazio na correção: ' || s);
   foreach x in array array['cidades = ''{Natal}''', 'cidades = ''{Natal/XX}''', 'cidades = ''{"Natal /RN"}''', 'cidades = ''{/RN}''', 'cidades = ''{}''', 'cidades = array[null]', 'setores = ''{}''', 'setores = array[null]', 'setores = ''{SaaS}''',
       'concorrentes = ''{""}''', 'concorrentes = ''{" A"}''', 'concorrentes = array[repeat(''a'', 121)]', 'concorrentes = array_fill(''A''::text, array[51])', 'escopo = ''''', 'escopo = '' a''', 'escopo = repeat(''a'', 1001)',
       'quem_atende = repeat(''a'', 121)', 'quem_atende = ''a ''', 'setor_na_ficha = '' a''', 'renovacao = ''2207-01-01''', 'renovacao = ''infinity''', 'setores = null', 'conferido_por = null'] loop
@@ -369,6 +375,33 @@ do $c$ declare f text := ''; s text; a text; b text; h text := $q$select string_
   s := teste.faz('postgres', format('with d as (delete from clipping.porta_vozes where id = %s returning 1) select count(*) from d', a));
   f := f || teste.v(s = '1' and not exists (select 1 from eventos.porta_vozes_mudancas), 'apagar a pessoa: ' || s);
   perform teste.anota('e1', f);
+end $c$;
+
+-- e2: a receita da LGPD, lida do cabeçalho da migração (teste.receita), acha a pessoa nas quatro tabelas, também no nome que um porta-voz já teve,
+-- e no fim não sobra nada dela, nem o e-mail, e o que é de outra pessoa fica
+do $c$ declare f text := ''; s text; r text[] := teste.receita(); a text; x text; i int; n bigint; begin perform teste.zera();
+  perform teste.carrega(jsonb_build_array(teste.linha(1, '{"quem_atende": "Zélia Exemplo", "escopo": "Falar com Zélia Exemplo"}'), teste.linha(2, '{}', '{"saida": "Pedido de Zélia Exemplo"}')));
+  perform teste.muda(1, '{"escopo": "Não cobre eventos"}', 'bia@motim.cc');
+  a := teste.faz('ana@motim.cc', $q$select clipping.incluir_porta_voz('conta-1', 'Zélia Exemplo', 'CEO')$q$);
+  perform teste.faz('bia@motim.cc', format('select eventos.corrigir_porta_voz(%s, %L, %L, true)', a, 'Outra Pessoa', 'CEO'));
+  perform teste.faz('ana@motim.cc', $q$select clipping.incluir_porta_voz('conta-1', 'Zélia Exemplo', 'CTO')$q$);
+  execute 'select string_agg(distinct t.tabela, '','') from (' || replace(r[1], '<padrão>', 'Z_lia%Exemplo') || ') t' into s;
+  f := f || teste.v(s = 'contas,contas_cargas,contas_mudancas,porta_vozes_mudancas', 'a busca achou em: ' || s);
+  select count(*) into n from eventos.contas_mudancas;
+  delete from clipping.porta_vozes p where p.nome ilike 'Z_lia%Exemplo';
+  update eventos.contas set quem_atende = null, conferido_por_nome = 'removido' where marca = 'conta-1';
+  foreach x in array array['Zélia Exemplo', 'bia@motim.cc'] loop
+    for i in 2..cardinality(r) loop
+      execute replace(r[i], '<achado>', x);
+    end loop;
+  end loop;
+  foreach x in array array['Z_lia%Exemplo', 'bia@motim.cc'] loop
+    execute 'select string_agg(t.tabela || '' '' || t.linha, '' | '') from (' || replace(r[1], '<padrão>', x) || ') t' into s;
+    f := f || teste.v(s is null, 'sobrou: ' || s);
+  end loop;
+  f := f || teste.v((select count(*) from eventos.contas_mudancas) = n + 1 and (select p.nome from clipping.porta_vozes p) = 'Outra Pessoa'
+                    and (select m.campos from eventos.porta_vozes_mudancas m) = '{"nome": {"de": "removido", "para": "Outra Pessoa"}}', 'a receita levou o que é de outra pessoa');
+  perform teste.anota('e2', f);
 end $c$;
 
 select 'ENSAIO eventos_3: ' || jsonb_object_agg(caso, resultado)::text from teste.r;
