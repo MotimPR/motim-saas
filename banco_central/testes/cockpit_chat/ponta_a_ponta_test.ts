@@ -71,6 +71,8 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
   // ligado = o 9001 também vence amanhã (a 8007), e nessa leitura o HubSpot já o devolve sem e-mail nenhum
   const mudou = { ligado: false };
   LIGADOS["8007"] = "9001";
+  // quantos e-mails o 9001 traz, quando não é zero. O último é o que ele tem no banco, o único que o liga à Pessoa Dupla
+  const cheio = { emails: 0 };
   const pedidosHs: string[] = [];
   const hs = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async (r) => {
     const u = new URL(r.url), corpo = r.method === "POST" ? await r.json() : null;
@@ -91,8 +93,9 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     if (u.pathname === ROTAS.lerContatos.caminho) {
       const pedidos = new Set(corpo.inputs.map((x: { id: string }) => x.id));
       if (pedidos.has(OUTROS.at(-1)!)) return Response.json({}, { status: 502 });
+      const muitos = (id: string) => cheio.emails && id === "9001" ? { email: "cheio@exemplo.test", hs_additional_emails: [...Array.from({ length: cheio.emails - 2 }, (_, i) => `cheio.${i}@exemplo.test`), "dupla@exemplo.test"].join(";") } : {};
       const semEmail = (id: string) => mudou.ligado && id === "9001" && pedidos.has("9004") ? { email: null, hs_additional_emails: null } : {}; // o 9004 só vem amanhã
-      return Response.json({ results: [...CONTATOS, ...OUTROS.map((id) => contato(id, {}))].filter((x) => pedidos.has(x.id)).map((x) => ({ ...x, properties: { ...x.properties, ...(semSinal.ligado ? { hs_email_optout: "false" } : {}), ...semEmail(x.id) } })) });
+      return Response.json({ results: [...CONTATOS, ...OUTROS.map((id) => contato(id, {}))].filter((x) => pedidos.has(x.id)).map((x) => ({ ...x, properties: { ...x.properties, ...(semSinal.ligado ? { hs_email_optout: "false" } : {}), ...semEmail(x.id), ...muitos(x.id) } })) });
     }
     return Response.json({}, { status: 404 });
   });
@@ -276,6 +279,25 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     await dono`delete from banco_central.historico_contatos where id_na_fonte = 'inventado-3'`;
     igual((await ler()).saiu, [[[D, D, L], [D, L, D]], [4, 3], [dupla, livre].sort((a, b) => a - b)]);
     mudou.ligado = false;
+  });
+  await t.step("HubSpot: o bloqueado com e-mails demais para conferir para a leitura, em vez de deixar o outro cadastro aparecer (MOT-563)", async () => {
+    const livre = await pessoaHs("linkedin:inventada-livre"), dupla = await pessoaHs("linkedin:inventada-dupla");
+    const D = "Pessoa Dupla Inventada", L = "Pessoa Livre Inventada", TEXTO = "e no HubSpot, hoje e amanhã?";
+    semSinal.ligado = false;
+    // 50 e-mails é o teto da função do banco: vão todos, e o bloqueio do 9001 chega ao 9002 e ao 9004 pelo último
+    cheio.emails = 50;
+    const cabe = await perguntarHs(TEXTO);
+    igual([cabe.dias.map(nomes), cabe.pessoas, cabe.cru.includes("Dupla")], [[[L], [L]], [livre], false]);
+    // 51: nem hoje nem amanhã, porque o 9001 já lido conta na pergunta inteira. A resposta diz que o HubSpot está no ar
+    cheio.emails = 51;
+    const passa = await perguntarHs(TEXTO, [true, true]);
+    igual([passa.pessoas, passa.cru.split("porque não deu para conferir um dos contatos").length - 1], [[], 2]);
+    for (const proibido of ["Dupla", "dupla", "cheio", "Livre", "9001", "9002", "9004"]) if (passa.cru.includes(proibido)) throw new Error(`${proibido} saiu\n${passa.cru}`);
+    // o controle: com 50 e sem o opt-out, a Pessoa Dupla aparece
+    cheio.emails = 50, semSinal.ligado = true;
+    const solto = await perguntarHs(TEXTO);
+    igual([solto.dias.map(nomes), solto.pessoas], [[[D, D, L], [D, L]], [dupla, livre].sort((a, b) => a - b)]);
+    cheio.emails = 0;
   });
   await t.step("quem não é membro recebe 403; conversa alheia 403; limite do dia 429 com o valor", async () => {
     igual((await pedir(FORA, { texto: "oi" })).status, 403);

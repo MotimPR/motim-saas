@@ -272,7 +272,7 @@ A `cockpit_10_conferir_contatos_do_hubspot` (aplicada em 26/12/2026, versão `20
 - **`bloqueada`:** o contato não aparece, nem em contagem, e o motivo não volta. Vale para quem casa com alguém de `cockpit.pessoas_bloqueadas()`, quem tem lápide (as duas versões do hash), quem está no histórico com bloqueio, quem respondeu "não quero" numa inscrição, quem traz um endereço de LinkedIn que não é um perfil, quem a function manda como bloqueado no HubSpot e quem tem em comum com outro contato bloqueado da mesma chamada uma pessoa do banco, um e-mail ou um perfil (o outro cadastro da mesma pessoa). O endereço dobrado do HubSpot (`/in/http://.../in/<perfil>`) vale pelo perfil de dentro.
 - **`sem_par`:** o contato não é ninguém do banco, ou casa com mais de uma pessoa. Só conta.
 
-**O que essa conferência não alcança.** O outro cadastro só sai se os dois estiverem entre os contatos lidos na mesma pergunta. Se o cadastro limpo é lido antes do bloqueado ("amanhã e hoje"), o nome já foi ao modelo na primeira leitura; a partir da segunda, não vai mais. E a ligação tem um nível só: quem saiu por causa do bloqueado não tira um terceiro.
+**O que essa conferência não alcança.** O outro cadastro só sai se os dois estiverem entre os contatos lidos na mesma pergunta. Se o cadastro limpo é lido antes do bloqueado ("amanhã e hoje"), o nome já foi ao modelo na primeira leitura; a partir da segunda, não vai mais. E a ligação tem um nível só: quem saiu por causa do bloqueado não tira um terceiro. Nenhuma chave é cortada: se um contato passa do teto da função (50 e-mails, 10 perfis, 500 caracteres em cada um), numa leitura ou somando as da pergunta, o chat não faz a leitura e diz por quê.
 
 Só para membro, e só com uma pergunta do chat de quem chama, não mascarada e aberta há menos de 3 minutos (o prazo da function mais a folga; o caso `j1` do ensaio confere a conta). A lápide é conferida com um hash por contato, e não um por lápide, como faz a `tem_lapide` (ressalva A2 da `cockpit_4`); o ensaio prova que a resposta é a mesma. A chave do HubSpot fica no segredo `HUBSPOT_TOKEN_LEITURA`, só de leitura; sem ela, as duas ferramentas dizem que não leram e o chat responde com o banco.
 
@@ -285,17 +285,52 @@ python -I banco_central/testes/cockpit_chat/mutantes_function.py
 
 ## Coleta de notícias (esquema `coleta`, MOT-533)
 
-A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedir, ver a estimativa e aprovar o gasto. Ela não busca nada e não paga nada: a fila, o registro de cada chamada e o robô vêm na parte 2, e a varredura por veículo, depois.
+A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedir, ver a estimativa e aprovar o gasto. Ela não busca nada e não paga nada. A fila e o registro de cada busca vêm na parte 2; o robô, a tela e a varredura por veículo, depois.
 
 - **Quem entra:** quem é membro (`saas.e_membro()`) e tem linha ativa em `coleta.acessos`. O leitor vê; o solicitante pede, planeja, inicia, para qualquer estudo e cancela o que pediu; o aprovador também aprova gasto e cancela qualquer estudo. A lista nasce vazia, e só o dono do banco inclui e tira, por SQL. Nenhum nome vai para o repositório.
-- **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas 10 funções do esquema `coleta`. As peças internas ficam em `coleta_interno`, que não vai para a API. As tabelas de `coleta` não ligam a auditoria de `banco_central` (`ligar_auditoria`), para a migração não tocar aquele esquema: quem fez o quê fica em `coleta.eventos`, que só cresce, e as mudanças do dono em `config`, `acessos`, `operacoes` e `gastos_fixos` não deixam histórico.
+- **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas funções do esquema `coleta`. As peças internas ficam em `coleta_interno`, que não vai para a API. As tabelas de `coleta` não ligam a auditoria de `banco_central` (`ligar_auditoria`), para a migração não tocar aquele esquema: quem fez o quê fica em `coleta.eventos`, que só cresce, e as mudanças do dono em `config`, `acessos`, `operacoes` e `gastos_fixos` não deixam histórico.
 - **O dinheiro:** a aprovação vale para um estudo, uma estimativa e um teto. Aprovar e iniciar conferem o limite do mês de `coleta.config` (mês de calendário em São Paulo): o gasto do mês, mais o que os outros estudos aprovados ainda podem gastar, mais este teto. Iniciar olha também o preço: se subiu depois da estimativa, recusa com `preco_mudou`, e a saída é planejar de novo (o estudo aprovado, parar antes) e aprovar. A recusa fica em `coleta.eventos`.
+- **A fila e o livro de gasto** (`saas_coleta_2_fila_e_gasto`, em `a_aplicar/`): o robô entra com o papel `coleta_robo`, que nasce sem login e só executa seis funções de `coleta_interno`. Ele pega uma tarefa com prazo, reserva o gasto de cada busca em `coleta.chamadas` antes de fazê-la, registra o envio e fecha com o custo real e as matérias, dizendo sempre se há mais páginas (`p_itens` e `p_tem_mais` são obrigatórios com `ok`). O mês e a aprovação são conferidos a cada busca, e a reserva conta até a busca fechar, mesmo com o estudo parado ou cancelado. Se o robô some, o custo fica presumido pela reserva, e a página pode ser pedida de novo, até 3 perdas; a que já foi lida por uma resposta atrasada não é (`pagina_ja_lida`). Se o custo real passa da reserva, o estudo para e só segue com estimativa e OK novos.
+- **O que a conta logada lê a mais:** `fechamento` (cada tarefa e cada busca contada uma vez), `resultado` (matérias por marca, com o que faltou ler), `listar_achados`, `listar_tarefas` e, em `listar_eventos`, o nome do robô. Falha, vazio, suspeita e recusa são estados diferentes.
+- **Nome de pessoa:** o termo de porta-voz e as matérias citam pessoas, e a exclusão por LGPD (`banco_central.apagar_pessoa_lgpd`) ainda não olha o esquema `coleta`.
 - **Para usar:** preencher `coleta.acessos`, `coleta.operacoes` (os preços) e `coleta.config.fornecedor_de_busca`, e pôr o esquema `coleta` nos "Exposed schemas" da API. Nenhum desses passos está na migração.
 
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações:
 
 ```bash
 python -I banco_central/testes/coleta/ensaio.py mutantes
+python -I banco_central/testes/coleta/ensaio_2.py mutantes 1/3   # a parte 2; repita com 2/3 e 3/3
+```
+
+## Porta-vozes: perfil das contas (`eventos.contas`, MOT-587)
+
+A `saas_eventos_3_perfil_das_contas` (em `a_aplicar/`; não depende da `saas_eventos_2`) guarda o perfil de cada cliente de `clipping.clientes` para o módulo Porta-vozes: setores da conta e de quem compra dela, cidades, concorrentes, escopo, renovação e quem atende. Ela não traz nenhuma conta e não muda nada do clipping. Os setores são os 16 segmentos da base de eventos, e não o `setor_id` da régua de tier.
+
+- **Rascunho e conferido:** o perfil entra "não conferido". Quem confirma ou corrige passa a responder por ele, com nome e data, e daí em diante a carga não muda mais nada nele, nem o que está vazio: só diz em que campos o arquivo traz outro valor. "Quem atende" anda à parte: trocar o nome não confere o perfil, e a carga só para de mexer nele depois que uma pessoa o troca.
+- **Nulo é "não encontrado".** Só `setores_de_quem_compra` aceita a lista vazia, que é "nenhum". Vazio no arquivo nunca apaga, nem a lista só com item vazio. Sem setor, o perfil não pode ser conferido (23514).
+- **Duas pessoas ao mesmo tempo:** `conferir_conta` e `corrigir_conta` pedem a versão lida na `listar_contas`. Se o perfil mudou depois dela, dão `PT409` e não gravam nada, e a `listar_mudancas_da_conta`, com a mesma versão, diz o que mudou.
+- **Porta-vozes da conta:** continuam em `clipping.porta_vozes`. A `eventos.corrigir_porta_voz` é a do clipping com a história do que mudou.
+- **Acesso:** todo membro lê, confere e corrige qualquer conta. Ninguém tem privilégio de tabela; a `service_role` só executa a carga.
+
+**A carga** lê dois arquivos de fora do repositório, que é público: o JSON das contas e o CSV de quem atende (o formato está em `python -m motim_crawler.contas` e no topo do módulo).
+
+```bash
+python -m motim_crawler.contas carregar --contas <fora-do-repo>/contas.json --atendimento <fora-do-repo>/atendimento.csv    # só lê os arquivos
+python -m motim_crawler.contas carregar --contas ... --atendimento ... --no-banco    # simula no banco, conta por conta
+python -m motim_crawler.contas carregar --contas ... --atendimento ... --gravar      # simula, grava e confere
+```
+
+- **Tudo ou nada:** uma conta recusada, e nenhuma é gravada. A conta que falta em `clipping.clientes` é criada, e por isso passa a aparecer também na lista de clientes do clipping. A que já existe só ganha o perfil. Marca com outro nome, ou nome com outra marca, é recusado. O nome só casa sem olhar caixa e espaço: "Conta X" e "Conta X S.A." são dois clientes, e por isso o relatório marca cada cliente novo, para conferir na simulação.
+- **Conta com saída não entra**, e o relatório diz o motivo. A que já estava no SaaS, com a mesma marca ou o mesmo nome, continua lá, com aviso.
+- **Repetir a carga não muda nada**, nem em `eventos.contas_cargas`: a mesma saída só entra de novo se o motivo mudar.
+- **Arquivo ambíguo para a carga antes do banco**, com código 2: chave ou coluna repetida, marca ou nome repetido, e a linha do atendimento que serviria a duas contas (a marca de uma igual ao nome da outra).
+- **Tempo:** a API corta em 8 s o comando sem limite próprio, e a rota tem o dela, de 45 s. O banco desfaz a tentativa que passa disso, com `57014`, e o programa tenta 3 vezes. Se todas falharem, ele sai com código 3, porque não separa esse caso da resposta que se perdeu: confira com `--no-banco`, e divida o arquivo das contas se preciso.
+- **O relatório traz nome de conta:** o programa não roda no GitHub Actions. Código 1 é falha sem nada gravado, e a conta que o banco recusou na hora de gravar sai no relatório; código 3, falha que pode ter gravado: confira com `--no-banco`.
+- **Pedido de exclusão de dado pessoal:** a receita está no cabeçalho da migração, e o ensaio a segue. Uma pessoa confere cada linha achada antes da troca, porque a busca traz também o homônimo. Ela procura também o nome que um porta-voz já teve, que a receita da `saas_clipping_5` não acha.
+- **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
+
+```bash
+python -I banco_central/testes/eventos/ensaio_3.py mutantes
 ```
 
 ## Porta-vozes: eventos corporativos (esquema `eventos`, P-MOT-28)

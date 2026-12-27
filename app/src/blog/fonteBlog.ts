@@ -80,6 +80,10 @@ export interface Pedido {
   pedido_por: string;
   pedido_em: string;
   motivo_falha: string | null;
+  iniciado_em: string | null;
+  concluido_em: string | null; // em "no_ar", quando foi gravado no site
+  confirmado_em: string | null; // nulo em "no_ar": gravado no site, e a página ainda não foi vista
+  aviso: string | null; // por que a página ainda não foi confirmada
 }
 
 export interface TextoDaLista {
@@ -219,6 +223,8 @@ export interface FonteDoBlog {
   assinarLeitura(checagem: number, codigos: string[], nome: string): Promise<void>;
   pedirPublicacao(texto: number, versao: number, modo: Modo, oQueMudou: string | null): Promise<void>;
   cancelarPedido(pedido: number): Promise<void>;
+  /** Chama o robô que leva a fila ao site. O pedido já está guardado: se a chamada falhar, dá para chamar de novo. */
+  chamarRobo(): Promise<void>;
 }
 
 const BALDE = "blog-imagens";
@@ -292,4 +298,8 @@ export const blogSupabase: FonteDoBlog = {
   pedirPublicacao: (texto, versao, modo, oQueMudou) =>
     gravar("pedir_publicacao", { p_texto: texto, p_versao: versao, p_modo: modo, p_o_que_mudou: oQueMudou }),
   cancelarPedido: (pedido) => gravar("cancelar_pedido", { p_pedido: pedido }),
+  async chamarRobo() {
+    const { error } = await supabase().functions.invoke("blog-publicar", { method: "POST" });
+    if (error) throw new ErroDeGravacao("blog-publicar", "ROBO");
+  },
 };
