@@ -228,6 +228,7 @@ describe("a ficha", () => {
     await abrir({ ...boa, listar: (x) => (x ? Promise.reject(new Error("rede")) : boa.listar(x)) }, "/porta-vozes/99");
     expect((await screen.findByRole("alert")).textContent).toContain(T.leitura.desatualizada);
     expect(document.body.textContent).not.toContain(T.ficha.nao_existe);
+    expect(document.body.textContent).not.toContain(T.ficha.procurando); // nem "Procurando" sem fim ao lado do erro
   });
 
   it("exclui com motivo, mostra entre os excluídos e restaura", async () => {
@@ -514,6 +515,106 @@ describe("quando a pessoa anda mais rápido que o banco", () => {
     await clicar(T.tentar_de_novo);
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(listar.mock.calls.at(-1)).toEqual([false]);
+  });
+
+  describe("os excluídos com uma correção ainda gravando", () => {
+    const EXCLUIDO = eventoDe(5, { nome: "Evento excluído", excluido_em: "2027-03-01T10:00:00Z", motivo_exclusao: "Repetido" });
+    const abrirEndereco = (caminho: string) => act(async () => (window.history.pushState(null, "", caminho), void window.dispatchEvent(new PopStateEvent("popstate"))));
+    /** Grava uma correção que o banco demora a responder, e vai para outra tela com as leituras presas. */
+    async function comCorrecaoPendente(destino: string) {
+      const b = comEspera([...BASE, EXCLUIDO]);
+      await abrir(b.fonte, "/porta-vozes/1/corrigir");
+      digitar("Local", "Auditório");
+      Object.assign(b.segura, { leituras: true, gravacoes: true });
+      await clicar(T.formulario.gravar_corrigir);
+      await abrirEndereco(destino);
+      expect(b.leituras.map((l) => l.excluidos)).toEqual([false, true]);
+      return b;
+    }
+
+    it("a leitura deles falha e a gravação termina depois: a lista aparece, e não um 'Carregando' sem fim", async () => {
+      const { leituras, gravacoes } = await comCorrecaoPendente("/porta-vozes/excluidos");
+      await leituras[1]!.soltar(REDE);
+      expect(screen.getByRole("alert").textContent).toContain(T.leitura.desatualizada);
+      await gravacoes[0]!();
+      for (const l of leituras.slice(2)) await l.soltar();
+      expect(nomes()).toEqual(["Evento excluído"]);
+      expect(screen.queryByText(T.carregando)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("o endereço de um excluído: só diz que não há depois de ler os excluídos", async () => {
+      for (const erro of [REDE, undefined]) {
+        const { leituras, gravacoes } = await comCorrecaoPendente("/porta-vozes/5");
+        if (erro) await leituras[1]!.soltar(erro); // a procura falha antes de a gravação terminar
+        await gravacoes[0]!();
+        if (!erro) for (const l of leituras.slice(0, 2)) await l.soltar(); // ou é substituída pela releitura
+        expect(document.body.textContent).not.toContain(T.ficha.nao_existe);
+        expect(leituras.slice(2).map((l) => l.excluidos)).toEqual([false, true]);
+        for (const l of leituras.slice(2)) await l.soltar();
+        expect(document.querySelector(".eventos-excluido")!.textContent).toContain("Motivo: Repetido.");
+        cleanup();
+      }
+    });
+
+    it("evento que entrou depois: a lista de excluídos que já estava na tela não serve para dizer que não há", async () => {
+      const { boa, fonte, leituras, segura } = comEspera([...BASE, EXCLUIDO]);
+      await abrir(fonte, "/porta-vozes/excluidos");
+      await waitFor(() => expect(nomes()).toEqual(["Evento excluído"]));
+      const id = await boa.incluir({ nome: "Seminário Delta", link: "https://exemplo.test/d", inicio: "2027-05-05" }); // outra pessoa
+      segura.leituras = true;
+      await abrirEndereco(`/porta-vozes/${id}`);
+      expect(status()).toContain(T.ficha.procurando);
+      for (const l of leituras) await l.soltar();
+      expect(screen.getByRole("heading", { level: 2, name: "Seminário Delta" })).toBeTruthy();
+    });
+  });
+
+  it("outra pessoa excluiu com o motivo aberto aqui: a ficha diz isso e já deixa restaurar", async () => {
+    const { boa, fonte } = comEspera();
+    await abrir(fonte, "/porta-vozes/1");
+    await clicar(T.ficha.excluir);
+    digitar(T.ficha.motivo, "Fora do Brasil");
+    await boa.excluir(1, "Repetido");
+    await clicar(T.ficha.confirmar_excluir);
+    expect((await screen.findByRole("alert")).textContent).toContain(T.erros.sumiu);
+    await userEvent.click(await screen.findByRole("button", { name: T.ficha.restaurar }));
+    await waitFor(() => expect(status()).toContain(T.ficha.foi_restaurado));
+    expect(screen.queryByLabelText(T.ficha.motivo)).toBeNull();
+  });
+
+  it("outra pessoa mudou o que a correção precisa: a frase diz isso, e corrigir de novo resolve", async () => {
+    const casos = [
+      { outra: { porta: null }, campo: "Prazo", novo: "2027-03-25", depois: "Prazo" },
+      { outra: { inicio: "2027-04-20", fim: null }, campo: T.campos.fim, novo: "2027-04-15", depois: null },
+    ] as const;
+    for (const { outra, campo, novo, depois } of casos) {
+      const { boa, fonte } = comEspera();
+      await abrir(fonte, "/porta-vozes/1/corrigir");
+      await boa.corrigir(1, outra);
+      digitar(campo, novo);
+      await clicar(T.formulario.gravar_corrigir);
+      expect((await screen.findByRole("alert")).textContent).toContain(T.erros.regra_na_correcao);
+      expect(valor(campo)).toBe(novo);
+      await ir("Congresso Alfa");
+      await clicar(T.ficha.corrigir);
+      if (depois) expect(screen.queryByLabelText(depois)).toBeNull(); // sem porta, o prazo não se corrige
+      else expect(valor(T.campos.inicio)).toBe("2027-04-20");
+      digitar("Local", "Auditório");
+      await clicar(T.formulario.gravar_corrigir);
+      await waitFor(() => expect(status()).toContain(T.ficha.corrigido));
+      expect(dado("Local")).toBe("Auditório");
+      cleanup();
+    }
+  });
+
+  it("a recusa do banco ao incluir manda conferir os campos, e não fala de outra pessoa", async () => {
+    await abrir({ ...bancoDeEventos(BASE), incluir: () => Promise.reject(new ErroDeGravacao("x", "23514")) }, "/porta-vozes/novo");
+    digitar("Nome do evento", "Seminário Delta");
+    digitar("Página do evento", "https://exemplo.test/delta");
+    digitar("Começa em", "2027-05-05");
+    await clicar(T.formulario.gravar_incluir);
+    expect((await screen.findByRole("alert")).textContent).toContain(T.erros.regra);
   });
 
   it("evento que sumiu e repetido sem o id: a agenda é relida, para a pessoa achar o que a frase manda procurar", async () => {

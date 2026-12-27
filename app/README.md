@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
+> Última atualização: 26/12/2026, módulo Porta-vozes (P-MOT-28): duas pessoas corrigindo o mesmo evento.
+> 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
 > 25/12/2026, módulo Blog (MOT-584): seção "Blog" e a linha dele em "Segurança".
 > 24/12/2026, módulo Sinais (MOT-558): a tela lê `cockpit.ler_sinais`; seção "Segurança".
 > 24/12/2026, a lista completa do que a conta logada executa no banco (MOT-512); seção "Segurança".
@@ -102,7 +103,7 @@ O atendimento procura eventos no Brasil em que os executivos dos clientes possam
 - **Precisa do banco.** O módulo só funciona com a `saas_eventos_1` aplicada e o esquema `eventos` em "Exposed schemas" no Supabase. Antes disso, a tela diz que a agenda ainda não está ligada, e o resto do app segue igual. Os eventos entram pela carga, que não fica neste repositório.
 - **Nulo é "não encontrado".** Nunca aparece como zero nem como campo em branco. Coluna que não veio, ou veio com outro tipo, é erro de formato: a tela avisa e não mostra nada.
 - **Erro de leitura é erro.** A agenda vazia só aparece quando o banco respondeu com nenhuma linha.
-- **A correção manda só o campo que mudou.** Duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu.
+- **A correção manda só o campo que mudou.** Duas pessoas corrigem campos diferentes do mesmo evento sem uma apagar o que a outra escreveu. Se as duas mudanças não combinam (uma tirou a porta, a outra mudou o prazo), o banco recusa a segunda, e a tela relê a base e pede para corrigir de novo.
 - **Repetido.** O banco recusa o mesmo nome na mesma data e cidade, e a tela leva até o que já existe. Antes disso, ao escrever o nome, a tela mostra os eventos de nome parecido, sem impedir de gravar.
 - **Acompanhados.** Até 30, o teto do banco. A releitura semanal deles é outra parte do projeto e ainda não está ligada.
 - **Tamanho.** A base tem perto de 1.850 eventos: a leitura vai em páginas, e a tabela mostra 100 por vez.

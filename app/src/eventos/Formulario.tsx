@@ -56,7 +56,7 @@ export function Formulario({ evento, eventos, hoje, ir, gravar }: {
     try {
       await gravar(campos); // quem grava leva para a ficha
     } catch (falha) {
-      setErro(erroDeGravacao(falha));
+      setErro(erroDeGravacao(falha, evento !== null));
       setGravando(false);
     }
   }
