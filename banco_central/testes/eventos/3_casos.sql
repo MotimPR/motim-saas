@@ -8,6 +8,7 @@ begin
   delete from eventos.contas_mudancas;
   delete from eventos.contas;
   delete from clipping.materias;
+  delete from eventos.porta_vozes_mudancas;
   delete from clipping.porta_vozes;
   delete from clipping.clientes;
 end $$;
@@ -389,7 +390,7 @@ do $c$ declare f text := ''; s text; r text[] := teste.receita(); a text; x text
   f := f || teste.v(s = 'contas,contas_cargas,contas_mudancas,porta_vozes_mudancas', 'a busca achou em: ' || s);
   select count(*) into n from eventos.contas_mudancas;
   delete from clipping.porta_vozes p where p.nome ilike 'Z_lia%Exemplo';
-  update eventos.contas set quem_atende = null, conferido_por_nome = 'removido' where marca = 'conta-1';
+  update eventos.contas set quem_atende = null, conferido_por_nome = case when conferido_por_nome is not null then 'removido' end where marca = 'conta-1';
   foreach x in array array['Zélia Exemplo', 'bia@motim.cc'] loop
     for i in 2..cardinality(r) loop
       execute replace(r[i], '<achado>', x);
@@ -399,8 +400,8 @@ do $c$ declare f text := ''; s text; r text[] := teste.receita(); a text; x text
     execute 'select string_agg(t.tabela || '' '' || t.linha, '' | '') from (' || replace(r[1], '<padrão>', x) || ') t' into s;
     f := f || teste.v(s is null, 'sobrou: ' || s);
   end loop;
-  f := f || teste.v((select count(*) from eventos.contas_mudancas) = n + 1 and (select p.nome from clipping.porta_vozes p) = 'Outra Pessoa'
-                    and (select m.campos from eventos.porta_vozes_mudancas m) = '{"nome": {"de": "removido", "para": "Outra Pessoa"}}', 'a receita levou o que é de outra pessoa');
+  f := f || teste.v((select count(*) from eventos.contas_mudancas) = n + 1 and (select string_agg(p.nome, ',') from clipping.porta_vozes p) = 'Outra Pessoa'
+                    and (select jsonb_agg(m.campos) from eventos.porta_vozes_mudancas m) = '[{"nome": {"de": "removido", "para": "Outra Pessoa"}}]', 'a receita levou o que é de outra pessoa');
   perform teste.anota('e2', f);
 end $c$;
 
