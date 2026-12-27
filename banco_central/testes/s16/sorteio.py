@@ -6,7 +6,7 @@ Sobe o mesmo Postgres 17 descartável do ensaio.py (Docker, --rm), aplica a s16_
 cargas, exclusões de prova, decisões de ligação, junção de contas, vencimento, "acompanhar", "enviado", descarte e dias que
 passam, compara o banco com o modelo depois de cada passo. Só dado inventado.
 Uma em cada três sequências passa também, uma vez, pelo roteiro da junção, que o sorteio quase nunca acha sozinho: um sinal
-ganha a decisão de uma pessoa ou um rascunho aprovado, o endereço dele passa para outra conta (recusado, ou com a ligação
+ganha a decisão de uma pessoa ou um rascunho, o endereço dele passa para outra conta (recusado, ou com a ligação
 excluída, que deixa os dois sinais em vigor), essa conta ganha um sinal novo da mesma vaga, que às vezes também ganha
 rascunho ou decisão, as duas contas são juntadas e a vaga volta, às vezes primeiro num lote de ontem.
 O modelo (classe Mundo) não lê a migração: segue as regras da nota do S16, sinal por sinal, e compara cada sinal e o que a
@@ -22,8 +22,8 @@ da comparação, sete regras são conferidas direto no que o banco devolve (a I4
   I6  o sinal que volta a vigorar numa carga tem a prova viva de uma vaga que veio nesse lote;
   I7  se a conta tem um sinal com o trabalho de uma pessoa (enviado, em acompanhar, que estava em acompanhar ao sair de
       vigor, ou com rascunho) e a prova viva de uma vaga, e essa vaga vem no lote de hoje, depois da carga um sinal assim e
-      com essa prova está em vigor e foi visto nessa leitura: a vaga não vai para outro, que apareceria como novo. Se algum
-      deles é enviado, é um enviado que fica com ela.
+      com essa prova está em vigor e foi visto nessa leitura: a vaga não vai para outro, que apareceria como novo. Entre
+      eles, fica com ela um dos que têm mais trabalho: o enviado, o rascunho aprovado e conferido, o aprovado, os demais.
 Sai 0 só sem nenhuma divergência. SORTEIO_NOME=<container> usa um Postgres que já está no ar, com a cadeia aplicada.
 """
 
@@ -49,7 +49,15 @@ ENDERECOS = [(SOL, "ponto-um"), (SOL, "ponto-dois"), (SOL, "ponto-tres"), (SOL, 
              (SITE, "sitiozz.com.br"), (SITE, "vagas.sitiozz.com.br"), (SITE, "outrozz.com.br")]
 TITULOS = ["Analista de Marketing", "Redator", "Head de Comunicação"]
 CIDADES = ["Curitiba", "Londrina"]
+VOLTA = {"aprovado conferido": "aprovado", "aprovado": "em_revisao", "pendente": "rascunho", None: "novo"}  # aonde o sinal volta, pelo rascunho
 VIVAS = ("novo", "registrado", "acompanhar", "rascunho", "em_revisao", "ajustar", "aprovado")
+
+
+def grau(situ, marca, rasc):
+    """Quanto trabalho de uma pessoa o sinal guarda; menor é mais, e 9 é nenhum."""
+    if situ == "enviado":
+        return 0
+    return {"aprovado conferido": 1, "aprovado": 2, "pendente": 3}.get(rasc, 3 if situ == "acompanhar" or marca else 9)
 
 
 def pertence(fonte, ident, link):
@@ -160,7 +168,7 @@ class Mundo:
             ate = min(d + 17, base + 90)
             if s is None:
                 s = dict(conta=c, chave=(c, self.chave(v)), tit=v["titulo"], cid=v["cidade"], uf=v["uf"], data=base, valido=ate, situ="novo",
-                         excl=False, marca=False, rasc=False, encerrada=None, visto=d, fonte=v["fonte"], url=v["link"], ident=v["ident"],
+                         excl=False, marca=False, rasc=None, encerrada=None, visto=d, fonte=v["fonte"], url=v["link"], ident=v["ident"],
                          numero=v["numero"], nivel=v["nivel"], pontos=0, provas=[])
                 self.sinais.append(s); conta_um("nova")
             elif s["excl"]:
@@ -176,7 +184,7 @@ class Mundo:
                 s["valido"], s["visto"] = max(s["valido"], ate), max(s["visto"], d)
                 if ate >= hoje:           # volta a vigorar, e aonde o rascunho está
                     if s["situ"] == "expirado":
-                        s["situ"] = "acompanhar" if s["marca"] else "aprovado" if s["rasc"] else "novo"
+                        s["situ"] = "acompanhar" if s["marca"] else VOLTA[s["rasc"]]
                     s["marca"], s["encerrada"] = False, None
             if not self.prova(s, v["fonte"], v["link"]):
                 s["provas"].append(dict(fonte=v["fonte"], url=v["link"], data=base, excl=False)); r["evidencias_novas"] += 1
@@ -246,8 +254,7 @@ class Mundo:
 
     def acha(self, c, v, d):
         """O sinal desta vaga: o que já é dela (chave ou link), mesmo excluído, antes do que tem o mesmo título e cidade; entre
-        iguais, o que ela pode atualizar, o enviado, o que está ou estava em acompanhar ou tem rascunho, o que está em vigor e
-        o mais antigo."""
+        iguais, o que ela pode atualizar, o que guarda mais trabalho de uma pessoa, o que está em vigor e o mais antigo."""
         melhor = None
         for i, s in enumerate(self.sinais):
             if s["conta"] != c:
@@ -258,7 +265,7 @@ class Mundo:
                 and abs(s["data"] - (v["pub"] if v["pub"] is not None else d)) <= 90
             if dela or parecida:
                 barrado = bool(p and p["excl"]) or s["situ"] == "descartado" or (s["encerrada"] is not None and d < s["encerrada"])
-                ordem = (not dela, s["excl"], barrado, s["situ"] != "enviado", not (s["situ"] == "acompanhar" or s["marca"] or s["rasc"]),
+                ordem = (not dela, s["excl"], barrado, grau(s["situ"], s["marca"], s["rasc"]),
                          s["situ"] == "expirado" or s["valido"] < self.hoje, i)
                 if melhor is None or ordem < melhor[0]:
                     melhor = (ordem, s, p)
@@ -281,7 +288,7 @@ RETRATO = f"""select 'E ' || jsonb_build_object(
           (s.detalhes ->> 'ultima_vez_vista')::date - {HOJE}, (s.detalhes ->> 'encerrada_em')::date - {HOJE}, s.detalhes ? 'acompanhava',
           s.evidencia_url, s.fonte, s.detalhes ->> 'identificador', s.detalhes ->> 'numero', s.pontos::int,
           (select jsonb_agg(jsonb_build_array(x.url, x.excluido_em is not null) order by x.id) from banco_central.sinal_evidencias x where x.sinal_id = s.id),
-          exists (select 1 from banco_central.sinal_rascunhos w where w.sinal_id = s.id and w.excluido_em is null))
+          (select w.status || case when w.conferido_em is null then '' else ' conferido' end from banco_central.sinal_rascunhos w where w.sinal_id = s.id))
           order by s.id), '[]') from banco_central.sinais s join banco_central.empresas c on c.id = s.empresa_id where s.codigo_sinal = 'S16'))::text;
 """
 PREPARO = """set timezone = 'America/Sao_Paulo';
@@ -353,11 +360,16 @@ def sorteia(rnd, passos, rot=None):
         anota(f"roteiro: carga de {atras} dia(s) atrás só com {i}", sql, m.carga(lote), lote)
 
     def trabalho(k, para):
-        """Uma pessoa trabalhou no sinal k: a decisão, ou o rascunho aprovado e conferido (de verdade ele entra pelas funções do S01)."""
+        """Uma pessoa trabalhou no sinal k: a decisão, ou o rascunho (de verdade ele entra pelas funções do S01)."""
         s = m.sinais[k]
-        s["situ"], s["rasc"] = para, s["rasc"] or para == "aprovado"
-        rasc = (f"insert into banco_central.sinal_rascunhos (sinal_id, canal, assunto, texto, status, revisado_por, revisado_em, conferido_por, conferido_em) "
-                f"values ({SINAL.format(k)}, 'email', 'Teste', 'Texto inventado.', 'aprovado', 'Pessoa Inventada', now(), 'Outra Inventada', now());\n") if para == "aprovado" else ""
+        texto = next((r for r, situ in VOLTA.items() if r and situ == para), None)
+        s["situ"], s["rasc"] = para, texto or s["rasc"]
+        rasc = ""
+        if texto:
+            leu = "'Pessoa Inventada', now()" if texto != "pendente" else "null, null"
+            conferiu = "'Outra Inventada', now()" if texto == "aprovado conferido" else "null, null"
+            rasc = (f"insert into banco_central.sinal_rascunhos (sinal_id, canal, assunto, texto, status, revisado_por, revisado_em, conferido_por, conferido_em) "
+                    f"values ({SINAL.format(k)}, 'email', 'Teste', 'Texto inventado.', '{texto.split()[0]}', {leu}, {conferiu});\n")
         anota(f"roteiro: sinal {k}: {para}", PARADOS.format(rasc + f"update banco_central.sinais set situacao = '{para}', motivo_descarte = null where id = {SINAL.format(k)};"))
 
     def roteiro():
@@ -376,7 +388,7 @@ def sorteia(rnd, passos, rot=None):
         b = rot.choice(outras)
         atrasado = rot.random() < 0.3   # a outra conta lê a vaga num lote de 2 dias atrás, e depois da junção chega o de ontem
         if rot.random() < 0.8:
-            trabalho(k, rot.choice(["acompanhar", "enviado", "aprovado", "aprovado"]))
+            trabalho(k, rot.choice(["acompanhar", "enviado", "aprovado", "aprovado", "em_revisao", "rascunho"]))
         n = next(n for n, l in enumerate(m.lig) if (l["conta"], l["fonte"], l["ident"]) == (a, SOL, i) and l["situ"] == "confirmada" and not l["excl"])
         if rot.random() < 0.7:
             m.decide(n, "recusada")
@@ -390,7 +402,7 @@ def sorteia(rnd, passos, rot=None):
         links = {p["url"] for p in s["provas"] if not p["excl"]}
         novos = [j for j, x in enumerate(m.sinais) if x["conta"] == b and x["situ"] == "novo" and m.em_vigor(x) and any(p["url"] in links and not p["excl"] for p in x["provas"])]
         if novos and rot.random() < 0.5:
-            trabalho(novos[0], rot.choice(["acompanhar", "enviado", "aprovado", "aprovado"]))
+            trabalho(novos[0], rot.choice(["acompanhar", "enviado", "aprovado", "em_revisao", "rascunho", "rascunho"]))
         if not atrasado and rot.random() < 0.6:
             n = rot.choice([1, 1, 2])
             anota(f"roteiro: passam {n} dia(s)", dias(n))
@@ -523,15 +535,12 @@ def confere(seq, texto):
                 if vigor(s) and [s[7], True] in (s[12] or []) and [s[7], False] not in (s[12] or []):
                     return f"{nome}: I1, sinal em vigor com link de prova excluída na tela: {json.dumps(s, ensure_ascii=False)}"
             if lote["hoje"] and antes is not None:   # I7
-                def trabalhado(s):
-                    return s[1] in ("enviado", "acompanhar") or s[6] or s[13]
                 for c, link in lote["boas"]:
-                    for quem, qual in ((trabalhado, "que guarda o trabalho de uma pessoa"), (lambda s: s[1] == "enviado", "enviado")):
-                        tinha = any(s[0] == c and not s[2] and s[1] != "descartado" and quem(s) and [link, False] in (s[12] or []) for s in antes["s"])
-                        tem = any(s[0] == c and quem(s) and s[1] != "expirado" and s[3] >= 0 and s[4] == 0 and [link, False] in (s[12] or [])
-                                  for s in veio["s"])
-                        if tinha and not tem:
-                            return f"{nome}: I7, a vaga {link} da conta {c} não foi para o sinal {qual}"
+                    tinha = min((grau(s[1], s[6], s[13]) for s in antes["s"] if s[0] == c and not s[2] and s[1] != "descartado" and [link, False] in (s[12] or [])), default=9)
+                    tem = min((grau(s[1], s[6], s[13]) for s in veio["s"] if s[0] == c and not s[2] and s[1] not in ("descartado", "expirado") and s[3] >= 0 and s[4] == 0
+                               and [link, False] in (s[12] or [])), default=99)
+                    if tinha < 9 and tem > tinha:
+                        return f"{nome}: I7, a vaga {link} da conta {c} não foi para o sinal que guarda mais trabalho de uma pessoa (grau {tinha}, ficou {tem})"
             if antes is not None:   # I2
                 for c, link in lote["boas"]:
                     tinha = any(vigor(s) and s[0] == c and [link, False] in (s[12] or []) for s in antes["s"])

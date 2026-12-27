@@ -72,9 +72,13 @@
 --   j4  depois da junção, entre dois sinais da mesma vaga, ela é do que está em vigor
 --   j6  como o q3, com o sinal da prova excluída ainda em vigor por outra vaga: a vaga é do sinal bom
 --   j5  a vaga do sinal descartado não vira prova do outro sinal da conta com o mesmo título
+--   j7  depois da junção, a vaga é do sinal que guarda a decisão de uma pessoa, mesmo fora de vigor, e não do novo
+--   ef  o sinal que saiu de vigor só pela validade guarda o dia da leitura completa que não o viu
 --   j8  depois da junção, a vaga é do sinal com rascunho, de qualquer situação, e não do novo em vigor; o rascunho excluído
 --       não conta, o enviado vem antes do rascunho do outro sinal, e o sinal excluído não fica com a vaga
 --   j9  como o j8, com os dois em vigor: a vaga é do que tem o rascunho aprovado, ou do enviado, mesmo sendo o mais novo
+--   jb  como o j8, com rascunho ou acompanhar também no sinal em vigor: o aprovado e conferido vem antes do aprovado sem
+--       conferência, e este antes do pendente e do acompanhar; vale a última versão de cada canal
 --   ja  depois da junção, o lote de ontem não escolhe o sinal que encerrou hoje, e o que está em vigor segue na tela
 --   eg  a vaga do sinal que uma pessoa excluiu muda de título e não vira prova do outro sinal da conta
 --   eh  como o ef, com o sinal que a rotina já deixou expirado
@@ -1232,16 +1236,19 @@ end $$;
 create function pg_temp.estado() returns text language sql as $$
   select string_agg(situacao || ' ' || (pg_temp.hoje() - (detalhes ->> 'ultima_vez_vista')::date) || case when excluido_em is null then '' else ' x' end, ',' order by id)
     from banco_central.sinais where codigo_sinal = 'S16' $$;
--- um rascunho no sinal da vaga dita, na conta dita. A aprovação de verdade entra pelas funções do motor (é do S01): aqui basta a linha, com os gatilhos parados
-create function pg_temp.rascunho(n text, num text, st text default 'aprovado', excluido boolean default false) returns void language plpgsql as $$
+-- um rascunho no sinal da vaga dita, na conta dita: aprovado (e conferido), sem conferir (aprovado), pendente ou cortar. A aprovação de verdade entra pelas funções do motor (é do S01): aqui basta a linha, com os gatilhos parados
+create function pg_temp.rascunho(n text, num text, st text default 'aprovado', excluido boolean default false, c text default 'email', v int default 1) returns void language plpgsql as $$
 declare i bigint;
 begin
   select id into strict i from banco_central.sinais where codigo_sinal = 'S16' and empresa_id = pg_temp.emp(n) and detalhes ->> 'numero' = num;
   set local session_replication_role = replica;
-  insert into banco_central.sinal_rascunhos (sinal_id, canal, assunto, texto, status, comentario_gaba, revisado_por, revisado_em, conferido_por, conferido_em, excluido_em)
-  values (i, 'email', 'Teste', 'Texto inventado para o ensaio.', st, case when st = 'cortar' then 'não serve' end, 'Pessoa Inventada', now(),
+  insert into banco_central.sinal_rascunhos (sinal_id, canal, versao, assunto, texto, status, comentario_gaba, revisado_por, revisado_em, conferido_por, conferido_em, excluido_em)
+  values (i, c, v, 'Teste', 'Texto inventado para o ensaio.', case st when 'sem conferir' then 'aprovado' else st end, case when st = 'cortar' then 'não serve' end,
+          case when st <> 'pendente' then 'Pessoa Inventada' end, case when st <> 'pendente' then now() end,
           case when st = 'aprovado' then 'Outra Inventada' end, case when st = 'aprovado' then now() end, case when excluido then now() end);
-  if not excluido then update banco_central.sinais set situacao = case st when 'cortar' then 'ajustar' else st end where id = i; end if;
+  if not excluido then
+    update banco_central.sinais set situacao = case st when 'cortar' then 'ajustar' when 'sem conferir' then 'em_revisao' when 'pendente' then 'rascunho' else st end where id = i;
+  end if;
   set local session_replication_role = origin;
 end $$;
 create function pg_temp.caso_j8() returns void language plpgsql as $$
@@ -1287,6 +1294,32 @@ begin  -- como o j8, com os dois sinais de cada vaga em vigor, e o mais novo com
   r := pg_temp.carga(duas);
   perform pg_temp.quer(pg_temp.estado() = 'expirado 2,expirado 2,aprovado 0,enviado 0' and r ->> 'conhecida' = '2' and r ->> 'sinais_encerrados' = '2',
     'a vaga não foi para o sinal com o trabalho de uma pessoa: ' || pg_temp.estado() || r::text);
+end $$;
+create function pg_temp.caso_jb() returns void language plpgsql as $$
+declare r jsonb; a bigint := pg_temp.emp('Aurora Inventada'); b bigint := pg_temp.emp('Cintilante'); n text;
+  seis jsonb := pg_temp.lista(pg_temp.vaga(), pg_temp.vaga('{"numero": "102", "titulo": "Redator"}'), pg_temp.vaga('{"numero": "103", "titulo": "Revisor"}'),
+    pg_temp.vaga('{"numero": "104", "titulo": "Editor"}'), pg_temp.vaga('{"numero": "105", "titulo": "Jornalista"}'), pg_temp.vaga('{"numero": "106", "titulo": "Repórter"}'));
+begin  -- os dois sinais de cada vaga têm trabalho de uma pessoa; os mais antigos saíram de vigor
+  perform pg_temp.carga(seis, 4);
+  foreach n in array array['101', '102', '104', '105'] loop perform pg_temp.rascunho('Aurora Inventada', n); end loop;
+  perform pg_temp.rascunho('Aurora Inventada', '102', 'pendente', false, 'email', 2);  -- a versão nova espera: o aprovado antigo não vale mais
+  perform pg_temp.rascunho('Aurora Inventada', '103', 'sem conferir');
+  perform pg_temp.rascunho('Aurora Inventada', '106', 'pendente');
+  perform pg_temp.rascunho('Aurora Inventada', '106', 'aprovado', false, 'linkedin');  -- um canal pronto e o outro à espera
+  perform banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes where empresa_id = a), 'recusada', 'Pessoa Inventada');
+  perform pg_temp.liga('Cintilante', 'portal_solides', 'aurora-inventada');
+  perform pg_temp.carga(seis, 2);
+  foreach n in array array['101', '102', '103', '106'] loop perform pg_temp.rascunho('Cintilante', n, 'pendente'); end loop;
+  perform pg_temp.rascunho('Cintilante', '105', 'sem conferir');
+  set local session_replication_role = replica;
+  update banco_central.sinais set situacao = 'acompanhar' where codigo_sinal = 'S16' and empresa_id = b and detalhes ->> 'numero' = '104';
+  set local session_replication_role = origin;
+  perform banco_central.juntar_empresas(b, a, 'é a mesma', 'Pessoa Inventada');
+  perform pg_temp.quer(pg_temp.estado() = 'expirado 4,expirado 4,expirado 4,expirado 4,expirado 4,expirado 4,rascunho 2,rascunho 2,rascunho 2,acompanhar 2,em_revisao 2,rascunho 2',
+    'preparo: ' || pg_temp.estado());
+  r := pg_temp.carga(seis);
+  perform pg_temp.quer(pg_temp.estado() = 'aprovado 0,expirado 4,em_revisao 0,aprovado 0,aprovado 0,aprovado 0,expirado 2,rascunho 0,expirado 2,expirado 2,expirado 2,expirado 2'
+    and r ->> 'conhecida' = '6' and r ->> 'sinais_encerrados' = '5', 'a vaga não foi para o sinal com mais trabalho de uma pessoa: ' || pg_temp.estado() || r::text);
 end $$;
 create function pg_temp.caso_ja() returns void language plpgsql as $$
 declare r jsonb; a bigint := pg_temp.emp('Aurora Inventada'); b bigint := pg_temp.emp('Cintilante');
