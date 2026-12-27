@@ -285,17 +285,21 @@ python -I banco_central/testes/cockpit_chat/mutantes_function.py
 
 ## Coleta de notícias (esquema `coleta`, MOT-533)
 
-A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedir, ver a estimativa e aprovar o gasto. Ela não busca nada e não paga nada: a fila, o registro de cada chamada e o robô vêm na parte 2, e a varredura por veículo, depois.
+A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedir, ver a estimativa e aprovar o gasto. Ela não busca nada e não paga nada. A fila e o registro de cada busca vêm na parte 2; o robô, a tela e a varredura por veículo, depois.
 
 - **Quem entra:** quem é membro (`saas.e_membro()`) e tem linha ativa em `coleta.acessos`. O leitor vê; o solicitante pede, planeja, inicia, para qualquer estudo e cancela o que pediu; o aprovador também aprova gasto e cancela qualquer estudo. A lista nasce vazia, e só o dono do banco inclui e tira, por SQL. Nenhum nome vai para o repositório.
-- **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas 10 funções do esquema `coleta`. As peças internas ficam em `coleta_interno`, que não vai para a API. As tabelas de `coleta` não ligam a auditoria de `banco_central` (`ligar_auditoria`), para a migração não tocar aquele esquema: quem fez o quê fica em `coleta.eventos`, que só cresce, e as mudanças do dono em `config`, `acessos`, `operacoes` e `gastos_fixos` não deixam histórico.
+- **Tabelas:** ninguém tem privilégio, nem a `service_role`. Tudo passa pelas funções do esquema `coleta`. As peças internas ficam em `coleta_interno`, que não vai para a API. As tabelas de `coleta` não ligam a auditoria de `banco_central` (`ligar_auditoria`), para a migração não tocar aquele esquema: quem fez o quê fica em `coleta.eventos`, que só cresce, e as mudanças do dono em `config`, `acessos`, `operacoes` e `gastos_fixos` não deixam histórico.
 - **O dinheiro:** a aprovação vale para um estudo, uma estimativa e um teto. Aprovar e iniciar conferem o limite do mês de `coleta.config` (mês de calendário em São Paulo): o gasto do mês, mais o que os outros estudos aprovados ainda podem gastar, mais este teto. Iniciar olha também o preço: se subiu depois da estimativa, recusa com `preco_mudou`, e a saída é planejar de novo (o estudo aprovado, parar antes) e aprovar. A recusa fica em `coleta.eventos`.
+- **A fila e o livro de gasto** (`saas_coleta_2_fila_e_gasto`, em `a_aplicar/`): o robô entra com o papel `coleta_robo`, que nasce sem login e só executa seis funções de `coleta_interno`. Ele pega uma tarefa com prazo, reserva o gasto de cada busca em `coleta.chamadas` antes de fazê-la, registra o envio e fecha com o custo real e as matérias, dizendo sempre se há mais páginas (`p_itens` e `p_tem_mais` são obrigatórios com `ok`). O mês e a aprovação são conferidos a cada busca, e a reserva conta até a busca fechar, mesmo com o estudo parado ou cancelado. Se o robô some, o custo fica presumido pela reserva, e a página pode ser pedida de novo, até 3 perdas; a que já foi lida por uma resposta atrasada não é (`pagina_ja_lida`). Se o custo real passa da reserva, o estudo para e só segue com estimativa e OK novos.
+- **O que a conta logada lê a mais:** `fechamento` (cada tarefa e cada busca contada uma vez), `resultado` (matérias por marca, com o que faltou ler), `listar_achados`, `listar_tarefas` e, em `listar_eventos`, o nome do robô. Falha, vazio, suspeita e recusa são estados diferentes.
+- **Nome de pessoa:** o termo de porta-voz e as matérias citam pessoas, e a exclusão por LGPD (`banco_central.apagar_pessoa_lgpd`) ainda não olha o esquema `coleta`.
 - **Para usar:** preencher `coleta.acessos`, `coleta.operacoes` (os preços) e `coleta.config.fornecedor_de_busca`, e pôr o esquema `coleta` nos "Exposed schemas" da API. Nenhum desses passos está na migração.
 
 **Ensaio e mutantes**, num Postgres 17 descartável (Docker), sobre a cadeia inteira de migrações:
 
 ```bash
 python -I banco_central/testes/coleta/ensaio.py mutantes
+python -I banco_central/testes/coleta/ensaio_2.py mutantes 1/3   # a parte 2; repita com 2/3 e 3/3
 ```
 
 ## Porta-vozes: eventos corporativos (esquema `eventos`, P-MOT-28)
