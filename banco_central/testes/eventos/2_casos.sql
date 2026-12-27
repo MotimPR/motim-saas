@@ -56,6 +56,38 @@ begin
   return (select string_agg(concat_ws(' ', coalesce(e.inicio::text, 'sem data'), e.cidade, e.organizador, substring(e.link from '/[^/]*$')), ' + ' order by e.id > v, e.inicio, e.cidade) from eventos.eventos e);
 end $$;
 
+-- Uma linha curta do Evento 1: o link, o dia ou a previsão, e o que o caso trocar
+create function teste.curta(p_link text, p_data text, p_troca jsonb default '{}') returns jsonb language sql as $$
+  select jsonb_strip_nulls(jsonb_build_object('nome', 'Evento 1', 'link', 'https://exemplo.com/' || p_link, case when length(p_data) = 10 then 'inicio' else 'previsto' end, p_data, 'cidade', 'Recife') || p_troca);
+$$;
+-- Roda os passos, com as linhas chamadas pela letra: {"carga": "a b"}, {"inclui": "m"}, {"corrige": {...}, "n": 1} e {"exclui": 1}, sendo n a ordem do evento.
+-- Devolve o que a rota disse de cada linha em cada carga (com * se a linha continua um evento) e como ficou cada evento. A última carga roda de novo, e não pode mudar nada.
+create function teste.passos(p_linhas jsonb, p_passos jsonb) returns text language plpgsql as $$
+declare p jsonb; s text; disse text; ids bigint[]; arq jsonb; antes text;
+begin
+  perform teste.zera();
+  for p in select x.value from jsonb_array_elements(p_passos) with ordinality x order by x.ordinality loop
+    ids := array(select e.id from eventos.eventos e order by e.id);
+    if p ? 'carga' then
+      arq := (select jsonb_agg(p_linhas -> l order by n) from string_to_table(p ->> 'carga', ' ') with ordinality o(l, n));
+      s := teste.carrega(arq);
+      disse := concat_ws(' / ', disse, case when s ~ '^\{' then (select string_agg(k.key || case when i.value ? 'continua' then '*' else '' end, ' ' order by (i.value ->> 'linha')::int)
+        from jsonb_each(s::jsonb) k, jsonb_array_elements(case when jsonb_typeof(k.value) = 'array' and k.key <> 'fora_do_arquivo' then k.value else '[]' end) i) else s end);
+    elsif p ? 'inclui' then
+      perform teste.inclui(p_linhas -> (p ->> 'inclui'));
+    elsif p ? 'corrige' then
+      perform teste.corrige(ids[(p ->> 'n')::int]::text, p -> 'corrige');
+    elsif p ? 'exclui' then
+      perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, %L)', ids[(p ->> 'exclui')::int], 'repetido'));
+    end if;
+  end loop;
+  ids := array(select e.id from eventos.eventos e order by e.id);
+  antes := teste.foto();
+  perform teste.carrega(arq);
+  return disse || ' = ' || (select string_agg(concat_ws(' ', coalesce(e.inicio::text, e.previsto, 'sem data'), coalesce(e.cidade, 'sem cidade'), e.organizador, substring(e.link from '/[^/]*$'), case when e.excluido_em is not null then 'excluído' end,
+    case when s::jsonb -> 'fora_do_arquivo' @> to_jsonb(e.id) then 'fora' end), ' + ' order by e.id) from eventos.eventos e) || case when antes = teste.foto() then '' else ' MUDOU DE NOVO' end;
+end $$;
+
 -- a1: a migração não traz evento; a tabela nova não dá privilégio a ninguém, com RLS ligada e forçada
 do $c$ declare f text := ''; n int; begin
   f := f || teste.v(not exists (select 1 from eventos.eventos) and not exists (select 1 from eventos.cargas) and not exists (select 1 from eventos.marcas), 'a base não nasceu vazia');
@@ -661,6 +693,103 @@ do $c$ declare f text := ''; r text[]; x jsonb; sd jsonb := '{"inicio": null, "f
     f := f || teste.v(cardinality(r) = 1 and (r[1] = x ->> 'fica' or cardinality(string_to_array(r[1], ' + ')) = (x ->> 'conta')::int), 'a ordem mudou, ou não ficou como devia: ' || array_to_string(r, ' // '));
   end loop;
   perform teste.anota('d9', f);
+end $c$;
+
+-- d10: a linha que ficou mais exata que o evento dela passa para o igual a ela que está em uso, mude ou não a chave, e mesmo com a data presa por uma pessoa
+do $c$ declare f text := ''; r text; x record; v jsonb; begin
+  v := jsonb_build_object(
+    'm', teste.curta('a', '2027-04', '{"organizador": "Org mês"}'), 'a', teste.curta('a', '2027-04-10', '{"organizador": "Org A"}'), 'aa', teste.curta('a', '2027-04-10', '{"organizador": "Org nova"}'),
+    's', teste.curta('a', null, '{"organizador": "Org vigia"}'), 'set', teste.curta('a', '2027-09-10', '{"organizador": "Org A"}'), 'ano', teste.curta('a', '2028-03-01', '{"organizador": "Org A"}'),
+    'z', teste.curta('z', '2027-04-10', '{"organizador": "Org Z"}'), 'zset', teste.curta('z', '2027-09-10', '{"organizador": "Org Z"}'), 'z20', teste.curta('z', '2027-04-20', '{"organizador": "Org Z"}'), 'y20', teste.curta('y', '2027-04-20', '{"organizador": "Org Y"}'),
+    'b', teste.curta('b', '2027-04-10', '{"organizador": "Org B"}'), 'bset', teste.curta('b', '2027-09-10', '{"organizador": "Org B"}'),
+    'semcid', teste.curta('a', '2027-04-10', '{"organizador": "Org A", "cidade": null}'), 'anosemcid', teste.curta('a', '2028-03-01', '{"organizador": "Org A", "cidade": null}'),
+    'hoje', teste.curta('mao', '2027-04-10'), 'hset', teste.curta('mao', '2027-09-10'), 'hnatal', teste.curta('mao', '2027-04-10', '{"cidade": "Natal"}'));
+  for x in select * from (values
+    ('o mês vira dia, com o mesmo link, e o dia já tinha sido incluído à mão',
+     '[{"carga": "m"}, {"inclui": "hoje"}, {"carga": "a"}, {"carga": "aa"}]', 'novo / atualizado / atualizado = 2027-04 Recife Org mês /a fora + 2027-04-10 Recife Org nova /mao'),
+    ('o mês e o dia em duas linhas, que passam a dizer o mesmo dia',
+     '[{"carga": "m b"}, {"carga": "a b"}]', 'novo novo / mantido igual = 2027-04 Recife Org mês /a fora + 2027-04-10 Recife Org B /b'),
+    ('o mês vira dia, e o igual foi excluído: a linha fica no evento dela',
+     '[{"carga": "m"}, {"inclui": "hoje"}, {"exclui": 2}, {"carga": "a"}]', 'novo / atualizado = 2027-04-10 Recife Org A /a + 2027-04-10 Recife /mao excluído'),
+    ('o mês vira o dia que uma pessoa já tinha posto: é o mesmo evento',
+     '[{"carga": "m"}, {"corrige": {"inicio": "2027-04-10"}, "n": 1}, {"carga": "a"}]', 'novo / atualizado = 2027-04-10 Recife Org A /a'),
+    ('o mês vira dia, sem a cidade, e o igual é de outra cidade',
+     '[{"inclui": "hnatal"}, {"carga": "m"}, {"carga": "semcid"}]', 'novo / atualizado = 2027-04-10 Natal /mao + 2027-04-10 Recife Org A /a'),
+    ('uma pessoa mudou a previsão, e o dia foi incluído à parte',
+     '[{"carga": "m"}, {"corrige": {"previsto": "2027-05"}, "n": 1}, {"inclui": "hoje"}, {"carga": "a"}]', 'novo / atualizado = 2027-05 Recife Org mês /a fora + 2027-04-10 Recife Org A /mao'),
+    ('a linha já dizia o dia, e só depois ele foi incluído à parte',
+     '[{"carga": "s"}, {"corrige": {"previsto": "2027-03"}, "n": 1}, {"carga": "a"}, {"inclui": "hoje"}, {"carga": "aa"}]', 'novo / atualizado* / atualizado = 2027-03 Recife Org A /a fora + 2027-04-10 Recife Org nova /mao'),
+    ('a mesma, com outro link',
+     '[{"carga": "s"}, {"corrige": {"previsto": "2027-03"}, "n": 1}, {"carga": "a"}, {"inclui": "hoje"}, {"carga": "z"}]', 'novo / atualizado* / atualizado = 2027-03 Recife Org A /a fora + 2027-04-10 Recife Org Z /mao'),
+    ('em vigia, com a previsão que uma pessoa pôs, e o dia incluído à parte',
+     '[{"carga": "s"}, {"corrige": {"previsto": "2027-03"}, "n": 1}, {"inclui": "hoje"}, {"carga": "a"}]', 'novo / atualizado = 2027-03 Recife Org vigia /a fora + 2027-04-10 Recife Org A /mao'),
+    ('em vigia, com o dia da 1ª edição, e a 2ª incluída à parte',
+     '[{"carga": "s"}, {"corrige": {"inicio": "2027-04-10"}, "n": 1}, {"inclui": "hset"}, {"carga": "set"}]', 'novo / atualizado = 2027-04-10 Recife Org vigia /a fora + 2027-09-10 Recife Org A /mao'),
+    ('o mês com o dia da 1ª edição, e a 2ª incluída à parte, com outro link',
+     '[{"carga": "m"}, {"corrige": {"inicio": "2027-04-20"}, "n": 1}, {"inclui": "hoje"}, {"carga": "z"}]', 'novo / atualizado = 2027-04-20 Recife Org mês /a fora + 2027-04-10 Recife Org Z /mao'),
+    ('a 2ª edição veio de outra linha do arquivo',
+     '[{"carga": "s"}, {"corrige": {"inicio": "2027-04-10"}, "n": 1}, {"carga": "s bset"}, {"carga": "set bset"}]', 'novo / igual novo / mantido igual = 2027-04-10 Recife Org vigia /a fora + 2027-09-10 Recife Org B /b'),
+    ('sem outro evento em uso, a linha segue com o corrigido',
+     '[{"carga": "s"}, {"corrige": {"inicio": "2027-04-10"}, "n": 1}, {"carga": "set"}]', 'novo / atualizado* = 2027-04-10 Recife Org A /a'),
+    ('o corrigido fica com a edição que ainda não tem evento',
+     '[{"carga": "s"}, {"corrige": {"local": "Sala 1"}, "n": 1}, {"inclui": "hoje"}, {"carga": "a ano"}]', 'novo / atualizado atualizado* = 2028-03-01 Recife Org A /a + 2027-04-10 Recife Org A /mao'),
+    ('o igual foi excluído: a edição mais próxima fica com o corrigido',
+     '[{"carga": "s"}, {"corrige": {"local": "Sala 1"}, "n": 1}, {"inclui": "hoje"}, {"exclui": 2}, {"carga": "a ano"}]', 'novo / atualizado* novo = 2027-04-10 Recife Org A /a + 2027-04-10 Recife /mao excluído + 2028-03-01 Recife Org A /a'),
+    ('o igual é de outra cidade: a edição mais próxima fica com o corrigido',
+     '[{"inclui": "hnatal"}, {"carga": "s"}, {"corrige": {"local": "Sala 1"}, "n": 2}, {"carga": "semcid anosemcid"}]', 'novo / atualizado* novo = 2027-04-10 Natal /mao + 2027-04-10 Recife Org A /a + 2028-03-01 sem cidade Org A /a'),
+    ('o igual é o próprio evento: a linha do dia que a pessoa pôs fica com ele',
+     '[{"carga": "s"}, {"corrige": {"inicio": "2027-04-10"}, "n": 1}, {"carga": "a zset"}]', 'novo / atualizado* novo = 2027-04-10 Recife Org A /a + 2027-09-10 Recife Org Z /z'),
+    ('o outro evento nasce na mesma carga: a linha passa já nela',
+     '[{"carga": "s"}, {"corrige": {"previsto": "2027-03"}, "n": 1}, {"carga": "a"}, {"carga": "a b"}]', 'novo / atualizado* / mantido novo = 2027-03 Recife Org A /a fora + 2027-04-10 Recife Org B /b'),
+    -- o evento largado guarda a linha de antes, com a data e a cidade que tem hoje
+    ('a mesma linha larga o mesmo evento duas vezes',
+     '[{"carga": "m"}, {"inclui": "hoje"}, {"carga": "a"}, {"exclui": 2}, {"carga": "m"}, {"inclui": "hoje"}, {"carga": "aa"}]', 'novo / atualizado / igual / atualizado = 2027-04 Recife Org mês /a fora + 2027-04-10 Recife Org A /mao excluído + 2027-04-10 Recife Org nova /mao'),
+    ('a mesma linha larga dois eventos',
+     '[{"carga": "m"}, {"inclui": "hoje"}, {"carga": "a"}, {"corrige": {"inicio": null, "previsto": "2027-06"}, "n": 2}, {"inclui": "hoje"}, {"carga": "aa"}]', 'novo / atualizado / atualizado = 2027-04 Recife Org mês /a fora + 2027-06 Recife Org A /mao fora + 2027-04-10 Recife Org nova /mao'),
+    ('o largado tem o dia que a pessoa pôs: outro dia do mesmo mês é outro evento',
+     '[{"carga": "m"}, {"corrige": {"inicio": "2027-04-12"}, "n": 1}, {"inclui": "hoje"}, {"carga": "a"}, {"carga": "a z20"}]', 'novo / atualizado / mantido novo = 2027-04-12 Recife Org mês /a fora + 2027-04-10 Recife Org A /mao + 2027-04-20 Recife Org Z /z'),
+    ('o largado tem a cidade que a pessoa pôs: outra cidade é outro evento',
+     '[{"carga": "m"}, {"corrige": {"cidade": "Olinda"}, "n": 1}, {"inclui": "hoje"}, {"carga": "a"}, {"carga": "a z20"}]', 'novo / atualizado / mantido novo = 2027-04 Olinda Org mês /a fora + 2027-04-10 Recife Org A /mao + 2027-04-20 Recife Org Z /z'),
+    ('o mesmo dia, com a linha que largou de outro link',
+     '[{"carga": "m"}, {"corrige": {"inicio": "2027-04-12"}, "n": 1}, {"inclui": "hoje"}, {"carga": "z"}, {"carga": "z y20"}]', 'novo / atualizado / mantido novo = 2027-04-12 Recife Org mês /a fora + 2027-04-10 Recife Org Z /mao + 2027-04-20 Recife Org Y /y'),
+    ('a mesma cidade, com a linha que largou de outro link',
+     '[{"carga": "m"}, {"corrige": {"cidade": "Olinda"}, "n": 1}, {"inclui": "hoje"}, {"carga": "z"}, {"carga": "z y20"}]', 'novo / atualizado / mantido novo = 2027-04 Olinda Org mês /a fora + 2027-04-10 Recife Org Z /mao + 2027-04-20 Recife Org Y /y'),
+    ('largado o excluído, a linha nova do mesmo mês não cai nele',
+     '[{"carga": "m"}, {"exclui": 1}, {"inclui": "hoje"}, {"carga": "a"}, {"carga": "a z20"}]', 'novo / atualizado / mantido novo = 2027-04 Recife Org mês /a excluído + 2027-04-10 Recife Org A /mao + 2027-04-20 Recife Org Z /z')
+    ) y(que, passos, fica) loop
+    r := teste.passos(v, x.passos::jsonb);
+    f := f || teste.v(r = x.fica, x.que || ': ' || r);
+  end loop;
+  perform teste.anota('d10', f);
+end $c$;
+
+-- d11: a linha que saiu do arquivo e deixou outra no evento volta depois dela; e a cidade de referência é a da primeira linha que a diz
+do $c$ declare f text := ''; r text; x record; v jsonb; begin
+  v := jsonb_build_object(
+    'a', teste.curta('a', '2027-04-10', '{"organizador": "Org A"}'), 'aset', teste.curta('a', '2027-09-10', '{"organizador": "Org A"}'), 'b', teste.curta('b', '2027-04-10', '{"organizador": "Org B"}'),
+    'bset', teste.curta('b', '2027-09-10', '{"organizador": "Org B"}'), 'c', teste.curta('c', '2027-04-10', '{"organizador": "Org C"}'),
+    'a0', teste.curta('a', '2027-04-10', '{"cidade": null}'), 'b0', teste.curta('b', '2027-04-10', '{"cidade": null}'), 'c0', teste.curta('c', '2027-04-10', '{"cidade": null}'),
+    'bnatal', teste.curta('b', '2027-04-10', '{"cidade": "Natal", "organizador": "Org B"}'), 'anatal', teste.curta('a', '2027-04-10', '{"cidade": "Natal"}'));
+  for x in select * from (values
+    ('a que saiu volta com a data velha: o corrigido fica com a que não saiu',
+     '[{"carga": "a"}, {"carga": "a b"}, {"carga": "bset"}, {"corrige": {"organizador": "Pessoa"}, "n": 1}, {"carga": "a bset"}]', 'novo / igual mantido / atualizado / novo mantido = 2027-09-10 Recife Pessoa /b + 2027-04-10 Recife Org A /a'),
+    ('em vez dela, chega uma de outro link com a data velha',
+     '[{"carga": "a"}, {"carga": "a b"}, {"carga": "bset"}, {"corrige": {"organizador": "Pessoa"}, "n": 1}, {"carga": "bset"}, {"carga": "c bset"}]', 'novo / igual mantido / atualizado / mantido / novo mantido = 2027-09-10 Recife Pessoa /b + 2027-04-10 Recife Org C /c'),
+    ('saiu a do meio, e volta quando a primeira sai',
+     '[{"carga": "a"}, {"carga": "a c"}, {"carga": "a c b"}, {"carga": "a b"}, {"carga": "c bset"}]', 'novo / igual mantido / igual mantido mantido / igual mantido / novo atualizado = 2027-09-10 Recife Org B /b + 2027-04-10 Recife Org C /c'),
+    ('as que saíram guardam a ordem entre si',
+     '[{"carga": "a"}, {"carga": "a c"}, {"carga": "a c b"}, {"carga": "b"}, {"carga": "c aset"}]', 'novo / igual mantido / igual mantido mantido / atualizado / novo atualizado = 2027-09-10 Recife Org A /a + 2027-04-10 Recife Org C /c'),
+    ('a primeira não diz a cidade, e as outras se separam',
+     '[{"carga": "a0"}, {"carga": "a0 b0 c0"}, {"carga": "a0 bnatal c"}]', 'novo / igual mantido mantido / igual atualizado novo = 2027-04-10 Natal Org B /a + 2027-04-10 Recife Org C /c'),
+    ('a primeira não diz a cidade, e uma pessoa corrigiu a da outra, que não mudou',
+     '[{"carga": "a0"}, {"carga": "a0 b"}, {"corrige": {"cidade": "Olinda"}, "n": 1}, {"carga": "a0 b"}]', 'novo / igual atualizado / igual mantido = 2027-04-10 Olinda Org B /a'),
+    ('uma pessoa tirou a cidade, e a segunda linha diz outra',
+     '[{"carga": "anatal"}, {"carga": "anatal bnatal"}, {"corrige": {"cidade": null}, "n": 1}, {"carga": "anatal b"}]', 'novo / igual atualizado / mantido mantido = 2027-04-10 sem cidade Org B /a')
+    ) y(que, passos, fica) loop
+    r := teste.passos(v, x.passos::jsonb);
+    f := f || teste.v(r = x.fica, x.que || ': ' || r);
+  end loop;
+  perform teste.anota('d11', f);
 end $c$;
 
 -- e1: uma linha recusada e nada entra; a resposta diz a linha e a regra, sem o texto do evento
