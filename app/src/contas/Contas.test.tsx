@@ -476,7 +476,12 @@ describe("sair com mudança sem gravar", () => {
 
 // O botão que some, ou que fica desligado enquanto grava, derruba o foco no navegador. O jsdom só derruba quando o botão some.
 describe("o foco depois de gravar", () => {
-  const derruba = () => (document.activeElement as HTMLElement).blur();
+  /** Como no navegador: o foco cai na pintura seguinte ao botão ficar desligado, e só depois a recusa chega. */
+  const recusaDepois = async () => {
+    await new Promise((ok) => setTimeout(ok));
+    (document.activeElement as HTMLElement).blur();
+    throw new ErroDeGravacao("x", "57014");
+  };
 
   it.each([T.perfil.confirmar, T.conta.atendo])("%s some, e o foco vai para o nome da conta", async (nome) => {
     await abrir(banco(), ALFA);
@@ -487,7 +492,7 @@ describe("o foco depois de gravar", () => {
 
   it("a gravação que falha devolve o foco ao botão usado", async () => {
     const fonte = await abrir(banco(), ALFA);
-    vi.spyOn(fonte, "corrigir").mockImplementation(async () => (derruba(), Promise.reject(new ErroDeGravacao("x", "57014"))));
+    vi.spyOn(fonte, "corrigir").mockImplementation(recusaDepois);
     await clicar(T.conta.atendo);
     await screen.findByRole("alert");
     expect(document.activeElement).toBe(botao(T.conta.atendo));
@@ -531,7 +536,7 @@ describe("o foco depois de gravar", () => {
 
   it("a recusa no formulário de porta-voz devolve o foco ao botão de gravar", async () => {
     const fonte = await abrir(banco(), ALFA);
-    vi.spyOn(fonte, "incluirPortaVoz").mockImplementation(async () => (derruba(), Promise.reject(new ErroDeGravacao("x", "57014"))));
+    vi.spyOn(fonte, "incluirPortaVoz").mockImplementation(recusaDepois);
     await clicar(T.pessoas.incluir);
     escrever(T.pessoas.nome, "Davi Exemplo");
     await clicar(T.pessoas.gravar);
