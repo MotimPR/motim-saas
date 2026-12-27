@@ -333,7 +333,7 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
       for (const ligado of [false, true]) { // sem o opt-out também: o contato com um perfil que não dá para ler já saía
         torto.campos = { email: null, hs_additional_emails: null, linkedin_profile_link: perfil }, semSinal.ligado = ligado;
         const x = await perguntarHs(TEXTO);
-        igual([x.dias.map(nomes), x.pessoas, /Dupla|dupla|antig|9001|9002|9004/.test(x.cru)], [[[L], [L]], [livre], false], perfil);
+        igual([x.dias.map(nomes), x.pessoas, /Dupla|dupla|inventada-antiga|9001|9002|9004/.test(x.cru)], [[[L], [L]], [livre], false], perfil);
       }
     }
     // o controle: com o perfil certo e sem o opt-out, ela aparece
