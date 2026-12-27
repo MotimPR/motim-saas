@@ -30,7 +30,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: blog-publicacao
-    # O token do site vale uma hora: o robô para de pegar pedido aos 40 min e confere a prévia por até 12.
+    # O token do site vale uma hora. No pior caso: último pedido pego aos 30 min, até 14 de geração e até 12 conferindo a prévia.
+    # Se a main do site andar no meio, a geração repete e pode passar disso: a execução seguinte retoma de onde parou.
     timeout-minutes: 58
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
