@@ -59,6 +59,43 @@ describe("audiências dos veículos (MOT-514)", () => {
   });
 });
 
+describe("Links de PR: as metas (MOT-515)", () => {
+  it("lê as metas e o histórico do cliente; se um falhar, falha tudo", async () => {
+    resposta.linhas = materias(2);
+    resposta.chamadas = [];
+    expect(await fonteSupabase.lerMetas("motim")).toEqual({ linhas: materias(2), historico: materias(2) });
+    const pedidas = resposta.chamadas.map((c) => JSON.stringify(c));
+    for (const f of ["listar_metas", "listar_historico_de_metas"]) expect(pedidas).toContain(JSON.stringify(["clipping", f, { p_marca: "motim" }]));
+    try {
+      resposta.erroDaPagina = { message: "x", code: "42501" };
+      resposta.soNaFuncao = "listar_historico_de_metas";
+      expect(await fonteSupabase.lerMetas("motim").catch((e: unknown) => e)).toBeInstanceOf(ErroDeLeitura);
+    } finally {
+      resposta.erroDaPagina = null;
+      resposta.soNaFuncao = null;
+    }
+  });
+
+  it("grava pelas rotas, e só retirar manda o valor nulo", async () => {
+    resposta.chamadas = [];
+    resposta.atual = { data: 7, error: null };
+    expect(await fonteSupabase.definirCiclo("motim", "2026-07-01", "2026-12-31")).toBe(7);
+    expect(await fonteSupabase.corrigirCiclo(7, "2026-08-01", "2026-12-31", "m")).toBe(7);
+    resposta.atual = { data: null, error: null };
+    await fonteSupabase.definirMeta(7, "total", 12, null);
+    await fonteSupabase.retirarMeta(7, "total", "m");
+    expect(resposta.chamadas).toEqual([
+      ["clipping", "definir_ciclo", { p_marca: "motim", p_inicio: "2026-07-01", p_fim: "2026-12-31" }],
+      ["clipping", "corrigir_ciclo", { p_id: 7, p_inicio: "2026-08-01", p_fim: "2026-12-31", p_motivo: "m" }],
+      ["clipping", "definir_meta", { p_ciclo_id: 7, p_indicador: "total", p_valor: 12, p_motivo: null }],
+      ["clipping", "definir_meta", { p_ciclo_id: 7, p_indicador: "total", p_valor: null, p_motivo: "m" }],
+    ]);
+    resposta.atual = { data: null, error: { message: "x", code: "23505", details: "ciclo 7" } };
+    expect(await fonteSupabase.definirMeta(7, "total", 1, null).catch((e: unknown) => e)).toMatchObject({ codigo: "23505", detalhe: "ciclo 7" });
+    resposta.atual = { data: null, error: null };
+  });
+});
+
 describe("Links de PR: o tier efetivo das matérias (MOT-519)", () => {
   it("lê clipping.listar_tiers do cliente, em páginas", async () => {
     resposta.linhas = materias(1001);

@@ -7,6 +7,8 @@ import Blog, { rotaDo } from "./Blog";
 import { LIMITE_DA_BUSCA, TIPOS_DE_IMAGEM } from "./fonteBlog";
 import { checarTexto, itensParaGravar } from "./checar";
 import { oQueFalta } from "./Publicar";
+import { ACOMPANHAR } from "./Escrever";
+import { FICHA_VAZIA } from "./TelaDaFicha";
 import { ESPERA } from "./rascunho";
 import T from "./textos.json";
 import { datasVisiveis, fraseDoErro } from "./uteis";
@@ -96,6 +98,29 @@ describe("ficha", () => {
     const novo = (await banco.listarTextos()).find((t) => t.titulo === "Como treinar um porta-voz")!;
     expect(window.location.pathname).toBe(`/blog/${novo.id}`);
     expect(novo.ficha!.perguntas).toEqual(["Como treinar um porta-voz?", "Como preparar o porta-voz?"]);
+  });
+
+  it("o banco cria o texto vazio, e a tela leva o título provisório; se o título falhar, o texto abre assim mesmo", async () => {
+    const banco = bancoDoBlog();
+    const completa = async (titulo: string) => {
+      const id = await banco.salvarFicha(null, { ...FICHA_VAZIA, tipo_texto: "noticia_da_casa", titulo_provisorio: titulo, angulo: "Um ângulo.", prova: "Uma prova.", perguntas: ["Uma pergunta?"] });
+      await banco.decidirParecido(id, "novo", null, []);
+      return id;
+    };
+    const criado = await banco.criarTexto(await completa("Direto no banco"));
+    expect((await banco.lerTexto(criado.texto)).versao).toMatchObject({ titulo: null, id: criado.versao, revisao: criado.revisao });
+    const abrirDaFicha = async (titulo: string) => {
+      window.history.replaceState(null, "", `/blog/ficha/${await completa(titulo)}`);
+      render(<Blog fonte={banco} />);
+      fireEvent.click(await screen.findByRole("button", { name: T.ficha.abrir }));
+      await screen.findByRole("textbox", { name: T.escrever.corpo });
+      return (screen.getByLabelText(T.escrever.titulo) as HTMLInputElement).value;
+    };
+    expect(await abrirDaFicha(" Título da ficha ")).toBe("Título da ficha");
+    expect(await banco.listarVersoes(Number(window.location.pathname.split("/").at(-1)))).toMatchObject([{ numero: 1, titulo: "Título da ficha" }]);
+    cleanup();
+    vi.spyOn(banco, "salvarRascunho").mockRejectedValueOnce(new ErroDeGravacao("rede"));
+    expect(await abrirDaFicha("Outro título")).toBe("");
   });
 
   it("atualizar um texto parecido leva a ele, sem criar outro", async () => {
@@ -263,6 +288,122 @@ describe("da checagem à publicação", () => {
 
     clicar(T.publicar.cancelar);
     await waitFor(async () => expect((await banco.lerTexto(id)).pedido).toBeNull());
+  });
+
+  describe("depois do pedido", () => {
+    const painel = () => screen.getByRole("region", { name: T.publicar.titulo });
+    const AGORA = new Date().toISOString();
+    /** Uma correção pequena pedida pela tela, num texto que já está no ar. */
+    async function pedir(chamar?: (b: ReturnType<typeof bancoDoBlog>) => void) {
+      const banco = bancoDoBlog();
+      const robo = vi.spyOn(banco, "chamarRobo");
+      chamar?.(banco);
+      const { id } = await abrir(NO_AR, banco);
+      aba("google");
+      escrever(T.google.titulo_seo, "Press release que o jornalista lê até o fim");
+      clicar(/^Publicar/);
+      within(painel()).queryAllByRole("checkbox").forEach((c) => fireEvent.click(c));
+      escrever(T.publicar.nome, "Pessoa Exemplo");
+      clicar(T.publicar.assinar, painel());
+      await within(painel()).findByText(T.publicar.na_fila_espera);
+      return { banco, id, robo };
+    }
+    const passo = async (fazer: () => void) => {
+      fazer();
+      await act(() => vi.advanceTimersByTimeAsync(ACOMPANHAR));
+    };
+
+    it("chama o robô uma vez e acompanha até a página conferida", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { banco, id, robo } = await pedir();
+      expect(robo).toHaveBeenCalledTimes(1);
+      expect(within(painel()).queryByRole("button", { name: T.publicar.chamar })).toBeNull();
+      await passo(() => banco.robo(id, { situacao: "publicando", iniciado_em: new Date().toISOString() }));
+      await within(painel()).findByText(T.publicar.em_andamento);
+      expect(within(painel()).queryByRole("button")).toBeNull();
+      await passo(() => banco.robo(id, { situacao: "no_ar" }));
+      await within(painel()).findByText(T.publicar.conferindo);
+      await passo(() => banco.robo(id, { confirmado_em: AGORA }));
+      await within(painel()).findByText(/a página foi conferida em/);
+      // acabou de publicar: não há o que resolver
+      expect(painel().textContent).toContain(T.publicar.igual);
+      expect(painel().textContent).not.toContain(T.publicar.falta);
+      expect(screen.getByRole("button", { name: T.escrever.publicar })).toBeTruthy();
+    });
+
+    it("o robô não respondeu: diz isso, guarda o pedido e deixa chamar de novo", async () => {
+      const { banco, id, robo } = await pedir((b) => vi.spyOn(b, "chamarRobo").mockRejectedValueOnce(new ErroDeGravacao("x", "ROBO")));
+      expect(within(painel()).getByRole("alert").textContent).toContain(T.erros.ROBO);
+      expect((await banco.lerTexto(id)).pedido?.situacao).toBe("na_fila");
+      clicar(T.publicar.chamar, painel());
+      await waitFor(() => expect(within(painel()).queryByRole("alert")).toBeNull());
+      expect(robo).toHaveBeenCalledTimes(2);
+    });
+
+    it("publicação parada há mais de 30 minutos: chamar de novo ou cancelar", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { banco, id } = await pedir();
+      await passo(() => banco.robo(id, { situacao: "publicando", iniciado_em: new Date(Date.now() - 31 * 60_000).toISOString() }));
+      await within(painel()).findByRole("button", { name: T.publicar.chamar });
+      within(painel()).getByRole("button", { name: T.publicar.cancelar });
+    });
+
+    it("a página não apareceu: mostra o motivo do robô e o botão, e dá para publicar de novo", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { banco, id, robo } = await pedir();
+      await passo(() => banco.robo(id, { situacao: "no_ar", aviso: "A página ainda não apareceu." }));
+      await within(painel()).findByText("A página ainda não apareceu.");
+      clicar(T.publicar.chamar, painel());
+      await within(painel()).findByText(T.publicar.chamado);
+      expect(robo).toHaveBeenCalledTimes(2);
+      // a nova conferência chega à tela sozinha
+      await passo(() => banco.robo(id, { confirmado_em: AGORA, aviso: null }));
+      await within(painel()).findByText(/a página foi conferida em/);
+      expect(within(painel()).queryByText(T.publicar.chamado)).toBeNull();
+    });
+
+    it("gravado no site e a conferência não terminou em 30 minutos: chamar o robô de novo", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { banco, id } = await pedir();
+      await passo(() => banco.robo(id, { situacao: "no_ar" }));
+      await within(painel()).findByText(T.publicar.conferindo);
+      expect(within(painel()).queryByRole("button", { name: T.publicar.chamar })).toBeNull();
+      await passo(() => banco.robo(id, { concluido_em: new Date(Date.now() - 31 * 60_000).toISOString() }));
+      await within(painel()).findByText(T.publicar.conferencia_parada);
+      within(painel()).getByRole("button", { name: T.publicar.chamar });
+    });
+
+    it("texto marcado para conferência: o painel só oferece o robô, e a marca some quando ele acerta", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const banco = bancoDoBlog();
+      const robo = vi.spyOn(banco, "chamarRobo");
+      const id = (await banco.listarTextos()).find((t) => t.titulo === NO_AR)!.id;
+      banco.marcarParaConferir(id, true);
+      await abrir(NO_AR, banco);
+      clicar(/^Publicar/);
+      clicar(T.publicar.conferir_chamar, painel());
+      await within(painel()).findByText(T.publicar.chamado);
+      expect(robo).toHaveBeenCalledTimes(1);
+      await passo(() => banco.marcarParaConferir(id, false));
+      await waitFor(() => expect(within(painel()).queryByText(T.publicar.conferir)).toBeNull());
+    });
+  });
+
+  it("link que o robô barraria no outro texto não é aceito, e a tela diz por quê", async () => {
+    const banco = bancoDoBlog();
+    const lista = await banco.listarTextos();
+    const este = lista.find((t) => t.titulo === RASCUNHO)!;
+    const outro = lista.find((t) => t.situacao === "no_ar")!;
+    const antes = /<p>[^<]*<\/p>/.exec((await banco.lerTexto(outro.id)).versao.corpo!)![0];
+    const sugerir = (frase: string) =>
+      banco.sugerirLink({ de_texto: outro.id, para_texto: este.id, ancora: "veja", trecho_antes: antes, trecho_depois: antes.replace("</p>", ` ${frase} <a href="/blog/${este.endereco}/">veja</a></p>`), frase_nova: true, por_maquina: false });
+    await sugerir("Uma pesquisa mostrou que 73% das empresas fazem isso:");
+    const decidir = vi.spyOn(banco, "decidirLink");
+    await abrir(RASCUNHO, banco);
+    aba("links");
+    fireEvent.click(await screen.findByRole("button", { name: T.links.por }));
+    expect((await screen.findByRole("alert")).textContent).toContain(T.links.estraga.split(" {")[0]);
+    expect(decidir).not.toHaveBeenCalled();
   });
 
   it("busca com & acha o texto que a tem", async () => {

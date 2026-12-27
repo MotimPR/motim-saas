@@ -54,7 +54,7 @@ function pagina(html: string): string[] {
 // Os dois textos em que a página muda, com a mudança que cada um pode ter: qualquer outra deixa o teste vermelho. No primeiro, o link
 // de uma imagem passava pelo redirecionador do Google e vai direto; no segundo, imagens sozinhas dentro de um parágrafo saem dele.
 const MUDAM: Record<string, (h: string) => string> = {
-  "influencia-digital-maximizando-alcance-e-relevancia-das-fintechs": (h) => h.replace(/<a href="https:\/\/www\.google\.com\/url\?q=([^&"]+)[^"]*" rel="noopener">(?=\s*<img)/, '<a href="$1">'),
+  "influencia-digital-maximizando-alcance-e-relevancia-das-fintechs": (h) => h.replace(/<a href="https:\/\/www\.google\.com\/url\?q=([^&"]+)[^"]*"(?= rel="noopener">\s*<img)/, '<a href="$1"'),
   "o-que-e-cobranding": (h) => h.replace(/<p>((?:\s*<img [^>]*>)+\s*)<\/p>/g, "$1"),
 };
 
@@ -68,6 +68,7 @@ describe("abrir e salvar sem mexer", () => {
       "<figure>", '<img src="/wp-content/uploads/2026/12/x.png" alt="Gráfico" width="10" height="20" loading="lazy" decoding="async">', "<figcaption>Legenda</figcaption>", "</figure>",
       '<h3>Dentro</h3>', '<h4>Mais dentro</h4>', '<p>Espaço\u00a0duro<br>e <a href="https://exemplo.test/" rel="noopener">link de fora</a>.</p>', '<ol start="3">', "<li>c</li>", "</ol>",
       "<table>", "<tbody>", '<tr><td colspan="2">1</td></tr>', "</tbody>", "</table>", "<figure>", '<a href="/blog/exemplo/">', '<img src="/wp-content/uploads/2026/12/y.png" alt="" loading="lazy" decoding="async">', "</a>", "</figure>",
+      "<figure>", '<a href="https://exemplo.test/" rel="sponsored noopener">', '<img src="/wp-content/uploads/2026/12/z.png" alt="" loading="lazy" decoding="async">', "</a>", "<figcaption>Com marca</figcaption>", "</figure>",
       "<blockquote>", "<p>Fala</p>", "</blockquote>", '<iframe src="https://www.youtube.com/embed/abc" title="Vídeo" loading="lazy" allowfullscreen></iframe>',
     ].join("\n");
     expect(idaEVolta(corpo)).toBe(corpo);

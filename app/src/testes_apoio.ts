@@ -2,7 +2,7 @@
 import type { Acesso, Estado } from "./acesso";
 import type { DadosDaAbertura, RelacionamentoCriado } from "./cockpit/aberturas";
 import type { DadosDaConversa, DadosDaReuniao, DadosDoRelacionamento } from "./cockpit/edicao";
-import type { Audiencia, CadastroDoCliente, Cliente, DadosDaMateria, Fonte, Materia, Painel, Rodada, TierDaMateria } from "./fonte";
+import type { Audiencia, CadastroDoCliente, Cliente, DadosDaMateria, Fonte, Materia, MetasDoCliente, Painel, Rodada, TierDaMateria } from "./fonte";
 
 export function acessoFixo(estado: Estado): Acesso & { saidas: number } {
   const a = {
@@ -43,6 +43,7 @@ export function fonteCom(
   audiencias: Audiencia[] = [],
   tiers: TierDaMateria[] = [],
   cadastro: CadastroDoCliente = { participacoes: [], portaVozes: [], pautas: [] },
+  metas: MetasDoCliente = { linhas: [], historico: [] },
 ): Fonte & {
   pedidos: string[];
   pedidosAudiencias: string[];
@@ -91,6 +92,24 @@ export function fonteCom(
     async lerCadastro(marca: string): Promise<CadastroDoCliente> {
       f.pedidosCadastro.push(marca);
       return cadastro;
+    },
+    // As metas (MOT-515): quem testa a gravação delas usa a demonstração em memória (demo/metas.ts).
+    async lerMetas(): Promise<MetasDoCliente> {
+      return metas;
+    },
+    async definirCiclo(marca: string, inicio: string, fim: string): Promise<number> {
+      f.gravacoes.push([`ciclo ${marca}`, { inicio, fim }]);
+      return 6000 + f.gravacoes.length;
+    },
+    async corrigirCiclo(id: number, inicio: string, fim: string, motivo: string): Promise<number> {
+      f.gravacoes.push([`corrigir ciclo ${id}`, { inicio, fim, motivo }]);
+      return id;
+    },
+    async definirMeta(ciclo: number, indicador: string, valor: number, motivo: string | null): Promise<void> {
+      f.gravacoes.push([`meta ${indicador} do ciclo ${ciclo}`, { valor, motivo }]);
+    },
+    async retirarMeta(ciclo: number, indicador: string, motivo: string): Promise<void> {
+      f.gravacoes.push([`retirar ${indicador} do ciclo ${ciclo}`, { motivo }]);
     },
     async listarClientes(): Promise<Cliente[]> {
       return clientes;

@@ -48,8 +48,9 @@ export const FERRAMENTAS = [
 export type Extra = { hubspot: Hubspot | null; pergunta: number; agora: () => number; lidos: Map<string, Contato> };
 
 const SEM_HUBSPOT = "o HubSpot não está ligado ao chat; diga que não conseguiu ler o HubSpot e responda com o que as outras ferramentas trazem do banco";
-const HUBSPOT_FALHOU = "não deu para fazer esta leitura do HubSpot agora; diga que não conseguiu fazer esta leitura do HubSpot e responda com o que as outras leituras do HubSpot trouxeram, se alguma deu certo, e com o que as outras ferramentas trazem do banco";
+const HUBSPOT_FALHOU = "não deu para fazer esta leitura do HubSpot agora; diga qual leitura do HubSpot não conseguiu fazer (o dia ou o período) e responda com o que as outras leituras do HubSpot trouxeram, se alguma deu certo, sem tratar isso como o total, e com o que as outras ferramentas trazem do banco";
 const HUBSPOT_CONTATOS_DEMAIS = "o HubSpot respondeu, mas há tarefas abertas demais para conferir numa pergunta só, e por isso esta leitura não foi feita; diga que o HubSpot está no ar, responda com o que as leituras anteriores trouxeram, se houve alguma, diga que não deu para ler estas tarefas porque são muitas para uma pergunta só e que a lista completa está no HubSpot; não diga que o HubSpot falhou nem que está fora do ar";
+const HUBSPOT_SEM_CONFERIR = "o HubSpot respondeu, mas não deu para conferir se um dos contatos pode aparecer (os e-mails ou perfis dele são demais, são longos demais ou não vieram de um jeito que dê para ler), e por isso esta leitura não foi feita; diga que o HubSpot está no ar, responda com o que as leituras anteriores trouxeram, se houve alguma, diga que não deu para ler estas tarefas porque não deu para conferir um dos contatos e que a lista completa está no HubSpot; não diga que o HubSpot falhou nem que está fora do ar";
 const HUBSPOT_CHAMADAS_DEMAIS = "o HubSpot está no ar, mas são leituras demais para uma pergunta só, e esta não foi feita; diga que o HubSpot está no ar, responda com o que as leituras anteriores trouxeram, diga o que ficou sem ler e peça para perguntar essa parte em outra mensagem; não diga que o HubSpot falhou nem que está fora do ar";
 const HUBSPOT_NAO_COUBE = "resultado grande demais para caber junto com o das outras ferramentas; chame esta ferramenta de novo, sozinha";
 const HUBSPOT_PARCIAL = "o HubSpot tem mais itens do que dá para ler de uma vez, e leitura parcial não vale como total; diga que não conseguiu ler o HubSpot para esse pedido e, se fizer sentido, sugira um dia ou um período menor";
@@ -164,6 +165,7 @@ export async function executar(nome: string, entrada: unknown, rpc: Rpc, teto: n
       const motivo = e instanceof FalhaHubspot ? `hubspot ${e.motivo}` : e instanceof ErroRpc ? `${e.status} ${e.codigo}` : "rede";
       console.error(JSON.stringify({ ferramenta: nomeParaRegistro(nome), erro: motivo }));
       if (e instanceof FalhaHubspot && e.motivo === "contatos_demais") return falhou(HUBSPOT_CONTATOS_DEMAIS);
+      if (e instanceof FalhaHubspot && (e.motivo === "chaves_demais" || e.motivo === "chave_ilegivel")) return falhou(HUBSPOT_SEM_CONFERIR);
       if (e instanceof FalhaHubspot && e.motivo === "chamadas_demais") return falhou(HUBSPOT_CHAMADAS_DEMAIS);
       return falhou(e instanceof FalhaHubspot && e.motivo === "leitura_parcial" ? HUBSPOT_PARCIAL : HUBSPOT_FALHOU);
     }

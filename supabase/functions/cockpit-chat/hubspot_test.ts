@@ -9,7 +9,7 @@ import { ErroRpc, type Rpc } from "./banco.ts";
 import { MODELO } from "./custo.ts";
 import { executar, FERRAMENTAS, type Resultado, TETO_RESULTADO } from "./ferramentas.ts";
 import {
-  bloqueadoNoHubspot, conferir, type Contato, DATA_DA_ETAPA, diaEmSP, EMAILS_POR_CONTATO, ETAPAS, filtrar, inicioDoDiaSP, PERFIS_POR_CONTATO, PROPRIEDADES, SINAIS_DE_BLOQUEIO, TETO_DE_CONTATOS,
+  bloqueadoNoHubspot, conferir, type Contato, DATA_DA_ETAPA, diaEmSP, EMAILS_POR_CONTATO, ETAPAS, filtrar, inicioDoDiaSP, LETRAS_POR_CHAVE, PERFIS_POR_CONTATO, PROPRIEDADES, SINAIS_DE_BLOQUEIO, TETO_DE_CONTATOS,
 } from "./ferramentas_hubspot.ts";
 import { BASE_HUBSPOT, comCota, FalhaHubspot, type Hubspot, hubspotComChave, ROTAS, TETO_CHAMADAS, TETO_RESPOSTA } from "./hubspot.ts";
 import { INSTRUCOES } from "./instrucoes.ts";
@@ -50,9 +50,10 @@ const teste = (nome: string, f: () => Promise<void>) => Deno.test(nome, async ()
 const AGORA = Date.parse("2026-12-23T02:30:00Z"); // em São Paulo ainda é 22/12, 23h30
 // Em minúsculas de propósito: tem a cara de um nome de permissão, que é o que o log aceita do corpo de um erro.
 const CHAVE_HS = "chave-canario-0000-inventada";
-const NAO_LEU = "não deu para fazer esta leitura do HubSpot agora; diga que não conseguiu fazer esta leitura do HubSpot e responda com o que as outras leituras do HubSpot trouxeram, se alguma deu certo";
+const NAO_LEU = "não deu para fazer esta leitura do HubSpot agora; diga qual leitura do HubSpot não conseguiu fazer (o dia ou o período) e responda com o que as outras leituras do HubSpot trouxeram, se alguma deu certo, sem tratar isso como o total";
 const PARCIAL = "leitura parcial não vale como total";
 const DEMAIS = ["o HubSpot respondeu", "tarefas abertas demais", "esta leitura não foi feita", "diga que o HubSpot está no ar", "responda com o que as leituras anteriores trouxeram, se houve alguma"];
+const CHAVES_DEMAIS = ["o HubSpot respondeu", "não deu para conferir se um dos contatos pode aparecer (os e-mails ou perfis dele são demais, são longos demais ou não vieram de um jeito que dê para ler)", "esta leitura não foi feita", "diga que o HubSpot está no ar", "responda com o que as leituras anteriores trouxeram, se houve alguma", "porque não deu para conferir um dos contatos", "não diga que o HubSpot falhou"];
 const LEITURAS_DEMAIS = ["o HubSpot está no ar, mas são leituras demais para uma pergunta só", "diga o que ficou sem ler", "não diga que o HubSpot falhou"];
 const SEM_CHAVE = "o HubSpot não está ligado ao chat; diga que não conseguiu ler o HubSpot";
 const COM_O_BANCO = "com o que as outras ferramentas trazem do banco";
@@ -67,7 +68,7 @@ const LINK = "CANARIO-LINK";
 // O HubSpot simulado ---------------------------------------------------------------------------------------------------
 
 type T = { id: string; vence: string | null; tipo?: string | null; dono?: string | null; seq?: string | null; status?: string; contatos?: string[]; paginada?: boolean };
-type C = { id: string; email?: unknown; outros?: unknown; linkedin?: unknown; heyreach?: unknown; optout?: unknown; quer?: unknown; base?: unknown; ausente?: boolean; omite?: string[] }; // omite = propriedades que nem vêm na resposta
+type C = { id: string; email?: unknown; outros?: unknown; linkedin?: unknown; heyreach?: unknown; lemlist?: unknown; perfil?: unknown; optout?: unknown; quer?: unknown; base?: unknown; ausente?: boolean; omite?: string[] }; // omite = propriedades que nem vêm na resposta
 type Mundo = { tarefas: T[]; contatos: C[]; donos: Record<string, unknown>[]; negocios: { id: string; agendou?: string; entrou?: string; perdeu?: string }[] };
 type Banco = Record<string, { situacao: "pode"; pessoa: { id: number; nome: string; cargo: string | null; empresa: string | null } } | { situacao: "bloqueada" }>;
 type Op = {
@@ -205,7 +206,7 @@ function simulado(m: Mundo, rota: string, corpo: J, op: Op): [number, unknown] {
         continue;
       }
       const tudo: Record<string, unknown> = {
-        email: c.email, hs_additional_emails: c.outros, hs_linkedin_url: c.linkedin, heyreachliurl: c.heyreach, hs_email_optout: c.optout, quer_conversar_com_a_motim: c.quer, rd_base_legal: c.base,
+        email: c.email, hs_additional_emails: c.outros, hs_linkedin_url: c.linkedin, heyreachliurl: c.heyreach, lemlistlinkedinurl: c.lemlist, linkedin_profile_link: c.perfil, hs_email_optout: c.optout, quer_conversar_com_a_motim: c.quer, rd_base_legal: c.base,
       };
       results.push({
         id, properties: {
@@ -372,7 +373,6 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
     return m;
   };
   const seis = [C1, "880000601", "880000602", "880000603", "880000604", "880000605"];
-  const demais = Array.from({ length: 51 }, (_, i) => `e${i}@exemplo.test`).join(";");
   // [o caso, o mundo, o banco, se o contato chega a ir ao banco]. O contato lido vai ao banco mesmo bloqueado no
   // HubSpot, para o banco tirar também o outro cadastro da mesma pessoa; o que não foi lido não vai.
   const bloqueios: [string, Mundo, Banco, boolean][] = [
@@ -391,10 +391,6 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
     ["tarefa com contatos demais", com({}, { contatos: seis }), BANCO, false],
     ["tarefa com mais contatos do que a resposta trouxe", com({}, { contatos: [C2], paginada: true }), BANCO, false],
     ["dois contatos, um deles bloqueado", com({ optout: "true" }, { contatos: [C1, CB] }), BANCO, true],
-    ["e-mails demais para conferir", com({ outros: demais }), BANCO, true],
-    ["e-mail longo demais para conferir", com({ outros: "x".repeat(242) + "@exemplo.test" }), BANCO, true],
-    ["LinkedIn longo demais para conferir", com({ linkedin: "https://www.linkedin.com/in/" + "x".repeat(400) }), BANCO, true],
-    ["e-mail que não é texto", com({ email: 7 }), BANCO, true],
   ];
   for (const [caso, m, banco, vaiAoBanco] of bloqueios) {
     const x = await rodar("hubspot_tarefas", {}, m, banco);
@@ -408,7 +404,7 @@ teste("hubspot filtro: a tarefa de contato bloqueado some, e o resto sai igual, 
   const livres: [string, Mundo][] = [
     ["sem os sinais", com({})], ["com os sinais liberando", com({ optout: "false", quer: "sim" })], ["com os sinais vazios", com({ optout: "", quer: "" })],
     ["opt-out falso como booleano", com({ optout: false, quer: null })], ["cinco contatos", com({}, { contatos: seis.slice(0, 5) })],
-    ["cinquenta e-mails", com({ outros: demais.split(";").slice(0, 49).join(";") })], ["e-mail de 254 caracteres", com({ outros: "x".repeat(241) + "@exemplo.test" })],
+    ["cinquenta e-mails", com({ outros: Array.from({ length: 49 }, (_, i) => `e${i}@exemplo.test`).join(";") })], ["e-mail de 500 caracteres", com({ outros: "x".repeat(487) + "@exemplo.test" })],
     ["base legal de consentimento", com({ base: "consentimento" })], ["base legal de legítimo interesse", com({ base: "legitimo_interesse" })],
     ["base legal de contrato", com({ base: "contrato_preexistente" })], ["base legal vazia", com({ base: "" })],
   ];
@@ -485,10 +481,17 @@ teste("hubspot filtro, dois cadastros: o cadastro que o banco devolve bloqueado 
 // O banco simulado que faz o que o real faz com dois cadastros da mesma pessoa na mesma chamada: se um vem com o sinal, o
 // outro sai também. Aqui a mesma pessoa é o mesmo e-mail ou o mesmo perfil; a regra inteira é do ensaio do banco
 // (ensaio_10.py). barrado = um e-mail que o próprio banco tem como bloqueado, sem sinal nenhum do HubSpot.
+// O perfil como o banco o lê (cockpit_10): o primeiro /in/, sem símbolo nem letra invisível. null = não é perfil, e o
+// contato sai. Espaço aqui é só o ASCII: no Postgres, os outros dependem do banco. A conferência de verdade é a da ponta a ponta.
+const perfilNoBanco = (v: string): string | null => {
+  const cru = v.replace(/^[^]*\/in\/(https?:)/i, "$1").match(/\/in\/([^/?#\t-\r ]+)/i)?.[1] ?? "";
+  const slug = cru.toLowerCase().replace(/[^a-z0-9_.~%-]/gu, (c) => encodeURIComponent(c).toLowerCase());
+  return /^([a-z0-9_-]|%[89a-f][0-9a-f])+$/.test(slug) && !/%c2%([89]|a[0d])|%e2%80%(8[0-9abef]|a[89a-f]|8[cd]$)|%e2%81%(9f|a)|%e3%80%80|%ef%bb%bf/.test(slug) ? `/in/${slug}` : null;
+};
 const queLiga = (banco: Banco, barrado?: string): Op => ({
   conferencia: (a: J) => {
-    const chaves = (c: J): string[] => [...c.emails, ...c.linkedin];
-    const barra = (c: J): boolean => c.bloqueado || c.emails.includes(barrado);
+    const chaves = (c: J): string[] => [...c.emails, ...c.linkedin.map(perfilNoBanco).filter(Boolean)];
+    const barra = (c: J): boolean => c.bloqueado || c.emails.includes(barrado) || c.linkedin.map(perfilNoBanco).includes(null);
     const presas = new Set((a.p_contatos as J[]).filter(barra).flatMap(chaves));
     return [{ conferencia: conferenciaDe(banco, (a.p_contatos as J[]).map((c) => ({ id: c.id, bloqueado: barra(c) || chaves(c).some((k) => presas.has(k)) }))) }];
   },
@@ -535,7 +538,7 @@ teste("hubspot filtro, duas leituras: o contato lido antes na pergunta vai junto
 });
 
 teste("hubspot filtro, duas leituras: o sinal lido antes não se perde, nem quando a leitura falha no meio", async () => {
-  const contato = (bloqueadoNoHubspot: boolean): Contato => ({ id: C1, emails: ["antigo@exemplo.test"], linkedin: [], bloqueadoNoHubspot });
+  const contato = (bloqueadoNoHubspot: boolean): Contato => ({ id: C1, emails: ["antigo@exemplo.test"], linkedin: [], bloqueadoNoHubspot, chaveIlegivel: false });
   // o mesmo contato lido outra vez, agora sem o sinal: vai uma vez só, com o sinal de antes, e a tarefa dele sai
   const lidos = new Map([[C1, contato(true)]]);
   const x = await rodar("hubspot_tarefas", {}, mundo(), BANCO, { lidos });
@@ -557,14 +560,14 @@ teste("hubspot filtro, o contato que muda no meio da pergunta: vão ao banco as 
   // é a mesma pessoa, e só aparece amanhã (junto com o CB mudado) ou no dia seguinte
   const PERFIL = "https://www.linkedin.com/in/inventada-um", DIAS = ["2026-12-22", "2026-12-23", "2026-12-24"];
   const banco: Banco = { ...BANCO, [CB]: BANCO[C1] };
-  type Caso = { liga: "email" | "linkedin"; muda: Partial<C>; sinal?: "optout" | "banco"; cai?: boolean };
-  const ver = async ({ liga, muda, sinal, cai }: Caso, quando: 1 | 2) => {
+  type Caso = { liga: "email" | "linkedin"; antes?: Partial<C>; muda: Partial<C>; sinal?: "optout" | "banco"; cai?: boolean };
+  const ver = async ({ liga, antes, muda, sinal, cai }: Caso, quando: 1 | 2) => {
     const chave: Partial<C> = liga === "email" ? { email: "um@exemplo.test" } : { linkedin: PERFIL };
     const m: Mundo = {
       ...mundo(),
       tarefas: [[CB], [CB, C2], [C4]].flatMap((ids, i) => [...ids, ...(quando === i ? [C1] : [])].map((id, j) => ({ id: String(770050000 + 10 * i + j), vence: `${DIAS[i]}T12:00:00Z`, tipo: "CALL", contatos: [id] }))),
       contatos: [
-        { id: CB, ...chave, outros: "so.do.cb@exemplo.test", optout: sinal === "optout" ? "true" : "false" }, { id: C1, ...chave },
+        { id: CB, ...chave, outros: "so.do.cb@exemplo.test", optout: sinal === "optout" ? "true" : "false", ...antes }, { id: C1, ...chave },
         { id: C2, email: "dois@exemplo.test" }, { id: C4, email: "quatro@exemplo.test" },
       ],
     };
@@ -584,10 +587,14 @@ teste("hubspot filtro, o contato que muda no meio da pergunta: vão ao banco as 
     return { erros: rs.map((r) => r.is_error), nome: rs.map((r) => (r.content as string).includes(UM.nome)), pessoas: x.gravados[0].conta.pessoas };
   };
   const semEmail = { email: null, outros: null }, outroEmail = { email: "novo@exemplo.test", outros: null };
-  const casos: [string, Pick<Caso, "liga" | "muda">][] = [
+  const casos: [string, Pick<Caso, "liga" | "antes" | "muda">][] = [
     ["voltou sem o e-mail", { liga: "email", muda: semEmail }], ["voltou com outro e-mail", { liga: "email", muda: outroEmail }],
     ["voltou sem o e-mail e sem o opt-out", { liga: "email", muda: { ...semEmail, optout: "false" } }],
     ["voltou sem o perfil", { liga: "linkedin", muda: { linkedin: null, outros: null } }],
+    // o contrário: a chave que o liga ao C1 só chega na 2ª leitura
+    ["ganhou o e-mail", { liga: "email", antes: { email: null }, muda: { email: "um@exemplo.test" } }],
+    ["ganhou o perfil", { liga: "linkedin", antes: { linkedin: null }, muda: { linkedin: PERFIL } }],
+    ["trocou de perfil", { liga: "linkedin", antes: { linkedin: "https://www.linkedin.com/in/inventada-antiga" }, muda: { linkedin: PERFIL } }],
   ];
   for (const [caso, c] of casos) {
     // o C1 vem na mesma leitura do CB mudado, na leitura seguinte, e depois de a leitura do CB mudado cair
@@ -600,18 +607,231 @@ teste("hubspot filtro, o contato que muda no meio da pergunta: vão ao banco as 
     igual(await ver(c, 2), { erros: [false, false, false], nome: [true, true, true], pessoas: [11, 12] }, `${caso}, sem bloqueio`);
   }
 
-  // o que vai ao banco, chave por chave: as de agora e depois as de antes, sem repetir. Até o teto dele vai tudo; o que
-  // passa do teto é cortado, e o contato sai como bloqueado
+  // o que vai ao banco, chave por chave: as de agora e depois as de antes, sem repetir e sem cortar nenhuma
   const varios = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i));
   const antigo = (i: number) => `antigo.${i}@exemplo.test`, perfil = (i: number) => `https://www.linkedin.com/in/inventada-antiga-${i}`;
-  const DE_AGORA = ["Um@Exemplo.test", "um.b@exemplo.test", "um.c@exemplo.test"];
-  igual([EMAILS_POR_CONTATO, PERFIS_POR_CONTATO], [50, 10]); // os mesmos tetos da função do banco
-  for (const [emails, linkedin, bloqueado] of [[0, 0, false], [47, 9, false], [48, 0, true], [0, 10, true]] as [number, number, boolean][]) {
-    const lidos = new Map<string, Contato>([[C1, { id: C1, emails: ["um.b@exemplo.test", ...varios(emails, antigo)], linkedin: [...varios(linkedin, perfil), PERFIL], bloqueadoNoHubspot: false }]]);
+  for (const [emails, linkedin] of [[0, 0], [47, 9]]) {
+    const lidos = new Map<string, Contato>([[C1, { id: C1, emails: ["um.b@exemplo.test", ...varios(emails, antigo)], linkedin: [...varios(linkedin, perfil), PERFIL], bloqueadoNoHubspot: false, chaveIlegivel: false }]]);
     const x = await rodar("hubspot_tarefas", {}, mundo(), BANCO, { lidos });
     igual(x.b.conferidos()[0].p_contatos.find((c: J) => c.id === C1),
-      { id: C1, emails: [...DE_AGORA, ...varios(emails, antigo)].slice(0, 50), linkedin: [PERFIL, ...varios(linkedin, perfil)].slice(0, 10), bloqueado }, `${emails} e-mails e ${linkedin} perfis a mais`);
-    igual([x.r.ok, x.r.pessoas], [true, bloqueado ? [12] : [11, 12]], `${emails} e-mails e ${linkedin} perfis a mais`);
+      { id: C1, emails: ["Um@Exemplo.test", "um.b@exemplo.test", "um.c@exemplo.test", ...varios(emails, antigo)], linkedin: [PERFIL, ...varios(linkedin, perfil)], bloqueado: false }, `${emails} e-mails e ${linkedin} perfis a mais`);
+    igual([x.r.ok, x.r.pessoas], [true, [11, 12]], `${emails} e-mails e ${linkedin} perfis a mais`);
+  }
+});
+
+teste("hubspot chaves demais: o contato que não cabe inteiro na conferência para a leitura, e o outro cadastro dele não aparece", async () => {
+  igual([EMAILS_POR_CONTATO, PERFIS_POR_CONTATO, LETRAS_POR_CHAVE], [50, 10, 500]); // os mesmos tetos da função do banco
+  // o CB, com o opt-out, é a mesma pessoa que o C1. A chave que os liga é a ÚLTIMA do CB: é a que um corte tiraria
+  const EMAIL = "Um@Exemplo.test", PERFIL = "https://www.linkedin.com/in/inventada-um";
+  const varios = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i));
+  const email = (i: number) => `so.do.cb.${i}@exemplo.test`, perfil = (i: number) => `https://www.linkedin.com/in/inventada-do-cb-${i}`;
+  const longo = (n: number, comeco: string) => comeco + "x".repeat(n - comeco.length);
+  const de = (emails: string[], linkedin: string[] = []): Contato => ({ id: CB, emails, linkedin, bloqueadoNoHubspot: true, chaveIlegivel: false });
+  // agora = o CB como o HubSpot o devolve nesta leitura; antes = como a pergunta já o tinha lido
+  type Caso = { agora?: Partial<C>; antes?: Contato };
+  const ver = async ({ agora, antes }: Caso, optout = "true") => {
+    const m = mundo();
+    if (agora) {
+      m.tarefas.push({ id: "770000150", vence: "2026-12-22T16:00:00Z", tipo: "CALL", dono: "501", contatos: [CB] });
+      m.contatos.push({ id: CB, optout, ...agora });
+    }
+    const lidos = new Map<string, Contato>(antes ? [[CB, { ...antes, bloqueadoNoHubspot: optout === "true" }]] : []);
+    return { ...await rodar("hubspot_tarefas", {}, m, { ...BANCO, [CB]: BANCO[C1] }, { lidos, ...queLiga({ ...BANCO, [CB]: BANCO[C1] }) }), lidos };
+  };
+  // [o caso, o que ainda cabe, o que não cabe mais]
+  const casos: [string, Caso, Caso][] = [
+    ["e-mails numa leitura só", ...[49, 50].map((n): Caso => ({ agora: { email: email(0), outros: [...varios(n - 1, (i) => email(i + 1)), EMAIL].join(";") } })) as [Caso, Caso]],
+    ["e-mails somando duas leituras", ...[39, 40].map((n): Caso => ({ agora: { email: "novo@exemplo.test", outros: varios(9, (i) => `novo.${i}@exemplo.test`).join(";") }, antes: de([...varios(n, email), EMAIL]) })) as [Caso, Caso]],
+    ["perfis somando duas leituras", ...[7, 8].map((n): Caso => ({ agora: { linkedin: perfil(90), heyreach: perfil(91) }, antes: de([], [...varios(n, perfil), PERFIL]) })) as [Caso, Caso]],
+    ["e-mails de um contato que só a leitura anterior trouxe", ...[49, 50].map((n): Caso => ({ antes: de([...varios(n, email), EMAIL]) })) as [Caso, Caso]],
+    ["perfis de um contato que só a leitura anterior trouxe", ...[9, 10].map((n): Caso => ({ antes: de([], [...varios(n, perfil), PERFIL]) })) as [Caso, Caso]],
+    ["um e-mail longo", ...[500, 501].map((n): Caso => ({ agora: { email: longo(n, "cb@exemplo.test"), outros: EMAIL } })) as [Caso, Caso]],
+    ["um perfil longo", ...[500, 501].map((n): Caso => ({ agora: { linkedin: longo(n, `${PERFIL}?origem=`), heyreach: PERFIL } })) as [Caso, Caso]],
+  ];
+  for (const [caso, justo, passa] of casos) {
+    // no limite, vai tudo ao banco, que tira o C1 junto com o CB; sem bloqueio, os dois aparecem
+    const cabe = await ver(justo);
+    igual([cabe.r.ok, cabe.r.pessoas, cabe.r.texto.includes(UM.nome), cabe.b.conferidos().length], [true, [12], false, 1], `${caso}, no limite`);
+    const { agora = {}, antes = de([]) } = justo, txt = (vs: unknown[]) => vs.filter((v) => v !== undefined) as string[];
+    igual(cabe.b.conferidos()[0].p_contatos.find((c: J) => c.id === CB), {
+      id: CB, emails: [...txt([agora.email]), ...String(agora.outros ?? "").split(";").filter(Boolean), ...antes.emails], linkedin: [...txt([agora.linkedin, agora.heyreach]), ...antes.linkedin], bloqueado: true,
+    }, `${caso}, no limite: o que foi ao banco`);
+    igual((await ver(justo, "false")).r.pessoas, [11, 12], `${caso}, no limite e sem bloqueio`);
+    // uma chave, ou uma letra, a mais: a ferramenta não lê, com ou sem bloqueio, e o banco nem é chamado
+    for (const optout of ["true", "false"]) {
+      const x = await ver(passa, optout);
+      igual([x.r.ok, x.r.pessoas, CHAVES_DEMAIS.filter((t) => !x.r.texto.includes(t)), x.r.texto.includes(NAO_LEU), x.b.chamadas.length], [false, [], [], false, 0], `${caso}, passou do limite, opt-out ${optout}`);
+      for (const s of [x.r.texto, x.log]) assert(!s.includes(UM.nome) && !s.includes(CB) && !s.includes("@") && !s.includes("linkedin"), `${caso}: ${s}`);
+      igual(x.log, '{"ferramenta":"hubspot_tarefas","erro":"hubspot chaves_demais"}', caso);
+      // e o contato fica guardado inteiro: a leitura seguinte da pergunta também não acontece
+      igual([...x.lidos.get(CB)!.emails, ...x.lidos.get(CB)!.linkedin].some((v) => v === EMAIL || v === PERFIL), true, caso);
+      igual((await rodar("hubspot_tarefas", {}, mundo(), BANCO, { lidos: x.lidos })).r.ok, false, `${caso}, na leitura seguinte`);
+    }
+  }
+});
+
+teste("hubspot chaves inteiras: o e-mail e o perfil longos chegam ao banco letra por letra", async () => {
+  const letras = (n: number) => Array.from({ length: n }, (_, i) => "abcdefghijklmnopqrstuvwxyz"[i % 26]).join("");
+  for (const n of [200, 254, 255, 256, 399, 400, 401, 450, 499, 500]) {
+    const email = letras(n - "@exemplo.test".length) + "@exemplo.test", linkedin = "https://www.linkedin.com/in/" + letras(n - "https://www.linkedin.com/in/".length);
+    const m = mundo();
+    Object.assign(m.contatos[0], { email: `  ${email.slice(0, 9)}\u0000${email.slice(9)} `, outros: null, linkedin, heyreach: null });
+    const x = await rodar("hubspot_tarefas", {}, m);
+    igual([email.length, linkedin.length, x.b.conferidos()[0].p_contatos.find((c: J) => c.id === C1)], [n, n, { id: C1, emails: [email], linkedin: [linkedin], bloqueado: false }], `${n} letras`);
+  }
+});
+
+// O CB, com o opt-out, e o C1, limpo, são a mesma pessoa, ligados por um e-mail ou por um perfil. O que muda é o jeito em
+// que essa chave vem no CB. Os dois têm tarefa no dia, e o C2, sem nada de especial, também.
+const EMAIL_DA_UM = "um@exemplo.test", PERFIL_DA_UM = "https://www.linkedin.com/in/inventada-um";
+const ligados = async (doCB: Partial<C>, optout = "true", op: Op = {}) => {
+  const banco: Banco = { ...BANCO, [CB]: BANCO[C1] };
+  const m: Mundo = {
+    ...mundo(),
+    tarefas: [CB, C1, C4].map((id, i): T => ({ id: String(770060000 + i), vence: "2026-12-22T12:00:00Z", tipo: "CALL", contatos: [id] })),
+    contatos: [{ id: CB, optout, ...doCB }, { id: C1, email: EMAIL_DA_UM, linkedin: PERFIL_DA_UM }, { id: C4, email: "quatro@exemplo.test" }],
+  };
+  const lidos = op.lidos ?? new Map<string, Contato>();
+  const x = await rodar("hubspot_tarefas", {}, m, banco, { ...queLiga(banco), ...op, lidos });
+  return { ...x, lidos, doCB: x.b.conferidos()[0]?.p_contatos.find((c: J) => c.id === CB) };
+};
+
+teste("hubspot chave perdida: o campo que não veio, ou que não dá para ler, para a leitura em vez de só bloquear o contato", async () => {
+  const CAMPOS = { email: "email", outros: "hs_additional_emails", linkedin: "hs_linkedin_url", heyreach: "heyreachliurl", lemlist: "lemlistlinkedinurl", perfil: "linkedin_profile_link" };
+  igual([...PROPRIEDADES.contatos], [...Object.values(CAMPOS), ...SINAIS_DE_BLOQUEIO]);
+  const casos: [string, Partial<C>, string[], string[]][] = []; // o que vem, os campos que faltam e os que não dá para ler
+  for (const [nosso, campo] of Object.entries(CAMPOS)) {
+    const chave = nosso === "email" || nosso === "outros" ? EMAIL_DA_UM : PERFIL_DA_UM;
+    // a chave que liga vem certa: o C1 sai junto com o CB. É o controle de cada campo
+    const certo = await ligados({ [nosso]: chave });
+    igual([certo.r.ok, certo.r.pessoas, certo.doCB[chave === EMAIL_DA_UM ? "emails" : "linkedin"]], [true, [12], [chave]], `${campo}: o controle`);
+    igual((await ligados({ [nosso]: chave }, "false")).r.pessoas, [11, 12], `${campo}: o controle, sem o opt-out`);
+    casos.push([`${campo} não veio`, { omite: [campo] }, [campo], []]);
+    for (const v of [[chave], { valor: chave }, 7, 0, true, false]) casos.push([`${campo} = ${JSON.stringify(v)}`, { [nosso]: v }, [], [`${campo}:nao_e_texto`]]);
+  }
+  casos.push(["dois campos não vieram", { omite: ["heyreachliurl", "hs_additional_emails"] }, ["hs_additional_emails", "heyreachliurl"], []]);
+  casos.push(["um de cada", { omite: ["heyreachliurl"], email: "um@", perfil: 7 }, ["heyreachliurl"], ["email:nao_separa", "linkedin_profile_link:nao_e_texto"]]);
+  // e-mails colados de um jeito que não dá para separar
+  for (const v of [`${EMAIL_DA_UM}/outro@exemplo.test`, `outro@exemplo.test|${EMAIL_DA_UM}`, "um@@exemplo.test", "@exemplo.test", "um@", "um @ exemplo.test",
+    `${EMAIL_DA_UM}'x`, `${EMAIL_DA_UM}.`, `${EMAIL_DA_UM}|antigo`, `\u200b${EMAIL_DA_UM}`, `${EMAIL_DA_UM}\u200b`, "d’um@exemplo.test", `${EMAIL_DA_UM}”“outro@exemplo.test`, "um@exemplo", "um@exemplo..test"]) {
+    casos.push([`email = ${v}`, { email: v }, [], ["email:nao_separa"]], [`hs_additional_emails = ${v}`, { outros: `certo@exemplo.test;${v}` }, [], ["hs_additional_emails:nao_separa"]]);
+  }
+  for (const [caso, doCB, ausentes, ilegiveis] of casos) {
+    for (const optout of ["true", "false"]) {
+      const x = await ligados(doCB, optout);
+      igual([x.r.ok, x.r.pessoas, CHAVES_DEMAIS.filter((t) => !x.r.texto.includes(t)), x.r.texto.includes(NAO_LEU), x.b.chamadas.length], [false, [], [], false, 0], `${caso}, opt-out ${optout}`);
+      // o log diz o nome do campo e o que há com ele, e mais nada do contato
+      igual(x.log, [
+        ...(ausentes.length ? [JSON.stringify({ hubspot: "lerContatos", erro: "campo_ausente", campos: ausentes })] : []),
+        ...(ilegiveis.length ? [JSON.stringify({ hubspot: "lerContatos", erro: "chave_ilegivel", campos: ilegiveis })] : []), '{"ferramenta":"hubspot_tarefas","erro":"hubspot chave_ilegivel"}',
+      ].join("\n"), caso);
+      igual(x.lidos.get(CB)!.bloqueadoNoHubspot, optout === "true", caso);
+      // a leitura seguinte da pergunta também não acontece, mesmo que o CB nem esteja nela
+      const depois = await rodar("hubspot_tarefas", {}, mundo(), BANCO, { lidos: x.lidos });
+      igual([depois.r.ok, depois.r.texto, depois.hs.pedidos.length], [false, x.r.texto, 0], `${caso}, na leitura seguinte`);
+    }
+  }
+  // o sinal que não veio também entra no log pelo nome; a resposta continua a de antes, porque aí é o HubSpot que não serve
+  const semSinal = await ligados({ email: EMAIL_DA_UM, omite: ["rd_base_legal"] });
+  igual([semSinal.r.texto.includes(NAO_LEU), semSinal.log], [true, '{"hubspot":"lerContatos","erro":"campo_ausente","campos":["rd_base_legal"]}\n{"ferramenta":"hubspot_tarefas","erro":"hubspot resposta_invalida"}']);
+  // o mesmo contato duas vezes na resposta, uma delas sem um campo: em qualquer ordem, a leitura não acontece
+  const inteiro = Object.fromEntries(PROPRIEDADES.contatos.map((c) => [c, null])), { heyreachliurl: _, ...semUm } = inteiro;
+  for (const props of [[inteiro, semUm], [semUm, inteiro]]) {
+    const x = await ligados({}, "false", { falha: (rota) => rota === "lerContatos" ? json(200, { results: props.map((properties) => ({ id: CB, properties })) }) : undefined });
+    igual([x.r.ok, x.log.includes("hubspot chave_ilegivel"), x.b.chamadas.length], [false, true, 0]);
+  }
+});
+
+teste("hubspot chaves coladas: a lista num campo só vai ao banco separada, e o outro cadastro do bloqueado não aparece", async () => {
+  const A = "outro.a@exemplo.test", B = "outro.b@exemplo.test";
+  // [como veio, os e-mails que vão ao banco]
+  const emails: [string, string[]][] = [
+    [`${A}, ${EMAIL_DA_UM}`, [A, EMAIL_DA_UM]], [`${A},${B},${EMAIL_DA_UM}`, [A, B, EMAIL_DA_UM]], [`${EMAIL_DA_UM} ${A}`, [EMAIL_DA_UM, A]], [`${A}\n${EMAIL_DA_UM}\r\n${B}`, [A, EMAIL_DA_UM, B]],
+    [`${A}\t${EMAIL_DA_UM}\u00a0${B}`, [A, EMAIL_DA_UM, B]], [`${A} ; ${EMAIL_DA_UM};`, [A, EMAIL_DA_UM]], [`Pessoa Um <${EMAIL_DA_UM}>, "Outra, A" <${A}>`, [EMAIL_DA_UM, A]],
+    [`mailto:${EMAIL_DA_UM}`, [EMAIL_DA_UM]], [`${A} (antigo: ${EMAIL_DA_UM})`, [A, EMAIL_DA_UM]], [`[${EMAIL_DA_UM}]\\${A}`, [EMAIL_DA_UM, A]], [`${EMAIL_DA_UM},${EMAIL_DA_UM}`, [EMAIL_DA_UM]],
+    [`“${EMAIL_DA_UM}”`, [EMAIL_DA_UM]], [`‘${EMAIL_DA_UM}’, ${A}`, [EMAIL_DA_UM, A]], [`“'${EMAIL_DA_UM}'”`, [`'${EMAIL_DA_UM}`, EMAIL_DA_UM]], [`'${EMAIL_DA_UM}'`, [`'${EMAIL_DA_UM}`, EMAIL_DA_UM]], [`'${EMAIL_DA_UM}`, [`'${EMAIL_DA_UM}`, EMAIL_DA_UM]],
+    // o que um e-mail pode ter não separa
+    [`o'nome+x_1%/a.b-c@exemplo.test,${EMAIL_DA_UM}`, ["o'nome+x_1%/a.b-c@exemplo.test", EMAIL_DA_UM]],
+  ];
+  const perfil = (n: string) => `https://www.linkedin.com/in/${n}`, P = perfil("inventada-antiga");
+  const perfis: [string, string[]][] = [
+    [`${P}, ${PERFIL_DA_UM}`, [P, PERFIL_DA_UM]], [`${P},${PERFIL_DA_UM}`, [P, PERFIL_DA_UM]], [`${P} ${PERFIL_DA_UM}`, [P, PERFIL_DA_UM]], [`${P};\n${PERFIL_DA_UM}`, [P, PERFIL_DA_UM]],
+    [`br.linkedin.com/in/inventada-antiga linkedin.com/in/outra ${PERFIL_DA_UM}`, ["br.linkedin.com/in/inventada-antiga", "linkedin.com/in/outra", PERFIL_DA_UM]],
+    [`Perfil: ${PERFIL_DA_UM}`, [PERFIL_DA_UM]], [`https://www.linkedin.com/company/inventada, ${PERFIL_DA_UM}`, [PERFIL_DA_UM]], [`${P}, ${PERFIL_DA_UM}, https://www.linkedin.com/company/inventada`, [P, PERFIL_DA_UM]],
+  ];
+  for (const [nossos, chave, lista] of [[["email", "outros"], "emails", emails], [["linkedin", "heyreach", "lemlist", "perfil"], "linkedin", perfis]] as [string[], string, [string, string[]][]][]) {
+    for (const nosso of nossos) for (const [veio, vao] of lista) {
+      const x = await ligados({ [nosso]: veio });
+      igual([x.r.ok, x.r.pessoas, x.doCB], [true, [12], { id: CB, emails: [], linkedin: [], [chave]: vao, bloqueado: true }], `${nosso} = ${veio}`);
+      igual((await ligados({ [nosso]: veio }, "false")).r.pessoas, [11, 12], `${nosso} = ${veio}, sem o opt-out`);
+    }
+  }
+  // o que não é uma lista vai como veio: endereço repetido, página que não é perfil, texto solto
+  for (const v of [perfil(PERFIL_DA_UM), "https://www.linkedin.com/company/inventada", "não tem", `${P}?a=1,2;b=3 4`, `${P}/in/`, `${P}/in`]) igual((await ligados({ linkedin: v })).doCB.linkedin, [v]);
+  // texto sem e-mail nenhum não é chave: não vai ao banco e não para a leitura, nem quando é longo
+  for (const v of ["não tem", "a confirmar; pedir", "x".repeat(600), " ", ";"]) igual([(await ligados({ email: v, outros: v })).doCB.emails, (await ligados({ email: v }, "false")).r.pessoas], [[], [11, 12]], v.slice(0, 20));
+  // os e-mails contam no teto depois de separados
+  const lista = (n: number) => Array.from({ length: n }, (_, i) => `e${i}@exemplo.test`).join(", ");
+  igual([(await ligados({ outros: lista(50) })).doCB.emails.length, (await ligados({ outros: lista(51) })).log], [50, '{"ferramenta":"hubspot_tarefas","erro":"hubspot chaves_demais"}']);
+  // e um texto enorme não prende a function
+  const inicio = performance.now();
+  for (const v of [" ".repeat(60_000), ",".repeat(60_000) + "x", "a@".repeat(30_000), `${P}${" ,".repeat(30_000)}x`, "linkedin.com/".repeat(5_000), "/in/".repeat(15_000), "um@" + "a.".repeat(30_000)]) await ligados({ email: v, linkedin: v });
+  assert(performance.now() - inicio < 5_000, "separar demorou demais");
+});
+
+teste("hubspot perfil torto: o que o banco não lê vai como veio e também recuperado, e o outro cadastro do bloqueado não aparece", async () => {
+  const L = "https://www.linkedin.com/in/", UM = "/in/inventada-um", A = "/in/inventada-antiga", P = `${L}inventada-antiga`;
+  // [como veio, o que vai junto]. O banco não lê nenhum destes, então o contato sai mesmo sem o opt-out
+  const naoLe: [string, string[]][] = [
+    ["inventada-um", [UM]], ["@inventada-um", [UM]], ["in/inventada-um/", [UM]], ["linkedin.com/inventada-um", [UM]], ["https://www.linkedin.com/inventada-um/?x=1", [UM]],
+    [`${L}inventada-um,`, [UM]], [`<${L}inventada-um>`, [UM]], [`${L}inventada-um.`, [UM]], [`${L}inventada-um)`, [UM]], [`${L}inventada-um%2C`, [UM]], [`${L}inventada-um%`, [UM]], [`${L}inventada-um\u200b`, [UM]], [`${L}inventada\u200b-um`, [UM]],
+    [`${L}inventada-um,-phd-123`, [UM]], [`${L}inventada-um, outra`, [UM]], [`${L}www.linkedin.com/in/inventada-um`, [UM]], [`${L}br.linkedin.com/in/inventada-um`, [UM]], [`${L}linkedin.com/in/inventada-um`, [UM]],
+    [`${L}https%3A%2F%2Fwww.linkedin.com%2Fin%2Finventada-um`, [UM]], [`${L}%69nventada-um`, [UM]], [`${L}inventada-jo%C3%A3o,`, ["/in/inventada-joão"]],
+    [`${L}inventada–outra,`, ["/in/inventada–outra"]], [`${L}inventada-um\ufeff/`, [UM]], [`${L}inventada-um\u202f/`, [UM]], [`${L}inventada-um\u00a0/`, [UM]],
+    [`${L}@inventada-um`, [UM]], [`${L}(inventada-um)`, [UM]], [`${L}/inventada-um,`, [UM]], [`${L}%20inventada-um`, [UM]], [`${L}"inventada-um"?x=1`, [UM]],
+    ["linkedin.com/inventada-um, linkedin.com/inventada-antiga", [UM, A]],
+    [`${P}|${PERFIL_DA_UM}`, [A, UM]], [`${P}${PERFIL_DA_UM}`, [A, UM]], [`certo ${P}, ${P}|${PERFIL_DA_UM}`, [A, UM]],
+  ];
+  // nestes o banco lê um perfil, mas não o que liga: o contato não sai por isso, e o outro perfil vai junto
+  const leOutro: [string, string[]][] = [
+    [`${P}/${PERFIL_DA_UM}`, [UM]], [`${P} ou /in/inventada-um`, [UM]], [`${P}?x=${PERFIL_DA_UM}`, [UM]], [`${L}inventada-um-antiga/${PERFIL_DA_UM}`, [UM]], [`${P}/${L}“inventada-um”,`, [UM]], [`${L}https//www.linkedin.com/in/inventada-um`, [UM]], [`${L}in/inventada-um`, [UM]], [`${L}inventada-um”`, [UM]],
+  ];
+  for (const [lista, semOptout] of [[naoLe, [12]], [leOutro, [11, 12]]] as [[string, string[]][], number[]][]) {
+    for (const nosso of ["linkedin", "heyreach", "lemlist", "perfil"]) for (const [veio, junto] of lista) {
+      const x = await ligados({ [nosso]: veio }), liga = junto.includes(UM);
+      const vai = veio.startsWith("certo ") ? [P, `${P}|${PERFIL_DA_UM}`, ...junto] : [veio, ...junto];
+      igual([x.r.ok, x.r.pessoas, x.doCB, x.log.includes("erro")], [true, liga ? [12] : [11, 12], { id: CB, emails: [], linkedin: vai, bloqueado: true }, false], `${nosso} = ${veio}`);
+      igual((await ligados({ [nosso]: veio }, "false")).r.pessoas, liga ? semOptout : [11, 12], `${nosso} = ${veio}, sem o opt-out`);
+    }
+  }
+  // aqui o banco lê o perfil que liga, e o outro vai junto
+  igual((await ligados({ linkedin: `${P}|/in/${PERFIL_DA_UM}` })).doCB.linkedin, [`${P}|/in/${PERFIL_DA_UM}`, A]);
+  // o nome que o banco já lê inteiro vai uma vez só: um pedaço dele seria o perfil de outra pessoa
+  for (const v of ["inventada-um–silva-123", "inventada-um·la", "inventada-um%E3o", "–inventada-um–silva", "inventada-um-🚀", "joão", "jo%C3%A3o", "inventada-um?x=/a", "inventada-um/in/"]) {
+    const x = await ligados({ linkedin: L + v }, "false");
+    igual([x.r.pessoas, x.doCB.linkedin], [[11, 12], v.startsWith("–") ? [L + v, "/in/inventada-um–silva"] : [L + v]], v);
+  }
+  // na lista, o pedaço que é um endereço do LinkedIn sem /in/ também vira perfil; o texto solto, não
+  for (const [v, vai] of [[`linkedin.com/inventada-um, ${P}`, [UM, P]], [`${P}; linkedin.com/inventada-um`, [P, UM]], [`certo ${P}`, [P]]] as [string, string[]][]) igual((await ligados({ linkedin: v })).doCB.linkedin, vai, v);
+  // o limite: sem um nome de perfil para achar, só o contato sai, e o outro cadastro aparece. Não para a leitura do time
+  for (const v of ["https://www.linkedin.com/company/inventada", "linkedin.com/pub/inventada-um/1/2/3", "não tem", "inventada.um"]) {
+    for (const optout of ["true", "false"]) {
+      const x = await ligados({ linkedin: v }, optout);
+      igual([x.r.pessoas, x.doCB.linkedin], [[11, 12], [v]], v);
+    }
+  }
+});
+teste("hubspot chaves, a pergunta já condenada: as leituras seguintes não gastam chamada do HubSpot", async () => {
+  const dias = ["2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"];
+  for (const [caso, doC1] of [["e-mails demais", { outros: Array.from({ length: 50 }, (_, i) => `e${i}@exemplo.test`).join(";") }], ["campo que não veio", { omite: ["heyreachliurl"] }]] as [string, Partial<C>][]) {
+    const m = mundo();
+    Object.assign(m.contatos[0], doC1);
+    const x = await conversa([chama(...dias.map((dia): [string, unknown] => ["hubspot_tarefas", { dia }]), ["hubspot_reunioes", { de: "2026-12-01", ate: "2026-12-22" }]), texto("Pronto.")], m);
+    const rs = x.resultados(1);
+    // as cinco dizem a mesma coisa, sem mandar perguntar em outra mensagem; as reuniões, que não leem contato, respondem
+    igual(rs.map((r) => [r.is_error, CHAVES_DEMAIS.every((t) => r.content.includes(t)), r.content.includes("em outra mensagem")]), [...dias.map(() => [true, true, false]), [false, false, false]], caso);
+    igual(x.hs.pedidos.map((p) => p.rota), ["donos", "buscarTarefas", "buscarTarefas", "contatosDasTarefas", "lerContatos", "buscarNegocios"], caso);
+    igual(x.b.conferidos().length, 0, caso);
   }
 });
 
@@ -668,7 +888,7 @@ teste("hubspot filtro, o sinal: o contato com o sinal do HubSpot tira a tarefa, 
   const tarefa = { id: T1, tipo: "ligação", vence: null, dono: null, deSequencia: false };
   const pode = { situacao: "pode" as const, pessoa: { id: 11, ...UM } };
   const passa = (bloqueadoNoHubspot: boolean, conferido: typeof pode | { situacao: "bloqueada" | "sem_par" }) => {
-    const x = filtrar([tarefa], new Map([[T1, [C1]]]), new Map([[C1, { id: C1, emails: [], linkedin: [], bloqueadoNoHubspot }]]), new Map([[C1, conferido]]));
+    const x = filtrar([tarefa], new Map([[T1, [C1]]]), new Map([[C1, { id: C1, emails: [], linkedin: [], bloqueadoNoHubspot, chaveIlegivel: false }]]), new Map([[C1, conferido]]));
     return [x.ficam.length, x.fora];
   };
   igual([passa(true, pode), passa(true, { situacao: "sem_par" }), passa(true, { situacao: "bloqueada" }), passa(false, { situacao: "bloqueada" })], [[0, 1], [0, 1], [0, 1], [0, 1]]);
@@ -932,7 +1152,7 @@ teste("hubspot conferência: sem a resposta certa do banco, nada do HubSpot sai"
 });
 
 // A conferência chamada direto, sem a ferramenta em volta: o que voltou (ou o erro) e o que foi mandado ao banco.
-const contatoDe = (id: string, bloqueadoNoHubspot = false): Contato => ({ id, emails: [`c${id}@exemplo.test`], linkedin: [], bloqueadoNoHubspot });
+const contatoDe = (id: string, bloqueadoNoHubspot = false): Contato => ({ id, emails: [`c${id}@exemplo.test`], linkedin: [], bloqueadoNoHubspot, chaveIlegivel: false });
 const contatosDe = (n: number): Contato[] => Array.from({ length: n }, (_, i) => contatoDe(String(880040000 + i)));
 async function conferirDireto(contatos: Contato[], banco: Banco = BANCO, op: Op = {}, sinal: AbortSignal = new AbortController().signal) {
   const b = bancoSimulado(banco, op);
@@ -955,15 +1175,6 @@ teste("hubspot conferência, o pedido: cada contato vai ao banco com o sinal del
   // e a chamada leva o sinal da pergunta: a que foi cancelada, ou passou do prazo, não fica presa no banco
   const { signal } = new AbortController();
   assert((await conferirDireto([contatoDe(C1)], BANCO, {}, signal)).sinais[0] === signal, "a conferência não levou o sinal da pergunta");
-});
-
-teste("hubspot conferência, o corte: o contato com e-mails demais vai com 50, e o e-mail longo demais não vai", async () => {
-  const m = mundo();
-  Object.assign(m.contatos[0], { outros: Array.from({ length: 80 }, (_, i) => `e${i}@exemplo.test`).join(";") });
-  Object.assign(m.contatos[1], { outros: "x".repeat(300) + "@exemplo.test" });
-  const [pedido] = (await rodar("hubspot_tarefas", {}, m)).b.conferidos();
-  // o teto é o da função do banco: com mais que isso ela recusa a chamada inteira
-  igual(pedido.p_contatos.slice(0, 2).map((c: J) => [c.id, c.emails.length, c.emails[0], c.bloqueado]), [[C1, 50, "Um@Exemplo.test", true], [C2, 1, "dois@exemplo.test", true]]);
 });
 
 teste("hubspot conferência, o teto: 1.000 contatos vão numa chamada só, e com 1.001 o banco nem é chamado", async () => {
@@ -1170,8 +1381,8 @@ teste("hubspot textos: a ferramenta e as instruções dizem o que cada número �
     "O dia é o da mudança de etapa no HubSpot, e não o dia em que a reunião acontece: não é a agenda"]);
   temTudo(descricao("atividades_por_estrategia"), ["o número oficial é o do HubSpot, na ferramenta hubspot_reunioes"]);
   temTudo(INSTRUCOES, ["que só leem o banco da Motim e o HubSpot", "não altera nem apaga nada, no banco ou no HubSpot",
-    "Se uma delas voltar com erro, diga que não conseguiu fazer essa leitura do HubSpot e responda com o que as outras leituras do HubSpot trouxeram, se alguma deu certo, e com o que as ferramentas do banco trazem, dizendo de onde vem cada número",
-    "Se o erro disser que há tarefas demais ou leituras demais para uma pergunta só, diga isso: o HubSpot está no ar.",
+    "Se uma delas voltar com erro, diga qual leitura do HubSpot não conseguiu fazer (o dia ou o período) e responda com o que as outras leituras do HubSpot trouxeram, se alguma deu certo, sem tratar isso como o total, e com o que as ferramentas do banco trazem, dizendo de onde vem cada número",
+    "Se o erro disser que há tarefas demais ou leituras demais para uma pergunta só, ou que não deu para conferir um dos contatos, diga isso: o HubSpot está no ar.",
     "Não ponha um número do banco no lugar do número do HubSpot sem avisar", "as atrasadas são só as dos últimos 30 dias: diga isso sempre que falar delas", "Leitura parcial não é total",
     "As tarefas de quem pediu para não ser abordado e as que não deu para conferir ficam de fora, então o número pode ser menor que o da tela do HubSpot",
     "não some uma etapa com a outra", "se perguntarem a agenda (que reuniões há em um dia), diga que o chat não tem a agenda e que esse número conta as mudanças de etapa", "sem_contato conta as tarefas sem nenhum contato ligado no HubSpot, e sem_pessoa_no_banco, as que têm contato mas em que não achamos a pessoa no banco da Motim",
