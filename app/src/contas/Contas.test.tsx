@@ -758,11 +758,14 @@ describe("US-02-ASSESSOR: os porta-vozes", () => {
     const DAVI = "Davi Exemplo";
     const ligados = () => within(document.querySelector<HTMLElement>("section[aria-labelledby=co-pessoas]")!).getAllByRole<HTMLButtonElement>("button").filter((b) => !b.disabled).map((b) => b.getAttribute("aria-label") ?? b.textContent);
     const DA_LISTA = [`${T.pessoas.corrigir}: ${CARLA}`, `${T.pessoas.desativar}: ${CARLA}`, `${T.pessoas.corrigir}: ${DAVI}`, `${T.pessoas.desativar}: ${DAVI}`];
-    /** Duas pessoas na conta, e a gravação da rota dita só termina quando o teste manda. */
-    const presa = async (rota: "corrigirPortaVoz" | "incluirPortaVoz") => {
+    const comDuas = async () => {
       const fonte = banco();
       await fonte.incluirPortaVoz("beta", DAVI, "Diretor");
-      await abrir(fonte, BETA);
+      return abrir(fonte, BETA);
+    };
+    /** A gravação da rota dita só termina quando o teste manda. */
+    const presa = async (rota: "corrigirPortaVoz" | "incluirPortaVoz") => {
+      const fonte = await comDuas();
       const original = fonte[rota] as (...a: unknown[]) => Promise<number>;
       let soltar!: (erro?: Error) => void;
       const espera = new Promise<void>((ok, nao) => (soltar = (erro) => (erro ? nao(erro) : ok())));
@@ -808,6 +811,31 @@ describe("US-02-ASSESSOR: os porta-vozes", () => {
       expect(screen.getByRole("alert").textContent).toBe(`${CARLA}: ${T.erros.geral}`);
       expect(ligados()).toEqual([...DA_LISTA, T.pessoas.incluir]);
       expect(espia).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([T.pessoas.incluir, DA_LISTA[0]!])("%s com nome repetido: os botões só voltam com a recusa na tela", async (abre) => {
+      const fonte = await comDuas();
+      const { portaVozes, incluirPortaVoz, corrigirPortaVoz } = fonte;
+      let soltar!: () => void;
+      const espera = new Promise<void>((ok) => (soltar = ok));
+      let presas = 0;
+      /** Da gravação em diante, toda releitura fica presa. */
+      const prender = () => void vi.spyOn(fonte, "portaVozes").mockImplementation(async (marca) => (presas++, await espera, portaVozes(marca)));
+      vi.spyOn(fonte, "incluirPortaVoz").mockImplementation(async (...a) => (prender(), incluirPortaVoz(...a)));
+      vi.spyOn(fonte, "corrigirPortaVoz").mockImplementation(async (...a) => (prender(), corrigirPortaVoz(...a)));
+      await clicar(abre);
+      escrever(T.pessoas.nome, "davi exemplo");
+      await clicar(T.pessoas.gravar);
+      await waitFor(() => expect(presas).toBe(1));
+      await act(async () => new Promise((ok) => setTimeout(ok, 20))); // se a trava soltasse antes, já teria aparecido
+      expect(ligados()).toEqual([]);
+      expect(screen.queryByRole("alert")).toBeNull();
+      await clicar(DA_LISTA[2]!);
+      await act(async () => soltar());
+      expect((await screen.findByRole("alert")).textContent).toContain(`Já cadastrada: ${DAVI}, Diretor.`);
+      expect(screen.getByRole("form").getAttribute("aria-label")).toBe(abre);
+      expect(screen.getByLabelText<HTMLInputElement>(T.pessoas.nome).value).toBe("davi exemplo");
+      expect(ligados()).toEqual([...DA_LISTA, T.pessoas.gravar, T.pessoas.cancelar]);
     });
 
     it("quem foi para outra conta antes de terminar não lê nela o aviso desta", async () => {
@@ -866,6 +894,17 @@ describe("US-02-ASSESSOR: os porta-vozes", () => {
     await clicar(T.pessoas.gravar);
     expect((await screen.findByRole("alert")).textContent).toBe(T.erros.geral);
     expect([T.pessoas.nome, T.pessoas.cargo].map((r) => screen.getByLabelText<HTMLInputElement>(r).value)).toEqual(["Davi Exemplo", "Diretor"]);
+  });
+
+  it("quem já tinha saído do cadastro não é gravado, e a tela diz, em vez de só fechar o formulário", async () => {
+    const fonte = await abrir(banco(), BETA);
+    const corrigir = vi.spyOn(fonte, "corrigirPortaVoz").mockRejectedValue(new ErroDeGravacao("x", "57014"));
+    await clicar(`${T.pessoas.corrigir}: Carla Exemplo`);
+    vi.spyOn(fonte, "portaVozes").mockResolvedValue([]);
+    escrever(T.pessoas.cargo, "Presidente");
+    await clicar(T.pessoas.gravar);
+    expect((await screen.findByRole("alert")).textContent).toBe(`Carla Exemplo: ${T.pessoas.sumiu}`);
+    expect(corrigir).not.toHaveBeenCalled();
   });
 
   it("quem foi apagado do cadastro no meio some da lista, e a tela diz", async () => {

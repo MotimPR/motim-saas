@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Campo, Falha, Valor } from "../eventos/pecas";
+import { ErroDeGravacao } from "../fonte";
 import { Rolagem } from "../painel/comum";
 import { preencher } from "../painel/numeros";
 import { devolverFoco, useFocoDepoisDeGravar } from "./foco";
@@ -58,7 +59,9 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
   async function corrigir(p: PortaVoz, mudanca: Partial<Dados & Pick<PortaVoz, "ativo">>) {
     const lidas = await ler();
     if (!lidas) throw new Error("sem a lista de agora, gravar poderia desfazer a correção de outra pessoa");
-    const atual = { ...p, ...lidas.find((x) => x.id === p.id), ...mudanca };
+    const agora = lidas.find((x) => x.id === p.id);
+    if (!agora) throw new ErroDeGravacao("saiu do cadastro antes da gravação", "P0002"); // o formulário já saiu da tela com ela
+    const atual = { ...agora, ...mudanca };
     try {
       await fonte.corrigirPortaVoz(p.id, atual.nome, atual.cargo, atual.ativo);
     } catch (e) {
@@ -85,7 +88,6 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
       key={p?.id ?? "nova"}
       pessoa={p}
       pessoas={pessoas ?? []}
-      reler={ler}
       cancelar={() => abrir(null)}
       gravar={async (escrito, mudanca) => {
         setMexendo("formulario");
@@ -98,6 +100,7 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
           setEditando(null);
           dizer(p ? P.foi_corrigida : preencher(P.foi_incluida, { nome: escrito.nome }));
         } catch (e) {
+          if (erroDePessoa(e).repetida) await ler(); // quem já está na lista pode ter entrado depois da leitura; só depois a trava solta
           if (!p || !sumiu(e)) throw e;
           abrir(null);
           setErro(`${p.nome}: ${P.sumiu}`);
@@ -167,10 +170,9 @@ export function PortaVozesDaConta({ marca, fonte, avisar }: { marca: string; fon
   );
 }
 
-function FormularioDaPessoa({ pessoa, pessoas, reler, gravar, cancelar }: {
+function FormularioDaPessoa({ pessoa, pessoas, gravar, cancelar }: {
   pessoa: PortaVoz | null;
   pessoas: PortaVoz[];
-  reler: () => Promise<PortaVoz[] | null>;
   gravar: (escrito: Dados, mudanca: Partial<Dados>) => Promise<void>;
   cancelar: () => void;
 }) {
@@ -205,9 +207,7 @@ function FormularioDaPessoa({ pessoa, pessoas, reler, gravar, cancelar }: {
     try {
       await gravar(escrito, { ...(mudou("nome") ? { nome: escrito.nome } : {}), ...(mudou("cargo") ? { cargo: escrito.cargo } : {}) });
     } catch (e) {
-      const recusa = erroDePessoa(e);
-      if (recusa.repetida) await reler(); // quem já está na lista pode ter entrado depois da leitura
-      if (viva.current) setErro(recusa);
+      if (viva.current) setErro(erroDePessoa(e));
     } finally {
       if (viva.current) setGravando(false);
     }
