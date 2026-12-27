@@ -10,8 +10,9 @@
 --        ilegível. Se era a prova da tela e o lote não trouxe outra, a tela passa para outra que siga guardada e o sinal
 --        conta como não visto, mesmo que a carga anterior seja do mesmo dia. Sem outra, encerra nesta carga;
 --     2. depois de juntar duas contas, a mesma vaga pode ter dois sinais: ela atualiza o que pode ser atualizado e, desses,
---        o que guarda a decisão de uma pessoa (enviado, em acompanhar, ou que estava em acompanhar ao sair de vigor). Sem
---        decisão em nenhum, o que está em vigor. Não mais o mais antigo;
+--        o que guarda mais trabalho de uma pessoa (o enviado; o rascunho aprovado e conferido; o aprovado sem conferência; e
+--        o que está ou estava em acompanhar ou tem outro rascunho). Sem isso em nenhum, o que está em vigor. Não mais o mais antigo. E a vaga de um sinal que uma pessoa excluiu
+--        continua sendo dele: não vira prova de outro sinal da conta com o mesmo título;
 --     3. o endereço guardado no sinal acompanha o endereço de onde a vaga da tela veio no lote, também quando o link é o
 --        mesmo: é por ele que a s16_decide_ligacao tira o sinal de vigor na hora da recusa;
 --     4. a vaga que volta num lote já vencido não apaga mais o dia em que o sinal encerrou: um lote antigo que chegue depois
@@ -167,13 +168,22 @@ begin
        and (g.chave_dedup = v_chave or e.data_lida is not null
             or (s10_nome_chave(g.detalhes ->> 'titulo') = r.titulo_chave and s10_nome_chave(g.detalhes ->> 'cidade') = r.cidade_chave
                 and (g.detalhes ->> 'uf' <> r.uf) is not true and abs(g.data - coalesce(r.publicada::date, v_lido)) <= 90))
-     -- Depois de juntar duas contas, a mesma vaga pode ter dois sinais. Entre os que são dela, fica o que ela pode atualizar
-     -- (sem a prova excluída e sem o descarte de uma pessoa); desses, o que guarda a decisão de uma pessoa (enviado, em
-     -- acompanhar, ou que estava em acompanhar ao sair de vigor): o outro sai de vigor quando a leitura for completa, e o
-     -- que já foi tratado não reaparece como novo. Sem decisão em nenhum, o que está em vigor.
-     order by g.excluido_em is null desc, (g.chave_dedup = v_chave or e.data_lida is not null) desc,
-              (e.prova_excluida is true or g.situacao = 'descartado'),
-              (g.situacao in ('enviado', 'acompanhar') or g.detalhes ? 'acompanhava') desc,
+     -- Depois de juntar duas contas, a mesma vaga pode ter dois sinais. Primeiro os que são dela, mesmo que uma pessoa tenha
+     -- excluído: a vaga não passa para um vizinho de mesmo título. Desses, o que ela pode atualizar: sem a prova excluída, sem o
+     -- descarte de uma pessoa e que uma leitura mais nova que este lote não encerrou. Depois, o que guarda mais trabalho de
+     -- uma pessoa: o outro sai de vigor quando a leitura for completa, e o que já foi tratado não reaparece como novo.
+     --   0  o enviado: a empresa já foi abordada por esta vaga;
+     --   1  o rascunho aprovado e conferido: o texto já passou por duas pessoas. Vem antes do acompanhar porque ninguém o vê
+     --      num sinal fora de vigor, e nada sai sem uma pessoa enviar; o acompanhar do outro sinal fica guardado na marca;
+     --   2  o aprovado que espera a conferência;
+     --   3  quem está ou estava em acompanhar e quem tem outro rascunho: o cortado também guarda o texto e o porquê do corte.
+     -- Do rascunho vale a última versão de cada canal, como na sinal_situacao_recalcula. No empate, o que está em vigor.
+     order by (g.chave_dedup = v_chave or e.data_lida is not null) desc, g.excluido_em is null desc,
+              (e.prova_excluida is true or g.situacao = 'descartado' or (v_lido < (g.detalhes ->> 'encerrada_em')::date) is true),
+              least(case when g.situacao = 'enviado' then 0 when g.situacao = 'acompanhar' or g.detalhes ? 'acompanhava' then 3 end,
+                    (select min(case when u.status = 'aprovado' and u.conferido_em is not null then 1 when u.status = 'aprovado' then 2 else 3 end)
+                       from (select distinct on (w.canal) w.status, w.conferido_em from sinal_rascunhos w
+                              where w.sinal_id = g.id and w.excluido_em is null order by w.canal, w.versao desc) u)),
               (g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id
      limit 1;
     v_id := s.id;
@@ -366,7 +376,8 @@ $$;
 -- quem reabre o sinal devolve a decisão da pessoa e tira a marca (hoje, só a s16_carga reabre). Só a marca é escrita: o
 -- detalhes de quem não estava em acompanhar fica como era, e o que não é objeto não é tocado.
 -- A trava é a da s16_carga e da s16_decide_ligacao, pega antes de tocar em qualquer sinal: a rotina roda inteira antes ou
--- depois delas. Enquanto uma carga estiver aberta, a rotina espera.
+-- depois delas. Enquanto uma carga estiver aberta, a rotina espera. Chamar em transação própria: dentro de uma que já mexeu num
+-- sinal do S16, a rotina e a carga podem esperar uma pela outra, e o banco derruba uma das duas.
 -- E a configuração passa a ser igual à das funções mais novas.
 create or replace function banco_central.sinais_expira() returns integer
 language plpgsql set search_path = pg_catalog, pg_temp as $$
@@ -383,7 +394,7 @@ begin
   return n;
 end;
 $$;
-comment on function banco_central.sinais_expira() is 'Motor de sinais: tira de vigor o sinal que passou da validade, e devolve quantos. O enviado mantém a situação. O que estava em acompanhar guarda a marca detalhes.acompanhava, para quem reabrir o sinal devolver a decisão da pessoa. Espera a carga e a decisão de ligação do S16, pela trava s16_carga.';
+comment on function banco_central.sinais_expira() is 'Motor de sinais: tira de vigor o sinal que passou da validade, e devolve quantos. O enviado mantém a situação. O que estava em acompanhar guarda a marca detalhes.acompanhava, para quem reabrir o sinal devolver a decisão da pessoa. Espera a carga e a decisão de ligação do S16, pela trava s16_carga: chamar em transação própria.';
 
 -- 3. A porta do coletor ---------------------------------------------------------------------------------------------------
 
