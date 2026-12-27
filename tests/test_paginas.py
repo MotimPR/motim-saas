@@ -5,6 +5,7 @@ import json
 import pytest
 
 from motim_crawler.paginas.cliente import (
+    CRAWL_DELAY_MAXIMO_SEGUNDOS,
     NOME_ROBO,
     ClientePaginas,
     Desfecho,
@@ -135,6 +136,17 @@ def test_crawl_delay_do_robots_vira_intervalo_do_host():
     c.ler(URL)
     c.ler("https://alfa.example.com.br/b")
     assert esperas == [5.0, 5.0]
+
+
+@pytest.mark.parametrize("intervalo, espera", [(1, CRAWL_DELAY_MAXIMO_SEGUNDOS), (300, 300)])
+def test_a_espera_do_robots_tem_o_mesmo_limite_dos_outros_robos(intervalo, espera):
+    t = transporte_com_bio()
+    t.robots("alfa.example.com.br", "User-agent: *\nCrawl-delay: 99999\nAllow: /\n")
+    t.pagina("https://alfa.example.com.br/b", "<p>x</p>")
+    esperas = []
+    c = ClientePaginas(t, url_sobre=URL_SOBRE, intervalo_host=intervalo, dormir=esperas.append, agora=lambda: 100.0)
+    assert [c.ler(u).desfecho for u in (URL, "https://alfa.example.com.br/b")] == [Desfecho.LIDA] * 2
+    assert esperas == [espera] * 2
 
 
 @pytest.mark.parametrize("status", [403, 429])
