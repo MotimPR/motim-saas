@@ -555,13 +555,13 @@ end $c$;
 -- d7: a ordem das linhas não muda o resultado, com mesmo nome e um link por data
 do $c$ declare f text := ''; s text; a jsonb; b jsonb; j jsonb; begin
   -- um toma a data que o outro deixa, em cadeia
-  foreach j in array array['[1, 2, 3]'::jsonb, '[3, 2, 1]', '[2, 3, 1]'] loop
+  foreach j in array array['[1, 2, 3, 4, 5, 6]'::jsonb, '[6, 5, 4, 3, 2, 1]', '[2, 5, 3, 1, 6, 4]'] loop
     perform teste.zera();
-    perform teste.carrega((select jsonb_agg(teste.linha(1, jsonb_build_object('link', 'https://exemplo.com/' || n, 'inicio', '2027-0' || n || '-10', 'fim', null)) order by n) from generate_series(1, 3) n));
+    perform teste.carrega((select jsonb_agg(teste.linha(1, jsonb_build_object('link', 'https://exemplo.com/' || n, 'inicio', '2027-0' || n || '-10', 'fim', null)) order by n) from generate_series(1, 6) n));
     a := (select jsonb_agg(teste.linha(1, jsonb_build_object('link', 'https://exemplo.com/' || o.n, 'inicio', '2027-0' || o.n::int + 1 || '-10', 'fim', null)) order by o.i) from jsonb_array_elements_text(j) with ordinality o(n, i));
     s := teste.carrega(a);
-    f := f || teste.v(teste.conta(s) = 'atualizado 3' and teste.campo('Evento 1', 'inicio') = '2027-02-10|2027-03-10|2027-04-10', 'a cadeia ' || j::text || ': ' || s);
-    f := f || teste.v(teste.conta(teste.carrega(a)) = 'igual 3', 'a cadeia de novo');
+    f := f || teste.v(teste.conta(s) = 'atualizado 6' and teste.campo('Evento 1', 'inicio') = '2027-02-10|2027-03-10|2027-04-10|2027-05-10|2027-06-10|2027-07-10', 'a cadeia ' || j::text || ': ' || s);
+    f := f || teste.v(teste.conta(teste.carrega(a)) = 'igual 6', 'a cadeia de novo');
   end loop;
   -- o novo fica na data que o antigo deixa, venha antes ou depois dele
   a := teste.linha(1, '{"link": "https://exemplo.com/b"}'); b := teste.linha(1, '{"inicio": "2027-08-01", "fim": "2027-08-02"}');
@@ -811,7 +811,7 @@ end $c$;
 do $c$ declare f text := ''; r text; x record; v jsonb; begin
   v := jsonb_build_object(
     'm', teste.curta('a', '2027-04', '{"organizador": "Org mês"}'), 'a', teste.curta('a', '2027-04-10', '{"organizador": "Org A"}'), 's', teste.curta('a', null, '{"organizador": "Org vigia"}'), 'ano', teste.curta('a', '2028-03-01', '{"organizador": "Org A"}'),
-    'b', teste.curta('b', '2027-04-10', '{"organizador": "Org B"}'), 'bm', teste.curta('b', '2027-04'), 'z20', teste.curta('z', '2027-04-20', '{"organizador": "Org Z"}'),
+    'b', teste.curta('b', '2027-04-10', '{"organizador": "Org B"}'), 'b0', teste.curta('b', '2027-04-10', '{"organizador": "Org B", "cidade": null}'), 'bm', teste.curta('b', '2027-04'), 'z20', teste.curta('z', '2027-04-20', '{"organizador": "Org Z"}'),
     'a0', teste.curta('a', '2027-04-10', '{"organizador": "Org A", "cidade": null}'), 'z0', teste.curta('z', '2027-04-10', '{"organizador": "Org Z", "cidade": null}'),
     'y', teste.curta('a', '2027', '{"organizador": "Org ano"}'), 'hmes', teste.curta('mao', '2027-04'),
     'hoje', teste.curta('mao', '2027-04-10'), 'hnatal', teste.curta('natal', '2027-04-10', '{"cidade": "Natal"}'));
@@ -838,6 +838,10 @@ do $c$ declare f text := ''; r text; x record; v jsonb; begin
      '[{"carga": "y"}, {"inclui": "hmes"}, {"carga": "m"}]', 'novo / atualizado = 2027 Recife Org ano /a fora + 2027-04 Recife Org mês /mao'),
     ('o dia sem a cidade, com um igual em cada cidade: é o da cidade do evento dela',
      '[{"carga": "m"}, {"inclui": "hnatal"}, {"inclui": "hoje"}, {"carga": "a0"}]', 'novo / atualizado = 2027-04 Recife Org mês /a fora + 2027-04-10 Natal /natal + 2027-04-10 Recife Org A /mao'),
+    ('duas linhas saem juntas do evento: no outro manda a que diz a cidade',
+     '[{"carga": "m"}, {"carga": "m bm"}, {"inclui": "hoje"}, {"carga": "a0 b"}]', 'novo / igual mantido / mantido atualizado = 2027-04 Recife Org mês /a fora + 2027-04-10 Recife Org B /mao'),
+    ('o mesmo, com os links trocados',
+     '[{"carga": "bm"}, {"carga": "bm m"}, {"inclui": "hoje"}, {"carga": "b0 a"}]', 'novo / igual atualizado / mantido atualizado = 2027-04 Recife Org mês /b fora + 2027-04-10 Recife Org A /mao'),
     ('o mesmo, com outro link',
      '[{"carga": "m"}, {"inclui": "hnatal"}, {"inclui": "hoje"}, {"carga": "z0"}]', 'novo / atualizado = 2027-04 Recife Org mês /a fora + 2027-04-10 Natal /natal + 2027-04-10 Recife Org Z /mao'),
     ('o mesmo, com o evento dela excluído',
@@ -856,6 +860,7 @@ do $c$ declare f text := ''; r text; x record; v jsonb; begin
     'set', teste.curta('a', '2027-09-10', '{"organizador": "Org set"}'), 'mset', teste.curta('a', '2027-09', '{"organizador": "Org set"}'), 'n', teste.curta('n', '2027-04-10'), 'nset', teste.curta('n', '2027-09-10'), 'nmset', teste.curta('n', '2027-09'),
     'c9', teste.curta('c', '2027-09-10', '{"organizador": "Org C"}'), 'c10', teste.curta('c', '2027-10-20', '{"organizador": "Org C"}'), 'd9', teste.curta('d', '2027-09-10', '{"organizador": "Org D"}'), 'd10', teste.curta('d', '2027-10-20', '{"organizador": "Org D"}'),
     'hset', teste.curta('mao', '2027-09-10'), 'hsetnatal', teste.curta('mao', '2027-09-10', '{"cidade": "Natal"}'), 'set0', teste.curta('a', '2027-09-10', '{"organizador": "Org set", "cidade": null}'),
+    'sbo', teste.curta('b', null, '{"organizador": "Org B", "observacao": "Nota"}'), 'bset', teste.curta('b', '2027-09-10', '{"organizador": "Org set"}'), 'sd', teste.curta('d', null, '{"organizador": "Org D"}'), 'bm', teste.curta('b', '2027-04'), 'bmaio', teste.curta('b', '2027-05'),
     'p', teste.curta('p', '2027', '{"cidade": "Natal"}'), 'q', teste.curta('q', '2027', '{"cidade": "Natal"}'), 'q10', teste.curta('q', '2027-10-20', '{"cidade": "Natal"}'), 'p9', teste.curta('p', '2027-09-10'), 'p10', teste.curta('p', '2027-10-20', '{"cidade": "Natal"}'), 'q9', teste.curta('q', '2027-09-10'));
   for x in select * from (values
     ('uma pessoa pôs outro dia, e a linha nova do mesmo dia nasce na mesma carga',
@@ -866,6 +871,16 @@ do $c$ declare f text := ''; r text; x record; v jsonb; begin
      '[{"carga": "a"}, {"carga": "y"}, {"carga": "mset nmset"}]', 'novo / mantido / atualizado novo = 2027-04-10 Recife Org A /a fora + 2027-09 Recife Org set /n'),
     ('eram duas linhas do evento: a que fica passa a mudá-lo já nesta carga',
      '[{"carga": "s"}, {"carga": "s sb"}, {"corrige": {"inicio": "2027-04-10"}, "n": 1}, {"carga": "set sb nset"}]', 'novo / igual mantido / atualizado atualizado novo = 2027-04-10 Recife Org B /b + 2027-09-10 Recife Org set /n'),
+    ('o mesmo, com links em que a chave da que fica vem antes da que sai',
+     '[{"carga": "sb"}, {"carga": "sb sd"}, {"corrige": {"inicio": "2027-04-10"}, "n": 1}, {"carga": "bset sd nset"}]', 'novo / igual mantido / atualizado atualizado novo = 2027-04-10 Recife Org D /d + 2027-09-10 Recife Org set /n'),
+    ('a que fica já tinha escrito no evento antes de a outra sair: a resposta diz que ela o mudou',
+     '[{"carga": "s"}, {"carga": "s sb"}, {"corrige": {"inicio": "2027-04-10", "organizador": "Pessoa", "link": "https://exemplo.com/pessoa"}, "n": 1}, {"carga": "set sbo nset"}]', 'novo / igual mantido / atualizado atualizado novo = 2027-04-10 Recife Pessoa /pessoa + 2027-09-10 Recife Org set /n'),
+    ('ninguém mexeu: a linha põe o dia na hora, e a nova do mesmo dia é do evento dela',
+     '[{"carga": "m"}, {"carga": "a n"}]', 'novo / atualizado mantido = 2027-04-10 Recife Org A /a'),
+    ('ninguém mexeu, e são duas linhas: uma põe o dia, e a de outro mês é evento novo',
+     '[{"carga": "m"}, {"carga": "m bm"}, {"carga": "a bmaio"}]', 'novo / igual mantido / atualizado novo = 2027-04-10 Recife Org A /a + 2027-05 Recife /b'),
+    ('uma pessoa pôs o mesmo dia e tirou a cidade: o igual à linha é o próprio evento, e ela o muda',
+     '[{"carga": "m"}, {"corrige": {"inicio": "2027-04-10", "previsto": null, "cidade": null}, "n": 1}, {"carga": "a"}]', 'novo / atualizado = 2027-04-10 sem cidade Org A /a'),
     ('o igual a ela nasce da segunda linha de outro evento, em que a primeira também espera',
      '[{"carga": "s p q"}, {"corrige": {"inicio": "2027-04-10"}, "n": 1}, {"corrige": {"inicio": "2027-04-10"}, "n": 2}, {"carga": "set p9 q10"}]', 'novo mantido novo / atualizado novo mantido = 2027-04-10 Natal /q + 2027-04-10 Recife Org vigia /a fora + 2027-09-10 Recife Org set /p'),
     ('a primeira linha do evento espera para sempre: a segunda, de outro dia, é evento novo',
