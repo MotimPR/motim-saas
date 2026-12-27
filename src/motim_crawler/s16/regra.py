@@ -12,17 +12,19 @@ from motim_crawler.s10.texto import plano
 
 VERSAO = "s16-v1"
 _CARGO = r"(?:analista|gerente|coordenador\w*|especialista|assistente|assessor\w*|diretor\w*|head|lider|estagi\w+)"
+_SENIORIDADE = r"(?:senior|sr|pleno|pl|junior|jr)\.?"
 # Com "de" ou "em" no meio, o cargo pode vir com a senioridade, e outros cargos valem
-_CARGO_DE = rf"(?:{_CARGO}|auxiliar|aprendiz|trainee|consultor\w*)(?: (?:senior|sr|pleno|pl|junior|jr)\b\.?)? (?:de|em)"
+_CARGO_DE = rf"(?:{_CARGO}|auxiliar|aprendiz|trainee|consultor\w*)(?: {_SENIORIDADE})? (?:de|em)"
 _UF = "(?:ac|al|ap|am|ba|ce|df|es|go|ma|mt|ms|mg|pa|pb|pe|pi|rj|rn|rs|ro|rr|sc|sp|se|to)"
 GRUPOS = {
     "marketing": re.compile(r"\b(?:marketing|mkt|branding|brand|marcas?|publicidade|publicitari[oa]s?)\b"),
     # PR e RP só com um cargo antes, ou PR antes de um cargo em inglês: soltos, são o Paraná e Ribeirão Preto. Em "Analista
     # de PR, SP" a sigla é o lugar da vaga; em "Gerente PR, SC" e "Gerente de PR e SC", os estados que o cargo atende.
+    # Sem "de", a senioridade antes da sigla só vale para RP: "Analista Pleno RP" conta, e "Analista Jr PR" é o Paraná.
     "comunicacao": re.compile(
         r"\b(?:comunicac(?:ao|oes)|communications?|relacoes publicas|public relations|imprensa|endomarketing)\b"
         rf"|\b{_CARGO_DE} (?:pr|rp)\b(?!(?: ?/ ?| e ){_UF}\b|, {_UF}(?:,| e|, e) {_UF}\b)"
-        rf"|\b{_CARGO} (?:pr|rp)\b(?! ?/|(?:,| e|, e) {_UF}\b)|\bpr (?:manager|analyst|specialist|lead|director|assistant|intern)\b"),
+        rf"|\b{_CARGO} (?:pr|(?:{_SENIORIDADE} )?rp)\b(?! ?/|(?:,| e|, e) {_UF}\b)|\bpr (?:manager|analyst|specialist|lead|director|assistant|intern)\b"),
     "conteudo": re.compile(r"\b(?:conteudos?|content|social media|social midias?|midias? socia(?:l|is)|redes? socia(?:l|is)|redator\w*|copywrit\w+"
                            r"|jornalis\w+|editorial|conteudista)\b"),
 }
@@ -42,10 +44,13 @@ _PARECE = re.compile(r"\btrade (?:marketing|mkt)\b|\btele (?:marketing|comunicac
 _ANULA = ((re.compile(rf"\b(?:{_CARGO_DE} |{_CARGO} )(?:rh|recursos humanos|gente e gestao|departamento pessoal|dho)\b.*\bendomarketing\b"),
            re.compile(r"\bendomarketing\b")),
           (re.compile(r"\b(?:advogad\w*|juridic\w*|paralegal)\b"), re.compile(r"\bredator\w*")))
+# O posto logo depois do ofício é o que vale: "Redator Auxiliar" é auxiliar, e "Redator-chefe" é chefe
+_SEM_POSTO = (r"(?! \(?(?:diretor(?:a|es|as)?|director|head|chefe|gerente|manager|coordenador\w*|coordinator|supervisor\w*|lider|lead"
+              r"|especialista|specialist|assistente|assistant|auxiliar|trainee|intern)\b)")
 _NIVEIS = re.compile(r"\b(?:(?P<n9>diretor(?:a|es|as)?|vice president[ea]|director|head|vp|cmo|chief)|(?P<n8>gerente|chefe|gestor\w*|manager)"
                      r"|(?P<n7>coordenador\w*|coord|coordinator|supervisor\w*|lider\w*|lead)|(?P<n6>especialista|specialist)|(?P<n2>assistente|assistant)"
-                     r"|(?P<n1>auxiliar)|(?P<n0>estagi\w+|intern|trainee|aprendiz(?:es)?)|(?P<n4>analista|analyst|assessor(?:a|es|as)?|redator\w*|jornalista"
-                     r"|copywriter|publicitari[oa]|designer|produtor\w*))\b")
+                     r"|(?P<n1>auxiliar)|(?P<n0>estagi\w+|intern|trainee|aprendiz(?:es)?)|(?P<n4>(?:analista|analyst|assessor(?:a|es|as)?|redator\w*|jornalista"
+                     r"|copywriter|publicitari[oa]|designer|produtor\w*)" + _SEM_POSTO + r"))\b")
 # Estágio e aprendiz valem em qualquer lugar do título ("Analista de Marketing (Estágio)"), menos em "Coordenador de Estágio"
 _ESTAGIO = re.compile(r"(?<!\bde )(?<!\bdo )(?<!\bdos )\b(?:estagi\w+|aprendiz(?:es)?)\b")
 # A área só diz o cargo quando não há cargo de gente e ela abre ou fecha o título: em "Redator - Gerência de Comunicação" é o setor
@@ -56,8 +61,8 @@ _AREAS = (re.compile(rf"(?:(?:vagas?|oportunidades?)\b(?: (?:para|de|a)\b| ?[:-]
 
 def _texto(titulo: str) -> str:
     """O título que as regras leem: sem o "(a)" do cargo e com espaço no lugar do hífen entre letras ("Trade-Marketing").
-    PR ou RP colado no cargo pelo hífen ou pelo "(a)" fica separado: em "Gerente-PR" e "Coordenador(a) PR", é o estado."""
-    texto = re.sub(r"(?<=[a-z])(?: ?\((?:a|o|as|os)\)|[-‐‑]) ?(?=(?:pr|rp)\b)", " - ", plano(titulo))
+    PR colado no cargo pelo hífen ou pelo "(a)" fica separado: em "Gerente-PR" e "Coordenador(a) PR", é o estado."""
+    texto = re.sub(r"(?<=[a-z])(?: ?\((?:a|o|as|os)\)|[-‐‑]) ?(?=pr\b)", " - ", plano(titulo))
     return re.sub(r"(?<=[a-z])[-‐‑](?=[a-z])", " ", re.sub(r"(?<=[a-z]) ?\((?:a|o|as|os)\)", "", texto))
 
 

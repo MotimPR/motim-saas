@@ -66,6 +66,27 @@ export function checarTexto(c: Campos, modo: Modo, x: Contexto): Item[] {
   return texto.endereco ? itens : [{ nivel: "barra", regra: "endereco", chave: "endereco:falta", mensagem: "Falta o endereço do texto, em Detalhes." }, ...itens.filter((i) => !i.mensagem.includes('o endereço ""'))];
 }
 
+/**
+ * O que a troca de frase de um link estragaria no texto de origem: só o que barra, e só o que ele já não tinha. A tela confere
+ * antes de aceitar o link, e o robô confere de novo antes de gravar.
+ */
+export function defeitosDoLink(
+  origem: { endereco: string | null; publicado: string | null; hora: string | null; atualizado: string | null },
+  antes: Campos, depois: Campos, destino: Pick<Campos, "titulo" | "titulo_seo" | "descricao"> & { endereco: string }, indice: IndiceDoSite, hoje: string,
+): Item[] {
+  // O texto de destino pode ser novo: para o link não parecer quebrado, ele entra no índice como se já estivesse no ar.
+  const comDestino = indice.posts.some((p) => p.slug === destino.endereco) ? indice : {
+    ...indice, rotas: [...indice.rotas, `/blog/${destino.endereco}/`],
+    posts: [...indice.posts, { slug: destino.endereco, titulo: destino.titulo ?? "", tituloSeo: destino.titulo_seo ?? "", descricao: destino.descricao ?? "", publicado: hoje, atualizado: hoje, links: [] }],
+  };
+  const [noAr, campos] = [antes, depois].map((c) => ({ ...c, relacao_comercial: null })) as [Campos, Campos];
+  const { endereco, publicado, hora, atualizado } = origem;
+  return checarTexto(campos, "correcao", {
+    aberto: { texto: { endereco, situacao: "no_ar", publicado, hora, atualizado }, ficha: null, imagens: [], autorizacoes: campos.autor ? [{ autor: campos.autor }] : [] } as unknown as TextoAberto,
+    noAr, links: [], numeros: [], indice: comDestino, enderecos: new Map(), hoje,
+  }).filter((i) => i.nivel === "barra");
+}
+
 /** O texto antigo com número ou pesquisa sem fonte: na correção isso não barra, mas a tela pede a fonte ao abrir. */
 export const semFonte = (itens: Item[]) => itens.filter((i) => i.regra === "numero-sem-fonte" || i.regra === "pesquisa-sem-fonte");
 export const codigoDaRegra = (regra: string) => regra.replace(/[^a-z0-9]+/g, "_").slice(0, 60);

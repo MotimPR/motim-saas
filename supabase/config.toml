@@ -18,3 +18,8 @@ verify_jwt = true
 # pergunta com o login de quem chamou. Lê pelas funções do esquema cockpit e grava o uso pelo papel chat_registro.
 [functions.cockpit-chat]
 verify_jwt = true
+
+# Publicação do blog (MOT-584): só membro logado. O verify_jwt fica ligado, e as funções do esquema blog conferem o login
+# de quem chamou. Prepara as imagens e chama o robô, que é o workflow publicar-blog.yml.
+[functions.blog-publicar]
+verify_jwt = true

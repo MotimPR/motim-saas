@@ -80,6 +80,10 @@ export interface Pedido {
   pedido_por: string;
   pedido_em: string;
   motivo_falha: string | null;
+  iniciado_em: string | null;
+  concluido_em: string | null; // em "no_ar", quando foi gravado no site
+  confirmado_em: string | null; // nulo em "no_ar": gravado no site, e a página ainda não foi vista
+  aviso: string | null; // por que a página ainda não foi confirmada
 }
 
 export interface TextoDaLista {
@@ -199,7 +203,8 @@ export interface FonteDoBlog {
   salvarFicha(id: number | null, campos: CamposDaFicha): Promise<number>;
   decidirParecido(ficha: number, decisao: Decisao, texto: number | null, parecidos: { id: number; titulo: string }[]): Promise<void>;
   descartarFicha(ficha: number): Promise<void>;
-  criarTexto(ficha: number): Promise<number>;
+  // O texto nasce vazio, sem o título provisório da ficha.
+  criarTexto(ficha: number): Promise<{ texto: number; versao: number; revisao: number }>;
   definirEndereco(texto: number, endereco: string): Promise<void>;
   // Conflito com outra gravação é ErroDeGravacao MB020.
   salvarRascunho(texto: number, versao: number, revisao: number, campos: Partial<Campos>, novaVersao?: boolean, trouxeONoAr?: number | null): Promise<Gravado>;
@@ -219,6 +224,8 @@ export interface FonteDoBlog {
   assinarLeitura(checagem: number, codigos: string[], nome: string): Promise<void>;
   pedirPublicacao(texto: number, versao: number, modo: Modo, oQueMudou: string | null): Promise<void>;
   cancelarPedido(pedido: number): Promise<void>;
+  /** Chama o robô que leva a fila ao site. O pedido já está guardado: se a chamada falhar, dá para chamar de novo. */
+  chamarRobo(): Promise<void>;
 }
 
 const BALDE = "blog-imagens";
@@ -257,7 +264,7 @@ export const blogSupabase: FonteDoBlog = {
   decidirParecido: (ficha, decisao, texto, parecidos) =>
     gravar("registrar_decisao_parecido", { p_ficha: ficha, p_decisao: decisao, p_texto: texto, p_parecidos: parecidos }),
   descartarFicha: (ficha) => gravar("descartar_ficha", { p_ficha: ficha }),
-  criarTexto: async (ficha) => (await gravar<{ texto: number }>("criar_texto", { p_ficha: ficha })).texto,
+  criarTexto: (ficha) => gravar("criar_texto", { p_ficha: ficha }),
   definirEndereco: (texto, endereco) => gravar("definir_endereco", { p_texto: texto, p_endereco: endereco }),
   salvarRascunho: (texto, versao, revisao, campos, novaVersao = false, trouxeONoAr = null) =>
     gravar("salvar_rascunho", { p_texto: texto, p_versao: versao, p_revisao: revisao, p_campos: campos, p_nova_versao: novaVersao, p_trouxe_o_no_ar: trouxeONoAr }),
@@ -292,4 +299,8 @@ export const blogSupabase: FonteDoBlog = {
   pedirPublicacao: (texto, versao, modo, oQueMudou) =>
     gravar("pedir_publicacao", { p_texto: texto, p_versao: versao, p_modo: modo, p_o_que_mudou: oQueMudou }),
   cancelarPedido: (pedido) => gravar("cancelar_pedido", { p_pedido: pedido }),
+  async chamarRobo() {
+    const { error } = await supabase().functions.invoke("blog-publicar", { method: "POST" });
+    if (error) throw new ErroDeGravacao("blog-publicar", "ROBO");
+  },
 };

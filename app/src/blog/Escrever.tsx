@@ -12,14 +12,15 @@ import { PainelDetalhes, PainelGoogle, PainelImagens, PainelVersoes } from "./Pa
 import { PainelLinks } from "./PainelLinks";
 import { Entrada, Falha, nomesDe, preencher } from "./pecas";
 import { Previa } from "./Previa";
-import { oQueFalta, Publicar, type Falta } from "./Publicar";
+import { emAndamento, nadaNovo, oQueFalta, Publicar, type Falta } from "./Publicar";
 import { useRascunho } from "./rascunho";
 import { useAcao, type Tela } from "./tela";
 import T from "./textos.json";
-import { contarPalavras, diaEHora, emDados, fraseDoErro, hojeEmSaoPaulo, hora, mostrar, mudaram, soCampos, trocarComSetas } from "./uteis";
+import { contarPalavras, diaEHora, emDados, fraseDoErro, hojeEmSaoPaulo, hora, igual, mostrar, mudaram, soCampos, trocarComSetas } from "./uteis";
 
 const E = T.escrever;
 export const PRESENCA = 45_000;
+export const ACOMPANHAR = 15_000;
 type Aba = "checagem" | "links" | "google" | "imagens" | "detalhes" | "versoes";
 const ABAS: Aba[] = ["checagem", "links", "google", "imagens", "detalhes", "versoes"];
 
@@ -70,6 +71,7 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
   // O que esta pessoa escreveu aqui antes e não foi salvo. Se o banco já tem igual, não há o que recuperar.
   const [porRecuperar, setPorRecuperar] = useState(() => guardadas().filter((g): g is GuardadaDoTexto => g.tipo === "texto" && g.id === texto.id && Object.keys(mudaram(soCampos(aberto.versao), g.dados)).length > 0));
   const acao = useAcao();
+  const repetir = useRef(() => {}); // no conflito, a última ação pedida: é ela que "Tentar de novo" repete
 
   const editor = useEditorDoBlog({ corpo: campos.corpo ?? "", galeria, aoMudar: (corpo) => mudar({ corpo }), aoColarImagem: () => setColou(true) });
   const porNoEditor = (c: Campos) => editor?.commands.setContent(paraOEditor(c.corpo ?? ""), { emitUpdate: false });
@@ -91,6 +93,21 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
       void fonte.sairDoTexto(texto.id).catch(() => undefined);
     };
   }, [fonte, texto.id]);
+
+  // Enquanto o robô trabalha, a tela olha o pedido e só relê o texto inteiro quando algo mudou.
+  const acompanhar = emAndamento(pedido) || texto.conferir_com_o_site;
+  useEffect(() => {
+    if (!acompanhar) return;
+    const relogio = setInterval(
+      () =>
+        void fonte.lerTexto(texto.id).then((t) => {
+          const antes = dadosAgora.current.aberto;
+          if (!igual(t.pedido, antes.pedido) || t.texto.conferir_com_o_site !== antes.texto.conferir_com_o_site) return recarregar();
+        }).catch(() => undefined), // olhar de novo daqui a pouco resolve
+      ACOMPANHAR,
+    );
+    return () => clearInterval(relogio);
+  }, [acompanhar, fonte, texto.id, recarregar]);
 
   const { imagens } = aberto;
   useEffect(() => {
@@ -120,7 +137,8 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
   const irAFicha = () => ir(ficha ? `/blog/ficha/${ficha.id}` : `/blog/ficha/nova/${texto.id}`);
   const irAFalta = (f: Falta["ir"]) => (f === "ficha" ? irAFicha() : f === "base" ? document.getElementById("blog-base")?.focus() : f && abrirAba(f));
   // Até a troca terminar ninguém escreve: o que entrasse no meio iria para o banco sem aparecer na tela, ou o contrário.
-  const trocarTudo = async (c: Campos, trouxeONoAr?: number) => {
+  const trocarTudo = async (c: Campos, trouxeONoAr?: number, aoTrocar?: () => void) => {
+    repetir.current = () => void trocarTudo(c, trouxeONoAr, aoTrocar);
     let trocou = false;
     await acao.rodar(async () => {
       setTrocando(true);
@@ -133,13 +151,16 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
         setTrocando(false);
       }
       if (!trocou) return;
+      aoTrocar?.();
       setVendo(null);
       await recarregar();
     });
-    return trocou;
   };
   const resolver = (g: GuardadaDoTexto) => (esquecer(g.chave), setPorRecuperar((l) => l.filter((x) => x !== g)));
-  const salvarAMinha = () => void acao.rodar(async () => (await rascunho.insistir()) && recarregar());
+  const salvarAMinha = () => {
+    repetir.current = salvarAMinha;
+    void acao.rodar(async () => (await rascunho.insistir()) && recarregar());
+  };
   const salvo = { salvo: preencher(E.salvo, { hora: hora(rascunho.salvaEm) }), por_salvar: E.por_salvar, salvando: E.salvando, erro: E.nao_salvou, conflito: E.nao_salvou }[rascunho.situacao];
 
   return (
@@ -154,7 +175,7 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
           {ficha || texto.situacao === "no_ar" ? <button type="button" className="botao secundario" onClick={irAFicha}>{E.ver_ficha}</button> : null}
           <button type="button" className="botao secundario" onClick={() => setVista((v) => (v === "editar" ? "previa" : "editar"))}>{vista === "editar" ? E.previa : E.editar}</button>
           <button type="button" className="botao" aria-expanded={publicando} onClick={() => setPublicando((v) => !v)}>
-            {faltas.length && !naFila ? preencher(E.publicar_falta, { n: String(faltas.length) }) : E.publicar}
+            {faltas.length && !naFila && !nadaNovo(faltas) ? preencher(E.publicar_falta, { n: String(faltas.length) }) : E.publicar}
           </button>
         </span>
       </div>
@@ -165,13 +186,13 @@ function Escrever({ fonte, inicial, textos, indice, ir, aoMudar }: { fonte: Font
           <div key={g.chave} className="alerta blog-alerta" role="alert">
             <p>{preencher(T.guardadas.no_texto, { quando: diaEHora(g.quando) })}</p>
             <span className="blog-acoes">
-              <button type="button" className="botao" disabled={acao.ocupado} onClick={() => void trocarTudo(soCampos(g.dados)).then((ok) => ok && resolver(g))}>{T.guardadas.usar}</button>
+              <button type="button" className="botao" disabled={acao.ocupado} onClick={() => void trocarTudo(soCampos(g.dados), undefined, () => resolver(g))}>{T.guardadas.usar}</button>
               <button type="button" className="botao secundario" disabled={acao.ocupado} onClick={() => resolver(g)}>{T.guardadas.descartar}</button>
             </span>
             <p className="ajuda">{T.guardadas.ajuda}</p>
           </div>
         ))}
-        {rascunho.situacao === "conflito" && rascunho.erro ? <Falha frase={rascunho.erro} aoTentar={salvarAMinha} /> : null}
+        {rascunho.situacao === "conflito" && rascunho.erro ? <Falha frase={rascunho.erro} aoTentar={() => repetir.current()} /> : null}
         {rascunho.situacao === "erro" ? <Falha frase={rascunho.erro} aoTentar={() => void rascunho.salvar()} /> : null}
         {rascunho.situacao === "conflito" ? (
           <div className="alerta blog-alerta" role="alert">
