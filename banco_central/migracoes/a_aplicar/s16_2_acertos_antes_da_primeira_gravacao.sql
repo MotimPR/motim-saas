@@ -376,7 +376,8 @@ $$;
 -- quem reabre o sinal devolve a decisão da pessoa e tira a marca (hoje, só a s16_carga reabre). Só a marca é escrita: o
 -- detalhes de quem não estava em acompanhar fica como era, e o que não é objeto não é tocado.
 -- A trava é a da s16_carga e da s16_decide_ligacao, pega antes de tocar em qualquer sinal: a rotina roda inteira antes ou
--- depois delas. Enquanto uma carga estiver aberta, a rotina espera.
+-- depois delas. Enquanto uma carga estiver aberta, a rotina espera. Chamar em transação própria: dentro de uma que já mexeu num
+-- sinal do S16, a rotina e a carga podem esperar uma pela outra, e o banco derruba uma das duas.
 -- E a configuração passa a ser igual à das funções mais novas.
 create or replace function banco_central.sinais_expira() returns integer
 language plpgsql set search_path = pg_catalog, pg_temp as $$
@@ -393,7 +394,7 @@ begin
   return n;
 end;
 $$;
-comment on function banco_central.sinais_expira() is 'Motor de sinais: tira de vigor o sinal que passou da validade, e devolve quantos. O enviado mantém a situação. O que estava em acompanhar guarda a marca detalhes.acompanhava, para quem reabrir o sinal devolver a decisão da pessoa. Espera a carga e a decisão de ligação do S16, pela trava s16_carga.';
+comment on function banco_central.sinais_expira() is 'Motor de sinais: tira de vigor o sinal que passou da validade, e devolve quantos. O enviado mantém a situação. O que estava em acompanhar guarda a marca detalhes.acompanhava, para quem reabrir o sinal devolver a decisão da pessoa. Espera a carga e a decisão de ligação do S16, pela trava s16_carga: chamar em transação própria.';
 
 -- 3. A porta do coletor ---------------------------------------------------------------------------------------------------
 

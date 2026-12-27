@@ -7,7 +7,7 @@ Monta a cadeia inteira de migrações com o preparo do banco_central/testes/saas
 s16_*, e ensaia as duas, cada uma na sua transação, em cópias desse banco, 4 ao mesmo tempo no mesmo container.
 Fora do 1_carga.sql, com duas conexões: s1, duas cargas do mesmo lote ao mesmo tempo dão um sinal só, e nenhuma falha; s2, a
 ligação recusada durante a carga espera por ela e tira de vigor o sinal que ela gravou. s3, a rotina que vence os sinais espera a
-carga. s4, a porta do coletor, pelo papel dele: a sessão nova grava, e a que não é nova é recusada sem gravar nada. h1, h2 e
+carga; s5, com a carga primeiro, a rotina espera antes de tocar em qualquer sinal, e as duas não entram em impasse. s4, a porta do coletor, pelo papel dele: a sessão nova grava, e a que não é nova é recusada sem gravar nada. h1, h2 e
 h4, a s16_2 para se uma das três funções que ela regrava mudou. h3, a s16_2 troca o corpo dessas três e a configuração das que
 ela diz, e mais nada nas funções do S16: quem depende delas e o resultado das de apoio seguem iguais.
 Um mutante só conta como morto se o caso dito rodou e falhou: banco que não subiu ou ensaio abortado aparece como vivo.
@@ -62,7 +62,7 @@ MIGRACOES = "begin;\n" + SQL + "\ncommit;\n"
 TESTE = (AQUI / "1_carga.sql").read_text(encoding="utf-8")
 TODOS = "p.proname like 'caso\\_%'"
 assert TESTE.count(TODOS) == 1
-CASOS = [*re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M), "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4"]
+CASOS = [*re.findall(r"^create function pg_temp\.caso_(\w+)\(", TESTE, re.M), "s1", "s2", "s3", "s4", "s5", "h1", "h2", "h3", "h4"]
 
 
 def arvore():
@@ -110,7 +110,9 @@ def simultaneas(sql, b, k):
     """A segunda conexão começa com a transação da primeira ainda aberta, e a primeira só confirma quando a segunda está parada
     numa trava. s1: carga e, depois, outra carga do mesmo lote. s2: carga e, depois, a recusa da ligação. s3: a rotina que vence
     os sinais e, depois, a carga, com um sinal aprovado e já vencido: se a rotina não pegasse a trava da carga, a carga leria o
-    sinal ainda aprovado, esperaria a linha dele e o reabriria como novo, sem olhar o rascunho."""
+    sinal ainda aprovado, esperaria a linha dele e o reabriria como novo, sem olhar o rascunho. s5: o mesmo sinal, com a carga
+    primeiro: ela já tem a trava e ainda não tocou nele quando a rotina chega. Se a rotina pegasse a linha do sinal antes da
+    trava, cada uma esperaria pela outra."""
     lote = ("select banco_central.s16_carga(jsonb_build_object('formato', 's16-1', 'lido_em', (now() at time zone 'America/Sao_Paulo')::date, 'leituras', "
             "'[{\"fonte\": \"portal_solides\", \"situacao\": \"lida\"}]'::jsonb, 'vagas', jsonb_build_array(jsonb_build_object('fonte', 'portal_solides', "
             "'identificador', 'aurora', 'empresa', 'Aurora', 'numero', '1', 'titulo', 'Redator', 'pais', 'BR', 'grupo', 'conteudo', 'nivel', 4, "
@@ -120,7 +122,7 @@ def simultaneas(sql, b, k):
     aqui = "a.datname = current_database() and a.pid <> pg_backend_pid()"
     antes = f"""drop database if exists {b} (force);\ndrop role if exists s16_captura;\ncreate database {b} template s01_teste_base;
 \\c {b}\nbegin;\n{sql}\ncommit;\n{CONTA}"""
-    if k == "s3":   # a carga já passou uma vez; o sinal dela tem rascunho aprovado e venceu há 3 dias, sem a rotina ter passado
+    if k in ("s3", "s5"):   # a carga já passou uma vez; o sinal dela tem rascunho aprovado e venceu há 3 dias, sem a rotina ter passado
         antes += f"""
 {lote}
 set session_replication_role = replica;
@@ -131,14 +133,19 @@ set session_replication_role = origin;"""
     r = e.psql(papel_do_banco(antes, b), "postgres", "-At")
     if r.returncode != 0:
         return "não rodou: " + r.stderr[-300:]
-    um = "begin;\n" + ("select banco_central.sinais_expira();" if k == "s3" else lote) + "\n" + esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.wait_event_type = 'Lock')") + "\ncommit;"
+    vazio = ("select banco_central.s16_carga(jsonb_build_object('formato', 's16-1', 'lido_em', (now() at time zone 'America/Sao_Paulo')::date, 'leituras', "
+             "'[{\"fonte\": \"portal_solides\", \"situacao\": \"falhou\"}]'::jsonb, 'vagas', '[]'::jsonb)) - 'carga_id';")
+    um = ("begin;\n" + {"s3": "select banco_central.sinais_expira();", "s5": vazio}.get(k, lote) + "\n"
+          + esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.wait_event_type = 'Lock')") + ("\n" + lote if k == "s5" else "") + "\ncommit;")
     dois = esperar.format(f"exists (select 1 from pg_stat_activity a where {aqui} and a.state <> 'idle' and a.wait_event = 'PgSleep')") + "\n" + (
-        lote if k in ("s1", "s3") else "select banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes), 'recusada', 'x');")
+        lote if k in ("s1", "s3") else "select banco_central.sinais_expira();" if k == "s5" else "select banco_central.s16_decide_ligacao((select id from banco_central.s16_ligacoes), 'recusada', 'x');")
     with ThreadPoolExecutor(2) as fila:
         s = list(fila.map(lambda q: e.psql(q, b, "-At"), (um, dois)))
     n = e.psql(f"select count(*) || ' ' || max(situacao) from banco_central.sinais where codigo_sinal = 'S16'; \\c postgres\ndrop database {b} (force);", b, "-At").stdout.split("\n")[0]
     if k == "s3":
         certo = '"conhecida": 1' in s[1].stdout and n == "1 aprovado"
+    elif k == "s5":   # a carga reconhece a vaga e renova a validade; a rotina, depois dela, não acha nada vencido
+        certo = '"conhecida": 1' in s[0].stdout and s[1].stdout.strip().split("\n")[-1] == "0" and n == "1 aprovado"
     else:
         certo = '"nova": 1' in s[0].stdout and ('"conhecida": 1' in s[1].stdout and n == "1 novo" if k == "s1" else n == "1 expirado")
     certo = certo and [x.returncode for x in s] == [0, 0]
@@ -300,6 +307,7 @@ GRAU = "least(" + PESSOA + ",\n                    " + TEXTO + "),"
 ORDEM = BARRADO + PULA + GRAU + PULA + "(g.situacao = 'expirado' or g.valido_ate < v_hoje), g.id"
 FORA = "jsonb_build_object('encerrada_em', v_lido)\n   where g.id = any (v_fim) and g.excluido_em is null and g.situacao <> 'descartado' and not g.detalhes ? 'encerrada_em';"
 TRAVA_DA_ROTINA = "  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('s16_carga', 0));\n"
+DEPOIS_DA_TRAVA = S2.partition(TRAVA_DA_ROTINA)[2].partition("  return n;\n")[0]   # o update da rotina e a contagem dele
 EXPIRA = "set detalhes = case when situacao = 'acompanhar' and jsonb_typeof(detalhes) = 'object' then"
 GUARDA = "(values ('banco_central.s16_carga(jsonb)', '"
 ENTRA = "    update sinais g set fonte = o.fonte, evidencia_url = o.url, evidencia_trecho = o.trecho,\n"
@@ -539,6 +547,7 @@ M = [
     ("o descartado também guarda o dia da leitura", "ef", FORA, FORA.replace(" and g.situacao <> 'descartado'", "")),
     ("o sinal excluído também guarda o dia da leitura", "ef", FORA, FORA.replace(" and g.excluido_em is null", "")),
     ("a rotina não espera a carga", "s3", TRAVA_DA_ROTINA, ""),
+    ("a rotina só pega a trava depois de tocar nos sinais", "s5", TRAVA_DA_ROTINA + DEPOIS_DA_TRAVA, DEPOIS_DA_TRAVA + TRAVA_DA_ROTINA),
     ("a rotina pega outra trava", "s3", TRAVA_DA_ROTINA, TRAVA_DA_ROTINA.replace("'s16_carga'", "'s16_rotina'")),
     ("a rotina só guarda o acompanhar do S16", "x2", EXPIRA, EXPIRA.replace("situacao = 'acompanhar'", "situacao = 'acompanhar' and codigo_sinal = 'S16'")),
     ("a vaga do descartado vira prova do vizinho", "j5", DELA, "g.excluido_em is null desc,\n"),
@@ -595,10 +604,10 @@ def mutar(nome, de, para):
 
 
 def tudo(sql, b, k=None):
-    """k nulo: tudo. k = s1, s2 ou s3: só esse, com as duas conexões. k = s4: só a porta do coletor. k = h1, h2 ou h4: só a
+    """k nulo: tudo. k = s1, s2, s3 ou s5: só esse, com as duas conexões. k = s4: só a porta do coletor. k = h1, h2 ou h4: só a
     guarda da s16_2. k = h3: só a conferência de que a s16_2 muda o que diz e mais nada. k = outro caso: só o 1_carga.sql."""
-    r = {} if k in ("s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4") else casos(sql, b, k)
-    for x in ("s1", "s2", "s3"):
+    r = {} if k in ("s1", "s2", "s3", "s4", "s5", "h1", "h2", "h3", "h4") else casos(sql, b, k)
+    for x in ("s1", "s2", "s3", "s5"):
         if k in (None, x):
             v = simultaneas(sql, b + "_s", x)
             r[f"{x} não rodou" if v.startswith("não rodou") else x] = v
