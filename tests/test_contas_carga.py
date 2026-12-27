@@ -84,11 +84,11 @@ def test_relatorio_conta_por_conta(tmp_path):
     codigo, saida, _ = _rodar(tmp_path, "--no-banco", contas=[ALFA, BETA, GAMA, {**BETA, "marca": "conta-delta", "nome": "Conta Delta"}], banco=BancoFalso([
         {"ja_no_saas": True, "nao_encontrados": ["concorrentes", "renovacao", "quem_atende"]},
         {"em": "atualizada", "conferida": True, "mudaram": ["quem_atende"], "mantidos": ["escopo", "setores"]},
-        {"em": "fora", "ja_no_saas": True}, {"em": "igual"}]))
+        {"em": "fora", "ja_no_saas": True}, {}]))
     assert codigo == 0
     assert saida[saida.index("simulação no banco"):].splitlines() == [
         "simulação no banco, nada gravado:",
-        "  1 novas, 1 atualizadas, 1 iguais, 1 de fora, com saída",
+        "  2 novas, 1 atualizadas, 1 de fora, com saída",
         "  Conta Alfa (conta-alfa): nova",
         "    já estava no SaaS: recebe só o perfil",
         "    não encontrado: concorrentes, próxima renovação",
@@ -101,7 +101,8 @@ def test_relatorio_conta_por_conta(tmp_path):
         "  Conta Gama (conta-gama): fora",
         "    motivo: Fim previsto em janeiro",
         "    continua no SaaS, como estava: a carga não tira conta",
-        "  Conta Delta (conta-delta): igual",
+        "  Conta Delta (conta-delta): nova",
+        "    cliente novo no SaaS: passa a aparecer também nos Links de PR. Confira se já não está lá com outro nome",
         "    perfil não conferido"]
 
 

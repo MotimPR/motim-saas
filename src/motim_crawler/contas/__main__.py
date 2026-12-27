@@ -152,8 +152,9 @@ def _relatar(contas: list[dict], resposta: dict, saida: TextIO) -> None:
         elif item["em"] == "com_erro":
             linhas.append(f"recusada pelo banco: {item['erro']}")
         else:
-            if item["em"] == "nova" and item["ja_no_saas"]:
-                linhas.append("já estava no SaaS: recebe só o perfil")
+            if item["em"] == "nova":
+                linhas.append("já estava no SaaS: recebe só o perfil" if item["ja_no_saas"] else
+                              "cliente novo no SaaS: passa a aparecer também nos Links de PR. Confira se já não está lá com outro nome")
             if item["mudaram"]:
                 linhas.append(f"mudou: {campos(item['mudaram'])}")
             if item["mantidos"]:

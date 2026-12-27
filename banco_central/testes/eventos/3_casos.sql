@@ -185,16 +185,26 @@ do $c$ declare f text := ''; s text; p jsonb; novo jsonb := '{"escopo": "Do arqu
   perform teste.anota('b6', f);
 end $c$;
 
--- b7 (AC6): a conta com saída não entra, o motivo fica registrado, e a que já estava no SaaS continua como estava
-do $c$ declare f text := ''; s text; p jsonb; begin perform teste.zera();
+-- b7 (AC6): a conta com saída não entra, o motivo fica registrado uma vez só, e a que já estava no SaaS continua como estava, com aviso
+do $c$ declare f text := ''; s text; p jsonb; a text; begin perform teste.zera();
   s := teste.carrega(teste.linha(1, '{}', '{"saida": " Fim previsto  em janeiro "}'));
   f := f || teste.v(teste.disse(s) = 'fora' and s::jsonb #> '{contas,0,ja_no_saas}' = 'false', 'a rota disse: ' || s);
   f := f || teste.v(not exists (select 1 from eventos.contas) and not exists (select 1 from clipping.clientes), 'a conta entrou');
-  f := f || teste.v((select g.motivo = 'Fim previsto em janeiro' and g.resultado = 'fora' and g.marca is null from eventos.contas_cargas g), 'o motivo não ficou registrado');
+  f := f || teste.v((select g.motivo = 'Fim previsto em janeiro' and g.resultado = 'fora' and g.marca = 'conta-1' from eventos.contas_cargas g), 'o motivo não ficou registrado');
+  a := teste.foto();
+  s := teste.disse(teste.carrega(teste.linha(1, '{}', '{"saida": "Fim previsto em janeiro"}')));
+  f := f || teste.v(s = 'fora' and teste.foto() = a, 'a mesma saída entrou outra vez: ' || s);
+  perform teste.carrega(teste.linha(1, '{}', '{"saida": "Encerrou antes"}'));
+  f := f || teste.v((select string_agg(g.motivo, ', ' order by g.id) from eventos.contas_cargas g) = 'Fim previsto em janeiro, Encerrou antes', 'o motivo novo não ficou registrado');
   perform teste.carrega(teste.linha(2));
   p := teste.perfil(2);
-  s := teste.carrega(teste.linha(2, '{"escopo": "X"}', '{"saida": "Encerrou"}'));
+  s := teste.carrega(teste.linha(2, '{"escopo": "X"}', '{"saida": "Encerrou", "nome": "Nome novo"}'));
   f := f || teste.v(teste.disse(s) = 'fora' and s::jsonb #> '{contas,0,ja_no_saas}' = 'true' and teste.perfil(2) = p, 'a que já estava: ' || s);
+  insert into clipping.clientes (marca, nome) values ('outra', 'CONTA 4');
+  s := teste.carrega(teste.linha(4, '{}', '{"saida": "Encerrou"}'));
+  f := f || teste.v(teste.disse(s) = 'fora' and s::jsonb #> '{contas,0,ja_no_saas}' = 'true', 'a que está no SaaS com outra marca: ' || s);
+  s := teste.disse(teste.carrega(teste.linha(3, '{}', '{"saida": "Encerrou", "marca": "Conta 3"}')));
+  f := f || teste.v(s = 'com_erro contas_cargas_marca', 'saída com a marca fora do formato: ' || s);
   s := teste.disse(teste.carrega(teste.linha(3, '{}', '{"saida": ""}')));
   f := f || teste.v(s = 'com_erro 22P02', 'saída sem motivo: ' || s);
   perform teste.anota('b7', f);

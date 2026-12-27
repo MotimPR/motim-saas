@@ -127,18 +127,19 @@ comment on table eventos.contas_mudancas is
 create table eventos.contas_cargas (
   id              bigint generated always as identity primary key,
   quando          timestamptz not null default now(),
-  marca           text references eventos.contas (marca),
+  marca           text not null,  -- sem referência: a conta que fica de fora não tem perfil
   resultado       text not null,
   motivo          text,
   preenchidos     text[],
   nao_encontrados text[],
   mantidos        text[],
   constraint contas_cargas_resultado check (resultado in ('nova', 'atualizada', 'fora')),
-  constraint contas_cargas_forma check ((resultado = 'fora') = (motivo is not null) and (resultado = 'fora') = (marca is null)
-                                        and (resultado = 'fora') = (preenchidos is null) and (resultado = 'fora') = (nao_encontrados is null))
+  constraint contas_cargas_marca check (marca ~ '^[a-z0-9-]+$' and length(marca) <= 60),
+  constraint contas_cargas_forma check ((resultado = 'fora') = (motivo is not null) and (resultado = 'fora') = (preenchidos is null)
+                                        and (resultado = 'fora') = (nao_encontrados is null))
 );
 comment on table eventos.contas_cargas is
-  'O que cada carga gravada fez: uma linha por conta que entrou ou mudou, com os campos preenchidos, os não encontrados e os que ficaram como a pessoa deixou, e uma por conta que ficou de fora, só com o motivo.';
+  'O que cada carga gravada fez: uma linha por conta que entrou ou mudou, com os campos preenchidos, os não encontrados e os que ficaram como a pessoa deixou, e uma por conta que ficou de fora, com o motivo. A mesma saída não entra outra vez enquanto o motivo não mudar.';
 
 create table eventos.porta_vozes_mudancas (
   id            bigint generated always as identity primary key,
@@ -354,8 +355,13 @@ begin
   end if;
   select k.nome into v_no_saas from clipping.clientes k where k.marca = v_marca;
   if v_saida is not null then
-    insert into eventos.contas_cargas (resultado, motivo) values ('fora', v_saida);
-    return jsonb_build_object('em', 'fora', 'ja_no_saas', v_no_saas is not null);
+    -- repetir a carga não registra a mesma saída outra vez
+    if (select g.motivo from eventos.contas_cargas g where g.marca = v_marca order by g.id desc limit 1) is distinct from v_saida then
+      insert into eventos.contas_cargas (marca, resultado, motivo) values (v_marca, 'fora', v_saida);
+    end if;
+    -- pela marca ou pelo nome: a que está no SaaS com outra marca também continua lá
+    return jsonb_build_object('em', 'fora', 'ja_no_saas', v_no_saas is not null
+      or exists (select 1 from clipping.clientes k where lower(clipping.nome_limpo(k.nome)) = lower(v_nome)));
   end if;
 
   -- a marca é de outro cliente, ou o cliente já existe com outra marca: gravar daria o perfil de uma conta a outra
