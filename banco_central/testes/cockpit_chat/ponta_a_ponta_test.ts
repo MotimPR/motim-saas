@@ -301,7 +301,7 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     igual([solto.dias.map(nomes), solto.pessoas], [[[D, D, L], [D, L]], [dupla, livre].sort((a, b) => a - b)]);
     cheio.emails = 0;
   });
-  await t.step("HubSpot: o e-mail do bloqueado que não veio, que não dá para ler ou que veio numa lista não deixa o outro cadastro aparecer (MOT-563)", async () => {
+  await t.step("HubSpot: a chave do bloqueado que não veio, que não dá para ler ou que veio torta não deixa o outro cadastro aparecer (MOT-563)", async () => {
     const livre = await pessoaHs("linkedin:inventada-livre"), dupla = await pessoaHs("linkedin:inventada-dupla");
     const D = "Pessoa Dupla Inventada", L = "Pessoa Livre Inventada", TEXTO = "e no HubSpot, hoje e amanhã?", E = "dupla@exemplo.test";
     const LISTAS: Record<string, unknown>[] = [
@@ -314,6 +314,14 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
       igual([x.dias.map(nomes), x.pessoas, /Dupla|dupla|antigo|9001|9002|9004/.test(x.cru)], [[[L], [L]], [livre], false], JSON.stringify(campos));
       semSinal.ligado = true; // o controle: sem o opt-out, ela aparece
       igual((await perguntarHs(TEXTO)).pessoas, [dupla, livre].sort((a, b) => a - b), JSON.stringify(campos));
+    }
+    // só o perfil a liga ao outro cadastro, e o banco não o lê como veio: ele vai também recuperado, e ela não aparece
+    for (const perfil of ["inventada-dupla", "https://www.linkedin.com/in/inventada-dupla,", "https://www.linkedin.com/in/www.linkedin.com/in/inventada-dupla", "https://www.linkedin.com/in/inventada-antiga|https://www.linkedin.com/in/inventada-dupla"]) {
+      for (const ligado of [false, true]) { // sem o opt-out também: o contato com um perfil que não dá para ler já saía
+        torto.campos = { email: null, hs_additional_emails: null, linkedin_profile_link: perfil }, semSinal.ligado = ligado;
+        const x = await perguntarHs(TEXTO);
+        igual([x.dias.map(nomes), x.pessoas, /Dupla|dupla|antig|9001|9002|9004/.test(x.cru)], [[[L], [L]], [livre], false], perfil);
+      }
     }
     // o e-mail que a liga ao banco se perdeu: nem hoje nem amanhã, e a segunda leitura não gasta chamada do HubSpot
     semSinal.ligado = false;

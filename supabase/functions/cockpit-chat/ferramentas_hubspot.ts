@@ -253,7 +253,7 @@ export async function contatosDasTarefas(h: Hubspot, tarefas: string[], sinal: A
 }
 
 // chaveIlegivel = um campo de e-mail ou perfil do contato não veio, não é texto ou tem algo que não dá para separar em
-// e-mails ou perfis: não se sabe que outros cadastros são da mesma pessoa.
+// e-mails: não se sabe que outros cadastros são da mesma pessoa.
 export type Contato = { id: string; emails: string[]; linkedin: string[]; bloqueadoNoHubspot: boolean; chaveIlegivel: boolean };
 
 const texto = (v: unknown, teto: number): string | null => {
@@ -292,21 +292,38 @@ function unir(antes: Contato | undefined, k: Contato): Contato {
 
 // Os e-mails de um campo. O HubSpot separa os adicionais por ";", mas alguém pode ter colado uma lista de outro jeito. O
 // banco lê cada valor como um e-mail só, e uma lista não casa com ninguém. Separa no que um e-mail não pode ter (RFC 5322)
-// e fica com os pedaços que têm "@". null = um deles não tem a forma de um e-mail só ("a@x/b@y", "'a@x'").
+// e nas aspas em volta dele, e fica com os pedaços que têm "@". null = um deles não tem a forma de um e-mail só ("a@x/b@y").
 const UM_EMAIL = /^[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u;
 function emailsDe(t: string): string[] | null {
-  const pedacos = t.split(/[\s()<>[\]:;,\\"]+/).filter((v) => v.includes("@"));
-  return pedacos.every((v) => UM_EMAIL.test(v)) ? pedacos : null;
+  // com aspa simples na frente vai dos dois jeitos: um e-mail pode começar assim, e pode ser só a aspa de quem copiou
+  const pedacos = t.split(/[\s()<>[\]:;,\\"“”‘’]+/).filter((v) => v.includes("@")).map((v) => v.replace(/'+$/, ""));
+  return pedacos.every((v) => UM_EMAIL.test(v)) ? pedacos.flatMap((v) => [v, v.replace(/^'+/, "")]) : null;
 }
 
 // Os perfis de um campo. O banco só lê o primeiro /in/ de cada valor, então dois endereços colados viram dois valores. Só
-// separa onde começa outro endereço do LinkedIn, porque o nome do perfil pode ter vírgula. Sem nenhum /in/, o valor vai
-// como veio: o banco bloqueia o contato. null = sobrou um pedaço com dois perfis; o endereço repetido dentro dele mesmo
-// ("…/in/https://…/in/ana") conta como um, que é como o banco o lê.
-function perfisDe(t: string): string[] | null {
-  const perfis = t.split(/[\s;,]{1,20}(?=(?:https?:\/\/)?(?:[a-z]{1,10}\.)?linkedin\.com\/)/i).filter((v) => /\/in\//i.test(v));
-  if (perfis.some((v) => (v.replace(/^[^]*\/in\/(?=https?:)/i, "").match(/\/in\/[^/?#\s]/gi) ?? []).length > 1)) return null;
-  return perfis.length > 0 ? perfis : [t];
+// separa onde começa outro endereço do LinkedIn, porque o nome do perfil pode ter vírgula.
+// O valor sempre vai como veio: o que o banco não lê como perfil bloqueia o contato. Junto dele vai cada perfil que está
+// ali e o banco não leria ("…/in/ana,", "…/in/www.linkedin.com/in/ana", "ana" sozinho): é por ele que o bloqueio passa
+// ao outro cadastro da pessoa. O que nem assim dá para achar ("linkedin.com/pub/ana/1/2/3") bloqueia só o contato.
+const LETRA_DO_PERFIL = String.raw`(?:[a-z0-9_-]|[^\x00-\x7f\s\p{C}\p{P}])`;
+const PERFIS_NO_VALOR = new RegExp(`/in/(${LETRA_DO_PERFIL}+)`, "giu");
+const PERFIL_SOLTO = new RegExp(String.raw`^(?:(?:https?://)?(?:[a-z]{1,10}\.)?linkedin\.com/)?(?:in/)?@?(${LETRA_DO_PERFIL}+)/?(?:[?#].*)?$`, "iu");
+const temPerfil = (v: string): boolean => /\/in\//i.test(v);
+// "%C3%A3" vira "ã"; o código quebrado fica como está
+const semCodigo = (v: string): string => v.replace(/(?:%[0-9a-f]{2})+/gi, (c) => { try { return decodeURIComponent(c); } catch { return c; } });
+function perfisQueOBancoNaoLe(v: string): string[] {
+  // o que o banco lê: o primeiro /in/, depois do último /in/http:, até uma barra, "?", "#" ou espaço, sem símbolo codificado
+  const cru = v.replace(/^[^]*\/in\/(?=https?:)/i, "").match(/\/in\/([^/?#\s]+)/i)?.[1] ?? "";
+  const lido = /%[0-7]/.test(cru) ? null : semCodigo(cru).toLowerCase();
+  const inteiro = semCodigo(v).replace(/\p{Cf}/gu, "");
+  // sem o endereço do site, o que sobra depois de cada /in/ é o nome de um perfil
+  const caminhos = inteiro.replace(/(?:https?:?\/{0,2})?(?:(?:www|[a-z]{2})\.)?linkedin\.com/gi, " ").replace(/(?:\/in)+(?=\/in\/)/gi, "");
+  const perfis = temPerfil(inteiro) ? [...caminhos.matchAll(PERFIS_NO_VALOR)].map((m) => m[1]) : [inteiro.trim().match(PERFIL_SOLTO)?.[1] ?? ""].filter(Boolean);
+  return perfis.every((s) => s.toLowerCase() === lido) ? [] : perfis.map((s) => `/in/${s}`);
+}
+function perfisDe(t: string): string[] {
+  const pedacos = t.split(/[\s;,]{1,20}(?=(?:https?:\/\/)?(?:[a-z]{1,10}\.)?linkedin\.com\/)/i).filter(temPerfil);
+  return (pedacos.length > 0 ? pedacos : [t]).flatMap((v) => [v, ...perfisQueOBancoNaoLe(v)]);
 }
 
 // Os contatos, com o que serve para casar e para bloquear. Contato pedido que não voltou fica fora do mapa, e quem usa
@@ -322,7 +339,7 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal,
     const { corpo } = await h("lerContatos", { properties: PROPRIEDADES.contatos, propertiesWithHistory: [], inputs: lote.map((id) => ({ id })) }, sinal);
     if (!Array.isArray(corpo.results)) throw invalida();
     let serve = true;
-    const ausentes = new Set<string>();
+    const ausentes = new Set<string>(), ilegiveis = new Set<string>();
     for (const x of corpo.results) {
       const r = registro(x);
       if (!r) serve = false;
@@ -342,6 +359,7 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal,
         const t = typeof v === "string" ? v.replaceAll("\u0000", "").trim() : null;
         const vs = t === null ? null : t === "" ? [] : separar(t);
         if (vs === null) chaveIlegivel = true;
+        if (vs === null && v !== undefined) ilegiveis.add(`${campo}:${t === null ? "nao_e_texto" : "nao_separa"}`);
         return vs ?? [];
       }))];
       const emails = chaves(CHAVES.emails, emailsDe), linkedin = chaves(CHAVES.linkedin, perfisDe);
@@ -349,8 +367,9 @@ export async function lerContatos(h: Hubspot, ids: string[], sinal: AbortSignal,
       saida.set(r.id, k);
       lidos.set(r.id, unir(lidos.get(r.id), k));
     }
-    // o nome do campo que não veio, e só ele: é o que diz o que falta na chave de leitura ou no HubSpot
+    // o nome do campo e o que há com ele, e mais nada do contato: é o que diz o que consertar na chave de leitura ou no HubSpot
     if (ausentes.size > 0) console.error(JSON.stringify({ hubspot: "lerContatos", erro: "campo_ausente", campos: [...ausentes] }));
+    if (ilegiveis.size > 0) console.error(JSON.stringify({ hubspot: "lerContatos", erro: "chave_ilegivel", campos: [...ilegiveis] }));
     if (!serve) throw invalida();
   }
   return saida;
