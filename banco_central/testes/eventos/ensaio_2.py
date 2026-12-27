@@ -210,6 +210,8 @@ M = [
     ("a chave não olha o link", "d4", LER, "lower(j ->> 'nome'), j ->> 'link', left", "lower(j ->> 'nome'), left"),
     ("a chave não olha o ano", "d4", LER, "j ->> 'link', left(v_data, 4)", "j ->> 'link'"),
     ("a chave não olha o ano da previsão", "d4", LER, "coalesce(j ->> 'inicio', j ->> 'previsto')", "j ->> 'inicio'"),
+    ("a lista dos resultados começa onde se grava primeiro", "d8", ROTA, "  v_itens := v_lidas;\n", "  v_itens := '{}';\n"),
+    ("a lista das linhas começa onde se grava primeiro", "e1", ROTA, "  v_itens := v_lidas;\n", "  v_itens := v_lidas; v_lidas := '{}';\n"),
     ("a cidade não separa os eventos", "c8", IGUAL, "     and (e.cidade is null or p_dados ->> 'cidade' is null or lower(e.cidade) = lower(p_dados ->> 'cidade'))\n", ""),
     ("a linha que mudou de chave é sempre nova", "d5", ROTA, "    v_lidas := eventos.religar(v_lidas);\n", ""),
     ("a data nova não religa", "d5", RELIGA, "or starts_with(n.data, coalesce(c.data, ''))", "or false"),

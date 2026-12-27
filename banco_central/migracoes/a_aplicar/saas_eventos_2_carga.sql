@@ -344,12 +344,15 @@ declare
   v_saida jsonb := '{"novo": [], "atualizado": [], "igual": [], "mantido": [], "excluido": [], "repetido": [], "recusado": []}';
   v_dados jsonb; i int; r record; v_estado text; v_regra text;
   -- por número de linha: a linha lida, a chave dela e o resultado
-  v_lidas jsonb[] := '{}'; v_chaves text[] := '{}'; v_itens jsonb[] := '{}';
+  v_lidas jsonb[]; v_chaves text[] := '{}'; v_itens jsonb[];
   v_fila int[]; v_resto int[]; v_repetidas int[] := '{}'; v_soltas int[]; v_presos bigint[];
 begin
   if jsonb_typeof(p_eventos) is distinct from 'array' then
     raise exception 'eventos: p_eventos tem de ser uma lista' using errcode = '22P02';
   end if;
+  -- As duas vão inteiras às peças, que contam a partir de 1. Gravada primeiro na posição 2, a lista vazia passaria a começar nela.
+  v_lidas := array_fill(null::jsonb, array[jsonb_array_length(p_eventos)]);
+  v_itens := v_lidas;
   -- Quem corrige ou inclui espera a carga acabar, e outra carga também: sem isto, a carga regravaria por cima de uma correção feita
   -- depois da leitura. Quem só lê não espera.
   lock table eventos.eventos in exclusive mode;

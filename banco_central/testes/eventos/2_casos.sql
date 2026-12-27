@@ -621,6 +621,16 @@ do $c$ declare f text := ''; s text; antes text; v bigint; w bigint; sd jsonb :=
   s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}'), teste.linha(1, '{"link": "https://exemplo.com/b", "inicio": "2027-05-20", "fim": null, "cidade": "Natal", "uf": "RN"}'),
                                        teste.linha(1, '{"inicio": "2027-05-20", "fim": null}')));
   f := f || teste.v(antes = teste.foto(), 'as três linhas, de novo: ' || s);
+  -- duas linhas do excluído, e um igual incluído à mão: passa primeiro a mais antiga, esteja onde estiver no arquivo
+  for i in 1..2 loop
+    perform teste.zera();
+    perform teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}')));
+    perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', teste.id('Evento 1')));
+    perform teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}'), teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B"}')));
+    w := teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife"}');
+    s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B"}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}'), teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B"}')) - (4 - 2 * i));
+    f := f || teste.v((select e.organizador = 'Entidade C' and e.uf = 'PE' from eventos.eventos e where e.id = w), 'as duas do excluído, ordem ' || i || ': ' || s);
+  end loop;
   perform teste.anota('d8', f);
 end $c$;
 
@@ -664,6 +674,9 @@ do $c$ declare f text := ''; s text; begin perform teste.zera();
   -- recusada a primeira linha, o resultado das outras segue com o número delas
   s := teste.carrega(jsonb_build_array('{}'::jsonb, teste.linha(1), teste.linha(2, '{"uf": "XX"}')));
   f := f || teste.v(s::jsonb -> 'recusado' = '[{"linha": 1, "erro": "23502"}, {"linha": 3, "erro": "eventos_uf"}]' and s::jsonb -> 'novo' -> 0 ->> 'linha' = '2', 'a primeira linha recusada: ' || s);
+  perform teste.carrega(jsonb_build_array(teste.linha(1)));
+  s := teste.carrega(jsonb_build_array('"solto"'::jsonb, teste.linha(1, '{"link": "https://exemplo.com/b"}')));
+  f := f || teste.v(s::jsonb -> 'atualizado' = jsonb_build_array(jsonb_build_object('linha', 2, 'id', teste.id('Evento 1')::bigint, 'continua', true)), 'a primeira recusada e a segunda com outro link: ' || s);
   f := f || teste.v(teste.carrega('{"nome": "x"}') = '22P02' and teste.carrega(null) = '22P02', 'aceitou o que não é lista');
   perform teste.anota('e1', f);
 end $c$;
