@@ -23,6 +23,15 @@ writeFileSync("dist/.htaccess", 'Header set X-Robots-Tag "noindex, nofollow"');
 writeFileSync("dist/robots.txt", "User-agent: *\\nDisallow: /\\n");
 `;
 m.mexer("scripts/gerar.mjs", GERAR, "build de mentira");
+// o índice no formato do site: guias por endereço, links entre textos e os arquivos de public/
+m.mexer("scripts/checagem/indice.mjs", `import { existsSync, readdirSync, readFileSync } from "node:fs";
+export function indiceDoSite() {
+  const posts = readdirSync("src/data/posts").map((f) => ({ slug: f.slice(0, -5), ...JSON.parse(readFileSync("src/data/posts/" + f, "utf8")) }));
+  const arquivos = existsSync("public") ? readdirSync("public", { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => (f.parentPath + "/" + f.name).slice(6)) : [];
+  return { rotas: ["/", "/blog/", "/servico-um/", "/guias/guia-um/", ...posts.map((p) => "/blog/" + p.slug + "/")], guias: ["/guias/guia-um/"], servicos: ["/servico-um/"], autores: [], cases: [], paginas: [], redirecionados: {}, arquivos,
+    posts: posts.map(({ slug, titulo, tituloSeo, descricao, publicado, atualizado, corpo }) => ({ slug, titulo, tituloSeo, descricao, publicado, atualizado, links: [...corpo.matchAll(/href="(\\/[^"]*)"/g)].map((x) => x[1]) })) };
+}
+`, "índice de mentira");
 mkdirSync(destino, { recursive: true });
 git(destino, "clone", "--quiet", m.origem, "site");
 m.apagar();
