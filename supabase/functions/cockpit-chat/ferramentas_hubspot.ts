@@ -67,7 +67,7 @@ export const LOTE_ASSOCIACOES = 1000;
 export const LOTE_CONTATOS = 100;
 export const TETO_DE_CONTATOS = 1000; // o teto da função do banco: todos os contatos vão numa chamada só
 export const EMAILS_POR_CONTATO = 50; // também o teto da função do banco; se um contato soma mais que isso, a ferramenta não lê
-export const PERFIS_POR_CONTATO = 10; // também o teto da função do banco: uma leitura traz até 4
+export const PERFIS_POR_CONTATO = 10; // também o teto da função do banco: são 4 campos, e o que vem torto conta também o recuperado
 export const LETRAS_POR_CHAVE = 500; // também o teto da função do banco, para cada e-mail e cada perfil
 
 const DIA = { type: "string", description: "Dia no formato AAAA-MM-DD, no horário de São Paulo." };
@@ -295,35 +295,46 @@ function unir(antes: Contato | undefined, k: Contato): Contato {
 // e nas aspas em volta dele, e fica com os pedaços que têm "@". null = um deles não tem a forma de um e-mail só ("a@x/b@y").
 const UM_EMAIL = /^[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u;
 function emailsDe(t: string): string[] | null {
-  // com aspa simples na frente vai dos dois jeitos: um e-mail pode começar assim, e pode ser só a aspa de quem copiou
-  const pedacos = t.split(/[\s()<>[\]:;,\\"“”‘’]+/).filter((v) => v.includes("@")).map((v) => v.replace(/'+$/, ""));
+  // a aspa só sai das pontas: no meio, o UM_EMAIL recusa a curva. A simples na frente vai dos dois jeitos, porque um e-mail
+  // pode começar assim, e pode ser só a aspa de quem copiou
+  const pedacos = t.split(/[\s()<>[\]:;,\\"]+/).filter((v) => v.includes("@")).map((v) => v.replace(/^[“”‘’]+|(?<!['“”‘’])['“”‘’]+$/g, ""));
   return pedacos.every((v) => UM_EMAIL.test(v)) ? pedacos.flatMap((v) => [v, v.replace(/^'+/, "")]) : null;
 }
 
 // Os perfis de um campo. O banco só lê o primeiro /in/ de cada valor, então dois endereços colados viram dois valores. Só
-// separa onde começa outro endereço do LinkedIn, porque o nome do perfil pode ter vírgula.
-// O valor sempre vai como veio: o que o banco não lê como perfil bloqueia o contato. Junto dele vai cada perfil que está
-// ali e o banco não leria ("…/in/ana,", "…/in/www.linkedin.com/in/ana", "ana" sozinho): é por ele que o bloqueio passa
-// ao outro cadastro da pessoa. O que nem assim dá para achar ("linkedin.com/pub/ana/1/2/3") bloqueia só o contato.
+// separa onde começa outro endereço do LinkedIn, porque o nome do perfil pode ter vírgula. O pedaço com /in/, ou o campo
+// inteiro se não há nenhum, vai como veio: o que o banco não lê como perfil bloqueia o contato. Junto vai cada perfil que
+// está ali e o banco não leria ("…/in/ana,", "…/in/www.linkedin.com/in/ana", "ana" sozinho): é por ele que o bloqueio
+// passa ao outro cadastro da pessoa. O que nem assim dá para achar ("linkedin.com/pub/ana/1/2/3") bloqueia só o contato.
 const LETRA_DO_PERFIL = String.raw`(?:[a-z0-9_-]|[^\x00-\x7f\s\p{C}\p{P}])`;
-const PERFIS_NO_VALOR = new RegExp(`/in/(${LETRA_DO_PERFIL}+)`, "giu");
+const PRIMEIRAS_LETRAS = new RegExp(`${LETRA_DO_PERFIL}+`, "iu");
+const DA_PRIMEIRA_A_ULTIMA = new RegExp(`${LETRA_DO_PERFIL}(?:[^/\\s]*${LETRA_DO_PERFIL})?`, "iu");
+const NOME_QUE_O_BANCO_LE = /^(?:[a-z0-9_-]|[^\x00-\x7f\s\p{C}]|%[89a-f][0-9a-f])+$/iu; // "maria–silva" e "jo%E3o" também são nomes
 const PERFIL_SOLTO = new RegExp(String.raw`^(?:(?:https?://)?(?:[a-z]{1,10}\.)?linkedin\.com/)?(?:in/)?@?(${LETRA_DO_PERFIL}+)/?(?:[?#].*)?$`, "iu");
 const temPerfil = (v: string): boolean => /\/in\//i.test(v);
 // "%C3%A3" vira "ã"; o código quebrado fica como está
 const semCodigo = (v: string): string => v.replace(/(?:%[0-9a-f]{2})+/gi, (c) => { try { return decodeURIComponent(c); } catch { return c; } });
 function perfisQueOBancoNaoLe(v: string): string[] {
-  // o que o banco lê: o primeiro /in/, depois do último /in/http:, até uma barra, "?", "#" ou espaço, sem símbolo codificado
-  const cru = v.replace(/^[^]*\/in\/(?=https?:)/i, "").match(/\/in\/([^/?#\s]+)/i)?.[1] ?? "";
-  const lido = /%[0-7]/.test(cru) ? null : semCodigo(cru).toLowerCase();
   const inteiro = semCodigo(v).replace(/\p{Cf}/gu, "");
-  // sem o endereço do site, o que sobra depois de cada /in/ é o nome de um perfil
-  const caminhos = inteiro.replace(/(?:https?:?\/{0,2})?(?:(?:www|[a-z]{2})\.)?linkedin\.com/gi, " ").replace(/(?:\/in)+(?=\/in\/)/gi, "");
-  const perfis = temPerfil(inteiro) ? [...caminhos.matchAll(PERFIS_NO_VALOR)].map((m) => m[1]) : [inteiro.trim().match(PERFIL_SOLTO)?.[1] ?? ""].filter(Boolean);
-  return perfis.every((s) => s.toLowerCase() === lido) ? [] : perfis.map((s) => `/in/${s}`);
+  if (!temPerfil(inteiro)) return (inteiro.trim().match(PERFIL_SOLTO) ?? []).slice(1, 2).map((nome) => `/in/${nome}`);
+  // o que o banco lê: o primeiro /in/, depois do último /in/http:, até uma barra, "?", "#" ou espaço (só o ASCII, porque
+  // os outros dependem do banco), sem símbolo codificado
+  const cru = v.replace(/^[^]*\/in\/(?=https?:)/i, "").match(/\/in\/([^/?#\t-\r ]+)/i)?.[1] ?? "";
+  const lido = /%[0-7]/.test(cru) ? null : semCodigo(cru).toLowerCase();
+  // sem o endereço do site, o que vem depois de cada /in/ é o nome de um perfil, com ou sem sinal em volta. Se tem no meio
+  // algo que o banco não lê, fica o começo
+  const trechos = inteiro.replace(/(?:https?:?\/{0,2})?(?:(?:www|[a-z]{2})\.)?linkedin\.com/gi, " ").split(/\/in(?=\/)/i).slice(1);
+  return trechos.flatMap((trecho) => {
+    const nome = trecho.split(/[?#]/, 1)[0].match(DA_PRIMEIRA_A_ULTIMA)?.[0] ?? "";
+    const perfil = NOME_QUE_O_BANCO_LE.test(nome) ? nome : nome.match(PRIMEIRAS_LETRAS)?.[0] ?? "";
+    return perfil === "" || perfil.toLowerCase() === lido ? [] : [`/in/${perfil}`];
+  });
 }
 function perfisDe(t: string): string[] {
-  const pedacos = t.split(/[\s;,]{1,20}(?=(?:https?:\/\/)?(?:[a-z]{1,10}\.)?linkedin\.com\/)/i).filter(temPerfil);
-  return (pedacos.length > 0 ? pedacos : [t]).flatMap((v) => [v, ...perfisQueOBancoNaoLe(v)]);
+  const pedacos = t.split(/[\s;,]{1,20}(?=(?:https?:\/\/)?(?:[a-z]{1,10}\.)?linkedin\.com\/)/i);
+  if (!pedacos.some(temPerfil)) return [t, ...pedacos.flatMap(perfisQueOBancoNaoLe)];
+  // o texto solto perto de um perfil ("Perfil: https://…") não é nome de ninguém
+  return pedacos.filter((v) => /linkedin\.com\/|\/in\//i.test(v)).flatMap((v) => [...(temPerfil(v) ? [v] : []), ...perfisQueOBancoNaoLe(v)]);
 }
 
 // Os contatos, com o que serve para casar e para bloquear. Contato pedido que não voltou fica fora do mapa, e quem usa

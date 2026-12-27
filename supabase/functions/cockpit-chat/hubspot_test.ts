@@ -482,9 +482,9 @@ teste("hubspot filtro, dois cadastros: o cadastro que o banco devolve bloqueado 
 // outro sai também. Aqui a mesma pessoa é o mesmo e-mail ou o mesmo perfil; a regra inteira é do ensaio do banco
 // (ensaio_10.py). barrado = um e-mail que o próprio banco tem como bloqueado, sem sinal nenhum do HubSpot.
 // O perfil como o banco o lê (cockpit_10): o primeiro /in/, sem símbolo nem letra invisível. null = não é perfil, e o
-// contato sai. A conferência de verdade é a da ponta a ponta.
+// contato sai. Espaço aqui é só o ASCII: no Postgres, os outros dependem do banco. A conferência de verdade é a da ponta a ponta.
 const perfilNoBanco = (v: string): string | null => {
-  const cru = v.replace(/^[^]*\/in\/(https?:)/i, "$1").match(/\/in\/([^/?#\s]+)/i)?.[1] ?? "";
+  const cru = v.replace(/^[^]*\/in\/(https?:)/i, "$1").match(/\/in\/([^/?#\t-\r ]+)/i)?.[1] ?? "";
   const slug = cru.toLowerCase().replace(/[^a-z0-9_.~%-]/gu, (c) => encodeURIComponent(c).toLowerCase());
   return /^([a-z0-9_-]|%[89a-f][0-9a-f])+$/.test(slug) && !/%c2%([89]|a[0d])|%e2%80%(8[0-9abef]|a[89a-f]|8[cd]$)|%e2%81%(9f|a)|%e3%80%80|%ef%bb%bf/.test(slug) ? `/in/${slug}` : null;
 };
@@ -713,7 +713,7 @@ teste("hubspot chave perdida: o campo que não veio, ou que não dá para ler, p
   casos.push(["um de cada", { omite: ["heyreachliurl"], email: "um@", perfil: 7 }, ["heyreachliurl"], ["email:nao_separa", "linkedin_profile_link:nao_e_texto"]]);
   // e-mails colados de um jeito que não dá para separar
   for (const v of [`${EMAIL_DA_UM}/outro@exemplo.test`, `outro@exemplo.test|${EMAIL_DA_UM}`, "um@@exemplo.test", "@exemplo.test", "um@", "um @ exemplo.test",
-    `${EMAIL_DA_UM}'x`, `${EMAIL_DA_UM}.`, `${EMAIL_DA_UM}|antigo`, `\u200b${EMAIL_DA_UM}`, `${EMAIL_DA_UM}\u200b`, "um@exemplo", "um@exemplo..test"]) {
+    `${EMAIL_DA_UM}'x`, `${EMAIL_DA_UM}.`, `${EMAIL_DA_UM}|antigo`, `\u200b${EMAIL_DA_UM}`, `${EMAIL_DA_UM}\u200b`, "d’um@exemplo.test", `${EMAIL_DA_UM}”“outro@exemplo.test`, "um@exemplo", "um@exemplo..test"]) {
     casos.push([`email = ${v}`, { email: v }, [], ["email:nao_separa"]], [`hs_additional_emails = ${v}`, { outros: `certo@exemplo.test;${v}` }, [], ["hs_additional_emails:nao_separa"]]);
   }
   for (const [caso, doCB, ausentes, ilegiveis] of casos) {
@@ -749,7 +749,7 @@ teste("hubspot chaves coladas: a lista num campo só vai ao banco separada, e o 
     [`${A}, ${EMAIL_DA_UM}`, [A, EMAIL_DA_UM]], [`${A},${B},${EMAIL_DA_UM}`, [A, B, EMAIL_DA_UM]], [`${EMAIL_DA_UM} ${A}`, [EMAIL_DA_UM, A]], [`${A}\n${EMAIL_DA_UM}\r\n${B}`, [A, EMAIL_DA_UM, B]],
     [`${A}\t${EMAIL_DA_UM}\u00a0${B}`, [A, EMAIL_DA_UM, B]], [`${A} ; ${EMAIL_DA_UM};`, [A, EMAIL_DA_UM]], [`Pessoa Um <${EMAIL_DA_UM}>, "Outra, A" <${A}>`, [EMAIL_DA_UM, A]],
     [`mailto:${EMAIL_DA_UM}`, [EMAIL_DA_UM]], [`${A} (antigo: ${EMAIL_DA_UM})`, [A, EMAIL_DA_UM]], [`[${EMAIL_DA_UM}]\\${A}`, [EMAIL_DA_UM, A]], [`${EMAIL_DA_UM},${EMAIL_DA_UM}`, [EMAIL_DA_UM]],
-    [`“${EMAIL_DA_UM}”`, [EMAIL_DA_UM]], [`‘${EMAIL_DA_UM}’, ${A}`, [EMAIL_DA_UM, A]], [`'${EMAIL_DA_UM}'`, [`'${EMAIL_DA_UM}`, EMAIL_DA_UM]], [`'${EMAIL_DA_UM}`, [`'${EMAIL_DA_UM}`, EMAIL_DA_UM]],
+    [`“${EMAIL_DA_UM}”`, [EMAIL_DA_UM]], [`‘${EMAIL_DA_UM}’, ${A}`, [EMAIL_DA_UM, A]], [`“'${EMAIL_DA_UM}'”`, [`'${EMAIL_DA_UM}`, EMAIL_DA_UM]], [`'${EMAIL_DA_UM}'`, [`'${EMAIL_DA_UM}`, EMAIL_DA_UM]], [`'${EMAIL_DA_UM}`, [`'${EMAIL_DA_UM}`, EMAIL_DA_UM]],
     // o que um e-mail pode ter não separa
     [`o'nome+x_1%/a.b-c@exemplo.test,${EMAIL_DA_UM}`, ["o'nome+x_1%/a.b-c@exemplo.test", EMAIL_DA_UM]],
   ];
@@ -787,11 +787,14 @@ teste("hubspot perfil torto: o que o banco não lê vai como veio e também recu
     [`${L}inventada-um,`, [UM]], [`<${L}inventada-um>`, [UM]], [`${L}inventada-um.`, [UM]], [`${L}inventada-um)`, [UM]], [`${L}inventada-um%2C`, [UM]], [`${L}inventada-um%`, [UM]], [`${L}inventada-um\u200b`, [UM]], [`${L}inventada\u200b-um`, [UM]],
     [`${L}inventada-um,-phd-123`, [UM]], [`${L}inventada-um, outra`, [UM]], [`${L}www.linkedin.com/in/inventada-um`, [UM]], [`${L}br.linkedin.com/in/inventada-um`, [UM]], [`${L}linkedin.com/in/inventada-um`, [UM]],
     [`${L}https%3A%2F%2Fwww.linkedin.com%2Fin%2Finventada-um`, [UM]], [`${L}%69nventada-um`, [UM]], [`${L}inventada-jo%C3%A3o,`, ["/in/inventada-joão"]],
+    [`${L}inventada–outra,`, ["/in/inventada–outra"]], [`${L}inventada-um\ufeff/`, [UM]], [`${L}inventada-um\u202f/`, [UM]], [`${L}inventada-um\u00a0/`, [UM]],
+    [`${L}@inventada-um`, [UM]], [`${L}(inventada-um)`, [UM]], [`${L}/inventada-um,`, [UM]], [`${L}%20inventada-um`, [UM]], [`${L}"inventada-um"?x=1`, [UM]],
+    ["linkedin.com/inventada-um, linkedin.com/inventada-antiga", [UM, A]],
     [`${P}|${PERFIL_DA_UM}`, [A, UM]], [`${P}${PERFIL_DA_UM}`, [A, UM]], [`certo ${P}, ${P}|${PERFIL_DA_UM}`, [A, UM]],
   ];
   // nestes o banco lê um perfil, mas não o que liga: o contato não sai por isso, e o outro perfil vai junto
   const leOutro: [string, string[]][] = [
-    [`${P}/${PERFIL_DA_UM}`, [A, UM]], [`${P} ou /in/inventada-um`, [A, UM]], [`${P}?x=${PERFIL_DA_UM}`, [A, UM]], [`${P}|/in/${PERFIL_DA_UM}`, [A, UM]], [`${L}https//www.linkedin.com/in/inventada-um`, [UM]], [`${L}in/inventada-um`, [UM]], [`${L}inventada-um”`, [UM]],
+    [`${P}/${PERFIL_DA_UM}`, [UM]], [`${P} ou /in/inventada-um`, [UM]], [`${P}?x=${PERFIL_DA_UM}`, [UM]], [`${L}inventada-um-antiga/${PERFIL_DA_UM}`, [UM]], [`${P}/${L}“inventada-um”,`, [UM]], [`${L}https//www.linkedin.com/in/inventada-um`, [UM]], [`${L}in/inventada-um`, [UM]], [`${L}inventada-um”`, [UM]],
   ];
   for (const [lista, semOptout] of [[naoLe, [12]], [leOutro, [11, 12]]] as [[string, string[]][], number[]][]) {
     for (const nosso of ["linkedin", "heyreach", "lemlist", "perfil"]) for (const [veio, junto] of lista) {
@@ -801,6 +804,15 @@ teste("hubspot perfil torto: o que o banco não lê vai como veio e também recu
       igual((await ligados({ [nosso]: veio }, "false")).r.pessoas, liga ? semOptout : [11, 12], `${nosso} = ${veio}, sem o opt-out`);
     }
   }
+  // aqui o banco lê o perfil que liga, e o outro vai junto
+  igual((await ligados({ linkedin: `${P}|/in/${PERFIL_DA_UM}` })).doCB.linkedin, [`${P}|/in/${PERFIL_DA_UM}`, A]);
+  // o nome que o banco já lê inteiro vai uma vez só: um pedaço dele seria o perfil de outra pessoa
+  for (const v of ["inventada-um–silva-123", "inventada-um·la", "inventada-um%E3o", "–inventada-um–silva", "inventada-um-🚀", "joão", "jo%C3%A3o", "inventada-um?x=/a", "inventada-um/in/"]) {
+    const x = await ligados({ linkedin: L + v }, "false");
+    igual([x.r.pessoas, x.doCB.linkedin], [[11, 12], v.startsWith("–") ? [L + v, "/in/inventada-um–silva"] : [L + v]], v);
+  }
+  // na lista, o pedaço que é um endereço do LinkedIn sem /in/ também vira perfil; o texto solto, não
+  for (const [v, vai] of [[`linkedin.com/inventada-um, ${P}`, [UM, P]], [`${P}; linkedin.com/inventada-um`, [P, UM]], [`certo ${P}`, [P]]] as [string, string[]][]) igual((await ligados({ linkedin: v })).doCB.linkedin, vai, v);
   // o limite: sem um nome de perfil para achar, só o contato sai, e o outro cadastro aparece. Não para a leitura do time
   for (const v of ["https://www.linkedin.com/company/inventada", "linkedin.com/pub/inventada-um/1/2/3", "não tem", "inventada.um"]) {
     for (const optout of ["true", "false"]) {

@@ -301,7 +301,7 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     igual([solto.dias.map(nomes), solto.pessoas], [[[D, D, L], [D, L]], [dupla, livre].sort((a, b) => a - b)]);
     cheio.emails = 0;
   });
-  await t.step("HubSpot: a chave do bloqueado que não veio, que não dá para ler ou que veio torta não deixa o outro cadastro aparecer (MOT-563)", async () => {
+  await t.step("HubSpot: o e-mail do bloqueado que não veio, que não dá para ler ou que veio numa lista não deixa o outro cadastro aparecer (MOT-563)", async () => {
     const livre = await pessoaHs("linkedin:inventada-livre"), dupla = await pessoaHs("linkedin:inventada-dupla");
     const D = "Pessoa Dupla Inventada", L = "Pessoa Livre Inventada", TEXTO = "e no HubSpot, hoje e amanhã?", E = "dupla@exemplo.test";
     const LISTAS: Record<string, unknown>[] = [
@@ -315,14 +315,6 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
       semSinal.ligado = true; // o controle: sem o opt-out, ela aparece
       igual((await perguntarHs(TEXTO)).pessoas, [dupla, livre].sort((a, b) => a - b), JSON.stringify(campos));
     }
-    // só o perfil a liga ao outro cadastro, e o banco não o lê como veio: ele vai também recuperado, e ela não aparece
-    for (const perfil of ["inventada-dupla", "https://www.linkedin.com/in/inventada-dupla,", "https://www.linkedin.com/in/www.linkedin.com/in/inventada-dupla", "https://www.linkedin.com/in/inventada-antiga|https://www.linkedin.com/in/inventada-dupla"]) {
-      for (const ligado of [false, true]) { // sem o opt-out também: o contato com um perfil que não dá para ler já saía
-        torto.campos = { email: null, hs_additional_emails: null, linkedin_profile_link: perfil }, semSinal.ligado = ligado;
-        const x = await perguntarHs(TEXTO);
-        igual([x.dias.map(nomes), x.pessoas, /Dupla|dupla|antig|9001|9002|9004/.test(x.cru)], [[[L], [L]], [livre], false], perfil);
-      }
-    }
     // o e-mail que a liga ao banco se perdeu: nem hoje nem amanhã, e a segunda leitura não gasta chamada do HubSpot
     semSinal.ligado = false;
     for (const campos of [{ email: undefined }, { email: [E] }, { email: `antigo@exemplo.test/${E}` }, { hs_additional_emails: undefined }]) {
@@ -333,6 +325,21 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     }
     torto.campos = {}, semSinal.ligado = true;
     igual((await perguntarHs(TEXTO)).pessoas, [dupla, livre].sort((a, b) => a - b));
+  });
+  await t.step("HubSpot: o perfil do bloqueado que o banco não lê não deixa o outro cadastro aparecer (MOT-563)", async () => {
+    const livre = await pessoaHs("linkedin:inventada-livre"), dupla = await pessoaHs("linkedin:inventada-dupla"), L = "Pessoa Livre Inventada", TEXTO = "e no HubSpot, hoje e amanhã?";
+    // só o perfil a liga ao outro cadastro, e o banco não o lê como veio: ele vai também recuperado, e ela não aparece
+    for (const perfil of ["inventada-dupla", "https://www.linkedin.com/in/inventada-dupla,", "https://www.linkedin.com/in/www.linkedin.com/in/inventada-dupla", "https://www.linkedin.com/in/(inventada-dupla)", "https://www.linkedin.com/in/inventada-dupla\ufeff/", "https://www.linkedin.com/in/inventada-antiga|https://www.linkedin.com/in/inventada-dupla"]) {
+      for (const ligado of [false, true]) { // sem o opt-out também: o contato com um perfil que não dá para ler já saía
+        torto.campos = { email: null, hs_additional_emails: null, linkedin_profile_link: perfil }, semSinal.ligado = ligado;
+        const x = await perguntarHs(TEXTO);
+        igual([x.dias.map(nomes), x.pessoas, /Dupla|dupla|antig|9001|9002|9004/.test(x.cru)], [[[L], [L]], [livre], false], perfil);
+      }
+    }
+    // o controle: com o perfil certo e sem o opt-out, ela aparece
+    torto.campos = { email: null, hs_additional_emails: null, linkedin_profile_link: "https://www.linkedin.com/in/inventada-dupla" }, semSinal.ligado = true;
+    igual((await perguntarHs(TEXTO)).pessoas, [dupla, livre].sort((a, b) => a - b));
+    torto.campos = {};
   });
   await t.step("quem não é membro recebe 403; conversa alheia 403; limite do dia 429 com o valor", async () => {
     igual((await pedir(FORA, { texto: "oi" })).status, 403);
