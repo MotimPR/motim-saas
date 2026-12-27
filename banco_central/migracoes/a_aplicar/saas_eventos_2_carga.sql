@@ -18,8 +18,8 @@
 --      carga só preenche o que está vazio.
 -- Fora disso é evento novo: o outro ano é outra edição, a linha que perde a data é a edição que falta, e quem muda de nome, ou de
 -- link e, junto, de dia ou de grafia da cidade, não é reconhecido. Por isso a resposta diz a linha de cada novo e os eventos cuja
--- linha saiu do arquivo, que ficam no banco como estão. Repetido, exclui-se o que saiu do arquivo: excluído o outro, a linha dele
--- fica excluída, e o que sobrou não recebe mais nada. A restaurar_evento desfaz.
+-- linha saiu do arquivo, que ficam no banco como estão. Repetido, exclui-se o que saiu do arquivo, menos o sem data, que recebe a
+-- edição seguinte. Excluído o outro, a linha dele fica excluída, e o que sobrou não recebe mais nada. A restaurar_evento desfaz.
 --
 -- Duas linhas podem ser do mesmo evento. Quem muda o evento é a que está ligada a ele há mais tempo, das que estão no arquivo; a outra
 -- só preenche o que está vazio. A que sai do arquivo e volta conta da volta. Quando as duas passam a dizer outra data ou outra
@@ -27,7 +27,8 @@
 --
 -- A linha passa para outro evento, em uso e com o nome, a data e a cidade dela, em três casos: o dela foi excluído; ela mudou de link
 -- e o dela ficaria repetido; ou ela ficou mais exata que o dela (ganhou a data, ou o mês virou dia), mesmo que uma pessoa tenha posto
--- outra data nele. O que ficou sem linha sai entre os que estão fora do arquivo. De um dia para outro, a linha fica onde está.
+-- outra data nele. O que ficou sem linha sai entre os que estão fora do arquivo, se não estiver excluído, e nenhuma linha nova continua
+-- nele: seria outra edição. De um dia para outro, a linha fica onde está.
 --
 -- Rodar de novo não apaga correção: a carga só muda o campo que ainda está como ela deixou e em que nenhuma pessoa mexeu, pelo
 -- histórico. Vale também para o que o robô ou o dono do banco escreveu. Mudou o dia, a cidade, o segmento ou a porta, o que depende
@@ -45,9 +46,10 @@
 -- Dado pessoal: nome, link, cidade e marcas são guardados em md5, sem o texto. No pedido de uma pessoa, segue-se o roteiro da
 -- saas_eventos_1, com três passos a mais, os três sempre:
 --   - tirar o texto na fonte, ou do arquivo a cada vez que a base for refeita. A marca abaixo é do evento, e não da linha: se a linha
---     passar a outro, o texto volta com ela. Acontece quando mudam o link e o dia, quando o evento foi excluído e há um igual
---     incluído à mão, e quando duas linhas dele se separam;
---   - ver se o log do banco guardou o texto. Com o auto_explain ligado, o comando lento vai para o log com o arquivo inteiro;
+--     passar a outro, o texto volta com ela. Acontece quando mudam o link e o dia; quando duas linhas dele se separam; e quando há em
+--     uso um igual a ela, e o evento foi excluído ou a linha ficou mais exata que ele;
+--   - ver se o log do banco guardou o texto. Com o auto_explain ou o log_min_duration_statement ligado, o comando lento vai para o log
+--     com o arquivo inteiro, e fica lá até o fim da retenção do plano;
 --   - marcar o campo apagado, para nenhuma carga escrever nele:
 --       insert into eventos.marcas values (<id>, '{"<campo>": ""}')
 --         on conflict (evento_id) do update set marcas = marcas.marcas || excluded.marcas;
@@ -92,8 +94,8 @@ create index cargas_evento on eventos.cargas (evento_id, vez);
 comment on table eventos.cargas is
   'De que linha do arquivo da carga veio cada evento. Um evento pode ter mais de uma. A linha que sai do arquivo continua aqui.';
 comment on column eventos.cargas.chave is
-  'md5 do nome, do link e do ano, como estão no arquivo. No evento que perdeu a linha para outro, pode ser o md5 dessa chave e do id dele, que não está em arquivo nenhum.';
-comment on column eventos.cargas.nome is 'md5 do nome no arquivo. Com a data e a cidade, acha o evento quando a chave da linha muda.';
+  'md5 do nome, do link e do ano, como estão no arquivo. No evento que perdeu a linha para outro, é o md5 dessa chave e do id dele, que não está em arquivo nenhum.';
+comment on column eventos.cargas.nome is 'md5 do nome no arquivo. Com a data e a cidade, acha o evento quando a chave da linha muda. Vazio: o evento perdeu as linhas para outro, e nenhuma nova continua nele.';
 comment on column eventos.cargas.data is 'O dia ou a previsão no arquivo. Nulo: a linha não tinha data.';
 comment on column eventos.cargas.cidade is 'md5 da cidade no arquivo.';
 comment on column eventos.cargas.vez is 'A ordem em que as linhas se ligaram. Das que estão no arquivo, a primeira muda o evento.';
@@ -175,34 +177,29 @@ begin
    order by e.excluido_em is not null, lower(e.cidade) is distinct from lower(p_dados ->> 'cidade'), e.id limit 1;
 end $$;
 
--- Põe em dia a data e a cidade das linhas já conhecidas, e liga a linha de chave nova ao evento da que saiu do arquivo, se é a
--- continuação dela. A data mais exata vem antes: assim a mesma data ganha da linha sem data. Depois, a linha que não tem outro evento
+-- Liga a linha de chave nova ao evento da que saiu do arquivo, se é a continuação dela. A data mais exata vem antes: assim a mesma data ganha da linha sem data. Depois, a linha que não tem outro evento
 -- igual a ela em uso, a cidade e a data que o evento tem hoje e o mesmo link. Cada linha antiga serve a uma nova só.
--- Devolve as linhas com três sinais:
+-- Devolve as linhas com dois sinais:
 --   - continua: tem outra chave, e foi ligada ao evento da que saiu;
---   - exata: diz a data com mais precisão do que dizia, ou do que o evento diz;
---   - antes: a linha com que o evento dela fica se ela passar para outro. A conhecida não tem uma antiga, e a chave é inventada: leva o
---     id do evento, para não se repetir quando a mesma linha larga mais de um.
+--   - exata: diz a data com mais precisão do que dizia, ou do que o evento diz.
 create function eventos.religar(p_linhas jsonb[]) returns jsonb[]
 language plpgsql volatile set search_path = pg_catalog, pg_temp as $$
 declare r record;
 begin
   for r in
-    select x.i::int as i, md5(c.chave || '|' || e.id) as chave, coalesce(e.inicio::text, e.previsto) as data, md5(lower(e.cidade)) as cidade
+    select x.i::int as i
       from unnest(p_linhas) with ordinality x(l, i) join eventos.cargas c on c.chave = x.l ->> 'chave' join eventos.eventos e on e.id = c.evento_id
-     where length(x.l ->> 'data') > least(length(c.data), length(coalesce(e.inicio::text, e.previsto, '')))
+     where length(x.l ->> 'data') > least(length(coalesce(c.data, '')), length(coalesce(e.inicio::text, e.previsto, '')))
   loop
-    p_linhas[r.i] := p_linhas[r.i] || jsonb_build_object('exata', true, 'antes', jsonb_build_object('chave', r.chave, 'data', r.data, 'cidade', r.cidade));
+    p_linhas[r.i] := p_linhas[r.i] || '{"exata": true}';
   end loop;
-  update eventos.cargas c set data = l ->> 'data', cidade = l ->> 'cidade' from unnest(p_linhas) l
-   where c.chave = l ->> 'chave' and (c.data, c.cidade) is distinct from (l ->> 'data', l ->> 'cidade');
   for r in
     with linhas as (select i::int as i, l ->> 'chave' as chave, l ->> 'sem_ano' as sem_ano, l ->> 'nome' as nome, l ->> 'data' as data, l ->> 'cidade' as cidade
                       from unnest(p_linhas) with ordinality x(l, i) where l is not null),
          antigas as (select c.*, e.cidade as cidade_evento, md5(lower(e.cidade)) as cidade_hoje, coalesce(e.inicio::text, e.previsto) as data_hoje
                        from eventos.cargas c join eventos.eventos e on e.id = c.evento_id
                       where not exists (select 1 from linhas x where x.chave = c.chave))
-    select n.i, n.chave, n.data, n.cidade, c.chave as antiga, jsonb_build_object('chave', c.chave, 'data', c.data_hoje, 'cidade', c.cidade_hoje) as antes,
+    select n.i, n.chave, c.chave as antiga,
            length(n.data) > least(length(coalesce(c.data, '')), length(coalesce(c.data_hoje, ''))) as exata
       from linhas n join antigas c on c.nome = n.nome
      where (n.cidade is null or n.cidade in (c.cidade, c.cidade_hoje) or c.cidade is null and c.cidade_hoje is null)
@@ -213,43 +210,54 @@ begin
               coalesce(n.cidade in (c.cidade, c.cidade_hoje), false) desc, n.data is distinct from c.data_hoje,
               c.chave <> n.sem_ano, n.data, n.chave, c.vez
   loop
-    update eventos.cargas c set chave = r.chave, data = r.data, cidade = r.cidade
+    update eventos.cargas c set chave = r.chave
      where c.chave = r.antiga and not exists (select 1 from eventos.cargas x where x.chave = r.chave);
     if found then
-      p_linhas[r.i] := p_linhas[r.i] || jsonb_build_object('continua', true, 'exata', r.exata, 'antes', r.antes);
+      p_linhas[r.i] := p_linhas[r.i] || jsonb_build_object('continua', true, 'exata', r.exata);
     end if;
   end loop;
   return p_linhas;
 end $$;
 
--- Solta do evento a linha que não é mais dele, e devolve o número dela, para ser carregada de novo como se tivesse acabado de chegar:
+-- Solta do evento a linha que não é mais dele, e devolve o número dela, para ser carregada de novo:
 --   - a que diz outra data que a primeira linha do evento, ou outra cidade que a primeira que diz uma, se o evento também não está na
 --     data e na cidade dela;
 --   - a do evento excluído, a religada que o deixaria repetido, ou a que ficou mais exata que ele, se há em uso um igual a ela que não
---     esteja para mudar. À linha sem cidade serve só o da cidade do evento dela.
-create function eventos.soltar(p_linhas jsonb[], p_itens jsonb[], p_presos bigint[]) returns int[]
+--     esteja para mudar.
+-- Ela já fica ligada a esse igual. À linha sem cidade serve só o da cidade do evento dela, e carregada de novo ela não a diz mais.
+-- p_espera diz se a mais exata que não pôde mudar o evento ainda pode sair dele.
+create function eventos.soltar(p_linhas jsonb[], p_itens jsonb[], p_chaves text[], p_presos bigint[], p_espera boolean) returns int[]
 language plpgsql volatile set search_path = pg_catalog, pg_temp as $$
-declare v_soltas int[] := '{}'; r record;
+declare v_soltas int[] := '{}'; v_outro bigint; v_deixados bigint[] := '{}'; r record;
 begin
   for r in
     with linhas as materialized (
-      select u.i::int as i, c.chave, c.evento_id, c.data, c.cidade, u.l, u.item ->> 'em' as em, first_value(c.data) over w as data_dona,
-             first_value(c.cidade) over (partition by c.evento_id order by c.cidade is null, c.vez) as cidade_dona,
+      select u.i::int as i, u.l, u.l ->> 'chave' as chave, u.l ->> 'data' as data, u.l ->> 'cidade' as cidade, u.item ->> 'em' as em, c.evento_id,
+             first_value(u.l ->> 'data') over (partition by c.evento_id order by c.vez) as data_dona,
+             first_value(u.l ->> 'cidade') over (partition by c.evento_id order by u.l ->> 'cidade' is null, c.vez) as cidade_dona,
              e.cidade as cidade_evento, e.excluido_em is null as em_uso, coalesce(e.inicio::text, e.previsto) as data_hoje, md5(lower(e.cidade)) as cidade_hoje
-        from unnest(p_linhas, p_itens) with ordinality u(l, item, i) join eventos.cargas c on c.chave = u.l ->> 'chave' join eventos.eventos e on e.id = c.evento_id
-      window w as (partition by c.evento_id order by c.vez))
-    select x.i, x.chave, x.em, x.l -> 'antes' as antes from linhas x
-     where x.em_uso and (x.data is distinct from x.data_dona or x.cidade <> x.cidade_dona) and (x.data is distinct from x.data_hoje or x.cidade <> x.cidade_hoje)
-        or (x.em = 'excluido' or x.em = 'repetido' and x.l ? 'antes' or (x.l ->> 'exata')::boolean)
-           and (select a.p_em_uso and a.p_id <> x.evento_id and a.p_id <> all (p_presos)
-                  from eventos.achar_igual(jsonb_build_object('cidade', x.cidade_evento) || (x.l -> 'dados')) a)
-     order by x.i
+        from unnest(p_linhas, p_itens) with ordinality u(l, item, i) join eventos.cargas c on c.chave = u.l ->> 'chave' join eventos.eventos e on e.id = c.evento_id),
+    vistas as (
+      select x.*, coalesce(x.em_uso and (x.data is distinct from x.data_dona or x.cidade <> x.cidade_dona)
+                           and (x.data is distinct from x.data_hoje or x.cidade <> x.cidade_hoje), false) as separa from linhas x)
+    select x.* from vistas x where x.separa or x.em = 'excluido' or x.em = 'repetido' and x.l ? 'continua' or (x.l ->> 'exata')::boolean
+     order by x.separa, x.cidade is null, x.chave
   loop
-    -- o evento em uso fica com a linha de antes, que não está no arquivo, e a resposta o mostra. Se ele já a tem, é a da outra vez
-    if r.em <> 'excluido' and r.antes is not null and not exists (select 1 from eventos.cargas c where c.chave = r.antes ->> 'chave') then
-      update eventos.cargas c set chave = r.antes ->> 'chave', data = r.antes ->> 'data', cidade = r.antes ->> 'cidade' where c.chave = r.chave;
-    else
-      delete from eventos.cargas c where c.chave = r.chave;
+    v_outro := (select a.p_id from eventos.achar_igual(jsonb_build_object('cidade', r.cidade_evento) || (r.l -> 'dados')) a
+                 where a.p_em_uso and a.p_id <> r.evento_id and a.p_id <> all (p_presos));
+    -- enquanto uma linha sai do evento, ou espera para sair, as outras dele não se comparam com ela
+    if not r.separa and (v_outro is not null or p_espera and (r.l ->> 'exata')::boolean and r.em = 'repetido') then
+      v_deixados := v_deixados || r.evento_id;
+    end if;
+    continue when v_outro is null and (not r.separa or r.evento_id = any (v_deixados));
+    -- O evento que fica sem linha no arquivo guarda uma, para a resposta o mostrar. Sem o nome, nenhuma linha nova continua nele: seria
+    -- outra edição. A chave leva o id dele, e não está em arquivo nenhum.
+    delete from eventos.cargas c where c.chave = r.chave and exists (select 1 from eventos.cargas k where k.evento_id = c.evento_id and k.chave <> c.chave);
+    update eventos.cargas c set nome = '', chave = case when c.chave = r.chave then md5(c.chave || '|' || c.evento_id) else c.chave end
+     where c.evento_id = r.evento_id
+       and not exists (select 1 from eventos.cargas k where k.evento_id = c.evento_id and k.chave <> r.chave and k.chave = any (p_chaves));
+    if v_outro is not null then
+      insert into eventos.cargas (chave, evento_id, nome, data, cidade) values (r.chave, v_outro, r.l ->> 'nome', r.data, r.cidade);
     end if;
     v_soltas := v_soltas || r.i;
   end loop;
@@ -258,8 +266,9 @@ end $$;
 
 -- Uma linha já lida. Devolve o evento dela e o que aconteceu: novo, atualizado, igual, mantido (o arquivo traz outro valor, e vale o
 -- do banco), excluido ou repetido (mudar o evento o deixaria igual a outro, então ele fica como está). p_ficou são os campos em que
--- vale o do banco. p_chaves são as linhas do arquivo, e p_presos os eventos que querem mudar e não podem.
-create function eventos.carregar_um(p_linha jsonb, p_chaves text[], p_presos bigint[], out p_id bigint, out p_resultado text, out p_ficou text[])
+-- vale o do banco. p_chaves são as linhas do arquivo, p_presos os eventos que querem mudar e não podem, e p_espera diz se o evento
+-- igual a uma linha ainda pode nascer nesta carga.
+create function eventos.carregar_um(p_linha jsonb, p_chaves text[], p_presos bigint[], p_espera boolean, out p_id bigint, out p_resultado text, out p_ficou text[])
 language plpgsql volatile set search_path = pg_catalog, pg_temp as $$
 declare
   v_dados jsonb := p_linha -> 'dados'; v_vazio constant text := md5('[]'); v_vez bigint; v_dona boolean; v_mudam text[]; v_livres text[]; v_pessoa text[];
@@ -314,13 +323,6 @@ begin
     return;
   end if;
 
-  -- a linha ficou mais exata que o evento, e há em uso outro igual a ela: nada dela entra neste, e a soltar a passa para o outro
-  if (p_linha ->> 'exata')::boolean
-     and (select a.p_em_uso and a.p_id <> v.id from eventos.achar_igual(jsonb_build_object('cidade', v.cidade) || v_dados) a) then
-    p_resultado := 'repetido';
-    return;
-  end if;
-
   v_dona := not exists (select 1 from eventos.cargas c where c.evento_id = p_id and c.vez < v_vez and c.chave = any (p_chaves));
   v_pessoa := array(select jsonb_object_keys(m.campos) from eventos.mudancas m where m.evento_id = p_id and m.por is not null);
   v_mudam := eventos.grupos_que_mudam(v_atual, v_dados);
@@ -345,6 +347,13 @@ begin
   v_depois := eventos.com_carga(v_atual, (select coalesce(jsonb_object_agg(d.key, d.value), '{}') from jsonb_each(v_dados) d where d.key = any (v_livres)),
                                 array(select m from unnest(v_mudam) m where m = any (v_livres)));
   p_ficou := array(select d.key from jsonb_each(eventos.com_carga(v_atual, v_dados, v_mudam)) d where d.value <> v_depois -> d.key order by d.key);
+  -- A linha mais exata que o evento, em que uma pessoa prendeu outra data ou outra cidade. Nada dela entra nele se há outro igual a ela
+  -- em uso, ou se ele ainda pode nascer nesta carga: a soltar a passa para o outro.
+  if (p_linha ->> 'exata')::boolean and p_ficou && '{inicio,previsto,cidade}'::text[]
+     and (p_espera or (select a.p_em_uso and a.p_id <> v.id from eventos.achar_igual(jsonb_build_object('cidade', v.cidade) || v_dados) a)) then
+    p_resultado := 'repetido';
+    return;
+  end if;
   if v_depois = v_atual then
     p_resultado := 'mantido';
     return;
@@ -383,6 +392,7 @@ declare
   -- por número de linha: a linha lida, a chave dela e o resultado
   v_lidas jsonb[]; v_chaves text[] := '{}'; v_itens jsonb[];
   v_fila int[]; v_resto int[]; v_repetidas int[] := '{}'; v_soltas int[]; v_presos bigint[];
+  v_fase int := 1;  -- 1: todas entram; 2: as linhas de um mesmo evento se separam; 3: a que esperava um igual a ela fica com o que tem
 begin
   if jsonb_typeof(p_eventos) is distinct from 'array' then
     raise exception 'eventos: p_eventos tem de ser uma lista' using errcode = '22P02';
@@ -421,8 +431,9 @@ begin
         v_repetidas := '{}';
         foreach i in array v_fila loop
           begin
-            select * into r from eventos.carregar_um(v_lidas[i], v_chaves, v_presos);
-            v_itens[i] := jsonb_build_object('em', r.p_resultado, 'id', r.p_id)
+            select * into r from eventos.carregar_um(v_lidas[i], v_chaves, v_presos, v_fase < 3);
+            v_itens[i] := jsonb_build_object('em', case when r.p_resultado in ('igual', 'mantido') and v_itens[i] @> jsonb_build_object('em', 'atualizado', 'id', r.p_id)
+                                                     then 'atualizado' else r.p_resultado end, 'id', r.p_id)  -- já tinha mudado o evento nesta carga
                           || case when r.p_ficou <> '{}' then jsonb_build_object('ficou', r.p_ficou) else '{}' end;
             if r.p_resultado = 'repetido' then
               v_repetidas := v_repetidas || i;
@@ -436,16 +447,28 @@ begin
         v_fila := v_repetidas;
       end loop;
       v_presos := array(select c.evento_id from unnest(v_repetidas) u(i) join eventos.cargas c on c.chave = v_chaves[u.i]);
-      v_soltas := eventos.soltar(v_lidas, v_itens, v_presos);
-      exit when v_resto || v_soltas = '{}';
+      v_soltas := eventos.soltar(v_lidas, v_itens, v_chaves, v_presos, v_fase = 1);
+      if v_resto || v_soltas = '{}' then
+        exit when v_repetidas = '{}' or v_fase = 3;
+        v_fase := v_fase + 1;
+        v_fila := v_repetidas;
+        continue;
+      end if;
       foreach i in array v_soltas loop
-        v_lidas[i] := v_lidas[i] - '{antes,exata,continua}'::text[];
+        v_lidas[i] := v_lidas[i] - '{exata,continua}'::text[];
       end loop;
+      -- as outras linhas do evento que uma deixou também voltam: a primeira delas passa a mudá-lo
       v_fila := array(select u.i from unnest(v_repetidas) with ordinality u(i, o) where u.i <> all (v_soltas) order by u.o)
                 || array(select s.i from generate_subscripts(v_chaves, 1) s(i) left join eventos.cargas c on c.chave = v_chaves[s.i]
-                          where s.i = any (v_resto || v_soltas) order by c.vez, v_lidas[s.i] ->> 'cidade' is null, v_lidas[s.i] ->> 'data', v_chaves[s.i]);
+                          where s.i = any (v_resto || v_soltas) or v_itens[s.i] ? 'ficou'
+                                and c.evento_id in (select (v_itens[k.i] ->> 'id')::bigint from unnest(v_soltas) k(i))
+                          order by c.vez, v_lidas[s.i] ->> 'cidade' is null, v_lidas[s.i] ->> 'data', v_chaves[s.i]);
       v_resto := '{}';
     end loop;
+    -- a mais exata que ficou esperando guarda a data que dizia: na carga seguinte ela ainda é a mais exata
+    update eventos.cargas c set nome = u.l ->> 'nome', data = u.l ->> 'data', cidade = u.l ->> 'cidade' from unnest(v_lidas, v_itens) u(l, item)
+     where c.chave = u.l ->> 'chave' and (c.nome, c.data, c.cidade) is distinct from (u.l ->> 'nome', u.l ->> 'data', u.l ->> 'cidade')
+       and ((u.l ->> 'exata')::boolean and u.item ->> 'em' = 'repetido') is not true;
     -- a linha que saiu do arquivo, e deixou outra no evento, perde a vez: se voltar, não tira dela o evento
     for r in select c.chave from eventos.cargas c
                join (select k.evento_id, max(k.vez) as ultima from eventos.cargas k where k.chave = any (v_chaves) group by k.evento_id) d on d.evento_id = c.evento_id
@@ -477,8 +500,8 @@ revoke all on function eventos.com_carga(jsonb, jsonb, text[]) from public, anon
 revoke all on function eventos.ler_linha(jsonb) from public, anon, authenticated, service_role;
 revoke all on function eventos.achar_igual(jsonb) from public, anon, authenticated, service_role;
 revoke all on function eventos.religar(jsonb[]) from public, anon, authenticated, service_role;
-revoke all on function eventos.soltar(jsonb[], jsonb[], bigint[]) from public, anon, authenticated, service_role;
-revoke all on function eventos.carregar_um(jsonb, text[], bigint[]) from public, anon, authenticated, service_role;
+revoke all on function eventos.soltar(jsonb[], jsonb[], text[], bigint[], boolean) from public, anon, authenticated, service_role;
+revoke all on function eventos.carregar_um(jsonb, text[], bigint[], boolean) from public, anon, authenticated, service_role;
 revoke all on function eventos.carregar_eventos(jsonb, boolean) from public, anon, authenticated, service_role;
 grant usage on schema eventos to service_role;
 grant execute on function eventos.carregar_eventos(jsonb, boolean) to service_role;
