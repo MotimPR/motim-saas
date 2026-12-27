@@ -98,7 +98,7 @@ do $c$ declare f text := ''; e bigint; p jsonb; c jsonb; t bigint; begin perform
   p := teste.pega(); t := (p ->> 'tarefa')::bigint;
   f := f || teste.v(teste.cod('coleta_robo', format('select coleta_interno.abrir_chamada(%s, %L, 1)', t, gen_random_uuid())) = '42501', 'abriu com token errado');
   c := teste.abre(p);
-  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.10)$q$, c ->> 'chamada', gen_random_uuid())) = '42501', 'fechou com token errado');
+  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.10, '[]', false)$q$, c ->> 'chamada', gen_random_uuid())) = '42501', 'fechou com token errado');
   f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.registrar_envio(%s, %L, 'ext-9')$q$, c ->> 'chamada', gen_random_uuid())) = '42501', 'registrou envio com token errado');
   f := f || teste.v(teste.cod('coleta_robo', format('select coleta_interno.devolver(%s, %L, 0)', t, gen_random_uuid())) = '42501', 'devolveu com token errado');
   f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.dividir_tarefa(%s, %L, '[{"de":"2026-01-01","ate":"2026-06-30"},{"de":"2026-07-01","ate":"2026-12-31"}]')$q$, t, gen_random_uuid())) = '42501', 'dividiu com token errado');
@@ -273,12 +273,12 @@ exception when others then perform teste.anota('c6', 'erro: ' || sqlerrm); end $
 do $c$ declare f text := ''; e bigint; p jsonb; c jsonb; s text; begin perform teste.zera();
   e := teste.estudo(1, 3);
   p := teste.pega(); c := teste.abre(p);
-  s := format('select coleta_interno.fechar_chamada(%s, %L, ''ok'', %%s)', c ->> 'chamada', p ->> 'token');
+  s := format('select coleta_interno.fechar_chamada(%s, %L, ''ok'', %%s, ''[]'', false)', c ->> 'chamada', p ->> 'token');
   f := f || teste.v(teste.cod('coleta_robo', format(s, '''NaN''')) = '22023', 'aceitou custo NaN');
   f := f || teste.v(teste.cod('coleta_robo', format(s, '-0.01')) = '22023', 'aceitou custo negativo');
   f := f || teste.v(teste.cod('coleta_robo', format(s, 'null')) = '22023', 'aceitou custo nulo');
   f := f || teste.v(teste.cod('coleta_robo', format(s, '100.01')) = '22023', 'aceitou custo acima de 100');
-  f := f || teste.v(teste.cod('coleta_robo', format('select coleta_interno.fechar_chamada(%s, %L, ''talvez'', 0.10)', c ->> 'chamada', p ->> 'token')) = '22023', 'aceitou resultado inventado');
+  f := f || teste.v(teste.cod('coleta_robo', format('select coleta_interno.fechar_chamada(%s, %L, ''talvez'', 0.10, ''[]'', false)', c ->> 'chamada', p ->> 'token')) = '22023', 'aceitou resultado inventado');
   f := f || teste.v((select situacao from coleta.chamadas) = 'aberta' and teste.gasto() = 0.20, 'a chamada não seguiu aberta com a reserva');
   f := f || teste.v(teste.cod('postgres', $q$update coleta.chamadas set situacao = 'ok', custo_usd = 'NaN', fechada_em = now()$q$) = '23514', 'a tabela aceitou custo NaN');
   f := f || teste.v(teste.cod('postgres', $q$update coleta.chamadas set reserva_usd = 'NaN'$q$) = '23514', 'a tabela aceitou reserva NaN');
@@ -385,7 +385,7 @@ do $c$ declare f text := ''; e bigint; p1 jsonb; p2 jsonb; c2 jsonb; t bigint; b
   f := f || teste.v(teste.cod('coleta_robo', format('select coleta_interno.devolver(%s, %L, 0)', t, p1 ->> 'token')) = '42501', 'o token antigo devolveu a tarefa');
   f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.dividir_tarefa(%s, %L, '[{"de":"2026-01-01","ate":"2026-06-30"},{"de":"2026-07-01","ate":"2026-12-31"}]')$q$, t, p1 ->> 'token')) = '42501', 'o token antigo dividiu a tarefa');
   c2 := teste.abre(p2);
-  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.10)$q$, c2 ->> 'chamada', p1 ->> 'token')) = '42501', 'o token antigo fechou a chamada do robô novo');
+  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.10, '[]', false)$q$, c2 ->> 'chamada', p1 ->> 'token')) = '42501', 'o token antigo fechou a chamada do robô novo');
   f := f || teste.v(not exists (select 1 from coleta.chamadas where situacao <> 'aberta') and (select count(*) from coleta.chamadas) = 1, 'sobrou efeito do token antigo');
   perform teste.anota('d4', f);
 exception when others then perform teste.anota('d4', 'erro: ' || sqlerrm); end $c$;
@@ -415,7 +415,7 @@ do $c$ declare f text := ''; e bigint; p1 jsonb; p2 jsonb; c1 jsonb; c2 jsonb; j
                     'quem retomou não recebeu a mesma chamada com o id: ' || c2::text);
   f := f || teste.v((select count(*) from coleta.chamadas) = 1 and teste.gasto() = 0.36 and (select perdidas from coleta.tarefas where id = t) = 0,
                     'a retomada reservou de novo ou contou perda');
-  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.18)$q$, c1 ->> 'chamada', p1 ->> 'token')) = '42501', 'o robô antigo fechou a chamada retomada');
+  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.18, '[]', false)$q$, c1 ->> 'chamada', p1 ->> 'token')) = '42501', 'o robô antigo fechou a chamada retomada');
   j := teste.fecha(p2, c2, 'ok', 0.18, teste.itens(5), false);
   f := f || teste.v(j ->> 'desfecho' = 'lido' and teste.gasto() = 0.18 and (select achados from coleta.tarefas where id = t) = 5, 'o fechamento da retomada: ' || j::text);
   f := f || teste.v((select count(*) from coleta.chamadas) = 1, 'o estudo inteiro devia ter uma chamada só');
@@ -644,13 +644,7 @@ exception when others then perform teste.anota('g3', 'erro: ' || sqlerrm); end $
 
 -- g4: a mesma matéria achada por duas marcas é uma matéria só, ligada às duas
 do $c$ declare f text := ''; e bigint; j jsonb; r0 record; r1 record; m smallint[]; begin perform teste.zera();
-  perform teste.sou('pede@motim.cc');
-  e := coleta.pedir_estudo('por_nome', 'Duas marcas', '2026-01-01', '2026-12-31', '["Marca Alfa", "Marca Beta"]',
-    '[{"marca": 0, "termo": "marca alfa", "tipo": "nome", "busca": "noticias", "janelas": "unica", "paginas": 1},
-      {"marca": 1, "termo": "marca beta", "tipo": "nome", "busca": "noticias", "janelas": "unica", "paginas": 1}]');
-  j := coleta.planejar(e);
-  perform teste.sou('aprova@motim.cc'); perform coleta.aprovar(e, (j ->> 'estimativa')::bigint, 1.60);
-  perform teste.sou('pede@motim.cc'); perform coleta.iniciar(e); perform teste.dono();
+  e := teste.duas_marcas();
   j := teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "As duas marcas juntas", "url": "https://jornala.example/m1?utm_source=a"},
                                            {"veiculo": "Jornal B", "titulo": "Só a Alfa", "url": "https://jornalb.example/m2"}]');
   j := teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "As duas marcas juntas (atualizada)", "url": "http://www.jornala.example/m1/"}]');
@@ -684,9 +678,9 @@ exception when others then perform teste.anota('g5', 'erro: ' || sqlerrm); end $
 do $c$ declare f text := ''; e bigint; p jsonb; c jsonb; begin perform teste.zera();
   e := teste.estudo(1, 1);
   p := teste.pega(); c := teste.abre(p);
-  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Boa"}, {"veiculo": "Jornal B", "titulo": " "}]')$q$, c ->> 'chamada', p ->> 'token')) = '22023',
+  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Boa"}, {"veiculo": "Jornal B", "titulo": " "}]', false)$q$, c ->> 'chamada', p ->> 'token')) = '22023',
                     'aceitou item sem título');
-  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.10, '{"veiculo": "Jornal A"}')$q$, c ->> 'chamada', p ->> 'token')) = '22023',
+  f := f || teste.v(teste.cod('coleta_robo', format($q$select coleta_interno.fechar_chamada(%s, %L, 'ok', 0.10, '{"veiculo": "Jornal A"}', false)$q$, c ->> 'chamada', p ->> 'token')) = '22023',
                     'aceitou itens que não são lista');
   f := f || teste.v(not exists (select 1 from coleta.achados) and (select situacao from coleta.chamadas) = 'aberta', 'sobrou gravação do fechamento recusado');
   perform teste.anota('g6', f);
@@ -1129,7 +1123,7 @@ do $c$ declare f text := ''; a bigint; b bigint; e bigint; s bigint; p jsonb; c 
   for x in select * from (values ('pede@motim.cc', format('select coleta.planejar(%s)', a)), ('aprova@motim.cc', format('select coleta.aprovar(%s, %s, 0.80)', a, s)),
       ('pede@motim.cc', format('select coleta.iniciar(%s)', b)), ('pede@motim.cc', format('select coleta.cancelar(%s)', b)),
       ('coleta_robo', $q$select coleta_interno.pegar('robo-2', 1)$q$), ('coleta_robo', format('select coleta_interno.abrir_chamada(%s, %L, 1)', p ->> 'tarefa', p ->> 'token')),
-      ('coleta_robo', format('select coleta_interno.fechar_chamada(%s, %L, %L, 0.10)', c ->> 'chamada', p ->> 'token', 'ok'))) v(quem, q) loop
+      ('coleta_robo', format('select coleta_interno.fechar_chamada(%s, %L, %L, 0.10, %L, false)', c ->> 'chamada', p ->> 'token', 'ok', '[]'))) v(quem, q) loop
     f := f || teste.v(teste.msg(x.quem, x.q) like 'P0002 coleta: falta a linha de coleta.config%', x.q || ': ' || coalesce(teste.msg(x.quem, x.q), 'passou'));
   end loop;
   f := f || teste.v(teste.cod('pede@motim.cc', format('select coleta.parar(%s)', e)) is null, 'parar deu erro sem a config');
@@ -1549,5 +1543,164 @@ do $c$ declare f text := ''; p1 jsonb; p2 jsonb; c1 jsonb; c2 jsonb; j jsonb; t 
   f := f || teste.v(t.prazo > clock_timestamp() + interval '9 minutes', format('prazo em %s', t.prazo - clock_timestamp()));
   perform teste.anota('r19', f);
 exception when others then perform teste.anota('r19', 'erro: ' || sqlerrm); end $c$;
+
+-- S. O que a revisão da PR achou
+
+-- s1: "ok" sem dizer se há mais páginas, ou sem a lista de matérias, é recusado: não pode sair como leitura completa nem como zero confirmado
+do $c$ declare f text := ''; p jsonb; c jsonb; s text; x text; begin perform teste.zera(); perform teste.estudo(1, 3);
+  p := teste.pega(); c := teste.abre(p); s := format('select coleta_interno.fechar_chamada(%s, %L, %%L, 0.10%%s)', c ->> 'chamada', p ->> 'token');
+  foreach x in array array[', ''[]'', null', ', null, false', ', ''[]''', ''] loop
+    f := f || teste.v(teste.msg('coleta_robo', format(s, 'ok', x)) like '22023%sem a lista%', 'aceitou ok com' || x || ': ' || coalesce(teste.fim(), '?'));
+  end loop;
+  f := f || teste.v((select situacao from coleta.chamadas) = 'aberta', 'a recusa mexeu na busca');
+  x := teste.msg('coleta_robo', format(s, 'falhou', ''));
+  f := f || teste.v(x is null and (select falhas from coleta.tarefas) = 1, 'a falha não precisa da lista: ' || coalesce(x, 'sem erro'));
+  perform teste.anota('s1', f);
+exception when others then perform teste.anota('s1', 'erro: ' || sqlerrm); end $c$;
+
+-- s2: quando a tarefa encerra lida ou vazia, a resposta diz se a leitura foi cortada; a última página permitida encerra, e aí não dá para dividir;
+--     antes dela, dá
+do $c$ declare f text := ''; p jsonb; c jsonb; j jsonb; k text; p2 jsonb; c2 jsonb; metades text := '[{"de":"2026-01-01","ate":"2026-06-30"},{"de":"2026-07-01","ate":"2026-12-31"}]'; begin
+  perform teste.zera(); perform teste.estudo(1, 2); p := teste.pega(); c := teste.abre(p);
+  j := teste.fecha(p, c, 'ok', 0.10, teste.itens(2), true); c := teste.abre(p); j := teste.fecha(p, c, 'ok', 0.10, teste.itens(2, 'Outra'), true);
+  k := teste.cod('coleta_robo', format('select coleta_interno.dividir_tarefa(%s, %L, %L)', p ->> 'tarefa', p ->> 'token', metades));
+  f := f || teste.v((j -> 'cortada')::boolean and j ->> 'efeito' = 'encerrada' and k = '42501', format('bateu no limite: %s, dividir deu %s', j, k));
+  perform teste.zera(); perform teste.estudo(1, 2); p := teste.pega(); c := teste.abre(p); j := teste.fecha(p, c, 'ok', 0.10, teste.itens(2), true);
+  k := teste.cod('coleta_robo', format('select coleta_interno.dividir_tarefa(%s, %L, %L)', p ->> 'tarefa', p ->> 'token', metades));
+  f := f || teste.v(k is null and (select count(*) from coleta.tarefas where mae_id is not null) = 2, 'antes da última página não dividiu: ' || coalesce(k, 'sem filhas'));
+  perform teste.zera(); perform teste.estudo(1, 2); j := teste.volta('robo-1', 'ok', 0.10, teste.itens(2), false);
+  f := f || teste.v((j -> 'cortada') = 'false', 'a leitura inteira: ' || j::text);
+  -- vazia até o fim: sem mais páginas, inteira; com o fornecedor dizendo que há mais, cortada
+  foreach k in array array['false', 'true'] loop
+    perform teste.zera(); perform teste.estudo(1, 2); update coleta.config set vazias_max = 1; p := teste.pega();
+    for i in 1 .. 2 loop c := teste.abre(p); j := teste.fecha(p, c, 'ok', 0.10, '[]', k::boolean); end loop;
+    f := f || teste.v(j ->> 'efeito' = 'encerrada' and j ->> 'cortada' = k, format('vazia, há mais = %s: %s', k, j));
+  end loop;
+  -- a página que a resposta atrasada já leu, com mais adiante e no limite
+  perform teste.zera(); perform teste.estudo(1, 1); p := teste.pega('robo-1'); c := teste.abre(p); perform teste.vence(1);
+  p2 := teste.pega('robo-2'); c2 := teste.abre(p2); perform teste.fecha(p, c, 'ok', 0.10, teste.itens(2), true); j := teste.fecha(p2, c2, 'falhou', 0);
+  f := f || teste.v(j ->> 'efeito' = 'encerrada' and (j -> 'cortada')::boolean, 'a aproveitada: ' || j::text);
+  perform teste.anota('s2', f);
+exception when others then perform teste.anota('s2', 'erro: ' || sqlerrm); end $c$;
+
+-- s3: a matéria que chegou uma vez com link e outra sem ele, com outro título, vira uma só quando o link aparece com esse título. Fica a do link,
+--     com o que só a outra sabia, e a tarefa já lida passa a contar uma
+do $c$ declare f text := ''; r record; t record; v bigint; m text; begin perform teste.zera(); perform teste.estudo(2, 1);
+  perform teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Marca abre fábrica (atualizada)", "url": "https://jornala.example/m1"},
+    {"veiculo": "Jornal A", "titulo": "Marca abre fábrica", "publicado_em": "2026-05-10", "data_texto": "há 2 dias"}, {"veiculo": "Jornal Z", "titulo": "Outra"}]');
+  f := f || teste.v((select achados from coleta.tarefas where id = 1) = 3, 'o caso não montou');
+  update coleta.achados set conferida_a_mao = true, resumo = 'Resumo.' where titulo = 'Marca abre fábrica';
+  perform teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Marca abre fábrica", "url": "https://jornala.example/m1"}]');
+  select count(*) as n, min(titulo) as titulo, min(publicado_em) as dia, min(data_texto) as texto, bool_and(conferida_a_mao) as conferida, min(resumo) as resumo,
+         min(primeira_chamada) as primeira into t from coleta.achados where veiculo = 'Jornal A';
+  f := f || teste.v(t.n = 1 and t.titulo like '%(atualizada)' and t.dia = '2026-05-10' and t.texto = 'há 2 dias' and t.conferida and t.resumo = 'Resumo.' and t.primeira = 1, 'a que ficou: ' || to_jsonb(t)::text);
+  f := f || teste.v((select count(*) from coleta.achado_ocorrencias) = 4 and (select array_agg(achados order by id) from coleta.tarefas) = array[2, 1],
+                    'as ocorrências ou a contagem das tarefas: ' || (select array_agg(achados order by id)::text from coleta.tarefas));
+  perform teste.sou('le@motim.cc'); select * into r from coleta.resultado(1) x where x.marca_ordem = 0; perform teste.dono();
+  f := f || teste.v(r.materias = 2 and r.sem_link = 1, 'o resultado: ' || to_jsonb(r)::text);
+  -- na ordem inversa, o link chega com os dois títulos antes de ela voltar sem link: também é uma só
+  perform teste.zera(); perform teste.estudo(1, 1);
+  perform teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Dois", "url": "https://jornala.example/m1"}, {"veiculo": "Jornal A", "titulo": "Um", "url": "https://jornala.example/m1"},
+    {"veiculo": "Jornal A", "titulo": "Um"}]');
+  f := f || teste.v((select count(*) = 1 and bool_and(url is not null) from coleta.achados), 'na ordem inversa: ' || (select jsonb_agg(to_jsonb(h) - 'impressao')::text from coleta.achados h));
+  -- duas marcas, uma versão para cada. A que sai era de fora do período, e a que fica, sem data até aqui, sai da contagem das duas marcas
+  perform teste.zera(); v := teste.duas_marcas();
+  perform teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Um", "url": "https://jornala.example/m1"}, {"veiculo": "Jornal B", "titulo": "Da Alfa", "publicado_em": "2026-05-10"}]');
+  perform teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Dois", "publicado_em": "2019-05-10"}, {"veiculo": "Jornal A", "titulo": "Dois", "url": "https://jornala.example/m1"}]');
+  perform teste.sou('le@motim.cc');
+  select string_agg(format('%s: %s matérias, %s fora, %s sem link, completo %s', x.marca_ordem, x.materias, x.fora_da_janela, x.sem_link, x.completo), '; ' order by x.marca_ordem) into m from coleta.resultado(v) x;
+  perform teste.dono();
+  f := f || teste.v(m = '0: 1 matérias, 1 fora, 1 sem link, completo t; 1: 0 matérias, 1 fora, 0 sem link, completo t', 'as duas marcas: ' || m);
+  f := f || teste.v((select array_agg(achados order by id) from coleta.tarefas) = array[2, 1] and (select count(*) from coleta.achados) = 2, 'a contagem das tarefas das duas marcas: ' || (select array_agg(achados order by id)::text from coleta.tarefas));
+  -- a que saiu era de fora do período, tudo numa resposta só
+  perform teste.zera(); perform teste.estudo(1, 1);
+  perform teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Um", "url": "https://jornala.example/m1"}, {"veiculo": "Jornal A", "titulo": "Dois", "publicado_em": "2019-05-10"},
+    {"veiculo": "Jornal A", "titulo": "Dois", "url": "https://jornala.example/m1"}]');
+  f := f || teste.v((select count(*) = 1 and bool_and(fora_da_janela and publicado_em = '2019-05-10') from coleta.achados), 'a de fora: ' || (select jsonb_agg(to_jsonb(h) - 'impressao')::text from coleta.achados h));
+  -- o mesmo título em outra data não é a mesma matéria, mesmo quando o link volta sem data
+  perform teste.zera(); perform teste.estudo(1, 1);
+  perform teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Editorial", "publicado_em": "2026-03-01", "url": "https://jornala.example/marco"},
+    {"veiculo": "Jornal A", "titulo": "Editorial", "publicado_em": "2026-05-10"}, {"veiculo": "Jornal A", "titulo": "Editorial", "url": "https://jornala.example/marco"}]');
+  f := f || teste.v((select count(*) from coleta.achados) = 2, 'o editorial de maio sumiu no de março');
+  perform teste.anota('s3', f);
+exception when others then perform teste.anota('s3', 'erro: ' || sqlerrm); end $c$;
+
+-- s4: duas matérias do período com o mesmo título e datas conhecidas e diferentes são duas, com link ou sem, em qualquer ordem, e cada uma guarda o que é dela
+do $c$ declare f text := ''; r record; par jsonb; a jsonb := '{"veiculo": "Jornal A", "titulo": "Editorial", "publicado_em": "2026-03-01"}';
+  b jsonb := '{"veiculo": "Jornal A", "titulo": "Editorial", "publicado_em": "2026-05-10"}'; link jsonb := '{"url": "https://jornala.example/maio/editorial"}'; begin
+  foreach par in array array[jsonb_build_array(a, b || link), jsonb_build_array(b || link, a), jsonb_build_array(a, b), jsonb_build_array(b, a)] loop
+    perform teste.zera(); perform teste.estudo(1, 1); perform teste.volta('robo-1', 'ok', 0.10, par || par);
+    perform teste.sou('le@motim.cc'); select * into r from coleta.resultado(1) x where x.marca_ordem = 0; perform teste.dono();
+    f := f || teste.v(r.materias = 2 and not exists (select 1 from coleta.achados where url is not null and publicado_em <> '2026-05-10'),
+                      format('contou %s; gravado: %s', r.materias, (select jsonb_agg(jsonb_build_array(publicado_em, url)) from coleta.achados)));
+  end loop;
+  perform teste.anota('s4', f);
+exception when others then perform teste.anota('s4', 'erro: ' || sqlerrm); end $c$;
+
+-- s5: o endereço do buscador com usuário na frente, ou com ponto no fim do site, não entra como link; o de um jornal que só cita o buscador entra
+do $c$ declare f text := ''; begin perform teste.zera(); perform teste.estudo(1, 1);
+  perform teste.volta('robo-1', 'ok', 0.10, '[{"veiculo": "Jornal A", "titulo": "Um", "url": "https://x@www.google.com/url?q=abc"}, {"veiculo": "Jornal B", "titulo": "Dois", "url": "https://www.google.com./url?q=def"},
+    {"veiculo": "Jornal C", "titulo": "Três", "url": "https://www.google.com@jornalc.example/m"}, {"veiculo": "Jornal D", "titulo": "Quatro", "url": "https://jornald.example/a@www.google.com/m"}]');
+  f := f || teste.v((select array_agg(url is not null order by id) from coleta.achados) = array[false, false, true, true], 'os links: ' || (select string_agg(coalesce(url_canonica, '-'), ' ' order by id) from coleta.achados));
+  perform teste.anota('s5', f);
+exception when others then perform teste.anota('s5', 'erro: ' || sqlerrm); end $c$;
+
+-- s6: veículo ou título que só tem caractere invisível é item sem veículo ou sem título, como no g6
+do $c$ declare f text := ''; p jsonb; c jsonb; x jsonb; begin perform teste.zera(); perform teste.estudo(1, 1); p := teste.pega(); c := teste.abre(p);
+  foreach x in array array[jsonb_build_object('veiculo', 'Jornal A', 'titulo', chr(8203) || ' ' || chr(173)), jsonb_build_object('veiculo', chr(65279), 'titulo', 'Um')] loop
+    f := f || teste.v(teste.cod('coleta_robo', format('select coleta_interno.fechar_chamada(%s, %L, %L, 0.10, %L, false)', c ->> 'chamada', p ->> 'token', 'ok', jsonb_build_array(x))) = '22023', 'aceitou ' || x::text);
+  end loop;
+  perform teste.anota('s6', f);
+exception when others then perform teste.anota('s6', 'erro: ' || sqlerrm); end $c$;
+
+-- s7: data com hora vale pelo dia escrito nela (a de 2019 não conta no período); o que não é data vira "sem data" e não derruba a resposta
+do $c$ declare f text := ''; v date[]; begin perform teste.zera(); perform teste.estudo(1, 1);
+  perform teste.volta('robo-1', 'ok', 0.10, (select jsonb_agg(jsonb_build_object('veiculo', 'Jornal ' || o, 'titulo', 'Um', 'publicado_em', x) order by o)
+    from unnest(array['2019-05-10T12:00:00Z', '2026-05-10 23:30', '2026-05-10T00:00:00-03:00', ' 2026-05-10 ', '2026-02-30T10:00:00Z', '2026-05-10 e pouco', '10/05/2026']) with ordinality u(x, o)));
+  select array_agg(publicado_em order by id) into v from coleta.achados;
+  f := f || teste.v(v = array['2019-05-10', '2026-05-10', '2026-05-10', '2026-05-10', null, null, null]::date[], 'as datas: ' || v::text);
+  f := f || teste.v((select array_agg(id) from coleta.achados where fora_da_janela) = array[1::bigint], 'só a de 2019 é de fora do período');
+  perform teste.anota('s7', f);
+exception when others then perform teste.anota('s7', 'erro: ' || sqlerrm); end $c$;
+
+-- s8: o robô de verdade entra com o próprio papel, sem set role: o evento dele também não sai com o nome da conta que ele escreveu na sessão
+do $c$ declare f text := ''; p jsonb; c jsonb; begin perform teste.zera(); perform teste.estudo(1, 1);
+  perform set_config('session_authorization', 'coleta_robo', true);
+  perform set_config('request.jwt.claims', '{"sub": "00000000-0000-4000-8000-000000000001"}', true);
+  select x into p from coleta_interno.pegar('robo-1', 1) x limit 1;
+  c := coleta_interno.abrir_chamada((p ->> 'tarefa')::bigint, (p ->> 'token')::uuid, 1);
+  perform coleta_interno.fechar_chamada((c ->> 'chamada')::bigint, (p ->> 'token')::uuid, 'ok', 0.50, '[{"veiculo": "Jornal A", "titulo": "Um"}]', false);
+  perform set_config('session_authorization', 'postgres', true); perform teste.dono();
+  f := f || teste.v((select count(*) = 3 and bool_and(por is null and por_email is null and robo is not null) from coleta.eventos where tipo in ('custo_acima_da_reserva', 'parado', 'concluido')),
+                    'eventos do robô: ' || (select jsonb_agg(jsonb_build_array(tipo, por_email, robo))::text from coleta.eventos));
+  perform teste.anota('s8', f);
+exception when others then perform teste.anota('s8', 'erro: ' || sqlerrm); end $c$;
+
+-- s9: dois estudos com a mesma matéria não se misturam; depois do fim do período é fora; o Google de outro país é buscador; veículo comprido não
+--     derruba a resposta; hífen invisível não separa a mesma matéria; a conferida à mão sai do "sem link"
+do $c$ declare f text := ''; a bigint; b bigint; na int; nb int; r record; begin perform teste.zera();
+  a := teste.estudo(1, 1); b := teste.estudo(1, 1);
+  perform teste.volta('robo-1', 'ok', 0.10, teste.itens(2)); perform teste.volta('robo-1', 'ok', 0.10, teste.itens(2));
+  perform teste.sou('le@motim.cc'); select count(*) into na from coleta.listar_achados(a); select count(*) into nb from coleta.listar_achados(b); perform teste.dono();
+  f := f || teste.v(na = 2 and nb = 2, format('os dois estudos listam %s e %s', na, nb));
+  perform teste.zera(); perform teste.estudo(1, 1);
+  perform teste.volta('robo-1', 'ok', 0.10, jsonb_build_array(
+    jsonb_build_object('veiculo', 'Jornal A', 'titulo', 'Depois do fim', 'url', 'https://jornala.example/f', 'publicado_em', '2027-01-01'),
+    jsonb_build_object('veiculo', 'Jornal B', 'titulo', 'Do buscador', 'url', 'https://www.google.com.br/url?q=x', 'publicado_em', '2026-01-01'),
+    jsonb_build_object('veiculo', repeat('V', 250), 'titulo', 'Veículo comprido', 'url', 'https://jornalc.example/c', 'publicado_em', '2026-12-31'),
+    jsonb_build_object('veiculo', 'Jornal D', 'titulo', 'Matéria', 'publicado_em', '2026-02-02'),
+    jsonb_build_object('veiculo', 'Jornal D', 'titulo', 'Maté' || chr(173) || 'ria', 'publicado_em', '2026-02-02')));
+  update coleta.achados set conferida_a_mao = true where veiculo = 'Jornal D';
+  perform teste.sou('le@motim.cc'); select * into r from coleta.resultado(1) x where x.marca_ordem = 0; perform teste.dono();
+  f := f || teste.v(r.materias = 3 and r.fora_da_janela = 1 and r.sem_link = 1, 'a contagem (esperado 3 matérias, 1 fora, 1 sem link): ' || to_jsonb(r)::text);
+  perform teste.anota('s9', f);
+exception when others then perform teste.anota('s9', 'erro: ' || sqlerrm); end $c$;
+
+-- s10: sessão com objeto temporário é recusada. Fica por último: se a guarda faltar, a sessão segue com o esquema temporário
+do $c$ declare f text := ''; m text; begin perform teste.zera(); perform teste.estudo(1, 1);
+  m := teste.msg('coleta_robo', 'create temp table zz_teste (n int); select coleta_interno.pegar(''robo-1'', 1)');
+  f := f || teste.v(m like '42501%objetos temporários%', 'a sessão com tabela temporária: ' || coalesce(m, 'aceita'));
+  perform teste.anota('s10', f);
+exception when others then perform teste.anota('s10', 'erro: ' || sqlerrm); end $c$;
 
 select 'ENSAIO coleta_2: ' || jsonb_object_agg(caso, resultado)::text from teste.r;

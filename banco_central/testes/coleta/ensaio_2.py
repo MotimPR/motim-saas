@@ -15,8 +15,10 @@ um sufixo, na migração e nos casos. A cópia "real" roda com o texto intacto. 
   - x8: o robô atrasado fecha no instante em que a fila ia reentregar; x9: isolamento acima de read committed é recusado;
   - x10 e x11: a conexão cai no meio do fechamento e no meio da reserva; x12: 6 robôs em laço, com pausas, e a conta fecha;
   - x13: entregar, cancelar e planejar passam pela fila do dinheiro; x14: parar não espera; x22: o envio e a divisão travam o estudo primeiro;
+  - x23 e x24: o robô atrasado diz que falhou, ou devolve com uma hora de espera, no instante em que a fila ia reentregar;
+  - x25: dois robôs fecham ao mesmo tempo as duas versões da mesma matéria, com link e sem;
   - x19: duas aprovações e quatro reservas ao mesmo tempo; x20 e x21: 8 robôs em laço até o limite do mês e até o teto do OK;
-  - t1 a t6: as travas da aplicação; p1: os casos da parte 1 (menos a1, a2 e j1, refeitos aqui) e as corridas dela, com a parte 2
+  - t1 a t7: as travas da aplicação; p1: os casos da parte 1 (menos a1, a2 e j1, refeitos aqui) e as corridas dela, com a parte 2
     aplicada; dono: os casos de uma sessão com as migrações aplicadas por um dono sem superusuário, como o postgres do Supabase.
 Um mutante só conta como morto se o caso dito rodou e falhou. Corrida em que uma sessão não chegou a tempo é falha do ambiente: roda de
 novo, até 3 vezes, e se não acontecer o mutante fica sem veredito, e a rodada sai com erro. MIGRACAO_2=<arquivo> troca a migração ensaiada. Sai 0 só com tudo certo.
@@ -194,6 +196,18 @@ def x6(b):
     return veredito([] if [x.get("desfecho") for x in r] == ["lido", "lido"] and n == "3 6 concluido" else [f"respostas {r}; matérias, ocorrências e estudo: {n}"], s)
 
 
+def x25(b):
+    """Dois robôs fecham ao mesmo tempo as duas versões da mesma matéria: uma sem link, a outra com o link e os dois títulos. Tem de sobrar uma."""
+    com_link = [{"veiculo": "Jornal A", "titulo": t, "url": "https://jornala.example/m1"} for t in ("Título novo", "Título velho")]
+    versoes = [com_link, [{"veiculo": "Jornal A", "titulo": "Título velho", "publicado_em": "2026-05-10"}]]
+    s = b.juntas([ROBO + f"select 'F ' || coleta_interno.fechar_chamada({x['c']['chamada']}, '{x['p']['token']}', 'ok', 0.10, '{json.dumps(v, ensure_ascii=False)}', false)::text;\n" + SEGURA
+                  for x, v in zip(aberta(b, "teste.estudo(2, 1)", 2), versoes)])
+    r = objetos(s, "F")
+    n = b.uma("select count(*) || ' ' || count(url) || ' ' || min(publicado_em) || ' ' || (select count(*) from coleta.achado_ocorrencias) || ' ' || "
+              "(select string_agg(achados::text, ',' order by id) from coleta.tarefas) || ' ' || (select situacao from coleta.estudos) from coleta.achados")
+    return veredito([] if [x.get("desfecho") for x in r] == ["lido", "lido"] and n == "1 1 2026-05-10 3 1,1 concluido" else [f"respostas {r}; matérias, com link, data, ocorrências, contagem das tarefas e estudo: {n}"], s)
+
+
 def x7(b):
     s = b.juntas([ROBO + fechar(aberta(b)[0], 2, "true") + SEGURA] * 2)
     r = sorted(x.get("efeito", "repetida" if x.get("repetida") else "?") for x in objetos(s, "F"))
@@ -213,6 +227,28 @@ def x8(b):
     return veredito([] if certo else [f"fechamento {r}; a fila entregou {p}; tarefa: {n}"], s)
 
 
+def espera_respeitada(b, primeira, resta):
+    """A fila escolhe a tarefa vencida e espera; a primeira sessão, com a tarefa na mão, grava uma espera nova. A fila não pode entregar antes dela."""
+    s = b.paralelo([ROBO + primeira + "reset role;\nselect pg_advisory_xact_lock(553) \\g /dev/null\ncall teste.esperar('select teste.presa()');\ncommit;\n",
+                    "call teste.esperar('select teste.aviso(553)');\n" + ROBO
+                    + "select 'P ' || coalesce((select x::text from coleta_interno.pegar('robo-2', 1) x limit 1), '{\"tarefa\": null}');\ncommit;\n"])
+    p = objetos(s[1], "P")
+    n = b.uma(f"select situacao || ' ' || (nao_antes_de > clock_timestamp() + interval '{resta}') || ' ' || entregas from coleta.tarefas")
+    return veredito([] if p == [{"tarefa": None}] and n == "pendente true 1" else [f"a fila entregou {str(p)[:120]}; situação, espera de pé e entregas: {n}"], s)
+
+
+def x23(b):
+    x = aberta(b)[0]
+    b.psql("select teste.vence(id) from coleta.tarefas;")
+    return espera_respeitada(b, f"select 'F ' || coleta_interno.fechar_chamada({x['c']['chamada']}, '{x['p']['token']}', 'falhou', 0)::text;\n", "20 seconds")
+
+
+def x24(b):
+    p = pegas(b, "select teste.zera(); select teste.estudo(1, 3);", 1)[0]
+    b.psql("select teste.vence(id) from coleta.tarefas;")
+    return espera_respeitada(b, f"select coleta_interno.devolver({p['tarefa']}, '{p['token']}', 3600);\n", "50 minutes")
+
+
 def x9(b):
     d = objetos(b.psql("select teste.zera(); select teste.estudo(2, 3); select teste.estudo(1, 1, null, 'estimado');\n"
                        "select 'X ' || jsonb_build_object('p', p, 'c', teste.abre(p), 'e', (select max(id) from coleta.estudos), "
@@ -220,7 +256,7 @@ def x9(b):
     robo = "set local role coleta_robo;\nselect coleta_interno."
     conta = "set local request.jwt.claims = '{{\"sub\": \"{}\"}}';\nset local role authenticated;\nselect coleta."
     chamadas = [robo + "pegar('robo-2', 1);", robo + f"abrir_chamada({d['p']['tarefa']}, '{d['p']['token']}', 1);",
-                robo + f"fechar_chamada({d['c']['chamada']}, '{d['p']['token']}', 'ok', 0.10);",
+                robo + f"fechar_chamada({d['c']['chamada']}, '{d['p']['token']}', 'ok', 0.10, '[]', false);",
                 conta.format(SOLICITANTE) + f"planejar({d['e']});", conta.format(APROVADOR) + f"aprovar({d['e']}, {d['s']}, 0.20);",
                 conta.format(SOLICITANTE) + f"iniciar({d['e']});"]
     saida = b.psql("".join(f"begin isolation level {nivel};\n{c}\nrollback;\n" for c in chamadas for nivel in ("repeatable read", "serializable")), parar=False)
@@ -357,7 +393,7 @@ def x21(b):
     return ate_o_fim(b, "select teste.estudo(24, 3, 4.60);", "teto_do_estudo", 4.6)
 
 
-CORRIDAS = {f.__name__: f for f in (x1, x2, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x18, x19, x20, x21, x22)}
+CORRIDAS = {f.__name__: f for f in (x1, x2, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x18, x19, x20, x21, x22, x23, x24, x25)}
 
 
 def corridas(sql, b, quais):
@@ -384,6 +420,10 @@ def travas(sql, b):
          "t4": (novo(b, "create role coleta_robo;", aplicar), "o papel coleta_robo"),
          "t5": (novo(b, "alter function clipping.url_canonica(text) rename to url_canonica_antes;", aplicar), "aplique antes a saas_clipping_2")}
     r = {k: "ok" if x.returncode != 0 and m in x.stderr else f"FALHOU: {x.stderr[-300:]}" for k, (x, m) in s.items()}
+    velho = ("insert into coleta.estudos (tipo, titulo, fornecedor, janela_inicio, janela_fim, pedido_por, pedido_por_email) "
+             "values ('por_nome', 'Antigo', 'alfa', '2026-01-01', '2027-01-01', gen_random_uuid(), 'pede@motim.cc');")
+    x = novo(b, velho, aplicar)
+    r["t7"] = "ok" if x.returncode != 0 and "saas_coleta_2: há estudo com período de mais de 12 meses" in x.stderr else f"FALHOU: {x.stderr[-300:]}"
     x = novo(b, "drop schema clipping cascade;", aplicar)
     r["t6"] = "FALHOU: " + x.stderr[-300:] if x.returncode else "ok"
     apagar(b)
@@ -434,7 +474,7 @@ def rodar(sql, b, caso):
     return r
 
 
-TRAVAS = ["t1", "t2", "t3", "t4", "t5", "t6"]
+TRAVAS = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"]
 CASOS = [*UNICOS, *CORRIDAS, *TRAVAS, "p1", "dono", "real"]
 
 

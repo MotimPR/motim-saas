@@ -7,7 +7,9 @@ TRAVA, SEM_TRAVA = "cfg := coleta_interno.travar_config();", "cfg := coleta_inte
 TOKEN = " and x.token_hash = coleta_interno.h(p_token)"
 EM_VOO = "sum(coalesce(c.custo_usd, greatest(c.reserva_usd, coalesce(c.custo_no_envio, 0))))"
 LIVRE = "       and (t.situacao = 'pendente' or (t.situacao = 'em_andamento' and t.prazo < v_agora))"
-RECONFERE = "     where t.id = r.id\n       -- reconfere na hora de gravar: um robô atrasado pode ter fechado a tarefa entre a leitura da fila e esta linha\n" + LIVRE + ";"
+ESPERA = "\n       and coalesce(t.nao_antes_de, v_agora) <= v_agora"
+RECONFERE = ("     where t.id = r.id\n       -- reconfere na hora de gravar: entre a leitura da fila e esta linha, um robô atrasado pode ter fechado a tarefa, "
+             "ou a devolvido com espera\n" + LIVRE + ESPERA + ";")
 PRAZO = "  v_prazo := (coleta_interno.travar_config()).prazo_da_tarefa;"
 PRAZO_SEM_TRAVA = "  v_prazo := (coleta_interno.ler_config()).prazo_da_tarefa;"
 PEGAR, ABRIR, FECHAR, ENVIO, DIVIDIR, FALTA = ("coleta_interno." + n for n in (
@@ -83,7 +85,9 @@ M = [
     ("o pedido já enviado é pago de novo na retomada", "d5", ABRIR, ("if c.situacao = 'enviada' and c.enviada_em >= clock_timestamp() - cfg.resposta_max then", "if false then")),
     ("o custo dito no envio não conta enquanto a resposta não chega", "d5", "coleta_interno.gasto_do_mes", (EM_VOO, "sum(coalesce(c.custo_usd, c.reserva_usd))")),
     ("fechar de novo reescreve a busca", "d6", FECHAR, ("if c.situacao not in ('aberta', 'enviada', 'perdida') then", "if false then")),
-    ("a fila ignora a espera da tarefa", "d7", PEGAR, ("       and coalesce(t.nao_antes_de, v_agora) <= v_agora\n", "")),
+    ("a fila ignora a espera da tarefa", "d7", PEGAR, (ESPERA + "\n     order by", "\n     order by"), (ESPERA + ";", ";")),
+    ("a fila não reconfere a espera quando o robô atrasado diz que falhou", "x23", PEGAR, (ESPERA + ";", ";")),
+    ("a fila não reconfere a espera quando o robô atrasado devolve", "x24", PEGAR, (ESPERA + ";", ";")),
     # estados que não se misturam
     ("o resultado mostra a contagem mesmo com tarefa falha", "e1", "coleta.resultado",
      ("         case when coalesce(n.tarefas, 0) > 0 and n.lidas = n.tarefas and n.cortadas = 0 then coalesce(a.n, 0) end,", "         coalesce(a.n, 0),")),
@@ -104,16 +108,16 @@ M = [
     ("o fornecedor fica fixo no código", "g1", "coleta.planejar", ("j.de, j.ate), e.fornecedor,", "j.de, j.ate), 'alfa',")),
     ("a tabela aceita o endereço do buscador como link", "g2", None, ("\n                                and not coleta_interno.link_de_buscador(url)),", "),")),
     ("a função grava o endereço do buscador como link", "g2", FECHAR, ("         or coleta_interno.link_de_buscador(v_url) then", "         or false then")),
-    ("o link que chega depois vira outra matéria", "g3", FECHAR, ("where h.id = (select z.id", "where false and h.id = (select z.id")),
+    ("o link que chega depois vira outra matéria", "g3", FECHAR, ("where h.id = v_sem_link returning", "where false and h.id = v_sem_link returning")),
     ("a matéria que volta sem link vira outra", "g3", FECHAR,
-     ("where h.estudo_id = e.id and h.impressao = v_imp and (", "where false and (")),
+     ("where h.estudo_id = e.id and h.id in (select", "where false and h.id in (select")),
     ("a impressão distingue caixa e acento", "g3", "coleta_interno.impressao",
      ("coleta_interno.texto_limpo(p_veiculo) || '|' || coleta_interno.texto_limpo(p_titulo)", "p_veiculo || '|' || p_titulo")),
     ("a matéria não fica ligada a todas as marcas que a acharam", "g4", FECHAR,
-     ("values (v_achado, c.id, i.pos) on conflict do nothing;", "select v_achado, c.id, i.pos where not exists (select 1 from coleta.achado_ocorrencias z where z.achado_id = v_achado);")),
+     ("values (v_achado, c.id, i.pos, v_imp) on conflict do nothing;", "select v_achado, c.id, i.pos, v_imp where not exists (select 1 from coleta.achado_ocorrencias z where z.achado_id = v_achado);")),
     ("a resposta crua é guardada sempre", "g5", FECHAR, ("case when cfg.guardar_resposta_crua then v_detalhe -> 'crua' end", "v_detalhe -> 'crua'")),
     ("a tabela aceita texto longo no resumo", "g5", None, ("check (length(resumo) <= 600)", "check (length(resumo) <= 600000)")),
-    ("item sem título não é erro", "g6", FECHAR, ("if v_veiculo = '' or v_titulo = '' then", "if v_veiculo = '' then")),
+    ("item sem título não é erro", "g6", FECHAR, (r" or regexp_replace(v_titulo, '[\s\u00ad\u200b-\u200f\u2060\ufeff]', '', 'g') = '' then", " then")),
     # o ciclo e as bordas
     ("a resposta atrasada reabre tarefa cancelada", "h1", FECHAR, ("v_so_registro := t.situacao = 'encerrada' or t.pagina", "v_so_registro := t.pagina")),
     ("estudo cancelado segue com as tarefas na fila", "h1", "coleta.cancelar",
@@ -220,9 +224,9 @@ M = [
     ("o fechamento compara com a reserva em ponto flutuante", "r4", FECHAR, ("round(p_custo_usd, 6)", "p_custo_usd")),
     ("vazia com mais páginas sai como completa", "r5", FECHAR, ("v_mais := v_mais or cfg.vazias_max = 0;", "v_mais := cfg.vazias_max = 0;")),
     ("vazia sem repetição sai como completa", "r6", FECHAR, ("v_mais := v_mais or cfg.vazias_max = 0;", "v_mais := v_mais;")),
-    ("a do período com link entra na de fora", "r7", FECHAR, ("(v_data is null or z.publicado_em is null or z.fora_da_janela = v_fora)", "true")),
-    ("a do período sem link entra na de fora", "r7", FECHAR, ("(v_data is null or h.publicado_em is null or h.fora_da_janela = v_fora)", "true")),
-    ("a tabela só aceita uma matéria sem link por título", "r7", None, ("(estudo_id, impressao, fora_da_janela) where", "(estudo_id, impressao) where")),
+    ("a do período com link entra na de fora", "r7", FECHAR, ("(v_dia is null or z.publicado_em is null or z.publicado_em = v_dia)", "true")),
+    ("a do período sem link entra na de fora", "r7", FECHAR, ("(v_data is null or h.publicado_em is null or h.publicado_em = v_data)", "true")),
+    ("a tabela só aceita uma matéria sem link por título", "r7", None, ("(estudo_id, impressao, publicado_em) nulls not distinct where", "(estudo_id, impressao) where")),
     ("a sem data cai na de fora do período", "r7", FECHAR, ("h.publicado_em is null, h.fora_da_janela, h.id limit 1", "h.publicado_em is null, h.id limit 1")),
     ("o link sem data cai na de fora do período", "r7", FECHAR, ("z.publicado_em is null, z.fora_da_janela, z.id limit 1", "z.publicado_em is null, z.id limit 1")),
     ("o endereço canônico comprido derruba a resposta paga", "r8", "coleta_interno.canonica_ou_nula", ("case when octet_length(v) <= 2000 then v end", "v")),
@@ -271,4 +275,41 @@ M = [
     ("a página aproveitada leva as vazias adiante", "r19", "coleta_interno.aproveitar_lida", ("vazias = 0, ", "")),
     ("a página aproveitada leva as perdidas adiante", "r19", "coleta_interno.aproveitar_lida", (", perdidas = 0,", ",")),
     ("a página aproveitada fica com o prazo velho", "r19", "coleta_interno.aproveitar_lida", ("clock_timestamp() + (coleta_interno.ler_config()).prazo_da_tarefa", "prazo")),
+    # o que a revisão da PR achou
+    ("ok sem dizer se há mais sai como leitura completa", "s1", FECHAR, ("(p_itens is null or p_tem_mais is null)", "p_itens is null")),
+    ("ok sem a lista sai como vazio", "s1", FECHAR, ("(p_itens is null or p_tem_mais is null)", "p_tem_mais is null")),
+    ("um valor padrão esconde que o robô não disse se há mais", "s1", FECHAR, ("p_tem_mais boolean default null", "p_tem_mais boolean default false")),
+    ("a falha também exige a lista", "s1", FECHAR, ("if p_resultado = 'ok' and (p_itens is null", "if (p_itens is null")),
+    ("a resposta não diz que a leitura foi cortada", "s2", FECHAR, ("'desfecho', 'lido', 'itens', v_n, 'cortada', v_mais)", "'desfecho', 'lido', 'itens', v_n)")),
+    ("a vazia cortada não avisa", "s2", FECHAR, ("'desfecho', v_desfecho, 'cortada', v_mais)", "'desfecho', v_desfecho, 'cortada', false)")),
+    ("a aproveitada cortada não avisa", "s2", FECHAR, ("(select x.cortada from coleta.tarefas x where x.id = t.id)", "false")),
+    ("o link que chega com outro título deixa a matéria contada duas vezes", "s3", FECHAR, ("perform coleta_interno.juntar(v_achado, v_sem_link);", "null;")),
+    ("o título que o link já trouxe é esquecido, e a que volta sem link vira outra", "s3", FECHAR,
+     ("h.id in (select o.achado_id from coleta.achado_ocorrencias o where o.impressao = v_imp)", "h.impressao = v_imp")),
+    ("dois robôs gravam ao mesmo tempo as duas versões da matéria, sem um ver o outro", "x25", FECHAR, ("select * into e from coleta.estudos where id = v_estudo for update;", "select * into e from coleta.estudos where id = v_estudo;")),
+    ("ao juntar, a data da que fica não é olhada", "s3", FECHAR, ("v_dia := coalesce(v_data, v_dia);", "v_dia := v_data;")),
+    ("ao juntar, a data que só uma tinha se perde", "s3", "coleta_interno.juntar", ("publicado_em = coalesce(h.publicado_em, s.publicado_em)", "publicado_em = h.publicado_em")),
+    ("ao juntar, a de fora do período passa a contar", "s3", "coleta_interno.juntar", ("case when h.publicado_em is null then s.fora_da_janela else h.fora_da_janela end", "h.fora_da_janela")),
+    ("ao juntar, a conferência à mão se perde", "s3", "coleta_interno.juntar", ("h.conferida_a_mao or s.conferida_a_mao", "h.conferida_a_mao")),
+    ("ao juntar, o resumo se perde", "s3", "coleta_interno.juntar", ("coalesce(h.resumo, s.resumo)", "h.resumo")),
+    ("ao juntar, a tarefa já lida segue contando duas", "s3", "coleta_interno.juntar", ("where t.achados is not null", "where false")),
+    ("duas do período com o mesmo título viram uma, com o link de uma e a data da outra", "s4", FECHAR, ("z.publicado_em = v_dia)", "z.fora_da_janela = v_fora)")),
+    ("a segunda do período, sem link, some na que tem o mesmo título", "s4", FECHAR, ("h.publicado_em = v_data)", "h.fora_da_janela = v_fora)")),
+    ("a tabela só guarda uma sem link por título e período", "s4", None, ("(estudo_id, impressao, publicado_em) nulls not distinct", "(estudo_id, impressao, fora_da_janela)")),
+    ("o buscador com usuário na frente entra como link", "s5", "coleta_interno.link_de_buscador", ("([^/?#]*@)?", "")),
+    ("o buscador com ponto no fim do site entra como link", "s5", "coleta_interno.link_de_buscador", (r"\.?(:[0-9]+)?", "(:[0-9]+)?")),
+    ("título invisível é aceito", "s6", FECHAR, (r"regexp_replace(v_titulo, '[\s\u00ad\u200b-\u200f\u2060\ufeff]', '', 'g') = ''", "v_titulo = ''")),
+    ("veículo invisível é aceito", "s6", FECHAR, (r"regexp_replace(v_veiculo, '[\s\u00ad\u200b-\u200f\u2060\ufeff]', '', 'g') = ''", "v_veiculo = ''")),
+    ("data com hora vira sem data, e a antiga conta no período", "s7", FECHAR, (r"(?:[T ]\d{2}:\d{2}.*)?", "")),
+    ("o robô que entra com o próprio login assina evento com o nome de uma conta", "s8", "coleta_interno.e_robo", ("select session_user = 'coleta_robo' or coalesce(", "select coalesce(")),
+    ("a conclusão feita pelo robô fica sem autor nenhum", "s8", "coleta_interno.registrar", ("coalesce(p_robo, 'robo')", "p_robo")),
+    ("a matéria de um estudo é reaproveitada por outro e some da lista dele", "s9", FECHAR, ("where h.estudo_id = e.id and h.url_canonica = v_canon;", "where h.url_canonica = v_canon;")),
+    ("listar_achados devolve as matérias de todos os estudos", "s9", "coleta.listar_achados", ("where h.estudo_id = p_estudo order by h.id;", "order by h.id;")),
+    ("o endereço do google.com.br entra como link", "s9", "coleta_interno.link_de_buscador", (r"google\.[a-z]{2,3}(\.[a-z]{2})?", r"google\.com")),
+    ("matéria de depois do fim do período conta", "s9", FECHAR, ("v_data not between e.janela_inicio and e.janela_fim", "v_data < e.janela_inicio")),
+    ("veículo com mais de 200 letras derruba a resposta paga", "s9", FECHAR, ("left(btrim(coalesce(i.item ->> 'veiculo', '')), 200)", "btrim(coalesce(i.item ->> 'veiculo', ''))")),
+    ("hífen ou espaço invisível no título faz duas matérias de uma", "s9", "coleta_interno.texto_limpo", (r"\u00ad\u200b-\u200f\u2060\ufeff", "")),
+    ("a matéria conferida à mão segue como sem link", "s9", "coleta.resultado", ("h.url is null and not h.conferida_a_mao and", "h.url is null and")),
+    ("a sessão com objeto temporário é aceita", "s10", "coleta_interno.exigir_sessao_limpa", ("if pg_my_temp_schema() <> 0 then", "if false then")),
+    ("o estudo antigo de mais de 12 meses quebra a aplicação sem explicar", "t7", None, ("  if exists (select 1 from coleta.estudos where janela_fim >=", "  if false and exists (select 1 from coleta.estudos where janela_fim >=")),
 ]

@@ -42,6 +42,20 @@ begin
   return v_id;
 end $$;
 
+-- um estudo rodando com duas marcas e uma busca de uma página para cada
+create function teste.duas_marcas() returns bigint language plpgsql as $$
+declare v_id bigint; j jsonb;
+begin
+  perform teste.sou('pede@motim.cc');
+  v_id := coleta.pedir_estudo('por_nome', 'Duas marcas', '2026-01-01', '2026-12-31', '["Marca Alfa", "Marca Beta"]',
+    '[{"marca": 0, "termo": "marca alfa", "tipo": "nome", "busca": "noticias", "janelas": "unica", "paginas": 1},
+      {"marca": 1, "termo": "marca beta", "tipo": "nome", "busca": "noticias", "janelas": "unica", "paginas": 1}]');
+  j := coleta.planejar(v_id);
+  perform teste.sou('aprova@motim.cc'); perform coleta.aprovar(v_id, (j ->> 'estimativa')::bigint, 1.60);
+  perform teste.sou('pede@motim.cc'); perform coleta.iniciar(v_id); perform teste.dono();
+  return v_id;
+end $$;
+
 -- A mensagem do erro de um comando rodado por quem; nulo = sem erro.
 create function teste.msg(p_quem text, p_sql text) returns text language plpgsql as $$
 declare v text;

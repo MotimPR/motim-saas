@@ -46,6 +46,10 @@ begin
   if to_regclass('coleta.tarefas') is null or to_regprocedure('coleta.iniciar(bigint)') is null then
     raise exception 'saas_coleta_2: aplique antes a saas_coleta_1_estudo_e_gasto';
   end if;
+  -- a parte 1 aceitava um ano e um dia; a restrição nova recusaria a linha, com um erro que não diz qual é
+  if exists (select 1 from coleta.estudos where janela_fim >= janela_inicio + interval '1 year') then
+    raise exception 'saas_coleta_2: há estudo com período de mais de 12 meses; ajuste-o antes de aplicar';
+  end if;
   if to_regclass('coleta.chamadas') is not null then
     raise exception 'saas_coleta_2: já aplicada';
   end if;
@@ -189,8 +193,9 @@ comment on table coleta.chamadas is
 -- 3. As matérias -------------------------------------------------------------------------------------------------------
 
 -- O endereço de um buscador (Google, Google Notícias, Bing) nunca é o link da matéria: é redirecionamento ou página de busca.
+-- Usuário na frente do site e ponto no fim dele levam ao mesmo lugar.
 create function coleta_interno.link_de_buscador(p text) returns boolean language sql immutable set search_path = pg_catalog, pg_temp as $$
-  select coalesce(p ~* '^https?://([a-z0-9-]+\.)*(google\.[a-z]{2,3}(\.[a-z]{2})?|bing\.com|googleusercontent\.com)(:[0-9]+)?([/?#]|$)', false);
+  select coalesce(p ~* '^https?://([^/?#]*@)?([a-z0-9-]+\.)*(google\.[a-z]{2,3}(\.[a-z]{2})?|bing\.com|googleusercontent\.com)\.?(:[0-9]+)?([/?#]|$)', false);
 $$;
 
 create table coleta.achados (
@@ -219,20 +224,21 @@ create table coleta.achados (
   constraint achados_resumo check (length(resumo) <= 600)
 );
 create unique index achados_por_link on coleta.achados (estudo_id, url_canonica) where url_canonica is not null;
-create unique index achados_sem_link on coleta.achados (estudo_id, impressao, fora_da_janela) where url_canonica is null;
-create index achados_impressao on coleta.achados (estudo_id, impressao);
+create unique index achados_sem_link on coleta.achados (estudo_id, impressao, publicado_em) nulls not distinct where url_canonica is null;
 comment on table coleta.achados is
-  'Matéria achada num estudo: só título, veículo, data, link e resumo próprio. Pode nascer sem link (o buscador cifra o endereço em boa parte dos resultados) e recebê-lo depois. impressao: o sha256 do veículo e do título limpos, que identifica a matéria enquanto ela não tem link; uma de dentro do período e uma de fora, com o mesmo título, são duas. Uma matéria sem link e sem conferência à mão não conta no relatório.';
+  'Matéria achada num estudo: só título, veículo, data, link e resumo próprio. Pode nascer sem link (o buscador cifra o endereço em boa parte dos resultados) e recebê-lo depois. impressao: o sha256 do veículo e do título limpos, que identifica a matéria enquanto ela não tem link; com o mesmo título e datas conhecidas e diferentes, são duas. Uma matéria sem link e sem conferência à mão não conta no relatório.';
 
 create table coleta.achado_ocorrencias (
   achado_id   bigint not null references coleta.achados (id),
   chamada_id  bigint not null references coleta.chamadas (id),
   posicao     smallint not null,
+  impressao   bytea not null,
   primary key (achado_id, chamada_id, posicao)
 );
 create index achado_ocorrencias_chamada on coleta.achado_ocorrencias (chamada_id);
+create index achado_ocorrencias_impressao on coleta.achado_ocorrencias (impressao);
 comment on table coleta.achado_ocorrencias is
-  'Cada vez que uma matéria apareceu numa resposta. Liga a matéria à chamada, e por ela à consulta e à marca: a mesma matéria pode aparecer para mais de uma marca.';
+  'Cada vez que uma matéria apareceu numa resposta. Liga a matéria à chamada, e por ela à consulta e à marca: a mesma matéria pode aparecer para mais de uma marca. impressao: a do título com que ela veio nesta resposta, porque a mesma matéria pode vir com mais de um.';
 
 do $$
 declare t text;
@@ -298,6 +304,26 @@ begin
   -- acima disso o índice achados_por_link recusaria a linha, e com ela a resposta inteira
   return case when octet_length(v) <= 2000 then v end;
 exception when data_exception then return null;
+end $$;
+
+-- Duas linhas eram a mesma matéria: uma tinha o link, a outra chegou sem ele e com outro título. Fica a que tem o link, com o que só a
+-- outra sabia, e a contagem das tarefas já lidas acompanha. Quem chama já travou o estudo.
+create function coleta_interno.juntar(p_fica bigint, p_sai bigint) returns void
+language plpgsql volatile set search_path = pg_catalog, pg_temp as $$
+declare s coleta.achados;
+begin
+  update coleta.achado_ocorrencias set achado_id = p_fica where achado_id = p_sai;
+  delete from coleta.achados where id = p_sai returning * into s;
+  update coleta.achados h
+     set publicado_em = coalesce(h.publicado_em, s.publicado_em), data_texto = coalesce(h.data_texto, s.data_texto),
+         fora_da_janela = case when h.publicado_em is null then s.fora_da_janela else h.fora_da_janela end,
+         resumo = coalesce(h.resumo, s.resumo), conferida_a_mao = h.conferida_a_mao or s.conferida_a_mao,
+         primeira_chamada = least(h.primeira_chamada, s.primeira_chamada), visto_em = least(h.visto_em, s.visto_em)
+   where h.id = p_fica;
+  update coleta.tarefas t
+     set achados = (select count(distinct o.achado_id) from coleta.achado_ocorrencias o join coleta.chamadas c on c.id = o.chamada_id where c.tarefa_id = t.id)
+   where t.achados is not null
+     and t.id in (select c.tarefa_id from coleta.achado_ocorrencias o join coleta.chamadas c on c.id = o.chamada_id where o.achado_id = p_fica);
 end $$;
 
 -- O robô só chama as funções da fila: a sessão dele não tem por que criar objeto.
@@ -772,8 +798,9 @@ begin
     update coleta.tarefas t
        set situacao = 'em_andamento', token_hash = coleta_interno.h(v_token), prazo = v_agora + v_prazo, robo = p_robo, entregas = t.entregas + 1
      where t.id = r.id
-       -- reconfere na hora de gravar: um robô atrasado pode ter fechado a tarefa entre a leitura da fila e esta linha
-       and (t.situacao = 'pendente' or (t.situacao = 'em_andamento' and t.prazo < v_agora));
+       -- reconfere na hora de gravar: entre a leitura da fila e esta linha, um robô atrasado pode ter fechado a tarefa, ou a devolvido com espera
+       and (t.situacao = 'pendente' or (t.situacao = 'em_andamento' and t.prazo < v_agora))
+       and coalesce(t.nao_antes_de, v_agora) <= v_agora;
     if found then
       n := n + 1;
       return query
@@ -986,15 +1013,17 @@ comment on function coleta_interno.registrar_envio(bigint, uuid, text, numeric) 
 -- Fecha a chamada com o que voltou: o custo real, o resultado e os itens, tudo na mesma transação.
 -- p_resultado: ok (com zero itens, a chamada fica 'vazia'), falhou ou recusada.
 -- p_itens: [{"veiculo": "...", "titulo": "...", "url": "...", "publicado_em": "AAAA-MM-DD", "data_texto": "..."}]
+--   publicado_em aceita também data com hora, e vale o dia escrito nela; o que não for data vira "sem data"
+-- p_tem_mais: a resposta disse que há mais páginas? Com ok, os dois são obrigatórios: sem eles, o que não se sabe sairia como leitura completa
 -- p_detalhe: {"http": 200, "erro": "...", "modo": "...", "crua": {...}}
 create function coleta_interno.fechar_chamada(p_chamada bigint, p_token uuid, p_resultado text, p_custo_usd numeric,
-  p_itens jsonb default '[]', p_tem_mais boolean default false, p_detalhe jsonb default '{}') returns jsonb
+  p_itens jsonb default null, p_tem_mais boolean default null, p_detalhe jsonb default '{}') returns jsonb
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
 declare cfg coleta.config; e coleta.estudos; t coleta.tarefas; c coleta.chamadas;
   v_estudo bigint; v_tarefa bigint; v_tardia boolean; v_n integer := 0; v_situacao text; i record;
   v_veiculo text; v_titulo text; v_url text; v_canon text; v_imp bytea; v_achado bigint; v_data date; v_prox integer; v_tem boolean;
   v_http smallint; v_so_registro boolean; v_custo numeric; v_fora boolean; v_mais boolean := coalesce(p_tem_mais, false);
-  v_passo text; v_desfecho text; v_achados integer;
+  v_passo text; v_desfecho text; v_achados integer; v_sem_link bigint; v_dia date;
   v_itens jsonb := coalesce(p_itens, '[]'); v_detalhe jsonb := coalesce(p_detalhe, '{}');
 begin
   perform coleta_interno.exigir_sessao_limpa();
@@ -1004,6 +1033,9 @@ begin
   end if;
   if p_custo_usd is null or not (p_custo_usd >= 0 and p_custo_usd <= 100) then
     raise exception 'coleta: custo fora do formato' using errcode = '22023';
+  end if;
+  if p_resultado = 'ok' and (p_itens is null or p_tem_mais is null) then
+    raise exception 'coleta: resultado ok sem a lista de matérias ou sem dizer se há mais páginas' using errcode = '22023';
   end if;
   if jsonb_typeof(v_itens) <> 'array' or jsonb_array_length(v_itens) > 500 or jsonb_typeof(v_detalhe) <> 'object' then
     raise exception 'coleta: itens ou detalhe fora do formato' using errcode = '22023';
@@ -1035,7 +1067,8 @@ begin
     for i in select x.item, x.pos from jsonb_array_elements(v_itens) with ordinality x(item, pos) loop
       v_veiculo := left(btrim(coalesce(i.item ->> 'veiculo', '')), 200);
       v_titulo := left(btrim(coalesce(i.item ->> 'titulo', '')), 1000);
-      if v_veiculo = '' or v_titulo = '' then
+      -- caractere invisível não é nome nem título
+      if regexp_replace(v_veiculo, '[\s\u00ad\u200b-\u200f\u2060\ufeff]', '', 'g') = '' or regexp_replace(v_titulo, '[\s\u00ad\u200b-\u200f\u2060\ufeff]', '', 'g') = '' then
         raise exception 'coleta: item % sem veículo ou sem título', i.pos using errcode = '22023';
       end if;
       v_url := nullif(btrim(coalesce(i.item ->> 'url', '')), '');
@@ -1047,24 +1080,27 @@ begin
       v_canon := coleta_interno.canonica_ou_nula(v_url);
       if v_canon is null then v_url := null; end if;
       v_imp := coleta_interno.impressao(v_veiculo, v_titulo);
-      v_data := coleta_interno.data_ou_nula(i.item ->> 'publicado_em');
+      v_data := coleta_interno.data_ou_nula(substring(i.item ->> 'publicado_em' from '^\s*(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}.*)?\s*$'));
       v_fora := coalesce(v_data not between e.janela_inicio and e.janela_fim, false);
-      -- título igual não junta uma matéria do período com uma de fora (coluna fixa, "Editorial"): a do período sumiria da contagem
+      -- título igual não junta duas matérias de datas conhecidas e diferentes (coluna fixa, "Editorial"): uma sumiria da contagem
       v_achado := null;
       if v_canon is not null then
-        select h.id into v_achado from coleta.achados h where h.estudo_id = e.id and h.url_canonica = v_canon;
+        select h.id, h.publicado_em into v_achado, v_dia from coleta.achados h where h.estudo_id = e.id and h.url_canonica = v_canon;
+        v_dia := coalesce(v_data, v_dia);
+        -- a mesma matéria pode já ter chegado sem link: o endereço chega agora
+        select z.id into v_sem_link from coleta.achados z
+         where z.estudo_id = e.id and z.impressao = v_imp and z.url_canonica is null
+           and (v_dia is null or z.publicado_em is null or z.publicado_em = v_dia)
+         order by z.publicado_em is null, z.fora_da_janela, z.id limit 1;
         if v_achado is null then
-          -- a mesma matéria já tinha chegado sem link: o endereço chega agora
-          update coleta.achados h set url = v_url, url_canonica = v_canon
-           where h.id = (select z.id from coleta.achados z
-                          where z.estudo_id = e.id and z.impressao = v_imp and z.url_canonica is null
-                            and (v_data is null or z.publicado_em is null or z.fora_da_janela = v_fora)
-                          order by z.publicado_em is null, z.fora_da_janela, z.id limit 1)
-          returning h.id into v_achado;
+          update coleta.achados h set url = v_url, url_canonica = v_canon where h.id = v_sem_link returning h.id into v_achado;
+        elsif v_sem_link is not null then
+          perform coleta_interno.juntar(v_achado, v_sem_link);
         end if;
       else
+        -- por qualquer título com que ela já veio: a ordem em que as respostas chegam não pode mudar a contagem
         select h.id into v_achado from coleta.achados h
-         where h.estudo_id = e.id and h.impressao = v_imp and (v_data is null or h.publicado_em is null or h.fora_da_janela = v_fora)
+         where h.estudo_id = e.id and h.id in (select o.achado_id from coleta.achado_ocorrencias o where o.impressao = v_imp) and (v_data is null or h.publicado_em is null or h.publicado_em = v_data)
          order by h.publicado_em is null, h.fora_da_janela, h.id limit 1;
       end if;
       if v_achado is null then
@@ -1077,7 +1113,7 @@ begin
         update coleta.achados h set publicado_em = v_data, fora_da_janela = v_fora
          where h.id = v_achado and h.publicado_em is null and v_data is not null;
       end if;
-      insert into coleta.achado_ocorrencias (achado_id, chamada_id, posicao) values (v_achado, c.id, i.pos) on conflict do nothing;
+      insert into coleta.achado_ocorrencias (achado_id, chamada_id, posicao, impressao) values (v_achado, c.id, i.pos, v_imp) on conflict do nothing;
       v_n := v_n + 1;
     end loop;
   end if;
@@ -1125,7 +1161,8 @@ begin
     if v_passo = 'continua' then
       return jsonb_build_object('ok', true, 'efeito', 'continua', 'pagina', (select x.pagina from coleta.tarefas x where x.id = t.id), 'itens', 0);
     elsif v_passo = 'encerrada' then
-      return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', 'lido', 'itens', 0);
+      return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', 'lido', 'itens', 0,
+                                'cortada', (select x.cortada from coleta.tarefas x where x.id = t.id));
     end if;
   end if;
 
@@ -1139,7 +1176,7 @@ begin
       return jsonb_build_object('ok', true, 'efeito', 'continua', 'pagina', v_prox, 'itens', v_n);
     end if;
     perform coleta_interno.encerrar(t.id, 'lido', null, v_detalhe ->> 'modo', v_mais);
-    return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', 'lido', 'itens', v_n);
+    return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', 'lido', 'itens', v_n, 'cortada', v_mais);
   elsif v_situacao = 'vazia' then
     -- página vazia é suspeita: repete até vazias_max vezes antes de acreditar
     if t.vazias < cfg.vazias_max then
@@ -1152,7 +1189,7 @@ begin
     v_mais := v_mais or cfg.vazias_max = 0;
     v_desfecho := case when v_tem then 'lido' when v_mais then 'vazio_suspeito' else 'vazio_confirmado' end;
     perform coleta_interno.encerrar(t.id, v_desfecho, format('página %s vazia em %s pedidos', t.pagina, t.vazias + 1), v_detalhe ->> 'modo', v_mais);
-    return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', v_desfecho);
+    return jsonb_build_object('ok', true, 'efeito', 'encerrada', 'desfecho', v_desfecho, 'cortada', v_mais);
   elsif v_situacao = 'falhou' then
     if t.falhas + 1 >= cfg.tentativas_max then
       perform coleta_interno.encerrar(t.id, 'falhou', coalesce(v_detalhe ->> 'erro', 'sem detalhe'));
@@ -1167,7 +1204,7 @@ begin
   end if;
 end $$;
 comment on function coleta_interno.fechar_chamada(bigint, uuid, text, numeric, jsonb, boolean, jsonb) is
-  'Fecha a chamada com o custo real, o resultado e as matérias, tudo ou nada. efeito: continua (abrir a próxima página), repetir (página vazia, pedir de novo), tentar_de_novo (falhou, a tarefa voltou à fila com espera), encerrada (com o desfecho) ou so_registro (a resposta chegou depois de a tarefa seguir). Repetir o fechamento não muda nada.';
+  'Fecha a chamada com o custo real, o resultado e as matérias, tudo ou nada. efeito: continua (abrir a próxima página), repetir (página vazia, pedir de novo), tentar_de_novo (falhou, a tarefa voltou à fila com espera), encerrada (com o desfecho e, se leu, cortada = havia mais do que se leu) ou so_registro (a resposta chegou depois de a tarefa seguir). Com ok, p_itens e p_tem_mais são obrigatórios. Repetir o fechamento não muda nada.';
 
 -- Devolve a tarefa à fila sem contar falha: resposta por tarefa ainda não pronta, ou pausa antes de abrir a próxima busca.
 -- Com busca aberta, não: ela viraria perdida, com custo presumido. O robô a fecha antes, dizendo se houve custo.
@@ -1195,7 +1232,9 @@ end $$;
 comment on function coleta_interno.devolver(bigint, uuid, integer) is
   'Devolve a tarefa à fila, para sair de novo depois de p_espera_s segundos (0 a 86400), sem contar falha. Recusa com busca aberta (fechar antes) e com espera maior que o que resta do prazo do pedido enviado, o que inclui os 60 segundos do padrão no último minuto dele: nesse caso, devolver com 0.';
 
--- A consulta bateu no limite de páginas: divide a janela. A mãe encerra como dividida, e as filhas entram na fila, até 3 níveis.
+-- A consulta não vai caber no limite de páginas: divide a janela. A mãe encerra como dividida, e as filhas entram na fila, até 3 níveis.
+-- Só com a tarefa ainda na mão do robô, entre uma página e outra: a última página permitida já a encerra, como lida e cortada, e aí não
+-- dá mais para dividir. Quem vê que ainda falta muito divide antes de pedir essa última página.
 -- p_filhas: [{"de": "AAAA-MM-DD", "ate": "AAAA-MM-DD"}, ...]
 create function coleta_interno.dividir_tarefa(p_tarefa bigint, p_token uuid, p_filhas jsonb) returns integer
 language plpgsql volatile security definer set search_path = pg_catalog, pg_temp as $$
@@ -1243,7 +1282,7 @@ begin
   return v_n;
 end $$;
 comment on function coleta_interno.dividir_tarefa(bigint, uuid, jsonb) is
-  'Troca a tarefa por 2 a 4 filhas com janelas menores, que têm de cobrir a dela inteira. Até 3 níveis. O custo das filhas não estava na estimativa: o teto da aprovação continua valendo.';
+  'Troca a tarefa por 2 a 4 filhas com janelas menores, que têm de cobrir a dela inteira. Até 3 níveis. Só antes de fechar a última página permitida, que encerra a tarefa como lida e cortada. O custo das filhas não estava na estimativa: o teto da aprovação continua valendo.';
 
 -- 8. O papel do robô e quem executa o quê ----------------------------------------------------------------------------------
 
