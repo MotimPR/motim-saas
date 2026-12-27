@@ -100,6 +100,7 @@ FORA = {
     "domínio da conta depois do ?": "http://fora.test?.conta.test/",
     "IP": "http://203.0.113.5/",
     "porta que não é número": "http://conta.test:80a/",
+    "porta em algarismo de outro alfabeto": "http://conta.test:\uff18\uff10/",
     "outro esquema": "ftp://conta.test/",
     "arquivo": "file:///conta.test",
     "sem esquema": "//conta.test/",
@@ -136,7 +137,7 @@ def test_o_transporte_da_trava_e_o_que_so_chega_a_endereco_publico():
     ("conta.test", "conta.test"), (" WWW.Empresa-Inventada.com.br. ", "empresa-inventada.com.br"),
     ("loja.empresa-inventada.com.br", "loja.empresa-inventada.com.br"), ("empresa-inventada.com", "empresa-inventada.com"),
     ("empresa-inventada.co", "empresa-inventada.co"), ("empresa-inventada.co.uk", "empresa-inventada.co.uk"),
-    ("ação.test", "xn--ao-siap.test"),
+    ("ação.test", "xn--ao-siap.test"), ("org.test", "org.test"),
 ])
 def test_dominio_que_a_trava_aceita(escrito, casa):
     assert comum.dominio_da_casa(escrito) == casa
