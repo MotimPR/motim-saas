@@ -627,7 +627,7 @@ do $c$ declare f text := ''; s text; antes text; v bigint; w bigint; sd jsonb :=
     perform teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}')));
     perform teste.faz('ana@motim.cc', format('select eventos.excluir_evento(%s, ''repetido'')', teste.id('Evento 1')));
     perform teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}'), teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B"}')));
-    w := teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife"}');
+    w := substring(teste.inclui('{"nome": "Evento 1", "inicio": "2027-04-10", "cidade": "Recife"}') from '^[0-9]+$')::bigint;
     s := teste.carrega(jsonb_build_array(teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B"}'), teste.linha(1, '{"link": "https://exemplo.com/c", "organizador": "Entidade C"}'), teste.linha(1, '{"link": "https://exemplo.com/b", "organizador": "Entidade B"}')) - (4 - 2 * i));
     f := f || teste.v((select e.organizador = 'Entidade C' and e.uf = 'PE' from eventos.eventos e where e.id = w), 'as duas do excluído, ordem ' || i || ': ' || s);
   end loop;
