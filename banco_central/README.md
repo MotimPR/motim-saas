@@ -352,6 +352,45 @@ A `saas_eventos_1_base_porta_e_historico` (aplicada em 26/12/2026, versão `2026
 python -I banco_central/testes/eventos/ensaio.py mutantes
 ```
 
+### A carga da base (`eventos.carregar_eventos` e `python -m motim_crawler.eventos`)
+
+A `saas_eventos_2_carga` (em `a_aplicar/`) cria a rota da carga, só para a `service_role`; a `eventos.cargas`, que diz de que linha do arquivo veio cada evento; e a `eventos.marcas`, que diz que valores são da carga. A `service_role` não ganha mais nada: não lê os eventos nem as tabelas. Os dois arquivos da base ficam **fora do repositório** (ele é público).
+
+```bash
+python -m motim_crawler.eventos carregar --base <fora-do-repo>/eventos_brasil.csv --sem-data <fora-do-repo>/semdata.txt               # simulação, sem conexão
+python -m motim_crawler.eventos carregar --base ... --sem-data ... --no-banco    # simula no banco: o que é novo, o que mudaria, o que fica
+python -m motim_crawler.eventos carregar --base ... --sem-data ... --gravar      # grava e confere
+```
+
+- **Tudo ou nada:** a carga é uma chamada só. Uma linha recusada pelo banco, e nada fica gravado; a saída diz o arquivo, a linha e a regra.
+- **Não duplica:** a chave é o nome, o link e o ano, como estão no arquivo, e não muda quando alguém corrige o evento. Quando a chave muda, a linha continua o mesmo evento em dois casos: só o link mudou, ou a data ficou mais exata (o evento sem data ganhou uma, ou o mês virou dia), no mesmo ano. O que não veio por carga é o mesmo evento se tiver o mesmo nome, data e cidade, e nele a carga só preenche o que está vazio.
+- **O que entra como novo sem ser:** o evento que mudou de nome na origem, ou de link e, junto, de dia ou de grafia da cidade. A linha que perde a data também: ela passa a ser a edição que falta. O antigo fica no banco. A saída diz a linha de cada novo e os ids dos eventos que saíram do arquivo: é por aí que se acha o duplicado.
+- **Dos dois duplicados, exclua o que saiu do arquivo**, depois de refazer no outro o que alguém tinha corrigido. Só o evento sem data não se exclui: quando a linha voltar a ficar sem data, é ele que recebe a edição seguinte. Se o excluído for o outro, a linha do arquivo fica excluída com ele, e o que sobrou não recebe mais nada da carga. `eventos.restaurar_evento` desfaz.
+- **Duas linhas do mesmo evento:** muda o evento a que está ligada a ele há mais tempo; a outra só preenche o que está vazio. Se a primeira sai do arquivo, a outra passa a mudar o evento. Se as duas passam a dizer outra data ou outra cidade, viram dois eventos. A que sai do arquivo e volta conta da volta: não tira o evento da que ficou.
+- **Sair do arquivo não tira do banco.** A carga nunca exclui: só avisa.
+- **Não apaga correção:** a carga só muda o campo que ainda está como ela deixou e em que nenhuma pessoa mexeu, pela história. Data, lugar, segmento e porta são grupos. Se o arquivo traz outro dia, outra cidade, outro segmento ou outra porta, o grupo muda inteiro; se alguém corrigiu um campo dele, não muda nada. Se o dia, a cidade, o segmento ou a porta é o mesmo, cada campo vai por si: corrigida só a UF, o local novo do arquivo entra. A saída diz os campos em que ficou o valor do banco.
+- **Vazio no arquivo não apaga**, com uma exceção: se o dia, a cidade, o segmento ou a porta mudou, o resto do grupo que a linha não traz é do valor antigo, e sai (dia novo sem fim, cidade nova sem local). A linha que perdeu o dia, a cidade, o segmento ou a porta não mexe no grupo.
+- **Excluído não volta**, e a mudança que deixaria um evento repetido de outro, pela mesma regra da correção, não entra. Nos dois casos a saída dá o id. Dois eventos de mesmo nome que trocam de data entre si ficam como estão, e a troca é à mão.
+- **A linha passa para outro evento** em uso, com o nome, a data e a cidade dela, em três casos: o evento dela foi excluído; ela mudou de link e o deixaria repetido; ou ela ficou mais exata que ele (ganhou a data, ou o mês virou dia), mesmo que uma pessoa tenha posto outro nome, outra data ou outra cidade nele. O que ficou sem linha sai na lista dos que estão fora do arquivo, a não ser que esteja excluído. A linha de outra data não continua nele, que seria outra edição; só a dele mesmo, se tinha faltado numa carga, e a que é igual a ele em nome, data e cidade. Se o igual a ela está para mudar de data e não pode, a linha espera, com o aviso de repetido. De um dia para outro, a linha fica onde está: se já existe um evento igual a ela, sai o mesmo aviso, e exclui-se um dos dois, depois de refazer no outro o que alguém corrigiu.
+- **Cidade corrigida por uma pessoa, quando a linha ganha o dia:** se na mesma carga chega uma linha nova desse dia, da cidade corrigida ou sem cidade, é o mesmo evento. Se ela é da cidade que está no arquivo, são dois: a linha antiga passa para o da cidade dela, e o corrigido sai na lista dos que estão fora do arquivo, sem mudança. Se a pessoa só tirou a cidade, é o mesmo evento.
+- **A ordem das linhas no arquivo não muda o resultado.**
+- **Edição seguinte de um evento sem data:** a linha sem data não diz o ano. Se uma pessoa pôs o dia no evento, no ano seguinte a linha continua ligada a ele, e a edição que falta tem de ser incluída à mão.
+- **Pedido de uma pessoa para apagar um texto:** além do roteiro da `saas_eventos_1`, sempre tire o texto na fonte (ou do arquivo, a cada vez que a base for refeita), veja se o log do banco o guardou (se guardou, ele fica lá até o fim da retenção do plano) e marque o campo, para nenhuma carga escrever nele. O comando está no cabeçalho da migração. A marca é do evento: se a linha passar a outro, o texto que ainda estiver no arquivo volta. E ela prende o grupo: com o `local` marcado, a carga não troca mais a cidade; com a `data_origem`, não troca mais o dia.
+- **A saída** traz contagens, ids, números de linha e nomes de campo, nunca o nome de um evento. Código 1 é falha sem nada gravado. Código 3 é falha depois de gravar, ou em que alguma tentativa ficou sem resposta que diga se gravou: confira com `--no-banco`. Se uma tentativa ficou sem resposta e a seguinte deu certo, a saída avisa: os números são os da segunda, e a lista dos novos é a do `--no-banco` de antes.
+- **Tempo:** num Postgres local, a base inteira levou de 3 a 13 s por chamada, quase tudo CPU; numa máquina muito ocupada, leva mais. A API corta em 8 s o comando sem limite próprio, e a rota tem o dela, de 45 s. Se passar disso, a saída diz `57014` e nada fica gravado. Enquanto a carga roda, quem lê não espera. Quem corrige um evento espera, e depois de 8 s recebe erro e precisa repetir. Outra carga também espera: tenta 3 vezes e, se a primeira ainda não acabou, sai com `55P03`. Na gravação, é código 1, e nada foi gravado; na conferência que vem depois, é código 3, e a carga está gravada.
+- **Antes da primeira carga em produção,** quem aplica vê se o banco registra comandos com os parâmetros: a carga poria o arquivo inteiro no log. São três registros, e cada papel pode ter o seu valor: o `log_min_duration_statement` e o `auto_explain`, que guardam o comando lento, e o `log_statement`, que em `all` guarda todos. O registro não guarda o arquivo se o tempo for `-1`, se o `log_statement` não for `all`, ou se o tamanho do parâmetro for `0`; sem nenhuma linha do `auto_explain`, ele não está carregado e não registra. A documentação da Supabase dá o `auto_explain` ligado em 10 s, e a base leva de 3 a 13 s. Se o log vai guardar, decida antes de carregar: desligar o registro para o papel da API, ou aceitar e contar com o log no pedido de uma pessoa.
+
+```sql
+select name, setting from pg_settings where name ~ '^(log_statement|log_min_duration_statement|log_parameter_max_length|auto_explain[.]log_(min_duration|parameter_max_length))$';
+select r.rolname, s.setconfig from pg_db_role_setting s left join pg_roles r on r.oid = s.setrole;   -- o que um papel tem de diferente
+```
+
+- **Para gravar:** a migração aplicada, o esquema `eventos` nos "Exposed schemas" e `SUPABASE_URL` e `SUPABASE_SECRET_KEY` no ambiente.
+
+```bash
+python -I banco_central/testes/eventos/ensaio_2.py mutantes
+```
+
 ## Rotinas (`rotinas/`)
 
 Roteiros que as tarefas agendadas do Claude seguem para ler e gravar no banco central. Cada um diz as entradas, as guardas, os passos e o que a rotina nunca faz. Endereço de planilha, chave e senha ficam no texto da tarefa agendada ou no cofre, nunca aqui.

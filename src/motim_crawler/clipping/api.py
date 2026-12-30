@@ -27,10 +27,16 @@ TIMEOUT = 60.0
 TENTATIVAS = 3
 ESPERA_MAXIMA = 60.0
 POR_PAGINA = 500
+# Erro do Postgres: a transação foi desfeita. O 08 e o 57P são de conexão perdida, que pode vir depois do commit
+DESFEITO_NO_BANCO = re.compile(r" (?!08|57P)[0-9A-Z]{5}$")
 
 
 class ErroApi(Exception):
     """Falha que derruba a gravação. A mensagem já vem sem segredo."""
+
+
+class PedidoRecusado(ErroApi):
+    """A API respondeu, a cada tentativa, que não atendeu o pedido. Nas outras falhas, ele pode ter sido atendido."""
 
 
 def conferir_ambiente(ambiente: Mapping[str, str]) -> tuple[str, str] | str:
@@ -57,30 +63,35 @@ class ClienteApi:
         self._transporte = transporte
         self._dormir = dormir
         self._agente = agente
+        self.sem_resposta = 0  # tentativas que podem ter sido atendidas, sem que a API dissesse
 
     def _chamar(self, metodo: str, tabela: str, consulta: Sequence[tuple[str, str]], corpo: bytes | None,
-                extra: Mapping[str, str], onde: str) -> RespostaHttp:
+                extra: Mapping[str, str], onde: str, definitivos: tuple[str, ...] = ()) -> RespostaHttp:
         # Só o apikey: a chave nova não vai no authorization (a API recusa), e sem ele o gateway usa o papel da chave.
         cabecalhos = {"apikey": self._chave, "accept": "application/json", "user-agent": self._agente, **extra}
         url = f"{self._base}/{tabela}" + (f"?{urlencode(consulta)}" if consulta else "")
-        motivo = ""
+        motivo, sem_resposta_antes = "", self.sem_resposta
         for tentativa in range(1, TENTATIVAS + 1):
             espera: float | None = None
             try:
                 resposta = self._transporte(Requisicao(metodo, url, cabecalhos, corpo, TIMEOUT))
             except FalhaRede as exc:
                 motivo = f"falha de rede: {exc}"
+                self.sem_resposta += 1
             else:
                 if 200 <= resposta.status < 300:
                     return resposta
                 motivo = _mensagem_da_api(resposta)
                 # 3xx também é erro: o transporte não segue redirecionamento, e a chave não sai do projeto.
-                if resposta.status != 429 and resposta.status < 500:
-                    raise ErroApi(f"{onde}: {motivo}")
+                if (resposta.status != 429 and resposta.status < 500) or motivo.endswith(definitivos):
+                    break
+                self.sem_resposta += resposta.status >= 500 and not DESFEITO_NO_BANCO.search(motivo)
                 espera = ler_retry_after(cabecalho(resposta.cabecalhos, "retry-after"))
             if tentativa < TENTATIVAS:
                 self._dormir(min(espera if espera is not None else 2.0 ** tentativa, ESPERA_MAXIMA))
-        raise ErroApi(f"{onde}: {motivo} ({TENTATIVAS} tentativas)")
+        # A recusa de agora não diz nada da tentativa que ficou sem resposta: aquela pode ter gravado
+        erro = PedidoRecusado if self.sem_resposta == sem_resposta_antes else ErroApi
+        raise erro(f"{onde}: {motivo}" + (f" ({tentativa} tentativas)" if tentativa > 1 else ""))
 
     def inserir(self, tabela: str, linhas: list[dict], conflito: str, onde: str, *, atualizar: bool = False) -> None:
         """POST que ignora a linha cuja chave única já existe; com ``atualizar``, atualiza as colunas mandadas.
@@ -105,6 +116,19 @@ class ClienteApi:
         corpo = json.dumps(valores, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         self._chamar("PATCH", tabela, filtros, corpo,
                      {"content-type": "application/json", "content-profile": ESQUEMA, "prefer": "return=minimal"}, onde)
+
+    def executar(self, funcao: str, argumentos: dict, onde: str, *, esquema: str = ESQUEMA) -> object:
+        """POST numa função do esquema; devolve o JSON da resposta. A nova tentativa chama de novo: só para função que aguenta.
+
+        O 57014 não ganha nova tentativa: a função passou do limite de tempo, foi desfeita, e de novo passaria.
+        """
+        corpo = json.dumps(argumentos, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        resposta = self._chamar("POST", f"rpc/{funcao}", [], corpo,
+                                {"content-type": "application/json", "content-profile": esquema}, onde, definitivos=(" 57014",))
+        try:
+            return json.loads(resposta.corpo.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise ErroApi(f"{onde}: resposta que não é JSON") from None
 
     def ler(self, tabela: str, colunas: str, filtros: Sequence[tuple[str, str]], onde: str, *,
             ordem: str = "id") -> list[dict]:
