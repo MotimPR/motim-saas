@@ -32,6 +32,13 @@ describe("o HTML que sai do editor", () => {
   it("o link da imagem passa pelo editor guardado nela", () => {
     expect(paraOEditor('<figure>\n<a href="https://exemplo.test/">\n<img src="/wp-content/x.png" alt="">\n</a>\n</figure>')).toContain('data-href="https://exemplo.test/"');
   });
+
+  it("o link de uma imagem guarda só as marcas que o site aceita", () => {
+    const figura = (rel: string) => `<figure>\n<a href="https://exemplo.test/"${rel}>\n<img src="/wp-content/x.png" alt="" loading="lazy" decoding="async">\n</a>\n</figure>`;
+    expect(paraOEditor(figura(' rel="sponsored noopener"'))).toContain('data-rel="sponsored noopener"');
+    expect(limpo(figura(' rel="sponsored tag"'))).toBe(figura(' rel="sponsored"'));
+    expect(limpo(figura(' rel="tag"'))).toBe(figura(""));
+  });
 });
 
 describe("colar de outro programa", () => {

@@ -20,6 +20,9 @@ import {
 import { tipoDeLink } from "./tiposDeLink";
 import { MesPronto, type CargaDaAudiencia, type CargaDoCadastro, type CargaDosTiers } from "./MesPronto";
 import { Formulario } from "./Formulario";
+import { CiclosEMetas } from "./CiclosEMetas";
+import { hojeEmSaoPaulo } from "./lancamento";
+import type { CargaDasMetas } from "./MetasDoMes";
 
 // O módulo Links de PR (MOT-465; PRD do SaaS, seção 4, funcionalidades 2 a 5, para a persona Malu): escolher o cliente
 // (clipping.listar_clientes), a lista das matérias dele (clipping.listar_materias) com o selo de link vivo da última
@@ -47,6 +50,12 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   const [tiers, setTiers] = useState<CargaDosTiers>({ tipo: "carregando" });
   const [cadastro, setCadastro] = useState<CargaDoCadastro>({ tipo: "carregando" });
   const [versao, setVersao] = useState(0);
+  // As metas têm a versão delas: gravar uma meta não relê as matérias, nem o contrário.
+  const [metas, setMetas] = useState<CargaDasMetas>({ tipo: "carregando" });
+  const [versaoDasMetas, setVersaoDasMetas] = useState(0);
+  const [avisoDasMetas, setAvisoDasMetas] = useState<string | null>(null);
+  const [gravandoMetas, setGravandoMetas] = useState(false);
+  const [metasNaoRelidas, setMetasNaoRelidas] = useState(false);
   const [filtros, setFiltros] = useState<Filtros>(SEM_FILTRO);
   const [edicao, setEdicao] = useState<Edicao>({ tipo: "fechada" });
   const [aviso, setAviso] = useState<string | null>(null);
@@ -140,6 +149,29 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     };
   }, [fonte, marca, versao]);
 
+  // Os ciclos e as metas do cliente (MOT-515). Falha na primeira leitura é erro; na releitura depois de gravar, os valores de
+  // antes ficam, com o aviso de recarregar.
+  useEffect(() => {
+    if (marca === null) return;
+    let vivo = true;
+    setMetas((atual) => (atual.tipo === "pronto" && versaoDasMetas > 0 ? atual : { tipo: "carregando" }));
+    fonte.lerMetas(marca).then(
+      (valor) => {
+        if (!vivo) return;
+        setMetas({ tipo: "pronto", valor });
+        setMetasNaoRelidas(false);
+      },
+      () => {
+        if (!vivo) return;
+        if (versaoDasMetas > 0) setMetasNaoRelidas(true);
+        setMetas((atual) => (atual.tipo === "pronto" && versaoDasMetas > 0 ? atual : { tipo: "erro" }));
+      },
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [fonte, marca, versaoDasMetas]);
+
   const lista = clientes.tipo === "pronto" ? clientes.valor : [];
   const marcas = lista.map((c) => c.marca).join("\n");
   const formularioAberto = edicao.tipo !== "fechada";
@@ -162,8 +194,11 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
   const escolhido = lista.find((c) => c.marca === marca) ?? null;
 
   function trocarCliente(nova: string) {
-    if (gravando) return;
+    if (gravando || gravandoMetas) return;
     setMarca(nova);
+    setVersaoDasMetas(0);
+    setAvisoDasMetas(null);
+    setMetasNaoRelidas(false);
     setVersao(0);
     setFiltros(SEM_FILTRO);
     setEdicao({ tipo: "fechada" });
@@ -177,7 +212,7 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
       {lista.length ? (
         <span className="campo escolha-cliente">
           <label htmlFor={idCliente}>{T.cliente}</label>
-          <select id={idCliente} value={marca ?? ""} disabled={gravando} onChange={(e) => trocarCliente(e.target.value)}>
+          <select id={idCliente} value={marca ?? ""} disabled={gravando || gravandoMetas} onChange={(e) => trocarCliente(e.target.value)}>
             {lista.map((c) => (
               <option key={c.marca} value={c.marca}>
                 {preencher(T.opcao_cliente, { nome: c.nome, n: c.materias.toLocaleString("pt-BR") })}
@@ -231,6 +266,23 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
       />
     );
 
+  const hoje = hojeEmSaoPaulo();
+  const mesPronto = <MesPronto materias={materias} audiencias={audiencias} tiers={tiers} cadastro={cadastro} metas={metas} textos={T} hoje={hoje} />;
+  const ciclosEMetas = (
+    <CiclosEMetas
+      key={escolhido.marca}
+      T={T}
+      marca={escolhido.marca}
+      cliente={escolhido.nome}
+      metas={metas}
+      hoje={hoje}
+      fonte={fonte}
+      aviso={avisoDasMetas && metasNaoRelidas ? `${avisoDasMetas} ${T.metas.releitura_falhou}` : avisoDasMetas}
+      aoAvisar={setAvisoDasMetas}
+      aoGravar={() => setVersaoDasMetas((v) => v + 1)}
+      aoMudarGravando={setGravandoMetas}
+    />
+  );
   if (!materias.length) {
     return (
       <>
@@ -239,6 +291,8 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
         <div className="vazio">
           <p>{T.sem_materias}</p>
         </div>
+        {mesPronto}
+        {ciclosEMetas}
       </>
     );
   }
@@ -246,7 +300,8 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
     <>
       {cabecalho}
       <div className="edicao-links">{painelDeEdicao}</div>
-      <MesPronto materias={materias} audiencias={audiencias} tiers={tiers} cadastro={cadastro} textos={T.mes} tipos={T.tipos} />
+      {mesPronto}
+      {ciclosEMetas}
       <ListaDeMaterias
         T={T}
         materias={materias}

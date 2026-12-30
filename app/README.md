@@ -1,6 +1,8 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 26/12/2026, módulo Porta-vozes (P-MOT-28): duas pessoas corrigindo o mesmo evento.
+> Última atualização: 27/12/2026, módulo Porta-vozes (MOT-586): seção "Porta-vozes: contas" e as rotas dela em "Segurança".
+> 26/12/2026, metas por ciclo nos Links de PR (MOT-515): seções "Segurança" e "Links de PR".
+> 26/12/2026, módulo Porta-vozes (P-MOT-28): duas pessoas corrigindo o mesmo evento.
 > 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
 > 25/12/2026, módulo Blog (MOT-584): seção "Blog" e a linha dele em "Segurança".
 > 24/12/2026, módulo Sinais (MOT-558): a tela lê `cockpit.ler_sinais`; seção "Segurança".
@@ -19,11 +21,12 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
 - A única configuração no navegador é o endereço do Supabase e a **chave pública** (`src/config.ts`). Nenhuma chave secreta entra aqui.
 - Quem protege o dado é o banco. O `anon` não lê nada; a conta logada só executa `saas.e_membro()`, as funções do Cockpit (`cockpit.ler_*` e `saas.chat_abrir_pergunta()`) e estas, por módulo (quem é membro: `saas_geo_4`, MOT-424, na seção abaixo):
   - **Presença em IA**, só leitura: `geo.listar_rodadas()` e `geo.ler_painel()` (`saas_geo_1` e `saas_geo_3`, MOT-422).
-  - **Links de PR, leitura:** `clipping.listar_materias()` (`saas_clipping_1`, MOT-430), `listar_clientes()` (`saas_clipping_2`, MOT-479), `listar_audiencias()` (`saas_clipping_6`, MOT-514), `listar_tiers()` (`saas_clipping_8`, MOT-519), `listar_porta_vozes()`, `listar_pautas()` e `listar_participacoes()` (`saas_clipping_5`, MOT-512) e, ainda sem tela, `tier_efetivo()` (`saas_clipping_4`, MOT-511).
-  - **Links de PR, escrita do membro:** `clipping.incluir_materia()` e `corrigir_materia()` (`saas_clipping_2`, recriadas na `saas_clipping_5`) e, ainda sem tela, `corrigir_site_do_veiculo()` (`saas_clipping_7`, MOT-541), `incluir_porta_voz()`, `corrigir_porta_voz()`, `incluir_pauta()` e `corrigir_pauta()` (`saas_clipping_5`).
+  - **Links de PR, leitura:** `clipping.listar_materias()` (`saas_clipping_1`, MOT-430), `listar_clientes()` (`saas_clipping_2`, MOT-479), `listar_audiencias()` (`saas_clipping_6`, MOT-514), `listar_tiers()` (`saas_clipping_8`, MOT-519), `listar_porta_vozes()`, `listar_pautas()` e `listar_participacoes()` (`saas_clipping_5`, MOT-512), `listar_metas()` e `listar_historico_de_metas()` (`saas_clipping_9`, MOT-515; trazem o e-mail de trabalho de quem cadastrou e corrigiu, só para membro) e, ainda sem tela, `tier_efetivo()` (`saas_clipping_4`, MOT-511).
+  - **Links de PR, escrita do membro:** `clipping.incluir_materia()` e `corrigir_materia()` (`saas_clipping_2`, recriadas na `saas_clipping_5`), `definir_ciclo()`, `corrigir_ciclo()` e `definir_meta()` (`saas_clipping_9`, MOT-515) e, ainda sem tela, `excluir_ciclo()` (`saas_clipping_9`), `corrigir_site_do_veiculo()` (`saas_clipping_7`, MOT-541), `corrigir_porta_voz()`, `incluir_pauta()` e `corrigir_pauta()` (`saas_clipping_5`).
   - **Links de PR, escrita só do curador**, ainda sem tela: `clipping.definir_setor()`, `definir_setor_do_cliente()`, `definir_tier_veiculo()`, `definir_tier_setor()` e `definir_tier_cliente()` (`saas_clipping_4`).
   - **Blog**, leitura e escrita do membro: só as funções do esquema `blog` (`saas_blog_1`, `saas_blog_2` e `saas_blog_3`, MOT-584), o balde privado `blog-imagens`, em que o membro lê e inclui, e a function `blog-publicar`. Nenhuma delas publica: a tela deixa um pedido na fila, e a function chama o robô.
   - **Porta-vozes**, leitura e escrita do membro: as sete funções do esquema `eventos` (`saas_eventos_1`, P-MOT-28). Quem não é membro recebe 42501 também na leitura, e não uma lista vazia.
+  - **Porta-vozes, contas**, leitura e escrita do membro: as cinco funções do perfil no esquema `eventos` (`saas_eventos_3`, MOT-587) e, no esquema `clipping`, `listar_porta_vozes` e `incluir_porta_voz` (`saas_clipping_5`, MOT-512). A tela não pede nem mostra e-mail, telefone ou data de nascimento de porta-voz.
   - Para quem não é membro, as leituras de `geo` e `clipping` e a `cockpit.ler_sinais()` (`saas_sinais_1`, MOT-556) devolvem zero linhas e as escritas recusam com 42501.
 - A exceção é o chat do Cockpit (MOT-552): a pergunta vai para a Edge Function `cockpit-chat` com o login do membro, e o histórico é lido direto de `saas.chat_conversas`, `saas.chat_mensagens` e `saas.chat_uso`, que o membro só pode ler (migração `saas_chat_1`, MOT-539). A resposta do modelo aparece como texto puro, sem link nem imagem, e nada do chat vai para o console, o endereço ou o armazenamento do navegador.
 - Login só pelo Google, com retorno em `https://saas.motim.cc/` (com a barra). O `hd=motim.cc` só filtra a escolha da conta.
@@ -84,6 +87,12 @@ Os dados de `src/demo/` são inventados (marca fictícia "Marca Exemplo") e só 
 
 A tela `/links-de-pr` lista as matérias da MOTIM (slug `motim`, constante `MARCA_LINKS_DE_PR` em `src/links/LinksDePr.tsx`), lidas só por `clipping.listar_materias`, que já traz a última checagem de link vivo de cada uma. Mostra o selo da situação do link (cada valor de `clipping.checagens.resultado`, mais "nunca checado" e um selo neutro para valor desconhecido), o título como texto do link (título vazio ou só de espaços cai para "veículo, data"), filtros por veículo, tipo, situação e período, busca no título e no veículo, e o resumo do topo, que segue os filtros. Só lê: gravar pelo app é outro card. As frases da tela estão em `src/links/textos.json`; o teste `src/LinksDePr.test.tsx` marca todas e confere que nenhuma frase está escrita no código.
 
+**Metas por ciclo (MOT-515).** O mês pronto abre com o alcançado ao lado do ritmo da meta, e abaixo dele ficam os ciclos do cliente, com cadastro, correção com motivo, retirada de meta e o histórico. As regras estão em `src/links/metas.ts`:
+- O alcançado sai das matérias, com as contas de `mes.ts`; nunca é gravado.
+- O ritmo e a escolha entre percentual e contagem vêm de `listar_metas()`.
+- Sem meta, a tela diz "meta não cadastrada". Leitura que falhou ou não terminou tem outro texto.
+- No banco, valor nulo tira a meta: por isso só o botão Retirar manda nulo, e campo vazio é recusado na tela.
+
 ## Blog (MOT-584)
 
 O time escreve, confere e pede a publicação dos textos do blog. Código em `src/blog/`; frases em `src/blog/textos.json`.
@@ -108,6 +117,19 @@ O atendimento procura eventos no Brasil em que os executivos dos clientes possam
 - **Acompanhados.** Até 30, o teto do banco. A releitura semanal deles é outra parte do projeto e ainda não está ligada.
 - **Tamanho.** A base tem perto de 1.850 eventos: a leitura vai em páginas, e a tabela mostra 100 por vez.
 - **Endereços:** `/porta-vozes`, `/porta-vozes/novo`, `/porta-vozes/excluidos`, `/porta-vozes/12` (ficha) e `/porta-vozes/12/corrigir`.
+
+## Porta-vozes: contas (MOT-588 e MOT-589)
+
+O assessor confere e corrige o perfil de cada conta e mantém a lista de quem pode falar por ela. Código em `src/contas/`; frases em `src/contas/textos.json`; as regras, sem React, em `regras.ts`. O `ModuloPortaVozes.tsx` escolhe entre a agenda e as contas pelo endereço, sem mexer no código da agenda.
+
+- **Precisa do banco.** A `saas_eventos_3` aplicada e o esquema `eventos` em "Exposed schemas". Antes disso, a tela diz que o cadastro ainda não está ligado, e a agenda segue igual. As contas entram pela carga (`python -m motim_crawler.contas`), de arquivos fora do repositório.
+- **Rascunho.** O perfil nasce não conferido, com o aviso à vista na lista e na conta. Confirmar ou corrigir troca o aviso pelo nome da pessoa e a data. Trocar só quem atende não confere o resto.
+- **Nulo é "não encontrado".** Em "Setores de quem compra dela", a lista vazia é outra coisa: "nenhum".
+- **Duas pessoas na mesma conta.** Toda gravação do perfil leva a versão que a pessoa leu, e o banco recusa se ela mudou. A tela mostra o que mudou, guarda o que foi escrito, atualiza os campos em que a pessoa não mexeu e só grava de novo se ela pedir.
+- **Porta-voz.** Só nome e cargo, no mesmo cadastro que os Links de PR usam. Quem sai da empresa fica na lista, marcado. Antes de corrigir, a tela relê a lista e muda só o campo que a pessoa mudou.
+- **Sair sem gravar.** A correção do perfil pergunta antes de sair pelo menu, por um link, pelo voltar do navegador ou ao fechar a aba.
+- **Analytics.** O app não tem ferramenta de medição. Os quatro eventos das stories saem do histórico do banco; o cabeçalho da `saas_eventos_3` diz de onde vem cada um.
+- **Endereços:** `/porta-vozes/contas`, `/porta-vozes/contas/<marca>` e `/porta-vozes/contas/<marca>/corrigir`.
 
 ## Publicação (MOT-421)
 

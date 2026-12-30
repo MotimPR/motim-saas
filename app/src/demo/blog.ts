@@ -257,10 +257,10 @@ export function bancoDoBlog({ indice = INDICE_DEMO as IndiceDoSite | null, agora
         if (f.natureza !== "novo") recusar("MB032");
         if (!fichaInteira(f).completa) recusar("MB008");
         const t = novoId();
-        const v = criarVersao(t, { ...vazios, titulo: f.titulo_provisorio }, EU, "editor", null);
+        const v = criarVersao(t, vazios, EU, "editor", null);
         textos.push({ id: t, endereco: null, origem: "saas", situacao: "rascunho", publicado: null, hora: null, atualizado: null, versao_atual: v.id, versao_no_ar: null, conferir_com_o_site: false, ficha: id });
         Object.assign(f, { texto: t, texto_nasceu_daqui: true });
-        return t;
+        return { texto: t, versao: v.id, revisao: v.revisao };
       }),
     definirEndereco: (id, endereco) =>
       responder(() => {

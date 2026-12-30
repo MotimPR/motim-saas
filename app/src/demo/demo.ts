@@ -4,9 +4,11 @@
 import type { Acesso, Estado } from "../acesso";
 import type { Fonte } from "../fonte";
 import { bancoDoBlog } from "./blog";
+import { bancoDeContas } from "./contas";
 import { bancoDeEventos } from "./eventos";
 import { CHAT_DEMO, COCKPIT_DEMO, FILA_DEMO, TAXAS_DEMO } from "./cockpit";
 import { AUDIENCIAS_DEMO, CADASTRO_DEMO, MATERIAS_DEMO, TIERS_DEMO } from "./materias";
+import { metasEmMemoria } from "./metas";
 import { relacionamentosEmMemoria } from "./relacionamentos";
 import { PAINEL_DEMO } from "./secoes";
 import { SINAIS_DEMO } from "./sinais";
@@ -63,9 +65,14 @@ export const fonteDemo: Fonte = {
     return CADASTRO_DEMO;
   },
   async listarClientes() {
-    return [{ marca: "motim", nome: "Marca Exemplo", materias: MATERIAS_DEMO.length }];
+    return [
+      { marca: "motim", nome: "Marca Exemplo", materias: MATERIAS_DEMO.length },
+      { marca: "sem-meta", nome: "Marca Exemplo sem meta", materias: MATERIAS_DEMO.length },
+    ];
   },
-  // A demonstração não grava: o formulário mostra o erro de sempre.
+  // As metas gravam em memória, como os Relacionamentos: recarregar a página volta aos dados de exemplo.
+  ...metasEmMemoria(),
+  // A demonstração não grava matéria: o formulário mostra o erro de sempre.
   async incluirMateria() {
     throw NAO_GRAVA();
   },
@@ -91,4 +98,5 @@ export const fonteDemo: Fonte = {
   chat: CHAT_DEMO,
   blog: bancoDoBlog(),
   eventos: bancoDeEventos(),
+  contas: bancoDeContas(),
 };

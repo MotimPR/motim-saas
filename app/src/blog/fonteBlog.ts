@@ -203,7 +203,8 @@ export interface FonteDoBlog {
   salvarFicha(id: number | null, campos: CamposDaFicha): Promise<number>;
   decidirParecido(ficha: number, decisao: Decisao, texto: number | null, parecidos: { id: number; titulo: string }[]): Promise<void>;
   descartarFicha(ficha: number): Promise<void>;
-  criarTexto(ficha: number): Promise<number>;
+  // O texto nasce vazio, sem o título provisório da ficha.
+  criarTexto(ficha: number): Promise<{ texto: number; versao: number; revisao: number }>;
   definirEndereco(texto: number, endereco: string): Promise<void>;
   // Conflito com outra gravação é ErroDeGravacao MB020.
   salvarRascunho(texto: number, versao: number, revisao: number, campos: Partial<Campos>, novaVersao?: boolean, trouxeONoAr?: number | null): Promise<Gravado>;
@@ -263,7 +264,7 @@ export const blogSupabase: FonteDoBlog = {
   decidirParecido: (ficha, decisao, texto, parecidos) =>
     gravar("registrar_decisao_parecido", { p_ficha: ficha, p_decisao: decisao, p_texto: texto, p_parecidos: parecidos }),
   descartarFicha: (ficha) => gravar("descartar_ficha", { p_ficha: ficha }),
-  criarTexto: async (ficha) => (await gravar<{ texto: number }>("criar_texto", { p_ficha: ficha })).texto,
+  criarTexto: (ficha) => gravar("criar_texto", { p_ficha: ficha }),
   definirEndereco: (texto, endereco) => gravar("definir_endereco", { p_texto: texto, p_endereco: endereco }),
   salvarRascunho: (texto, versao, revisao, campos, novaVersao = false, trouxeONoAr = null) =>
     gravar("salvar_rascunho", { p_texto: texto, p_versao: versao, p_revisao: revisao, p_campos: campos, p_nova_versao: novaVersao, p_trouxe_o_no_ar: trouxeONoAr }),

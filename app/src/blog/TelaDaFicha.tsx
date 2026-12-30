@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CamposDaFicha, Decisao, Ficha, FonteDoBlog, TextoDaLista, TipoDeTexto } from "./fonteBlog";
-import { esquecer, guardar, novaChave, type EscritaDaFicha, type GuardadaDaFicha } from "./guardadas";
+import { esquecer, guardadas, guardar, novaChave, type EscritaDaFicha, type GuardadaDaFicha } from "./guardadas";
 import { parecidos } from "./links";
 import { Entrada, Escolha, Falha, preencher, Radios } from "./pecas";
 import { faltaNaFicha } from "./regrasDaFicha";
@@ -56,15 +56,15 @@ export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, guard
     setDecisao({ o_que, texto });
     setC((x) => ({ ...x, natureza: o_que === "novo" ? "novo" : "atualizacao" }));
   }
+  const copiar = () => {
+    if (descartada.current || igual(agora.current, salva.current.escrita)) return false;
+    const { c: escritos } = agora.current;
+    guardar({ chave, tipo: "ficha", id: salva.current.id, atualizar: atualizar?.id ?? null, titulo: escritos.titulo_provisorio, quando: new Date().toISOString(), dados: agora.current });
+    return true;
+  };
   useEffect(() => {
     for (const x of [guardada?.chave, chave]) if (x) esquecer(x); // já está na tela
     saiu.current = false;
-    const copiar = () => {
-      if (descartada.current || igual(agora.current, salva.current.escrita)) return false;
-      const { c: escritos } = agora.current;
-      guardar({ chave, tipo: "ficha", id: salva.current.id, atualizar: atualizar?.id ?? null, titulo: escritos.titulo_provisorio, quando: new Date().toISOString(), dados: agora.current });
-      return true;
-    };
     const avisar = (e: BeforeUnloadEvent) => {
       if (copiar()) e.preventDefault();
     };
@@ -87,9 +87,11 @@ export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, guard
       const antes = salva.current;
       if (antes.natureza !== campos.natureza) antes.decisao = null; // o banco esquece a decisão quando a natureza muda
       Object.assign(antes, { id: novo, natureza: campos.natureza });
+      // A cópia feita na saída ainda não sabia o número da ficha: sem ele, continuar criaria outra.
+      if (saiu.current && guardadas().some((g) => g.chave === chave)) copiar();
       if (decisao && !igual(decisao, antes.decisao)) await fonte.decidirParecido(novo, decisao.o_que, decisao.texto, proximos.map((t) => ({ id: t.id, titulo: t.titulo ?? "" })));
       Object.assign(antes, { decisao, escrita });
-      esquecer(chave);
+      if (igual(agora.current, escrita)) esquecer(chave); // o que foi escrito durante a gravação continua guardado
       if (saiu.current) aoSair();
       setAviso(F.salva);
       return novo;
@@ -100,11 +102,18 @@ export function TelaDaFicha({ fonte, ficha, atualizar, textos, temAntigos, guard
       setOcupado(false);
     }
   }
+  // O banco cria o texto vazio. Se só o título falhar, o texto abre assim mesmo: ele já existe, e o título continua na ficha.
+  async function criar(f: number): Promise<number> {
+    const { texto, versao, revisao } = await fonte.criarTexto(f);
+    const titulo = campos.titulo_provisorio?.trim();
+    if (titulo) await fonte.salvarRascunho(texto, versao, revisao, { titulo }).catch(() => undefined);
+    return texto;
+  }
   async function abrir() {
     const f = await salvar();
     if (f === null) return;
     try {
-      ir(`/blog/${decisao?.texto ?? (nasceu ? ficha!.texto! : await fonte.criarTexto(f))}`);
+      ir(`/blog/${decisao?.texto ?? (nasceu ? ficha!.texto! : await criar(f))}`);
     } catch (e) {
       setErro(fraseDoErro(e));
     }
