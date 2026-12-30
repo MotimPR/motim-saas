@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 27/12/2026, módulo Porta-vozes (MOT-586): seção "Porta-vozes: contas" e as rotas dela em "Segurança".
+> Última atualização: 30/12/2026, ajustes da tela das metas (MOT-590); seção "Links de PR".
+> 27/12/2026, módulo Porta-vozes (MOT-586): seção "Porta-vozes: contas" e as rotas dela em "Segurança".
 > 26/12/2026, metas por ciclo nos Links de PR (MOT-515): seções "Segurança" e "Links de PR".
 > 26/12/2026, módulo Porta-vozes (P-MOT-28): duas pessoas corrigindo o mesmo evento.
 > 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
@@ -90,7 +91,7 @@ A tela `/links-de-pr` lista as matérias da MOTIM (slug `motim`, constante `MARC
 **Metas por ciclo (MOT-515).** O mês pronto abre com o alcançado ao lado do ritmo da meta, e abaixo dele ficam os ciclos do cliente, com cadastro, correção com motivo, retirada de meta e o histórico. As regras estão em `src/links/metas.ts`:
 - O alcançado sai das matérias, com as contas de `mes.ts`; nunca é gravado.
 - O ritmo e a escolha entre percentual e contagem vêm de `listar_metas()`.
-- Sem meta, a tela diz "meta não cadastrada". Leitura que falhou ou não terminou tem outro texto.
+- Sem meta, a tela diz "meta não cadastrada". Leitura que falhou ou não terminou tem outro texto. Gravou e a releitura falhou: os valores de antes ficam, com o aviso de recarregar até uma releitura dar certo (MOT-590).
 - No banco, valor nulo tira a meta: por isso só o botão Retirar manda nulo, e campo vazio é recusado na tela.
 
 ## Blog (MOT-584)

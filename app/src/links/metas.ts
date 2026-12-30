@@ -53,8 +53,22 @@ export function ciclosDe(linhas: LinhaDeMeta[]): Ciclo[] {
       });
     }
   }
-  for (const c of ciclos.values()) c.metas.sort((a, b) => INDICADORES.indexOf(a.indicador) - INDICADORES.indexOf(b.indicador));
-  return [...ciclos.values()].sort((a, b) => (a.inicio < b.inicio ? 1 : -1));
+  for (const c of ciclos.values()) c.metas.sort(naOrdemDosIndicadores);
+  return [...ciclos.values()].sort(doMaisNovo);
+}
+const naOrdemDosIndicadores = (a: Meta, b: Meta) => INDICADORES.indexOf(a.indicador) - INDICADORES.indexOf(b.indicador);
+const doMaisNovo = (a: Ciclo, b: Ciclo) => (a.inicio < b.inicio ? 1 : -1);
+
+// O ciclo e a meta do formulário aberto continuam no lugar deles mesmo que a releitura não os traga mais: sem isso o formulário
+// muda de lugar na tela e perde o que a pessoa digitou. cicloSumiu e metaSumiu dizem o que já não existe, para a tela não mostrar valor velho.
+export function comOAberto(ciclos: Ciclo[], ciclo: Ciclo | null, meta: Meta | null): { ciclos: Ciclo[]; cicloSumiu: boolean; metaSumiu: boolean } {
+  if (!ciclo) return { ciclos, cicloSumiu: false, metaSumiu: false };
+  const atual = ciclos.find((c) => c.id === ciclo.id);
+  const metas = atual?.metas ?? [];
+  const metaSumiu = !!meta && !metas.some((m) => m.indicador === meta.indicador);
+  if (atual && !metaSumiu) return { ciclos, cicloSumiu: false, metaSumiu };
+  const mantido = { ...(atual ?? ciclo), metas: metaSumiu ? [...metas, meta].sort(naOrdemDosIndicadores) : metas };
+  return { ciclos: [...ciclos.filter((c) => c.id !== ciclo.id), mantido].sort(doMaisNovo), cicloSumiu: !atual, metaSumiu };
 }
 
 export function cicloDoMes(ciclos: Ciclo[], mes: string): Ciclo | null {
@@ -111,6 +125,15 @@ export interface Autoria {
   cadastro: { em: string; por: string | null } | null; // null = o histórico lido não traz o cadastro
   retiradaAntes: { em: string; por: string | null } | null; // a meta já tinha sido tirada deste ciclo
   correcao: MudancaDeMeta | null; // a última depois do cadastro
+}
+
+// O período de hoje do ciclo, para o histórico dizer de qual ciclo é cada meta; de ciclo que não existe mais, o último que teve.
+export function periodoDoCiclo(ciclos: Ciclo[], historico: MudancaDeMeta[], id: number): Pick<Ciclo, "inicio" | "fim"> | null {
+  const atual = ciclos.find((c) => c.id === id);
+  if (atual) return atual;
+  const h = historico.filter((m) => m.objeto === "ciclo" && Number(m.ciclo_id) === id).at(-1);
+  const [inicio, fim] = [h?.inicio_depois ?? h?.inicio_antes, h?.fim_depois ?? h?.fim_antes];
+  return inicio && fim ? { inicio, fim } : null;
 }
 
 export function autoriaDoCiclo(historico: MudancaDeMeta[], ciclo: number): Autoria {

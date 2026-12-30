@@ -8,6 +8,7 @@ import {
   autoriaDoCiclo,
   cicloDoMes,
   ciclosDe,
+  comOAberto,
   conferirCiclo,
   conferirMeta,
   conferirRetirada,
@@ -15,6 +16,7 @@ import {
   mesesDosCiclos,
   motivoLimpo,
   percentualDoRitmo,
+  periodoDoCiclo,
   rascunhoDoCiclo,
   type Meta,
 } from "./metas";
@@ -116,6 +118,41 @@ describe("quem cadastrou e quem corrigiu", () => {
     const { linhas, historico } = await f.lerMetas("x");
     const a = () => autoriaDaMeta(historico, id, ciclosDe(linhas)[0]!.metas[0]!);
     expect(a()).toMatchObject({ correcao: null, retiradaAntes: { por: "pessoa@motim.cc" } });
+  });
+});
+
+describe("o período do ciclo no tempo", () => {
+  it("a última correção do período é a que aparece, e o histórico usa o período de hoje; de ciclo excluído, o último que teve", async () => {
+    const f = metasEmMemoria(false, () => "2026-10-01T12:00:00Z");
+    const id = await f.definirCiclo("x", "2026-07-01", "2026-12-31");
+    await f.corrigirCiclo(id, "2026-08-01", "2026-12-31", "primeira");
+    await f.corrigirCiclo(id, "2026-08-01", "2027-01-31", "segunda");
+    const { linhas, historico } = await f.lerMetas("x");
+    expect(autoriaDoCiclo(historico, id).correcao).toMatchObject({ motivo: "segunda", inicio_antes: "2026-08-01", fim_antes: "2026-12-31" });
+    expect(periodoDoCiclo(ciclosDe(linhas), historico, id)).toMatchObject({ inicio: "2026-08-01", fim: "2027-01-31" });
+    expect(periodoDoCiclo([], historico, id)).toEqual({ inicio: "2026-08-01", fim: "2027-01-31" });
+    const exclusao = { ...historico[2]!, inicio_antes: "2026-08-01", fim_antes: "2027-01-31", inicio_depois: null, fim_depois: null };
+    expect(periodoDoCiclo([], [exclusao], id)).toEqual({ inicio: "2026-08-01", fim: "2027-01-31" });
+    expect(periodoDoCiclo([], historico, 99)).toBeNull();
+  });
+});
+
+describe("o que está aberto fica no lugar", () => {
+  const ids = (r: ReturnType<typeof comOAberto>) => r.ciclos.map((c) => [c.id, c.metas.map((m) => m.indicador)]);
+  it("sem nada aberto, ou com o alvo ainda na leitura, nada muda", () => {
+    expect(comOAberto(doisCiclos, null, null)).toEqual({ ciclos: doisCiclos, cicloSumiu: false, metaSumiu: false });
+    expect(comOAberto(doisCiclos, primeiro, primeiro.metas[0]!)).toEqual({ ciclos: doisCiclos, cicloSumiu: false, metaSumiu: false });
+  });
+
+  it("a meta que sumiu volta na posição dela, e o ciclo que sumiu volta sem as outras metas, cada um marcado", () => {
+    const lidos = ciclosDe([linha({}), linha({ indicador: "backlinks" }), linha({ ciclo_id: 2, inicio: "2027-01-01", fim: "2027-03-31", meses: 3, indicador: null, valor: null })]);
+    const semMeta = comOAberto(lidos, primeiro, meta(6, "tier_1"));
+    expect(ids(semMeta)).toEqual([[2, []], [1, ["total", "tier_1", "backlinks"]]]);
+    expect([semMeta.cicloSumiu, semMeta.metaSumiu]).toEqual([false, true]);
+    const semCiclo = comOAberto(lidos.slice(0, 1), primeiro, meta(6, "tier_1"));
+    expect(ids(semCiclo)).toEqual([[2, []], [1, ["tier_1"]]]);
+    expect([semCiclo.cicloSumiu, semCiclo.metaSumiu]).toEqual([true, true]);
+    expect(ids(comOAberto(lidos.slice(0, 1), primeiro, null))).toEqual([[2, []], [1, []]]);
   });
 });
 

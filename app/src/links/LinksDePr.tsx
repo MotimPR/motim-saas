@@ -277,7 +277,8 @@ export function LinksDePr({ fonte, textos = TEXTOS_PADRAO }: { fonte: Fonte; tex
       metas={metas}
       hoje={hoje}
       fonte={fonte}
-      aviso={avisoDasMetas && metasNaoRelidas ? `${avisoDasMetas} ${T.metas.releitura_falhou}` : avisoDasMetas}
+      aviso={avisoDasMetas}
+      naoRelidas={metasNaoRelidas}
       aoAvisar={setAvisoDasMetas}
       aoGravar={() => setVersaoDasMetas((v) => v + 1)}
       aoMudarGravando={setGravandoMetas}

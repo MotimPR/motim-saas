@@ -9,12 +9,14 @@ import {
   autoriaDoCiclo,
   CICLO_VAZIO,
   ciclosDe,
+  comOAberto,
   conferirCiclo,
   conferirMeta,
   conferirRetirada,
   erroDaMeta,
   INDICADORES,
   MOTIVO_MAXIMO,
+  periodoDoCiclo,
   rascunhoDoCiclo,
   type Autoria,
   type Ciclo,
@@ -43,6 +45,7 @@ export function CiclosEMetas({
   hoje,
   fonte,
   aviso,
+  naoRelidas,
   aoAvisar,
   aoGravar,
   aoMudarGravando,
@@ -54,6 +57,7 @@ export function CiclosEMetas({
   hoje: string; // AAAA-MM-DD
   fonte: Gravacoes;
   aviso: string | null;
+  naoRelidas: boolean; // gravou e a releitura falhou: os valores são os de antes, e o aviso fica até uma releitura dar certo
   aoAvisar: (aviso: string | null) => void;
   aoGravar: () => void; // relê as metas
   aoMudarGravando: (gravando: boolean) => void; // a tela trava a troca de cliente enquanto grava
@@ -71,9 +75,10 @@ export function CiclosEMetas({
   }, [aviso]);
   useEffect(() => {
     if (edicao.tipo !== "fechada" || !quemAbriu.current) return;
-    document.getElementById(quemAbriu.current)?.focus();
+    // O botão que abriu pode ter saído com a linha da meta.
+    (document.getElementById(quemAbriu.current) ?? document.getElementById(id + "-novo"))?.focus();
     quemAbriu.current = null;
-  }, [edicao]);
+  }, [edicao, id]);
 
   const moldura = (conteudo: ReactNode) => (
     <section className="links metas-cliente" aria-labelledby={id + "-titulo"}>
@@ -120,6 +125,12 @@ export function CiclosEMetas({
     }
   };
 
+  // O formulário abre perto do que ele muda: na linha da meta, no fim do ciclo ou, para um ciclo novo, no topo. E fica ali até a
+  // pessoa fechar, mesmo que a releitura não traga mais o ciclo ou a meta: mudar de lugar apagaria o que ela digitou.
+  const cicloAberto = edicao.tipo === "fechada" ? null : edicao.ciclo;
+  const metaAberta = edicao.tipo === "meta" || edicao.tipo === "retirar" ? edicao.meta : null;
+  const naTela = comOAberto(ciclos, cicloAberto, metaAberta);
+
   const formulario =
     edicao.tipo === "ciclo" ? (
       <FormularioDoCiclo
@@ -141,8 +152,9 @@ export function CiclosEMetas({
       <FormularioDaMeta
         key={`${edicao.ciclo.id}-${edicao.meta?.indicador ?? "nova"}`}
         T={T}
-        ciclo={edicao.ciclo}
+        ciclo={ciclos.find((c) => c.id === edicao.ciclo.id) ?? edicao.ciclo}
         original={edicao.meta}
+        retirada={naTela.metaSumiu}
         gravando={gravando}
         aoCancelar={fechar}
         aoEnviar={(indicador, valor, motivo) =>
@@ -160,61 +172,72 @@ export function CiclosEMetas({
         aoEnviar={(motivo) => gravar(() => fonte.retirarMeta(edicao.ciclo.id, edicao.meta.indicador, motivo), M.avisos.meta_retirada)}
       />
     ) : null;
-  // O formulário abre perto do que ele muda: na linha da meta, no fim do ciclo ou, para um ciclo novo, no topo. Se a releitura
-  // não trouxer mais o alvo, ele vai para o topo, para o que a pessoa digitou não sumir.
-  const alvo = edicao.tipo === "fechada" ? undefined : ciclos.find((c) => c.id === edicao.ciclo?.id);
-  const daMeta = edicao.tipo === "meta" || edicao.tipo === "retirar" ? alvo?.metas.find((m) => m.indicador === edicao.meta?.indicador) : undefined;
+  const textoDoAviso = [aviso, naoRelidas ? M.releitura_falhou : null].filter(Boolean).join(" ");
 
   return moldura(
     <>
       <div className="barra-lancar">
         {abridor("-novo", M.cadastrar_ciclo, M.cadastrar_ciclo, { tipo: "ciclo", ciclo: null }, "botao")}
-        {aviso ? (
+        {textoDoAviso ? (
           <p className="aviso-gravado" role="status" tabIndex={-1} ref={refAviso}>
-            {aviso}
+            {textoDoAviso}
           </p>
         ) : null}
       </div>
-      {alvo ? null : formulario}
-      {ciclos.length ? null : <p>{M.sem_ciclo}</p>}
-      {ciclos.map((c) => {
+      {cicloAberto ? null : formulario}
+      {naTela.ciclos.length ? null : <p>{M.sem_ciclo}</p>}
+      {naTela.ciclos.map((c) => {
+        const aberto = c.id === cicloAberto?.id;
+        const sumiu = aberto && naTela.cicloSumiu;
         const periodo = rotuloDoCiclo(T.mes, c);
-        const faltam = INDICADORES.length > c.metas.length;
+        const faltam = INDICADORES.length > (ciclos.find((x) => x.id === c.id)?.metas.length ?? 0);
         return (
           <article key={c.id} className="ciclo" aria-labelledby={`${id}-c${c.id}`}>
             <h3 id={`${id}-c${c.id}`}>
               {preencher(M.ciclo, { periodo, meses: c.meses === 1 ? M.um_mes : preencher(M.n_meses, { n: num(c.meses) }) })}
             </h3>
-            <p className="pequeno">{frasesDaAutoria(T, autoriaDoCiclo(historico, c.id), M.ciclo_cadastrado)}</p>
+            <p className="pequeno">{sumiu ? M.ciclo_sumiu : frasesDaAutoria(T, autoriaDoCiclo(historico, c.id), M.ciclo_cadastrado)}</p>
             {c.metas.length ? (
               <ul className="metas-do-ciclo">
                 {c.metas.map((m) => {
                   const nome = M.indicadores[m.indicador];
                   const nomes = { indicador: nome, ciclo: periodo };
+                  const doFormulario = aberto && m.indicador === metaAberta?.indicador;
+                  const retirada = doFormulario && naTela.metaSumiu;
                   return (
                     <li key={m.indicador} data-meta-do-ciclo={m.indicador}>
                       <div>
                         <strong>{nome}</strong>
-                        <span>{preencher(M.meta, { valor: num(m.valor), ritmo: numeroDoRitmo(m.ritmo) })}</span>
-                        <span className="pequeno">{frasesDaAutoria(T, autoriaDaMeta(historico, c.id, m), M.meta_cadastrada)}</span>
+                        {retirada ? (
+                          <span>{edicao.tipo === "meta" && !sumiu ? M.meta_sumiu_corrigir : M.meta_sumiu}</span>
+                        ) : (
+                          <>
+                            <span>{preencher(M.meta, { valor: num(m.valor), ritmo: numeroDoRitmo(m.ritmo) })}</span>
+                            <span className="pequeno">{frasesDaAutoria(T, autoriaDaMeta(historico, c.id, m), M.meta_cadastrada)}</span>
+                          </>
+                        )}
                       </div>
-                      <div className="acoes-da-meta">
-                        {abridor(`-m${c.id}${m.indicador}`, preencher(M.corrigir_meta, nomes), M.corrigir, { tipo: "meta", ciclo: c, meta: m })}
-                        {abridor(`-r${c.id}${m.indicador}`, preencher(M.retirar_meta, nomes), M.retirar, { tipo: "retirar", ciclo: c, meta: m })}
-                      </div>
-                      {alvo === c && daMeta === m ? formulario : null}
+                      {retirada ? null : (
+                        <div className="acoes-da-meta">
+                          {abridor(`-m${c.id}${m.indicador}`, preencher(M.corrigir_meta, nomes), M.corrigir, { tipo: "meta", ciclo: c, meta: m })}
+                          {abridor(`-r${c.id}${m.indicador}`, preencher(M.retirar_meta, nomes), M.retirar, { tipo: "retirar", ciclo: c, meta: m })}
+                        </div>
+                      )}
+                      {doFormulario ? formulario : null}
                     </li>
                   );
                 })}
               </ul>
-            ) : (
+            ) : sumiu ? null : (
               <p>{M.sem_meta}</p>
             )}
-            <div className="acoes-da-meta">
-              {faltam ? abridor(`-n${c.id}`, preencher(M.cadastrar_meta_em, { ciclo: periodo }), M.cadastrar_meta, { tipo: "meta", ciclo: c, meta: null }) : null}
-              {abridor(`-c${c.id}`, preencher(M.corrigir_ciclo_de, { ciclo: periodo }), M.corrigir_ciclo, { tipo: "ciclo", ciclo: c })}
-            </div>
-            {alvo === c && !daMeta ? formulario : null}
+            {sumiu ? null : (
+              <div className="acoes-da-meta">
+                {faltam ? abridor(`-n${c.id}`, preencher(M.cadastrar_meta_em, { ciclo: periodo }), M.cadastrar_meta, { tipo: "meta", ciclo: c, meta: null }) : null}
+                {abridor(`-c${c.id}`, preencher(M.corrigir_ciclo_de, { ciclo: periodo }), M.corrigir_ciclo, { tipo: "ciclo", ciclo: c })}
+              </div>
+            )}
+            {aberto && !metaAberta ? formulario : null}
           </article>
         );
       })}
@@ -223,7 +246,7 @@ export function CiclosEMetas({
           <summary>{preencher(M.historico.titulo, { n: num(historico.length) })}</summary>
           <ul>
             {[...historico].reverse().map((h, i) => (
-              <li key={i}>{fraseDaMudanca(T, h)}</li>
+              <li key={i}>{fraseDaMudanca(T, h, periodoDoCiclo(ciclos, historico, Number(h.ciclo_id)))}</li>
             ))}
           </ul>
         </details>
@@ -256,14 +279,15 @@ function frasesDaAutoria(T: Textos, a: Autoria, cadastrado: string): string {
   return frases.join(" ");
 }
 
-function fraseDaMudanca(T: Textos, h: MudancaDeMeta): string {
+function fraseDaMudanca(T: Textos, h: MudancaDeMeta, periodo: Pick<Ciclo, "inicio" | "fim"> | null): string {
   const H = T.metas.historico;
   const eMeta = h.objeto === "meta";
   const antes = eMeta ? (h.valor_antes === null ? null : num(h.valor_antes)) : h.inicio_antes && h.fim_antes ? rotuloDoPeriodo(T.mes, h.inicio_antes, h.fim_antes) : null;
   const depois = eMeta ? (h.valor_depois === null ? null : num(h.valor_depois)) : h.inicio_depois && h.fim_depois ? rotuloDoPeriodo(T.mes, h.inicio_depois, h.fim_depois) : null;
   const molde = (eMeta ? H.meta : H.ciclo)[antes === null ? "cadastro" : depois === null ? "retirada" : "correcao"];
   const indicador = h.indicador ? (doDicionario(T.metas.indicadores as Record<string, string>, h.indicador) ?? h.indicador) : "";
-  const frase = preencher(molde, { data: dia(h.mudado_em), quem: quem(T, h.mudado_por_email), indicador, antes: antes ?? "", depois: depois ?? "" });
+  const ciclo = periodo ? rotuloDoCiclo(T.mes, periodo) : H.sem_periodo;
+  const frase = preencher(molde, { data: dia(h.mudado_em), quem: quem(T, h.mudado_por_email), indicador, ciclo, antes: antes ?? "", depois: depois ?? "" });
   return comMotivo(T, frase, h.motivo);
 }
 
@@ -315,7 +339,8 @@ function Moldura({
         </p>
       ) : null}
       <div className="acoes-formulario">
-        <button type="submit" className="botao" disabled={gravando}>
+        {/* aria-disabled, e não disabled: o botão desabilitado perde o foco do teclado, que não volta quando o banco recusa. */}
+        <button type="submit" className="botao" aria-disabled={gravando}>
           {gravando ? F.gravando : enviar}
         </button>
         <button type="button" className="botao secundario" disabled={gravando} onClick={aoCancelar}>
@@ -452,6 +477,7 @@ function FormularioDaMeta({
   T,
   ciclo,
   original,
+  retirada,
   gravando,
   aoCancelar,
   aoEnviar,
@@ -459,6 +485,7 @@ function FormularioDaMeta({
   T: Textos;
   ciclo: Ciclo;
   original: Meta | null;
+  retirada: boolean; // a meta em correção já saiu do ciclo: salvar o mesmo valor a cadastra de novo, e não é "a meta já é esta"
   gravando: boolean;
   aoCancelar: () => void;
   aoEnviar: (indicador: string, valor: number, motivo: string | null) => Promise<string | null>;
@@ -473,7 +500,7 @@ function FormularioDaMeta({
 
   const enviar = async () => {
     setErro(null);
-    const c = conferirMeta(r, original);
+    const c = conferirMeta(r, original && retirada ? { ...original, valor: 0 } : original);
     setProblemas(c.ok ? {} : c.problemas);
     if (c.ok) setErro(await aoEnviar(c.indicador, c.valor, c.motivo));
   };
