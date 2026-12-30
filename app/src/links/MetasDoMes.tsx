@@ -72,12 +72,15 @@ export function MetasDoMes({
             const lido = ler(m.indicador, c);
             const temNumero = "n" in lido;
             const ritmo = numeroDoRitmo(m.ritmo);
-            const nota =
+            const semSubtipo = m.indicador === "tier_2_especializado" || m.indicador === "tier_2_regional" ? (ind.tiers.semSubtipo.valor ?? 0) : 0;
+            const falta =
               temNumero && c.preenchidas < c.total
                 ? preencher(T.mes.cobertura, { n: num(c.preenchidas), total: num(c.total) })
                 : !temNumero && lido.texto === T.mes.sem_dado && c.total === 0 && m.indicador !== "backlinks"
                   ? T.mes.notas.sem_materia
                   : "";
+            // Sem o aviso, o 0% do subtipo parece falta de matéria, quando o que falta é o subtipo dela.
+            const nota = [falta, temNumero && semSubtipo ? preencher(M.mes.sem_subtipo, { n: num(semSubtipo) }) : ""].filter(Boolean).join(". ");
             return (
               <tr key={m.indicador} data-meta={m.indicador}>
                 <th scope="row">

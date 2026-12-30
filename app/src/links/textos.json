@@ -260,9 +260,12 @@
     "explica": "A meta vale para o ciclo inteiro do contrato, em meses cheios. O ritmo do mês é a meta dividida pelos meses do ciclo. Tier e entrevistas contam só o tipo matéria.",
     "carregando": "Carregando as metas…",
     "erro": "Não deu para ler as metas agora. Recarregue a página em instantes.",
-    "releitura_falhou": "Mas as metas não foram relidas: recarregue a página para ver a mudança.",
+    "releitura_falhou": "As metas não foram relidas: a última mudança ainda não aparece aqui. Recarregue a página para ver.",
     "sem_ciclo": "Meta não cadastrada: este cliente ainda não tem ciclo.",
     "sem_meta": "Meta não cadastrada neste ciclo.",
+    "ciclo_sumiu": "Este ciclo não existe mais.",
+    "meta_sumiu": "Esta meta já foi retirada do ciclo.",
+    "meta_sumiu_corrigir": "Esta meta já foi retirada do ciclo. Se você salvar, ela volta a valer.",
     "ciclo": "Ciclo de {periodo} ({meses})",
     "um_mes": "1 mês",
     "n_meses": "{n} meses",
@@ -308,7 +311,8 @@
       ],
       "contagem": "{n} de {ritmo}",
       "percentual": "{p}%",
-      "sem_conta": "não calculado"
+      "sem_conta": "não calculado",
+      "sem_subtipo": "Tier 2 sem subtipo no mês, fora desta conta: {n}."
     },
     "avisos": {
       "ciclo_cadastrado": "Ciclo cadastrado. Agora cadastre as metas dele.",
@@ -361,15 +365,16 @@
     },
     "historico": {
       "titulo": "Histórico das mudanças ({n})",
+      "sem_periodo": "período não identificado",
       "ciclo": {
         "cadastro": "{data}, {quem}: ciclo de {depois} cadastrado.",
         "correcao": "{data}, {quem}: ciclo de {antes} passou a {depois}.",
         "retirada": "{data}, {quem}: ciclo de {antes} excluído."
       },
       "meta": {
-        "cadastro": "{data}, {quem}: meta de {indicador} cadastrada, {depois}.",
-        "correcao": "{data}, {quem}: meta de {indicador} passou de {antes} para {depois}.",
-        "retirada": "{data}, {quem}: meta de {indicador} retirada, era {antes}."
+        "cadastro": "{data}, {quem}: meta de {indicador} do ciclo de {ciclo} cadastrada, {depois}.",
+        "correcao": "{data}, {quem}: meta de {indicador} do ciclo de {ciclo} passou de {antes} para {depois}.",
+        "retirada": "{data}, {quem}: meta de {indicador} do ciclo de {ciclo} retirada, era {antes}."
       }
     }
   }
