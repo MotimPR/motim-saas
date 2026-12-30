@@ -11,8 +11,10 @@ crawler), aplicadas a RSS, Atom e ao zip de dados abertos:
   de User-Agent;
 - redirecionamento não é seguido: o relatório traz só o código HTTP, sem o
   destino, que é texto do portal e iria para o log público;
-- timeout explícito, intervalo mínimo por host, teto de bytes por pedido e teto
-  de pedidos e de bytes por rodada. Batido o teto da rodada, nenhum pedido sai.
+- timeout explícito, intervalo mínimo por host (ou o ``Crawl-delay`` do
+  robots.txt, se maior, com o mesmo limite da checagem de links), teto de bytes
+  por pedido e teto de pedidos e de bytes por rodada. Batido o teto da rodada,
+  nenhum pedido sai.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from urllib.parse import urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 from motim_crawler import __version__
-from motim_crawler.paginas.cliente import NOME_ROBO
+from motim_crawler.paginas.cliente import CRAWL_DELAY_MAXIMO_SEGUNDOS, NOME_ROBO
 from motim_crawler.paginas.robots import ler_robots
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
 
@@ -123,7 +125,7 @@ class ClienteFeeds:
         if parser is not None:
             atraso = parser.crawl_delay(NOME_ROBO)
             if atraso:
-                self._intervalo[host] = max(self.intervalo_host, float(atraso))
+                self._intervalo[host] = max(self.intervalo_host, float(min(atraso, CRAWL_DELAY_MAXIMO_SEGUNDOS)))
         self._robots[host] = parser
         return parser
 

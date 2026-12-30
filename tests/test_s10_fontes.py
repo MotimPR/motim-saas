@@ -7,6 +7,8 @@ from datetime import date
 
 import pytest
 
+from motim_crawler.clipping import checagem
+from motim_crawler.paginas.cliente import CRAWL_DELAY_MAXIMO_SEGUNDOS
 from motim_crawler.paginas.transporte import FalhaRede
 from motim_crawler.s10 import cliente as cli
 from motim_crawler.s10.cliente import ClienteFeeds
@@ -221,6 +223,27 @@ def test_cliente_espera_o_intervalo_do_host():
     t.respostas["https://gazeta.example/feed/"] = resposta("https://gazeta.example/feed/", rss([]))
     ClienteFeeds(t, contato=CONTATO, dormir=esperas.append, agora=lambda: 0.0).ler("https://gazeta.example/feed/")
     assert esperas == [2.0]  # entre o robots.txt e o feed
+
+
+@pytest.mark.parametrize("pedida, espera", [("1", 2.0), ("30", 30.0), ("99999", CRAWL_DELAY_MAXIMO_SEGUNDOS)])
+def test_a_espera_do_robots_segue_a_regra_da_checagem_de_links(pedida, espera):
+    esperas: list[float] = []
+    t = TransporteFalso()
+    t.robots("gazeta.example", f"User-agent: *\nCrawl-delay: {pedida}\nAllow: /\n")
+    t.respostas["https://gazeta.example/feed/"] = resposta("https://gazeta.example/feed/", rss([]))
+    cliente = ClienteFeeds(t, contato=CONTATO, dormir=esperas.append, agora=lambda: 0.0)
+    assert [cliente.ler("https://gazeta.example/feed/").desfecho for _ in range(2)] == [cli.LIDA] * 2
+    assert esperas == [espera] * 2
+    assert CRAWL_DELAY_MAXIMO_SEGUNDOS == checagem.CRAWL_DELAY_MAXIMO_SEGUNDOS
+
+
+def test_o_intervalo_da_configuracao_vale_mesmo_acima_do_limite():
+    esperas: list[float] = []
+    t = TransporteFalso()
+    t.robots("gazeta.example", "User-agent: *\nCrawl-delay: 99999\nAllow: /\n")
+    t.respostas["https://gazeta.example/feed/"] = resposta("https://gazeta.example/feed/", rss([]))
+    ClienteFeeds(t, contato=CONTATO, intervalo_host=300.0, dormir=esperas.append, agora=lambda: 0.0).ler("https://gazeta.example/feed/")
+    assert esperas == [300.0]
 
 
 def test_config_padrao_do_repositorio_carrega_com_o_contato_da_empresa():

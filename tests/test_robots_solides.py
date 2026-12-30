@@ -11,6 +11,7 @@ from datetime import date
 
 import pytest
 
+from motim_crawler.paginas.cliente import CRAWL_DELAY_MAXIMO_SEGUNDOS
 from motim_crawler.paginas.transporte import Requisicao, RespostaPagina
 from motim_crawler.s16.solides import Solides
 
@@ -66,3 +67,9 @@ def test_a_busca_sai_quando_o_grupo_com_a_versao_do_robo_nao_a_proibe():
     servico, leitura = le(b"User-agent: MotimNews/0.1.0\nCrawl-delay: 97\nDisallow: /privado\n", esperas)
     assert servico.gets == [ROBOTS] and servico.posts == [BUSCA] and esperas == [97.0]
     assert (leitura.situacao, leitura.detalhe) == ("falhou", "resposta fora do formato")
+
+
+def test_a_espera_tem_o_mesmo_limite_dos_outros_robos():
+    esperas: list[float] = []
+    servico, _ = le(b"User-agent: *\nCrawl-delay: 99999\nDisallow: /privado\n", esperas)
+    assert servico.posts == [BUSCA] and esperas == [CRAWL_DELAY_MAXIMO_SEGUNDOS]

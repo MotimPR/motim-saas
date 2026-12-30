@@ -9,7 +9,8 @@ Decisão 11 de 13/11/2026 e a seção "Páginas fora do LinkedIn" da proposta:
 - O robots.txt de cada host é lido antes da primeira página, com
   ``urllib.robotparser``, e obedecido para o nosso User-Agent. robots.txt que
   não se lê (erro, redirecionamento) conta como proibido: na dúvida, não pede.
-  O ``Crawl-delay`` dele, se maior, vira o intervalo do host.
+  O ``Crawl-delay`` dele, se maior, vira o intervalo do host, com o mesmo
+  limite da checagem de links.
 - Para no primeiro 403 ou 429 (na página ou no robots.txt) e desliga a fonte
   na rodada inteira. Página de bloqueio com status 200 (captcha, desafio,
   "ative o JavaScript") também é bloqueio.
@@ -53,6 +54,8 @@ TETO_BYTES_POR_RODADA = 20_000_000
 TETO_BYTES_POR_PAGINA = 1_000_000
 TETO_PAGINAS_POR_HOST = 3
 INTERVALO_MINIMO_HOST_SEGUNDOS = 2.0
+# O limite do ``Crawl-delay``, igual ao da checagem de links (clipping/checagem.py). O S10 e a Sólides usam este.
+CRAWL_DELAY_MAXIMO_SEGUNDOS = 120.0
 
 _HOSTS_LINKEDIN = ("linkedin.com", "lnkd.in")
 
@@ -245,7 +248,7 @@ class ClientePaginas:
             return None
         atraso = parser.crawl_delay(NOME_ROBO)
         if atraso:
-            self._intervalo[host] = max(self.intervalo_host, float(atraso))
+            self._intervalo[host] = max(self.intervalo_host, float(min(atraso, CRAWL_DELAY_MAXIMO_SEGUNDOS)))
         self._robots[host] = parser
         return parser
 
