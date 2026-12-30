@@ -13,5 +13,5 @@
 # Marca nova ou mudança de pergunta: PR no repositório privado e, depois, PR aqui trocando o commit, mergeada com o
 # geo-monitor parado. Quem revisa a PR daqui lê o diff no repositório privado. Nada do cadastro privado entra neste
 # arquivo, nem em comentário.
-repositorio = ""
-commit = ""
+repositorio = "MotimPR/geo-cadastro"
+commit = "55a8017f32ddce1632eaaf911bbc44913e0ada6c"
