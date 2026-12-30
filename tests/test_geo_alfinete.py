@@ -29,7 +29,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import geo_falso as falso
 import pytest
@@ -120,10 +122,22 @@ class GitFalso:
 
 @pytest.fixture(autouse=True)
 def esperas(monkeypatch) -> list[float]:
-    """As esperas entre as tentativas da busca, anotadas no lugar de dormir."""
+    """As esperas entre as tentativas da busca, anotadas no lugar de dormir.
+
+    Troca o ``time`` só dentro do alfinete. Trocar ``time.sleep`` valeria para o Python inteiro: no Linux, o
+    ``subprocess`` dorme com ele enquanto espera um git com prazo, e essas esperas entrariam na lista.
+    """
     anotadas: list[float] = []
-    monkeypatch.setattr(alfinete.time, "sleep", anotadas.append)
+    monkeypatch.setattr(alfinete, "time", SimpleNamespace(sleep=anotadas.append))
     return anotadas
+
+
+def test_so_a_espera_da_busca_e_anotada(esperas):
+    # O sleep de outro módulo (o do subprocess, no Linux) dorme de verdade e fica fora da lista.
+    time.sleep(0)
+    assert esperas == []
+    alfinete.time.sleep(5)
+    assert esperas == [5]
 
 
 @pytest.fixture
