@@ -45,42 +45,36 @@ from __future__ import annotations
 
 import hashlib
 import html
-import http.client
-import ipaddress
 import re
-import socket
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, TextIO
-from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
+from typing import TextIO
+from urllib.parse import SplitResult, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
 from motim_crawler import __version__
 from motim_crawler.clipping.api import ClienteApi
 from motim_crawler.geo.painel import chave_de_url
 from motim_crawler.paginas.cliente import NOME_ROBO
-from motim_crawler.paginas.robots import ler_robots
+from motim_crawler.paginas.robots_por_origem import (
+    MAX_REDIRECIONAMENTOS, Origem, _cabecalho, _limpa, _origem, ler_robots_da_origem, motivo_de_barrar)
 from motim_crawler.paginas.transporte import FalhaRede, Requisicao, RespostaPagina, Transporte
+# Os nomes daqui são reexportados: quem usa a checagem os pega deste módulo, e os testes conferem que são os mesmos.
+from motim_crawler.paginas.transporte_publico import (
+    PEDACO_BYTES, PRAZO_PEDIDO_SEGUNDOS, EnderecoNaoPublico, _ConexaoHttp, _ConexaoHttps,
+    _FALHAS_DO_SITE, _Http, _Https, _SemRedirecionar, _UNICAST_GLOBAL_V6, abridor, conectar_so_publico,
+    endereco_publico, host_interno, ler_com_prazo, nome_da_falha, transporte_checagem)
 from motim_crawler.relogio import Relogio
 
 TIMEOUT_SEGUNDOS = 20.0
-# O prazo do pedido inteiro (MOT-484, ponto 1 da revisão da PR 90). O TIMEOUT_SEGUNDOS vale por operação no socket: um
-# site que manda um byte a cada 19 s segurava o pedido até o teto de bytes. O corpo é lido em pedaços e, passado este
-# prazo desde a abertura, o pedido vira falha de rede.
-PRAZO_PEDIDO_SEGUNDOS = 60.0
-PEDACO_BYTES = 65_536
 INTERVALO_MINIMO_HOST_SEGUNDOS = 10.0
 INTERVALO_MINIMO_GERAL_SEGUNDOS = 1.0
 CRAWL_DELAY_MAXIMO_SEGUNDOS = 120.0
 TETO_BYTES_PAGINA = 2_000_000
-TETO_BYTES_ROBOTS = 500_000
 TETO_PEDIDOS_RODADA = 3000
 TETO_BYTES_RODADA = 500_000_000
-MAX_REDIRECIONAMENTOS = 5
 ACEITA = "text/html, application/xhtml+xml;q=0.9, */*;q=0.1"
 ROBO = f"{NOME_ROBO}/{__version__}"
 
@@ -118,170 +112,6 @@ def user_agent(contato: str) -> str:
 FINALIDADE = "checagem de materias publicadas da Motim"
 
 
-# --- só endereço público --------------------------------------------------------------------------------------------
-
-class EnderecoNaoPublico(FalhaRede):
-    """O host resolveu para endereço que não é público (loopback, privado, link-local, reservado, multicast)."""
-
-
-_UNICAST_GLOBAL_V6 = ipaddress.ip_network("2000::/3")
-
-
-def endereco_publico(ip: str) -> bool:
-    """Se o endereço IP pode receber o pedido: global e não multicast (o ``ipaddress`` conta multicast como global).
-
-    IPv6 com IPv4 mapeado (``::ffff:a.b.c.d``) vale pelo IPv4. Os outros IPv6 precisam estar no unicast global
-    (``2000::/3``): fora dele, o ``ipaddress`` conta como global formas que carregam um IPv4 interno (NAT64
-    ``64:ff9b::``, compatível ``::a.b.c.d``, ``::ffff:0:a.b.c.d``) e o site-local ``fec0::/10``. Numa rede só IPv6
-    com NAT64, isso recusa também o site público que chega por NAT64: na dúvida, não pede.
-    """
-    try:
-        endereco = ipaddress.ip_address(ip.split("%", 1)[0])
-    except ValueError:
-        return False
-    if isinstance(endereco, ipaddress.IPv6Address):
-        if endereco.ipv4_mapped is not None:
-            endereco = endereco.ipv4_mapped
-        elif endereco not in _UNICAST_GLOBAL_V6 or endereco.sixtofour is not None or endereco.teredo is not None:
-            # 6to4 (2002::/16) e Teredo (2001::/32) carregam um IPv4 qualquer: recusados aqui, sem depender de a
-            # versão do Python os contar como não globais (versões antigas da 3.12 contavam o 6to4 como global).
-            return False
-    return endereco.is_global and not endereco.is_multicast
-
-
-def host_interno(host: str) -> bool:
-    """Se o host aponta para dentro sem precisar de DNS: ``localhost`` ou IP que não é público.
-
-    Nome de host comum passa aqui e é conferido na conexão (``conectar_so_publico``), com o endereço que o DNS devolver.
-    """
-    nome = host.strip("[]").rstrip(".").lower()
-    if nome == "localhost" or nome.endswith(".localhost"):
-        return True
-    try:
-        ipaddress.ip_address(nome.split("%", 1)[0])
-    except ValueError:
-        return False
-    return not endereco_publico(nome)
-
-
-def conectar_so_publico(endereco: tuple[str, int], timeout: object = socket._GLOBAL_DEFAULT_TIMEOUT,
-                        source_address: tuple[str, int] | None = None, *, all_errors: bool = False,
-                        getaddrinfo: Callable | None = None, criar: Callable | None = None) -> socket.socket:
-    """O ``socket.create_connection`` da checagem: resolve uma vez, recusa se algum endereço não for público e conecta
-    a um endereço conferido, sem nova resolução (o DNS não troca o endereço entre a conferência e a conexão)."""
-    getaddrinfo = getaddrinfo or socket.getaddrinfo
-    criar = criar or socket.create_connection
-    host, porta = endereco
-    infos = getaddrinfo(host, porta, 0, socket.SOCK_STREAM)
-    if not infos:
-        raise OSError("nome sem endereço")
-    if not all(endereco_publico(str(info[4][0])) for info in infos):
-        raise EnderecoNaoPublico("endereço que não é público")
-    ultimo: OSError | None = None
-    for info in infos:
-        try:
-            return criar((info[4][0], info[4][1]), timeout, source_address)
-        except OSError as exc:
-            ultimo = exc
-    raise ultimo or OSError("sem conexão")
-
-
-class _ConexaoHttp(http.client.HTTPConnection):
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = conectar_so_publico
-
-
-class _ConexaoHttps(http.client.HTTPSConnection):
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = conectar_so_publico
-
-
-class _Http(urllib.request.HTTPHandler):
-    def http_open(self, req):
-        return self.do_open(_ConexaoHttp, req)
-
-
-class _Https(urllib.request.HTTPSHandler):
-    def https_open(self, req):
-        return self.do_open(_ConexaoHttps, req, context=self._context)
-
-
-class _SemRedirecionar(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
-        return None  # o 3xx volta como HTTPError, e a checagem segue o salto ela mesma
-
-
-def abridor() -> urllib.request.OpenerDirector:
-    """O abridor da checagem: sem proxy (a conferência do endereço vale para a conexão de verdade), sem seguir
-    redirecionamento, e com as conexões que só vão a endereço público."""
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _Http, _Https, _SemRedirecionar)
-
-
-def nome_da_falha(exc: BaseException) -> str:
-    """O nome da falha de rede para o detalhe: o tipo, e a causa de dentro do ``URLError`` quando houver (o
-    ``URLError`` sozinho não diz se foi DNS, conexão recusada ou certificado). Do certificado, só o código numérico do
-    OpenSSL: a mensagem pode repetir o nome do host."""
-    nome = type(exc).__name__
-    causa = getattr(exc, "reason", None)
-    partes = []
-    if isinstance(causa, BaseException):
-        partes.append(type(causa).__name__)
-    else:
-        causa = exc
-    codigo = getattr(causa, "verify_code", None)
-    if type(codigo) is int:
-        partes.append(f"código {codigo}")
-    return f"{nome} ({', '.join(partes)})" if partes else nome
-
-
-def ler_com_prazo(resposta: Any, max_bytes: int, prazo: float, agora: Callable[[], float]) -> bytes:
-    """O corpo em pedaços, até ``max_bytes`` ou o fim. Passado o ``prazo`` (no relógio de ``agora``), ``FalhaRede``:
-    o pedido inteiro tem teto de tempo, não só cada leitura do socket.
-
-    Lê com ``read1``: uma volta no socket por chamada. O ``read(n)`` do ``http.client`` repete o recv até juntar
-    ``n`` bytes ou chegar ao fim, e aí o prazo nunca seria conferido enquanto o site pinga (revisão da #130)."""
-    ler = getattr(resposta, "read1", None) or resposta.read
-    partes: list[bytes] = []
-    lidos = 0
-    while lidos < max_bytes:
-        if agora() > prazo:
-            raise FalhaRede("prazo do pedido inteiro estourado")
-        pedaco = ler(min(PEDACO_BYTES, max_bytes - lidos))
-        if not pedaco:
-            break
-        partes.append(pedaco)
-        lidos += len(pedaco)
-    if agora() > prazo:
-        raise FalhaRede("prazo do pedido inteiro estourado")
-    return b"".join(partes)
-
-
-def transporte_checagem(requisicao: Requisicao) -> RespostaPagina:
-    """O GET de produção da checagem. Como o ``paginas.transporte``, mais a regra de endereço público e sem proxy.
-    Nunca roda nos testes (a fixture barra a rede)."""
-    pedido = urllib.request.Request(requisicao.url, headers=dict(requisicao.cabecalhos), method="GET")
-    try:
-        inicio = time.monotonic()
-        with abridor().open(pedido, timeout=requisicao.timeout) as resposta:
-            corpo = ler_com_prazo(resposta, requisicao.max_bytes + 1, inicio + PRAZO_PEDIDO_SEGUNDOS, time.monotonic)
-            return RespostaPagina(resposta.status, resposta.geturl(), dict(resposta.headers.items()),
-                                  corpo[:requisicao.max_bytes], len(corpo) > requisicao.max_bytes)
-    except urllib.error.HTTPError as exc:
-        cabecalhos = dict(exc.headers.items()) if exc.headers else {}
-        return RespostaPagina(exc.code, requisicao.url, cabecalhos, b"", False)
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        if isinstance(getattr(exc, "reason", None), EnderecoNaoPublico):
-            raise EnderecoNaoPublico("endereço que não é público") from None
-        raise FalhaRede(nome_da_falha(exc)) from None
-
-
-# O que um site consegue fazer o transporte levantar: falha de rede, protocolo HTTP fora do padrão (IncompleteRead,
-# LineTooLong, cabeçalhos demais, InvalidURL), porta fora da faixa (OverflowError) e texto que não codifica (ValueError).
-_FALHAS_DO_SITE = (FalhaRede, http.client.HTTPException, ValueError, OverflowError)
-
-
 def _falha(exc: BaseException) -> Checagem:
     if isinstance(exc, EnderecoNaoPublico):
         return Checagem(NAO_PEDIDA, detalhe="endereço que não é público")
@@ -299,10 +129,6 @@ class Checagem:
     titulo_lido: str | None = None
     hash_conteudo: str | None = None
     detalhe: str | None = None
-
-
-def _cabecalho(resposta: RespostaPagina, nome: str) -> str:
-    return next((v for k, v in resposta.cabecalhos.items() if k.lower() == nome), "")
 
 
 def _texto(corpo: bytes, resposta: RespostaPagina) -> str:
@@ -353,37 +179,15 @@ def _trecho_do_titulo(texto: str) -> str | None:
     return None
 
 
-def _limpa(url: str) -> str:
-    """O endereço sem o fragmento, que não vai ao servidor."""
-    partes = urlsplit(url)
-    return urlunsplit((partes.scheme, partes.netloc, partes.path, partes.query, ""))
-
-
 def _e_inicio(original: str, final: str) -> bool:
     fim = urlsplit(final)
     return fim.path in ("", "/") and not fim.query and urlsplit(original).path not in ("", "/")
 
 
-Origem = tuple[str, str, int]
-
-
-def _origem(partes: SplitResult) -> Origem:
-    """(esquema, host, porta) do endereço: a chave do robots.txt. ``ValueError`` se a porta for inválida."""
-    porta = partes.port or (443 if partes.scheme == "https" else 80)
-    return partes.scheme, (partes.hostname or "").lower(), porta
-
-
 def _barrado(partes: SplitResult) -> Checagem | None:
     """O endereço que não sai daqui: esquema que não é http(s), sem host, porta inválida ou host interno."""
-    if partes.scheme not in ("http", "https") or not partes.hostname:
-        return Checagem(NAO_PEDIDA, detalhe="endereço que não é http ou https")
-    try:
-        partes.port
-    except ValueError:
-        return Checagem(NAO_PEDIDA, detalhe="endereço com porta inválida")
-    if host_interno(partes.hostname):
-        return Checagem(NAO_PEDIDA, detalhe="endereço que não é público")
-    return None
+    motivo = motivo_de_barrar(partes)
+    return Checagem(NAO_PEDIDA, detalhe=motivo) if motivo else None
 
 
 class ClienteLinks:
@@ -438,56 +242,10 @@ class ClienteLinks:
         return resposta
 
     def _ler_robots(self, origem: Origem, netloc: str) -> tuple[RobotFileParser | None, str | None]:
-        """O robots.txt da origem, seguindo até 5 redirecionamentos, cada salto com as regras de endereço e de ritmo, e
-        o motivo para o detalhe. Parser ``None`` quando ilegível: falha, 5xx, salto demais, salto barrado, ou 403/429
-        (que também desliga o host). O motivo nunca traz o endereço nem a mensagem do site."""
-        esquema, host, _ = origem
-        alvo = urlunsplit((esquema, netloc, "/robots.txt", "", ""))
-        for _ in range(MAX_REDIRECIONAMENTOS + 1):
-            partes = urlsplit(alvo)
-            salto = (partes.hostname or "").lower()
-            if _barrado(partes) is not None:
-                return None, "redirecionamento para endereço barrado"
-            if salto in self.desligados:
-                return None, "redirecionamento para host desligado"
-            if self.pedidos >= self.teto_pedidos:
-                return None, "teto de pedidos da rodada"
-            try:
-                resposta = self._pedir(alvo, salto, TETO_BYTES_ROBOTS)
-            except FalhaRede as exc:
-                return None, f"falha de rede: {exc}"[:200]
-            except _FALHAS_DO_SITE as exc:
-                return None, f"falha de rede: {type(exc).__name__}"
-            status = resposta.status
-            if 300 <= status < 400:
-                destino = _cabecalho(resposta, "location").strip()
-                if not destino:
-                    return None, f"http {status} sem destino"
-                try:
-                    alvo = _limpa(urljoin(alvo, destino))
-                except ValueError:
-                    return None, f"http {status} com destino que não se lê"
-                continue
-            if status in (403, 429):
-                # Desliga a origem e o host que respondeu, quando o salto levou a outro.
-                for desligar in {host, salto}:
-                    self.desligados.setdefault(desligar, f"http {status} no robots.txt")
-                return None, f"http {status}"
-            parser = RobotFileParser()
-            if status == 200:
-                lido = ler_robots(resposta)
-                if lido is None:
-                    return None, "arquivo cortado ou que não se lê"
-                parser = lido
-            elif status == 401:
-                parser.disallow_all = True
-                return parser, "http 401 no robots.txt"
-            elif 400 <= status < 500:
-                parser.allow_all = True
-            else:
-                return None, f"http {status}"  # 5xx e status fora da faixa: ilegível, conta como proibido
-            return parser, None
-        return None, "redirecionamentos demais"
+        """O robots.txt da origem, com o ritmo, o teto e os hosts desligados desta rodada, e o motivo para o detalhe."""
+        return ler_robots_da_origem(origem, netloc, pedir=self._pedir, desligados=self.desligados,
+                                    desligar=self.desligados.setdefault,
+                                    acabou_o_teto=lambda: self.pedidos >= self.teto_pedidos)
 
     def _robots_da_origem(self, partes: SplitResult) -> RobotFileParser | None:
         origem = _origem(partes)
