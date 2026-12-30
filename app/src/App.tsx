@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { Acesso, Estado } from "./acesso";
 import { Casca, ModuloSemTela } from "./Casca";
 import { Cockpit } from "./cockpit/Cockpit";
+import { Coleta } from "./coleta/Coleta";
 import { ModuloPortaVozes } from "./contas/ModuloPortaVozes";
 import type { Fonte } from "./fonte";
 import { moduloDoCaminho, type Modulo } from "./modulos";
@@ -75,6 +76,8 @@ export function App({ acesso, fonte }: { acesso: Acesso; fonte: Fonte }) {
               <Cockpit fonte={fonte} />
             ) : modulo.caminho === "/sinais" ? (
               <Sinais fonte={fonte} />
+            ) : modulo.caminho === "/coleta" && fonte.coleta ? (
+              <Coleta fonte={fonte.coleta} />
             ) : modulo.caminho === "/porta-vozes" && fonte.eventos ? (
               <ModuloPortaVozes eventos={fonte.eventos} contas={fonte.contas} eu={estado.nome} />
             ) : modulo.caminho === "/blog" && fonte.blog ? (

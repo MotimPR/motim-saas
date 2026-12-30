@@ -1,4 +1,5 @@
 import { blogSupabase, type FonteDoBlog } from "./blog/fonteBlog";
+import { coletaSupabase, type FonteDaColeta } from "./coleta/fonteColeta";
 import { contasSupabase, type FonteDeContas } from "./contas/fonteContas";
 import { eventosSupabase, type FonteDeEventos } from "./eventos/fonteEventos";
 import { relacionamentoCriado, type DadosDaAbertura, type RelacionamentoCriado } from "./cockpit/aberturas";
@@ -225,6 +226,8 @@ export interface Fonte {
   chat?: FonteDoChat;
   // O módulo Blog (MOT-584, contrato em blog/fonteBlog.ts).
   blog?: FonteDoBlog;
+  // A Coleta de notícias (MOT-533, contrato em coleta/fonteColeta.ts).
+  coleta?: FonteDaColeta;
   // A agenda de eventos do módulo Porta-vozes (P-MOT-28, contrato em eventos/fonteEventos.ts).
   eventos?: FonteDeEventos;
   // As contas do mesmo módulo: perfil e porta-vozes (MOT-586, contrato em contas/fonteContas.ts).
@@ -500,6 +503,9 @@ export const fonteSupabase: Fonte = {
   // Leitura tardia: fonteBlog.ts usa os erros deste arquivo, e um dos dois termina de carregar depois.
   get blog() {
     return blogSupabase;
+  },
+  get coleta() {
+    return coletaSupabase;
   },
   get eventos() {
     return eventosSupabase;

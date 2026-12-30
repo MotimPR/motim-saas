@@ -1,6 +1,7 @@
 # App do SaaS da MOTIM
 
-> Última atualização: 27/12/2026, módulo Porta-vozes (MOT-586): seção "Porta-vozes: contas" e as rotas dela em "Segurança".
+> Última atualização: 27/12/2026, módulo Coleta de notícias (MOT-533): seção "Coleta de notícias" e a linha dela em "Segurança".
+> 27/12/2026, módulo Porta-vozes (MOT-586): seção "Porta-vozes: contas" e as rotas dela em "Segurança".
 > 26/12/2026, metas por ciclo nos Links de PR (MOT-515): seções "Segurança" e "Links de PR".
 > 26/12/2026, módulo Porta-vozes (P-MOT-28): duas pessoas corrigindo o mesmo evento.
 > 26/12/2026, módulo Porta-vozes (P-MOT-28): seção "Porta-vozes" e a linha dele em "Segurança".
@@ -25,6 +26,7 @@ App React (Vite) publicado no Cloudflare Pages (projeto `motim-saas`, `https://s
   - **Links de PR, escrita do membro:** `clipping.incluir_materia()` e `corrigir_materia()` (`saas_clipping_2`, recriadas na `saas_clipping_5`), `definir_ciclo()`, `corrigir_ciclo()` e `definir_meta()` (`saas_clipping_9`, MOT-515) e, ainda sem tela, `excluir_ciclo()` (`saas_clipping_9`), `corrigir_site_do_veiculo()` (`saas_clipping_7`, MOT-541), `corrigir_porta_voz()`, `incluir_pauta()` e `corrigir_pauta()` (`saas_clipping_5`).
   - **Links de PR, escrita só do curador**, ainda sem tela: `clipping.definir_setor()`, `definir_setor_do_cliente()`, `definir_tier_veiculo()`, `definir_tier_setor()` e `definir_tier_cliente()` (`saas_clipping_4`).
   - **Blog**, leitura e escrita do membro: só as funções do esquema `blog` (`saas_blog_1`, `saas_blog_2` e `saas_blog_3`, MOT-584), o balde privado `blog-imagens`, em que o membro lê e inclui, e a function `blog-publicar`. Nenhuma delas publica: a tela deixa um pedido na fila, e a function chama o robô.
+  - **Coleta de notícias**, leitura e escrita por nível: só as funções do esquema `coleta` (`saas_coleta_1` em diante, MOT-533). O acesso é uma lista própria, porque o módulo guarda nome de prospect: nível 1 lê, 2 pede e para, 3 autoriza gasto. Ser membro do SaaS não basta.
   - **Porta-vozes**, leitura e escrita do membro: as sete funções do esquema `eventos` (`saas_eventos_1`, P-MOT-28). Quem não é membro recebe 42501 também na leitura, e não uma lista vazia.
   - **Porta-vozes, contas**, leitura e escrita do membro: as cinco funções do perfil no esquema `eventos` (`saas_eventos_3`, MOT-587) e, no esquema `clipping`, `listar_porta_vozes` e `incluir_porta_voz` (`saas_clipping_5`, MOT-512). A tela não pede nem mostra e-mail, telefone ou data de nascimento de porta-voz.
   - Para quem não é membro, as leituras de `geo` e `clipping` e a `cockpit.ler_sinais()` (`saas_sinais_1`, MOT-556) devolvem zero linhas e as escritas recusam com 42501.
@@ -104,6 +106,22 @@ O time escreve, confere e pede a publicação dos textos do blog. Código em `sr
 - **Abrir um texto não muda nada.** Só vai ao banco o campo que a pessoa mexeu. Num texto antigo, a primeira edição do corpo também acerta o formato do HTML (espaço dobrado, ordem das etiquetas), sem mudar palavra.
 - **Duas pessoas no mesmo texto:** a segunda gravação não passa por cima da primeira. A tela para, mostra o conflito e a pessoa escolhe.
 - **Endereços:** `/blog`, `/blog/12` (texto), `/blog/ficha/nova` e `/blog/ficha/7`.
+
+## Coleta de notícias (MOT-533)
+
+O time pede um estudo de marca, vê o custo, autoriza o gasto, acompanha a busca e lê as matérias. Código em `src/coleta/`; frases em `src/coleta/textos.json`.
+
+- **Precisa do banco.** O módulo só funciona com o esquema `coleta` em "Exposed schemas" no Supabase e com as leituras da tela, da `saas_coleta_3`: `prontidao()`, `resumo_dos_estudos()`, `ler_pedido()`, `resultado()`, `listar_achados()` e `listar_tarefas()`. Sem as leituras, a tela diz que a Coleta ainda não está ligada, e o resto do app segue igual.
+- **Quem decide é o banco.** O nível de acesso, o limite do mês, o teto e o preço são conferidos lá. A tela esconde o que ele recusaria e mostra o motivo quando ele recusa.
+- **O que é completo, quem diz é o banco** (Felipe, 27/12/2026). Só as notícias por nome e por variação do nome, lidas até o fim. A busca geral é complementar e os porta-vozes vêm à parte: cortados, não mudam o completo, e a tela mostra até que página foram lidos e o que só eles acharam. A tela usa `completo`, `problema` e os três grupos (`nome`, `geral`, `porta_voz`) como vêm, sem refazer a regra.
+- **Falha nunca vira zero.** Campo que falta ou veio com outro tipo é erro de leitura. Marca incompleta, ou sem busca por nome, aparece como "Incompleto". Falha aparece em qualquer grupo, também no estudo completo, e com ela a tela não diz "zero confirmado" nem "nenhuma matéria", na lista de estudos, na tabela ou no filtro por marca. Sem o gasto do mês lido, a tela não deixa autorizar.
+- **Autorizar e começar são duas chamadas.** Se a segunda falhar, a tela diz que o gasto foi autorizado e que o começo não foi confirmado.
+- **Mês no limite, duas saídas:** esperar o mês virar ou refazer a conta com um valor que caiba no que resta, já sem o reservado para outros estudos. O valor menor só aparece se pagar ao menos uma página da próxima busca (`proxima_reserva_usd`, em `resumo_dos_estudos()`). Refazer a conta cancela o OK, e a tela avisa antes do clique.
+- **Refazer a conta relê o estudo antes**, porque isso para o estudo e cancela o OK: se ele mudou desde que a tela o leu, nada é feito. Isso encurta a janela entre duas pessoas, mas não a fecha; só o banco pode fechar.
+- **O recibo sai do que o banco respondeu ou do estudo relido.** Parar um estudo que já terminou não faz nada no banco e não dá erro, e retomar um que não tem mais nada por buscar só o conclui.
+- **Corrigir um pedido** cria um estudo novo e cancela o antigo, só se ele ainda não começou.
+- **Nome de marca é sigilo:** não vai para o endereço, o título da aba, o console nem o armazenamento do navegador.
+- **Endereços:** `/coleta`, `/coleta/31` (estudo), `/coleta/novo`, `/coleta/novo/31` (um igual) e `/coleta/corrigir/31`.
 
 ## Porta-vozes: agenda de eventos (P-MOT-28)
 
