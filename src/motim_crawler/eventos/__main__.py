@@ -92,7 +92,8 @@ def _relatar_banco(resposta: dict, leitura: carga.Leitura, saida: TextIO) -> Non
     if resposta["fora_do_arquivo"] and not resposta["recusado"]:
         fora = [int(i) for i in resposta["fora_do_arquivo"]]
         print(f"  {len(fora)} de cargas anteriores fora do arquivo, sem mudança: ids {_faixas(fora)}\n"
-              "    se um deles é o mesmo evento de outro, refaça no outro o que alguém corrigiu e exclua o que saiu do arquivo", file=saida)
+              "    se um deles é o mesmo evento de outro, refaça no outro o que alguém corrigiu e exclua o que saiu do arquivo\n"
+              "    o que não tem data não se exclui: é ele que recebe a edição seguinte", file=saida)
     for item in resposta["recusado"]:
         print(f"  recusado: {origem(item)} ({item['erro']})", file=saida)
 

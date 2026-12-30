@@ -27,8 +27,11 @@
 --
 -- A linha passa para outro evento, em uso e com o nome, a data e a cidade dela, em três casos: o dela foi excluído; ela mudou de link
 -- e o dela ficaria repetido; ou ela ficou mais exata que o dela (ganhou a data, ou o mês virou dia), mesmo que uma pessoa tenha posto
--- outra data nele. O que ficou sem linha sai entre os que estão fora do arquivo, se não estiver excluído, e nenhuma linha nova continua
--- nele: seria outra edição. De um dia para outro, a linha fica onde está.
+-- outro nome, outra data ou outra cidade nele. Se o outro ainda vai nascer nesta carga, de outra linha do arquivo, a linha o espera, e
+-- nada dela entra no que ela deixa. Não é outro o que também seria igual ao dela, como a pessoa o deixou: corrigida a cidade, a linha
+-- nova da cidade corrigida é do mesmo evento; tirada a cidade, a de qualquer cidade. De um dia para outro, a linha fica onde está.
+-- O evento que ficou sem linha sai entre os que estão fora do arquivo, se não estiver excluído. A linha de outra data não continua nele,
+-- que seria outra edição; só a dele mesmo, se tinha faltado, e a que é igual a ele em nome, data e cidade.
 --
 -- Rodar de novo não apaga correção: a carga só muda o campo que ainda está como ela deixou e em que nenhuma pessoa mexeu, pelo
 -- histórico. Vale também para o que o robô ou o dono do banco escreveu. Mudou o dia, a cidade, o segmento ou a porta, o que depende
@@ -49,7 +52,7 @@
 --     passar a outro, o texto volta com ela. Acontece quando mudam o link e o dia; quando duas linhas dele se separam; e quando há em
 --     uso um igual a ela, e o evento foi excluído ou a linha ficou mais exata que ele;
 --   - ver se o log do banco guardou o texto. Com o auto_explain ou o log_min_duration_statement ligado, o comando lento vai para o log
---     com o arquivo inteiro, e fica lá até o fim da retenção do plano;
+--     com o arquivo inteiro, e com o log_statement em all vão todos. Fica lá até o fim da retenção do plano;
 --   - marcar o campo apagado, para nenhuma carga escrever nele:
 --       insert into eventos.marcas values (<id>, '{"<campo>": ""}')
 --         on conflict (evento_id) do update set marcas = marcas.marcas || excluded.marcas;
@@ -95,7 +98,7 @@ comment on table eventos.cargas is
   'De que linha do arquivo da carga veio cada evento. Um evento pode ter mais de uma. A linha que sai do arquivo continua aqui.';
 comment on column eventos.cargas.chave is
   'md5 do nome, do link e do ano, como estão no arquivo. No evento que perdeu a linha para outro, é o md5 dessa chave e do id dele, que não está em arquivo nenhum.';
-comment on column eventos.cargas.nome is 'md5 do nome no arquivo. Com a data e a cidade, acha o evento quando a chave da linha muda. Vazio: o evento perdeu as linhas para outro, e nenhuma nova continua nele.';
+comment on column eventos.cargas.nome is 'md5 do nome no arquivo. Com a data e a cidade, acha o evento quando a chave da linha muda. Vazio: o evento perdeu as linhas para outro, e por aqui nenhuma continua nele, só a linha dele que tinha faltado.';
 comment on column eventos.cargas.data is 'O dia ou a previsão no arquivo. Nulo: a linha não tinha data.';
 comment on column eventos.cargas.cidade is 'md5 da cidade no arquivo.';
 comment on column eventos.cargas.vez is 'A ordem em que as linhas se ligaram. Das que estão no arquivo, a primeira muda o evento.';
@@ -178,7 +181,8 @@ begin
 end $$;
 
 -- Liga a linha de chave nova ao evento da que saiu do arquivo, se é a continuação dela. A data mais exata vem antes: assim a mesma data ganha da linha sem data. Depois, a linha que não tem outro evento
--- igual a ela em uso, a cidade e a data que o evento tem hoje e o mesmo link. Cada linha antiga serve a uma nova só.
+-- igual a ela em uso, a cidade e a data que o evento tem hoje e o mesmo link. Cada linha antiga serve a uma nova só. A do evento que
+-- perdeu a linha para outro não tem o nome: serve só à mesma linha, que faltou e volta com a data.
 -- Devolve as linhas com dois sinais:
 --   - continua: tem outra chave, e foi ligada ao evento da que saiu;
 --   - exata: diz a data com mais precisão do que dizia, ou do que o evento diz.
@@ -196,12 +200,12 @@ begin
   for r in
     with linhas as (select i::int as i, l ->> 'chave' as chave, l ->> 'sem_ano' as sem_ano, l ->> 'nome' as nome, l ->> 'data' as data, l ->> 'cidade' as cidade
                       from unnest(p_linhas) with ordinality x(l, i) where l is not null),
-         antigas as (select c.*, e.cidade as cidade_evento, md5(lower(e.cidade)) as cidade_hoje, coalesce(e.inicio::text, e.previsto) as data_hoje
+         antigas as (select c.*, case when c.nome = '' then c.chave else c.nome end as procura, e.cidade as cidade_evento, md5(lower(e.cidade)) as cidade_hoje, coalesce(e.inicio::text, e.previsto) as data_hoje
                        from eventos.cargas c join eventos.eventos e on e.id = c.evento_id
                       where not exists (select 1 from linhas x where x.chave = c.chave))
     select n.i, n.chave, c.chave as antiga,
            length(n.data) > least(length(coalesce(c.data, '')), length(coalesce(c.data_hoje, ''))) as exata
-      from linhas n join antigas c on c.nome = n.nome
+      from linhas n cross join lateral (values (n.nome), (n.sem_ano)) p(procura) join antigas c on c.procura = p.procura
      where (n.cidade is null or n.cidade in (c.cidade, c.cidade_hoje) or c.cidade is null and c.cidade_hoje is null)
        and (c.data is not distinct from n.data
             or starts_with(n.data, coalesce(c.data, '')) and left(n.data, 4) = coalesce(left(c.data_hoje, 4), left(n.data, 4)))
@@ -250,8 +254,8 @@ begin
       v_deixados := v_deixados || r.evento_id;
     end if;
     continue when v_outro is null and (not r.separa or r.evento_id = any (v_deixados));
-    -- O evento que fica sem linha no arquivo guarda uma, para a resposta o mostrar. Sem o nome, nenhuma linha nova continua nele: seria
-    -- outra edição. A chave leva o id dele, e não está em arquivo nenhum.
+    -- O evento que fica sem linha no arquivo guarda uma, para a resposta o mostrar. Sem o nome, a religar não põe nele a linha de outra
+    -- data, que seria outra edição. A chave da que saiu leva o id dele, e não está em arquivo nenhum.
     delete from eventos.cargas c where c.chave = r.chave and exists (select 1 from eventos.cargas k where k.evento_id = c.evento_id and k.chave <> c.chave);
     update eventos.cargas c set nome = '', chave = case when c.chave = r.chave then md5(c.chave || '|' || c.evento_id) else c.chave end
      where c.evento_id = r.evento_id
@@ -347,10 +351,14 @@ begin
   v_depois := eventos.com_carga(v_atual, (select coalesce(jsonb_object_agg(d.key, d.value), '{}') from jsonb_each(v_dados) d where d.key = any (v_livres)),
                                 array(select m from unnest(v_mudam) m where m = any (v_livres)));
   p_ficou := array(select d.key from jsonb_each(eventos.com_carga(v_atual, v_dados, v_mudam)) d where d.value <> v_depois -> d.key order by d.key);
-  -- A linha mais exata que o evento, em que uma pessoa prendeu outra data ou outra cidade. Nada dela entra nele se há outro igual a ela
-  -- em uso, ou se ele ainda pode nascer nesta carga: a soltar a passa para o outro.
-  if (p_linha ->> 'exata')::boolean and p_ficou && '{inicio,previsto,cidade}'::text[]
-     and (p_espera or (select a.p_em_uso and a.p_id <> v.id from eventos.achar_igual(jsonb_build_object('cidade', v.cidade) || v_dados) a)) then
+  -- Nada da linha mais exata entra no evento dela se há outro igual a ela em uso, ou se outra linha do arquivo ainda pode trazer esse
+  -- outro nesta carga: a soltar a passa para ele. Não é outro o que também seria igual ao evento dela, como ele fica.
+  if (p_linha ->> 'exata')::boolean
+     and ((select a.p_em_uso and a.p_id <> v.id from eventos.achar_igual(jsonb_build_object('cidade', v.cidade) || v_dados) a)
+          or p_espera and p_linha ? 'par'
+             and ((lower(v_depois ->> 'nome'), v_depois ->> 'inicio', v_depois ->> 'previsto')
+                    is distinct from (lower(v_dados ->> 'nome'), v_dados ->> 'inicio', v_dados ->> 'previsto')
+                  or (p_linha ->> 'par')::boolean and lower(v_depois ->> 'cidade') <> lower(v_dados ->> 'cidade'))) then
     p_resultado := 'repetido';
     return;
   end if;
@@ -419,6 +427,17 @@ begin
       end;
     end loop;
     v_lidas := eventos.religar(v_lidas);
+    -- a mais exata que tem no arquivo outra linha igual a ela, de outro evento em uso ou ainda sem evento. par diz se essa outra traz a cidade
+    for r in with linhas as materialized (
+               select u.i::int as i, u.l ->> 'nome' as nome, u.l ->> 'data' as data, u.l ->> 'cidade' as cidade, (u.l ->> 'exata')::boolean as exata,
+                      c.evento_id, md5(lower(e.cidade)) as cidade_hoje, e.excluido_em
+                 from unnest(v_lidas) with ordinality u(l, i) left join eventos.cargas c on c.chave = u.l ->> 'chave' left join eventos.eventos e on e.id = c.evento_id)
+             select a.i, bool_or(b.cidade is not null) as com_cidade from linhas a join linhas b on b.nome = a.nome and b.data = a.data
+              where a.exata and b.evento_id is distinct from a.evento_id and b.excluido_em is null
+                and coalesce(b.cidade = coalesce(a.cidade, a.cidade_hoje), true)
+              group by a.i loop
+      v_lidas[r.i] := v_lidas[r.i] || jsonb_build_object('par', r.com_cidade);
+    end loop;
     -- Antes vai a primeira linha de cada evento, que é quem o muda: as outras dependem de onde ele fica, e a nova pode estar na data
     -- que ele deixa. A ordem é a da ligação e, nas que ainda não têm evento, a da cidade, da data e da chave, nunca a do arquivo.
     v_fila := array(select x.i from (select s.i, c.vez, min(c.vez) over (partition by c.evento_id) as primeira
@@ -460,7 +479,7 @@ begin
       -- as outras linhas do evento que uma deixou também voltam: a primeira delas passa a mudá-lo
       v_fila := array(select u.i from unnest(v_repetidas) with ordinality u(i, o) where u.i <> all (v_soltas) order by u.o)
                 || array(select s.i from generate_subscripts(v_chaves, 1) s(i) left join eventos.cargas c on c.chave = v_chaves[s.i]
-                          where s.i = any (v_resto || v_soltas) or v_itens[s.i] ? 'ficou'
+                          where s.i = any (v_resto || v_soltas) or s.i <> all (v_repetidas) and v_itens[s.i] ? 'ficou'
                                 and c.evento_id in (select (v_itens[k.i] ->> 'id')::bigint from unnest(v_soltas) k(i))
                           order by c.vez, v_lidas[s.i] ->> 'cidade' is null, v_lidas[s.i] ->> 'data', v_chaves[s.i]);
       v_resto := '{}';

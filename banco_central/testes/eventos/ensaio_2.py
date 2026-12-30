@@ -27,7 +27,7 @@ SQL_1 = t.SQL
 SQL_2 = pathlib.Path(e.achar("saas_eventos_2_carga")).read_text(encoding="utf-8")
 TESTE = (AQUI / "2_casos.sql").read_text(encoding="utf-8")
 APOIO = t.APOIO + TESTE[:TESTE.index("-- a1:")]
-UNICOS = "a1 a2 b1 b2 b3 c1 c2 c3 c4 c5 c6 c7 c8 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 e1".split()
+UNICOS = "a1 a2 b1 b2 b3 c1 c2 c3 c4 c5 c6 c7 c8 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 e1".split()
 SIMULTANEOS = "x1 x2".split()
 CASOS = [*UNICOS, *SIMULTANEOS, "t1", "t2", "t3", "o1"]
 LIMITE = "120s"  # por caso
@@ -275,7 +275,7 @@ M = [
     ("na ordem, a linha sem cidade casa com a de outra", "d10", RELIGA, "jsonb_build_object('cidade', c.cidade_evento) || ", ""),
     ("a mais exata não passa para o igual", "d10", SOLTA, " or (x.l ->> 'exata')::boolean\n", "\n"),
     ("a linha sem cidade passa para o evento de outra", "d10", SOLTA, "jsonb_build_object('cidade', r.cidade_evento) || (r.l -> 'dados')", "r.l -> 'dados'"),
-    ("a edição nova entra no evento da outra antes de passar", "d10", UM, "if (p_linha ->> 'exata')::boolean and", "if false and"),
+    ("a edição nova entra no evento da outra antes de passar", "d10", UM, "if (p_linha ->> 'exata')::boolean\n", "if false\n"),
     ("a linha espera o excluído igual a ela", "d13", UM, "a.p_em_uso and a.p_id <> v.id from", "a.p_id <> v.id from"),
     ("a linha espera o próprio evento", "d13", UM, "a.p_em_uso and a.p_id <> v.id from", "a.p_em_uso from"),
     ("a linha sem cidade espera o evento de outra", "d13", UM, "jsonb_build_object('cidade', v.cidade) || v_dados", "v_dados"),
@@ -295,15 +295,27 @@ M = [
     ("a linha sem cidade escolhe de novo o evento", "d12", SOLTA, "      insert into eventos.cargas (chave, evento_id, nome, data, cidade) values (r.chave, v_outro, r.l ->> 'nome', r.data, r.cidade);\n", "      null;\n"),
     ("a linha passa para o excluído igual a ela", "d13", SOLTA, "where a.p_em_uso and a.p_id <> r.evento_id", "where a.p_id <> r.evento_id"),
     ("a linha passa para o evento dela mesma", "d10", SOLTA, "where a.p_em_uso and a.p_id <> r.evento_id and", "where a.p_em_uso and"),
-    ("a linha não espera o igual nascer", "d13", UM, "(p_espera or (", "(false or ("),
-    ("a linha espera mesmo podendo pôr a data", "d13", UM, " and p_ficou && '{inicio,previsto,cidade}'::text[]\n", "\n"),
-    ("a linha não espera no evento de outra cidade", "d13", UM, "'{inicio,previsto,cidade}'", "'{inicio,previsto}'"),
-    ("a linha não espera no evento de outro dia", "d13", UM, "'{inicio,previsto,cidade}'", "'{previsto,cidade}'"),
-    ("a linha não espera no evento de outra previsão", "d13", UM, "'{inicio,previsto,cidade}'", "'{inicio,cidade}'"),
-    ("a linha que esperou não fica com o evento dela", "d10", ROTA, "exit when v_repetidas = '{}' or v_fase = 3;", "exit;"),
+    ("a linha não espera o igual nascer", "d13", UM, "or p_espera and p_linha ? 'par'", "or false"),
+    ("a linha espera sem haver outra igual a ela no arquivo", "d14", UM, "p_espera and p_linha ? 'par'", "p_espera"),
+    ("a linha não espera no evento de outro nome", "d14", UM, "(lower(v_depois ->> 'nome'), ", "(lower(v_dados ->> 'nome'), "),
+    ("a linha não espera no evento de outro dia", "d13", UM, "v_depois ->> 'inicio', ", "v_dados ->> 'inicio', "),
+    ("a linha não espera no evento de outra previsão", "d14", UM, ", v_depois ->> 'previsto')", ", v_dados ->> 'previsto')"),
+    ("a linha não espera no evento de outra cidade", "d13", UM, "or (p_linha ->> 'par')::boolean and", "or false and"),
+    ("a caixa do nome é outro nome", "d14", UM, "(lower(v_depois ->> 'nome'), ", "(v_depois ->> 'nome', "),
+    ("a caixa da cidade é outra cidade", "d14", UM, "lower(v_depois ->> 'cidade') <> lower(v_dados ->> 'cidade')", "v_depois ->> 'cidade' <> v_dados ->> 'cidade'"),
+    ("a linha espera a que não diz a cidade e serve ao evento dela", "d14", UM, "or (p_linha ->> 'par')::boolean and", "or"),
+    ("a linha espera a outra do mesmo evento", "d14", ROTA, "b.evento_id is distinct from a.evento_id and ", ""),
+    ("a linha espera a de um excluído", "d14", ROTA, " and b.excluido_em is null\n", "\n"),
+    ("a linha espera a de outra cidade", "d14", ROTA, "and coalesce(b.cidade = coalesce(a.cidade, a.cidade_hoje), true)", ""),
+    ("a linha sem cidade espera a de qualquer uma", "d14", ROTA, "coalesce(a.cidade, a.cidade_hoje)", "a.cidade"),
+    ("a linha não espera a que não diz a cidade", "d14", ROTA, "coalesce(b.cidade = coalesce(a.cidade, a.cidade_hoje), true)", "b.cidade = coalesce(a.cidade, a.cidade_hoje)"),
+    ("a linha espera a de outra data", "d14", ROTA, "b.nome = a.nome and b.data = a.data", "b.nome = a.nome"),
+    ("a sem data que faltou uma carga volta como nova", "d14", RELIGA, "case when c.nome = '' then c.chave else c.nome end as procura", "c.nome as procura"),
+    ("a resposta fala do evento que a linha deixou", "d14", ROTA, "'atualizado', 'id', r.p_id)", "'atualizado')"),
+    ("a linha que esperou não fica com o evento dela", "d13", ROTA, "exit when v_repetidas = '{}' or v_fase = 3;", "exit;"),
     ("na carga seguinte, a que espera já não é a mais exata", "d13", ROTA, "\n       and ((u.l ->> 'exata')::boolean and u.item ->> 'em' = 'repetido') is not true;", ";"),
     ("a que espera sem data anterior já não é a mais exata", "d13", RELIGA, "least(length(coalesce(c.data, '')), length(coalesce(e", "least(length(c.data), length(coalesce(e"),
-    ("a que fica só muda o evento na carga seguinte", "d13", ROTA, "or v_itens[s.i] ? 'ficou'\n", "or false\n"),
+    ("a que fica só muda o evento na carga seguinte", "d13", ROTA, "or s.i <> all (v_repetidas) and v_itens[s.i] ? 'ficou'\n", "or false\n"),
     ("a que mudou o evento e voltou à fila diz que ele ficou igual", "d13", ROTA, "in ('igual', 'mantido') and v_itens[i] @>", "is null and v_itens[i] @>"),
     ("a que fica se compara com a que sai", "d13", SOLTA, "(not r.separa or r.evento_id = any (v_deixados))", "not r.separa"),
     ("a que fica se compara com a que espera", "d13", SOLTA, " or p_espera and (r.l ->> 'exata')::boolean and r.em = 'repetido') then", ") then"),

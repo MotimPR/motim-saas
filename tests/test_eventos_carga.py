@@ -258,7 +258,8 @@ def test_a_saida_diz_onde_olhar_e_nunca_o_evento(tmp_path):
         "  o arquivo traz outro valor, e ficou o do banco: id 7, base.csv, linha 2: fim, inicio\n"
         "  o arquivo traz outro valor, e ficou o do banco: id 11, base.csv, linha 4: organizador\n"
         "  5 de cargas anteriores fora do arquivo, sem mudança: ids 2, 40 a 42, 44\n"
-        "    se um deles é o mesmo evento de outro, refaça no outro o que alguém corrigiu e exclua o que saiu do arquivo\n")
+        "    se um deles é o mesmo evento de outro, refaça no outro o que alguém corrigiu e exclua o que saiu do arquivo\n"
+        "    o que não tem data não se exclui: é ele que recebe a edição seguinte\n")
     assert not re.search(r"Alfa|Vigia|Recife|exemplo\.test", saida + erro)
 
 
