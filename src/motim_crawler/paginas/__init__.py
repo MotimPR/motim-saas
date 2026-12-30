@@ -2,8 +2,8 @@
 
 - ``transporte``: o GET em si, só com urllib, sem seguir redirecionamento.
   Injetável: os testes usam um falso em memória.
-- ``transporte_publico``: o GET que só chega a endereço público, com prazo do
-  pedido inteiro. É o da checagem de links do clipping, e não é usado pelo
+- ``transporte_publico``: o GET que só chega a endereço público, com prazo para
+  a leitura do corpo inteiro. É o da checagem de links do clipping, e não é usado pelo
   ``cliente`` daqui.
 - ``robots_por_origem``: o robots.txt de cada origem, com os redirecionamentos
   dele. Também vem da checagem de links.

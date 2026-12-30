@@ -5,7 +5,8 @@ ele traz a mais que o ``paginas.transporte`` é
 
 - só endereço público: todo endereço que o DNS devolve é conferido, e a conexão vai ao endereço conferido, sem nova
   resolução no meio (``conectar_so_publico``). Sem proxy;
-- prazo do pedido inteiro, e não só de cada leitura do socket (``ler_com_prazo``);
+- prazo para a leitura do corpo inteiro, e não só para cada leitura do socket (``ler_com_prazo``). O cabeçalho da
+  resposta fica só com o tempo de cada leitura;
 - a falha de rede com o tipo e a causa, sem a mensagem, que pode repetir o endereço (``nome_da_falha``).
 
 O redirecionamento não é seguido: o 3xx volta como está, e quem chama decide o salto com as regras dele. A conduta
@@ -243,7 +244,7 @@ def _e_da_casa(url: str, casa: str) -> bool:
     """Se o pedido iria ao domínio ``casa`` ou a um subdomínio dele.
 
     O host sai do ``urllib.request.Request``, a leitura que o transporte usa para conectar. O ``urlsplit`` lê outro host
-    no mesmo endereço quando há ``%2F``, ``%3A`` ou ``\\`` nele, e a conferência valeria para um e o pedido iria a outro.
+    no mesmo endereço quando há ``%2F`` ou ``%3A`` nele, e a conferência valeria para um e o pedido iria a outro.
     """
     try:
         alvo = urllib.request.Request(url)
