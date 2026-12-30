@@ -219,6 +219,7 @@ export const RELACIONAMENTOS_DEMO: Relacionamentos = {
       faixa: "ate_hoje",
       dias_de_atraso: 3,
       inscricao: 9101,
+      reuniao: 6001,
       reuniao_situacao: "marcada",
       reuniao_em: "2026-12-20",
       historico: [
@@ -266,6 +267,8 @@ export const RELACIONAMENTOS_DEMO: Relacionamentos = {
       contexto: "Reunião de exemplo com a área de comunicação.",
       proximo_passo: "Vendas manda a proposta de exemplo.",
       responsavel: "Pessoa do time",
+      inscricao: 9104,
+      reuniao: 6004,
       reuniao_situacao: "realizada",
       reuniao_em: "2026-12-09",
       nome: "Pessoa Exemplo Oito",

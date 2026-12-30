@@ -42,6 +42,9 @@ export const acessoDemo: Acesso = {
 const NAO_GRAVA = () =>
   Object.assign(new Error("a demonstração não grava"), { textoDaTela: "A demonstração não grava: os dados são de exemplo." });
 
+// Relacionamentos grava em memória, e quem volta por causa da reunião aparece na Fila de exemplo (MOT-569).
+const { voltas: voltasAFila, ...relacionamentos } = relacionamentosEmMemoria();
+
 export const fonteDemo: Fonte = {
   async listarRodadas() {
     return [
@@ -83,10 +86,14 @@ export const fonteDemo: Fonte = {
     return dia ? { ...COCKPIT_DEMO, dia } : COCKPIT_DEMO;
   },
   async lerFila(dia) {
-    return dia ? { ...FILA_DEMO, dia } : FILA_DEMO;
+    const fila = dia ? { ...FILA_DEMO, dia } : FILA_DEMO;
+    const voltas = voltasAFila(fila.dia);
+    const { ativas, vence_hoje } = fila.contagens;
+    const contagens = { ...fila.contagens, ativas: ativas + voltas.length, vence_hoje: vence_hoje + voltas.length };
+    return { ...fila, contagens, vence_hoje: [...voltas, ...fila.vence_hoje] };
   },
   // Relacionamentos grava em memória: recarregar a página volta aos dados de exemplo.
-  ...relacionamentosEmMemoria(),
+  ...relacionamentos,
   async lerTaxas(dia) {
     if (!dia) return TAXAS_DEMO;
     const de = new Date(Date.parse(dia + "T12:00:00Z") - 29 * 86_400_000).toISOString().slice(0, 10);

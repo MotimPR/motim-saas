@@ -30,6 +30,9 @@ export interface ItemDeRelacionamento {
   atualizado_em: string | null;
   estrategia: string | null;
   inscricao: number | null;
+  // A última reunião da inscrição, que a tela devolve para marcar que ela não aconteceu. Vem da migração cockpit_12
+  // (MOT-569); sem ela, o botão não aparece.
+  reuniao?: number | null;
   reuniao_situacao: string | null;
   reuniao_em: string | null;
   historico: InteracaoDoRelacionamento[];
@@ -78,6 +81,7 @@ function item(v: unknown, onde: string, aba: "retomar" | "com_vendas" | "histori
   exigir(eInteiro(x.relacionamento) && eTexto(x.situacao), `${onde}: relacionamento e situacao`);
   exigir(x.versao_do_registro === undefined || eInteiro(x.versao_do_registro), `${onde}: versao_do_registro`);
   exigir(x.inscricao === null || eInteiro(x.inscricao), `${onde}: inscricao`);
+  exigir(x.reuniao === undefined || x.reuniao === null || eInteiro(x.reuniao), `${onde}: reuniao`);
   exigir(x.dias_de_atraso === null || eInteiro(x.dias_de_atraso), `${onde}: dias_de_atraso`);
   for (const k of ["retomar_em", "retomar_mes", "atualizado_em", "reuniao_em"]) exigir(diaOuNulo(x[k]), `${onde}: ${k}`);
   for (const k of ["motivo_abertura", "canal", "contexto", "proximo_passo", "prometido", "responsavel", "estrategia",

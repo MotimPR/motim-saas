@@ -216,7 +216,7 @@ describe("recusas e leitura", () => {
     cleanup();
     await abrir(); // controle: com a versão, os botões aparecem e o aviso não
     expect(secao().queryByText(E.nao_liberado)).toBeNull();
-    expect(secao().getAllByRole("button")).toHaveLength(6);
+    expect(secao().getAllByRole("button")).toHaveLength(7); // Editar e Registrar conversa nos três, e a reunião marcada (MOT-569)
   });
 
   it("o aviso de escrita não liberada sai com um item só sem a versão, e não sai com a lista vazia", async () => {

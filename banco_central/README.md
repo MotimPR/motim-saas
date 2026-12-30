@@ -283,6 +283,24 @@ python -I banco_central/testes/cockpit_chat/ensaio_10.py mutantes
 python -I banco_central/testes/cockpit_chat/mutantes_function.py
 ```
 
+## Cockpit: a reunião que não aconteceu (MOT-569)
+
+A `cockpit_12_reuniao_nao_realizada` (em `migracoes/a_aplicar/`) deixa o qualificador marcar, em Relacionamentos, que a pessoa não compareceu ou que a reunião foi cancelada, e escrever no mesmo passo o que fazer e em que dia retomar. Só cria e troca funções do esquema `cockpit`; nenhuma tabela muda.
+
+- **`marcar_reuniao_nao_realizada`:** grava a situação em `banco_central.reunioes` e o próximo passo em `banco_central.relacionamentos`, na mesma transação. As duas entram ou nenhuma entra. Recusa com PT409 quando a situação da reunião ou a versão do relacionamento não é mais a que a tela leu.
+- **Reunião que ainda não aconteceu:** "não compareceu" é recusado (22023) quando o dia da reunião, em Brasília, é depois de hoje. A reunião de hoje, a sem data e a "cancelada" de qualquer dia valem.
+- **Pessoa bloqueada:** a reunião é marcada e o próximo passo não é gravado; a função devolve `false`.
+- **`voltas_a_fila()`:** quem volta à Fila por causa disso, e em que dia. Vale o relacionamento em "retomar" com dia de retomada, se a última reunião da inscrição está como `nao_compareceu` ou `cancelada` e não há outra em agendamento, marcada ou realizada depois. O dia vem do relacionamento, e não do andamento, que a cópia diária regrava com o valor da Central. Dia que não é útil passa para o útil seguinte.
+- **Fila (`ler_fila_do_dia`):** o item dessas pessoas tem `passo` nulo e as chaves `reuniao_nao_realizada` e `proximo_passo`. A `ler_fila_do_chat` tira o `proximo_passo`, que é texto livre do time.
+- **Contas:** nenhuma regra muda. Painel, funil, atividades e taxas já leem a situação da reunião, e a que não aconteceu sai das realizadas.
+- **Corrigir:** não há "desfazer" na tela. O valor de antes está em `banco_central.auditoria` (ver "Como desfazer").
+
+O ensaio que monta a cadeia sem a `cockpit_6`, a `cockpit_7`, a `cockpit_8` ou a `saas_chat_3` precisa deixar a `cockpit_12` de fora também: ela confere as funções de antes e recusa a cadeia incompleta.
+
+```bash
+python -I banco_central/testes/cockpit/ensaio_12.py mutantes
+```
+
 ## Coleta de notícias (esquema `coleta`, MOT-533)
 
 A `saas_coleta_1_estudo_e_gasto` cria a base, o acesso e o ciclo do estudo: pedir, ver a estimativa e aprovar o gasto. Ela não busca nada e não paga nada. A fila e o registro de cada busca vêm na parte 2; o robô, a tela e a varredura por veículo, depois.

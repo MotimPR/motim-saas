@@ -39,8 +39,8 @@ def fora_da_cadeia(arq):
     return fora
 
 
-# A cockpit_11 confere funções da cockpit_6, que também fica fora desta cadeia.
-FORA = fora_da_cadeia(ARQ) | set(MIG.rglob("*cockpit_11_*.sql"))
+# A cockpit_11 e a cockpit_12 conferem funções da cockpit_6, que também fica fora desta cadeia.
+FORA = fora_da_cadeia(ARQ) | set(MIG.rglob("*cockpit_1[12]_*.sql"))
 
 ENTRADA = """          if v_tipo = 'humana' and v_int is null and nullif(btrim(t#>>'{resposta,analise}'), '') is null
              and texto_sem_conexao(t#>>'{resposta,texto}') then

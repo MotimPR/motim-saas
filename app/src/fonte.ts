@@ -3,7 +3,7 @@ import { contasSupabase, type FonteDeContas } from "./contas/fonteContas";
 import { eventosSupabase, type FonteDeEventos } from "./eventos/fonteEventos";
 import { relacionamentoCriado, type DadosDaAbertura, type RelacionamentoCriado } from "./cockpit/aberturas";
 import { CONVERSAS_POR_VEZ, type FonteDoChat } from "./cockpit/chat";
-import type { DadosDaConversa, DadosDoRelacionamento } from "./cockpit/edicao";
+import type { DadosDaConversa, DadosDaReuniao, DadosDoRelacionamento } from "./cockpit/edicao";
 import { supabase } from "./supabase";
 
 // De onde os módulos leem. Em produção, só as funções do banco: o Presença em IA por geo.listar_rodadas e geo.ler_painel
@@ -208,6 +208,10 @@ export interface Fonte {
   gravarRelacionamento(id: number, versao: number, dados: DadosDoRelacionamento): Promise<number>;
   // Registra uma conversa no relacionamento (cockpit.registrar_interacao, migração cockpit_8) e devolve o id dela.
   registrarInteracao(id: number, conversa: DadosDaConversa): Promise<number>;
+  // Marca que a reunião não aconteceu e grava o próximo passo com dia no relacionamento, juntos
+  // (cockpit.marcar_reuniao_nao_realizada, migração cockpit_12, MOT-569). false = a reunião foi marcada e o próximo passo
+  // não foi gravado, porque o relacionamento não está mais disponível. Erro é ErroDeGravacao, e nada foi gravado.
+  marcarReuniaoNaoRealizada(relacionamento: number, versao: number, dados: DadosDaReuniao): Promise<boolean>;
   // O JSON das aberturas que ainda não viraram relacionamento (cockpit.ler_aberturas, migração cockpit_9, MOT-561); null se a
   // função não devolver linha (quem não é membro). O formato se confere na tela (cockpit/aberturas.ts).
   lerAberturas(): Promise<unknown | null>;
@@ -468,6 +472,20 @@ export const fonteSupabase: Fonte = {
       .schema("cockpit")
       .rpc("registrar_interacao", { p_id: id, p_dia: conversa.dia, p_canal: conversa.canal, p_resumo: conversa.resumo });
     return idGravado("cockpit.registrar_interacao", data, error);
+  },
+  async marcarReuniaoNaoRealizada(relacionamento, versao, dados) {
+    const { data, error } = await supabase().schema("cockpit").rpc("marcar_reuniao_nao_realizada", {
+      p_reuniao: dados.reuniao,
+      p_situacao_lida: dados.situacao_lida,
+      p_motivo: dados.motivo,
+      p_relacionamento: relacionamento,
+      p_versao: versao,
+      p_proximo_passo: dados.proximo_passo,
+      p_retomar_em: dados.retomar_em,
+    });
+    if (error) throw new ErroDeGravacao(error.message, error.code, error.details ?? undefined);
+    if (typeof data !== "boolean") throw new ErroDeGravacao("cockpit.marcar_reuniao_nao_realizada não disse se gravou");
+    return data;
   },
   async lerAberturas() {
     const { data, error } = await supabase().schema("cockpit").rpc("ler_aberturas");

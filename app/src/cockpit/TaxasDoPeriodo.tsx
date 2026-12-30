@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ErroDeLeitura, type Fonte } from "../fonte";
 import { Rolagem, Tabela, type Cabeca } from "../painel/comum";
 import { ddmm, ddmmaaaa, doDicionario, pct, preencher } from "../painel/numeros";
@@ -18,13 +18,16 @@ type Carga =
   | { tipo: "sem_resposta" }
   | { tipo: "pronto"; taxas: TaxasDoCockpit };
 
-export function Taxas({ fonte, T, dia }: { fonte: Fonte; T: Textos; dia: string | null }) {
+export function Taxas({ fonte, T, dia, releitura = 0 }: { fonte: Fonte; T: Textos; dia: string | null; releitura?: number }) {
   const X = T.taxas;
   const [carga, setCarga] = useState<Carga>({ tipo: "carregando" });
+  const lidas = useRef(releitura);
 
   useEffect(() => {
     let vivo = true;
-    setCarga({ tipo: "carregando" });
+    // relendo depois de uma gravação, os números de antes ficam na tela até os novos chegarem
+    if (lidas.current === releitura) setCarga({ tipo: "carregando" });
+    lidas.current = releitura;
     fonte.lerTaxas(dia).then(
       (bruto) => {
         if (!vivo) return;
@@ -44,7 +47,7 @@ export function Taxas({ fonte, T, dia }: { fonte: Fonte; T: Textos; dia: string 
     return () => {
       vivo = false;
     };
-  }, [fonte, dia]);
+  }, [fonte, dia, releitura]);
 
   const pronto = carga.tipo === "pronto" ? carga.taxas : null;
   const falhou = carga.tipo === "erro" || carga.tipo === "formato_invalido";

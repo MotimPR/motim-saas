@@ -296,6 +296,32 @@ describe("fonteSupabase, escrita nos Relacionamentos", () => {
   });
 });
 
+// A reunião que não aconteceu (MOT-569): os sete argumentos da função do banco, e a resposta é verdadeiro ou falso.
+describe("fonteSupabase.marcarReuniaoNaoRealizada", () => {
+  const dados = { reuniao: 6001, situacao_lida: "marcada", motivo: "nao_compareceu", proximo_passo: "Ligar", retomar_em: "2027-01-04" };
+
+  it.each([true, false])("chama a função e devolve %s", async (gravou) => {
+    resposta.chamadas.length = 0;
+    resposta.atual = { data: gravou, error: null };
+    expect(await fonteSupabase.marcarReuniaoNaoRealizada(12, 3, dados)).toBe(gravou);
+    expect(resposta.chamadas).toEqual([
+      ["cockpit", "marcar_reuniao_nao_realizada", { p_reuniao: 6001, p_situacao_lida: "marcada", p_motivo: "nao_compareceu", p_relacionamento: 12, p_versao: 3, p_proximo_passo: "Ligar", p_retomar_em: "2027-01-04" }],
+    ]);
+  });
+
+  it("a recusa do banco vira ErroDeGravacao com o código; resposta que não é verdadeiro nem falso também é erro", async () => {
+    const { ErroDeGravacao } = await import("./fonte");
+    resposta.atual = { data: null, error: { message: "recusado", code: "PT409" } };
+    const e = await fonteSupabase.marcarReuniaoNaoRealizada(12, 3, dados).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ErroDeGravacao);
+    expect((e as InstanceType<typeof ErroDeGravacao>).codigo).toBe("PT409");
+    for (const data of [null, 1, "true"]) {
+      resposta.atual = { data, error: null };
+      await expect(fonteSupabase.marcarReuniaoNaoRealizada(12, 3, dados)).rejects.toBeInstanceOf(ErroDeGravacao);
+    }
+  });
+});
+
 // As aberturas (MOT-561): a leitura segue o caminho das outras, e a criação devolve se criou ou se já existia.
 describe("fonteSupabase, aberturas", () => {
   it.each(["PGRST106", "PGRST202"])("o erro %s chega com o código", async (codigo) => {

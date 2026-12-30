@@ -1,7 +1,7 @@
 // Peças comuns dos testes do app (App.test.tsx e Secoes.test.tsx). Só os testes importam este arquivo.
 import type { Acesso, Estado } from "./acesso";
 import type { DadosDaAbertura, RelacionamentoCriado } from "./cockpit/aberturas";
-import type { DadosDaConversa, DadosDoRelacionamento } from "./cockpit/edicao";
+import type { DadosDaConversa, DadosDaReuniao, DadosDoRelacionamento } from "./cockpit/edicao";
 import type { Audiencia, CadastroDoCliente, Cliente, DadosDaMateria, Fonte, Materia, MetasDoCliente, Painel, Rodada, TierDaMateria } from "./fonte";
 
 export function acessoFixo(estado: Estado): Acesso & { saidas: number } {
@@ -141,6 +141,10 @@ export function fonteCom(
     async registrarInteracao(id: number, conversa: DadosDaConversa): Promise<number> {
       f.gravacoes.push([`conversa ${id}`, conversa]);
       return 7000 + f.gravacoes.length;
+    },
+    async marcarReuniaoNaoRealizada(relacionamento: number, versao: number, dados: DadosDaReuniao): Promise<boolean> {
+      f.gravacoes.push([`reunião de ${relacionamento} versão ${versao}`, dados]);
+      return true;
     },
     // As aberturas (MOT-561): os testes delas trocam os dois métodos pela demonstração em memória.
     async lerAberturas(): Promise<unknown> {

@@ -18,6 +18,9 @@ export interface ItemDaFila {
   email: string | null;
   telefone: string | null;
   linkedin: string | null;
+  // Só em quem volta porque a reunião não aconteceu (migração cockpit_12, MOT-569): o motivo e o que ficou combinado fazer.
+  reuniao_nao_realizada?: string;
+  proximo_passo?: string | null;
 }
 
 export interface FilaDoDia {
@@ -53,6 +56,8 @@ function item(v: unknown, onde: string): ItemDaFila {
   exigir(typeof x.respondeu === "boolean", `${onde}: respondeu`);
   exigir(x.ultimo_toque_em === null || eDia(x.ultimo_toque_em), `${onde}: ultimo_toque_em`);
   for (const k of ["estrategia", "nome", "cargo", "empresa", "email", "telefone", "linkedin"]) exigir(textoOuNulo(x[k]), `${onde}: ${k}`);
+  exigir(x.reuniao_nao_realizada === undefined || eTexto(x.reuniao_nao_realizada), `${onde}: reuniao_nao_realizada`);
+  exigir(x.proximo_passo === undefined || textoOuNulo(x.proximo_passo), `${onde}: proximo_passo`);
   return x as unknown as ItemDaFila;
 }
 

@@ -5,7 +5,8 @@ import { ddmmaaaa, preencher } from "../painel/numeros";
 import type { Abertura, DadosDaAbertura } from "./aberturas";
 import { idDaAbertura, ListaDeAberturas, useAberturas } from "./ListaDeAberturas";
 import { Campo, rotuloDe } from "./celulas";
-import { FormularioDaAbertura, FormularioDeConversa, FormularioDeEdicao } from "./EditarRelacionamento";
+import { reuniaoParaMarcar } from "./edicao";
+import { FormularioDaAbertura, FormularioDaReuniao, FormularioDeConversa, FormularioDeEdicao } from "./EditarRelacionamento";
 import { linkDoEmail, linkDoLinkedin, linkDoTelefone } from "./fila";
 import { numero, type Textos } from "./painel";
 import { lerRelacionamentos, mesAno, type ItemDeRelacionamento, type Relacionamentos as Dados } from "./relacionamentos";
@@ -16,7 +17,9 @@ import { lerRelacionamentos, mesAno, type ItemDeRelacionamento, type Relacioname
 // liberado" aqui não derruba a Fila nem o Painel. Editar e registrar conversa (MOT-510) abrem um formulário acima da lista
 // (EditarRelacionamento.tsx), só nos itens com versao_do_registro (migração cockpit_8); sem ela, a tela avisa e segue lendo.
 // Campo vazio aparece como "falta: …", nunca em branco. A quarta aba (MOT-561, ListaDeAberturas.tsx) lista quem deu
-// abertura e ainda não virou relacionamento; criar um recarrega as quatro.
+// abertura e ainda não virou relacionamento; criar um recarrega as quatro. A reunião que não aconteceu (MOT-569) se marca
+// daqui, junto com o próximo passo. Toda gravação avisa o Cockpit (aoGravar), que relê a Fila e os números; recarregar a
+// lista depois de uma recusa também, porque a gravação pode ter entrado, ou outra pessoa gravou antes.
 
 type Carga =
   | { tipo: "carregando" }
@@ -30,10 +33,10 @@ type AbaDaSituacao = "retomar" | "com_vendas" | "historico";
 type Aba = AbaDaSituacao | "aberturas";
 const ABAS: Aba[] = ["retomar", "com_vendas", "historico", "aberturas"];
 
-type DoItem = { tipo: "editar" | "registrar"; item: ItemDeRelacionamento };
+type DoItem = { tipo: "editar" | "registrar" | "reuniao"; item: ItemDeRelacionamento };
 type Edicao = DoItem | { tipo: "criar"; situacao: DadosDaAbertura["situacao"]; abertura: Abertura };
 
-export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
+export function Relacionamentos({ fonte, T, aoGravar }: { fonte: Fonte; T: Textos; aoGravar?: () => void }) {
   const R = T.relacionamentos;
   const [carga, setCarga] = useState<Carga>({ tipo: "carregando" });
   const [aba, setAba] = useState<Aba>("retomar");
@@ -130,6 +133,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
     setEdicao(null);
     setAviso(texto);
     reler();
+    aoGravar?.();
   };
   const cancelar = () => {
     if (edicao) setVoltarPara(edicao.tipo === "criar" ? idDaAbertura(base, edicao.situacao, edicao.abertura) : idDoBotao(base, edicao.tipo, edicao.item));
@@ -138,6 +142,7 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
   const recarregar = () => {
     cancelar();
     reler();
+    aoGravar?.();
   };
   const semEscrita = [...d.retomar, ...d.com_vendas, ...d.historico].some((x) => x.versao_do_registro === undefined);
   const ocupado = edicao !== null || releitura !== "em_dia";
@@ -185,6 +190,20 @@ export function Relacionamentos({ fonte, T }: { fonte: Fonte; T: Textos }) {
           situacao={edicao.situacao}
           aoGravar={({ situacao, criado }) =>
             gravou(preencher(criado ? R.aberturas.criado : R.aberturas.ja_existia, { nome: edicao.abertura.nome ?? E.sem_nome, aba: abaDe(situacao) }))
+          }
+        />
+      ) : edicao?.tipo === "reuniao" ? (
+        <FormularioDaReuniao
+          {...formulario}
+          item={edicao.item}
+          lida={reuniaoParaMarcar(edicao.item)!}
+          aoGravar={(dia) =>
+            gravou(
+              preencher(dia === null ? R.reuniao_nao.gravada_sem_passo : R.reuniao_nao.gravada, {
+                nome: edicao.item.nome ?? E.sem_nome,
+                dia: dia === null ? "" : ddmmaaaa(dia),
+              }),
+            )
           }
         />
       ) : edicao ? (
@@ -275,6 +294,8 @@ function Lista({
         {itens.map((x) => {
           const motivo = rotuloDe(R.motivos, x.motivo_abertura) ?? R.sem_motivo;
           const reuniao = rotuloDe(R.reunioes, x.reuniao_situacao);
+          // quem marca que a reunião não aconteceu pode ser esta tela: o texto não diz que veio da Central
+          const naoAconteceu = x.reuniao_situacao === "nao_compareceu" || x.reuniao_situacao === "cancelada";
           return (
             <tr key={x.relacionamento}>
               <td>
@@ -306,6 +327,18 @@ function Lista({
                     >
                       {E.registrar}
                     </button>
+                    {reuniaoParaMarcar(x) ? (
+                      <button
+                        type="button"
+                        className="botao secundario"
+                        id={idDoBotao(base, "reuniao", x)}
+                        aria-label={preencher(R.reuniao_nao.botao_de, { nome: x.nome ?? E.sem_nome })}
+                        disabled={ocupado}
+                        onClick={() => abrir("reuniao", x)}
+                      >
+                        {R.reuniao_nao.botao}
+                      </button>
+                    ) : null}
                   </span>
                 )}
               </td>
@@ -351,8 +384,8 @@ function Lista({
                   {reuniao === null
                     ? R.sem_reuniao
                     : x.reuniao_em
-                      ? preencher(R.reuniao, { situacao: reuniao, dia: ddmmaaaa(x.reuniao_em) })
-                      : preencher(R.reuniao_sem_dia, { situacao: reuniao })}
+                      ? preencher(naoAconteceu ? R.reuniao_nao.em : R.reuniao, { situacao: reuniao, dia: ddmmaaaa(x.reuniao_em) })
+                      : preencher(naoAconteceu ? R.reuniao_nao.sem_dia : R.reuniao_sem_dia, { situacao: reuniao })}
                 </span>
                 <span className="pequeno sem-dado-celula">{d.sem_dado.reuniao_hubspot}</span>
                 {x.historico.length ? (
