@@ -1,0 +1,60 @@
+# O robô da publicação do blog (MOT-584). A tela do SaaS põe o pedido na fila do banco e a Edge Function blog-publicar
+# dispara este workflow. O robô (publicador/robo.mjs) esvazia a fila: grava cada texto no repositório do site, gera o site,
+# publica a prévia e confere a página no ar.
+#
+# - Nada vem no disparo: o que publicar está no banco, e já passou pela checagem e pela assinatura de quem publicou. Rodar à
+#   mão com a fila vazia é seguro: acerta o banco com o site e atualiza o índice da checagem.
+# - Um por vez. O GitHub guarda uma execução na espera e descarta as outras; a que fica atende todos os pedidos da fila.
+# - Os segredos ficam no ambiente blog-publicacao, que só aceita a branch main:
+#     BLOG_PUBLICADOR_DB_URL   a conexão do papel blog_publicador, que só executa as funções do esquema blog_publicacao
+#     BLOG_APP_CHAVE           a chave do GitHub App instalado só no motim-site; aqui ela vira um token de uma hora, que só
+#                              escreve arquivos naquele repositório
+# - Todo código do site (o índice, o npm ci e o build) roda dentro de um container, sem segredo e sem este repositório.
+# - Este log é público: o robô só escreve números de texto e de pedido, etapas e códigos.
+
+name: Publicar o blog
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publicar-blog
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    name: publicar a fila do blog
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: blog-publicacao
+    # O token do site vale uma hora. No pior caso: último pedido pego aos 30 min, até 14 de geração e até 12 conferindo a prévia.
+    # Se a main do site andar no meio, a geração repete e pode passar disso: a execução seguinte retoma de onde parou.
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            publicador
+            app/src/blog
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Token do repositório do site
+        id: site
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.BLOG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BLOG_APP_CHAVE }}
+          owner: MotimPR
+          repositories: motim-site
+          permission-contents: write
+      - name: Publicar
+        env:
+          BLOG_PUBLICADOR_DB_URL: ${{ secrets.BLOG_PUBLICADOR_DB_URL }}
+          SITE_TOKEN: ${{ steps.site.outputs.token }}
+          SUPABASE_URL: https://ouljcwujlcbjfbcguesa.supabase.co
+        run: node publicador/robo.mjs

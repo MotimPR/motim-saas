@@ -1,4 +1,5 @@
-import type { Campos, CamposDaFicha, Decisao } from "./fonteBlog";
+import type { Campos, CamposDaFicha, Decisao, FonteDoBlog } from "./fonteBlog";
+import { mudaram, soCampos } from "./uteis";
 
 // O que a pessoa escreveu e o banco não tem: a gravação da saída falhou, outra pessoa gravou antes, ou a ficha ficou sem salvar.
 // Fica guardado nesta aba do navegador, com um aviso nas telas do Blog, até alguém recuperar ou descartar.
@@ -28,6 +29,20 @@ export function guardadas(): Guardada[] {
 }
 /** As que pedem uma decisão: a gravação já terminou e não deu certo. */
 export const paradas = () => guardadas().filter((g) => g.tipo === "ficha" || !saidas.has(g.id));
+/**
+ * A gravação da saída pode ter chegado ao banco e só a resposta ter se perdido: a cópia igual ao que o banco tem não pede decisão.
+ * As cópias são lidas depois do banco, porque a pessoa pode ter escrito mais enquanto ele respondia.
+ */
+export async function esquecerAsGravadas(fonte: FonteDoBlog): Promise<void> {
+  const textos = new Set(paradas().flatMap((g) => (g.tipo === "texto" ? [g.id] : [])));
+  await Promise.all(
+    [...textos].map(async (id) => {
+      const lido = await fonte.lerTexto(id).catch(() => null); // sem ler, o aviso fica
+      if (!lido) return;
+      for (const g of paradas()) if (g.tipo === "texto" && g.id === id && !Object.keys(mudaram(soCampos(lido.versao), g.dados)).length) esquecer(g.chave);
+    }),
+  );
+}
 
 function por(lista: Guardada[]) {
   try {

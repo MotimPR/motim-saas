@@ -73,6 +73,8 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
   LIGADOS["8007"] = "9001";
   // quantos e-mails o 9001 traz, quando não é zero. O último é o que ele tem no banco, o único que o liga à Pessoa Dupla
   const cheio = { emails: 0 };
+  // o que muda nos campos do 9001. Campo com undefined nem vem na resposta, porque o JSON não o leva
+  const torto: { campos: Record<string, unknown> } = { campos: {} };
   const pedidosHs: string[] = [];
   const hs = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async (r) => {
     const u = new URL(r.url), corpo = r.method === "POST" ? await r.json() : null;
@@ -95,7 +97,7 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
       if (pedidos.has(OUTROS.at(-1)!)) return Response.json({}, { status: 502 });
       const muitos = (id: string) => cheio.emails && id === "9001" ? { email: "cheio@exemplo.test", hs_additional_emails: [...Array.from({ length: cheio.emails - 2 }, (_, i) => `cheio.${i}@exemplo.test`), "dupla@exemplo.test"].join(";") } : {};
       const semEmail = (id: string) => mudou.ligado && id === "9001" && pedidos.has("9004") ? { email: null, hs_additional_emails: null } : {}; // o 9004 só vem amanhã
-      return Response.json({ results: [...CONTATOS, ...OUTROS.map((id) => contato(id, {}))].filter((x) => pedidos.has(x.id)).map((x) => ({ ...x, properties: { ...x.properties, ...(semSinal.ligado ? { hs_email_optout: "false" } : {}), ...semEmail(x.id), ...muitos(x.id) } })) });
+      return Response.json({ results: [...CONTATOS, ...OUTROS.map((id) => contato(id, {}))].filter((x) => pedidos.has(x.id)).map((x) => ({ ...x, properties: { ...x.properties, ...(semSinal.ligado ? { hs_email_optout: "false" } : {}), ...semEmail(x.id), ...muitos(x.id), ...(x.id === "9001" ? torto.campos : {}) } })) });
     }
     return Response.json({}, { status: 404 });
   });
@@ -298,6 +300,46 @@ Deno.test({ name: "ponta a ponta: PostgREST, pooler em modo transação e o pape
     const solto = await perguntarHs(TEXTO);
     igual([solto.dias.map(nomes), solto.pessoas], [[[D, D, L], [D, L]], [dupla, livre].sort((a, b) => a - b)]);
     cheio.emails = 0;
+  });
+  await t.step("HubSpot: o e-mail do bloqueado que não veio, que não dá para ler ou que veio numa lista não deixa o outro cadastro aparecer (MOT-563)", async () => {
+    const livre = await pessoaHs("linkedin:inventada-livre"), dupla = await pessoaHs("linkedin:inventada-dupla");
+    const D = "Pessoa Dupla Inventada", L = "Pessoa Livre Inventada", TEXTO = "e no HubSpot, hoje e amanhã?", E = "dupla@exemplo.test";
+    const LISTAS: Record<string, unknown>[] = [
+      { email: `antigo@exemplo.test, ${E}`, hs_additional_emails: null }, { email: null, hs_additional_emails: `antigo@exemplo.test, ${E}` }, { email: `Antiga <antigo@exemplo.test>; Dupla <${E}>` },
+    ];
+    // a lista num campo só vai separada: o banco acha a pessoa pelo e-mail dela, e as leituras saem sem ela
+    for (const campos of LISTAS) {
+      torto.campos = campos, semSinal.ligado = false;
+      const x = await perguntarHs(TEXTO);
+      igual([x.dias.map(nomes), x.pessoas, /Dupla|dupla|antigo|9001|9002|9004/.test(x.cru)], [[[L], [L]], [livre], false], JSON.stringify(campos));
+      semSinal.ligado = true; // o controle: sem o opt-out, ela aparece
+      igual((await perguntarHs(TEXTO)).pessoas, [dupla, livre].sort((a, b) => a - b), JSON.stringify(campos));
+    }
+    // o e-mail que a liga ao banco se perdeu: nem hoje nem amanhã, e a segunda leitura não gasta chamada do HubSpot
+    semSinal.ligado = false;
+    for (const campos of [{ email: undefined }, { email: [E] }, { email: `antigo@exemplo.test/${E}` }, { hs_additional_emails: undefined }]) {
+      torto.campos = campos;
+      const antes = pedidosHs.length, x = await perguntarHs(TEXTO, [true, true]);
+      igual([x.pessoas, x.cru.split("porque não deu para conferir um dos contatos").length - 1, pedidosHs.length - antes], [[], 2, 5], JSON.stringify(campos));
+      for (const proibido of ["Dupla", "dupla", "antigo", "Livre", "9001", "9002", "9004"]) if (x.cru.includes(proibido)) throw new Error(`${proibido} saiu\n${x.cru}`);
+    }
+    torto.campos = {}, semSinal.ligado = true;
+    igual((await perguntarHs(TEXTO)).pessoas, [dupla, livre].sort((a, b) => a - b));
+  });
+  await t.step("HubSpot: o perfil do bloqueado que o banco não lê não deixa o outro cadastro aparecer (MOT-563)", async () => {
+    const livre = await pessoaHs("linkedin:inventada-livre"), dupla = await pessoaHs("linkedin:inventada-dupla"), L = "Pessoa Livre Inventada", TEXTO = "e no HubSpot, hoje e amanhã?";
+    // só o perfil a liga ao outro cadastro, e o banco não o lê como veio: ele vai também recuperado, e ela não aparece
+    for (const perfil of ["inventada-dupla", "https://www.linkedin.com/in/inventada-dupla,", "https://www.linkedin.com/in/www.linkedin.com/in/inventada-dupla", "https://www.linkedin.com/in/(inventada-dupla)", "https://www.linkedin.com/in/inventada-dupla\ufeff/", "https://www.linkedin.com/in/inventada-antiga|https://www.linkedin.com/in/inventada-dupla"]) {
+      for (const ligado of [false, true]) { // sem o opt-out também: o contato com um perfil que não dá para ler já saía
+        torto.campos = { email: null, hs_additional_emails: null, linkedin_profile_link: perfil }, semSinal.ligado = ligado;
+        const x = await perguntarHs(TEXTO);
+        igual([x.dias.map(nomes), x.pessoas, /Dupla|dupla|inventada-antiga|9001|9002|9004/.test(x.cru)], [[[L], [L]], [livre], false], perfil);
+      }
+    }
+    // o controle: com o perfil certo e sem o opt-out, ela aparece
+    torto.campos = { email: null, hs_additional_emails: null, linkedin_profile_link: "https://www.linkedin.com/in/inventada-dupla" }, semSinal.ligado = true;
+    igual((await perguntarHs(TEXTO)).pessoas, [dupla, livre].sort((a, b) => a - b));
+    torto.campos = {};
   });
   await t.step("quem não é membro recebe 403; conversa alheia 403; limite do dia 429 com o valor", async () => {
     igual((await pedir(FORA, { texto: "oi" })).status, 403);

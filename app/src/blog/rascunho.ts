@@ -50,7 +50,6 @@ export function useRascunho(fonte: FonteDoBlog, inicial: TextoAberto, aoSair: ()
           Object.assign(a, { versao: g.versao, revisao: g.revisao, numero: g.numero, salvos: campos });
           setTela((t) => ({ ...t, salvaEm: new Date().toISOString() }));
         }
-        a.parado = false;
       };
       const rodar = async () => {
         if (a.parado && !opcoes) return false;
@@ -65,6 +64,7 @@ export function useRascunho(fonte: FonteDoBlog, inicial: TextoAberto, aoSair: ()
           await enviar(opcoes.campos, opcoes.trouxeONoAr ?? null);
           a.campos = opcoes.campos;
         } else await enviar(a.campos, opcoes?.trouxeONoAr ?? null);
+        a.parado = false; // só aqui: se a troca falha no meio, o conflito continua na tela
         const resta = porSalvar(); // escreveu durante a gravação
         setTela((t) => ({ ...t, campos: a.campos, versao: a.versao, numero: a.numero, situacao: resta ? "por_salvar" : "salvo", erro: "" }));
         if (resta) agendar();

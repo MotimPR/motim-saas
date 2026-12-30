@@ -1,4 +1,5 @@
 import { blogSupabase, type FonteDoBlog } from "./blog/fonteBlog";
+import { contasSupabase, type FonteDeContas } from "./contas/fonteContas";
 import { eventosSupabase, type FonteDeEventos } from "./eventos/fonteEventos";
 import { relacionamentoCriado, type DadosDaAbertura, type RelacionamentoCriado } from "./cockpit/aberturas";
 import { CONVERSAS_POR_VEZ, type FonteDoChat } from "./cockpit/chat";
@@ -94,6 +95,44 @@ export interface CadastroDoCliente {
   pautas: Pauta[];
 }
 
+// As metas do cliente (MOT-515). Uma linha por meta de cada ciclo (clipping.listar_metas); ciclo sem meta vem numa linha só, com
+// o indicador nulo. O e-mail nulo é conta apagada ou linha gravada sem conta.
+export interface LinhaDeMeta {
+  ciclo_id: number;
+  inicio: string; // AAAA-MM-DD
+  fim: string;
+  meses: number;
+  indicador: string | null;
+  valor: number | null;
+  ritmo_mensal: number | string | null; // a meta ÷ os meses do ciclo
+  em_contagem: boolean | null; // ritmo abaixo de 2: a tela mostra a contagem, e não o percentual
+  criado_em: string | null;
+  atualizado_em: string | null;
+  criado_por_email: string | null;
+  atualizado_por_email: string | null;
+}
+// Uma mudança de ciclo ou de meta (clipping.listar_historico_de_metas), na ordem em que foi gravada. Cadastro tem os "antes"
+// nulos; retirada, os "depois".
+export interface MudancaDeMeta {
+  mudado_em: string;
+  origem: string;
+  objeto: string; // ciclo ou meta
+  ciclo_id: number;
+  indicador: string | null;
+  valor_antes: number | null;
+  valor_depois: number | null;
+  inicio_antes: string | null;
+  fim_antes: string | null;
+  inicio_depois: string | null;
+  fim_depois: string | null;
+  motivo: string | null;
+  mudado_por_email: string | null;
+}
+export interface MetasDoCliente {
+  linhas: LinhaDeMeta[];
+  historico: MudancaDeMeta[];
+}
+
 // Um cliente atendido (clipping.listar_clientes): o slug de clipping.materias.marca, o nome da tela e quantas matérias não
 // excluídas ele tem.
 export interface Cliente {
@@ -136,6 +175,15 @@ export interface Fonte {
   // As participações, os porta-vozes e as pautas do cliente; uma leitura que falhe derruba as três, porque uma sem as outras
   // mostraria número sem nome.
   lerCadastro(marca: string): Promise<CadastroDoCliente>;
+  // As metas do cliente, com o histórico: uma leitura que falhe derruba as duas, porque quem cadastrou o ciclo e o que já foi
+  // retirado só estão no histórico.
+  lerMetas(marca: string): Promise<MetasDoCliente>;
+  // A escrita das metas (saas_clipping_9, MOT-515), só para membro; erro do banco vira ErroDeGravacao. Datas em AAAA-MM-DD. O
+  // valor nulo, no banco, tira a meta: por isso retirar é outro método, e definirMeta só aceita número.
+  definirCiclo(marca: string, inicio: string, fim: string): Promise<number>;
+  corrigirCiclo(id: number, inicio: string, fim: string, motivo: string): Promise<number>;
+  definirMeta(ciclo: number, indicador: string, valor: number, motivo: string | null): Promise<void>;
+  retirarMeta(ciclo: number, indicador: string, motivo: string): Promise<void>;
   // Os clientes, por nome; nenhum para quem não é membro.
   listarClientes(): Promise<Cliente[]>;
   // Lança uma matéria no cliente e devolve o id; erro do banco vira ErroDeGravacao, com o código.
@@ -179,6 +227,8 @@ export interface Fonte {
   blog?: FonteDoBlog;
   // A agenda de eventos do módulo Porta-vozes (P-MOT-28, contrato em eventos/fonteEventos.ts).
   eventos?: FonteDeEventos;
+  // As contas do mesmo módulo: perfil e porta-vozes (MOT-586, contrato em contas/fonteContas.ts).
+  contas?: FonteDeContas;
 }
 
 export class ErroDeLeitura extends Error {
@@ -223,6 +273,13 @@ function idGravado(nome: string, data: unknown, error: { message: string; code?:
   if (error) throw new ErroDeGravacao(error.message, error.code, error.details ?? undefined);
   if (typeof data !== "number") throw new ErroDeGravacao(`${nome} não devolveu o id`);
   return data;
+}
+
+async function gravarMeta(ciclo: number, indicador: string, valor: number | null, motivo: string | null): Promise<void> {
+  const { error } = await supabase()
+    .schema("clipping")
+    .rpc("definir_meta", { p_ciclo_id: ciclo, p_indicador: indicador, p_valor: valor, p_motivo: motivo });
+  if (error) throw new ErroDeGravacao(error.message, error.code, error.details ?? undefined);
 }
 
 // A API do Supabase corta toda resposta no max_rows do projeto (1000 por padrão), sem erro nem aviso (MOT-468). Por isso
@@ -315,6 +372,28 @@ export const fonteSupabase: Fonte = {
       ler<Pauta>("listar_pautas"),
     ]);
     return { participacoes, portaVozes, pautas };
+  },
+  async lerMetas(marca) {
+    const ler = <T>(funcao: string) =>
+      lerEmPaginas<T>("clipping." + funcao, (de, ate) => supabase().schema("clipping").rpc(funcao, { p_marca: marca }).range(de, ate));
+    const [linhas, historico] = await Promise.all([ler<LinhaDeMeta>("listar_metas"), ler<MudancaDeMeta>("listar_historico_de_metas")]);
+    return { linhas, historico };
+  },
+  async definirCiclo(marca, inicio, fim) {
+    const { data, error } = await supabase().schema("clipping").rpc("definir_ciclo", { p_marca: marca, p_inicio: inicio, p_fim: fim });
+    return idGravado("clipping.definir_ciclo", data, error);
+  },
+  async corrigirCiclo(id, inicio, fim, motivo) {
+    const { data, error } = await supabase()
+      .schema("clipping")
+      .rpc("corrigir_ciclo", { p_id: id, p_inicio: inicio, p_fim: fim, p_motivo: motivo });
+    return idGravado("clipping.corrigir_ciclo", data, error);
+  },
+  async definirMeta(ciclo, indicador, valor, motivo) {
+    await gravarMeta(ciclo, indicador, valor, motivo);
+  },
+  async retirarMeta(ciclo, indicador, motivo) {
+    await gravarMeta(ciclo, indicador, null, motivo);
   },
   async listarClientes() {
     const { data, error } = await supabase().schema("clipping").rpc("listar_clientes");
@@ -424,6 +503,9 @@ export const fonteSupabase: Fonte = {
   },
   get eventos() {
     return eventosSupabase;
+  },
+  get contas() {
+    return contasSupabase;
   },
   chat: {
     async perguntar(texto, conversa, sinal) {

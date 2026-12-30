@@ -110,6 +110,7 @@
       "dez"
     ],
     "rotulo_mes": "{mes}/{ano}",
+    "rotulo_periodo": "{de} a {ate}",
     "tabela": "Indicadores do mês",
     "sem_dado": "sem dado",
     "carregando": "carregando",
@@ -127,7 +128,6 @@
       "entrevistas": "Entrevistas",
       "backlinks": "Backlinks",
       "audiencia": "Audiência potencial dos veículos",
-      "meta": "Meta contra alcançado",
       "porta_voz": "Por porta-voz",
       "pauta": "Por pauta"
     },
@@ -159,7 +159,6 @@
       "audiencia_outra_medida": "Destes, com outra medida, fora da soma: {n}.",
       "audiencia_carregando": "Carregando as medições de audiência…",
       "audiencia_erro": "Não deu para ler as medições de audiência agora. Recarregue a página em instantes.",
-      "meta_sem": "A meta do cliente ainda não está cadastrada.",
       "porta_voz_sem": "Falta o porta-voz nas matérias.",
       "ninguem_com_fala": "nenhum com fala",
       "sem_porta_voz": "Sem porta-voz: {n}.",
@@ -254,6 +253,124 @@
       "sumiu": "Esta matéria não existe mais ou foi excluída. Recarregue a página.",
       "dados": "O banco não aceitou algum campo. Confira os dados e tente de novo.",
       "outro": "Não deu para gravar agora. Tente de novo em instantes."
+    }
+  },
+  "metas": {
+    "titulo": "Ciclos e metas de {cliente}",
+    "explica": "A meta vale para o ciclo inteiro do contrato, em meses cheios. O ritmo do mês é a meta dividida pelos meses do ciclo. Tier e entrevistas contam só o tipo matéria.",
+    "carregando": "Carregando as metas…",
+    "erro": "Não deu para ler as metas agora. Recarregue a página em instantes.",
+    "releitura_falhou": "Mas as metas não foram relidas: recarregue a página para ver a mudança.",
+    "sem_ciclo": "Meta não cadastrada: este cliente ainda não tem ciclo.",
+    "sem_meta": "Meta não cadastrada neste ciclo.",
+    "ciclo": "Ciclo de {periodo} ({meses})",
+    "um_mes": "1 mês",
+    "n_meses": "{n} meses",
+    "meta": "{valor} no ciclo, ritmo de {ritmo} por mês",
+    "indicadores": {
+      "total": "Total de inserções",
+      "tier_1": "Tier 1",
+      "tier_2": "Tier 2, somado",
+      "tier_2_especializado": "Tier 2, especializados",
+      "tier_2_regional": "Tier 2, regional premium",
+      "tier_3": "Tier 3",
+      "entrevistas": "Entrevistas",
+      "backlinks": "Backlinks"
+    },
+    "cadastrar_ciclo": "Cadastrar ciclo",
+    "corrigir_ciclo": "Corrigir período",
+    "corrigir_ciclo_de": "Corrigir período do ciclo de {ciclo}",
+    "cadastrar_meta": "Cadastrar meta",
+    "cadastrar_meta_em": "Cadastrar meta no ciclo de {ciclo}",
+    "corrigir": "Corrigir",
+    "corrigir_meta": "Corrigir a meta de {indicador} no ciclo de {ciclo}",
+    "retirar": "Retirar",
+    "retirar_meta": "Retirar a meta de {indicador} do ciclo de {ciclo}",
+    "por": "por {email}",
+    "sem_autor": "sem autor identificado",
+    "ciclo_cadastrado": "Cadastrado em {data}, {quem}.",
+    "meta_cadastrada": "Cadastrada em {data}, {quem}.",
+    "retirada_antes": "Antes, tinha sido retirada em {data}, {quem}.",
+    "corrigido": "Última correção em {data}, {quem}; antes era {antes}.",
+    "motivo_dito": "Motivo: {motivo}",
+    "mes": {
+      "titulo": "Alcançado e ritmo da meta",
+      "tabela": "Alcançado no mês contra o ritmo da meta",
+      "explica": "Ciclo de {ciclo}.",
+      "em_andamento": "O mês ainda não terminou.",
+      "sem_meta": "Meta não cadastrada para {mes}.",
+      "faltam": "Meta não cadastrada: {lista}.",
+      "colunas": [
+        "Indicador",
+        "Alcançado",
+        "Ritmo do mês",
+        "Contra o ritmo"
+      ],
+      "contagem": "{n} de {ritmo}",
+      "percentual": "{p}%",
+      "sem_conta": "não calculado"
+    },
+    "avisos": {
+      "ciclo_cadastrado": "Ciclo cadastrado. Agora cadastre as metas dele.",
+      "ciclo_corrigido": "Período corrigido. O ritmo das metas mudou junto.",
+      "meta_cadastrada": "Meta cadastrada.",
+      "meta_corrigida": "Meta corrigida.",
+      "meta_retirada": "Meta retirada."
+    },
+    "formulario": {
+      "inicio": "Primeiro mês",
+      "fim": "Último mês",
+      "mes": "Mês",
+      "ano": "Ano",
+      "ciclo_novo": "O ciclo vai do primeiro ao último mês, inteiros, com até 24 meses. Contrato que começa no meio do mês entra pelo mês em que a meta passa a valer.",
+      "ciclo_corrigir": "As metas ficam como estão, e o ritmo passa a ser o do período novo, no ciclo inteiro.",
+      "indicador": "Indicador",
+      "escolha": "Escolha",
+      "valor": "Meta do ciclo inteiro",
+      "valor_ajuda": "Quantas no ciclo todo, e não por mês.",
+      "meta_corrigir": "O valor novo vale para o ciclo inteiro, inclusive os meses que já passaram.",
+      "retirar_explica": "A meta de {valor} deixa de valer no ciclo inteiro, e a tela volta a dizer \"meta não cadastrada\". O histórico guarda a retirada.",
+      "motivo": "Motivo",
+      "motivo_ajuda": "Fica no histórico. Não escreva nome de pessoa.",
+      "cadastrar": "Cadastrar",
+      "salvar": "Salvar correção",
+      "retirar": "Retirar meta",
+      "gravando": "Gravando…",
+      "cancelar": "Cancelar"
+    },
+    "problemas": {
+      "inicio": "Escolha o mês e o ano em que o ciclo começa.",
+      "fim": "Escolha o mês e o ano em que o ciclo termina.",
+      "ordem": "O último mês não pode vir antes do primeiro.",
+      "duracao": "O ciclo tem no máximo 24 meses.",
+      "ocupado": "Este cliente já tem o ciclo de {ciclo}. Dois ciclos não podem ter o mesmo mês.",
+      "mesmo_periodo": "O período já é este. Mude o primeiro ou o último mês.",
+      "motivo": "Diga o motivo.",
+      "motivo_longo": "O motivo tem no máximo 500 caracteres.",
+      "indicador": "Escolha o indicador.",
+      "valor": "A meta é um número inteiro, de 1 a 100.000. Para tirar uma meta, use Retirar.",
+      "mesmo_valor": "A meta já é esta. Mude o número."
+    },
+    "erros": {
+      "ocupado": "Este cliente já tem um ciclo em algum mês deste período, que não aparece aqui. Recarregue a página para ver.",
+      "sem_permissao": "Sua conta não pode mudar metas. Entre com a conta da MOTIM.",
+      "sem_cliente": "Este cliente não existe mais. Recarregue a página.",
+      "sumiu": "Este ciclo ou esta meta não existe mais. Recarregue a página.",
+      "recusado": "A mudança não foi aceita. Outra pessoa pode ter mexido neste ciclo agora: recarregue a página e confira.",
+      "outro": "Não deu para gravar agora. Recarregue a página e confira antes de tentar de novo."
+    },
+    "historico": {
+      "titulo": "Histórico das mudanças ({n})",
+      "ciclo": {
+        "cadastro": "{data}, {quem}: ciclo de {depois} cadastrado.",
+        "correcao": "{data}, {quem}: ciclo de {antes} passou a {depois}.",
+        "retirada": "{data}, {quem}: ciclo de {antes} excluído."
+      },
+      "meta": {
+        "cadastro": "{data}, {quem}: meta de {indicador} cadastrada, {depois}.",
+        "correcao": "{data}, {quem}: meta de {indicador} passou de {antes} para {depois}.",
+        "retirada": "{data}, {quem}: meta de {indicador} retirada, era {antes}."
+      }
     }
   }
 }
